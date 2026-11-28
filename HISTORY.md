@@ -3,6 +3,11 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-28: Read only options and the content filter chain for extensions
+
+- Extensions read ten site options without an options grant (`blogname`, `blogdescription`, `home`, `siteurl`, `html_type`, `timezone_string`, `gmt_offset`, `date_format`, `time_format`, `start_of_week`); `admin_email` and `disallowed_keys` keep the grant as the owner's address and moderation list. ADR 0022's amendment.
+- `the_content` on the front end now runs the extensions' callbacks among core's by priority, and an extension can take core's callbacks off the hook (`hooks.remove-core`, `restore-core`: `wpautop`, `wptexturize` and the rest of core's list) for the request, as a page builder at priority 9 does. Matched against PHP by `reference/plugins/golden.sh`. The WIT gains two functions at the end of `hooks`; the package version is as it was.
+
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.

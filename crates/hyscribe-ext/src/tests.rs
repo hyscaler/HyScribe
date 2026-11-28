@@ -550,9 +550,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 36);
+    assert_eq!(extension.hooks().len(), 38);
     assert_eq!(
-        extension.hooks().get(34),
+        extension.hooks().get(36),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -635,12 +635,17 @@ fn registers_in_init_only() -> Result<(), Fault> {
 fn options_are_checked_against_their_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
+    site.set_option("blogname", "Site");
+    site.set_option("admin_email", "a@example.test");
     let request = loaded.request(&site);
     let denied = r#"Err(SdkError::Denied("option siteurl is not in the manifest"))"#;
+    let mail = r#"Err(SdkError::Denied("option admin_email is not in the manifest"))"#;
+    let keys = r#"Err(SdkError::Denied("option disallowed_keys is not in the manifest"))"#;
+    let users = r#"Err(SdkError::Denied("option users_can_register is not in the manifest"))"#;
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
     let expected = [
         "Ok(true) Ok(false) Ok(false) Ok(true) Ok(Some(Int(2))) Ok(true) Ok(false) Ok(None)",
-        denied,
+        mail,
         denied,
         denied,
         denied,
@@ -651,9 +656,36 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a value that does not decode"))"#,
         r#"Err(SdkError::Failed("a value that does not cross"))"#,
         r#"Ok(true) Ok(Some(Json("[1,{\"a\":1.5}]")))"#,
+        r#"Ok(Some(Text("Site"))) Ok(None)"#,
+        keys,
+        users,
     ];
     assert_eq!(round(&request, "ext_options"), expected.join(" "));
     assert!(site.option("siteurl").is_none());
+    Ok(())
+}
+
+#[test]
+fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let invalid = |name: &str, priority: i32, hook: &str| {
+        format!(
+            r#"Err(SdkError::Invalid("{name} at {priority} is not a callback of core's on {hook} that an extension may change"))"#
+        )
+    };
+    let expected = [
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        invalid("wpautop", 11, "the_content"),
+        invalid("unknown", 10, "the_content"),
+        invalid("wpautop", 10, "ext_core"),
+        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+    ];
+    assert_eq!(round(&request, "ext_core"), expected.join(" "));
     Ok(())
 }
 

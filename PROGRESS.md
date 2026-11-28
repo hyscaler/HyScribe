@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-11-27
+Last updated: 2026-11-28
 
 ## Current phase
 
@@ -250,6 +250,8 @@ Done 2026-11-23 (ADR 0008 amendment): hs-admin's and `/hs-login`'s own branding 
 Done 2026-11-24 (ADR 0008 amendment): the post editor's publish panel shows the HyScribe mark in place of the WordPress logo fallback (a style rule on the block editors' pages, bundle unmodified, a Site Icon never covered); the editor goldens are re-recorded.
 
 Done 2026-11-24 (ADR 0008 amendment): hs-admin's footer credits HyScaler with a link, as the attribution `NOTICE` asks (admin footer only); the admin goldens that hold a footer are re-recorded.
+
+Done 2026-11-28 (ADR 0022 amendment): extensions read ten site options without a grant (`admin_email` and `disallowed_keys` keep it), and `the_content` runs the extensions' callbacks among core's by priority with `hooks.remove-core` and `restore-core` for `wpautop`, `wptexturize` and the rest of core's list (a page builder at priority 9); matched against PHP by `reference/plugins/golden.sh`. Left: the extensions' `the_content` callbacks on the excerpt and the REST `content.rendered`.
 
 Done 2026-11-25: the front end for a logged in user: private posts, drafts, pending and scheduled posts and previews (with and without the preview nonce, autosaves included) shown to each role as `WP_Query` and `map_meta_cap()` decide, private posts in lists, searches, feeds, query blocks and adjacent post links, the `logged-in` body class, `nocache_headers()` for logged in views; 553 requests of `reference/private-views/golden.sh` match PHP for a visitor and the five roles; a single post's comment feed lists comments only for a post the user is shown. Left: the toolbar and the logged in comment form on the front end, classic themes' templates for a logged in user.
 

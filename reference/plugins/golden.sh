@@ -24,6 +24,9 @@
 #   its page hooks on (x13hooks) or set to trap (x13fail), as
 #   crates/hyscribe-http/tests/golden/extension-pages.tsv:
 #   variant<TAB>path<TAB>hex(body tag)
+#   and, in x13hooks, what the_content filters of the plugin left of the
+#   content, as x13hooks-content rows: from the first <!--ext9--> to the
+#   last <!-- ext --> (newlines as they are), or nothing
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -178,6 +181,10 @@ for variant in x13hooks x13fail; do
     status=$(curl -s -o "$TMP" -w '%{http_code}' "$BASE$path")
     [ "$status" = 200 ] || { echo "PHP answered $status for $variant $path" >&2; exit 1; }
     printf '%s\t%s\t%s\n' "$variant" "$path" "$(grep -o '<body class="[^"]*">' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$PAGES"
+    if [ "$variant" = x13hooks ]; then
+      cut=$(tr '\n' '\001' < "$TMP" | grep -a -o '<!--ext9-->.*<!-- ext -->' | tr '\001' '\n') || true
+      printf '%s\t%s\t%s\n' "$variant-content" "$path" "$(printf '%s' "$cut" | xxd -p | tr -d '\n')" >> "$PAGES"
+    fi
     sql < "$OPTIONS"
   done
 done

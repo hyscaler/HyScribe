@@ -83,6 +83,16 @@ interface hooks {
     /// `doing_filter()`, `current_filter()` and `did_action()`.
     current: func() -> option<string>;
     did-action: func(hook: string) -> u32;
+
+    /// `remove_filter( $hook, $function, $priority )` of a callback core
+    /// adds, by its PHP name (`wpautop` at 10 on `the_content`, among the
+    /// few the host lists): false when it is not there, as PHP answers.
+    /// Needs the hook in the manifest's filters.
+    remove-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
+
+    /// `add_filter( $hook, $function, $priority )` of a callback core added
+    /// and an extension removed: false when it is there already.
+    restore-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
 }
 
 /// `get_option()`, `update_option()`, `add_option()`, `delete_option()`, for

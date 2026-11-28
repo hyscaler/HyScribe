@@ -43,6 +43,23 @@ pub trait Dispatch: Send + Sync {
         self.action(hook, args);
         core(None)
     }
+    /// [`Dispatch::filter`] of a filter core has callbacks on: before the
+    /// callbacks of each priority, `core( Some( $priority ), $value )` runs
+    /// core's up to it, and `core( None, $value )` the rest after the last.
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        core(None, self.filter(hook, value, args))
+    }
+    /// Whether an extension took core's callback `function` off `hook` at
+    /// `priority` (`remove_filter()`) and has not put it back.
+    fn core_removed(&self, _hook: &str, _function: &str, _priority: i32) -> bool {
+        false
+    }
 }
 
 /// A callback core adds to an action that prints, at its priority: what it
@@ -252,6 +269,32 @@ pub fn apply_filters<T: 'static>(hook: &str, mut value: T, args: &[&dyn Any]) ->
         read_back(&mut value, dispatch.filter(hook, php, &given));
     }
     value
+}
+
+/// `apply_filters( $hook, $value )` of a filter whose core callbacks `core`
+/// runs, as [`Dispatch::filtering`] says: the extensions' callbacks among
+/// them by priority, after core's of the same priority. Without an
+/// extension on the hook, or a value that does not cross, `core` runs alone.
+pub fn apply_filters_core(
+    hook: &str,
+    value: Vec<u8>,
+    core: &mut dyn FnMut(Option<i32>, Vec<u8>) -> Vec<u8>,
+) -> Vec<u8> {
+    let Some(dispatch) = attached(hook) else {
+        return core(None, value);
+    };
+    let mut run = |upto: Option<i32>, php: Value| {
+        let value = text(&php).map(<[u8]>::to_vec).unwrap_or_default();
+        bytes(&core(upto, value))
+    };
+    let answer = dispatch.filtering(hook, bytes(&value), &[], &mut run);
+    text(&answer).map(<[u8]>::to_vec).unwrap_or(value)
+}
+
+/// Whether an extension took core's callback `function` off `hook` at
+/// `priority` with `remove_filter()`.
+pub fn core_removed(hook: &str, function: &str, priority: i32) -> bool {
+    current().is_some_and(|dispatch| dispatch.core_removed(hook, function, priority))
 }
 
 /// The actions fired, by name, for tests to read.

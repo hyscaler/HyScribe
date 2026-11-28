@@ -459,3 +459,72 @@ fn an_image_tag_needs_a_character_before_its_end() {
     let found = split_image(b"<img x>cap");
     assert_eq!(found, Some((b"<img x>".to_vec(), b"cap".to_vec())));
 }
+
+/// An extension that adds `<b>ext</b>` to `the_content` at 9 and took off
+/// core's callbacks `removed` (function and priority).
+struct Builder(Vec<(String, i32)>);
+
+impl hyscribe_model::hooks::Dispatch for Builder {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "the_content"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn filtering(
+        &self,
+        _: &str,
+        value: Value,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let value = core(Some(9), value);
+        let added = [&value.to_php_string()[..], b"\n\n\"ext\" -- <b>ext</b>"].concat();
+        core(None, Value::String(added))
+    }
+
+    fn core_removed(&self, _: &str, function: &str, priority: i32) -> bool {
+        self.0.iter().any(|(f, p)| f == function && *p == priority)
+    }
+}
+
+/// The content filters over `content` with an extension that took off what
+/// `removed` says, `a` being a shortcode of the plugin.
+fn built(removed: &[(&str, i32)], content: &str) -> String {
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(
+        Builder(removed.iter().map(|(f, p)| (f.to_string(), *p)).collect()),
+    );
+    hyscribe_model::hooks::scoped(&dispatch, || filtered(&(), 555, content))
+}
+
+#[test]
+fn an_extension_filters_the_content_among_core_s_callbacks() {
+    let plain = built(&[], "<p>x</p>");
+    assert!(
+        plain.contains("<p>x</p>\n<p>&#8220;ext&#8221; &#8212; <b>ext</b></p>"),
+        "{plain}"
+    );
+    let off = [("wptexturize", 10), ("wpautop", 10)];
+    let raw = built(&off, "<p>x</p>");
+    assert_eq!(raw, "<p>x</p>\n\n\"ext\" -- <b>ext</b>");
+    // Each callback core adds is skipped alone, where its work shows.
+    let blocks = "<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->";
+    let image = "<img src=\"http://127.0.0.1:8081/a.png\" width=\"10\" height=\"10\">";
+    for (function, priority, content) in [
+        ("wptexturize", 10, "'a' \"b\""),
+        ("wpautop", 10, "a\n\nb"),
+        ("shortcode_unautop", 10, "<p>[gallery]</p>"),
+        ("capital_p_dangit", 11, "Wordpress"),
+        ("do_shortcode", 11, "[caption]x[/caption]"),
+        ("wp_filter_content_tags", 12, image),
+        ("convert_smilies", 20, ":-)"),
+        ("do_blocks", 9, blocks),
+    ] {
+        let removed = [(function, priority)];
+        assert_ne!(built(&removed, content), built(&[], content), "{function}");
+    }
+}

@@ -662,6 +662,17 @@ fn php_body(variant: &str, path: &str) -> String {
     String::from_utf8(hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap())).unwrap()
 }
 
+/// What `reference/plugins/golden.sh` kept of the content the extension's
+/// `the_content` filters changed: from the first `<!--ext9-->` to the last
+/// `<!-- ext -->`, and the same cut of `page`.
+fn content_cut(page: &str) -> String {
+    let start = page.find("<!--ext9-->").unwrap_or(0);
+    let end = page
+        .rfind("<!-- ext -->")
+        .map_or(0, |end| end + "<!-- ext -->".len());
+    page.get(start..end).unwrap_or_default().to_string()
+}
+
 /// The test extension installed and activated changes the front end and
 /// hs-admin as its hooks say, as the plugin it stands in for changes PHP's,
 /// each request in an instance of its own, two at once too; three traps
@@ -744,6 +755,13 @@ async fn the_extension_runs_as_its_hooks_say() {
     hooks("on").await;
     for path in ["/", "/?p=1"] {
         assert_eq!(front(path).await, php_body("x13hooks", path), "{path}");
+        // Its priority 9 filter runs after do_blocks() and before the 10s, and
+        // its priority 10 one after core's (the template's texturizing comes
+        // after both, as PHP's does).
+        let page = page_of(live(&site, path, "").await).await;
+        let kept = php_body("x13hooks-content", path);
+        assert!(kept.contains("&#8220;ext9&#8221; &#8212; raw"), "{kept}");
+        assert_eq!(content_cut(&page), kept, "{path}");
     }
     let page = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
     same(

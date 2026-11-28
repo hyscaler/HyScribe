@@ -15,6 +15,9 @@
  * actions and its pages show what HyScribe shows with the extension:
  * - activation adds `ext_active`, and fails with a fatal error while the
  *   option `ext_hooks` is `trap` or `refuse`; deactivation deletes it
+ * - `the_content` gains `<!-- ext -->` at priority 10 and, while `ext_hooks`
+ *   holds any other text than `trap`, at priority 9 takes `wptexturize` and
+ *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
@@ -46,6 +49,27 @@ $hyscribe_test_calls = function () {
 	$on = get_option( 'ext_hooks' );
 	return is_string( $on ) && 'trap' !== $on ? ++$calls : 0;
 };
+
+add_filter(
+	'the_content',
+	function ( $content ) {
+		return $content . '<!-- ext -->';
+	}
+);
+
+add_filter(
+	'the_content',
+	function ( $content ) {
+		$on = get_option( 'ext_hooks' );
+		if ( ! is_string( $on ) || 'trap' === $on ) {
+			return $content;
+		}
+		remove_filter( 'the_content', 'wptexturize' );
+		remove_filter( 'the_content', 'wpautop' );
+		return $content . "<!--ext9-->\"ext9\" -- raw\n\nline<!--/ext9-->";
+	},
+	9
+);
 
 add_filter(
 	'body_class',

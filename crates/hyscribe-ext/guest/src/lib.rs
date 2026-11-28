@@ -86,6 +86,8 @@ hyscribe_sdk::callbacks! {
         Queried => queried,
         GotPost => got_post,
         Mailed => mailed,
+        ContentEarly => content_early,
+        CoreRound => core_round,
     }
 }
 
@@ -109,6 +111,38 @@ fn content_filter(args: Vec<Value>) -> Answer {
         Some(Value::Text(content)) => text(format!("{content}<!-- ext -->")),
         _ => Err("no such callback, or not its argument".into()),
     }
+}
+
+/// `the_content` at 9, a page builder's way: while the page hooks are on,
+/// takes `wptexturize()` and `wpautop()` off the content and adds a raw text
+/// they would have changed (straight quotes, a double hyphen, a blank line).
+fn content_early(args: Vec<Value>) -> Answer {
+    match (switched().as_deref(), args.first()) {
+        (Some(on), Some(Value::Text(content))) if on != "trap" => {
+            // False when another call took them off already, as PHP answers.
+            let _ = hooks::remove_core("the_content", "wptexturize", 10);
+            let _ = hooks::remove_core("the_content", "wpautop", 10);
+            text(format!(
+                "{content}<!--ext9-->\"ext9\" -- raw\n\nline<!--/ext9-->"
+            ))
+        }
+        (_, given) => Ok(given.cloned().unwrap_or(Value::Null)),
+    }
+}
+
+/// `remove_filter()` and `add_filter()` of core's callbacks, each checked.
+fn core_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &hooks::remove_core("the_content", "wpautop", 10),
+        &hooks::remove_core("the_content", "wpautop", 10),
+        &hooks::remove_core("the_content", "wpautop", 11),
+        &hooks::remove_core("the_content", "unknown", 10),
+        &hooks::remove_core("ext_core", "wpautop", 10),
+        &hooks::remove_core("the_title", "wpautop", 10),
+        &hooks::restore_core("the_content", "wpautop", 10),
+        &hooks::restore_core("the_content", "wpautop", 10),
+        &hooks::restore_core("the_title", "wpautop", 10),
+    ])
 }
 
 fn trap(_: Vec<Value>) -> Answer {
@@ -505,7 +539,7 @@ fn options_round(_: Vec<Value>) -> Answer {
         &options::delete("ext"),
         &options::delete("ext"),
         &options::get("ext"),
-        &options::get("siteurl"),
+        &options::get("admin_email"),
         &options::set("siteurl", &one, None),
         &options::add("siteurl", &one, None),
         &options::delete("siteurl"),
@@ -517,6 +551,10 @@ fn options_round(_: Vec<Value>) -> Answer {
         &options::get("ext_bytes"),
         &options::set("ext", &Value::Json("[1,{\"a\":1.5}]".into()), None),
         &options::get("ext"),
+        &options::get("blogname"),
+        &options::get("start_of_week"),
+        &options::get("disallowed_keys"),
+        &options::get("users_can_register"),
     ])
 }
 
@@ -852,7 +890,7 @@ fn in_init() -> String {
         &content::register_post_type(long_type, "{}"),
         &content::register_taxonomy(long_taxonomy, &[], "{}"),
         &assets::add_inline(AssetKind::Script, "x", "", false),
-        &options::get("siteurl"),
+        &options::get("admin_email"),
         &query::get_post(1),
         &auth::current_user(),
         &auth::can("read", &[]),
@@ -929,7 +967,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Invalid("Post type names must be between 1 and 20 characters in length."))
 Err(SdkError::Invalid("Taxonomy names must be between 1 and 32 characters in length."))
 Err(SdkError::Failed("runs in a request, not in init"))
-Err(SdkError::Denied("option siteurl is not in the manifest"))
+Err(SdkError::Denied("option admin_email is not in the manifest"))
 Err(SdkError::Failed("runs in a request, not in init"))
 0
 false
@@ -977,7 +1015,7 @@ Err(SdkError::Invalid("a field's arguments are an object"))
 Err(SdkError::Failed("runs in a request, not in init"))
 []"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 34] = [
+const FILTERS: [(&str, Cb, i32, u32); 36] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -1012,6 +1050,8 @@ const FILTERS: [(&str, Cb, i32, u32); 34] = [
     ("ext_roles", Cb::Roles, 10, 1),
     ("ext_http", Cb::Http, 10, 1),
     ("ext_slow", Cb::Slow, 10, 1),
+    ("the_content", Cb::ContentEarly, 9, 1),
+    ("ext_core", Cb::CoreRound, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

@@ -383,6 +383,38 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
     own && state.removed.insert((hook, callback, priority))
 }
 
+/// The callbacks core adds to `the_content` that an extension may take off
+/// and put back, as PHP's `default-filters.php` adds them.
+const CORE_FILTERS: [(&str, &str, i32); 9] = [
+    ("the_content", "do_blocks", 9),
+    ("the_content", "wptexturize", 10),
+    ("the_content", "wpautop", 10),
+    ("the_content", "shortcode_unautop", 10),
+    ("the_content", "wp_replace_insecure_home_url", 10),
+    ("the_content", "do_shortcode", 11),
+    ("the_content", "capital_p_dangit", 11),
+    ("the_content", "wp_filter_content_tags", 12),
+    ("the_content", "convert_smilies", 20),
+];
+
+/// `remove_filter()` and `add_filter()` of core's own callback, answered as
+/// PHP answers: whether it changed.
+fn core_filter(
+    state: &State,
+    (hook, function, priority): (String, String, i32),
+    remove: bool,
+) -> Result<bool, SdkError> {
+    state.grants.hook(&hook, false).map_err(denied)?;
+    if !CORE_FILTERS.contains(&(hook.as_str(), function.as_str(), priority)) {
+        return Err(SdkError::Invalid(format!(
+            "{function} at {priority} is not a callback of core's on {hook} that an extension may change"
+        )));
+    }
+    state
+        .live()
+        .map(|(_, shared, _)| shared.set_core_removed((hook, function, priority), remove))
+}
+
 fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> {
     if state.grants.is_sensitive(&hook) {
         state.grants.hook(&hook, true).map_err(denied)?;
@@ -429,7 +461,7 @@ fn run_step(
 }
 
 fn get_option(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
-    state.grants.option(name).map_err(denied)?;
+    state.grants.option_read(name).map_err(denied)?;
     let value = state.site()?.get_option(name).map_err(failed)?;
     value.as_ref().map(crossed).transpose()
 }
@@ -1316,6 +1348,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add" => |mut cx: Cx<'_>, args| answer(add(cx.data_mut(), args)),
             func_wrap "remove" => |mut cx: Cx<'_>, args| Ok((remove(cx.data_mut(), args),)),
             func_wrap "chain" => |mut cx: Cx<'_>, (hook,): (String,)| answer(chain(cx.data_mut(), hook)),
+            func_wrap "remove-core" => |cx: Cx<'_>, args| answer(core_filter(cx.data(), args, true)),
+            func_wrap "restore-core" => |cx: Cx<'_>, args| answer(core_filter(cx.data(), args, false)),
             func_wrap "run-step" => |cx: Cx<'_>, args| answer(run_step(cx.data(), args)),
             func_wrap "current" => |cx: Cx<'_>, (): ()| {
                 Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.current()),))

@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! `new WP_Query( $args )` for an extension (ADR 0022): the query
+//! variables served, read as `WP_Query::get_posts()` reads them for a query
+//! that is not singular, a search or an archive. A query naming any other
+//! variable, or one these cannot answer as PHP does, is not served.
+
+use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, PostQuery, StatusFilter};
+use hyscribe_phpser::{Key, Value, absint, lookup, php_trim, stripslashes};
+use hyscribe_render::order_by;
+
+/// The query variables served.
+const SERVED: [&str; 12] = [
+    "post_type",
+    "post_status",
+    "posts_per_page",
+    "nopaging",
+    "offset",
+    "paged",
+    "orderby",
+    "order",
+    "title",
+    "meta_query",
+    "no_found_rows",
+    "ignore_sticky_posts",
+];
+
+/// The statuses core registers, `get_post_stati()`.
+const STATUSES: [&str; 12] = [
+    "publish",
+    "future",
+    "draft",
+    "pending",
+    "private",
+    "trash",
+    "auto-draft",
+    "inherit",
+    "request-pending",
+    "request-confirmed",
+    "request-failed",
+    "request-completed",
+];
+
+/// The statuses `exclude_from_search`, which `any` leaves out.
+const UNSEARCHED: [&str; 2] = ["trash", "auto-draft"];
+
+/// `parse_orderby()`'s keys beside a meta query's own.
+const ORDER_KEYS: [&str; 21] = [
+    "post_name",
+    "post_author",
+    "post_date",
+    "post_title",
+    "post_modified",
+    "post_parent",
+    "post_type",
+    "name",
+    "author",
+    "date",
+    "title",
+    "modified",
+    "parent",
+    "type",
+    "ID",
+    "menu_order",
+    "comment_count",
+    "rand",
+    "post__in",
+    "post_parent__in",
+    "post_name__in",
+];
+
+/// Who asks: in the admin or not, the user, and whether they may read
+/// others' private posts and private pages.
+pub(super) struct Asker {
+    pub(super) admin: bool,
+    pub(super) user: u64,
+    pub(super) private_posts: bool,
+    pub(super) private_pages: bool,
+}
+
+/// A query as asked: what it selects, its page size unless `nopaging`, and
+/// whether it counts `found_posts`.
+#[derive(Debug, PartialEq)]
+pub(super) struct Asked {
+    pub(super) query: PostQuery,
+    pub(super) per_page: Option<u32>,
+    pub(super) counted: bool,
+}
+
+/// The query `args` asks for, the site's `posts_per_page` and
+/// `sticky_posts` options as stored; `None` when it is not served.
+pub(super) fn wp_query(
+    args: &Value,
+    asker: &Asker,
+    (per_page, sticky): (&[u8], &Value),
+) -> Option<Asked> {
+    let entries = args.as_array().unwrap_or_default();
+    let served = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if SERVED.iter().any(|s| s.as_bytes() == key));
+    if !entries.iter().all(served) {
+        return None;
+    }
+    let get = |name| lookup(entries, name);
+    let truthy = |name| get(name).is_some_and(|value| !value.is_empty());
+    let post_types = post_types(get("post_type"));
+    let mut query = PostQuery {
+        post_types: post_types.clone(),
+        ..PostQuery::default()
+    };
+    match get("post_status").filter(|status| !status.is_empty()) {
+        Some(status) => explicit_statuses(&mut query, &asked_statuses(status)?),
+        None => query.statuses = default_statuses(&post_types, asker)?,
+    }
+    let per_page = hyscribe_admin::media::posts_per_page(get("posts_per_page"), per_page)?;
+    let nopaging = match get("nopaging") {
+        Some(Value::Null) | None => per_page == -1,
+        Some(nopaging) => !nopaging.is_empty(),
+    };
+    let mut page = 1;
+    let per_page = if nopaging {
+        query.limit = u32::MAX;
+        None
+    } else {
+        let limit = u32::try_from(per_page).ok()?;
+        page = get("paged").map_or(0, absint).max(1);
+        let offset = match get("offset").filter(|offset| offset.is_numeric()) {
+            Some(offset) => absint(offset),
+            None => (page - 1).checked_mul(limit.into())?,
+        };
+        (query.limit, query.offset) = (limit, u32::try_from(offset).ok()?);
+        Some(limit)
+    };
+    if let Some(title) =
+        get("title").filter(|title| !matches!(title, Value::Array(_) | Value::Null))
+    {
+        let title = stripslashes(php_trim(&title.to_php_string()));
+        query.title = (!title.is_empty()).then(|| String::from_utf8_lossy(&title).into_owned());
+    }
+    query.meta = get("meta_query").map_or(Some(None), meta_query)?;
+    query.order = order(get("orderby"), get("order"), &query)?;
+    let stuck = !asker.admin && page <= 1 && !truthy("ignore_sticky_posts");
+    let stickies = sticky.as_array().unwrap_or_default();
+    if stuck && !stickies.is_empty() {
+        // `is_home`: an extension's post type with an archive would make it an archive.
+        let core = |name: &String| ["post", "page", "attachment"].contains(&name.as_str());
+        if matches!(get("post_type"), Some(Value::String(_))) && !post_types.iter().all(core) {
+            return None;
+        }
+        let ids = stickies.iter().map(|(_, id)| match id {
+            Value::Int(id) => u64::try_from(*id).ok(),
+            _ => None,
+        });
+        query.sticky = ids.collect::<Option<_>>()?;
+    }
+    Some(Asked {
+        query,
+        per_page,
+        counted: !truthy("no_found_rows"),
+    })
+}
+
+/// The post types a query reads: `post` for none.
+fn post_types(asked: Option<&Value>) -> Vec<String> {
+    let mut types: Vec<String> = match asked.filter(|asked| !asked.is_empty()) {
+        Some(Value::Array(types)) => types
+            .iter()
+            .filter_map(|(_, name)| name.as_bytes())
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect(),
+        Some(name) => vec![String::from_utf8_lossy(&name.to_php_string()).into_owned()],
+        None => vec!["post".into()],
+    };
+    types.sort();
+    types
+}
+
+/// `post_status` as `parse_query()` cleans it: a list of keys, or a comma
+/// separated string of the characters it keeps.
+fn asked_statuses(status: &Value) -> Option<Vec<String>> {
+    match status {
+        Value::Array(statuses) => statuses
+            .iter()
+            .map(|(_, status)| status.as_bytes().map(hyscribe_kses::sanitize_key))
+            .collect(),
+        Value::String(status) => {
+            let kept = status
+                .iter()
+                .filter(|&&b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b',' | b'-'));
+            let kept: String = kept.map(|&b| char::from(b)).collect();
+            Some(kept.split(',').map(String::from).collect())
+        }
+        _ => None,
+    }
+}
+
+/// The statuses asked for: with `any`, every one but those left out of
+/// searches that are not asked for too; else those registered, or any
+/// status when none of them is.
+fn explicit_statuses(query: &mut PostQuery, asked: &[String]) {
+    let asked_for = |status: &&str| asked.iter().any(|a| a == status);
+    if asked_for(&"any") {
+        let out = UNSEARCHED.into_iter().filter(|status| !asked_for(status));
+        query.statuses_out = Some(out.map(String::from).collect());
+        return;
+    }
+    let registered = STATUSES.into_iter().filter(asked_for);
+    let registered: Vec<StatusFilter> = registered
+        .map(|status| StatusFilter {
+            status: status.into(),
+            author: None,
+            post_type: None,
+        })
+        .collect();
+    if registered.is_empty() {
+        query.statuses_out = Some(Vec::new());
+    } else {
+        query.statuses = registered;
+    }
+}
+
+/// The statuses a query without `post_status` reads, for each post type:
+/// published, in the admin those it lists under All, and for a user the
+/// private ones they may read; `None` for a user and a post type core does
+/// not register, whose capability is the extension's.
+fn default_statuses(post_types: &[String], asker: &Asker) -> Option<Vec<StatusFilter>> {
+    let mut statuses = Vec::new();
+    for post_type in post_types {
+        let mut of_type = vec!["publish"];
+        if asker.admin {
+            of_type.extend(["future", "draft", "pending"]);
+        }
+        let filter = |status: &str, author| StatusFilter {
+            status: status.into(),
+            author,
+            post_type: Some(post_type.clone()),
+        };
+        statuses.extend(of_type.into_iter().map(|status| filter(status, None)));
+        if asker.user != 0 {
+            let others = match post_type.as_str() {
+                "post" | "attachment" => asker.private_posts,
+                "page" => asker.private_pages,
+                _ => return None,
+            };
+            statuses.push(filter("private", (!others).then_some(asker.user)));
+        }
+    }
+    Some(statuses)
+}
+
+/// The order: `none`, `false` or an empty list, which leave the database's,
+/// are not served, nor, with a meta query, a key outside core's.
+fn order(
+    by: Option<&Value>,
+    order: Option<&Value>,
+    query: &PostQuery,
+) -> Option<Vec<(hyscribe_model::OrderBy, bool)>> {
+    let ascending =
+        matches!(order, Some(Value::String(order)) if order.eq_ignore_ascii_case(b"asc"));
+    let by = by.cloned().unwrap_or(Value::Null);
+    let unordered = matches!(by, Value::Bool(false) | Value::Array(_)) && by.is_empty();
+    if unordered || by.as_bytes() == Some(b"none") {
+        return None;
+    }
+    if query.meta.is_some() {
+        let keys: Vec<Vec<u8>> = match &by {
+            Value::Array(keys) => keys.iter().map(|(key, _)| key.to_php_string()).collect(),
+            by => by
+                .to_php_string()
+                .split(|&b| b == b' ')
+                .map(<[u8]>::to_vec)
+                .collect(),
+        };
+        let core = |key: &Vec<u8>| key.is_empty() || ORDER_KEYS.iter().any(|k| k.as_bytes() == key);
+        if !keys.iter().all(core) {
+            return None;
+        }
+    }
+    Some(order_by(&by, ascending, query))
+}
+
+/// `meta_query` as `WP_Meta_Query` reads it, `None` inside for no clause:
+/// first order clauses only, served as far as [`clause`] serves them; two
+/// negative clauses on one key with `AND`, which share a join, are not.
+fn meta_query(asked: &Value) -> Option<Option<MetaQuery>> {
+    let Value::Array(entries) = asked else {
+        return Some(None);
+    };
+    let mut clauses = Vec::new();
+    let mut negative = Vec::new();
+    // A list as `relation`, PHP's `TypeError` in `strtoupper()`, has no
+    // key: [`clause`] refuses it as it refuses a nested query.
+    for (_, entry) in entries {
+        if let Value::Array(fields) = entry {
+            let (clause, compare, raw) = clause(fields)?;
+            if ["!=", "NOT LIKE"].contains(&compare.as_str()) {
+                negative.push(raw);
+            }
+            clauses.push(clause);
+        }
+    }
+    let relation = lookup(entries, "relation").map(Value::to_php_string);
+    let any = relation.is_some_and(|relation| relation.eq_ignore_ascii_case(b"or"));
+    let mut seen = negative.iter().enumerate();
+    let shared = seen.any(|(i, key)| negative.iter().take(i).any(|k| k == key));
+    if !any && shared {
+        return None;
+    }
+    Some((!clauses.is_empty()).then_some(MetaQuery { any, clauses }))
+}
+
+/// A first order clause and its `compare` as `get_sql_for_clause()` reads
+/// it: a string `key`, `CHAR` values compared by `=`, `!=`, `LIKE`, `NOT
+/// LIKE`, `REGEXP`, `RLIKE`, `NOT REGEXP` or `EXISTS`, to a string or an
+/// integer.
+fn clause(fields: &[(Key, Value)]) -> Option<(MetaClause, String, Vec<u8>)> {
+    let get = |name| lookup(fields, name);
+    let Some(Value::String(key)) = get("key") else {
+        return None;
+    };
+    let cast = get("type").filter(|cast| !cast.is_empty());
+    if get("compare_key").is_some()
+        || get("type_key").is_some()
+        || cast.is_some_and(|cast| !cast.to_php_string().eq_ignore_ascii_case(b"char"))
+    {
+        return None;
+    }
+    let value =
+        get("value").filter(|value| !matches!(value, Value::Array(list) if list.is_empty()));
+    // Without `compare`, a list value is `IN`, which a list refuses below.
+    let compare = get("compare").filter(|compare| !matches!(compare, Value::Null));
+    let compare = compare.map_or(Vec::new(), Value::to_php_string);
+    let compare = String::from_utf8_lossy(&compare).to_ascii_uppercase();
+    // `=`, `EXISTS` with a value, and an unknown comparison or none.
+    let served = match compare.as_str() {
+        "!=" => Some(MetaCompare::NotEqual),
+        "LIKE" => Some(MetaCompare::Like),
+        "NOT LIKE" => Some(MetaCompare::NotLike),
+        "REGEXP" | "RLIKE" => Some(MetaCompare::Regexp),
+        "NOT REGEXP" => Some(MetaCompare::NotRegexp),
+        "IN" | "NOT IN" | "BETWEEN" | "NOT BETWEEN" | "NOT EXISTS" | ">" | ">=" | "<" | "<=" => {
+            None
+        }
+        _ => Some(MetaCompare::Equal),
+    }?;
+    let value = match value {
+        None => None,
+        Some(Value::String(value)) => Some(php_trim(value).to_vec()),
+        Some(Value::Int(value)) => Some(value.to_string().into_bytes()),
+        Some(_) => return None,
+    };
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let clause = MetaClause {
+        key: text(php_trim(key)),
+        value: value.map(|value| (served, text(&value))),
+    };
+    Some((clause, compare, key.clone()))
+}
+
+#[cfg(test)]
+mod tests;

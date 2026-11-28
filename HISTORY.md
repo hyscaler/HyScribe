@@ -3,7 +3,12 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
-## 2026-11-28: v0.2.0-rc.2 in place of rc.1
+## 2026-11-28: Extension queries, mail and inline styles served
+
+- The host calls `query.posts`, `query.get-post`, `mail.send` and `assets.add-inline`, in the WIT since SDK 0.1, answered `failed` on a live site, which the plugin ports wait on. They are served without a WIT change ([ADR 0022](docs/adr/0022-extension-host.md), amendment of 2026-11-28): `WP_Query` through the post query the front end uses, read in the page view's or the action's transaction, with `post_status`, paging, the order, `title`, `meta_query` (first order clauses, `REGEXP` among the comparisons), `no_found_rows` and sticky posts as `WP_Query::get_posts()` reads them; `get_post()`; `wp_mail()` through the mail transport of ADR 0016; and `wp_add_inline_style()` on an extension's stylesheet. What is not ported answers `failed` as not served, as listed in docs/EXTENSIONS.md
+- Security: every meta key a query names needs the manifest's meta grant, as reading the meta does; inline styles go through the escaping WordPress 7.1.3 gives `</style>` inside them
+- Checked against PHP: the test extension's new routes and the plugin it stands in for run the same fourteen queries, `get_post()` and `wp_mail()` for a visitor and each role (`reference/rest/extension.list` over `extension.sql`), and the inline styles against `reference/inline-styles/golden.php`
+- An action's extensions now answer `is_admin()` as true, as PHP's activation runs in the admin
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.
 - Published as a pre-release the same day with archives for Linux, macOS and Windows; its container image, the first, went to Docker Hub and GHCR for amd64 and arm64 under `0.2.0-rc.2` only.

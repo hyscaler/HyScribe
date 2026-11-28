@@ -10,11 +10,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use hyscribe_db::{Write, Writer};
+use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
 };
 use hyscribe_fetch::{Args, Client};
+use hyscribe_mail::{Mail, Mailer};
+use hyscribe_model::PostQuery;
 use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_write::options::{
@@ -28,6 +30,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
 
+mod query;
 mod theme;
 pub(crate) use theme::{Failed, Theme};
 
@@ -113,15 +116,21 @@ impl Viewer {
     }
 }
 
+/// The mail transport of an extension's `wp_mail()`, and the runtime that
+/// sends through it.
+struct Mailing(Arc<Mailer>, Handle);
+
 /// The site an extension's host calls reach, once their grants are
 /// checked: where their database calls run, how they fetch, what the
-/// active theme's calls answer from and the admin page's settings fields.
+/// active theme's calls answer from, the admin page's settings fields,
+/// who asks and how they mail.
 struct Live(
     Through,
     Option<Outbound>,
     Arc<Theme>,
     Arc<Fields>,
     Arc<Viewer>,
+    Option<Mailing>,
 );
 
 fn failed(err: impl std::fmt::Debug) -> String {
@@ -170,6 +179,66 @@ fn meta(kind: ObjectKind) -> Meta {
 /// An optional value as PHP's meta functions default it: `''`.
 fn or_empty(value: Option<Value>) -> Value {
     value.unwrap_or(Value::String(Vec::new()))
+}
+
+/// A post as `query` hands it to a component.
+fn record(post: hyscribe_model::Post) -> Post {
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Post {
+        id: post.id,
+        post_type: post.post_type,
+        status: post.status,
+        author: post.author,
+        parent: post.parent,
+        menu_order: i32::try_from(post.menu_order).unwrap_or(i32::MAX),
+        name: text(post.name),
+        title: text(post.title),
+        content: text(post.content),
+        excerpt: text(post.excerpt),
+        date_gmt: post.date_gmt,
+        modified_gmt: post.modified_gmt,
+    }
+}
+
+/// `query`'s posts, `found_posts` and `max_num_pages` as `WP_Query` sets
+/// them: none counted when it found no post or was told not to, every
+/// post found without paging.
+async fn found_posts(write: &mut Write<'_>, asked: query::Asked) -> Result<Found, DbError> {
+    let posts = write.query_posts(&asked.query).await?;
+    let (total, max_pages) = match asked.per_page {
+        _ if !asked.counted || posts.is_empty() => (0, 0),
+        Some(per_page) => {
+            let total = write.count_query_posts(&asked.query).await?;
+            let pages = total.div_ceil(per_page.into());
+            (total, u32::try_from(pages).unwrap_or(u32::MAX))
+        }
+        None => (u64::try_from(posts.len()).unwrap_or(u64::MAX), 0),
+    };
+    let posts = posts.into_iter().map(record).collect();
+    Ok(Found {
+        posts,
+        total,
+        max_pages,
+    })
+}
+
+/// `wp_mail()`'s arguments as one message: the recipients and headers of
+/// lists joined as `wp_mail()` splits them from text; `None` for a
+/// recipient with a comma or a header with a line break, which PHP takes
+/// whole, and for attachments, which the transport does not send.
+fn wp_mail_args(message: &Message) -> Option<Mail> {
+    let split = message.to.iter().any(|to| to.contains(','));
+    let broken = message.headers.iter().any(|h| h.contains(['\r', '\n']));
+    if split || broken || !message.attachments.is_empty() {
+        return None;
+    }
+    let headers: String = message.headers.iter().map(|h| format!("{h}\n")).collect();
+    Some(Mail {
+        to: message.to.join(",").into_bytes(),
+        subject: message.subject.clone().into_bytes(),
+        message: message.body.clone().into_bytes(),
+        headers: headers.into_bytes(),
+    })
 }
 
 impl Live {
@@ -410,12 +479,49 @@ impl hyscribe_ext::Site for Live {
         ["post", "page", "attachment"].contains(&post_type)
     }
 
-    fn query(&self, _: &Value) -> Result<Found, String> {
-        Err(UNSERVED.into())
+    /// `new WP_Query( $args )`, which queries nothing for empty arguments.
+    fn query(&self, args: &Value) -> Result<Found, String> {
+        if args.is_empty() {
+            return Ok(Found::default());
+        }
+        let asker = query::Asker {
+            admin: self.2.admin(),
+            user: self.4.user(),
+            private_posts: self.4.can("read_private_posts", &[]),
+            private_pages: self.4.can("read_private_pages", &[]),
+        };
+        let args = args.clone();
+        let asked: Work<_, _> = Box::new(move |write| {
+            Box::pin(async move {
+                let per_page = get_option(write, "posts_per_page").await?;
+                let sticky = get_option(write, "sticky_posts").await?;
+                let per_page = per_page.to_php_string();
+                match query::wp_query(&args, &asker, (&per_page, &sticky)) {
+                    Some(asked) => found_posts(write, asked).await.map(Some),
+                    None => Ok(None),
+                }
+            })
+        });
+        self.ask(asked)
+            .and_then(|found| found.ok_or(UNSERVED.to_string()))
     }
 
-    fn post(&self, _: u64) -> Result<Option<Post>, String> {
-        Err(UNSERVED.into())
+    /// `get_post( $id )`, as it reads a post of any type and status; the
+    /// global post of an ID 0 is not served.
+    fn post(&self, id: u64) -> Result<Option<Post>, String> {
+        if id == 0 {
+            return Err(UNSERVED.into());
+        }
+        let query = PostQuery {
+            include: Some(vec![id]),
+            statuses_out: Some(Vec::new()),
+            limit: 1,
+            ..PostQuery::default()
+        };
+        let got: Work<_, _> =
+            Box::new(move |write| Box::pin(async move { write.query_posts(&query).await }));
+        self.ask(got)
+            .map(|posts| posts.into_iter().next().map(record))
     }
 
     fn schedule(&self, _: i64, _: Option<&str>, _: &str, _: &[Value]) -> Result<(), String> {
@@ -431,8 +537,15 @@ impl hyscribe_ext::Site for Live {
         None
     }
 
-    fn mail(&self, _: &Message) -> Result<bool, String> {
-        Err(UNSERVED.into())
+    /// `wp_mail()` through the site's transport, waiting for the relay as
+    /// PHP does; from an action, which sends its mail once it commits, not
+    /// served.
+    fn mail(&self, message: &Message) -> Result<bool, String> {
+        let (Some(Mailing(mailer, handle)), Some(mail)) = (&self.5, wp_mail_args(message)) else {
+            return Err(UNSERVED.into());
+        };
+        let sent = mailer.wp_mail(mail, "extension", true);
+        Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
     }
 
     /// The REST request's user in an extension's route; elsewhere not
@@ -477,8 +590,10 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue(kind, handle)
     }
 
-    fn add_inline(&self, _: AssetKind, _: &str, _: &str, _: bool) -> Result<(), String> {
-        Err(UNSERVED.into())
+    /// `wp_add_inline_style()`; a style has no position, so `before` is
+    /// a script's only.
+    fn add_inline(&self, kind: AssetKind, handle: &str, data: &str, _: bool) -> Result<(), String> {
+        self.2.add_inline(kind, handle, data)
     }
 
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
@@ -552,6 +667,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             theme.clone(),
             fields.clone(),
             viewer.clone(),
+            Some(Mailing(site.mailer.clone(), Handle::current())),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -614,9 +730,10 @@ impl Acted {
         let live = Live(
             Through::Action(sender.clone()),
             None,
+            Arc::new(Theme::new(true)),
             Arc::default(),
             Arc::default(),
-            Arc::default(),
+            None,
         );
         let request = make(Arc::new(live))?;
         Ok(Acted {

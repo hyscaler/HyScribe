@@ -937,6 +937,81 @@ async fn styles_are_served_as_far_as_ported() {
     .unwrap();
 }
 
+/// PHP's stylesheets with `wp_add_inline_style()`'s code,
+/// `reference/inline-styles/golden.php`.
+const INLINE: &str = include_str!("../../../tests/golden/inline-styles.tsv");
+
+/// An extension's style prints the inline code added to it as
+/// `wp_print_styles()` prints it, its `<style>` tags taken out, empty code
+/// and `0` left out, code added before it was enqueued or after; inline
+/// scripts and styles no extension registered are not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn inline_styles_print_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            HELLO_THEME_JSON,
+            None,
+        ));
+        let mut cases = 0;
+        for line in INLINE.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let &[name, codes, php] = fields.as_slice() else {
+                panic!("{line}");
+            };
+            let codes = String::from_utf8(hyscribe_testkit::unhex(codes)).unwrap();
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            let handle = format!("ext-{name}");
+            let theme = Theme::default();
+            let style = Asset {
+                kind: AssetKind::Style,
+                handle: handle.clone(),
+                src: "a.css".into(),
+                deps: Vec::new(),
+                version: Some("1.0".into()),
+                placement: "all".into(),
+            };
+            theme.register_asset("hyscribe-test", &style).unwrap();
+            let mut codes = codes.split('\u{1f}');
+            let first = codes.next().unwrap();
+            theme.add_inline(AssetKind::Style, &handle, first).unwrap();
+            theme.begin((&site, &request), &[], ("", Some(global.clone())));
+            theme.enqueue(AssetKind::Style, &handle).unwrap();
+            for code in codes {
+                theme.add_inline(AssetKind::Style, &handle, code).unwrap();
+            }
+            let head = ThemeCall::Print("wp_head".into(), Vec::new());
+            let Ok(Value::String(printed)) = theme.answer(&head) else {
+                panic!("no head");
+            };
+            let printed = String::from_utf8(printed).unwrap();
+            assert!(printed.contains(&php), "{name}: {printed}");
+            let inline = format!("{handle}-inline-css");
+            assert_eq!(printed.contains(&inline), php.contains(&inline), "{name}");
+            cases += 1;
+        }
+        assert_eq!(cases, 11);
+        let theme = Theme::default();
+        let unserved = Err(UNSERVED.to_string());
+        assert_eq!(
+            theme.add_inline(AssetKind::Style, "nobody", "a{}"),
+            unserved
+        );
+        let script = Asset {
+            kind: AssetKind::Style,
+            handle: "s".into(),
+            src: "s.css".into(),
+            deps: Vec::new(),
+            version: None,
+            placement: String::new(),
+        };
+        theme.register_asset("x", &script).unwrap();
+        assert_eq!(theme.add_inline(AssetKind::Script, "s", "var a;"), unserved);
+    })
+    .await
+    .unwrap();
+}
+
 /// Hello's setup calls are taken as PHP takes them: `register_nav_menus()`
 /// adds `menus` and `add_editor_style()` adds `editor-style`, once each;
 /// `is_admin()` answers outside a page, true for an admin request.

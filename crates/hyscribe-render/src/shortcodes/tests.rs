@@ -523,6 +523,9 @@ fn an_extension_filters_the_content_among_core_s_callbacks() {
     let off = [("wptexturize", 10), ("wpautop", 10)];
     let raw = built(&off, "<p>x</p>");
     assert_eq!(raw, "<p>x</p>\n\n\"ext\" -- <b>ext</b><i>rendered</i>");
+    // The home URL is not insecure here, so taking its callback off changes nothing.
+    let same = built(&[("wp_replace_insecure_home_url", 10)], "x");
+    assert_eq!(same, built(&[], "x"));
     // It runs after `do_blocks()` and not before.
     let blocked = built(&[], "<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->");
     assert!(

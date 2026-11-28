@@ -410,8 +410,9 @@ fn core_filter(
             "{function} at {priority} is not a callback of core's on {hook} that an extension may change"
         )));
     }
-    let (_, shared, _) = state.live()?;
-    Ok(shared.set_core_removed((hook, function, priority), remove))
+    state
+        .live()
+        .map(|(_, shared, _)| shared.set_core_removed((hook, function, priority), remove))
 }
 
 fn chain(state: &mut State, hook: String) -> Result<(u64, Vec<Link>), SdkError> {

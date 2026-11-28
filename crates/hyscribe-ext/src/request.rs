@@ -154,9 +154,8 @@ impl Request {
     ) -> Value {
         let at = |entry: &(usize, usize)| self.0.extensions.hook(*entry).map(|h| h.priority);
         for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
-            if let Some(priority) = entries.first().and_then(at) {
-                value = core(Some(priority), value);
-            }
+            let priority = entries.first().and_then(at).unwrap_or_default();
+            value = core(Some(priority), value);
             let mut all = vec![value.clone()];
             all.extend_from_slice(args);
             self.0.fire(hook, entries, &mut all, Fired::Filter);

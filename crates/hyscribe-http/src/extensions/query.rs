@@ -286,19 +286,15 @@ fn meta_query(asked: &Value) -> Option<Option<MetaQuery>> {
     };
     let mut clauses = Vec::new();
     let mut negative = Vec::new();
-    for (key, entry) in entries {
-        let relation = *key == Key::String(b"relation".to_vec());
-        match entry {
-            // `strtoupper()` of a list is PHP's `TypeError`.
-            Value::Array(_) if relation => return None,
-            Value::Array(fields) => {
-                let (clause, compare, raw) = clause(fields)?;
-                if ["!=", "NOT LIKE"].contains(&compare.as_str()) {
-                    negative.push(raw);
-                }
-                clauses.push(clause);
+    // A list as `relation`, PHP's `TypeError` in `strtoupper()`, has no
+    // key: [`clause`] refuses it as it refuses a nested query.
+    for (_, entry) in entries {
+        if let Value::Array(fields) = entry {
+            let (clause, compare, raw) = clause(fields)?;
+            if ["!=", "NOT LIKE"].contains(&compare.as_str()) {
+                negative.push(raw);
             }
-            _ => {}
+            clauses.push(clause);
         }
     }
     let relation = lookup(entries, "relation").map(Value::to_php_string);
@@ -329,13 +325,12 @@ fn clause(fields: &[(Key, Value)]) -> Option<(MetaClause, String, Vec<u8>)> {
     }
     let value =
         get("value").filter(|value| !matches!(value, Value::Array(list) if list.is_empty()));
-    let compare = match get("compare").filter(|compare| !matches!(compare, Value::Null)) {
-        Some(compare) => String::from_utf8_lossy(&compare.to_php_string()).to_ascii_uppercase(),
-        None if matches!(value, Some(Value::Array(_))) => "IN".into(),
-        None => "=".into(),
-    };
+    // Without `compare`, a list value is `IN`, which a list refuses below.
+    let compare = get("compare").filter(|compare| !matches!(compare, Value::Null));
+    let compare = compare.map_or(Vec::new(), Value::to_php_string);
+    let compare = String::from_utf8_lossy(&compare).to_ascii_uppercase();
+    // `=`, `EXISTS` with a value, and an unknown comparison or none.
     let served = match compare.as_str() {
-        "=" | "EXISTS" => Some(MetaCompare::Equal),
         "!=" => Some(MetaCompare::NotEqual),
         "LIKE" => Some(MetaCompare::Like),
         "NOT LIKE" => Some(MetaCompare::NotLike),

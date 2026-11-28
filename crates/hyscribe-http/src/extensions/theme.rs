@@ -38,6 +38,8 @@ struct State {
     supports: Vec<String>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
+    /// `wp_add_inline_style()`'s code, by handle, in the order added.
+    inline: Vec<(String, String)>,
     page: Option<Arc<Page>>,
 }
 
@@ -91,6 +93,11 @@ impl Theme {
         }))
     }
 
+    /// Whether the request is the admin's, where `is_admin()` is true.
+    pub(crate) fn admin(&self) -> bool {
+        lock(&self.0).admin
+    }
+
     /// `add_theme_support( $feature )`, once.
     fn support(&self, feature: &str) -> Result<Value, String> {
         let supports = &mut lock(&self.0).supports;
@@ -111,7 +118,7 @@ impl Theme {
             ThemeCall::EditorStyle(_) => self.support("editor-style"),
             ThemeCall::ContentWidth(_) => Ok(Value::Null),
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
-                Ok(Value::Bool(lock(&self.0).admin))
+                Ok(Value::Bool(self.admin()))
             }
             ThemeCall::HavePosts => self.on_page(&|classic, _, shared| {
                 Ok(Value::Bool(classic.have_posts(&shared.request)))
@@ -253,10 +260,12 @@ impl Theme {
     /// `wp_enqueue_script()` of a script core registers, on the page; as
     /// in PHP, a handle no one registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
-        let (page, registered) = {
+        let (page, registered, after) = {
             let state = lock(&self.0);
             let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
-            (state.page.clone().ok_or(NO_PAGE)?, found.cloned())
+            let after = state.inline.iter().filter(|(h, _)| h == handle);
+            let after = after.map(|(_, css)| css.clone()).collect();
+            (state.page.clone().ok_or(NO_PAGE)?, found.cloned(), after)
         };
         let mut enqueued = lock(&page.enqueued);
         match (kind, registered) {
@@ -273,9 +282,39 @@ impl Theme {
                     handle: handle.into(),
                     href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
                     version: asset.version,
+                    after,
                 });
             }
             (AssetKind::Style, None) => {}
+        }
+        Ok(())
+    }
+
+    /// `wp_add_inline_style()` of a style an extension registered: printed
+    /// after it, from the next time it prints. Inline scripts, and styles
+    /// core registers, are not served.
+    pub(crate) fn add_inline(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        data: &str,
+    ) -> Result<(), String> {
+        let page = {
+            let mut state = lock(&self.0);
+            let registered = state.assets.iter().any(|(_, a)| a.handle == handle);
+            if kind == AssetKind::Script || !registered {
+                return Err(UNSERVED.into());
+            }
+            let css = inline_css(data);
+            // `WP_Styles::add_inline_style()` takes no empty code.
+            if css.is_empty() || css == "0" {
+                return Ok(());
+            }
+            state.inline.push((handle.into(), css.clone()));
+            state.page.clone().map(|page| (page, css))
+        };
+        if let Some((page, css)) = page {
+            lock(&page.enqueued).add_inline_style(handle, &css);
         }
         Ok(())
     }
@@ -323,6 +362,25 @@ impl Theme {
         let rendered = rendered.map_err(Failed::Theme)?;
         Ok(hoist(&rendered, &page.enqueued, &page.hole))
     }
+}
+
+/// `wp_add_inline_style()`'s `$data`: with `</style>` in it, what is inside
+/// `#<style[^>]*>(.*)</style>#is` taken out of its tags, and trimmed.
+fn inline_css(data: &str) -> String {
+    let lower = data.to_ascii_lowercase();
+    if !lower.contains("</style>") {
+        return data.into();
+    }
+    let inner = |open: usize| {
+        let end = open + lower.get(open..).unwrap_or_default().find('>')? + 1;
+        let close = end + lower.get(end..).unwrap_or_default().rfind("</style>")?;
+        let part = |range: std::ops::Range<usize>| data.get(range).unwrap_or_default();
+        let rest = data.get(close + 8..).unwrap_or_default();
+        Some([part(0..open), part(end..close), rest].concat())
+    };
+    let replaced = lower.find("<style").and_then(inner);
+    let replaced = replaced.unwrap_or_else(|| data.into());
+    String::from_utf8_lossy(hyscribe_phpser::php_trim(replaced.as_bytes())).into_owned()
 }
 
 /// `get_header()`, `get_footer()`, `get_sidebar()` and `get_template_part()`:

@@ -988,9 +988,11 @@ async fn the_extension_s_admin_pages_are_php_s() {
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it
 /// stands in for answers them (`reference/rest/extension.list`), user 1
 /// taking each role in turn: the routes, their arguments, permissions, an
-/// option saved through them and a fatal error's page. PHP's JSON for the
-/// fatal error carries the PHP error too, which an extension has none of;
-/// the requests under pretty permalinks are replayed by `hyscribe-rest`.
+/// option saved through them, a fatal error's page, and its queries over
+/// `extension.sql`'s posts, `get_post()` and `wp_mail()`, whose message
+/// reaches the transport. PHP's JSON for the fatal error carries the PHP
+/// error too, which an extension has none of; the requests under pretty
+/// permalinks are replayed by `hyscribe-rest`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_extension_s_rest_routes_are_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
@@ -1002,6 +1004,13 @@ async fn the_extension_s_rest_routes_are_php_s() {
     hyscribe_testkit::writes::load_default_install(&config)
         .await
         .unwrap();
+    let state = include_str!("../../../../../../reference/rest/extension.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap().to_string();
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(state))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     let open = async || {
         Writer::open(&config, hyscribe_config::Mode::Primary)
             .await
@@ -1010,6 +1019,10 @@ async fn the_extension_s_rest_routes_are_php_s() {
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let recorder = std::sync::Arc::new(crate::mail::tests::Recorder::default());
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let (site, _) = site.with_mail(&Default::default(), recorder.clone());
+    let site = std::sync::Arc::new(site);
     let folder = plugins.path().join("hyscribe-test");
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
@@ -1097,8 +1110,16 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 38);
+    assert_eq!(seen, 6 * 57);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));
+    // `wp_mail()`'s lists, joined as it splits its text arguments.
+    let mail = hyscribe_mail::Mail {
+        to: b"a@example.test,Bee <b@example.test>".to_vec(),
+        subject: b"Hello".to_vec(),
+        message: b"Hi there".to_vec(),
+        headers: b"Cc: c@example.test\nReply-To: r@example.test\n".to_vec(),
+    };
+    assert_eq!(recorder.taken(), vec![mail; 6]);
 }

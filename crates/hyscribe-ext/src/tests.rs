@@ -595,6 +595,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/fail",
             "/ext/v1/made",
             "/ext/v1/trap",
+            "/ext/v1/query/(?P<case>[a-z-]+)",
+            "/ext/v1/post/(?P<id>\\d+)",
+            "/ext/v1/mail",
         ]
     );
     assert_eq!(
@@ -685,7 +688,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
 }
 
 #[test]
-fn queries_read_public_and_granted_post_types() -> Result<(), Fault> {
+fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
@@ -698,6 +701,11 @@ fn queries_read_public_and_granted_post_types() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Err(SdkError::Invalid("query variables are an object"))"#,
         r#"Err(SdkError::Invalid("not JSON"))"#,
+        "Ok(([1, 2], 3, 1))",
+        r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
+        r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
+        r#"Err(SdkError::Invalid("a meta key is a string"))"#,
+        "Ok(([1, 2], 3, 1))",
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",
@@ -879,7 +887,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 9);
+    assert_eq!(routes.len(), 12);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);

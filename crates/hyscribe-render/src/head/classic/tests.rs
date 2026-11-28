@@ -11,6 +11,7 @@ fn link(handle: &str) -> Link {
         handle: handle.into(),
         href: format!("http://x/{handle}.css"),
         version: None,
+        after: Vec::new(),
     }
 }
 
@@ -65,6 +66,28 @@ fn a_handle_is_enqueued_once() {
     enqueued.enqueue_script("comment-reply");
     assert_eq!(enqueued.styles, [Queued::Link(link("a"))]);
     assert_eq!(enqueued.assets().scripts, ["comment-reply"]);
+}
+
+/// An inline style joins its handle's queued stylesheet, not another's or
+/// core's.
+#[test]
+fn an_inline_style_joins_its_handle() {
+    let mut enqueued = Enqueued::default();
+    enqueued.style(Queued::Core("wp-emoji-styles"));
+    enqueued.enqueue_style(link("a"));
+    enqueued.enqueue_style(link("b"));
+    enqueued.add_inline_style("b", "b{}");
+    enqueued.add_inline_style("wp-emoji-styles", "x{}");
+    let b = Link {
+        after: vec!["b{}".into()],
+        ..link("b")
+    };
+    let queued = [
+        Queued::Core("wp-emoji-styles"),
+        Queued::Link(link("a")),
+        Queued::Link(b),
+    ];
+    assert_eq!(enqueued.styles, queued);
 }
 
 /// A site that writes nothing makes no lookup.

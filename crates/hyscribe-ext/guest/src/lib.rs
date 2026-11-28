@@ -83,6 +83,9 @@ hyscribe_sdk::callbacks! {
         Upper => upper,
         Valid => valid,
         Made => made,
+        Queried => queried,
+        GotPost => got_post,
+        Mailed => mailed,
     }
 }
 
@@ -313,6 +316,95 @@ fn made(args: Vec<Value>) -> Answer {
     let data = json::object(&[("saved", &json::string(&saved))]);
     let headers = [("Location", "http://example.test/made"), ("X-WP-Total", "2")];
     Ok(rest::response(201, &headers, &data))
+}
+
+/// The queries of `/query/<case>`, as the plugin it stands in for runs
+/// them: the same query variables, as JSON.
+const QUERIES: [(&str, &str); 14] = [
+    ("empty", "{}"),
+    ("default", r#"{"post_type":"post"}"#),
+    ("any-page", r#"{"post_type":"page","post_status":"any","posts_per_page":1,"offset":0,"orderby":"ID","order":"ASC"}"#),
+    ("paged", r#"{"post_type":["post","page"],"post_status":"publish,draft","posts_per_page":2,"paged":2,"orderby":"title","order":"ASC"}"#),
+    ("all", r#"{"post_type":"page","posts_per_page":-1,"orderby":"menu_order title"}"#),
+    ("title", r#"{"post_type":"page","post_status":"any","title":" privacy policy "}"#),
+    ("regexp", r#"{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"REGEXP","value":"^ab"}]}"#),
+    ("meta-or", r#"{"post_type":["post","page"],"post_status":"any","orderby":"ID","order":"ASC","meta_query":{"relation":"or","a":{"key":"_ext_hash","value":"xyz"},"b":{"key":"_ext_note","compare":"like","value":"_b%"}}}"#),
+    ("meta-not", r#"{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"NOT REGEXP","value":"^abc"},{"key":"_ext_hash","compare":"!=","value":"zzz"}]}"#),
+    ("meta-exists", r#"{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"EXISTS"}],"no_found_rows":true}"#),
+    ("meta-like", r#"{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"NOT LIKE","value":"world"}]}"#),
+    ("trash", r#"{"post_type":"page","post_status":"trash"}"#),
+    ("bogus", r#"{"post_status":"bogus","posts_per_page":"2"}"#),
+    ("nopaging", r#"{"nopaging":true,"posts_per_page":1,"post_status":["publish","PRIVATE"]}"#),
+];
+
+/// A post as the plugin answers it: its fields in `WP_Post`'s order.
+fn post_json(post: &query::Post) -> String {
+    let text = [&post.name, &post.title, &post.content, &post.excerpt, &post.date_gmt];
+    let text: Vec<String> = text.iter().map(|text| json::string(text)).collect();
+    format!(
+        "[{},{},{},{},{},{},{},{}]",
+        post.id,
+        json::string(&post.post_type),
+        json::string(&post.status),
+        post.author,
+        post.parent,
+        post.menu_order,
+        text.join(","),
+        json::string(&post.modified_gmt),
+    )
+}
+
+/// The request's JSON, as the host hands it to a route's callback.
+fn request(args: &[Value]) -> &str {
+    match args.first() {
+        Some(Value::Json(request)) => request,
+        _ => "",
+    }
+}
+
+/// `GET /query/<case>`: the case's `WP_Query`, its posts, `found_posts`
+/// and `max_num_pages`.
+fn queried(args: Vec<Value>) -> Answer {
+    let case = param(request(&args), "case");
+    let Some((_, vars)) = QUERIES.iter().find(|(name, _)| *name == case) else {
+        return Ok(rest::error("ext_case", "No such case.", 404));
+    };
+    let found = match raw_query::posts(vars) {
+        Ok(found) => found,
+        Err(e) => return Ok(rest::error("ext_query", &why(e), 500)),
+    };
+    let posts: Vec<String> = found.posts.iter().map(post_json).collect();
+    let posts = format!("[{}]", posts.join(","));
+    let (total, max) = (format!("{}", found.total), format!("{}", found.max_pages));
+    Ok(Value::Json(json::object(&[("posts", &posts), ("total", &total), ("max", &max)])))
+}
+
+/// `GET /post/<id>`: `get_post( $id )`, its post null for none.
+fn got_post(args: Vec<Value>) -> Answer {
+    let id = param(request(&args), "id").parse().unwrap_or_default();
+    match query::get_post(id) {
+        Ok(post) => {
+            let post = post.as_ref().map_or("null".into(), post_json);
+            Ok(Value::Json(json::object(&[("post", &post)])))
+        }
+        Err(e) => Ok(rest::error("ext_query", &why(e), 500)),
+    }
+}
+
+/// `POST /mail`: `wp_mail()` of a message to two recipients, one named,
+/// with two headers, and what it answered.
+fn mailed(_: Vec<Value>) -> Answer {
+    let message = Message {
+        to: vec!["a@example.test".into(), "Bee <b@example.test>".into()],
+        subject: "Hello".into(),
+        body: "Hi there".into(),
+        headers: vec!["Cc: c@example.test".into(), "Reply-To: r@example.test".into()],
+        attachments: Vec::new(),
+    };
+    match mail::send(&message) {
+        Ok(sent) => Ok(Value::Json(json::object(&[("sent", if sent { "true" } else { "false" })]))),
+        Err(e) => Ok(rest::error("ext_mail", &why(e), 500)),
+    }
 }
 
 fn render(args: Vec<Value>) -> Answer {
@@ -573,6 +665,11 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(Query::new().var("fail", "1").posts()),
         &ids(raw_query::posts("5")),
         &ids(raw_query::posts("{")),
+        &ids(raw_query::posts(r#"{"meta_query":[{"key":"_ext_hash"},{"relation":"OR","x":{"key":["_ext","_ext_a"]}}],"meta_key":"_ext"}"#)),
+        &ids(raw_query::posts(r#"{"meta_query":{"a":{"b":{"key":"_secret"}}}}"#)),
+        &ids(raw_query::posts(r#"{"meta_key":["_ext","_secret"]}"#)),
+        &ids(raw_query::posts(r#"{"meta_query":[{"key":5}]}"#)),
+        &ids(raw_query::posts(r#"{"meta_query":"x"}"#)),
         &post(1),
         &post(3),
         &post(9),
@@ -929,7 +1026,7 @@ fn routes() -> Result<(), SdkError> {
     );
     let value = r#"{"value":{"type":"string"}}"#;
     let (open, echo) = (Cb::Permission, Cb::Route);
-    let each: [(&str, &[&str], Cb, Cb, &str); 9] = [
+    let each: [(&str, &[&str], Cb, Cb, &str); 12] = [
         ("/items", &["GET", "POST"], open, echo, items),
         ("/items/(?P<id>\\d+)", &["GET"], open, echo, id),
         ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, echo, id),
@@ -939,6 +1036,9 @@ fn routes() -> Result<(), SdkError> {
         ("/fail", &["GET"], open, Cb::Fail, "{}"),
         ("/made", &["POST"], open, Cb::Made, value),
         ("/trap", &["GET", "POST"], open, Cb::Trap, "{}"),
+        ("/query/(?P<case>[a-z-]+)", &["GET"], open, Cb::Queried, "{}"),
+        ("/post/(?P<id>\\d+)", &["GET"], open, Cb::GotPost, "{}"),
+        ("/mail", &["POST"], open, Cb::Mailed, "{}"),
     ];
     for (path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;

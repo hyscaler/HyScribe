@@ -684,12 +684,51 @@ fn post_types(args: &Value) -> Result<Vec<String>, SdkError> {
         .collect()
 }
 
+/// The meta keys a query names, `meta_key` and each `key` at any depth of
+/// `meta_query`, granted: a meta query reads values as `get_metadata()` does.
+fn meta_keys(state: &State, args: &[(Key, Value)]) -> Result<(), SdkError> {
+    if let Some(key) = lookup(args, "meta_key") {
+        meta_key(state, key)?;
+    }
+    lookup(args, "meta_query").map_or(Ok(()), |clauses| meta_clauses(state, clauses))
+}
+
+fn meta_clauses(state: &State, clauses: &Value) -> Result<(), SdkError> {
+    for (name, entry) in clauses.as_array().unwrap_or_default() {
+        if *name == Key::String(b"key".to_vec()) {
+            meta_key(state, entry)?;
+        } else {
+            meta_clauses(state, entry)?;
+        }
+    }
+    Ok(())
+}
+
+/// A clause's `key`: a name, or a list of them.
+fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
+    let keys = match key {
+        Value::Array(keys) => keys.iter().map(|(_, key)| key).collect(),
+        key => vec![key],
+    };
+    for key in keys {
+        let Value::String(key) = key else {
+            return Err(SdkError::Invalid("a meta key is a string".into()));
+        };
+        state
+            .grants
+            .meta(&String::from_utf8_lossy(key))
+            .map_err(denied)?;
+    }
+    Ok(())
+}
+
 fn query(state: &State, args: &str) -> Result<Found, SdkError> {
     let site = state.site()?;
     let args = json(args)?;
     for post_type in post_types(&args)? {
         state.readable(site, &post_type)?;
     }
+    meta_keys(state, args.as_array().unwrap_or_default())?;
     let mut found = site.query(&args).map_err(failed)?;
     found
         .posts

@@ -309,3 +309,9 @@ The routes `rest.register` records were held by the runtime and never served. SD
 - **Writes.** The host's calls keep their grants and run as in a page view, each in a transaction of its own, `failed` in shadow mode.
 - **Indexes.** An extension's namespace has its index, `get_namespace_index()` over its routes as `get_data_for_route()` describes them (no schema, so every context alike), and either kind of index answers the other's namespace through its `namespace` argument, as in PHP. The root index's `routes` and `namespaces` stay 501.
 - Not yet: batches including an extension's route (501), a route's own `validate_callback`, `show_in_index`, `allow_batch`, a route's schema, `_embed` of an extension's links and request headers beyond the content type.
+
+## Amendment: queries, mail and inline styles served (2026-11-28)
+
+- The `query`, `mail` and `assets.add-inline` calls of SDK 0.1 answered `failed` on a live site. They are served without a change to the WIT: a query through `hyscribe-db`'s post query, read inside the page view's or the action's transaction, `wp_mail()` through `hyscribe-mail`'s transport, and an inline style through the classic page's style queue, each as far as docs/EXTENSIONS.md lists and the rest `failed` as not served
+- A meta query reads meta values as `get_metadata()` does, so each key it names needs the `[meta] keys` grant, checked by the host before the query runs, beside the post types it names
+- An action's request is the admin's (`is_admin()` true), as PHP's activation runs in `wp-admin/plugins.php`; its mail is not served, since the action sends what it mails once it commits

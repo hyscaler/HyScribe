@@ -150,8 +150,7 @@ impl Renderer<'_> {
     /// but those an extension took off.
     fn content_stage(&mut self, priority: i32, content: &[u8], autop: bool, tags: bool) -> Vec<u8> {
         let site = self.context.site;
-        let on = |function: &str| !hooks::core_removed("the_content", function, priority);
-        let autop = autop && on("wpautop");
+        let autop = autop && !hooks::core_removed("the_content", "wpautop", priority);
         let autop_restored = self.autop_restored;
         let autop_at = |restored: bool, content: Vec<u8>| {
             if autop && restored == autop_restored {
@@ -160,54 +159,64 @@ impl Renderer<'_> {
                 content
             }
         };
-        let mut content = content.to_vec();
+        let content = content.to_vec();
+        let off = |function: &str| hooks::core_removed("the_content", function, priority);
         match priority {
             10 => {
-                if on("wptexturize") {
-                    content = wptexturize(&content, &CORE_SHORTCODE_TAGS);
-                }
-                content = autop_at(false, content);
-                if on("shortcode_unautop") {
-                    content = shortcode_unautop(&content, &CORE_SHORTCODE_TAGS);
-                }
-                if let Some(post) = self.attachment.clone() {
-                    let prepended = match self.video_attachment(&post) {
-                        Some(player) => [player, b"\n".to_vec()].concat(),
-                        None => prepend_attachment(
-                            site,
-                            &self.context.loading,
-                            &post,
-                            &self.audio_instances,
-                            &mut self.assets,
-                        ),
-                    };
-                    content = [prepended, content].concat();
-                }
-                if on("wp_replace_insecure_home_url") {
-                    content = replace_insecure_home_url(site, &content);
-                }
+                let content = unless(off("wptexturize"), content, |text| {
+                    wptexturize(&text, &CORE_SHORTCODE_TAGS)
+                });
+                let content = autop_at(false, content);
+                let content = unless(off("shortcode_unautop"), content, |text| {
+                    shortcode_unautop(&text, &CORE_SHORTCODE_TAGS)
+                });
+                let content = match self.attachment.clone() {
+                    Some(post) => {
+                        let prepended = match self.video_attachment(&post) {
+                            Some(player) => [player, b"\n".to_vec()].concat(),
+                            None => prepend_attachment(
+                                site,
+                                &self.context.loading,
+                                &post,
+                                &self.audio_instances,
+                                &mut self.assets,
+                            ),
+                        };
+                        [prepended, content].concat()
+                    }
+                    None => content,
+                };
+                let content = unless(off("wp_replace_insecure_home_url"), content, |text| {
+                    replace_insecure_home_url(site, &text)
+                });
                 autop_at(true, content)
             }
             11 => {
-                if on("capital_p_dangit") {
-                    content = capital_p_dangit(&content);
-                }
-                if !on("do_shortcode") {
-                    return content;
-                }
-                // `doing_filter( 'the_content' )` for the images shortcodes make.
-                let outer = std::mem::replace(&mut self.context.loading.in_the_content, true);
-                let content = self.do_shortcode(&content);
-                self.context.loading.in_the_content = outer;
-                content
+                let content = unless(off("capital_p_dangit"), content, |text| {
+                    capital_p_dangit(&text)
+                });
+                unless(off("do_shortcode"), content, |text| {
+                    // `doing_filter( 'the_content' )` for the images shortcodes make.
+                    let outer = std::mem::replace(&mut self.context.loading.in_the_content, true);
+                    let done = self.do_shortcode(&text);
+                    self.context.loading.in_the_content = outer;
+                    done
+                })
             }
-            12 if tags && on("wp_filter_content_tags") => {
-                wp_filter_content_tags(site, &self.context.loading, &content)
-            }
-            20 if on("convert_smilies") => site_smilies(site, &content),
-            _ => content,
+            12 => unless(off("wp_filter_content_tags") || !tags, content, |text| {
+                wp_filter_content_tags(site, &self.context.loading, &text)
+            }),
+            _ => unless(off("convert_smilies"), content, |text| {
+                site_smilies(site, &text)
+            }),
         }
     }
+}
+
+/// `content` as it is when `removed` (an extension took the callback off),
+/// else what `run` makes of it.
+fn unless(removed: bool, content: Vec<u8>, run: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    if removed { content } else { run(content) }
 }
 
 /// The priorities at which core adds callbacks to `the_content`: `autoembed`

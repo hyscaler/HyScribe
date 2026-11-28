@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::fixture::ThemeTestData;
+use crate::formatting::contains;
 use crate::head::{head_scripts, mediaelement_scripts};
 use crate::outbound::Hooks;
 use crate::shortcode::Shortcode;
@@ -483,7 +484,18 @@ impl hyscribe_model::hooks::Dispatch for Builder {
         core: &mut dyn FnMut(Option<i32>, Value) -> Value,
     ) -> Value {
         let value = core(Some(9), value);
-        let added = [&value.to_php_string()[..], b"\n\n\"ext\" -- <b>ext</b>"].concat();
+        // Whether `do_blocks()` ran before it: an extension at 9 comes after.
+        let rendered = !contains(&value.to_php_string(), b"<!-- wp:");
+        let seen = if rendered {
+            "<i>rendered</i>"
+        } else {
+            "<i>raw</i>"
+        };
+        let added = [
+            &value.to_php_string()[..],
+            format!("\n\n\"ext\" -- <b>ext</b>{seen}").as_bytes(),
+        ]
+        .concat();
         core(None, Value::String(added))
     }
 
@@ -505,12 +517,18 @@ fn built(removed: &[(&str, i32)], content: &str) -> String {
 fn an_extension_filters_the_content_among_core_s_callbacks() {
     let plain = built(&[], "<p>x</p>");
     assert!(
-        plain.contains("<p>x</p>\n<p>&#8220;ext&#8221; &#8212; <b>ext</b></p>"),
+        plain.contains("<p>x</p>\n<p>&#8220;ext&#8221; &#8212; <b>ext</b><i>rendered</i></p>"),
         "{plain}"
     );
     let off = [("wptexturize", 10), ("wpautop", 10)];
     let raw = built(&off, "<p>x</p>");
-    assert_eq!(raw, "<p>x</p>\n\n\"ext\" -- <b>ext</b>");
+    assert_eq!(raw, "<p>x</p>\n\n\"ext\" -- <b>ext</b><i>rendered</i>");
+    // It runs after `do_blocks()` and not before.
+    let blocked = built(&[], "<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->");
+    assert!(
+        blocked.contains("<i>rendered</i>") && !blocked.contains("wp:paragraph"),
+        "{blocked}"
+    );
     // Each callback core adds is skipped alone, where its work shows.
     let blocks = "<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->";
     let image = "<img src=\"http://127.0.0.1:8081/a.png\" width=\"10\" height=\"10\">";

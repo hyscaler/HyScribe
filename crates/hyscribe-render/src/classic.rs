@@ -7,24 +7,29 @@
 //! extension yet.
 
 use hyscribe_model::hooks::{apply_filters, do_action_printing};
-use hyscribe_phpser::{Value, is_empty_string};
+use hyscribe_phpser::{Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
 use crate::core_blocks::{custom_logo, logo};
 use crate::media::Loading;
-use crate::navigation::{NavMenu, NavMenuArgs, Printed, wp_nav_menu};
+use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
 use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
+mod navigation;
+mod sidebars;
 mod tags;
+
+pub use sidebars::Sidebar;
 
 /// A tag this host does not serve, or arguments it does not port.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unserved;
 
 /// What the template tags read: the block theme whose context posts take,
-/// the site, the page's request and `current_theme_supports()`.
+/// the site, the page's request, `current_theme_supports()` and what the
+/// classic theme registered.
 pub struct Scope<'a> {
     /// The block theme loaded.
     pub theme: &'a Theme,
@@ -34,6 +39,12 @@ pub struct Scope<'a> {
     pub request: &'a Request,
     /// `current_theme_supports()`.
     pub supports: &'a dyn Fn(&str) -> bool,
+    /// The menu locations `register_nav_menus()` registered.
+    pub menus: &'a [String],
+    /// The sidebars `register_sidebar()` registered, in order.
+    pub sidebars: &'a [Sidebar],
+    /// Whether the theme has a `theme.json`, `wp_theme_has_theme_json()`.
+    pub theme_json: bool,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -56,6 +67,8 @@ pub struct Classic {
     autop_restored: bool,
     /// The comments `comments_template()` set up.
     comments: Option<crate::core_blocks::Thread>,
+    /// The last number `wp_unique_id()` gave out, in the page's blocks too.
+    unique_id: u64,
 }
 
 impl Classic {
@@ -71,6 +84,7 @@ impl Classic {
             printed: Printed::default(),
             autop_restored: false,
             comments: None,
+            unique_id: 0,
         }
     }
 
@@ -112,13 +126,8 @@ impl Classic {
     }
 
     /// The conditional tag `name` with its arguments.
-    pub fn is(
-        &self,
-        site: &dyn Site,
-        request: &Request,
-        name: &str,
-        args: &[Value],
-    ) -> Result<bool, Unserved> {
+    pub fn is(&self, scope: &Scope<'_>, name: &str, args: &[Value]) -> Result<bool, Unserved> {
+        let (site, request) = (scope.site, scope.request);
         let kind = request
             .posts
             .first()
@@ -167,6 +176,19 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
+            "has_nav_menu" => match args {
+                [location] => {
+                    let location = location.to_php_string();
+                    let registered = scope.menus.iter().any(|menu| menu.as_bytes() == location);
+                    let has = registered && has_location(site, &location);
+                    apply_filters("has_nav_menu", has, &[&location])
+                }
+                _ => return Err(Unserved),
+            },
+            "is_active_sidebar" => match args {
+                [index] => sidebars::is_active_sidebar(site, index),
+                _ => return Err(Unserved),
+            },
             _ => return self.is_post(site, request, name, args),
         })
     }
@@ -191,7 +213,8 @@ impl Classic {
             // Its `loading` is given, so where it prints does not count.
             "the_custom_logo" => {
                 let options = ImageOptions::default();
-                custom_logo((site, request), theme.1, &self.loading, &options)
+                let unlink = supports("custom-logo/unlink-homepage-logo");
+                custom_logo((site, request), (theme.1, unlink), &self.loading, &options)
             }
             // The queried post's excerpt, the one field and post served.
             "get_post_field" => match args {
@@ -204,6 +227,10 @@ impl Classic {
             },
             "wp_strip_all_tags" => match args {
                 [text] => hyscribe_kses::wp_strip_all_tags(&text.to_php_string(), false),
+                _ => return Err(Unserved),
+            },
+            "dynamic_sidebar" => match args {
+                [index] => self.dynamic_sidebar(scope, index)?,
                 _ => return Err(Unserved),
             },
             _ => return self.print_tag(scope, name, args),
@@ -231,9 +258,35 @@ impl Classic {
             "get_queried_object_id" if args.is_empty() => {
                 Ok(Value::Int(request.queried_object_id as i64))
             }
+            "wp_unique_id" if args.len() < 2 => {
+                self.unique_id += 1;
+                let prefix = args.first().map(Value::to_php_string).unwrap_or_default();
+                Ok(Value::String(
+                    [prefix, self.unique_id.to_string().into()].concat(),
+                ))
+            }
+            "get_template_directory_uri" if args.is_empty() => {
+                Ok(Value::String(template_directory_uri(site, &self.theme.0)))
+            }
             _ => self.get_tag(scope, name, args),
         }
     }
+}
+
+/// `get_template_directory_uri()` of `template`: under the themes folder
+/// of `content_url()`, the `siteurl` option's `wp-content`, through the
+/// filters of each, as on a request whose scheme the option names.
+fn template_directory_uri(site: &dyn Site, template: &str) -> Vec<u8> {
+    let siteurl = site.option("siteurl").unwrap_or_default();
+    let path = b"/themes".to_vec();
+    let content = [&siteurl[..], b"/wp-content/themes"].concat();
+    let root = apply_filters("content_url", content, &[&path]);
+    let template = String::from_utf8_lossy(&rawurlencode(template.as_bytes())).replace("%2F", "/");
+    let args: [&dyn std::any::Any; 2] = [&siteurl, &template];
+    let root = apply_filters("theme_root_uri", root, &args);
+    let uri = [&root[..], b"/", template.as_bytes()].concat();
+    let args: [&dyn std::any::Any; 2] = [&template, &root];
+    apply_filters("template_directory_uri", uri, &args)
 }
 
 /// Whether `kind` is among the post types `is_singular( $post_types )`

@@ -511,10 +511,11 @@ fn admin_requests_are_hs_admin_s_and_wp_admin_s_php_files() {
     }
 }
 
-/// A request fires `after_setup_theme` once its extensions are loaded.
+/// A request fires `after_setup_theme`, then `widgets_init`, once its
+/// extensions are loaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_setup_theme_fires_for_the_extensions() {
     let ((), fired) = hyscribe_testkit::hooks::recorded(&[], after_setup_theme);
     let hooks: Vec<&str> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
-    assert_eq!(hooks, ["after_setup_theme"]);
+    assert_eq!(hooks, ["after_setup_theme", "widgets_init"]);
 }

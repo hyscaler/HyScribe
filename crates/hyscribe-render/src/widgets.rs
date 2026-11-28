@@ -20,7 +20,9 @@ use crate::core_blocks::calendar::request_calendar;
 use crate::core_blocks::tag_cloud::{TAXONOMIES, wp_tag_cloud};
 use crate::core_blocks::{comment_author_link, comment_link, prepared};
 use crate::date;
-use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, wptexturize};
+use crate::formatting::{
+    CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, sprintf, wptexturize,
+};
 use crate::head::json_hex_tag;
 use crate::media::Filter;
 use crate::pages::wp_list_pages;
@@ -148,11 +150,31 @@ pub fn core_widgets() -> impl Iterator<Item = &'static str> {
 
 /// The markup a widget is wrapped in: a sidebar's, or `the_widget()`'s.
 #[derive(Default)]
-struct Args {
-    before_widget: Vec<u8>,
-    after_widget: Vec<u8>,
-    before_title: Vec<u8>,
-    after_title: Vec<u8>,
+pub(crate) struct Args {
+    pub(crate) before_widget: Vec<u8>,
+    pub(crate) after_widget: Vec<u8>,
+    pub(crate) before_title: Vec<u8>,
+    pub(crate) after_title: Vec<u8>,
+}
+
+/// What a widget ID in a sidebar prints.
+pub(crate) enum Placed {
+    /// No widget registers the ID, so `dynamic_sidebar()` skips it.
+    Unregistered,
+    /// The widget's output.
+    Shown(Vec<u8>),
+    /// A widget or a `before_widget` this host does not port.
+    NotPorted,
+}
+
+/// `wp_get_sidebars_widgets()`: each sidebar's widget IDs, without
+/// `array_version`. Its filter passes an array and crosses to no
+/// extension yet.
+pub(crate) fn sidebars_widgets(site: &dyn crate::site::Site) -> Vec<(Key, Value)> {
+    let stored = option_value(site, "sidebars_widgets");
+    let all = stored.as_array().unwrap_or_default().iter().cloned();
+    let version = Key::String(b"array_version".to_vec());
+    all.filter(|(name, _)| *name != version).collect()
 }
 
 impl Renderer<'_> {
@@ -196,19 +218,12 @@ impl Renderer<'_> {
     /// registers no sidebars, so only the inactive widgets render, bare.
     fn stored_widget(&mut self, id: &[u8]) -> Vec<u8> {
         let site = self.context.site;
-        let sidebars = option_value(site, "sidebars_widgets");
+        let sidebars = sidebars_widgets(site);
         // `wp_find_widgets_sidebar()`: the first sidebar listing the widget.
-        let sidebar =
-            sidebars
-                .as_array()
-                .unwrap_or_default()
-                .iter()
-                .find(|(name, ids)| {
-                    *name != Key::String(b"array_version".to_vec())
-                        && ids.as_array().unwrap_or_default().iter().any(
-                            |(_, listed)| matches!(listed, Value::String(listed) if listed == id),
-                        )
-                });
+        let sidebar = sidebars.iter().find(|(_, ids)| {
+            let mut listed = ids.as_array().unwrap_or_default().iter();
+            listed.any(|(_, listed)| matches!(listed, Value::String(listed) if listed == id))
+        });
         if sidebar.map(|(name, _)| name) != Some(&Key::String(b"wp_inactive_widgets".to_vec())) {
             return Vec::new();
         }
@@ -223,6 +238,38 @@ impl Renderer<'_> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// `display_callback()` of the widget `id` in a sidebar wrapped in
+    /// `args`, whose `before_widget` takes the ID and class name.
+    pub(crate) fn sidebar_widget(&mut self, id: &[u8], args: &Args) -> Placed {
+        let site = self.context.site;
+        let found = WIDGETS
+            .iter()
+            .find_map(|widget| Some((widget, instance(site, widget, id)?)));
+        let Some((widget, instance)) = found else {
+            return Placed::Unregistered;
+        };
+        let unported = ["media_audio", "media_video", "rss", "nav_menu"];
+        let id_attr = replace(id, b"\\", b"_");
+        let wrapped = sprintf(
+            &args.before_widget,
+            &[&id_attr, widget.classname.as_bytes()],
+        );
+        let Some(before_widget) = wrapped.filter(|_| !unported.contains(&widget.id_base)) else {
+            return Placed::NotPorted;
+        };
+        if matches!(instance, Value::Null | Value::Bool(false)) {
+            return Placed::Shown(Vec::new());
+        }
+        let args = Args {
+            before_widget,
+            after_widget: args.after_widget.clone(),
+            before_title: args.before_title.clone(),
+            after_title: args.after_title.clone(),
+        };
+        let number = id.get(widget.id_base.len() + 1..).unwrap_or_default();
+        Placed::Shown(self.widget(widget, number, &args, &instance))
     }
 
     /// The widget's `widget()` output, for the instance `number`.

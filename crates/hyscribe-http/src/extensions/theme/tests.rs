@@ -8,6 +8,16 @@ use sqlx::{Connection, Executor};
 use super::*;
 use crate::tests::classic::{page_of, site_on};
 
+/// The title of a page with none, on a site with no name.
+fn untitled() -> DocumentTitle {
+    let context = hyscribe_render::head::Context::Site(String::new());
+    DocumentTitle {
+        title: String::new(),
+        page: None,
+        context,
+    }
+}
+
 /// PHP's answers, `reference/theme-tags/golden.sh`.
 const GOLDEN: &str = include_str!("../../../tests/golden/theme-tags-hello-elementor.tsv");
 
@@ -423,7 +433,7 @@ async fn hello_s_tags_answer_as_php() {
             assert_eq!(theme.answer(&support), Ok(Value::Null));
             let support = ThemeCall::AddSupport("post-thumbnails".into(), Vec::new());
             assert_eq!(theme.answer(&support), Ok(Value::Null));
-            theme.begin((&site, &request), &hello_files(), ("", None));
+            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
             let got = tags(&theme, &request);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             got
@@ -468,7 +478,7 @@ async fn parts_are_found_as_locate_template_finds_them() {
             name: None,
             post_types: Vec::new(),
         });
-        theme.begin((&site, &request), &files, ("", None));
+        theme.begin((&site, &request), &files, (&untitled(), None));
         let parts = [
             (Part::Header, "header", None),
             (Part::Header, "header", Some("wide")),
@@ -559,7 +569,11 @@ async fn a_page_fails_with_its_first_database_error() {
     let (printed, unserved, ended) = tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
         let global = hyscribe_render::theme::classic_global_styles(HELLO_THEME_JSON, None);
-        theme.begin((&broken, &request), &[], ("", Some(Arc::new(global))));
+        theme.begin(
+            (&broken, &request),
+            &[],
+            (&untitled(), Some(Arc::new(global))),
+        );
         // The head reads `current_theme`, which the site has not loaded.
         let head = theme.answer(&ThemeCall::Print("wp_head".into(), Vec::new()));
         assert!(matches!(head, Ok(Value::String(_))));
@@ -904,11 +918,15 @@ async fn styles_are_served_as_far_as_ported() {
             assert_eq!(theme.register_asset("x", &asset), Err(UNSERVED.into()));
         }
         theme.register_asset("a-plugin", &style("a")).unwrap();
-        theme.begin((&site, &request), &[], ("", None));
+        theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.
         assert_eq!(theme.answer(&head), Err(UNSERVED.into()));
         let global = hyscribe_render::theme::classic_global_styles(HELLO_THEME_JSON, None);
-        theme.begin((&site, &request), &[], ("", Some(Arc::new(global))));
+        theme.begin(
+            (&site, &request),
+            &[],
+            (&untitled(), Some(Arc::new(global))),
+        );
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
         let Ok(Value::String(printed)) = theme.answer(&head) else {
@@ -968,7 +986,7 @@ async fn the_description_s_tags_answer() {
     let (home_site, home) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
-        theme.begin((&site, &request), &[], ("", None));
+        theme.begin((&site, &request), &[], (&untitled(), None));
         let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
         let print =
             |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Print(name.into(), args));
@@ -988,7 +1006,7 @@ async fn the_description_s_tags_answer() {
         assert_eq!(stripped, Ok(text("a")));
         assert_eq!(print("wp_strip_all_tags", Vec::new()), unserved);
         // On a page that shows no post on its own, no post's field.
-        theme.begin((&home_site, &home), &[], ("", None));
+        theme.begin((&home_site, &home), &[], (&untitled(), None));
         let first = home.posts[0].id as i64;
         assert_eq!(
             print("get_post_field", field("post_excerpt", first)),
@@ -1028,7 +1046,7 @@ async fn on_request(
         }
         let mut files = hello_files();
         files.retain(|file| comments || file.file != "comments.php");
-        theme.begin((&site, &request), &files, ("", None));
+        theme.begin((&site, &request), &files, (&untitled(), None));
         let answers = calls.into_iter().map(|call| told(&theme, call)).collect();
         assert!(theme.end(Ok(Vec::new())).is_ok());
         answers

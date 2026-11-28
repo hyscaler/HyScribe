@@ -187,6 +187,79 @@ fn the_page_hooks_follow_ext_hooks() {
     }
 }
 
+/// The test extension's head hooks, on while `ext_hooks` is `head` or
+/// `title`: its `wp_head` callbacks print among core's by priority, and
+/// its `wp_robots` callbacks run before and after core's.
+#[test]
+fn the_head_hooks_run_among_core_s() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    let on = |site: &Arc<TestSite>| {
+        let dyn_site: Arc<dyn Site> = site.clone();
+        runtime.request(&files(&[FILE]), None, dyn_site).0.unwrap()
+    };
+    let mut core = |upto: Option<i32>| format!("[{upto:?}]").into_bytes();
+    let off = on(&site).printing("wp_head", &[], &mut core);
+    assert_eq!(off, b"[Some(0)][Some(1)][Some(10)][None]");
+    let mut seen = Vec::new();
+    let mut robots = |upto: Option<i32>, value: Value| {
+        seen.push(upto);
+        value
+    };
+    let empty = Value::Array(Vec::new());
+    // As the hook points call it, through the dispatcher.
+    let request: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(on(&site));
+    let kept = request.filtering("wp_robots", empty.clone(), &mut robots);
+    assert_eq!((kept, seen), (empty.clone(), vec![Some(5), Some(20), None]));
+    site.set_option("ext_hooks", "head");
+    let request = on(&site);
+    let printed = String::from_utf8(request.printing("wp_head", &[], &mut core)).unwrap();
+    let meta = |at: u8| format!("<meta name=\"ext-head\" content=\"{at}\" />\n");
+    let expected = format!(
+        "[Some(0)]{}[Some(1)]{}[Some(10)]{}[None]",
+        meta(0),
+        meta(1),
+        meta(10)
+    );
+    assert_eq!(printed, expected);
+    // Core's callbacks see the extension's directives at 5, and it sees
+    // theirs at 20.
+    let mut core_robots = |upto: Option<i32>, value: Value| match upto {
+        Some(20) => {
+            let mut entries = value.as_array().unwrap().to_vec();
+            entries.push((
+                hyscribe_phpser::Key::String(b"core".to_vec()),
+                Value::Bool(true),
+            ));
+            Value::Array(entries)
+        }
+        _ => value,
+    };
+    let robots = request.filtering("wp_robots", empty, &mut core_robots);
+    let names: Vec<Vec<u8>> = robots
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|(name, _)| name.to_php_string())
+        .collect();
+    let expected = [
+        "max-image-preview",
+        "ext-first",
+        "core",
+        "ext-last",
+        "ext-off",
+    ];
+    assert_eq!(names, expected.map(|name| name.as_bytes().to_vec()));
+    assert_eq!(
+        request.filter("pre_get_document_title", text(""), &[]),
+        text("")
+    );
+    site.set_option("ext_hooks", "title");
+    let titled = on(&site).filter("pre_get_document_title", text(""), &[]);
+    assert_eq!(titled, text("Ext & <i>Raw</i>"));
+}
+
 const THEME: &[u8] = include_bytes!("../../guest/theme/hyscribe.ext.toml");
 
 /// A themes folder beside the plugins folder, with the test theme

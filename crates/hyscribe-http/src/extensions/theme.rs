@@ -14,6 +14,7 @@ use hyscribe_ext::{Asset, AssetKind, Part, TemplateFile, ThemeCall, locate};
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::classic::{Classic, Scope, Unserved};
+use hyscribe_render::head::DocumentTitle;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::site::Request;
 use hyscribe_render::theme::GlobalStyles;
@@ -52,7 +53,7 @@ struct Page {
     /// The global styles of the theme's `theme.json`, none without one.
     global: Option<Arc<GlobalStyles>>,
     /// `wp_get_document_title()`.
-    title: Vec<u8>,
+    title: DocumentTitle,
     enqueued: Mutex<Enqueued>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
@@ -287,7 +288,7 @@ impl Theme {
         &self,
         (site, request): (&Arc<Site>, &Request),
         files: &[TemplateFile],
-        (title, global): (&str, Option<Arc<GlobalStyles>>),
+        (title, global): (&DocumentTitle, Option<Arc<GlobalStyles>>),
     ) {
         let theme = (site.option("template"), site.option("stylesheet"));
         let progress = Progress {
@@ -301,7 +302,7 @@ impl Theme {
             handle: Handle::current(),
             progress: Mutex::new(progress),
             global,
-            title: title.as_bytes().to_vec(),
+            title: title.clone(),
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
         }));

@@ -172,6 +172,26 @@ impl Request {
         printed
     }
 
+    /// [`Request::filter`] of a filter core has callbacks on: before the
+    /// callbacks of each priority, `core( Some( $priority ), $value )` runs
+    /// core's up to it, then `core( None, $value )` the rest.
+    pub fn filtering(
+        &self,
+        hook: &str,
+        mut value: Value,
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let at = |entry: &(usize, usize)| self.0.extensions.hook(*entry).map(|h| h.priority);
+        for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
+            let priority = entries.first().and_then(at).into_iter();
+            value = priority.fold(value, |value, priority| core(Some(priority), value));
+            let mut all = [value];
+            self.0.fire(hook, entries, &mut all, Fired::Filter);
+            [value] = all;
+        }
+        core(None, value)
+    }
+
     /// `do_shortcode_tag()` for a tag an extension added, the last to add
     /// it answering: `( $atts, $content, $tag )`.
     pub fn shortcode(&self, tag: &str, atts: Value, content: Value) -> Option<Value> {
@@ -317,6 +337,15 @@ impl hyscribe_model::hooks::Dispatch for Request {
         core: &mut dyn FnMut(Option<i32>) -> Vec<u8>,
     ) -> Vec<u8> {
         Request::printing(self, hook, args, core)
+    }
+
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        Request::filtering(self, hook, value, core)
     }
 }
 

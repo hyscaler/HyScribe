@@ -3,6 +3,12 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-28: The head hooks SEO ports need
+
+- Built for the plugin ports (owner, 2026-11-28): on every front end page `wp_head` reaches extensions on a block theme too, among core's callbacks by priority, and `pre_get_document_title`, `document_title_separator`, `document_title_parts`, `document_title` and `wp_robots` reach them with WordPress's names, values and priorities. A filter core has callbacks on now runs them among the extensions' (`apply_filters_among`), as an action that prints already did; core's callbacks added after plugins load (the block theme's viewport and title tags, the script modules) print after an extension's of the same priority, as in PHP. The title is built where PHP builds it, when the title tag, a feed or the embed page prints it, so its filters run once there.
+- Matched against PHP end to end: the test extension and the PHP plugin it stands in for change the head the same way on seven default install requests (home, a post, a page, a search, a 404, a comment reply link, the RSS feed), with the title's parts, separator and text changed and with a title of its own, recorded by `reference/plugins/golden.sh` into `extension-head.tsv`.
+- Not yet: removing core's callbacks (`remove_action( 'wp_head', 'rel_canonical' )`, the title tag), which needs the SDK to name a core callback; `hooks::remove` takes only an extension's own.
+
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.

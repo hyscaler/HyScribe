@@ -24,6 +24,10 @@
 #   its page hooks on (x13hooks) or set to trap (x13fail), as
 #   crates/hyscribe-http/tests/golden/extension-pages.tsv:
 #   variant<TAB>path<TAB>hex(body tag)
+# - the head of front end pages as a visitor with the plugin active and its
+#   head hooks on (x22head) or giving a title of its own (x22title), and a
+#   feed's first title, as crates/hyscribe-http/tests/golden/extension-head.tsv:
+#   variant<TAB>path<TAB>hex(head)
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -39,6 +43,7 @@ SCREENS="$ROOT/crates/hyscribe-admin/tests/golden/plugins.tsv"
 ACTIONS="$ROOT/crates/hyscribe-http/tests/golden/plugin-actions.tsv"
 PAGES="$ROOT/crates/hyscribe-http/tests/golden/extension-pages.tsv"
 ADMIN="$ROOT/crates/hyscribe-http/tests/golden/extension-admin.tsv"
+HEAD="$ROOT/crates/hyscribe-http/tests/golden/extension-head.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
 TMP=$(mktemp)
@@ -82,6 +87,8 @@ state() {
     x13active | x24active) active="a:1:{i:0;s:31:\"$file\";}" ;;
     x14page) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" ;;
     x13hooks) active="a:1:{i:0;s:31:\"$file\";}" hooks=on ;;
+    x22head) active="a:1:{i:0;s:31:\"$file\";}" hooks=head ;;
+    x22title) active="a:1:{i:0;s:31:\"$file\";}" hooks=title ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
     x13other) active="a:1:{i:0;s:23:\"wordfence/wordfence.php\";}" ;;
@@ -181,4 +188,19 @@ for variant in x13hooks x13fail; do
     sql < "$OPTIONS"
   done
 done
-wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN"
+# The head of front end pages as a visitor with the head hooks on (x22head)
+# or the title of its own (x22title), and a feed's first title.
+: > "$HEAD"
+for variant in x22head x22title; do
+  for path in / '/?p=1' '/?page_id=2' '/?s=hello' '/?p=404404' '/?p=1&replytocom=1' '/?feed=rss2'; do
+    state "$variant"
+    : > "$TMP"
+    curl -s -o "$TMP" "$BASE$path"
+    head=$(php -r '$p = file_get_contents( $argv[1] ); $at = strpos( $p, "<head>" );
+      if ( false === $at ) { preg_match( "#<title>.*?</title>#s", $p, $m ); echo $m[0]; }
+      else { echo substr( $p, $at, strpos( $p, "</head>" ) + 7 - $at ); }' "$TMP" | xxd -p | tr -d '\n')
+    printf '%s\t%s\t%s\n' "$variant" "$path" "$head" >> "$HEAD"
+    sql < "$OPTIONS"
+  done
+done
+wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN" "$HEAD"

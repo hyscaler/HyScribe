@@ -16,7 +16,7 @@ use hyscribe_theme_json::GlobalStyles;
 
 use super::footer::{footer_actions, footer_scripts, head_scripts, siteurl};
 use super::{
-    AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, EMOJI_CSS, Head, Style,
+    AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
     normalize_relative_css_links, style_text,
 };
 use crate::site::{Request, Site};
@@ -101,7 +101,7 @@ pub struct ClassicPage<'a> {
     /// The page's request.
     pub request: &'a Request,
     /// `wp_get_document_title()`.
-    pub title: &'a [u8],
+    pub title: &'a DocumentTitle,
     /// `current_theme_supports()`.
     pub supports: &'a dyn Fn(&str) -> bool,
     /// The active theme's `stylesheet`.
@@ -124,38 +124,35 @@ impl ClassicPage<'_> {
         };
         let enqueue = |handle: &'static str| held(self.enqueued).style(Queued::Core(handle));
         let feeds = (self.supports)("automatic-feed-links");
-        let mut core: Vec<Core<'_>> = vec![
-            (
-                0,
-                Box::new(move || {
-                    enqueue("wp-img-auto-sizes-contain");
-                    Vec::new()
-                }),
-            ),
-            (1, Box::new(|| self.title_tag())),
-            (1, Box::new(|| self.enqueue_scripts())),
-            (1, Box::new(|| head.robots())),
+        let mut core = vec![
+            Core::at(0, move || {
+                enqueue("wp-img-auto-sizes-contain");
+                Vec::new()
+            }),
+            Core::at(1, || self.title_tag()),
+            Core::at(1, || self.enqueue_scripts()),
+            Core::at(1, || head.robots()),
         ];
         if let Some(post) = self.request.posts.first().filter(|_| self.request.preview) {
-            core.push((1, Box::new(move || super::post_preview_js(post.id))));
+            core.push(Core::at(1, move || super::post_preview_js(post.id)));
         }
         if feeds {
-            core.push((2, Box::new(|| head.feed_links())));
-            core.push((3, Box::new(|| head.feed_links_extra())));
+            core.push(Core::at(2, || head.feed_links()));
+            core.push(Core::at(3, || head.feed_links_extra()));
         }
-        core.push((4, Box::new(|| head.oembed_links())));
-        core.push((8, Box::new(|| self.print_styles())));
+        core.push(Core::at(4, || head.oembed_links()));
+        core.push(Core::at(8, || self.print_styles()));
         let scripts = || head_scripts(&siteurl(self.site), &held(self.enqueued).scripts);
-        core.push((9, Box::new(scripts)));
-        core.push((10, Box::new(|| head.rest_links())));
-        core.push((10, Box::new(super::generator)));
-        core.push((10, Box::new(|| head.canonical(true, None))));
+        core.push(Core::at(9, scripts));
+        core.push(Core::at(10, || head.rest_links()));
+        core.push(Core::at(10, super::generator));
+        core.push(Core::at(10, || head.canonical(true, None)));
         // `wp_custom_css_cb()`: a `custom_css` post's styles are not ported.
         let custom_css = || {
             self.site.custom_css_post_lookup(self.stylesheet);
             Vec::new()
         };
-        core.push((101, Box::new(custom_css)));
+        core.push(Core::at(101, custom_css));
         do_action_printing("wp_head", &[], core)
     }
 
@@ -164,14 +161,14 @@ impl ClassicPage<'_> {
         if !(self.supports)("title-tag") {
             return Vec::new();
         }
-        [&b"<title>"[..], self.title, b"</title>\n"].concat()
+        [&b"<title>"[..], &self.title.get(), b"</title>\n"].concat()
     }
 
     /// `wp_enqueue_scripts`: core's styles for a classic theme that loads
     /// block assets on demand, with the placeholders the buffer replaces.
     fn enqueue_scripts(&self) -> Vec<u8> {
-        let enqueue = |handles: &'static [&'static str]| -> Box<dyn FnOnce() -> Vec<u8>> {
-            Box::new(move || {
+        let enqueue = |handles: &'static [&'static str]| {
+            Core::at(10, move || {
                 let mut enqueued = held(self.enqueued);
                 for handle in handles {
                     enqueued.style(Queued::Core(handle));
@@ -180,12 +177,9 @@ impl ClassicPage<'_> {
             })
         };
         let core = vec![
-            (10, enqueue(&["wp-emoji-styles"])),
-            (
-                10,
-                enqueue(&["wp-block-library", "wp-block-styles-placeholder"]),
-            ),
-            (10, enqueue(&["wp-global-styles-placeholder"])),
+            enqueue(&["wp-emoji-styles"]),
+            enqueue(&["wp-block-library", "wp-block-styles-placeholder"]),
+            enqueue(&["wp-global-styles-placeholder"]),
         ];
         do_action_printing("wp_enqueue_scripts", &[], core)
     }
@@ -227,18 +221,12 @@ impl ClassicPage<'_> {
     pub fn wp_footer(&self) -> Vec<u8> {
         let siteurl = siteurl(self.site);
         let assets = held(self.enqueued).assets();
-        let core: Vec<Core<'_>> = vec![
-            (
-                10,
-                Box::new(|| footer_actions(self.site, &siteurl, &assets)),
-            ),
-            (
-                20,
-                Box::new(|| {
-                    self.capture();
-                    footer_scripts(&siteurl, &held(self.enqueued).assets())
-                }),
-            ),
+        let core = vec![
+            Core::at(10, || footer_actions(self.site, &siteurl, &assets)),
+            Core::at(20, || {
+                self.capture();
+                footer_scripts(&siteurl, &held(self.enqueued).assets())
+            }),
         ];
         do_action_printing("wp_footer", &[], core)
     }

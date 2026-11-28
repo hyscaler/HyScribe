@@ -17,6 +17,8 @@
  *   option `ext_hooks` is `trap` or `refuse`; deactivation deletes it
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls
+ * - while it is `head` or `title`, the head hooks change the front end's
+ *   head
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers
  */
@@ -52,6 +54,84 @@ add_filter(
 		$calls = $hyscribe_test_calls();
 		return $calls ? array_merge( $classes, array( 'ext-body', "ext-n$calls" ) ) : $classes;
 	}
+);
+
+// The head hooks, while `ext_hooks` is `head` or `title`: a meta tag at
+// three priorities of `wp_head`, the title's separator, parts and text
+// changed, or with `title` a title of its own, printed as it is, and robots
+// directives before and after core's.
+$hyscribe_test_head = function () {
+	$on = get_option( 'ext_hooks' );
+	return in_array( $on, array( 'head', 'title' ), true ) ? $on : '';
+};
+
+foreach ( array( 0, 1, 10 ) as $hyscribe_test_priority ) {
+	add_action(
+		'wp_head',
+		function () use ( $hyscribe_test_head, $hyscribe_test_priority ) {
+			if ( $hyscribe_test_head() ) {
+				echo "<meta name=\"ext-head\" content=\"$hyscribe_test_priority\" />\n";
+			}
+		},
+		$hyscribe_test_priority
+	);
+}
+
+add_filter(
+	'pre_get_document_title',
+	function ( $title ) use ( $hyscribe_test_head ) {
+		return 'title' === $hyscribe_test_head() ? 'Ext & <i>Raw</i>' : $title;
+	}
+);
+
+add_filter(
+	'document_title_separator',
+	function ( $sep ) use ( $hyscribe_test_head ) {
+		return $hyscribe_test_head() ? '|' : $sep;
+	}
+);
+
+add_filter(
+	'document_title_parts',
+	function ( $parts ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$parts['ext']  = 'A & B';
+			$parts['none'] = '0';
+		}
+		return $parts;
+	}
+);
+
+add_filter(
+	'document_title',
+	function ( $title ) use ( $hyscribe_test_head ) {
+		return $hyscribe_test_head() ? $title . ' "Wordpress"' : $title;
+	},
+	9
+);
+
+add_filter(
+	'wp_robots',
+	function ( $robots ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$robots['max-image-preview'] = 'none';
+			$robots['ext-first']         = true;
+		}
+		return $robots;
+	},
+	5
+);
+
+add_filter(
+	'wp_robots',
+	function ( $robots ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$robots['ext-last'] = 'yes';
+			$robots['ext-off']  = false;
+		}
+		return $robots;
+	},
+	20
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a

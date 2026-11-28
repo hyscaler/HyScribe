@@ -63,7 +63,7 @@ async fn resolved(site: &Arc<Site>, path: &str, files: &[TemplateFile]) -> Strin
 pub(crate) async fn page_of(
     site: &Arc<Site>,
     path: &str,
-) -> Option<(Request, Vec<String>, String)> {
+) -> Option<(Request, Vec<String>, hyscribe_render::head::DocumentTitle)> {
     let uri: Uri = path.parse().unwrap();
     let Query(mut query) = Query::<HashMap<String, String>>::try_from_uri(&uri).unwrap_or_default();
     // As the front end, a search given as an array is an empty search.

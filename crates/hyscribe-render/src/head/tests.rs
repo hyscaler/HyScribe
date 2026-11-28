@@ -178,7 +178,14 @@ impl Site for Options {
 
 fn head_for(site: &Options, request: &Request) -> String {
     let theme = crate::theme::twentytwentyfive();
-    String::from_utf8(wp_head(&theme, site, request, &Assets::default(), b"T")).unwrap()
+    String::from_utf8(wp_head(
+        &theme,
+        site,
+        request,
+        &Assets::default(),
+        &DocumentTitle::of_site("T"),
+    ))
+    .unwrap()
 }
 
 /// `wp_robots()`, `rel_canonical()`, `wp_shortlink_wp_head()` and the
@@ -208,6 +215,12 @@ fn head_links_match_php() {
             "<meta name='robots' content='noindex, follow, max-image-preview:large' />\n"
         )
     );
+
+    // Directives an extension answers that are not an array print no tag.
+    let answers = [("wp_robots", Value::Int(1))];
+    let (head, _) =
+        hyscribe_testkit::hooks::recorded(&answers, || head_for(&private, &Request::default()));
+    assert!(!head.contains("name='robots'"), "{head}");
 
     let closed = site(Vec::new(), true);
     let mut single = closed.base.request("p=1");
@@ -316,8 +329,14 @@ fn page_heads_match_php() {
                     ..title_start + php.get(title_start..).unwrap().find("</title>").unwrap(),
             )
             .unwrap();
-        let ours =
-            String::from_utf8(wp_head(&theme, &site, &request, &assets, title.as_bytes())).unwrap();
+        let ours = String::from_utf8(wp_head(
+            &theme,
+            &site,
+            &request,
+            &assets,
+            &DocumentTitle::of_site(title),
+        ))
+        .unwrap();
         assert_eq!(ours, php, "{path}");
         checked += 1;
     }
@@ -395,7 +414,13 @@ fn block_style_css_follows_its_block_stylesheet() {
         styles: vec!["wp-block-list".into()],
         ..Assets::default()
     };
-    let head = wp_head(&theme, &oracle_site(), &Request::default(), &assets, b"T");
+    let head = wp_head(
+        &theme,
+        &oracle_site(),
+        &Request::default(),
+        &assets,
+        &crate::head::DocumentTitle::of_site("T"),
+    );
     let php = "<style id=\"wp-block-list-inline-css\">\nol,ul{box-sizing:border-box}:root :where(.wp-block-list.has-background){padding:1.25em 2.375em}\n\n\t\t\t\tul.is-style-checkmark-list {\n\t\t\t\t\tlist-style-type: \"\\2713\";\n\t\t\t\t}\n\n\t\t\t\tul.is-style-checkmark-list li {\n\t\t\t\t\tpadding-inline-start: 1ch;\n\t\t\t\t}\n/*# sourceURL=wp-block-list-inline-css */\n</style>\n";
     assert!(String::from_utf8(head).unwrap().contains(php));
 }

@@ -662,8 +662,38 @@ fn php_body(variant: &str, path: &str) -> String {
     String::from_utf8(hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap())).unwrap()
 }
 
+/// The head of `page`, or a feed's first title.
+#[allow(clippy::string_slice)]
+fn head_of(page: &str) -> String {
+    let (start, end) = match page.find("<head>") {
+        Some(start) => (start, page.find("</head>").unwrap() + 7),
+        None => {
+            let start = page.find("<title>").unwrap();
+            (start, start + page[start..].find("</title>").unwrap() + 8)
+        }
+    };
+    page[start..end].to_string()
+}
+
+/// `reference/plugins/golden.sh`'s heads of the front end in `variant`,
+/// the head hooks on (`x22head`) or giving a title of their own
+/// (`x22title`), by path, as HyScribe names itself.
+fn php_heads(variant: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-head.tsv");
+    let rows = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>());
+    rows.filter(|row| row[0] == variant)
+        .map(|row| {
+            let head = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
+            (row[1].to_string(), crate::tests::as_hyscribe(head))
+        })
+        .collect()
+}
+
 /// The test extension installed and activated changes the front end and
-/// hs-admin as its hooks say, as the plugin it stands in for changes PHP's,
+/// hs-admin as its hooks say, as the plugin it stands in for changes PHP's
+/// (the head hooks over the default install's pages and a feed too),
 /// each request in an instance of its own, two at once too; three traps
 /// disable it until it is activated again; deactivated, it changes nothing,
 /// and an activation whose export traps leaves it inactive as PHP leaves a
@@ -756,6 +786,15 @@ async fn the_extension_runs_as_its_hooks_say() {
         (home, single),
         (php_body("x13hooks", "/"), php_body("x13hooks", "/?p=1"))
     );
+    // The post's title as PHP's heads were recorded with.
+    assert_eq!(rest("POST", "title=Hello+world%21").await.0, 200);
+    for (variant, on) in [("x22head", "head"), ("x22title", "title")] {
+        hooks(on).await;
+        for (path, php) in php_heads(variant) {
+            let page = page_of(live(&site, &path, "").await).await;
+            assert_eq!(head_of(&page), php, "{variant} {path}");
+        }
+    }
     hooks("trap").await;
     for _ in 0..3 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));

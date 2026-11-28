@@ -541,10 +541,22 @@ fn empty_templates_render_nothing() {
     for template in [&b""[..], b"0"] {
         let (html, assets) = render_template(&theme, &site, &request, template);
         assert!(html.is_empty());
-        let head = crate::head::wp_head(&theme, &site, &request, &assets, b"T");
+        let head = crate::head::wp_head(
+            &theme,
+            &site,
+            &request,
+            &assets,
+            &crate::head::DocumentTitle::of_site("T"),
+        );
         assert!(!String::from_utf8(head).unwrap().contains("skip-link"));
     }
     let (_, assets) = render_template(&theme, &site, &request, b"<p>x</p>");
-    let head = crate::head::wp_head(&theme, &site, &request, &assets, b"T");
+    let head = crate::head::wp_head(
+        &theme,
+        &site,
+        &request,
+        &assets,
+        &crate::head::DocumentTitle::of_site("T"),
+    );
     assert!(String::from_utf8(head).unwrap().contains("skip-link"));
 }

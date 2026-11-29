@@ -12,7 +12,7 @@ use hyscribe_render::formatting::wptexturize;
 use crate::admin_bar::BarSite;
 use crate::appearance::updates_settings;
 use crate::list_table::{
-    Column, Order, Sort, bulk_actions, column_headers, fill, pagenum, pagination, screen_options,
+    Column, Order, Paging, Sort, bulk_actions, column_headers, fill, pagenum, screen_options,
     search_box, wp_referer_field,
 };
 use crate::menu::{Screen, link};
@@ -286,37 +286,44 @@ pub enum Requests {
     Erase,
 }
 
-/// The screen of `requests` with `args`; `None` for a request of another
-/// status, or a pending one over a day old, which PHP marks failed.
-pub fn privacy_requests(
-    site: &dyn ToolsSite,
-    requests: Requests,
-    args: &RequestsArgs,
-    request: &Request,
-) -> Option<Answer> {
-    if requests::stale(site) {
-        return None;
+/// What sets the two personal data screens apart.
+struct RequestsScreen {
+    file: &'static str,
+    title: &'static str,
+    /// The requests' `action_name`.
+    action: &'static str,
+    template: &'static str,
+    /// The Overview, Default Data and Plugin Data help.
+    help: [&'static str; 3],
+    /// The pagination's heading.
+    heading: &'static str,
+}
+
+impl Requests {
+    fn screen(self) -> RequestsScreen {
+        match self {
+            Requests::Export => RequestsScreen {
+                file: "export-personal-data.php",
+                title: "Export Personal Data",
+                action: "export_personal_data",
+                template: EXPORT_REQUESTS,
+                help: [EXPORT_OVERVIEW, EXPORT_DATA, EXPORT_PLUGINS],
+                heading: "Export personal data list navigation",
+            },
+            Requests::Erase => RequestsScreen {
+                file: "erase-personal-data.php",
+                title: "Erase Personal Data",
+                action: "remove_personal_data",
+                template: ERASE_REQUESTS,
+                help: [ERASE_OVERVIEW, ERASE_DATA, ERASE_PLUGINS],
+                heading: "Erase personal data list navigation",
+            },
+        }
     }
-    let (file, title, action, template, help) = match requests {
-        Requests::Export => (
-            "export-personal-data.php",
-            "Export Personal Data",
-            "export_personal_data",
-            EXPORT_REQUESTS,
-            [EXPORT_OVERVIEW, EXPORT_DATA, EXPORT_PLUGINS],
-        ),
-        Requests::Erase => (
-            "erase-personal-data.php",
-            "Erase Personal Data",
-            "remove_personal_data",
-            ERASE_REQUESTS,
-            [ERASE_OVERVIEW, ERASE_DATA, ERASE_PLUGINS],
-        ),
-    };
-    let url = BarSite::admin_url(site, file);
-    let screen = file.trim_end_matches(".php");
-    let hidden = hidden_columns(site, screen);
-    let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
+}
+
+/// `get_columns()` of the requests list, sortable as `args` ask.
+fn request_columns(args: &RequestsArgs) -> [Column; 5] {
     let sort = |orderby, desc_first| {
         Some(Sort {
             orderby,
@@ -332,7 +339,7 @@ pub fn privacy_requests(
         sort,
         primary: false,
     };
-    let mut columns = [
+    [
         column("cb", "", None),
         column("email", "Requester", sort("requester", false)),
         column("status", "Status", None),
@@ -342,66 +349,114 @@ pub fn privacy_requests(
             sort("requested", args.orderby.is_some()),
         ),
         column("next_steps", "Next steps", None),
-    ];
-    // The Requester column holds the row actions, yet Screen Options can
-    // hide it.
-    let option = format!("{action}_requests_per_page");
-    let per_page = per_page(site, &option, 20);
-    let options = screen_options(
-        &columns,
-        &hidden.iter().map(|h| (*h).to_string()).collect::<Vec<_>>(),
-        &option,
-        per_page,
-        "",
-        site.nonce("screen-options-nonce"),
-    );
-    columns[1].primary = true;
-    let listing = requests::listing(site, action, args, per_page);
-    let has_items = !listing.items.is_empty();
-    let rows = requests::rows(site, requests, file, (&columns, &hidden), &listing.items)?;
-    let shown = columns.iter().filter(|c| !hidden.contains(&c.key)).count();
-    let rows = if has_items {
-        rows
-    } else {
-        format!(
-            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{shown}\">No items found.</td></tr>"
-        )
-    };
-    let order = Order {
-        orderby: args.orderby.as_deref(),
-        desc: args.order.as_deref() == Some("desc"),
-    };
-    let unpaged = text(&remove_query_arg(&[b"paged"], request.canonical.as_bytes()));
-    let headers =
-        |counter, with_id| column_headers(&columns, &hidden, &order, &unpaged, counter, with_id);
-    let heading = match requests {
-        Requests::Export => "Export personal data list navigation",
-        Requests::Erase => "Erase personal data list navigation",
-    };
-    let pages = listing.total.div_ceil(per_page);
-    let current = pagenum(args.paged.as_deref()).min(pages).max(1);
-    let paging = |which| {
-        pagination(
-            which,
-            heading,
-            listing.total,
+    ]
+}
+
+/// The requests list of one screen as `args` ask.
+struct RequestsForm<'a> {
+    site: &'a dyn ToolsSite,
+    screen: &'a RequestsScreen,
+    args: &'a RequestsArgs,
+    request: &'a Request<'a>,
+    columns: &'a [Column],
+    hidden: &'a [&'a str],
+}
+
+impl RequestsForm<'_> {
+    /// The add request form and the list of `listing`, whose `rows` are
+    /// printed, `per_page` a page.
+    fn content(&self, listing: &requests::Listing, rows: String, per_page: u64) -> String {
+        let (site, args, request) = (self.site, self.args, self.request);
+        let has_items = !listing.items.is_empty();
+        let shown = self
+            .columns
+            .iter()
+            .filter(|c| !self.hidden.contains(&c.key))
+            .count();
+        let rows = if has_items {
+            rows
+        } else {
+            format!(
+                "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{shown}\">No items found.</td></tr>"
+            )
+        };
+        let order = Order {
+            orderby: args.orderby.as_deref(),
+            desc: args.order.as_deref() == Some("desc"),
+        };
+        let unpaged = text(&remove_query_arg(&[b"paged"], request.canonical.as_bytes()));
+        let headers = |counter, with_id| {
+            column_headers(
+                self.columns,
+                self.hidden,
+                &order,
+                &unpaged,
+                counter,
+                with_id,
+            )
+        };
+        let pages = listing.total.div_ceil(per_page);
+        let paging = Paging {
+            total: listing.total,
             pages,
-            current,
-            request.canonical,
+            page: pagenum(args.paged.as_deref()).min(pages).max(1),
+        };
+        let paging = |which| paging.nav(which, self.screen.heading, request.canonical);
+        let bulk = [
+            ("resend", "Resend confirmation requests"),
+            ("complete", "Mark requests as completed"),
+            ("delete", "Delete requests"),
+        ];
+        let bottom = if has_items {
+            format!(
+                "\t\t\t<div class=\"tablenav bottom\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions\">\n\t\t\t{}\t\t</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>\n",
+                bulk_actions("bottom", &bulk),
+                paging("bottom")
+            )
+        } else {
+            String::new()
+        };
+        let url = BarSite::admin_url(site, self.screen.file);
+        fill(
+            self.screen.template,
+            &[
+                ("url", text(&esc_url(url.as_bytes()))),
+                ("request_nonce", site.nonce("personal-data-request")),
+                ("views", requests::views(site, self.screen.file, listing)),
+                ("search", self.search_box(has_items)),
+                ("filter_status", esc_attr(listing.filter.as_bytes())),
+                (
+                    "orderby",
+                    esc_attr(RequestsArgs::sanitized(args.orderby.as_ref()).as_bytes()),
+                ),
+                (
+                    "order",
+                    esc_attr(RequestsArgs::sanitized(args.order.as_ref()).as_bytes()),
+                ),
+                ("bulk_nonce", site.nonce("bulk-privacy_requests")),
+                ("referer", wp_referer_field(request.uri)),
+                ("bulk_class", if has_items { "" } else { " hidden" }.into()),
+                ("bulk_top", bulk_actions("top", &bulk)),
+                ("pages_top", paging("top")),
+                ("head", headers(1, true)),
+                ("rows", rows),
+                ("foot", headers(2, false)),
+                ("bottom", bottom),
+            ],
         )
-    };
-    let bulk = [
-        ("resend", "Resend confirmation requests"),
-        ("complete", "Mark requests as completed"),
-        ("delete", "Delete requests"),
-    ];
-    let searched = args
-        .search
-        .as_deref()
-        .is_some_and(|s| !is_empty_string(s.as_bytes()));
-    let search = if !searched && !has_items {
-        String::new()
-    } else {
+    }
+
+    /// The search box, which a list without requests or a search goes
+    /// without.
+    fn search_box(&self, has_items: bool) -> String {
+        let args = self.args;
+        let searched = args
+            .search
+            .as_deref()
+            .is_some_and(|s| !is_empty_string(s.as_bytes()));
+        if !searched && !has_items {
+            return String::new();
+        }
         let order = [
             ("orderby", args.orderby.as_deref().unwrap_or_default()),
             ("order", args.order.as_deref().unwrap_or_default()),
@@ -412,55 +467,79 @@ pub fn privacy_requests(
             args.search.as_deref().unwrap_or_default(),
             &order,
         )
-    };
-    let bottom = if has_items {
-        format!(
-            "\t\t\t<div class=\"tablenav bottom\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions\">\n\t\t\t{}\t\t</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>\n",
-            bulk_actions("bottom", &bulk),
-            paging("bottom")
-        )
-    } else {
-        String::new()
-    };
-    let content = fill(
-        template,
-        &[
-            ("url", text(&esc_url(url.as_bytes()))),
-            ("request_nonce", site.nonce("personal-data-request")),
-            ("views", requests::views(site, file, &listing)),
-            ("search", search),
-            ("filter_status", esc_attr(listing.filter.as_bytes())),
-            (
-                "orderby",
-                esc_attr(RequestsArgs::sanitized(args.orderby.as_ref()).as_bytes()),
-            ),
-            (
-                "order",
-                esc_attr(RequestsArgs::sanitized(args.order.as_ref()).as_bytes()),
-            ),
-            ("bulk_nonce", site.nonce("bulk-privacy_requests")),
-            ("referer", wp_referer_field(request.uri)),
-            ("bulk_class", if has_items { "" } else { " hidden" }.into()),
-            ("bulk_top", bulk_actions("top", &bulk)),
-            ("pages_top", paging("top")),
-            ("head", headers(1, true)),
-            ("rows", rows),
-            ("foot", headers(2, false)),
-            ("bottom", bottom),
-        ],
+    }
+}
+
+/// The screen of `requests` with `args`; `None` for a request of another
+/// status, or a pending one over a day old, which PHP marks failed.
+pub fn privacy_requests(
+    site: &dyn ToolsSite,
+    requests: Requests,
+    args: &RequestsArgs,
+    request: &Request,
+) -> Option<Answer> {
+    if requests::stale(site) {
+        return None;
+    }
+    let screen = requests.screen();
+    let hidden = hidden_columns(site, screen.file.trim_end_matches(".php"));
+    let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
+    let mut columns = request_columns(args);
+    // The Requester column holds the row actions, yet Screen Options can
+    // hide it.
+    let option = format!("{}_requests_per_page", screen.action);
+    let per_page = per_page(site, &option, 20);
+    let options = screen_options(
+        &columns,
+        &hidden.iter().map(|h| (*h).to_string()).collect::<Vec<_>>(),
+        &option,
+        per_page,
+        "",
+        site.nonce("screen-options-nonce"),
     );
+    columns[1].primary = true;
+    let listing = requests::listing(site, screen.action, args, per_page);
+    let rows = requests::rows(
+        site,
+        requests,
+        screen.file,
+        (&columns, &hidden),
+        &listing.items,
+    )?;
+    let form = RequestsForm {
+        site,
+        screen: &screen,
+        args,
+        request,
+        columns: &columns,
+        hidden: &hidden,
+    };
+    let content = form.content(&listing, rows, per_page);
+    Some(Answer::from_page(requests_page(
+        site, &screen, request, &options, &content,
+    )))
+}
+
+/// The tool page of the requests list around `content`.
+fn requests_page(
+    site: &dyn ToolsSite,
+    screen: &RequestsScreen,
+    request: &Request<'_>,
+    screen_options: &str,
+    content: &str,
+) -> Option<String> {
     let guide = esc_url(BarSite::admin_url(site, "options-privacy.php?tab=policyguide").as_bytes());
-    let plugins = help[2].replace("%guide%", &text(&guide));
+    let plugins = screen.help[2].replace("%guide%", &text(&guide));
     let help = [
         HelpTab {
             id: "overview",
             title: "Overview",
-            content: help[0],
+            content: screen.help[0],
         },
         HelpTab {
             id: "default-data",
             title: "Default Data",
-            content: help[1],
+            content: screen.help[1],
         },
         HelpTab {
             id: "plugin-data",
@@ -469,21 +548,23 @@ pub fn privacy_requests(
         },
     ];
     let sidebar = format!(
-        "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/tools-{screen}-screen/\">Documentation on {title}</a></p>{SUPPORT}"
+        "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/tools-{}-screen/\">Documentation on {}</a></p>{SUPPORT}",
+        screen.file.trim_end_matches(".php"),
+        screen.title
     );
     let tool = Tool {
-        file,
-        title,
+        file: screen.file,
+        title: screen.title,
         help: &help,
         sidebar: &sidebar,
-        screen_options: &options,
+        screen_options,
         styles: &[],
         scripts: &["privacy-tools"],
         script_data: &[],
         admin_head: "",
-        content: &content,
+        content,
     };
-    Some(Answer::from_page(tool_page(site, &tool, request)))
+    tool_page(site, &tool, request)
 }
 
 mod requests;

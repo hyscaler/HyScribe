@@ -230,22 +230,17 @@ pub fn recently_activated(stored: Option<&[u8]>, now: i64) -> Option<Vec<(Key, V
     Some(kept.collect())
 }
 
-/// `plugins.php` for `request`, listing `installed` as `args` ask; `stale`
-/// when the kept registry index is out of date.
-pub fn plugins(
-    site: &dyn PostsSite,
-    request: &Request,
-    (installed, stale): (&[Plugin], bool),
-    args: &Args,
-) -> Option<Answer> {
-    // Refused as PHP refuses, before anything is read.
-    if !site.can("activate_plugins") {
-        return Some(Answer::from_page(None));
-    }
-    let active = active_plugins(site.option("active_plugins"))?;
-    let now = site.clock().1;
-    let recent = recently_activated(site.option("recently_activated").as_deref(), now)?;
-    let missing = missing_plugins(&active, installed);
+/// The views of the plugins list and the plugins each holds, in
+/// `get_views()`'s order.
+type Lists<'a> = [(&'static str, Vec<&'a Plugin>); 9];
+
+/// `prepare_items()`'s views of `installed`, sorted by name: the `active`
+/// plugins, the others, and those `recent`ly deactivated.
+fn status_lists<'a>(
+    installed: &'a [Plugin],
+    active: &[String],
+    recent: &[(Key, Value)],
+) -> Lists<'a> {
     let is_active = |plugin: &&Plugin| active.contains(&plugin.file);
     let is_recent = |plugin: &&Plugin| {
         recent
@@ -254,7 +249,7 @@ pub fn plugins(
     };
     let mut sorted: Vec<&Plugin> = installed.iter().collect();
     sorted.sort_by_key(|plugin| plugin.name.to_lowercase());
-    let lists: [(&str, Vec<&Plugin>); 9] = [
+    [
         ("all", sorted.clone()),
         ("search", Vec::new()),
         ("active", sorted.iter().copied().filter(is_active).collect()),
@@ -274,20 +269,51 @@ pub fn plugins(
         ("mustuse", Vec::new()),
         ("dropins", Vec::new()),
         ("paused", Vec::new()),
-    ];
-    let listed = |status: &str| lists.iter().find(|(name, _)| *name == status);
-    let status = match listed(&args.status) {
-        Some((name, items)) if !items.is_empty() || *name == "search" => *name,
-        _ => "all",
-    };
-    let items = listed(status)
-        .map(|(_, items)| items.as_slice())
-        .unwrap_or_default();
-    let uri = text(&remove_query_arg(&TEMPORARY, request.uri.as_bytes()));
-    let canonical = text(&remove_query_arg(&TEMPORARY, request.canonical.as_bytes()));
-    let hidden = hidden_columns(site, "plugins");
-    let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
-    let columns = [
+    ]
+}
+
+/// `get_views()`: a link to each view with plugins, `status` current.
+fn view_links(lists: &Lists<'_>, status: &str) -> Vec<View> {
+    lists
+        .iter()
+        .filter(|(_, items)| !items.is_empty())
+        .map(|(name, items)| {
+            let label = match *name {
+                "all" => "All",
+                "active" => "Active",
+                "inactive" => "Inactive",
+                _ => "Recently Active",
+            };
+            View {
+                class: (*name).to_string(),
+                url: format!("plugins.php?plugin_status={name}"),
+                label: format!("{label} <span class=\"count\">({})</span>", items.len()),
+                current: *name == status,
+            }
+        })
+        .collect()
+}
+
+/// The `plugins` entry of the updates script's settings: each view's
+/// plugin files.
+fn plugin_counts(lists: &Lists<'_>) -> String {
+    let counts = lists
+        .iter()
+        .map(|(name, items)| {
+            let files = items
+                .iter()
+                .map(|plugin| Value::String(plugin.file.clone().into_bytes()));
+            let files = (0..).map(Key::Int).zip(files);
+            format!("\"{name}\":{}", json(&Value::Array(files.collect())))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("\"plugins\":{{{counts}}},")
+}
+
+/// `get_columns()`.
+fn plugin_columns() -> [Column; 3] {
+    [
         Column {
             key: "cb",
             label: String::new(),
@@ -306,116 +332,123 @@ pub fn plugins(
             sort: None,
             primary: false,
         },
-    ];
-    let headers = |counter, with_id| {
-        column_headers(
-            &columns,
-            &hidden,
-            &Order::default(),
-            &canonical,
-            counter,
-            with_id,
-        )
-    };
-    let shown = columns.iter().filter(|c| !hidden.contains(&c.key)).count();
-    let total = u64::try_from(items.len()).unwrap_or_default();
-    let mut actions = Vec::new();
-    if status != "active" {
-        actions.push(("activate-selected", "Activate"));
-    }
-    if status != "inactive" {
-        actions.push(("deactivate-selected", "Deactivate"));
-    }
-    let extra = if status == "recently_activated" {
-        "<div class=\"alignleft actions\"><input type=\"submit\" name=\"clear-recent-list\" id=\"clear-recent-list\" class=\"button\" value=\"Clear List\"  /></div>"
-    } else {
-        ""
-    };
-    let pages = |which| pagination(which, "Plugins list navigation", total, 1, 1, &canonical);
-    let rows = if items.is_empty() {
-        let message = if installed.is_empty() {
-            "No plugins are currently available."
-        } else {
-            "No plugins found."
-        };
-        format!(
-            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{shown}\">{message}</td></tr>"
-        )
-    } else {
+    ]
+}
+
+/// The plugins list in one view.
+struct Listing<'a> {
+    site: &'a dyn PostsSite,
+    /// `$status`, the view listed.
+    status: &'a str,
+    items: &'a [&'a Plugin],
+    active: &'a [String],
+    hidden: &'a [&'a str],
+    /// The request without its temporary arguments.
+    canonical: &'a str,
+}
+
+impl Listing<'_> {
+    /// `display_rows_or_placeholder()` with `shown` columns; `none_installed`
+    /// says so in the placeholder.
+    fn rows(&self, none_installed: bool, shown: usize) -> String {
+        if self.items.is_empty() {
+            let message = if none_installed {
+                "No plugins are currently available."
+            } else {
+                "No plugins found."
+            };
+            return format!(
+                "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{shown}\">{message}</td></tr>"
+            );
+        }
         let mut ids = Vec::new();
         let row = |plugin: &&Plugin| {
             single_row(
-                site,
+                self.site,
                 plugin,
-                (status, active.contains(&plugin.file)),
-                (&hidden, shown),
+                (self.status, self.active.contains(&plugin.file)),
+                (self.hidden, shown),
                 &mut ids,
             )
         };
-        items.iter().map(row).collect()
-    };
-    let view_links: Vec<View> = lists
-        .iter()
-        .filter(|(_, items)| !items.is_empty())
-        .map(|(name, items)| {
-            let label = match *name {
-                "all" => "All",
-                "active" => "Active",
-                "inactive" => "Inactive",
-                _ => "Recently Active",
-            };
-            View {
-                class: (*name).to_string(),
-                url: format!("plugins.php?plugin_status={name}"),
-                label: format!("{label} <span class=\"count\">({})</span>", items.len()),
-                current: *name == status,
-            }
-        })
-        .collect();
-    let search = if items.is_empty() {
-        String::new()
-    } else {
-        "\t\t<p class=\"search-box\">\n\t\t\t<label for=\"plugin-search-input\">Search installed plugins</label>\n\t\t\t<input type=\"search\" id=\"plugin-search-input\" class=\"wp-filter-search\" name=\"s\" value=\"\" />\n\t\t\t<input type=\"submit\" id=\"search-submit\" class=\"button hide-if-js\" value=\"Search installed plugins\"  />\t\t</p>\n\t\t".to_string()
-    };
-    let bottom = if items.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\t\t\t<div class=\"tablenav bottom\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions\">\n\t\t\t{}\t\t</div>\n\t\t{}{}\n\t\t<br class=\"clear\" />\n\t</div>\n",
-            bulk_actions("bottom", &actions),
-            extra,
-            pages("bottom")
-        )
-    };
-    let notice = args.notice.map_or_else(String::new, |(notice, classes)| {
-        wp_admin_notice(notice, "message", classes, true, "")
-    });
-    let stale = if stale {
-        wp_admin_notice(STALE, "", "notice-warning", true, "")
-    } else {
-        String::new()
-    };
-    let content = missing
-        + &notice
-        + &stale
-        + &fill(
+        self.items.iter().map(row).collect()
+    }
+
+    /// The views, the search box and the list's form, coming back to `uri`.
+    fn form(&self, lists: &Lists<'_>, none_installed: bool, uri: &str) -> String {
+        let (status, empty) = (self.status, self.items.is_empty());
+        let columns = plugin_columns();
+        let headers = |counter, with_id| {
+            column_headers(
+                &columns,
+                self.hidden,
+                &Order::default(),
+                self.canonical,
+                counter,
+                with_id,
+            )
+        };
+        let shown = columns
+            .iter()
+            .filter(|c| !self.hidden.contains(&c.key))
+            .count();
+        let total = u64::try_from(self.items.len()).unwrap_or_default();
+        let mut actions = Vec::new();
+        if status != "active" {
+            actions.push(("activate-selected", "Activate"));
+        }
+        if status != "inactive" {
+            actions.push(("deactivate-selected", "Deactivate"));
+        }
+        let extra = if status == "recently_activated" {
+            "<div class=\"alignleft actions\"><input type=\"submit\" name=\"clear-recent-list\" id=\"clear-recent-list\" class=\"button\" value=\"Clear List\"  /></div>"
+        } else {
+            ""
+        };
+        let pages = |which| {
+            pagination(
+                which,
+                "Plugins list navigation",
+                total,
+                1,
+                1,
+                self.canonical,
+            )
+        };
+        let rows = self.rows(none_installed, shown);
+        let search = if empty {
+            String::new()
+        } else {
+            "\t\t<p class=\"search-box\">\n\t\t\t<label for=\"plugin-search-input\">Search installed plugins</label>\n\t\t\t<input type=\"search\" id=\"plugin-search-input\" class=\"wp-filter-search\" name=\"s\" value=\"\" />\n\t\t\t<input type=\"submit\" id=\"search-submit\" class=\"button hide-if-js\" value=\"Search installed plugins\"  />\t\t</p>\n\t\t".to_string()
+        };
+        let bottom = if empty {
+            String::new()
+        } else {
+            format!(
+                "\t\t\t<div class=\"tablenav bottom\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions\">\n\t\t\t{}\t\t</div>\n\t\t{}{}\n\t\t<br class=\"clear\" />\n\t</div>\n",
+                bulk_actions("bottom", &actions),
+                extra,
+                pages("bottom")
+            )
+        };
+        fill(
             PAGE,
             &[
                 (
                     "views",
-                    if installed.is_empty() {
+                    if none_installed {
                         String::new()
                     } else {
-                        views("Filter plugins list", &view_links)
+                        views("Filter plugins list", &view_links(lists, status))
                     },
                 ),
                 ("search", search),
                 ("status", status.to_string()),
-                ("nonce", site.nonce("bulk-plugins")),
-                ("referer", wp_referer_field(&uri)),
+                ("nonce", self.site.nonce("bulk-plugins")),
+                ("referer", wp_referer_field(uri)),
                 (
                     "hidden",
-                    if items.is_empty() {
+                    if empty {
                         " hidden".into()
                     } else {
                         String::new()
@@ -430,16 +463,83 @@ pub fn plugins(
                 ("bottom", bottom),
             ],
         )
+    }
+}
+
+/// `plugins.php` for `request`, listing `installed` as `args` ask; `stale`
+/// when the kept registry index is out of date.
+pub fn plugins(
+    site: &dyn PostsSite,
+    request: &Request,
+    (installed, stale): (&[Plugin], bool),
+    args: &Args,
+) -> Option<Answer> {
+    // Refused as PHP refuses, before anything is read.
+    if !site.can("activate_plugins") {
+        return Some(Answer::from_page(None));
+    }
+    let active = active_plugins(site.option("active_plugins"))?;
+    let now = site.clock().1;
+    let recent = recently_activated(site.option("recently_activated").as_deref(), now)?;
+    let missing = missing_plugins(&active, installed);
+    let lists = status_lists(installed, &active, &recent);
+    let listed = |status: &str| lists.iter().find(|(name, _)| *name == status);
+    let status = match listed(&args.status) {
+        Some((name, items)) if !items.is_empty() || *name == "search" => *name,
+        _ => "all",
+    };
+    let items = listed(status)
+        .map(|(_, items)| items.as_slice())
+        .unwrap_or_default();
+    let uri = text(&remove_query_arg(&TEMPORARY, request.uri.as_bytes()));
+    let canonical = text(&remove_query_arg(&TEMPORARY, request.canonical.as_bytes()));
+    let hidden = hidden_columns(site, "plugins");
+    let hidden: Vec<&str> = hidden.iter().map(String::as_str).collect();
+    let listing = Listing {
+        site,
+        status,
+        items,
+        active: &active,
+        hidden: &hidden,
+        canonical: &canonical,
+    };
+    let notice = args.notice.map_or_else(String::new, |(notice, classes)| {
+        wp_admin_notice(notice, "message", classes, true, "")
+    });
+    let stale = if stale {
+        wp_admin_notice(STALE, "", "notice-warning", true, "")
+    } else {
+        String::new()
+    };
+    let content = missing
+        + &notice
+        + &stale
+        + &listing.form(&lists, installed.is_empty(), &uri)
         + NOTICES
         + UPDATE_ROWS;
     let options = screen_options(
-        &columns,
+        &plugin_columns(),
         &hidden.iter().map(|h| (*h).to_string()).collect::<Vec<_>>(),
         "plugins_per_page",
         per_page(site, "plugins_per_page", 999),
         "",
         site.nonce("screen-options-nonce"),
     );
+    let counts = plugin_counts(&lists);
+    let page = plugins_page(site, request, &canonical, &content, &options, &counts);
+    Some(Answer::from_page(page))
+}
+
+/// The admin page of the plugins list around `content`, the updates
+/// script given each view's plugin `counts`.
+fn plugins_page(
+    site: &dyn PostsSite,
+    request: &Request<'_>,
+    canonical: &str,
+    content: &str,
+    screen_options: &str,
+    counts: &str,
+) -> Option<String> {
     let troubleshooting = format!(
         "<p>Most of the time, plugins play nicely with the core of HyScribe and with other plugins. Sometimes, though, a plugin&#8217;s code will get in the way of another plugin, causing compatibility issues. If your site starts doing strange things, this may be the problem. Try deactivating all your plugins and re-activating them in various combinations until you isolate which one(s) caused the issue.</p><p>If something goes wrong with a plugin and you cannot use HyScribe, delete or rename that file in the <code>{PLUGIN_DIR}</code> directory and it will be automatically deactivated.</p>"
     );
@@ -455,18 +555,6 @@ pub fn plugins(
             content: &troubleshooting,
         },
     ];
-    let counts = lists
-        .iter()
-        .map(|(name, items)| {
-            let files = items
-                .iter()
-                .map(|plugin| Value::String(plugin.file.clone().into_bytes()));
-            let files = (0..).map(Key::Int).zip(files);
-            format!("\"{name}\":{}", json(&Value::Array(files.collect())))
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let counts = format!("\"plugins\":{{{counts}}},");
     let page = Page {
         screen: Screen {
             pagenow: "plugins.php",
@@ -480,22 +568,22 @@ pub fn plugins(
         title: "Plugins",
         help: &help,
         sidebar: SIDEBAR,
-        screen_options: &options,
+        screen_options,
         styles: &["thickbox"],
         scripts: &["updates", "plugin-install", "thickbox"],
         late_scripts: &[],
-        script_data: &[("updates", updates_settings(site, Some(&counts)))],
+        script_data: &[("updates", updates_settings(site, Some(counts)))],
         script_after: &[],
         late_styles: &[],
         admin_head: "",
         admin_footer: "",
         footer_scripts: "",
-        content: &content,
-        canonical: &canonical,
+        content,
+        canonical,
         origin: request.origin,
         view: None,
     };
-    Some(Answer::from_page(admin_page(site, &page, request.browser)))
+    admin_page(site, &page, request.browser)
 }
 
 /// `wp_nonce_url( $url, $action )` of a relative `wp-admin` URL, as its

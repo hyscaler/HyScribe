@@ -155,7 +155,7 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
     };
     let comment = &row.comment;
     let (zone, now) = site.clock();
-    let permalink = if row.status == "approved" && comment.post_id > 0 {
+    let permalink = if row.status == "approved" && comment.post_id != 0 {
         format!(
             "<div class=\"inside\">\n\t<div id=\"comment-link-box\">\n\t\t<strong>Permalink:</strong>\n\t\t<span id=\"sample-permalink\">\n\t\t\t<a href=\"{}\">\n\t\t\t\t{}\t\t\t</a>\n\t\t</span>\n\t</div>\n</div>\n",
             text(&esc_url(row.link.as_bytes())),

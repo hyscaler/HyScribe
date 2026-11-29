@@ -16,7 +16,7 @@ use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, content, cron, hooks, http, i18n, meta, options, rest, roles,
-    shortcodes, template, transients,
+    shortcodes, superglobals, template, transients,
 };
 
 crate::callbacks! {
@@ -453,6 +453,41 @@ fn users_translations_roles_and_requests() {
     });
     let refused = http::send("GET", "https://api.test/", &[], b"", 1);
     assert_eq!(refused, Err(failed("http.send")));
+}
+
+#[test]
+fn the_request_s_superglobals() {
+    let host = host();
+    host.state(|state| {
+        state
+            .server
+            .insert("REMOTE_ADDR".into(), Some(b"127.0.0.1".to_vec()));
+        state.server.insert("HTTP_REFERER".into(), None);
+        state.post = r#"{"a":"1"}"#.into();
+        state.files = r#"{"f":{"tmp_name":"t"}}"#.into();
+        state.uploads.insert("t".into(), b"bytes".to_vec());
+    });
+    assert_eq!(
+        superglobals::server("REMOTE_ADDR"),
+        Ok(Some(b"127.0.0.1".to_vec()))
+    );
+    assert_eq!(superglobals::server("HTTP_REFERER"), Ok(None));
+    let refused = SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served".into());
+    assert_eq!(superglobals::server("REQUEST_URI"), Err(refused));
+    assert_eq!(superglobals::post().as_deref(), Ok(r#"{"a":"1"}"#));
+    assert_eq!(
+        superglobals::files().as_deref(),
+        Ok(r#"{"f":{"tmp_name":"t"}}"#)
+    );
+    assert_eq!(superglobals::uploaded("t"), Some(b"bytes".to_vec()));
+    assert_eq!(superglobals::uploaded("u"), None);
+    host.state(|state| state.fails.insert("superglobals.uploaded"));
+    assert_eq!(superglobals::uploaded("t"), None);
+    host.state(|state| state.fails.insert("superglobals.server"));
+    assert_eq!(
+        superglobals::server("REMOTE_ADDR"),
+        Err(failed("superglobals.server"))
+    );
 }
 
 #[test]

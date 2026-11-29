@@ -699,16 +699,18 @@ const BODY_LIMIT: usize = 2 << 20;
 /// take stays bounded.
 const UPLOADS_AT_ONCE: usize = 16;
 
-/// The body read before the route sees it: an upload's up to
-/// `upload_limit`, one at a time of [`UPLOADS_AT_ONCE`], any other's up to
-/// [`BODY_LIMIT`]. A longer body is refused with 413 as soon as it passes
-/// the limit, never buffered whole.
+/// The body read before the route sees it: an upload's, or any
+/// `multipart/form-data` body's, up to `upload_limit`, one at a time of
+/// [`UPLOADS_AT_ONCE`], any other's up to [`BODY_LIMIT`]. A longer body is
+/// refused with 413 as soon as it passes the limit, never buffered whole.
 async fn body_limit(
     State((upload_limit, uploading)): State<(usize, Arc<Semaphore>)>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let upload = uploads::takes_upload(request.uri());
+    let kind = request.headers().get(header::CONTENT_TYPE);
+    let multipart = kind.is_some_and(|kind| multipart::boundary(kind.as_bytes()).is_some());
+    let upload = uploads::takes_upload(request.uri()) || multipart;
     let _permit = match upload {
         true => uploading.acquire_owned().await.ok(),
         false => None,
@@ -1111,6 +1113,13 @@ async fn page(
         None if !page_method => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
         None => {}
     }
+    // A form posted to the front end is a plugin's to handle on
+    // `parse_request`; the page is then served as for a GET.
+    let handled = site.running.as_ref().is_some_and(|running| {
+        let read = (&headers, &body, peer);
+        extensions::parse_request(running, extensions::superglobals(&site, read, post));
+        running.request.attached("parse_request")
+    });
     // `WP::send_headers()` sends the status `error` asks for; these end the
     // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;
@@ -1131,6 +1140,7 @@ async fn page(
         Ok(routed) => routed,
         Err(err) => return html(database_error(&site, &err)),
     };
+    let handled_page = handled && matches!(outcome, Outcome::Page(_));
     let mut response = match outcome {
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {
@@ -1145,7 +1155,7 @@ async fn page(
             trackback::respond(&site, id, status, &form).await
         }
         // Other forms are not handled yet.
-        _ if post => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        _ if post && !handled_page => StatusCode::METHOD_NOT_ALLOWED.into_response(),
         Outcome::Redirect(location) => (
             StatusCode::MOVED_PERMANENTLY,
             [(header::LOCATION, sent_location(&location)), redirect_by()],

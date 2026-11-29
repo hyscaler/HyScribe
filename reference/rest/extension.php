@@ -5,3 +5,5 @@
 // extension stands in for, which golden.sh copies beside it, loaded as an
 // active plugin is, so its REST routes are registered.
 require __DIR__ . '/hyscribe-test/hyscribe-test.php';
+// The client the tests serve, where Docker's gateway connects.
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';

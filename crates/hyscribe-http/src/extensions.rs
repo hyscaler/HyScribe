@@ -10,9 +10,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use axum::body::Bytes;
+use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_db::{Write, Writer};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
+    Superglobals,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_model::hooks::{self, Dispatch};
@@ -113,15 +116,86 @@ impl Viewer {
     }
 }
 
+/// The superglobals of the request a page view or a REST request serves,
+/// which the extensions' `superglobals` calls answer, and its files that
+/// arrived; empty elsewhere.
+#[derive(Default)]
+pub(crate) struct Held(std::sync::Mutex<(Arc<Superglobals>, Uploads)>);
+
+/// The files of a request that arrived, by their `tmp_name`: slices of its
+/// body, as no file is written.
+pub(crate) type Uploads = Vec<(String, Bytes)>;
+
+impl Held {
+    /// The request's superglobals and files, once it is read.
+    pub(crate) fn set(&self, (superglobals, uploads): (Superglobals, Uploads)) {
+        *lock(&self.0) = (Arc::new(superglobals), uploads);
+    }
+}
+
+/// The superglobals of a request and its files: `$_POST` and `$_FILES` of
+/// a POST's URL-encoded or `multipart/form-data` body as PHP reads them, a
+/// file over the upload limit refused as one over `upload_max_filesize`,
+/// and the client's address, user agent and referer.
+pub(crate) fn superglobals(
+    site: &Site,
+    (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
+    post: bool,
+) -> (Superglobals, Uploads) {
+    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
+    let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
+    let form = boundary.and_then(|boundary| crate::multipart::read(body, boundary));
+    let empty = || Value::Array(Vec::new());
+    let (post, files, uploads) = match form {
+        Some(form) => {
+            let (files, arrived) = form.files(site.upload_max());
+            let named = arrived.iter().enumerate();
+            let uploads =
+                named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
+            (form.post(), files, uploads.collect())
+        }
+        None if post => (crate::trackback::form(headers, body), empty(), Vec::new()),
+        None => (empty(), empty(), Vec::new()),
+    };
+    let remote = crate::comment_post::client_addr(site, headers, peer);
+    let sent = [
+        (
+            "REMOTE_ADDR",
+            Some(remote).filter(|remote| !remote.is_empty()),
+        ),
+        (
+            "HTTP_USER_AGENT",
+            headers
+                .get(header::USER_AGENT)
+                .map(|v| v.as_bytes().to_vec()),
+        ),
+        (
+            "HTTP_REFERER",
+            headers.get(header::REFERER).map(|v| v.as_bytes().to_vec()),
+        ),
+    ];
+    let server = sent
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value?)));
+    let superglobals = Superglobals {
+        server: server.collect(),
+        post,
+        files,
+    };
+    (superglobals, uploads)
+}
+
 /// The site an extension's host calls reach, once their grants are
 /// checked: where their database calls run, how they fetch, what the
-/// active theme's calls answer from and the admin page's settings fields.
+/// active theme's calls answer from, the admin page's settings fields, who
+/// a REST request runs as and the request's superglobals.
 struct Live(
     Through,
     Option<Outbound>,
     Arc<Theme>,
     Arc<Fields>,
     Arc<Viewer>,
+    Arc<Held>,
 );
 
 fn failed(err: impl std::fmt::Debug) -> String {
@@ -489,6 +563,16 @@ impl hyscribe_ext::Site for Live {
         let fields = lock(&self.3.0).get(group).cloned();
         fields.ok_or(format!("settings group {group} is not on this page"))
     }
+
+    fn superglobals(&self) -> Arc<Superglobals> {
+        lock(&self.5.0).0.clone()
+    }
+
+    fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>> {
+        let held = lock(&self.5.0);
+        let found = held.1.iter().find(|(name, _)| name == tmp_name);
+        found.map(|(_, bytes)| bytes.to_vec())
+    }
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -527,6 +611,8 @@ pub(crate) struct Running {
     pub(crate) fields: Arc<Fields>,
     /// Who a REST request to an extension's route runs as.
     pub(crate) viewer: Arc<Viewer>,
+    /// The request's superglobals.
+    pub(crate) superglobals: Arc<Held>,
     /// The themes folder, where the active theme's files are.
     pub(crate) themes: std::path::PathBuf,
 }
@@ -546,12 +632,14 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let theme = Arc::new(Theme::new(admin));
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::default());
+        let superglobals = Arc::new(Held::default());
         let live = Live(
             Through::Own(site.writer.clone(), Handle::current()),
             Some(outbound),
             theme.clone(),
             fields.clone(),
             viewer.clone(),
+            superglobals.clone(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -567,6 +655,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             theme,
             fields,
             viewer,
+            superglobals,
             themes: runtime.themes().to_path_buf(),
         })
     })
@@ -585,6 +674,15 @@ pub(crate) fn admin_request(path: &str) -> bool {
 /// features their callbacks add are the request's (ADR 0023).
 pub(crate) fn after_setup_theme() {
     tokio::task::block_in_place(|| hooks::do_action("after_setup_theme", &[]));
+}
+
+/// `parse_request`, fired as `WP::parse_request()` fires it on a page
+/// view, with the request's superglobals set first: where a plugin
+/// handles a form posted to the front end. Its `$wp` does not cross, so
+/// it has no argument.
+pub(crate) fn parse_request(running: &Running, superglobals: (Superglobals, Uploads)) {
+    running.superglobals.set(superglobals);
+    tokio::task::block_in_place(|| hooks::do_action("parse_request", &[]));
 }
 
 /// `running`'s request as the dispatcher of the hooks fired within it.
@@ -614,6 +712,7 @@ impl Acted {
         let live = Live(
             Through::Action(sender.clone()),
             None,
+            Arc::default(),
             Arc::default(),
             Arc::default(),
             Arc::default(),

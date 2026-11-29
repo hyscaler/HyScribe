@@ -24,7 +24,7 @@ use hyscribe_write::options::{expire_site_transient, set_site_transient};
 use tokio::runtime::Handle;
 
 use crate::login::{LoginReads, Names, cookie, cookies, joined};
-use crate::{Site, now, trackback};
+use crate::{Site, now};
 
 /// The `rest_route` query var, `rest_api_loaded()` serves the request when
 /// it is not empty: `$_GET`'s, slashed as WordPress slashes it, else the
@@ -342,14 +342,24 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
     let upload = crate::uploads::takes_upload(&asked.uri)
         .then(|| crate::uploads::form(&asked.headers, &asked.body, max))
         .flatten();
+    let read = (&asked.headers, &asked.body, asked.peer);
+    let superglobals = crate::extensions::superglobals(site, read, post);
     let (form, files) = match upload {
         Some((form, files)) => (entries(form), files),
-        None if post => (
-            entries(trackback::form(&asked.headers, &asked.body)),
-            Vec::new(),
-        ),
-        None => (Vec::new(), Vec::new()),
+        None => (entries(superglobals.0.post.clone()), Vec::new()),
     };
+    // PHP reads a multipart POST into `$_POST`, leaving `php://input` empty.
+    let multipart = post
+        && header("content-type")
+            .and_then(crate::multipart::boundary)
+            .is_some();
+    let body = match multipart && !crate::uploads::takes_upload(&asked.uri) {
+        true => &b""[..],
+        false => &asked.body[..],
+    };
+    if let Some(running) = &site.running {
+        running.superglobals.set(superglobals);
+    }
     // Read as a form, which PHP has made of it.
     let content_type = match files.is_empty() {
         true => header("content-type"),
@@ -374,7 +384,7 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         user_agent: header("user-agent"),
         method_override: header("x-http-method-override"),
         content_type,
-        body: &asked.body,
+        body,
         host: header("host"),
         now,
     };

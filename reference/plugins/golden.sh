@@ -21,9 +21,10 @@
 #   crates/hyscribe-http/tests/golden/extension-admin.tsv:
 #   variant<TAB>path<TAB>role<TAB>status<TAB>hex(page)
 # - the body tag of front end pages as a visitor with the plugin active and
-#   its page hooks on (x13hooks) or set to trap (x13fail), as
+#   its page hooks on (x13hooks) or set to trap (x13fail), and of forms
+#   posted to them, as
 #   crates/hyscribe-http/tests/golden/extension-pages.tsv:
-#   variant<TAB>path<TAB>hex(body tag)
+#   variant<TAB>path<TAB>hex(body tag)[<TAB>hex(content type)<TAB>hex(body)]
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -49,7 +50,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 cleanup() {
   sql < "$OPTIONS"
   rm -f "$TMP" "$TMP.h" "$NONCES" "$OPTIONS"
-  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php" "$PLUGIN"
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php" "$MU/hyscribe-client.php" "$PLUGIN"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -168,17 +169,33 @@ for asked in administrator:options-general.php?page=hyscribe-test administrator:
   printf '%s\t%s\t%s\t%s\t%s\n' x14page "$path" "$role" "$status" "$(mask "$TMP")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
-# The front end as a visitor: user 1 no longer logged in.
+# The front end as a visitor: user 1 no longer logged in, the client
+# 127.0.0.1 where Docker's gateway connects.
 "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php"
+echo '<?php $_SERVER["REMOTE_ADDR"] = "127.0.0.1";' | "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-client.php"
 : > "$PAGES"
+# A view: variant, path, and for a POST its content type and body (as
+# printf '%b' reads it), sent with a user agent and a referer.
+front() {
+  state "$1"
+  : > "$TMP"
+  local args=()
+  if [ -n "${3:-}" ]; then
+    printf '%b' "$4" > "$TMP.h"
+    args=(-H "Content-Type: $3" -A 'HyScribe-Test/1.0' -e 'http://127.0.0.1:8081/?p=1' --data-binary "@$TMP.h")
+  fi
+  status=$(curl -s -o "$TMP" -w '%{http_code}' ${args[@]+"${args[@]}"} "$BASE$2")
+  [ "$status" = 200 ] || { echo "PHP answered $status for $1 $2" >&2; exit 1; }
+  printf '%s\t%s\t%s' "$1" "$2" "$(grep -o '<body class="[^"]*">' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$PAGES"
+  [ -z "${3:-}" ] || printf '\t%s\t%s' "$(printf '%s' "$3" | xxd -p | tr -d '\n')" "$(xxd -p < "$TMP.h" | tr -d '\n')" >> "$PAGES"
+  echo >> "$PAGES"
+  sql < "$OPTIONS"
+}
 for variant in x13hooks x13fail; do
-  for path in / '/?p=1'; do
-    state "$variant"
-    : > "$TMP"
-    status=$(curl -s -o "$TMP" -w '%{http_code}' "$BASE$path")
-    [ "$status" = 200 ] || { echo "PHP answered $status for $variant $path" >&2; exit 1; }
-    printf '%s\t%s\t%s\n' "$variant" "$path" "$(grep -o '<body class="[^"]*">' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$PAGES"
-    sql < "$OPTIONS"
-  done
+  for path in / '/?p=1'; do front "$variant" "$path"; done
 done
+# Forms posted to the front end, which the plugin reads on parse_request.
+front x13hooks / application/x-www-form-urlencoded "_ext_form=1&your-name=Ann+O%27Neil&tags[]=a"
+front x13hooks '/?p=1' 'multipart/form-data; boundary=B' '--B\r\nContent-Disposition: form-data; name="your-name"\r\n\r\nAnn\r\n--B\r\nContent-Disposition: form-data; name="file-1"; filename="notes.txt"\r\nContent-Type: text/plain\r\n\r\nPlain notes.\r\n--B\r\nContent-Disposition: form-data; name="none"; filename=""\r\n\r\n\r\n--B--\r\n'
+"$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-client.php"
 wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN"

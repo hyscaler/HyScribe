@@ -229,6 +229,14 @@ pub struct State {
     /// pieces; `settings_fields( $group )` answers `printed`'s
     /// `settings_fields[<group>]`.
     pub pieces: BTreeMap<String, Vec<Piece>>,
+    /// `$_SERVER`'s served names, each set or not; any other is refused.
+    pub server: BTreeMap<String, Option<Vec<u8>>>,
+    /// `$_POST` as JSON.
+    pub post: String,
+    /// `$_FILES` as JSON.
+    pub files: String,
+    /// The bytes of each file that arrived, by its `tmp_name`.
+    pub uploads: BTreeMap<String, Vec<u8>>,
 }
 
 /// `register_setting()`.

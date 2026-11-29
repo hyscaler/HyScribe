@@ -26,7 +26,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, content, cron, hooks, http, i18n,
-    json, meta, options, rest, roles, shortcodes, transients,
+    json, meta, options, rest, roles, shortcodes, superglobals, transients,
 };
 
 hyscribe_sdk::callbacks! {
@@ -83,6 +83,9 @@ hyscribe_sdk::callbacks! {
         Upper => upper,
         Valid => valid,
         Made => made,
+        Parsed => parsed,
+        Superglobals => superglobals_round,
+        Form => form_route,
     }
 }
 
@@ -183,7 +186,42 @@ fn switched() -> Option<String> {
     }
 }
 
-/// `body_class`: two classes added to the list, which crosses as JSON.
+/// What `parse_request` read in this instance: the length of `$_POST`'s
+/// JSON and one, 0 before it ran.
+static PARSED: AtomicU32 = AtomicU32::new(0);
+
+/// `parse_request`, where a plugin handles a form posted to the front end.
+fn parsed(_: Vec<Value>) -> Answer {
+    let post = superglobals::post().unwrap_or_default();
+    PARSED.store(post.len() as u32 + 1, Ordering::Relaxed);
+    Ok(Value::Null)
+}
+
+/// What the request's superglobals hold, as the PHP plugin shows them:
+/// `$_POST`, `$_FILES` with the `tmp_name` of each file that arrived as
+/// `TMP:` and its bytes, and the client's address, user agent and referer.
+fn form() -> String {
+    let post = superglobals::post().unwrap_or_default();
+    let mut files = superglobals::files().unwrap_or_default();
+    let strings: Vec<String> = files.split('"').skip(1).step_by(2).map(String::from).collect();
+    for tmp in strings {
+        if let Some(bytes) = superglobals::uploaded(&tmp) {
+            let shown = format!("TMP:{}", String::from_utf8_lossy(&bytes));
+            files = files.replace(&json::string(&tmp), &json::string(&shown));
+        }
+    }
+    // PHP's JSON escapes `/`.
+    let server = |name: &str| match superglobals::server(name) {
+        Ok(Some(value)) => json::string(&String::from_utf8_lossy(&value)).replace('/', "\\/"),
+        _ => "null".into(),
+    };
+    let names = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"].map(|name| (name, server(name)));
+    let server = names.each_ref().map(|(name, value)| (*name, value.as_str()));
+    json::object(&[("post", &post), ("files", &files), ("server", &json::object(&server))])
+}
+
+/// `body_class`: two classes added to the list, which crosses as JSON, and
+/// what `parse_request` read and the form posted, if one was.
 fn body_class(args: Vec<Value>) -> Answer {
     let classes = args.into_iter().next().unwrap_or(Value::Null);
     match (switched().as_deref(), classes) {
@@ -192,11 +230,43 @@ fn body_class(args: Vec<Value>) -> Answer {
             let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
             let open = list.strip_suffix(']').unwrap_or("[");
             let comma = if open.ends_with('[') { "" } else { "," };
-            Ok(Value::Json(format!(
-                "{open}{comma}\"ext-body\",\"ext-n{calls}\"]"
-            )))
+            let mut added = format!("{open}{comma}\"ext-body\",\"ext-n{calls}\"");
+            let parsed = PARSED.load(Ordering::Relaxed);
+            if parsed > 0 {
+                added.push_str(&format!(",\"ext-parsed-{parsed}\""));
+            }
+            let empty = |json: Result<String, SdkError>| json.is_ok_and(|json| json == "[]");
+            if !empty(superglobals::post()) || !empty(superglobals::files()) {
+                added.push_str(&format!(",{}", json::string(&format!("ext-form-{}", form()))));
+            }
+            Ok(Value::Json(format!("{added}]")))
         }
         (_, classes) => Ok(classes),
+    }
+}
+
+/// The superglobals' calls, each answered as the host answers it.
+fn superglobals_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &superglobals::server("REMOTE_ADDR"),
+        &superglobals::server("HTTP_USER_AGENT"),
+        &superglobals::server("HTTP_REFERER"),
+        &superglobals::server("REQUEST_URI"),
+        &superglobals::post(),
+        &superglobals::files(),
+        &superglobals::uploaded("hyscribe-upload-1"),
+        &superglobals::uploaded("/etc/passwd"),
+    ])
+}
+
+/// The route a form posts to: the request, and its superglobals.
+fn form_route(args: Vec<Value>) -> Answer {
+    match args.first() {
+        Some(Value::Json(request)) => Ok(Value::Json(format!(
+            "{{\"got\":{request},\"form\":{}}}",
+            form()
+        ))),
+        _ => Err("a request is JSON".into()),
     }
 }
 
@@ -729,7 +799,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 72] = [
+    let steps: [&dyn Debug; 76] = [
         &options::get("ext"),
         &transients::get("ext_cache"),
         &transients::set("ext_cache", &one, 0),
@@ -802,6 +872,10 @@ fn in_init() -> String {
         &admin::add_settings_field("x", "X", Cb::Field, "ext", "x", "1"),
         &admin::settings_fields("hyscribe_test"),
         &admin::do_settings_sections::<Guest>("hyscribe-test"),
+        &superglobals::server("REMOTE_ADDR"),
+        &superglobals::post(),
+        &superglobals::files(),
+        &superglobals::uploaded("hyscribe-upload-1"),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -878,9 +952,13 @@ Err(SdkError::Invalid("reading is not a settings page of its own"))
 Err(SdkError::Invalid(" is not a settings page of its own"))
 Err(SdkError::Invalid("a field's arguments are an object"))
 Err(SdkError::Failed("runs in a request, not in init"))
-[]"#;
+[]
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 34] = [
+const FILTERS: [(&str, Cb, i32, u32); 35] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -915,6 +993,7 @@ const FILTERS: [(&str, Cb, i32, u32); 34] = [
     ("ext_roles", Cb::Roles, 10, 1),
     ("ext_http", Cb::Http, 10, 1),
     ("ext_slow", Cb::Slow, 10, 1),
+    ("ext_superglobals", Cb::Superglobals, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -929,7 +1008,7 @@ fn routes() -> Result<(), SdkError> {
     );
     let value = r#"{"value":{"type":"string"}}"#;
     let (open, echo) = (Cb::Permission, Cb::Route);
-    let each: [(&str, &[&str], Cb, Cb, &str); 9] = [
+    let each: [(&str, &[&str], Cb, Cb, &str); 10] = [
         ("/items", &["GET", "POST"], open, echo, items),
         ("/items/(?P<id>\\d+)", &["GET"], open, echo, id),
         ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, echo, id),
@@ -939,6 +1018,7 @@ fn routes() -> Result<(), SdkError> {
         ("/fail", &["GET"], open, Cb::Fail, "{}"),
         ("/made", &["POST"], open, Cb::Made, value),
         ("/trap", &["GET", "POST"], open, Cb::Trap, "{}"),
+        ("/form", &["POST"], open, Cb::Form, "{}"),
     ];
     for (path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
@@ -982,6 +1062,7 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        hooks::on_action("parse_request", Cb::Parsed, 20, 0).map_err(why)?;
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;

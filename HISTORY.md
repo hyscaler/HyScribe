@@ -3,6 +3,14 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-28: Forms reach extensions as PHP's superglobals
+
+- A new SDK interface, `superglobals`, added after the others for the next SDK version: `server` (`REMOTE_ADDR`, `HTTP_USER_AGENT` and `HTTP_REFERER` only), `post`, `files` and `uploaded`, read only and unslashed, with no grant of its own, as the request is the one the extension answers. The client's address is the one `comment_post::client_ip` takes, `TRUSTED_PROXIES` applied
+- Multipart bodies are read into `$_POST` and `$_FILES` as PHP's RFC 1867 reader reads them, checked against PHP's own reader in the oracle's image (`reference/multipart/golden.sh`): `full_path`, nested names, the per file errors, the 20 file limit (files sent with no name do not count), and what PHP drops (a file under a name it does not register drops every later file too; a part with neither name ends the form). Found doing it: HyScribe read a body with a nameless part as no form at all, and counted files sent with no name towards the limit; both now match PHP, for uploads too
+- No file is written for an upload an extension reads: its `tmp_name` names a slice of the request's body for `uploaded` only. Any `multipart/form-data` body may now be as long as an upload's, one of the 16 read at once
+- `parse_request` fires on page views; with an extension on it, a POST to a page is served as its GET, as PHP serves it, and a POST elsewhere still answers 405. In a REST request a multipart form is the body parameters and the body is empty, as `php://input` is in PHP
+- Recorded against PHP with the plugin the test extension stands in for: its `/ext/v1/form` route and a multipart POST to `/ext/v1/items` (`reference/rest/extension.list`), and forms posted to the front end (`reference/plugins/golden.sh`)
+
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.

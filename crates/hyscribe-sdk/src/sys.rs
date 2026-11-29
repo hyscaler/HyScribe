@@ -1139,3 +1139,39 @@ pub mod admin {
         })
     }
 }
+
+pub mod superglobals {
+    //! `superglobals`.
+
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn server(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        live("superglobals.server", |state| {
+            state.server.get(name).cloned()
+        })?
+        .ok_or(SdkError::Invalid(format!(
+            "$_SERVER['{name}'] is not served"
+        )))
+    }
+
+    pub fn post() -> Result<String, SdkError> {
+        live("superglobals.post", |state| state.post.clone())
+    }
+
+    pub fn files() -> Result<String, SdkError> {
+        live("superglobals.files", |state| state.files.clone())
+    }
+
+    pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
+        live("superglobals.uploaded", |state| {
+            state.uploads.get(tmp_name).cloned()
+        })
+        .ok()
+        .flatten()
+    }
+}

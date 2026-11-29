@@ -6,7 +6,7 @@
 //! `Content-Type`. It reads untrusted input, so the fuzz target
 //! `multipart_form` covers it; a body it cannot read is `None`.
 
-use hyscribe_phpser::{Value, is_empty_string, parse_str, php_trim, rawurlencode};
+use hyscribe_phpser::{Key, Value, is_empty_string, parse_str, php_trim, rawurlencode};
 
 /// `max_file_uploads`: files past this many are dropped.
 const MAX_FILES: usize = 20;
@@ -27,6 +27,8 @@ pub struct File<'a> {
     pub field: Vec<u8>,
     /// `name`: the file name sent, its base name.
     pub name: Vec<u8>,
+    /// `full_path`: the file name as sent.
+    pub path: Vec<u8>,
     /// `type`: the type sent.
     pub kind: Vec<u8>,
     /// The file's bytes.
@@ -43,6 +45,87 @@ impl Form<'_> {
             .collect();
         parse_str(&pairs.join(&b'&'))
     }
+
+    /// `$_FILES`, as PHP registers each file's `name`, `full_path`, `type`,
+    /// `tmp_name`, `error` and `size` under its field's name, and the bytes
+    /// of the files that arrived, in order: a file's `tmp_name` is
+    /// [`tmp_name`] of its place among them, as none is written. A file
+    /// over `max` bytes has the error of one over `upload_max_filesize`,
+    /// one sent with no file name that of none sent.
+    pub fn files(&self, max: u64) -> (Value, Vec<&[u8]>) {
+        let mut arrived = Vec::new();
+        let mut pairs = Vec::new();
+        for file in &self.files {
+            let error = match (file.name.is_empty(), file.bytes.len() as u64 > max) {
+                (true, _) => 4,
+                (false, true) => 1,
+                (false, false) => 0,
+            };
+            let (kind, tmp, size) = match error {
+                0 => {
+                    arrived.push(file.bytes);
+                    let tmp = tmp_name(arrived.len()).into_bytes();
+                    (file.kind.clone(), tmp, file.bytes.len())
+                }
+                _ => (Vec::new(), Vec::new(), 0),
+            };
+            let at = file.field.iter().position(|&b| b == b'[');
+            let (base, rest) = file.field.split_at(at.unwrap_or(file.field.len()));
+            let entries: [(&str, Vec<u8>); 6] = [
+                ("name", file.name.clone()),
+                ("full_path", file.path.clone()),
+                ("type", kind),
+                ("tmp_name", tmp),
+                ("error", error.to_string().into_bytes()),
+                ("size", size.to_string().into_bytes()),
+            ];
+            for (attr, value) in entries {
+                let name = [base, b"[", attr.as_bytes(), b"]", rest].concat();
+                pairs.push([rawurlencode(&name), b"=".to_vec(), rawurlencode(&value)].concat());
+            }
+        }
+        let mut files = parse_str(&pairs.join(&b'&'));
+        numbers(&mut files, 0, false);
+        (files, arrived)
+    }
+}
+
+/// The `tmp_name` of the `n`th file that arrived, counted from 1.
+pub fn tmp_name(n: usize) -> String {
+    format!("hyscribe-upload-{n}")
+}
+
+/// Each file's `error` and `size` in `$_FILES` at `depth`, which PHP
+/// registers as integers: the values under those keys of a file.
+fn numbers(value: &mut Value, depth: usize, numeric: bool) {
+    match value {
+        Value::Array(entries) => {
+            for (key, value) in entries.iter_mut() {
+                let attr = matches!(key, Key::String(name) if name == b"error" || name == b"size");
+                numbers(value, depth + 1, numeric || (depth == 1 && attr));
+            }
+        }
+        text if numeric => *text = Value::Int(text.to_int()),
+        _ => {}
+    }
+}
+
+/// Whether PHP registers a file under `field`: each `]` closes a `[` and
+/// is followed by another `[` or nothing, and every `[` is closed.
+fn balanced(field: &[u8]) -> bool {
+    let mut open = 0usize;
+    for (at, &b) in field.iter().enumerate() {
+        if b == b'[' {
+            open += 1;
+        } else if b == b']' {
+            let next = field.get(at + 1);
+            if open == 0 || next.is_some_and(|&next| next != b'[') {
+                return false;
+            }
+            open -= 1;
+        }
+    }
+    open == 0
 }
 
 /// The boundary of a `multipart/form-data` `Content-Type`, quoted or not.
@@ -102,8 +185,8 @@ fn basename(name: &[u8]) -> &[u8] {
     parts.next().unwrap_or(name)
 }
 
-/// A part's field name, file name and type, and its body.
-type Part<'a> = (Vec<u8>, Option<Vec<u8>>, Vec<u8>, &'a [u8]);
+/// A part's field name, file name as sent, type and body.
+type Part<'a> = (Option<Vec<u8>>, Option<Vec<u8>>, Vec<u8>, &'a [u8]);
 
 /// One part, its headers read.
 fn part(raw: &[u8]) -> Option<Part<'_>> {
@@ -122,14 +205,14 @@ fn part(raw: &[u8]) -> Option<Part<'_>> {
                 if key.eq_ignore_ascii_case(b"name") {
                     name = Some(value.to_vec());
                 } else if key.eq_ignore_ascii_case(b"filename") {
-                    file = Some(basename(value).to_vec());
+                    file = Some(value.to_vec());
                 }
             }
         } else if header.eq_ignore_ascii_case(b"content-type") {
             kind = value.to_vec();
         }
     }
-    Some((name?, file, kind, body))
+    Some((name, file, kind, body))
 }
 
 /// `get_filename_from_disposition()` of one `Content-Disposition` value:
@@ -153,25 +236,42 @@ pub fn disposition_filename(value: &[u8]) -> Option<Vec<u8>> {
     (!is_empty_string(unquoted)).then(|| unquoted.to_vec())
 }
 
-/// The form a body with `boundary` sends.
+/// The form a body with `boundary` sends. As PHP reads it, a part with
+/// neither a name nor a file name ends the form, a file without a name is
+/// named by its count among those (`0`, `1`, ...), and one under a name
+/// PHP does not register is dropped, and so is every file after it, as
+/// are those past the limit, which files sent with no file name do not
+/// count towards.
 pub fn read<'a>(body: &'a [u8], boundary: &[u8]) -> Option<Form<'a>> {
     let (_, mut rest) = split(body, &[b"--", boundary].concat())?;
     let separator = [b"\r\n--", boundary].concat();
     let mut form = Form::default();
+    let (mut counted, mut anonymous, mut skipping) = (0, 0usize, false);
     while !rest.starts_with(b"--") {
         let (raw, after) = split(rest.strip_prefix(b"\r\n")?, &separator)?;
-        let (name, file, kind, bytes) = part(raw)?;
-        match file {
-            Some(name_sent) if form.files.len() < MAX_FILES => form.files.push(File {
-                field: name,
-                name: name_sent,
-                kind,
-                bytes,
-            }),
-            Some(_) => {}
-            None => form.fields.push((name, bytes)),
-        }
         rest = after;
+        match part(raw)? {
+            (None, None, ..) => break,
+            (Some(name), None, _, bytes) => form.fields.push((name, bytes)),
+            (name, Some(path), kind, bytes) => {
+                let field = name.unwrap_or_else(|| {
+                    anonymous += 1;
+                    (anonymous - 1).to_string().into_bytes()
+                });
+                skipping = skipping || counted == MAX_FILES || !balanced(&field);
+                if skipping {
+                    continue;
+                }
+                counted += usize::from(!path.is_empty());
+                form.files.push(File {
+                    field,
+                    name: basename(&path).to_vec(),
+                    path,
+                    kind,
+                    bytes,
+                });
+            }
+        }
     }
     Some(form)
 }

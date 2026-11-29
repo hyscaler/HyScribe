@@ -313,19 +313,41 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
     assert!(uploads.generate(&site, &handled, 5).is_err());
 }
 
+/// The superglobals hold a POST's form only, as PHP's `$_POST` does, and
+/// no client address when there is none.
+#[tokio::test(flavor = "multi_thread")]
+async fn superglobals_hold_a_post_s_form_only() {
+    use hyscribe_phpser::Value;
+    let site = site_with(&[]).await;
+    let mut headers = HeaderMap::new();
+    let form = HeaderValue::from_static("application/x-www-form-urlencoded");
+    headers.insert(header::CONTENT_TYPE, form);
+    let body = axum::body::Bytes::from_static(b"a=1");
+    let read = |post| crate::extensions::superglobals(&site, (&headers, &body, None), post).0;
+    assert_eq!(read(false).post, Value::Array(Vec::new()));
+    let posted = read(true);
+    assert_eq!(
+        posted.post.get_str("a"),
+        Some(&Value::String(b"1".to_vec()))
+    );
+    assert_eq!(posted.server, Vec::new());
+}
+
 /// A body is refused with 413 once past its limit: an upload's
-/// `UPLOAD_MAX_SIZE` and its form's allowance, any other's 2 MB.
+/// `UPLOAD_MAX_SIZE` and its form's allowance, as any multipart form's,
+/// any other's 2 MB.
 #[tokio::test(flavor = "multi_thread")]
 async fn bodies_are_refused_past_their_limits() {
     use tower::ServiceExt;
     let dir = tempfile::tempdir().unwrap();
     let uploads = Uploads::new(dir.path().into(), 3 << 20, ImageLimits::default());
     let site = Arc::new(site_with(&[]).await.with_uploads(uploads));
-    let status = |uri: &str, len: usize| {
+    let sent = |uri: &str, len: usize, kind: &str| {
         let site = Arc::clone(&site);
         let request = axum::http::Request::builder()
             .method("POST")
             .uri(uri)
+            .header(axum::http::header::CONTENT_TYPE, kind)
             .body(axum::body::Body::from(vec![b'x'; len]))
             .unwrap();
         async move {
@@ -333,7 +355,11 @@ async fn bodies_are_refused_past_their_limits() {
             response.status()
         }
     };
+    let status = |uri: &str, len: usize| sent(uri, len, "application/octet-stream");
     let large = axum::http::StatusCode::PAYLOAD_TOO_LARGE;
+    let multipart = "multipart/form-data; boundary=B";
+    assert_ne!(sent("/", 4 << 20, multipart).await, large);
+    assert_eq!(sent("/", (4 << 20) + 1, multipart).await, large);
     assert_eq!(status("/hs-admin/async-upload", (4 << 20) + 1).await, large);
     assert_ne!(status("/hs-admin/async-upload", 4 << 20).await, large);
     assert_eq!(status("/", (2 << 20) + 1).await, large);

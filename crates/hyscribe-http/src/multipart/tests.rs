@@ -124,12 +124,11 @@ fn files_past_the_limit_are_dropped() {
 #[test]
 fn bodies_it_cannot_read_are_none() {
     let named = "Content-Disposition: form-data; name=\"a\"";
-    let cases: [&[u8]; 6] = [
+    let cases: [&[u8]; 5] = [
         b"no boundary at all",
         b"--Bjunk",
         b"--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nno end",
         b"--B\r\nno blank line\r\n--B--",
-        &part("Content-Disposition: form-data", b"nameless"),
         &[&part(named, b"x")[..], b"--B"].concat(),
     ];
     for body in cases {
@@ -172,5 +171,107 @@ fn disposition_filenames_are_php_s() {
             filename,
             "{value:?}"
         );
+    }
+}
+
+/// A body of `reference/multipart/cases.list` as `printf '%b'` reads it,
+/// `%big%` standing for its 2097153 bytes.
+fn listed(body: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    let text = text.replace("%big%", &"x".repeat(2_097_153));
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'\\' => match bytes.next().unwrap() {
+                b'r' => b'\r',
+                b'n' => b'\n',
+                other => other,
+            },
+            b => b,
+        });
+    }
+    out
+}
+
+/// A `tmp_name` as `echo.php` shows it: `TMP:` and the file's bytes.
+fn shown(value: &mut Value, arrived: &[&[u8]]) {
+    match value {
+        Value::Array(entries) => entries.iter_mut().for_each(|(_, v)| shown(v, arrived)),
+        Value::String(tmp) if !tmp.is_empty() => {
+            let n = (1..=arrived.len())
+                .find(|&n| *tmp == tmp_name(n).into_bytes())
+                .unwrap();
+            *tmp = [&b"TMP:"[..], arrived[n - 1]].concat();
+        }
+        _ => {}
+    }
+}
+
+/// `$_POST`, `$_FILES` and `php://input` of the bodies of
+/// `reference/multipart/golden.sh`, as PHP's RFC 1867 reader makes them
+/// with the oracle's `upload_max_filesize` of 2M.
+#[test]
+fn forms_are_php_s() {
+    let golden = include_str!("../../tests/golden/multipart.tsv");
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    for line in golden.lines() {
+        let [name, body, answer] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let body = listed(&hyscribe_testkit::unhex(body));
+        let form = read(&body, b"B").unwrap();
+        let (mut files, arrived) = form.files(2 << 20);
+        if let Value::Array(entries) = &mut files {
+            for (_, file) in entries.iter_mut() {
+                if let Value::Array(attrs) = file {
+                    let tmp = attrs.iter_mut().find(|(k, _)| *k == key("tmp_name"));
+                    shown(&mut tmp.unwrap().1, &arrived);
+                }
+            }
+        }
+        let made = Value::Array(vec![
+            (key("post"), form.post()),
+            (key("files"), files),
+            (key("input"), Value::String(Vec::new())),
+        ]);
+        let made = String::from_utf8(hyscribe_phpser::json_encode(&made).unwrap()).unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(answer)).unwrap();
+        assert_eq!(made, php, "{name}");
+    }
+}
+
+/// Files sent with no file name do not count towards the limit, and once
+/// a file is dropped every later one is.
+#[test]
+fn files_are_counted_as_php_counts_them() {
+    let file = |name: &str, sent: &str| {
+        let disposition =
+            format!("Content-Disposition: form-data; name=\"{name}\"; filename=\"{sent}\"");
+        part(&disposition, b"x")
+    };
+    let mut body = file("unnamed", "");
+    for n in 0..21 {
+        body.extend(file(&format!("f{n}"), "f"));
+    }
+    body.extend(file("late", ""));
+    body.extend_from_slice(b"--B--");
+    let form = read(&body, b"B").unwrap();
+    let fields: Vec<&[u8]> = form.files.iter().map(|f| &f.field[..]).collect();
+    assert_eq!(fields.len(), 21);
+    assert_eq!((fields[0], fields[20]), (&b"unnamed"[..], &b"f19"[..]));
+    // A file of exactly the limit arrives, as PHP's `upload_max_filesize` lets it.
+    assert_eq!(form.files(1).1.len(), 20);
+    assert_eq!(form.files(0).1.len(), 0);
+    let names = [
+        ("a[b][c]", true),
+        ("a[]", true),
+        ("a][", false),
+        ("a[b]c", false),
+        ("a[[b]]", false),
+        ("a[b", false),
+    ];
+    for (field, kept) in names {
+        assert_eq!(balanced(field.as_bytes()), kept, "{field}");
     }
 }

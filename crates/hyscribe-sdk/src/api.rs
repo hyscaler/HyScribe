@@ -1184,3 +1184,34 @@ pub mod context {
         text("get_locale", &[])
     }
 }
+
+/// `wp_insert_post()` of the extension's own post types (SDK 0.6).
+pub mod posts {
+    use super::SdkError;
+    use crate::sys::posts as wit;
+
+    /// `wp_insert_post( $postarr )` of a new post of a type the plugin
+    /// registered and its manifest grants, `$postarr` as JSON and slashed,
+    /// as PHP takes it: the post's ID.
+    pub fn insert(postarr: &str) -> Result<u64, SdkError> {
+        wit::insert(postarr)
+    }
+}
+
+/// `time()` and `current_time()` (SDK 0.6).
+pub mod clock {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::clock as wit;
+
+    /// `time()`.
+    pub fn time() -> Result<i64, SdkError> {
+        wit::time()
+    }
+
+    /// `current_time( $type, $gmt )`: `mysql`, `timestamp`, `U` or a
+    /// `date()` format.
+    pub fn current_time(kind: &str, gmt: bool) -> Result<Value, SdkError> {
+        wit::current_time(kind, gmt).map(Value::__from_wit)
+    }
+}

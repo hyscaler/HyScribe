@@ -11,6 +11,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `parse_request` fires on page views; with an extension on it, a POST to a page is served as its GET, as PHP serves it, and a POST elsewhere still answers 405. In a REST request a multipart form is the body parameters and the body is empty, as `php://input` is in PHP
 - Recorded against PHP with the plugin the test extension stands in for: its `/ext/v1/form` route and a multipart POST to `/ext/v1/items` (`reference/rest/extension.list`), and forms posted to the front end (`reference/plugins/golden.sh`)
 
+## 2026-11-28: Extensions write posts and read the clock
+
+- Two interfaces of SDK 0.6, `posts` (`insert`, `wp_insert_post()`) and `clock` (`time`, `current-time`), for content an activation creates as PHP does (Contact Form 7's first form, Elementor's default kit). The save reuses `hyscribe-write`'s `wp_insert_post()`, split at its `wp_insert_post_data` filter so the hooks fire on the extensions' thread between two database steps rather than inside one; a post type an extension registered is read from its `register_post_type()` arguments
+- Grants: the post type in `post_types` and registered by the extension itself, each `meta_input` key in `[meta] keys`. `wp_insert_post_data` joins the sensitive hooks, as it changes a save after its checks; its answer is taken only where it reads back as a row of the same post type
+- Served in the Plugins screen's actions as the administrator acting; elsewhere not yet. The activation golden `admin-plugins-activate-posts` (the test plugin inserting two posts, its hooks marking them) matches PHP's rows
+- Plugin owned tables stay refused: they need their own grant, schema and switch back decision
+
 ## 2026-11-28: Front end URLs an extension answers
 
 - An extension adds rewrite rules and query vars in `init` and answers the front end requests they route from a callback on `parse_request` or `template_redirect`: a status, headers and body of its own, `wp_safe_redirect()`'s redirect, or the 404 page. This is what Yoast SEO's sitemaps need (`sitemap_index.xml`, `<name>-sitemap<n>.xml`, `main-sitemap.css`, a 301 for page 1, a 404). The WIT gains a `rewrite` interface in SDK 0.6

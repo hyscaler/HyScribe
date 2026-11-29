@@ -167,6 +167,16 @@ pub struct State {
     pub events: Vec<Event>,
     /// Mail sent.
     pub mails: Vec<Message>,
+    /// Each `wp_insert_post()`'s `$postarr`, as JSON; a post's ID is its
+    /// place here, from 1.
+    pub inserted: Vec<String>,
+    /// `time()`.
+    pub now: i64,
+    /// `gmt_offset`, in seconds, which `current_time()` adds unless in GMT.
+    pub gmt_offset: i64,
+    /// What `current_time( $type, $gmt )` answers for a format, by format
+    /// and whether in GMT.
+    pub times: BTreeMap<(String, bool), String>,
     /// `get_current_user_id()`.
     pub user: u64,
     /// The current user's capabilities.

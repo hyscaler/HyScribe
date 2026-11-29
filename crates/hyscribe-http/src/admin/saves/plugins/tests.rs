@@ -46,13 +46,12 @@ fn recent() -> Value {
     ])
 }
 
-/// `action` of the test extension from `active` and `recently`, as the
-/// golden `admin-plugins-<golden>`, answering a redirect to `done`, on a
-/// site whose extensions are in `dir`, if it has any.
+/// `action` of the test extension from the given options, as the golden
+/// `admin-plugins-<golden>`, redirecting to `done`, extensions in `dir`.
 async fn case(
     writer: &Writer,
     golden: &str,
-    (active, recently): (&[&str], Option<Value>),
+    (active, recently, hooks): (&[&str], Option<Value>, Option<&str>),
     (action, done): (&'static [u8], &str),
     dir: Option<&Path>,
 ) {
@@ -70,6 +69,12 @@ async fn case(
             )
             .await
             .unwrap();
+        }
+        if let Some(hooks) = hooks {
+            let hooks = Value::String(hooks.as_bytes().to_vec());
+            update_option(&mut write, "ext_hooks", &hooks, None)
+                .await
+                .unwrap();
         }
         write.commit().await.unwrap();
         Ok::<(), String>(())
@@ -119,7 +124,7 @@ async fn the_actions_write_php_s_rows() {
     case(
         &writer,
         "activate",
-        (&[], None),
+        (&[], None, None),
         (b"activate", "activate"),
         Some(path),
     )
@@ -130,7 +135,7 @@ async fn the_actions_write_php_s_rows() {
     case(
         &writer,
         "activate-sorted",
-        (&other, None),
+        (&other, None, None),
         (b"activate", "activate"),
         Some(path),
     )
@@ -138,7 +143,7 @@ async fn the_actions_write_php_s_rows() {
     case(
         &writer,
         "activate-recent",
-        (&[], Some(recent())),
+        (&[], Some(recent()), None),
         (b"activate", "activate"),
         Some(path),
     )
@@ -146,7 +151,7 @@ async fn the_actions_write_php_s_rows() {
     case(
         &writer,
         "deactivate",
-        (&[FILE], None),
+        (&[FILE], None, None),
         (b"deactivate", "deactivate"),
         Some(path),
     )
@@ -156,12 +161,12 @@ async fn the_actions_write_php_s_rows() {
     case(
         &writer,
         "deactivate-kept",
-        (&both, None),
+        (&both, None, None),
         (b"deactivate", "deactivate"),
         Some(path),
     )
     .await;
-    let inactive = (&[][..], Some(recent()));
+    let inactive = (&[][..], Some(recent()), None);
     case(
         &writer,
         "deactivate-inactive",
@@ -172,7 +177,26 @@ async fn the_actions_write_php_s_rows() {
     .await;
     // A site without extensions runs none, and writes the same rows.
     let deactivate = (b"deactivate".as_slice(), "deactivate");
-    case(&writer, "deactivate", (&[FILE], None), deactivate, None).await;
+    case(
+        &writer,
+        "deactivate",
+        (&[FILE], None, None),
+        deactivate,
+        None,
+    )
+    .await;
+}
+
+/// An activation inserting the extension's posts writes PHP's rows, its
+/// save callbacks and the clock included.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_inserts_posts_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let posts = (&[][..], None, Some("posts"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-posts", posts, activate, Some(dir.path())).await;
 }
 
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.

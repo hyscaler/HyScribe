@@ -82,9 +82,9 @@ const CORE_ROLES: [&str; 5] = [
 
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
-/// request before its checks or replace what they, or an upload's, let
-/// through; or whose answer decides a check: a grant of their own.
-const SENSITIVE: [&str; 35] = [
+/// request before its checks or replace what they, an upload's or a save's
+/// let through; or whose answer decides a check: a grant of their own.
+const SENSITIVE: [&str; 36] = [
     "after_password_reset",
     "authenticate",
     "determine_current_user",
@@ -111,6 +111,7 @@ const SENSITIVE: [&str; 35] = [
     "user_has_cap",
     "user_request_key_expiration",
     "wp_handle_upload",
+    "wp_insert_post_data",
     "wp_kses_allowed_html",
     "wp_mail",
     "wp_mail_charset",

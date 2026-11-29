@@ -23,7 +23,7 @@ const MADE: u32 = 51;
 const QUERIED: u32 = 52;
 const GOT_POST: u32 = 53;
 const MAILED: u32 = 54;
-const FORM: u32 = 74;
+const FORM: u32 = 77;
 const TRAP: u32 = 1;
 
 /// An endpoint of `namespace`'s route `route`.

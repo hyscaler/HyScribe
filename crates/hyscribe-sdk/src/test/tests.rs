@@ -15,8 +15,8 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, content, context, cron, format, hooks, http, i18n, meta, options, rest,
-    roles, shortcodes, superglobals, template, transients,
+    SdkError, auth, blocks, clock, content, context, cron, format, hooks, http, i18n, meta,
+    options, posts, rest, roles, shortcodes, superglobals, template, transients,
 };
 
 crate::callbacks! {
@@ -302,6 +302,33 @@ fn options_and_transients() {
     assert_eq!(transients::delete_site("t"), Ok(false));
     with(|state| state.fails.insert("options.get"));
     assert_eq!(options::get("a"), Err(failed("options.get")));
+}
+
+#[test]
+fn posts_inserted_and_the_clock() {
+    let host = host();
+    assert_eq!(posts::insert("{\"post_title\":\"A\"}"), Ok(1));
+    assert_eq!(posts::insert("{}"), Ok(2));
+    host.state(|state| {
+        assert_eq!(state.inserted, ["{\"post_title\":\"A\"}", "{}"]);
+        (state.now, state.gmt_offset) = (1_795_252_511, 3600);
+    });
+    assert_eq!(clock::time(), Ok(1_795_252_511));
+    let at = |kind, gmt| clock::current_time(kind, gmt);
+    assert_eq!(at("timestamp", true), Ok(Value::Int(1_795_252_511)));
+    assert_eq!(at("U", false), Ok(Value::Int(1_795_256_111)));
+    host.state(|state| {
+        let time = "2026-11-21 10:15:11".to_string();
+        state.times.insert(("mysql".into(), false), time);
+    });
+    assert_eq!(at("mysql", false), Ok(text("2026-11-21 10:15:11")));
+    let refused = SdkError::Invalid("the test host has no mysql time".into());
+    assert_eq!(at("mysql", true), Err(refused));
+    host.state(|state| state.fails.insert("posts.insert"));
+    assert_eq!(posts::insert("{}"), Err(failed("posts.insert")));
+    host.state(|state| state.registering = true);
+    let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
+    assert_eq!(clock::time(), in_init);
 }
 
 #[test]

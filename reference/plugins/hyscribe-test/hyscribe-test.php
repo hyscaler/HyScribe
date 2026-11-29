@@ -18,6 +18,8 @@
  * - `the_content` gains `<!-- ext -->` at priority 10 and, while `ext_hooks`
  *   holds any other text than `trap` or `context`, at priority 9 takes `wptexturize` and
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
+ * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
+ *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls, and
  *   `body_class` a class for what `parse_request` read and one showing a
@@ -39,7 +41,42 @@ register_activation_hook(
 			throw new Error( 'HyScribe Test does not activate.' );
 		}
 		add_option( 'ext_active', true );
+		if ( 'posts' === get_option( 'ext_hooks' ) ) {
+			// The post type the extension registers in its `init`.
+			register_post_type( 'ext_item', array( 'public' => true ) );
+			$first = wp_insert_post(
+				array(
+					'post_type'    => 'ext_item',
+					'post_status'  => 'publish',
+					'post_title'   => 'Contact form 1',
+					'post_content' => '<p onclick="x()">It\\\'s [text* your-name]</p>',
+					'meta_input'   => array( '_ext' => 'form' ),
+				)
+			);
+			add_post_meta( $first, '_ext_time', current_time( 'mysql' ) );
+			add_post_meta( $first, '_ext_unix', current_time( 'timestamp', true ) );
+			wp_insert_post( array( 'post_type' => 'ext_item' ) );
+		}
 	}
+);
+
+add_filter(
+	'wp_insert_post_data',
+	function ( $data ) {
+		if ( 'ext_item' === $data['post_type'] ) {
+			$data['post_excerpt'] = 'Filtered';
+		}
+		return $data;
+	}
+);
+
+add_action(
+	'save_post_ext_item',
+	function ( $post_id, $post, $update ) {
+		add_post_meta( $post_id, '_ext_saved', $post->post_status . ( $update ? ' update' : ' new' ) );
+	},
+	10,
+	3
 );
 
 register_deactivation_hook(

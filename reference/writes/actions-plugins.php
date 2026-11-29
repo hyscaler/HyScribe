@@ -82,6 +82,7 @@ return array(
 	'admin-plugins-activate'            => $plugins_case( array(), null, 'activate' ),
 	'admin-plugins-activate-sorted'     => $plugins_case( array( 'wordfence/wordfence.php' ), null, 'activate' ),
 	'admin-plugins-activate-recent'     => $plugins_case( array(), $plugins_recent, 'activate' ),
+	'admin-plugins-activate-posts'      => $plugins_case( array(), null, 'activate', 'posts' ),
 	'admin-plugins-deactivate'          => $plugins_case( array( $plugins_file ), null, 'deactivate' ),
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),

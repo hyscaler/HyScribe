@@ -22,12 +22,14 @@ mod autosave;
 mod date;
 mod hooks;
 mod link;
+mod registered;
 mod site;
 mod slug;
 mod trash;
 
 pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
+pub use registered::{PostType, Prepared, wp_insert_post_data, wp_insert_registered_post};
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
     wp_trash_post, wp_untrash_post,
@@ -155,6 +157,8 @@ enum Kind {
     TemplatePart,
     /// An attachment, which only [`wp_insert_attachment`] makes.
     Attachment,
+    /// A type an extension registered.
+    Registered(registered::Traits),
 }
 
 impl Kind {
@@ -175,7 +179,20 @@ impl Kind {
     }
 
     fn hierarchical(self) -> bool {
-        self == Kind::Page
+        match self {
+            Kind::Registered(traits) => traits.hierarchical,
+            kind => kind == Kind::Page,
+        }
+    }
+
+    /// Whether `wp_insert_post()` refuses an empty post: a type that
+    /// supports the editor, a title and an excerpt.
+    fn refuses_empty(self) -> bool {
+        match self {
+            Kind::Post | Kind::Block | Kind::Template | Kind::TemplatePart => true,
+            Kind::Registered(traits) => traits.empty_refused,
+            _ => false,
+        }
     }
 
     /// `get_object_taxonomies()`.
@@ -189,7 +206,8 @@ impl Kind {
             | Kind::Revision
             | Kind::UserRequest
             | Kind::Navigation
-            | Kind::Attachment => &[],
+            | Kind::Attachment
+            | Kind::Registered(_) => &[],
         }
     }
 }
@@ -662,7 +680,20 @@ async fn insert(
     args: PostArgs,
     file: Option<&str>,
 ) -> Result<(u64, Kind, bool)> {
-    let args = sanitize(args, ctx);
+    let prepared = prepare(write, ctx, args, file, None).await?;
+    store(write, ctx, prepared, &[]).await
+}
+
+/// `wp_insert_post()` up to its `wp_insert_post_data` filter: the row it
+/// writes, of a type `registered` describes when an extension registered it.
+async fn prepare(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    args: PostArgs,
+    file: Option<&str>,
+    registered: Option<&PostType>,
+) -> Result<Prepared> {
+    let mut args = sanitize(args, ctx);
     let before = match args.id {
         0 => None,
         id => Some(existing(write, id).await?),
@@ -677,18 +708,16 @@ async fn insert(
     } else {
         args.post_type.clone()
     };
-    let kind = match file {
-        Some(_) => Kind::Attachment,
-        None => Kind::of(&post_type)?,
+    let kind = match (file, registered) {
+        (Some(_), _) => Kind::Attachment,
+        (None, Some(registered)) => Kind::Registered(registered.traits),
+        (None, None) => Kind::of(&post_type)?,
     };
     if kind == Kind::Attachment && before.is_none() && file.is_none() {
         return Err(Error::Unported("a new attachment but by an upload"));
     }
-    // The types that support the editor, a title and an excerpt.
-    if matches!(
-        kind,
-        Kind::Post | Kind::Block | Kind::Template | Kind::TemplatePart
-    ) && !truthy(&args.content)
+    if kind.refuses_empty()
+        && !truthy(&args.content)
         && !truthy(&args.title)
         && !truthy(&args.excerpt)
     {
@@ -699,6 +728,11 @@ async fn insert(
     } else {
         args.status.clone()
     };
+    if registered.is_some() && !["draft", "publish", "future"].contains(&status.as_str()) {
+        return Err(Error::Unported(
+            "an extension's post neither a draft nor published",
+        ));
+    }
     let kept = ["inherit", "private", "trash", "auto-draft"];
     if kind == Kind::Attachment && !kept.contains(&status.as_str()) {
         status = "inherit".into();
@@ -779,14 +813,14 @@ async fn insert(
         name = slug::suffix_trashed(write, post_id).await?;
     }
     let name = slug::unique(write, name, post_id, (&status, kind, &post_type), parent).await?;
-    let mut fields = PostFields {
+    let fields = PostFields {
         author: args.author.unwrap_or(ctx.user),
         date: post_date,
         date_gmt: post_date_gmt,
-        content: args.content,
-        content_filtered: args.content_filtered,
-        title: args.title,
-        excerpt: args.excerpt,
+        content: std::mem::take(&mut args.content),
+        content_filtered: std::mem::take(&mut args.content_filtered),
+        title: std::mem::take(&mut args.title),
+        excerpt: std::mem::take(&mut args.excerpt),
         status,
         post_type,
         comment_status,
@@ -794,14 +828,48 @@ async fn insert(
         password,
         name,
         to_ping: sanitize_trackback_urls(&args.to_ping),
-        pinged: args.pinged,
+        pinged: std::mem::take(&mut args.pinged),
         modified,
         modified_gmt,
         parent,
         menu_order: args.menu_order,
-        mime_type: args.mime_type,
-        guid: before.as_ref().map_or(args.guid, |post| post.guid.clone()),
+        mime_type: std::mem::take(&mut args.mime_type),
+        guid: match &before {
+            Some(post) => post.guid.clone(),
+            None => std::mem::take(&mut args.guid),
+        },
     };
+    Ok(Prepared {
+        args,
+        fields,
+        kind,
+        before,
+        previous,
+        category,
+        file: file.map(str::to_string),
+        registered: registered.cloned(),
+    })
+}
+
+/// The rest of `wp_insert_post()` once its `wp_insert_post_data` filter
+/// ran over `prepared`, `meta` updated beside its own `meta_input`.
+async fn store(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    prepared: Prepared,
+    meta: &[(String, Value)],
+) -> Result<(u64, Kind, bool)> {
+    let Prepared {
+        args,
+        mut fields,
+        kind,
+        before,
+        previous,
+        category,
+        file,
+        registered,
+    } = prepared;
+    let (post_id, parent) = (args.id, fields.parent);
     valid_text(&fields)?;
     let id = if before.is_some() {
         write.update_post(post_id, &fields).await?;
@@ -826,14 +894,21 @@ async fn insert(
     for (taxonomy, terms) in &args.tax_input {
         wp_set_post_terms(write, id, TermList::Text(terms), *taxonomy, false).await?;
     }
-    for (key, value) in &args.meta_input {
+    let given = args.meta_input.iter().map(|(key, value)| (*key, value));
+    let more = meta.iter().map(|(key, value)| (key.as_str(), value));
+    for (key, value) in given.chain(more) {
         update_metadata(write, Meta::Post, id, key, value, &Value::Null).await?;
     }
     if before.is_none() && fields.guid.is_empty() {
-        let guid = link::permalink(write, ctx, id, &fields).await?;
+        let guid = match &registered {
+            Some(registered) => {
+                registered::guid(write, &ctx.home, (id, &fields), registered).await?
+            }
+            None => link::permalink(write, ctx, id, &fields).await?,
+        };
         write.set_post_guid(id, &guid).await?;
     }
-    if let Some(file) = file {
+    if let Some(file) = &file {
         // update_attached_file(); an attachment fires `add_attachment` alone.
         let file = Value::String(file.as_bytes().to_vec());
         let any = Value::String(Vec::new());

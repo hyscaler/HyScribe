@@ -25,6 +25,13 @@ pub(super) async fn default_status(
     let supported = match kind {
         Kind::Post => true,
         Kind::Attachment => option == "default_comment_status",
+        Kind::Registered(traits) => {
+            if option == "default_comment_status" {
+                traits.comments
+            } else {
+                traits.trackbacks
+            }
+        }
         Kind::Page
         | Kind::Revision
         | Kind::GlobalStyles

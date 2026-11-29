@@ -495,6 +495,23 @@ impl Site for TestSite {
         Ok(format!("<fields {group}>").into_bytes())
     }
 
+    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
+        let title = postarr.get_str("post_title").map(Value::to_php_string);
+        fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
+        let json = |value| String::from_utf8(hyscribe_phpser::json_encode(value).unwrap());
+        let (postarr, registered) = (json(postarr).unwrap(), json(registered).unwrap());
+        self.note(format!("insert {postarr} as {registered}"));
+        Ok(7)
+    }
+
+    fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
+        fails(kind)?;
+        if kind == "bytes" {
+            return Ok(Value::String(vec![0xff]));
+        }
+        Ok(text(&format!("{kind} {gmt}")))
+    }
+
     fn superglobals(&self) -> Arc<Superglobals> {
         held(&self.superglobals).clone()
     }
@@ -598,9 +615,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 55);
+    assert_eq!(extension.hooks().len(), 58);
     assert_eq!(
-        extension.hooks().get(46),
+        extension.hooks().get(48),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -1563,6 +1580,39 @@ fn transients_are_checked_against_their_grant() -> Result<(), Fault> {
 }
 
 #[test]
+fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.now
+        .store(1_795_252_511, std::sync::atomic::Ordering::Relaxed);
+    let request = loaded.request(&site);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let expected = [
+        "Ok(7)".to_string(),
+        denied("post type secret is not in the manifest"),
+        invalid("a post type the extension registered"),
+        denied("meta key _other is not in the manifest"),
+        invalid("ID is not served"),
+        invalid("post_title is a string or a number"),
+        invalid("meta_input is an object"),
+        invalid("post_type is a string"),
+        denied("post type post is not in the manifest"),
+        invalid("$postarr is an object"),
+        invalid("not JSON"),
+        r#"Err(SdkError::Failed("the database went away"))"#.into(),
+        "Ok(1795252511)".into(),
+        r#"Ok(Text("mysql true"))"#.into(),
+        r#"Err(SdkError::Failed("the database went away"))"#.into(),
+        r#"Err(SdkError::Failed("a value that does not cross"))"#.into(),
+    ];
+    assert_eq!(round(&request, "ext_posts"), expected.join(" "));
+    let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true}"#;
+    assert!(site.logged().contains(&inserted.to_string()));
+    Ok(())
+}
+
+#[test]
 fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
@@ -1650,7 +1700,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
     let asking = Value::Array(vec![(key("ask"), text("x"))]);
-    let answered = request.route((0, 12), 74, std::slice::from_ref(&asking));
+    let answered = request.route((0, 12), 77, std::slice::from_ref(&asking));
     let got = Value::Array(vec![(key("got"), asking.clone())]);
     let form_value = hyscribe_phpser::json_decode(form.as_bytes()).unwrap();
     let mut both = got.as_array().unwrap().to_vec();

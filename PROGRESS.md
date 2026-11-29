@@ -261,6 +261,8 @@ Done 2026-11-25 (ADR 0006 amendment): author archives behind `AUTHOR_ARCHIVES`, 
 
 Done 2026-11-28 (ADR 0022 amendment): SDK 0.6, `hyscribe:sdk@0.6.0`, the `context` interface for plugins: page context on a front end page view, block and classic themes alike, and the escaping helpers, checked through the test extension's `body_class` against the plugin it stands in for (`reference/plugins/golden.sh`, `x16context`). Next for the ports: the page context in REST routes, hs-admin and cron, `get_the_ID()` inside a block template's loops, and the other host features the ports wait on (writes, head output, REST request details).
 
+Done 2026-11-28: extensions write posts and read the clock (SDK 0.6, docs/EXTENSIONS.md): `wp_insert_post()` of a new post of the extension's own registered and granted type through HyScribe's post write path, its `wp_insert_post_data`, status and `save_post` hooks reaching the extensions, served in the Plugins screen's actions; `time()` and `current_time()`. Matched against PHP by the activation `admin-plugins-activate-posts`.
+
 Next, in the acceptance report's order (the first three rows of its gap table are the ones a user meets):
 
 1. Mail for the personal data requests (the confirmation request, export ready and erasure done notices) with the screens' actions that send them, still 501, and the wizard asking for `SMTP_HOST`

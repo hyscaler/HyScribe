@@ -275,9 +275,9 @@ static HTML: LazyLock<HashMap<&'static [u8], u32>> = LazyLock::new(|| {
 /// A name with its namespace resolved: empty for none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Name {
-    /// The namespace URI.
+    /// The namespace URI the prefix is bound to; empty when unbound.
     pub namespace: Vec<u8>,
-    /// The local part.
+    /// The name after the prefix and colon.
     pub local: Vec<u8>,
 }
 
@@ -307,9 +307,9 @@ pub enum Event {
 pub struct Error {
     /// The message, as PHP's XML extension words it.
     pub message: &'static str,
-    /// The line.
+    /// The line where parsing stopped, counted from 1.
     pub line: usize,
-    /// The column.
+    /// The column where parsing stopped, in bytes counted from 1.
     pub column: usize,
 }
 

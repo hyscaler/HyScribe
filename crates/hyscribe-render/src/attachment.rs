@@ -18,7 +18,7 @@ use hyscribe_model::Post;
 /// The `$size` of `image_downsize()` and `wp_get_attachment_image()`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Size<'a> {
-    /// A registered size's name.
+    /// A registered size's name, such as `thumbnail` or `large`.
     Named(&'a str),
     /// A width and height, the best stored size for them. `original_ratio`
     /// is PHP's `0 === $size[0] || 0 === $size[1]`: a side that is the

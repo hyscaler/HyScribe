@@ -13,20 +13,13 @@ use hyscribe_write::options::update_metadata;
 
 use super::posts::locked;
 use super::{Acting, Ajax, Saving, read};
+use crate::admin::{object, text as string};
 
 /// A response under construction: its keys in the order PHP sets them.
 type Response = Vec<(Key, Value)>;
 
 fn key(name: &str) -> Key {
     Key::String(name.as_bytes().to_vec())
-}
-
-fn object(entries: Vec<(&str, Value)>) -> Value {
-    Value::Array(entries.into_iter().map(|(k, v)| (key(k), v)).collect())
-}
-
-fn string(text: impl Into<Vec<u8>>) -> Value {
-    Value::String(text.into())
 }
 
 /// `$response[ $name ] = $value`.

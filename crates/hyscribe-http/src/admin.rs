@@ -2090,6 +2090,18 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
     }
 }
 
+/// A PHP array with string keys.
+pub(crate) fn object(entries: Vec<(&str, Value)>) -> Value {
+    let entries = entries
+        .into_iter()
+        .map(|(key, value)| (Key::String(key.into()), value));
+    Value::Array(entries.collect())
+}
+
+pub(crate) fn text(bytes: impl Into<Vec<u8>>) -> Value {
+    Value::String(bytes.into())
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -1230,11 +1230,7 @@ async fn the_extension_s_front_end_urls_are_php_s() {
                 ours[0] = php[0].clone();
             }
             assert_eq!(ours, php, "{what}");
-            // The test extension's own `the_content` filter, which the plugin
-            // it stands in for has not.
-            let page = page_of(response)
-                .await
-                .replace("<!-- ext --></div>", "</div>");
+            let page = page_of(response).await;
             let php = String::from_utf8(hyscribe_testkit::unhex(row[10])).unwrap();
             let php = if php.starts_with("<!DOCTYPE html>") {
                 crate::tests::as_hyscribe(php)

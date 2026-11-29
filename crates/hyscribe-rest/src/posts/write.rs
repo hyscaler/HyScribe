@@ -438,9 +438,10 @@ pub(crate) fn planned_save(
         false => (raw(params, "description")?, raw(params, "caption")?),
         true => (
             raw(params, "content")?,
-            match field(kind, "excerpt") {
-                true => raw(params, "excerpt")?,
-                false => None,
+            if field(kind, "excerpt") {
+                raw(params, "excerpt")?
+            } else {
+                None
             },
         ),
     };
@@ -761,16 +762,18 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let post = get_post(context, params, kind).unwrap_or_default();
     let force = params.get("force").is_some_and(|force| !force.is_empty());
     let media = kind == Kind::Attachment;
-    let trashes = match media {
-        true => context.site.uses_media_trash(),
-        false => context.site.uses_trash(),
+    let trashes = if media {
+        context.site.uses_media_trash()
+    } else {
+        context.site.uses_trash()
     };
     let (write, previous) = if force {
         let mut edit = params.clone();
         edit.set("context", text("edit"));
-        let write = match media {
-            true => Write::DeleteAttachment(post.id),
-            false => Write::Delete(post.id),
+        let write = if media {
+            Write::DeleteAttachment(post.id)
+        } else {
+            Write::Delete(post.id)
         };
         (
             write,

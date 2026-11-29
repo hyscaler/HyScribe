@@ -273,9 +273,10 @@ impl hyscribe_render::site::Hooks for Declined {
 
 impl Site for Fixture {
     fn hooks(&self) -> &dyn hyscribe_render::site::Hooks {
-        match DECLINE_FALLBACK.get() {
-            true => &Declined,
-            false => &(),
+        if DECLINE_FALLBACK.get() {
+            &Declined
+        } else {
+            &()
         }
     }
 
@@ -441,19 +442,17 @@ fn matches(site: &Fixture, query: &PostQuery, post: &Post) -> bool {
             like(text, term)
         }
     };
-    let searched = query
-        .search
-        .iter()
-        .all(|term| match term.strip_prefix('-') {
-            Some(term) => columns.iter().all(|c| !hit(c, term)),
-            None => {
-                let file = || {
-                    site.post_meta(post.id, "_wp_attached_file")
-                        .unwrap_or_default()
-                };
-                columns.iter().any(|c| hit(c, term)) || query.filenames && like(&file(), term)
-            }
-        });
+    let searched = query.search.iter().all(|term| {
+        if let Some(term) = term.strip_prefix('-') {
+            columns.iter().all(|c| !hit(c, term))
+        } else {
+            let file = || {
+                site.post_meta(post.id, "_wp_attached_file")
+                    .unwrap_or_default()
+            };
+            columns.iter().any(|c| hit(c, term)) || query.filenames && like(&file(), term)
+        }
+    });
     let format = query.formats.as_ref().is_none_or(|formats| {
         let terms = site.post_terms(post.id, "post_format");
         terms.is_empty() && formats.standard

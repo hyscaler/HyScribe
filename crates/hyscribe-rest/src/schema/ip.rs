@@ -60,9 +60,10 @@ fn uncompress(ip: &str) -> Option<String> {
 fn check_ipv6(ip: &str) -> Option<bool> {
     let ip = uncompress(ip)?;
     let at = ip.rfind(':').unwrap_or_default();
-    let (v6, v4) = match ip.contains('.') {
-        true => ip.split_at(at),
-        false => (ip.as_str(), ""),
+    let (v6, v4) = if ip.contains('.') {
+        ip.split_at(at)
+    } else {
+        (ip.as_str(), "")
     };
     let v4 = v4.strip_prefix(':').unwrap_or(v4);
     let groups: Vec<&str> = v6.split(':').collect();

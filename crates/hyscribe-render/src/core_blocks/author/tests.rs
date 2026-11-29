@@ -163,7 +163,7 @@ fn post_types_and_no_post() {
         let context = Renderer::new(&theme, &Typed, &request).context;
         let author = render(&context, "core/post-author", &[], b"").unwrap();
         let biography = render(&context, "core/post-author-biography", &[], b"").unwrap();
-        assert!(biography.is_empty());
+        assert_eq!(biography, [] as [u8; 0]);
         !author.is_empty()
     };
     assert_eq!(

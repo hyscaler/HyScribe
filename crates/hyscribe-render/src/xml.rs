@@ -387,9 +387,10 @@ impl<'a> Parser<'a> {
         loop {
             let rest = self.rest();
             if rest.is_empty() {
-                return match self.open.is_empty() && self.seen_root {
-                    true => Ok(Event::Eof),
-                    false => Err(self.error("Invalid document end", self.at)),
+                return if self.open.is_empty() && self.seen_root {
+                    Ok(Event::Eof)
+                } else {
+                    Err(self.error("Invalid document end", self.at))
                 };
             }
             if !rest.starts_with(b"<") {
@@ -401,9 +402,10 @@ impl<'a> Parser<'a> {
                     if raw.iter().all(|&b| is_space(b)) {
                         continue;
                     }
-                    let message = match self.seen_root {
-                        true => "Extra content at the end of the document",
-                        false => "Start tag expected, '<' not found",
+                    let message = if self.seen_root {
+                        "Extra content at the end of the document"
+                    } else {
+                        "Start tag expected, '<' not found"
                     };
                     return Err(self.error(message, start));
                 }

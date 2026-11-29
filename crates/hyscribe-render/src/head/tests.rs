@@ -440,7 +440,7 @@ fn footer_scripts_print_in_enqueue_order() {
     let site = oracle_site();
     let ids = |scripts: &[&str]| {
         let assets = Assets {
-            scripts: scripts.iter().map(|handle| handle.to_string()).collect(),
+            scripts: scripts.iter().map(ToString::to_string).collect(),
             ..Assets::default()
         };
         let footer = String::from_utf8(wp_footer(&site, &assets)).unwrap();
@@ -705,8 +705,8 @@ fn script_module_data_needs_the_interactivity_api() {
         }
         .data(&state)
     };
-    assert!(data(&["@wordpress/a11y"]).is_empty());
-    assert!(!data(&["@wordpress/interactivity"]).is_empty());
+    assert_eq!(data(&["@wordpress/a11y"]), [] as [u8; 0]);
+    assert_ne!(data(&["@wordpress/interactivity"]), [] as [u8; 0]);
 }
 
 /// Classic scripts' imports in the admin: each once, registered ones only.
@@ -716,7 +716,10 @@ fn the_admin_import_map() {
     let map = admin_script_modules("http://h", &[worker.clone(), "x".into(), worker], &[]);
     let map = String::from_utf8(map).unwrap();
     assert_eq!(map.matches("vips/worker").count(), 2, "{map}");
-    assert!(admin_script_modules("http://h", &["x".into()], &[]).is_empty());
+    assert_eq!(
+        admin_script_modules("http://h", &["x".into()], &[]),
+        [] as [u8; 0]
+    );
 }
 
 /// A module classic scripts import and one it imports are listed once.

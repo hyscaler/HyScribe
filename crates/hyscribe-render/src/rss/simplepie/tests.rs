@@ -140,7 +140,14 @@ fn reads_what_feeds_leave_out() {
             .collect();
         found
     };
-    assert!(items(b"<rss version='2.0'/>").is_empty());
+    assert_eq!(
+        items(b"<rss version='2.0'/>"),
+        [] as [(
+            std::option::Option<std::vec::Vec<u8>>,
+            std::option::Option<std::vec::Vec<u8>>,
+            std::option::Option<std::vec::Vec<u8>>
+        ); 0]
+    );
     let rdf = |ns: &str, channel: &str| {
         format!(
             "<r:RDF xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#' xmlns='{ns}'>{channel}<item><title>T</title><link>one</link></item></r:RDF>"

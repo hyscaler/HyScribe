@@ -110,15 +110,12 @@ fn strip_tags(text: &[u8]) -> Vec<u8> {
         let end = (b == b'<' && text.get(name).is_some_and(u8::is_ascii_alphabetic))
             .then(|| text.iter().skip(name).position(|&c| c == b'>'))
             .flatten();
-        match end {
-            Some(end) => {
-                out.push(b'\n');
-                i = name + end + 1;
-            }
-            None => {
-                out.push(b);
-                i += 1;
-            }
+        if let Some(end) = end {
+            out.push(b'\n');
+            i = name + end + 1;
+        } else {
+            out.push(b);
+            i += 1;
         }
     }
     out
@@ -149,15 +146,12 @@ fn non_breaking_spaces(text: &[u8]) -> Vec<u8> {
             text.get(i..i + e.len())
                 .is_some_and(|t| t.eq_ignore_ascii_case(e))
         });
-        match entity {
-            Some(e) => {
-                out.push(b' ');
-                i += e.len();
-            }
-            None => {
-                out.push(b);
-                i += 1;
-            }
+        if let Some(e) = entity {
+            out.push(b' ');
+            i += e.len();
+        } else {
+            out.push(b);
+            i += 1;
         }
     }
     out
@@ -180,12 +174,11 @@ fn strip_entities(text: &[u8]) -> Vec<u8> {
                     .take_while(|c| !space(c))
                     .position(|&c| c == b';')
             });
-        match end {
-            Some(end) => i += end + 3,
-            None => {
-                out.push(b);
-                i += 1;
-            }
+        if let Some(end) = end {
+            i += end + 3
+        } else {
+            out.push(b);
+            i += 1;
         }
     }
     out

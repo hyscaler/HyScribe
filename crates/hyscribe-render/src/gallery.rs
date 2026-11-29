@@ -66,9 +66,9 @@ impl Renderer<'_> {
         for (breakpoint, query) in VIEWPORTS {
             let viewport = block_gap(style.and_then(|style| style.get_str(breakpoint)));
             let global_viewport = block_gap(global.and_then(|g| g.get_str(breakpoint)));
-            let gap = match (viewport, own, global_viewport) {
-                (Some(gap), _, _) | (None, None, Some(gap)) => gap,
-                _ => continue,
+            let ((Some(gap), _, _) | (None, None, Some(gap))) = (viewport, own, global_viewport)
+            else {
+                continue;
             };
             if *gap != Value::Null {
                 self.assets.rules.push(rule(gap, Some(query)));

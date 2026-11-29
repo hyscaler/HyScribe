@@ -24,15 +24,12 @@ fn decoded(html: &[u8]) -> Vec<u8> {
                 let n: u8 = std::str::from_utf8(digits?).ok()?.parse().ok()?;
                 Some((len, n))
             });
-        match reference {
-            Some((len, n)) => {
-                out.push(n);
-                rest = rest.get(len + 3..).unwrap_or_default();
-            }
-            None => {
-                out.push(b);
-                rest = rest.get(1..).unwrap_or_default();
-            }
+        if let Some((len, n)) = reference {
+            out.push(n);
+            rest = rest.get(len + 3..).unwrap_or_default();
+        } else {
+            out.push(b);
+            rest = rest.get(1..).unwrap_or_default();
         }
     }
     out

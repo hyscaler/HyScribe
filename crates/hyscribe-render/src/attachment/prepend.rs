@@ -315,8 +315,14 @@ mod tests {
         assert_eq!(assets.scripts, ["wp-mediaelement"]);
         // The site's other reads, which prepending makes none of.
         assert_eq!(Files.home_url(), b"http://example.test");
-        assert!(Files.post_terms(1, "category").is_empty());
-        assert!(Files.query(&PostQuery::default()).is_empty());
+        assert_eq!(
+            Files.post_terms(1, "category"),
+            [] as [hyscribe_model::Term; 0]
+        );
+        assert_eq!(
+            Files.query(&PostQuery::default()),
+            [] as [hyscribe_model::Post; 0]
+        );
     }
 
     /// An imported file is a video by its extension, any other by its type.

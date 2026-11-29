@@ -567,7 +567,7 @@ pub fn stripcslashes(text: &[u8]) -> Vec<u8> {
             b'v' => out.push(0x0b),
             b'b' => out.push(8),
             b'f' => out.push(0x0c),
-            b'x' if text.get(i).is_some_and(|b| b.is_ascii_hexdigit()) => {
+            b'x' if text.get(i).is_some_and(u8::is_ascii_hexdigit) => {
                 let digits = text
                     .get(i..)
                     .unwrap_or_default()

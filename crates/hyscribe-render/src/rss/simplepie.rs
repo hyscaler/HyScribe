@@ -695,9 +695,10 @@ impl Item<'_> {
         authors.extend(names_of(tags(self.element, DC_11, b"creator")));
         authors.extend(names_of(tags(self.element, DC_10, b"creator")));
         authors.extend(names_of(tags(self.element, ITUNES, b"author")));
-        let authors = match authors.is_empty() {
-            true => self.feed.authors(),
-            false => unique(authors),
+        let authors = if authors.is_empty() {
+            self.feed.authors()
+        } else {
+            unique(authors)
         };
         authors.into_iter().next()
     }
@@ -738,9 +739,10 @@ fn sanitize(data: &[u8], kind: u8, base: &[u8]) -> Vec<u8> {
     }
     // Only IRIs have a base; without one `absolutize()` keeps the data.
     let data = absolutize(data, base);
-    match kind & TEXT != 0 || kind & IRI != 0 {
-        true => specialchars(&data, false),
-        false => data,
+    if kind & TEXT != 0 || kind & IRI != 0 {
+        specialchars(&data, false)
+    } else {
+        data
     }
 }
 
@@ -752,7 +754,7 @@ fn looks_like_html(data: &[u8]) -> bool {
         match b {
             b'&' => match rest.first() {
                 Some(b'#') => {
-                    rest.get(1).is_some_and(|c| c.is_ascii_digit())
+                    rest.get(1).is_some_and(u8::is_ascii_digit)
                         || (rest.get(1) == Some(&b'x')
                             && rest.get(2).is_some_and(u8::is_ascii_hexdigit))
                 }
@@ -802,17 +804,16 @@ pub(crate) fn absolutize(relative: &[u8], base: &[u8]) -> Vec<u8> {
             [base.get(..after_scheme).unwrap_or_default(), relative].concat()
         }
         _ => {
-            let target = match relative.first() {
-                Some(b'/') => relative.to_vec(),
-                _ => {
-                    let slash = path.iter().rposition(|&b| b == b'/');
-                    let directory: &[u8] = match slash {
-                        Some(slash) => path.get(..=slash).unwrap_or_default(),
-                        None if authority > 0 => b"/",
-                        None => b"",
-                    };
-                    [directory, relative].concat()
-                }
+            let target = if let Some(b'/') = relative.first() {
+                relative.to_vec()
+            } else {
+                let slash = path.iter().rposition(|&b| b == b'/');
+                let directory: &[u8] = match slash {
+                    Some(slash) => path.get(..=slash).unwrap_or_default(),
+                    None if authority > 0 => b"/",
+                    None => b"",
+                };
+                [directory, relative].concat()
             };
             let end = target
                 .iter()

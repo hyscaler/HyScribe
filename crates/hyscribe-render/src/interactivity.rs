@@ -512,9 +512,8 @@ fn extract_directive_value(
     value: Option<Attribute>,
     default_namespace: Option<Vec<u8>>,
 ) -> (Option<Vec<u8>>, Value) {
-    let value = match value {
-        Some(Attribute::Value(value)) => value,
-        _ => return (default_namespace, Value::Null),
+    let Some(Attribute::Value(value)) = value else {
+        return (default_namespace, Value::Null);
     };
     // An empty namespace before `::` is taken too, unlike PHP's regex; it
     // evaluates to null either way.

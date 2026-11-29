@@ -85,11 +85,7 @@ fn needs_a_post() {
         home: b"http://127.0.0.1:8081".to_vec(),
     };
     let mut renderer = Renderer::new(&theme, &site, &request);
-    assert!(
-        renderer
-            .render(b"<!-- wp:post-time-to-read /-->")
-            .is_empty()
-    );
+    assert_eq!(renderer.render(b"<!-- wp:post-time-to-read /-->"), b"");
     renderer.context.post_id = Some(77);
     assert_eq!(
         renderer.render(b"<!-- wp:post-time-to-read {\"displayMode\":\"words\"} /-->"),

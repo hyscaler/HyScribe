@@ -187,7 +187,7 @@ fn include_and_term_order_spellings() {
         orderby: b"Term_Order".to_vec(),
         ..args
     };
-    assert!(get_terms(&site, &args).is_empty());
+    assert_eq!(get_terms(&site, &args), [] as [hyscribe_model::Term; 0]);
     assert!(site.1.take().is_none());
 }
 
@@ -202,7 +202,7 @@ fn negative_parents_find_nothing() {
             child_of,
             ..TermArgs::default()
         };
-        assert!(get_terms(&site, &args).is_empty());
+        assert_eq!(get_terms(&site, &args), [] as [hyscribe_model::Term; 0]);
         assert_eq!(site.1.take(), None);
     }
 }

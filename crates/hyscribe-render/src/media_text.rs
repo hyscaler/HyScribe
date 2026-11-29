@@ -97,16 +97,13 @@ fn with_image_tag(content: &[u8], id: &str) -> Vec<u8> {
             .and_then(|r| skip(r, 0))
             .and_then(|r| r.strip_prefix(b">"))
             .map(|r| content.len() - r.len());
-        match end {
-            Some(end) => {
-                out.extend_from_slice(content.get(at..end).unwrap_or_default());
-                out.extend_from_slice(b"<img class=\"wp-block-media-text__featured_image\">");
-                at = end;
-            }
-            None => {
-                out.extend_from_slice(content.get(at..start + 7).unwrap_or_default());
-                at = start + 7;
-            }
+        if let Some(end) = end {
+            out.extend_from_slice(content.get(at..end).unwrap_or_default());
+            out.extend_from_slice(b"<img class=\"wp-block-media-text__featured_image\">");
+            at = end;
+        } else {
+            out.extend_from_slice(content.get(at..start + 7).unwrap_or_default());
+            at = start + 7;
         }
     }
     out.extend_from_slice(content.get(at..).unwrap_or_default());

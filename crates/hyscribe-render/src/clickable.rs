@@ -157,15 +157,12 @@ impl Links {
                     ),
                 ))
             })();
-            match found {
-                Some((end, with)) => {
-                    out.extend(with);
-                    at = end;
-                }
-                None => {
-                    out.push(lead);
-                    at += 1;
-                }
+            if let Some((end, with)) = found {
+                out.extend(with);
+                at = end;
+            } else {
+                out.push(lead);
+                at += 1;
             }
         }
         out
@@ -333,26 +330,23 @@ fn emails(text: &[u8]) -> Vec<u8> {
                 (end - tld >= 2).then_some(end)
             })
         })();
-        match found {
-            Some(end) => {
-                let email = text.get(at + 1..end).unwrap_or_default();
-                out.extend(
-                    [
-                        &[lead][..],
-                        b"<a href=\"mailto:",
-                        email,
-                        b"\">",
-                        email,
-                        b"</a>",
-                    ]
-                    .concat(),
-                );
-                at = end;
-            }
-            None => {
-                out.push(lead);
-                at += 1;
-            }
+        if let Some(end) = found {
+            let email = text.get(at + 1..end).unwrap_or_default();
+            out.extend(
+                [
+                    &[lead][..],
+                    b"<a href=\"mailto:",
+                    email,
+                    b"\">",
+                    email,
+                    b"</a>",
+                ]
+                .concat(),
+            );
+            at = end;
+        } else {
+            out.push(lead);
+            at += 1;
         }
     }
     out
@@ -474,15 +468,12 @@ fn links_in_links(text: &[u8]) -> Vec<u8> {
                 )
             })
         })();
-        match found {
-            Some((end, with)) => {
-                out.extend(with);
-                at = end;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
+        if let Some((end, with)) = found {
+            out.extend(with);
+            at = end;
+        } else {
+            out.push(byte);
+            at += 1;
         }
     }
     out

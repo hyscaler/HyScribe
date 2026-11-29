@@ -81,7 +81,7 @@ fn comment_reply(siteurl: &str) -> Vec<u8> {
     )
 }
 
-/// MediaElement's `mejsL10n` for locale en_US, as `wp_default_scripts()`
+/// MediaElement's `mejsL10n` for locale `en_US`, as `wp_default_scripts()`
 /// builds it.
 const MEJS_L10N: &str = include_str!("mejs-l10n.js");
 
@@ -326,10 +326,9 @@ mod tests {
         // The rest of the test site is empty.
         assert!(Child.post(1).is_none() && Child.post_meta(1, "k").is_none());
         assert!(Child.post_terms(1, "category").is_empty() && Child.term(1, "category").is_none());
-        assert!(
-            Child
-                .query(&hyscribe_model::PostQuery::default())
-                .is_empty()
+        assert_eq!(
+            Child.query(&hyscribe_model::PostQuery::default()),
+            [] as [hyscribe_model::Post; 0]
         );
     }
 }

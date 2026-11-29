@@ -366,7 +366,7 @@ impl Head<'_> {
     }
 
     /// `feed_links_extra()` of a term archive: the feed's name and
-    /// get_term_feed_link().
+    /// `get_term_feed_link()`.
     fn term_feed_link(&self, name: &str, taxonomy: Taxonomy, term: &Term) -> (String, Vec<u8>) {
         let slug = taxonomy.name();
         let kind = match taxonomy {

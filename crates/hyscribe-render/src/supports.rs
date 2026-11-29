@@ -485,9 +485,10 @@ fn border(block: &Block<'_>) -> Attributes {
         let path = ["style", "border", feature];
         if has(feature) && block.isset(&path) && keep(feature) {
             let value = block.attribute(&path);
-            let value = match value.is_numeric() && pixels {
-                true => string([value.to_php_string(), b"px".to_vec()].concat()),
-                false => value,
+            let value = if value.is_numeric() && pixels {
+                string([value.to_php_string(), b"px".to_vec()].concat())
+            } else {
+                value
             };
             styles.push((feature, value));
         }
@@ -500,9 +501,10 @@ fn border(block: &Block<'_>) -> Attributes {
         for side in ["top", "right", "bottom", "left"] {
             let value = |feature| {
                 let path = ["style", "border", side, feature];
-                match block.isset(&path) && keep(feature) {
-                    true => block.attribute(&path),
-                    false => Value::Null,
+                if block.isset(&path) && keep(feature) {
+                    block.attribute(&path)
+                } else {
+                    Value::Null
                 }
             };
             styles.push((
@@ -523,11 +525,13 @@ fn spacing(block: &Block<'_>) -> Attributes {
     if block.skips("spacing", None) {
         return Vec::new();
     }
-    let side = |feature| match block.has_support(&["spacing", feature], false)
-        && !block.skips("spacing", Some(feature))
-    {
-        true => block.attribute(&["style", "spacing", feature]),
-        false => Value::Null,
+    let side = |feature| {
+        if block.has_support(&["spacing", feature], false) && !block.skips("spacing", Some(feature))
+        {
+            block.attribute(&["style", "spacing", feature])
+        } else {
+            Value::Null
+        }
     };
     let styles = array([("padding", side("padding")), ("margin", side("margin"))]);
     styled(&array([("spacing", styles)]), false)
@@ -540,11 +544,12 @@ fn dimensions(block: &Block<'_>) -> Attributes {
         return Vec::new();
     }
     let styles = ["minHeight", "minWidth", "height", "width"].map(|feature| {
-        let value = match block.has_support(&["dimensions", feature], false)
+        let value = if block.has_support(&["dimensions", feature], false)
             && !block.skips("dimensions", Some(feature))
         {
-            true => block.attribute(&["style", "dimensions", feature]),
-            false => Value::Null,
+            block.attribute(&["style", "dimensions", feature])
+        } else {
+            Value::Null
         };
         (feature, value)
     });

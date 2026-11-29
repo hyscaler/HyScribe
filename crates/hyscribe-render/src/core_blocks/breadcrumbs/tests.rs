@@ -232,8 +232,8 @@ fn trails_stop_where_parents_do() {
         render(&site, &request, Some(1)).matches("<a href").count(),
         1
     );
-    assert!(render(&site, &request, None).is_empty());
-    assert!(render(&site, &request, Some(7)).is_empty());
+    assert_eq!(render(&site, &request, None), "");
+    assert_eq!(render(&site, &request, Some(7)), "");
     // A post without terms: Home and its title.
     let post = Post {
         post_type: "post".into(),

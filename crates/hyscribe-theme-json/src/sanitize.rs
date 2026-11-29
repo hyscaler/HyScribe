@@ -440,15 +440,15 @@ impl Ctx<'_> {
 }
 
 /// `sanitize( $input, ... )` with the block names and variations of `blocks`.
-pub(crate) fn sanitize(input: Value, blocks: &Blocks) -> Value {
+pub(crate) fn sanitize(input: &Value, blocks: &Blocks) -> Value {
     let mut output = Value::Array(
-        php::entries(&input)
+        php::entries(input)
             .iter()
             .filter(|(k, _)| TOP_LEVEL_KEYS.contains(&key_str(k).as_str()))
             .cloned()
             .collect(),
     );
-    let viewport_settings = php::get(&input, &["settings", "viewport"]);
+    let viewport_settings = php::get(input, &["settings", "viewport"]);
     let ctx = Ctx {
         blocks,
         breakpoints: viewport::media_queries(viewport_settings)
@@ -457,7 +457,7 @@ pub(crate) fn sanitize(input: Value, blocks: &Blocks) -> Value {
             .collect(),
     };
     for (subtree, root) in [("styles", Node::Styles), ("settings", Node::Settings)] {
-        let value = match php::get(&input, &[subtree]) {
+        let value = match php::get(input, &[subtree]) {
             None | Some(Value::Null) => continue,
             Some(Value::Array(entries)) => entries.clone(),
             Some(_) => {

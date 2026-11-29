@@ -1859,7 +1859,7 @@ mod tests {
         let mut p = TagProcessor::new(b"<a x=1>");
         assert_eq!(p.get_attribute(b"x"), None);
         assert_eq!(p.has_class(b"x"), None);
-        assert!(p.class_list().is_empty());
+        assert_eq!(p.class_list(), [] as [std::vec::Vec<u8>; 0]);
     }
 
     #[test]

@@ -573,12 +573,11 @@ impl Kses<'_> {
             {
                 *entry = None;
             }
-            match at.get(&filtered_key).and_then(|&i| out.get_mut(i)) {
-                Some(Some((_, slot))) => *slot = filtered,
-                _ => {
-                    at.insert(filtered_key.clone(), out.len());
-                    out.push(Some((filtered_key, filtered)));
-                }
+            if let Some(Some((_, slot))) = at.get(&filtered_key).and_then(|&i| out.get_mut(i)) {
+                *slot = filtered
+            } else {
+                at.insert(filtered_key.clone(), out.len());
+                out.push(Some((filtered_key, filtered)));
             }
         }
         out.into_iter().flatten().collect()

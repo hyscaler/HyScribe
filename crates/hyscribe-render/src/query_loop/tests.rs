@@ -251,7 +251,7 @@ fn search_terms_match_php() {
         );
     }
     assert_eq!(golden.lines().count(), 54);
-    assert!(search_terms("").is_empty());
+    assert_eq!(search_terms(""), [] as [String; 0]);
     // The words before any are dropped, one at the least.
     assert_eq!(
         [

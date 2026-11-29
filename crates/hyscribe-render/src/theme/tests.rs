@@ -10,7 +10,7 @@ const CHILD: &str = "hyscribe-fixture-child";
 fn twentytwentyfive_is_built_in() {
     let theme = twentytwentyfive();
     assert_eq!(theme.slug(), "twentytwentyfive");
-    let candidates = |slugs: &[&str]| slugs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let candidates = |slugs: &[&str]| slugs.iter().map(ToString::to_string).collect::<Vec<_>>();
     let (slug, content) = theme
         .template(&candidates(&["front-page", "home", "index"]))
         .unwrap();
@@ -81,8 +81,14 @@ fn every_part_has_a_known_area() {
 
 #[test]
 fn malformed_theme_data_is_skipped() {
-    assert!(registered_blocks(b"[[1, 2], [\"core/x\", \"no json\"]]").is_empty());
-    assert!(registered_blocks(b"[[\"core/x\"]]").is_empty());
+    assert_eq!(
+        registered_blocks(b"[[1, 2], [\"core/x\", \"no json\"]]"),
+        [] as [hyscribe_theme_json::BlockType; 0]
+    );
+    assert_eq!(
+        registered_blocks(b"[[\"core/x\"]]"),
+        [] as [hyscribe_theme_json::BlockType; 0]
+    );
     assert_eq!(style_partials(b"{\"0\": \"x\", \"a.json\": 3}"), []);
     assert_eq!(
         block_styles(br#"{"block_styles": [1, ["core/x"], ["core/x", {}], ["core/list", {"name": "checkmark-list"}], ["core/quote", {"name": "q", "inline_style": "q{}"}]]}"#),
@@ -183,7 +189,10 @@ fn theme_json_lists_are_read() {
     assert_eq!(custom.len(), 1);
     assert_eq!(custom[0].get_str("name"), Some(&name));
     assert_eq!(theme.theme_json_list("templateParts").len(), 7);
-    assert!(theme.theme_json_list("nope").is_empty());
+    assert_eq!(
+        theme.theme_json_list("nope"),
+        [] as [hyscribe_phpser::Value; 0]
+    );
 }
 
 #[test]
@@ -191,7 +200,7 @@ fn page_templates_are_the_custom_ones_for_the_type() {
     let theme = twentytwentyfive();
     let no_title = ("page-no-title".to_string(), "Page No Title".to_string());
     assert_eq!(theme.page_templates("page"), vec![no_title]);
-    assert!(theme.page_templates("post").is_empty());
+    assert_eq!(theme.page_templates("post"), [] as [(String, String); 0]);
     // Templates naming no post types are for pages and need a name, titled by
     // it if they have no title; the last of a title is kept, numbers sorted as numbers.
     let json = list(br#"[{"name":"z","title":"Zed"},{"name":"a","title":"Ay","postTypes":["post","page"]},{"name":"x"},{"title":"No name"},{"name":"t10","title":"10"},{"name":"old","title":"9"},{"name":"t9","title":"9"}]"#);
@@ -211,7 +220,7 @@ fn page_templates_are_the_custom_ones_for_the_type() {
         ])
     );
     assert_eq!(custom_templates(&json, "post"), pairs(&[("a", "Ay")]));
-    assert!(custom_templates(&[], "page").is_empty());
+    assert_eq!(custom_templates(&[], "page"), [] as [(String, String); 0]);
 }
 
 /// Every embedded theme is a theme of the folders of `themes/`, and an
@@ -276,7 +285,7 @@ fn the_themes_enqueued_stylesheets_are_read() {
     );
     assert_eq!(five.style_handles["core/button"], ["wp-block-button"]);
     // The query block's handle is enqueued by an interactive query only.
-    assert!(five.style_handles["core/query"].is_empty());
+    assert_eq!(five.style_handles["core/query"], [] as [String; 0]);
     assert!(load("twentytwentythree", None).styles.is_empty());
     // Theme support for wp-block-styles adds every core block's -theme handle.
     assert_eq!(
@@ -299,10 +308,13 @@ fn the_themes_enqueued_stylesheets_are_read() {
 /// order.
 #[test]
 fn post_formats_are_exported() {
-    assert!(load("twentytwentyfour", None).post_formats().is_empty());
+    assert_eq!(
+        load("twentytwentyfour", None).post_formats(),
+        [] as [&str; 0]
+    );
     let listed = br#"{"post_formats":["video","bogus","aside",7]}"#;
     assert_eq!(post_formats(listed), ["aside", "video"]);
-    assert!(post_formats(b"{}").is_empty());
+    assert_eq!(post_formats(b"{}"), [] as [&str; 0]);
 }
 
 /// An export with a style missing its handle or source skips it, and one
@@ -376,7 +388,10 @@ fn the_editor_s_own_styles_follow_the_theme() {
     assert_eq!(*version, "1.6");
     assert!(!four.has_editor_style());
     assert!(load("twentytwentyfive", None).has_editor_style());
-    assert!(load("twentytwentythree", None).editor_styles().is_empty());
+    assert_eq!(
+        load("twentytwentythree", None).editor_styles(),
+        [] as [(&str, String, &str); 0]
+    );
 }
 
 /// A child theme has only its own files, and its parent's are the ones it
@@ -391,7 +406,7 @@ fn a_child_theme_finds_its_files_then_its_parent_s() {
     assert_eq!(parent_name(CHILD).as_deref(), Some("Twenty Twenty-Five"));
     assert_eq!(parent_name(DEFAULT), None);
     assert_eq!(parent_name("gone"), None);
-    let candidates = |slugs: &[&str]| slugs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let candidates = |slugs: &[&str]| slugs.iter().map(ToString::to_string).collect::<Vec<_>>();
     // Its own 404, then the parent's home.
     let (_, own) = child.template(&candidates(&["404"])).unwrap();
     assert!(own.windows(10).any(|w| w == b"is-child-n"));
@@ -448,7 +463,7 @@ fn a_child_theme_lists_its_files_then_its_parent_s() {
     assert_eq!(parts.len(), 8);
     let five = twentytwentyfive();
     assert_eq!(five.file_slugs("part_files").len(), 7);
-    assert!(five.file_slugs("nope").is_empty());
+    assert_eq!(five.file_slugs("nope"), [] as [String; 0]);
 }
 
 /// A child theme's `theme.json` is merged over its parent's, a list of

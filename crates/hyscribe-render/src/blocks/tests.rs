@@ -233,7 +233,7 @@ fn nested_groups(depth: usize) -> Vec<u8> {
 fn nesting_past_the_limit_gives_no_blocks() {
     assert_eq!(parse_blocks(&nested_groups(MAX_BLOCK_DEPTH)).len(), 1);
     let past = [&b"<!-- wp:a /-->"[..], &nested_groups(MAX_BLOCK_DEPTH + 1)].concat();
-    assert!(parse_blocks(&past).is_empty());
+    assert_eq!(parse_blocks(&past), [] as [Block; 0]);
 }
 
 #[test]
@@ -241,5 +241,8 @@ fn unclosed_blocks_past_the_memory_limit_give_no_blocks() {
     // An unclosed opener copies all the text after it.
     let unclosed = |text| [&b"<!-- wp:a /--><!-- wp:p -->"[..], &vec![b'x'; text]].concat();
     assert_eq!(parse_blocks(&unclosed(MAX_UNCLOSED_BYTES)).len(), 2);
-    assert!(parse_blocks(&unclosed(MAX_UNCLOSED_BYTES + 1)).is_empty());
+    assert_eq!(
+        parse_blocks(&unclosed(MAX_UNCLOSED_BYTES + 1)),
+        [] as [Block; 0]
+    );
 }

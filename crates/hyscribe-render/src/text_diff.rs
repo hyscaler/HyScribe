@@ -7,7 +7,7 @@
 // Licensed under the LGPL-2.1, taken under its section 3 as the GPL version 2
 // or any later version (docs/adr/0004-licensing.md).
 
-//! `wp_text_diff()` as the revisions screen calls it: Text_Diff's native
+//! `wp_text_diff()` as the revisions screen calls it: `Text_Diff`'s native
 //! engine and WordPress's table and inline renderers, over bytes as PHP
 //! compares them.
 
@@ -17,7 +17,7 @@ use hyscribe_phpser::Value;
 
 use crate::formatting::normalize_whitespace;
 
-/// What Text_Diff found: lines copied, deleted, added or changed.
+/// What `Text_Diff` found: lines copied, deleted, added or changed.
 #[derive(Debug, PartialEq)]
 enum Op<'a> {
     Copy(Vec<&'a [u8]>),

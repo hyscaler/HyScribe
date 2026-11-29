@@ -75,10 +75,9 @@ impl Renderer<'_> {
         if let Some(output) = hooks.pre_do_shortcode_tag(m.tag, &attr, m) {
             return output;
         }
-        let output = match self.shortcode_output(m.tag, &attr, m.content) {
-            Some(output) => output,
-            // A tag with no callback: `[playlist]` and `[embed]`.
-            None => return m.whole.to_vec(),
+        // A tag with no callback: `[playlist]` and `[embed]`.
+        let Some(output) = self.shortcode_output(m.tag, &attr, m.content) else {
+            return m.whole.to_vec();
         };
         let open: &[u8] = if m.open { b"[" } else { b"" };
         let close: &[u8] = if m.close { b"]" } else { b"" };

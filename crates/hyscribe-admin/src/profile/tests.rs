@@ -125,7 +125,10 @@ fn pending_changes_show_as_php_s() {
     assert!(
         notice(b"").is_empty() && notice(b"a:0:{}").is_empty() && notice(b"s:1:\"x\";").is_empty()
     );
-    assert!(notice(b"a:1:{s:8:\"newemail\";s:26:\"admin@default-install.test\";}").is_empty());
+    assert_eq!(
+        notice(b"a:1:{s:8:\"newemail\";s:26:\"admin@default-install.test\";}"),
+        ""
+    );
     assert!(notice(b"a:1:{s:4:\"hash\";s:1:\"x\";}").contains("<code></code>"));
     assert!(notice(b"a:1:{s:8:\"newemail\";i:5;}").contains("<code>5</code>"));
 }
@@ -181,8 +184,8 @@ fn another_display_name_comes_first() {
 /// Capabilities that do not unserialize to an array list none.
 #[test]
 fn unreadable_capabilities_list_none() {
-    assert!(additional_caps(b"", &[]).is_empty());
-    assert!(additional_caps(b"s:1:\"x\";", &[]).is_empty());
+    assert_eq!(additional_caps(b"", &[]), "");
+    assert_eq!(additional_caps(b"s:1:\"x\";", &[]), "");
 }
 
 /// Passwords PHP would write back, or warn of, are not ported; the others

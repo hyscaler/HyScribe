@@ -166,17 +166,16 @@ impl Bar {
             }
             if !parent_group && !group {
                 let default_id = format!("{}-default", id(&self.nodes, parent));
-                parent = match self.find(&default_id) {
-                    Some(default) => default,
-                    None => {
-                        let default = self.nodes.len();
-                        self.add_group(&default_id, &parent_id, class);
-                        self.nodes
-                            .get_mut(parent)
-                            .into_iter()
-                            .for_each(|p| p.children.push(default));
-                        default
-                    }
+                parent = if let Some(default) = self.find(&default_id) {
+                    default
+                } else {
+                    let default = self.nodes.len();
+                    self.add_group(&default_id, &parent_id, class);
+                    self.nodes
+                        .get_mut(parent)
+                        .into_iter()
+                        .for_each(|p| p.children.push(default));
+                    default
                 };
             }
             let parent_name = id(&self.nodes, parent);

@@ -77,15 +77,14 @@ pub(crate) fn rich_editing(site: &dyn PostsSite, browser: &Browser) -> bool {
 pub fn custom_settings(site: &dyn PostsSite, editing: &Editing) -> Settings {
     let post = editing.post;
     let templates = site.active_theme().page_templates(&post.post_type);
-    let templates = match templates.is_empty() {
-        true => Value::Array(Vec::new()),
-        false => {
-            let named = templates
-                .iter()
-                .map(|(slug, title)| (slug.as_str(), text(title)));
-            let all = [("", text("Default template"))].into_iter().chain(named);
-            object(all.collect())
-        }
+    let templates = if templates.is_empty() {
+        Value::Array(Vec::new())
+    } else {
+        let named = templates
+            .iter()
+            .map(|(slug, title)| (slug.as_str(), text(title)));
+        let all = [("", text("Default template"))].into_iter().chain(named);
+        object(all.collect())
     };
     let id = post.id;
     let lock = object(vec![

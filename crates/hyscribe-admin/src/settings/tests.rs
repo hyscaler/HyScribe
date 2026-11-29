@@ -112,7 +112,7 @@ fn zones_by_other_names() {
     let site = Role("administrator");
     let info = general::zone_info(&site, "asia/kolkata");
     assert!(info.contains("in standard time.\t<br />\n\t\t</span>"));
-    assert!(general::zone_info(&site, "Mars/Base").is_empty());
+    assert_eq!(general::zone_info(&site, "Mars/Base"), "");
     // Sydney's summer time ends on 2027-04-04 at 03:00, 16:00 UTC the day before.
     let sydney = general::zone_info(&site, "Australia/Sydney");
     assert!(sydney.contains("currently in daylight saving time."));
@@ -128,8 +128,8 @@ fn zones_by_other_names() {
 /// The Formatting options are for sites installed before database 32453.
 #[test]
 fn formatting_is_for_old_sites() {
-    assert!(writing::formatting(&Role("s1db:administrator")).is_empty());
-    assert!(!writing::formatting(&Role("s1writing:administrator")).is_empty());
+    assert_eq!(writing::formatting(&Role("s1db:administrator")), "");
+    assert_ne!(writing::formatting(&Role("s1writing:administrator")), "");
 }
 
 /// The `settings_errors` transient the save of an `o5` variant kept, as

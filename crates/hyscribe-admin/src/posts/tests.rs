@@ -684,7 +684,7 @@ fn ancestors_stop_where_php_s_do() {
     assert_eq!(ancestors(&lookup, &page(4, 9)), [9]);
     assert_eq!(ancestors(&lookup, &page(5, 6)), [6]);
     assert_eq!(ancestors(&lookup, &page(4, 7)), [7, 8]);
-    assert!(ancestors(&lookup, &page(1, 1)).is_empty());
+    assert_eq!(ancestors(&lookup, &page(1, 1)), Vec::<u64>::new());
 }
 
 /// Without months to filter by, the Pages list has no Filter button.

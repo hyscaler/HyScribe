@@ -298,10 +298,10 @@ fn dashboard_variants_are_php_s() {
 #[test]
 fn the_reminder_notice_lasts_a_minute() {
     let uri = "/hs-admin/index?admin_email_remind_later=1";
-    assert!(!remind_later(&Role("f9remind:administrator"), uri).is_empty());
-    assert!(remind_later(&Role("f9edge:administrator"), uri).is_empty());
+    assert_ne!(remind_later(&Role("f9remind:administrator"), uri), "");
+    assert_eq!(remind_later(&Role("f9edge:administrator"), uri), "");
     let empty = "/hs-admin/index?admin_email_remind_later=0";
-    assert!(remind_later(&Role("f9remind:administrator"), empty).is_empty());
+    assert_eq!(remind_later(&Role("f9remind:administrator"), empty), "");
 }
 
 /// What no golden reaches: an empty site, posts of today and tomorrow,

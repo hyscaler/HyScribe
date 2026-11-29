@@ -925,7 +925,10 @@ fn page(
     let stored = site.user_option("metaboxhidden_attachment");
     let hidden: Vec<String> = match stored {
         Some(_) => listed(site, "metaboxhidden_attachment"),
-        None => HIDDEN.iter().map(|id| id.to_string()).collect(),
+        None => HIDDEN
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect(),
     };
     let closed = listed(site, "closedpostboxes_attachment");
     let reply = comment_reply(site, Some(2), (false, "single"), 1, false);

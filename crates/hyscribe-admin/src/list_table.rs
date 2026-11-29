@@ -551,15 +551,12 @@ pub fn fill(template: &str, values: &[(&str, String)]) -> String {
         let found = values
             .iter()
             .find_map(|(name, value)| Some((value, after.strip_prefix(name)?.strip_prefix('%')?)));
-        match found {
-            Some((value, tail)) => {
-                out.push_str(value);
-                rest = tail;
-            }
-            None => {
-                out.push('%');
-                rest = after;
-            }
+        if let Some((value, tail)) = found {
+            out.push_str(value);
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = after;
         }
     }
     out.push_str(rest);

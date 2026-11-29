@@ -299,19 +299,16 @@ pub(super) fn mime_patterns(types: &str) -> Vec<String> {
         if ["", "%", "%/%"].contains(&mime.as_str()) {
             return Vec::new();
         }
-        let pattern = match mime.split_once('/') {
-            Some((group, sub)) => {
-                let sub = keep(sub, "+");
-                let sub = if sub.is_empty() { "*".into() } else { sub };
-                format!("{}/{sub}", keep(group, ""))
-            }
-            None => {
-                let kept = keep(&mime, "");
-                if kept.contains('*') {
-                    kept
-                } else {
-                    format!("{kept}/*")
-                }
+        let pattern = if let Some((group, sub)) = mime.split_once('/') {
+            let sub = keep(sub, "+");
+            let sub = if sub.is_empty() { "*".into() } else { sub };
+            format!("{}/{sub}", keep(group, ""))
+        } else {
+            let kept = keep(&mime, "");
+            if kept.contains('*') {
+                kept
+            } else {
+                format!("{kept}/*")
             }
         };
         let mut collapsed = String::new();

@@ -2,7 +2,7 @@
 
 | ID | Risk | Impact | Mitigation |
 | --- | --- | --- | --- |
-| R1 | WordPress core surface is very large (hooks, template tags, edge cases) | Schedule | Hook catalogue generated from core source; prioritize by what fixture sites and pilot plugins actually use |
+| R1 | WordPress core surface is large (hooks, template tags, edge cases) | Schedule | Hook catalogue generated from core source; prioritize by what fixture sites and pilot plugins actually use |
 | R2 | Plugins depend on hooks or globals HyScribe does not reproduce | Ports fail | Analyzer reports missing hooks early; core work queue driven by port failures |
 | R3 | Agent-generated ports look right but behave subtly differently | Data corruption, silent bugs | Ports only accepted through differential tests; DB side-effect diffs, not just HTML |
 | R4 | License obligations for ports and core code derived from WordPress source | Legal | AGPL-3.0-or-later chosen (ADR 0004); refuse GPLv2-only sources; keep provenance of every port; no premium ports without vendor consent |

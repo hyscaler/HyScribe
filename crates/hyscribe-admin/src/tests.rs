@@ -50,7 +50,7 @@ pub struct Oracle {
     pub user_request: Option<u64>,
     /// The variant of the test site whose site icon the site has.
     pub icon: Option<&'static str>,
-    /// The login hooks fired, with their arguments.
+    /// Names and arguments of the login hooks the screen fired, in order.
     pub fired: std::cell::RefCell<Vec<String>>,
 }
 
@@ -1595,7 +1595,7 @@ impl crate::comments::CommentsSite for Role {
         let take = usize::try_from(query.number).unwrap();
         (found.into_iter().skip(skip).take(take).collect(), total)
     }
-    /// The spam comment was approved before.
+    /// Only comment 504 was approved before it was marked spam.
     fn approved_before(&self, id: u64) -> bool {
         id == 504
     }

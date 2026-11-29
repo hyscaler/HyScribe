@@ -493,9 +493,9 @@ pub(super) fn edited<'a>(
 /// A comment's row sent once committed, as `WP_Ajax_Response` adds it.
 #[derive(Debug, PartialEq)]
 pub(in crate::admin) struct Row {
-    /// The response's `what`.
+    /// The response's `what`, such as `comment` or `edit_comment`.
     what: &'static str,
-    /// The comment.
+    /// The comment's ID, sent as the response's `id`.
     id: u64,
     /// `position`, sanitized.
     position: String,

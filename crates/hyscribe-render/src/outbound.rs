@@ -96,7 +96,7 @@ pub struct NavMenuItem {
 pub struct EmbedHosts {
     /// Whether the providers of WordPress's list are allowed.
     pub providers: bool,
-    /// The further hosts.
+    /// Hosts beyond the providers, in lower case, whose pages may be discovered.
     pub hosts: Vec<Vec<u8>>,
 }
 
@@ -113,9 +113,9 @@ impl Default for EmbedHosts {
 /// A response: status, headers (names in lower case) and body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Response {
-    /// The status code.
+    /// The HTTP status code, such as 200.
     pub status: u16,
-    /// The headers in the order sent.
+    /// Header name and value pairs, names in lower case, in the order received.
     pub headers: Vec<(String, Vec<u8>)>,
     /// The body.
     pub body: Vec<u8>,

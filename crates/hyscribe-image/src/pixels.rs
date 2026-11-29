@@ -11,13 +11,13 @@
 /// 4 RGBA) and its samples, row by row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pixels {
-    /// The width.
+    /// The width in pixels.
     pub width: u32,
-    /// The height.
+    /// The height in pixels.
     pub height: u32,
-    /// The channels of a pixel.
+    /// Samples per pixel, from 1 to 4.
     pub channels: usize,
-    /// The samples.
+    /// `width * height * channels` bytes, 8 bits per sample.
     pub data: Vec<u8>,
 }
 

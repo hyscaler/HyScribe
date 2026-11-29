@@ -345,7 +345,7 @@ fn relative(file: &[u8]) -> Option<&Path> {
     names.all(portable).then(|| Path::new(text))
 }
 
-/// The names of the files in `folder`.
+/// File names (not paths) directly in `folder`, lossy UTF-8; one unreadable entry fails the listing.
 fn names(folder: &Path) -> std::io::Result<Vec<String>> {
     std::fs::read_dir(folder)?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))

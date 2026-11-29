@@ -561,7 +561,7 @@ pub(crate) struct Asked {
     pub(crate) query: Option<String>,
     pub(crate) headers: HeaderMap,
     pub(crate) form: Value,
-    /// The connection's address.
+    /// The socket peer, which `client_ip` resolves against `TRUSTED_PROXIES`.
     pub(crate) peer: Option<IpAddr>,
 }
 

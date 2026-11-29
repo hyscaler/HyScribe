@@ -26,7 +26,7 @@ pub const MAX_DEPTH: usize = 64;
 pub struct Shortcode<'a> {
     /// The offset of the match in the text.
     pub start: usize,
-    /// The offset after the match.
+    /// The byte offset one past the match's last byte.
     pub end: usize,
     /// `$m[1] === '['`: a second opening bracket, which escapes the tag.
     pub open: bool,

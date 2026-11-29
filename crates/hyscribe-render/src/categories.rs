@@ -376,11 +376,11 @@ fn pad_counts(terms: &mut [Term], posts: &[(u64, u64)]) {
 
 /// What `Walker::walk()` does at each step.
 pub enum Walk<'a> {
-    /// An element starts.
+    /// `Walker::start_el()`: a term's element opens.
     Start(&'a Term),
     /// A level of children opens or closes at a depth.
     Level(usize, bool),
-    /// The element ends.
+    /// `Walker::end_el()`: the term's element closes.
     End,
 }
 

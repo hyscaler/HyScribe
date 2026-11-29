@@ -46,7 +46,7 @@ impl Permalinks {
         }
     }
 
-    /// The site's options.
+    /// From the `permalink_structure`, `category_base` and `tag_base` options.
     pub fn of(site: &dyn Site) -> Permalinks {
         let option =
             |name| String::from_utf8_lossy(&site.option(name).unwrap_or_default()).into_owned();

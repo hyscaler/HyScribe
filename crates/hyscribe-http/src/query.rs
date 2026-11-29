@@ -74,7 +74,7 @@ enum Operator {
 struct TaxClause {
     /// The taxonomy, which may be one WordPress does not have.
     taxonomy: String,
-    /// The terms asked for.
+    /// The terms matched, by slug or by ID.
     terms: ClauseTerms,
     /// How they match.
     operator: Operator,

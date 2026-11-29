@@ -22,6 +22,8 @@
  *   and `admin_footer_text` a span, each counting the request's calls; while
  *   it is `context`, `body_class` gains what the page context and the
  *   escaping functions answer instead (SDK 0.6)
+ * - while it is `head`, `title` or `remove`, the head hooks change the head;
+ *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
@@ -149,6 +151,88 @@ add_filter(
 		$calls = $hyscribe_test_calls();
 		return $calls ? array_merge( $classes, array( 'ext-body', "ext-n$calls" ) ) : $classes;
 	}
+);
+
+// While `ext_hooks` is `head`, `title` or `remove`: meta tags on `wp_head`,
+// the title's filters, and robots directives before and after core's.
+$hyscribe_test_head = function () {
+	$on = get_option( 'ext_hooks' );
+	return in_array( $on, array( 'head', 'title', 'remove' ), true ) ? $on : '';
+};
+
+foreach ( array( 0, 1, 10 ) as $hyscribe_test_priority ) {
+	add_action(
+		'wp_head',
+		function () use ( $hyscribe_test_head, $hyscribe_test_priority ) {
+			$on = $hyscribe_test_head();
+			if ( 'remove' === $on && 0 === $hyscribe_test_priority ) {
+				remove_action( 'wp_head', 'rel_canonical' );
+				remove_action( 'wp_head', '_wp_render_title_tag', 1 );
+				remove_action( 'wp_head', '_block_template_render_title_tag', 1 );
+			}
+			if ( $on ) {
+				echo "<meta name=\"ext-head\" content=\"$hyscribe_test_priority\" />\n";
+			}
+		},
+		$hyscribe_test_priority
+	);
+}
+
+add_filter(
+	'pre_get_document_title',
+	function ( $title ) use ( $hyscribe_test_head ) {
+		return 'title' === $hyscribe_test_head() ? 'Ext & <i>Raw</i>' : $title;
+	}
+);
+
+add_filter(
+	'document_title_separator',
+	function ( $sep ) use ( $hyscribe_test_head ) {
+		return $hyscribe_test_head() ? '|' : $sep;
+	}
+);
+
+add_filter(
+	'document_title_parts',
+	function ( $parts ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$parts['ext']  = 'A & B';
+			$parts['none'] = '0';
+		}
+		return $parts;
+	}
+);
+
+add_filter(
+	'document_title',
+	function ( $title ) use ( $hyscribe_test_head ) {
+		return $hyscribe_test_head() ? $title . ' "Wordpress"' : $title;
+	},
+	9
+);
+
+add_filter(
+	'wp_robots',
+	function ( $robots ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$robots['max-image-preview'] = 'none';
+			$robots['ext-first']         = true;
+		}
+		return $robots;
+	},
+	5
+);
+
+add_filter(
+	'wp_robots',
+	function ( $robots ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$robots['ext-last'] = 'yes';
+			$robots['ext-off']  = false;
+		}
+		return $robots;
+	},
+	20
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a

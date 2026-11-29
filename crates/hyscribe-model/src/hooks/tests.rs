@@ -282,7 +282,7 @@ impl Dispatch for Printing {
 /// Core's callbacks, out of order: `wp_head`'s priorities.
 fn core_callbacks() -> Vec<Core<'static>> {
     let at = |priority: i32, printed: &'static str| -> Core<'static> {
-        (priority, Box::new(move || printed.as_bytes().to_vec()))
+        Core::at(priority, move || printed.as_bytes().to_vec())
     };
     vec![
         at(10, "c10a"),
@@ -291,6 +291,93 @@ fn core_callbacks() -> Vec<Core<'static>> {
         at(20, "c20"),
         at(99, "c99"),
     ]
+}
+
+/// Core's callbacks added after the extensions' at 10 and 20, before one
+/// added first at 10.
+fn late_callbacks() -> Vec<Core<'static>> {
+    vec![
+        Core::late(10, || b"late10".to_vec()),
+        Core::late(20, || b"late20".to_vec()),
+        Core::at(10, || b"c10".to_vec()),
+    ]
+}
+
+#[test]
+fn late_core_callbacks_print_after_the_extensions_of_their_priority() {
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Printing);
+    let printed = scoped(&dispatch, || {
+        do_action_printing("wp_head", &[&"a"], late_callbacks())
+    });
+    assert_eq!(printed, b"c10[ext10:a]late10[ext20]late20");
+    let printed = do_action_printing("wp_head", &[], late_callbacks());
+    assert_eq!(printed, b"c10late10late20");
+}
+
+/// Core's filters on a list: each appends its name.
+fn core_filters() -> Vec<CoreFilter<'static>> {
+    let at = |priority: i32, name: &'static str| -> CoreFilter<'static> {
+        let append = move |value: Value| {
+            let mut text = value.to_php_string();
+            text.extend_from_slice(name.as_bytes());
+            Value::String(text)
+        };
+        (priority, Box::new(append))
+    };
+    vec![at(10, "c10a"), at(1, "c1"), at(10, "c10b"), at(99, "c99")]
+}
+
+/// Appends at 10 and at 20, between core's filters.
+struct Appending;
+
+impl Dispatch for Appending {
+    fn attached(&self, hook: &str) -> bool {
+        hook != "unattached"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn filtering(
+        &self,
+        _: &str,
+        value: Value,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let ext = |value: Value, name: &str| {
+            Value::String([&value.to_php_string()[..], name.as_bytes()].concat())
+        };
+        let value = ext(core(Some(10), value), "[ext10]");
+        let value = ext(core(Some(20), value), "[ext20]");
+        core(None, value)
+    }
+}
+
+#[test]
+fn filters_run_core_among_the_extensions_by_priority() {
+    let filtered = apply_filters_among("wp_robots", text(""), core_filters());
+    assert_eq!(filtered, text("c1c10ac10bc99"));
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Appending);
+    let filtered = scoped(&dispatch, || {
+        apply_filters_among("wp_robots", text(""), core_filters())
+    });
+    assert_eq!(filtered, text("c1c10ac10b[ext10][ext20]c99"));
+    let unattached = scoped(&dispatch, || {
+        apply_filters_among("unattached", text(""), core_filters())
+    });
+    assert_eq!(unattached, text("c1c10ac10bc99"));
+    // A dispatcher that runs no core filters of its own: core's after.
+    let (fixed, dispatch) = fixed(text("ext"));
+    let filtered = scoped(&dispatch, || {
+        apply_filters_among("document_title", text("t"), core_filters())
+    });
+    assert_eq!(filtered, text("extc1c10ac10bc99"));
+    let fired = ("document_title".to_string(), text("t"), Vec::new());
+    assert_eq!(seen(&fixed), [fired]);
 }
 
 #[test]
@@ -355,6 +442,47 @@ impl Dispatch for Filtering {
     fn core_removed(&self, _: &str, function: &str, priority: i32) -> bool {
         (function, priority) == ("wpautop", 10)
     }
+}
+
+/// An extension at 9 whose answer is not text.
+struct NotText;
+
+impl Dispatch for NotText {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn filtering(
+        &self,
+        _: &str,
+        value: Value,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        core(Some(9), value);
+        core(None, Value::Int(3))
+    }
+}
+
+/// Core's callbacks after an answer that is not text carry on with the
+/// content as it was.
+#[test]
+fn core_s_content_callbacks_skip_an_answer_that_is_not_text() {
+    let mut core = |upto: Option<i32>, mut value: Vec<u8>| {
+        value.extend_from_slice(if upto.is_some() { b"[c9]" } else { b"[c20]" });
+        value
+    };
+    let dispatch: Arc<dyn Dispatch> = Arc::new(NotText);
+    let filtered = scoped(&dispatch, || {
+        apply_filters_core("the_content", b"x".to_vec(), &mut core)
+    });
+    assert_eq!(filtered, b"x[c9][c20]");
 }
 
 #[test]

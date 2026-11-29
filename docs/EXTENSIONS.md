@@ -118,6 +118,8 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 | `wp_schedule_event`, `wp_clear_scheduled_hook`, `wp_next_scheduled` | `cron::schedule`, `cron::unschedule`, `cron::next` |
 | `wp_register_script`, `wp_enqueue_script`, `wp_add_inline_script` and the styles' | `assets::register`, `assets::enqueue`, `assets::add_inline` |
 | `wp_mail` | `mail::send` |
+| `wp_insert_post` of a new post of its own post type | `posts::insert` (`$postarr` as JSON, slashed; after SDK 0.5) |
+| `time`, `current_time` | `clock::time`, `clock::current_time` (after SDK 0.5) |
 | `__()`, `_x()`, `_n()`, `_nx()` | `i18n::translate`, `i18n::translate_with_context`, `i18n::plural`, `i18n::plural_with_context` in the plugin's text domain |
 | `get_current_user_id`, `current_user_can`, `wp_create_nonce`, `wp_verify_nonce` | `auth::current_user`, `auth::can`, `auth::create_nonce`, `auth::verify_nonce` |
 | `get_role`, `add_role`, `remove_role`, `WP_Role::add_cap`, `WP_Role::remove_cap` | `roles::get`, `roles::add`, `roles::remove`, `roles::add_cap`, `roles::remove_cap` (SDK 0.2) |
@@ -157,6 +159,14 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - A callback that traps or runs out of its time or memory, or answers an error of its own (`Err`), is PHP's fatal error: the critical error page, or its JSON for a JSON request, after the headers the REST API sent; a fault is counted as any other's, an error of its own only logged
 - Writes go through the host's calls with their grants, each in a transaction of its own as in a page view, and fail in shadow mode
 - Not yet: batches of an extension's route (501), `override`, a route's own `validate_callback`, `show_in_index`, `allow_batch`, a route's schema, `_embed` of an extension's links, headers of the request beyond its content type, and nonces through `auth` in a route
+
+### Writing posts and the clock (after SDK 0.5)
+
+- `posts::insert` is `wp_insert_post()` of a new post, so an activation creates its content as PHP does (Contact Form 7's first form, Elementor's default kit). The post type must be in the manifest's `post_types` and registered by the extension in its `init`, which says how the save treats it (`hierarchical`, `supports`, `query_var`, `rewrite`), and each `meta_input` key in `[meta] keys`. The keys served are the post's fields (`post_title`, `post_content`, `post_status` draft, publish or future, `post_name`, `post_parent`, `post_date` and the rest) and `meta_input`; `ID`, `post_author` (the current user's), `tax_input`, `post_category` and a key not listed answer `invalid`
+- The save is HyScribe's own `wp_insert_post()` (`hyscribe-write`), sanitizing as PHP sanitizes (kses unless the user may post unfiltered HTML) and writing PHP's rows: the slug made unique, the default comment and ping statuses of its supports, the GUID `get_post_permalink()` gives with plain links, the meta. Its hooks reach every extension: `wp_insert_post_data` (sensitive, as it changes a save after its checks; its answer is taken where it reads back as a row of the same post type), then `transition_post_status`, `new_to_{$status}`, `{$status}_{$post_type}`, `save_post_{$post_type}`, `save_post`, `wp_insert_post` and `wp_after_insert_post`, the post crossing as `WP_Post`'s JSON. `wp_insert_post_data`'s `$postarr` crosses as the extension gave it, without `wp_parse_args()`'s defaults
+- Served in the Plugins screen's actions (activation, deactivation), as the administrator acting, in the action's transaction; elsewhere it answers `failed`. Not yet: updates, a pretty link of the type (pretty permalinks with its rewrites on), a hierarchical post's link below a parent, `wp_insert_post_parent`, `wp_insert_post_empty_content` and `pre_post_insert`
+- `clock::time` is the request's `time()`; `clock::current_time` is `current_time()`, `mysql`, `timestamp`, `U` or any `date()` format, in the site's time zone or in UTC. The SDK's test host answers from `State::now`, `gmt_offset` and `times`, so a port's tests are deterministic
+- Plugin owned tables (`db_tables`) still refuse the package. They need a manifest grant naming each table and its schema, created on activation under the site's prefix and dropped only by an uninstall, typed queries against them in place of string-built SQL (ADR 0006), and a decision on what a switch back to PHP keeps
 
 ## WordPress hook points in every subsystem
 

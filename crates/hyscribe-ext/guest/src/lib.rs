@@ -25,8 +25,8 @@ use hyscribe_sdk::bindings::hyscribe::sdk::types::ValueKind;
 use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, content, cron, hooks, http, i18n,
-    json, meta, options, rest, roles, shortcodes, transients,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, cron, hooks, http,
+    i18n, json, meta, options, posts, rest, roles, shortcodes, transients,
 };
 
 hyscribe_sdk::callbacks! {
@@ -83,6 +83,9 @@ hyscribe_sdk::callbacks! {
         Upper => upper,
         Valid => valid,
         Made => made,
+        InsertData => insert_data,
+        Saved => saved,
+        Posts => posts_round,
     }
 }
 
@@ -487,6 +490,75 @@ fn transients_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// `wp_insert_post_data`: an `ext_item`'s excerpt set, as the PHP plugin
+/// sets it; the row crosses as JSON.
+fn insert_data(args: Vec<Value>) -> Answer {
+    match args.into_iter().next() {
+        Some(Value::Json(row)) if row.contains(r#""post_type":"ext_item""#) => Ok(Value::Json(
+            row.replacen(r#""post_excerpt":"""#, r#""post_excerpt":"Filtered""#, 1),
+        )),
+        row => Ok(row.unwrap_or(Value::Null)),
+    }
+}
+
+/// `save_post_ext_item`: the post's status and whether it was an update,
+/// kept in its meta, as the PHP plugin keeps them.
+fn saved(args: Vec<Value>) -> Answer {
+    let id = match args.first() {
+        Some(Value::Int(id)) => u64::try_from(*id).unwrap_or_default(),
+        _ => 0,
+    };
+    let status = match args.get(1) {
+        Some(Value::Json(post)) => post
+            .split_once(r#""post_status":""#)
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map_or("", |(status, _)| status),
+        _ => "",
+    };
+    let update = if args.get(2) == Some(&Value::Bool(true)) {
+        "update"
+    } else {
+        "new"
+    };
+    let mark = Value::Text(format!("{status} {update}"));
+    meta::add(ObjectKind::Post, id, "_ext_saved", &mark, false).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The posts activation inserts while `ext_hooks` is `posts`, as the PHP
+/// plugin inserts them, the first with the times the clock gives.
+fn insert_posts() -> Result<(), SdkError> {
+    let first = posts::insert(
+        r#"{"post_type":"ext_item","post_status":"publish","post_title":"Contact form 1","post_content":"<p onclick=\"x()\">It\\'s [text* your-name]</p>","meta_input":{"_ext":"form"}}"#,
+    )?;
+    let post = ObjectKind::Post;
+    meta::add(post, first, "_ext_time", &clock::current_time("mysql", false)?, false)?;
+    let unix = clock::current_time("timestamp", true)?;
+    meta::add(post, first, "_ext_unix", &unix, false)?;
+    posts::insert(r#"{"post_type":"ext_item"}"#).map(drop)
+}
+
+fn posts_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &posts::insert(r#"{"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}}"#),
+        &posts::insert(r#"{"post_type":"secret"}"#),
+        &posts::insert(r#"{"post_type":"ext_item_named_too_long"}"#),
+        &posts::insert(r#"{"post_type":"ext_item","meta_input":{"_other":1}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","ID":3}"#),
+        &posts::insert(r#"{"post_type":"ext_item","post_title":["A"]}"#),
+        &posts::insert(r#"{"post_type":"ext_item","meta_input":"x"}"#),
+        &posts::insert(r#"{"post_type":1}"#),
+        &posts::insert("{}"),
+        &posts::insert("1"),
+        &posts::insert("{"),
+        &posts::insert(r#"{"post_type":"ext_item","post_title":"fail"}"#),
+        &clock::time(),
+        &clock::current_time("mysql", true),
+        &clock::current_time("fail", false),
+        &clock::current_time("bytes", false),
+    ])
+}
+
 fn http_round(_: Vec<Value>) -> Answer {
     let get = |url: &str| http::send("GET", url, &[], &[], 5);
     let with =
@@ -729,7 +801,10 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 72] = [
+    let steps: [&dyn Debug; 75] = [
+        &posts::insert("{}"),
+        &clock::time(),
+        &clock::current_time("U", true),
         &options::get("ext"),
         &transients::get("ext_cache"),
         &transients::set("ext_cache", &one, 0),
@@ -829,6 +904,9 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Invalid("Post type names must be between 1 and 20 characters in length."))
 Err(SdkError::Invalid("Taxonomy names must be between 1 and 32 characters in length."))
 Err(SdkError::Failed("runs in a request, not in init"))
@@ -880,7 +958,7 @@ Err(SdkError::Invalid("a field's arguments are an object"))
 Err(SdkError::Failed("runs in a request, not in init"))
 []"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 34] = [
+const FILTERS: [(&str, Cb, i32, u32); 36] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -915,6 +993,8 @@ const FILTERS: [(&str, Cb, i32, u32); 34] = [
     ("ext_roles", Cb::Roles, 10, 1),
     ("ext_http", Cb::Http, 10, 1),
     ("ext_slow", Cb::Slow, 10, 1),
+    ("ext_posts", Cb::Posts, 10, 1),
+    ("wp_insert_post_data", Cb::InsertData, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -982,6 +1062,7 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
@@ -1003,9 +1084,13 @@ impl Plugin for Guest {
         match switched().as_deref() {
             Some("trap") => trap(Vec::new()).map(|_| ()),
             Some("refuse") => Err("refused".into()),
-            _ => options::add("ext_active", &Value::Bool(true), None)
-                .map(|_| ())
-                .map_err(why),
+            hooks => {
+                options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
+                match hooks {
+                    Some("posts") => insert_posts().map_err(why),
+                    _ => Ok(()),
+                }
+            }
         }
     }
 

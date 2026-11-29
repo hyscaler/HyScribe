@@ -1139,3 +1139,54 @@ pub mod admin {
         })
     }
 }
+
+pub mod posts {
+    //! `posts`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// Keeps `$postarr` in `inserted`: the post's ID is its place there.
+    pub fn insert(postarr: &str) -> Result<u64, SdkError> {
+        live("posts.insert", |state| {
+            state.inserted.push(postarr.into());
+            state.inserted.len() as u64
+        })
+    }
+}
+
+pub mod clock {
+    //! `clock`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire, ValueKind};
+
+    pub fn time() -> Result<i64, SdkError> {
+        live("clock.time", |state| state.now)
+    }
+
+    /// `timestamp` and `U` from `now`, at `gmt_offset` unless `gmt`; a
+    /// format from `times`, refused when it has none.
+    pub fn current_time(kind: &str, gmt: bool) -> Result<Wire, SdkError> {
+        let answer = live("clock.current-time", |state| match kind {
+            "timestamp" | "U" => {
+                let at = if gmt {
+                    state.now
+                } else {
+                    state.now + state.gmt_offset
+                };
+                Ok((ValueKind::Int, at, 0.0, String::new()))
+            }
+            _ => match state.times.get(&(kind.into(), gmt)) {
+                Some(time) => Ok((ValueKind::Text, 0, 0.0, time.clone())),
+                None => Err(SdkError::Invalid(format!(
+                    "the test host has no {kind} time"
+                ))),
+            },
+        });
+        answer.and_then(|answer| answer)
+    }
+}

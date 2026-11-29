@@ -187,6 +187,12 @@ impl Site for Quiet {
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
+    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
 }
 
 fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -204,10 +210,10 @@ pub fn grants() -> Grants {
             "the_content ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
-             admin_footer_text ext_transients ext_roles ext_http ext_slow",
+             admin_footer_text ext_transients ext_roles ext_http ext_slow ext_posts",
         ),
-        actions: names("ext_action ext_event"),
-        sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post"),
+        actions: names("ext_action ext_event save_post_ext_item"),
+        sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names("ext ext_fail ext_bytes ext_active ext_hooks ext_title"),
         meta: names("_ext _ext_*"),

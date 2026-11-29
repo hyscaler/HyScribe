@@ -20,7 +20,7 @@ use hyscribe_write::Error;
 use hyscribe_write::options::{Autoload, get_option, update_option};
 
 use super::{Acting, Saving, Stop, text};
-use crate::extensions::{Acted, Run, files, log};
+use crate::extensions::{Acted, Posting, Run, files, log};
 
 /// Why an activation stops when the extension's folder does not take it.
 const UNAPPROVED: &str = "the approval could not be written";
@@ -34,6 +34,16 @@ fn listed(asked: &Asked) -> String {
     let page = field("paged").map_or(1, |page| Value::String(page).to_int().unsigned_abs().max(1));
     let s = text(&urlencode(&field("s").unwrap_or_default()));
     format!("plugin_status={status}&paged={page}&s={s}")
+}
+
+/// Who the extensions an action runs write posts as: the user acting.
+fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
+    Posting {
+        user: asked.user,
+        home: asked.home.into(),
+        admin: site.admin_url(""),
+        constants: site.constants(),
+    }
 }
 
 /// The installed extension that stands in for plugin `file`, if any.
@@ -83,11 +93,11 @@ fn redirect(site: &dyn Acting, asked: &Asked, done: &str) -> Answer {
 async fn activation(
     write: &mut Write<'_>,
     (runtime, extension): (&Runtime, &Installed),
-    current: &[(Key, Value)],
+    (current, posting): (&[(Key, Value)], Posting),
     file: &str,
 ) -> Option<Acted> {
     let active = files(current);
-    let made = Acted::new(|live| runtime.activating(&active, extension, live));
+    let made = Acted::new(|live| runtime.activating(&active, extension, live), posting);
     let slug = extension.manifest.id.clone();
     let loaded = |fault: &Fault| {
         let (extension, hook, fault) = (slug.clone(), "load".into(), fault.clone());
@@ -147,7 +157,8 @@ pub(super) fn activate<'a>(
         let mut current = active(write).await?;
         if !current.iter().any(|(_, entry)| *entry == named(&file)) {
             let found = (runtime, &extension);
-            let Some(mut acted) = activation(write, found, &current, &file).await else {
+            let posting = posting(asked, site);
+            let Some(mut acted) = activation(write, found, (&current, posting), &file).await else {
                 return Ok(failed(site, &file));
             };
             let mut files: Vec<Value> = current.into_iter().map(|(_, entry)| entry).collect();
@@ -180,7 +191,7 @@ pub(super) fn activate<'a>(
 /// is deactivated all the same.
 async fn deactivation(
     write: &mut Write<'_>,
-    site: &dyn Acting,
+    (asked, site): (&Asked<'_>, &dyn Acting),
     current: &[(Key, Value)],
     file: &str,
 ) {
@@ -188,11 +199,14 @@ async fn deactivation(
         return;
     };
     let active = files(current);
-    let made = Acted::new(|live| {
-        let (request, reports) = runtime.request(&active, None, live);
-        log(&reports, &mut std::io::stderr());
-        request.ok_or(())
-    });
+    let made = Acted::new(
+        |live| {
+            let (request, reports) = runtime.request(&active, None, live);
+            log(&reports, &mut std::io::stderr());
+            request.ok_or(())
+        },
+        posting(asked, site),
+    );
     let Ok(mut acted) = made else {
         return;
     };
@@ -222,7 +236,7 @@ pub(super) fn deactivate<'a>(
         let mut current = active(write).await?;
         let at = current.iter().position(|(_, entry)| *entry == named(&file));
         if let Some(at) = at {
-            deactivation(write, site, &current, &file).await;
+            deactivation(write, (asked, site), &current, &file).await;
             current.remove(at);
             update_option(write, "active_plugins", &Value::Array(current), None).await?;
         }

@@ -3,6 +3,13 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-28: Extensions write posts and read the clock
+
+- Two interfaces after SDK 0.5, `posts` (`insert`, `wp_insert_post()`) and `clock` (`time`, `current-time`), for content an activation creates as PHP does (Contact Form 7's first form, Elementor's default kit). The save reuses `hyscribe-write`'s `wp_insert_post()`, split at its `wp_insert_post_data` filter so the hooks fire on the extensions' thread between two database steps rather than inside one; a post type an extension registered is read from its `register_post_type()` arguments
+- Grants: the post type in `post_types` and registered by the extension itself, each `meta_input` key in `[meta] keys`. `wp_insert_post_data` joins the sensitive hooks, as it changes a save after its checks; its answer is taken only where it reads back as a row of the same post type
+- Served in the Plugins screen's actions as the administrator acting; elsewhere not yet. The activation golden `admin-plugins-activate-posts` (the test plugin inserting two posts, its hooks marking them) matches PHP's rows
+- Plugin owned tables stay refused: they need their own grant, schema and switch back decision
+
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.

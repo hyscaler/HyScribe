@@ -255,6 +255,8 @@ Done 2026-11-25: the front end for a logged in user: private posts, drafts, pend
 
 Done 2026-11-25 (ADR 0006 amendment): author archives behind `AUTHOR_ARCHIVES`, off by default (the same 404 as before); on, they answer as PHP does on the default install (`pages-authors.tsv`, 73 requests), on the Theme Test Data in the five block themes' lists (ten author archives each) and in Hello Elementor's template tags (eleven pages). Not ported: an author combined with any query var but `paged` and `feed`, such as a search, a date, a term or a post (404), a classic theme's `is_author()` naming an author (501); pretty permalinks' query pagination links are a gap on every archive.
 
+Done 2026-11-28: extensions write posts and read the clock (after SDK 0.5, docs/EXTENSIONS.md): `wp_insert_post()` of a new post of the extension's own registered and granted type through HyScribe's post write path, its `wp_insert_post_data`, status and `save_post` hooks reaching the extensions, served in the Plugins screen's actions; `time()` and `current_time()`. Matched against PHP by the activation `admin-plugins-activate-posts`.
+
 Next, in the acceptance report's order (the first three rows of its gap table are the ones a user meets):
 
 1. Mail for the personal data requests (the confirmation request, export ready and erasure done notices) with the screens' actions that send them, still 501, and the wizard asking for `SMTP_HOST`

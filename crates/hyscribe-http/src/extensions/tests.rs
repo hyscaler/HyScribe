@@ -68,6 +68,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            None,
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -124,6 +125,117 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
     );
 }
 
+/// `$postarr` read as `wp_insert_post()` reads it: each field unslashed,
+/// numbers cast, the meta kept slashed.
+#[test]
+fn postarr_fields_are_read_unslashed() {
+    let postarr = hyscribe_phpser::json_decode(
+        br#"{"post_type":"ext_item","post_title":"T\\'","post_content":"C","post_content_filtered":"F","post_excerpt":"E","post_status":"publish","post_name":"n","post_parent":"3","menu_order":-2,"comment_status":"open","ping_status":"closed","post_password":"p","post_date":"2026-01-01 00:00:00","post_date_gmt":"2026-01-01 01:00:00","meta_input":{"_ext":"a\\'b"}}"#,
+    )
+    .unwrap();
+    let (args, meta) = post_args(&postarr);
+    let texts = [
+        args.title,
+        args.content,
+        args.content_filtered,
+        args.excerpt,
+        args.name.unwrap(),
+        args.password,
+    ];
+    assert_eq!(
+        texts,
+        [&b"T'"[..], b"C", b"F", b"E", b"n", b"p"].map(<[u8]>::to_vec)
+    );
+    let words = [
+        args.post_type,
+        args.status,
+        args.comment_status,
+        args.ping_status,
+        args.date,
+        args.date_gmt,
+    ];
+    let expected = [
+        "ext_item",
+        "publish",
+        "open",
+        "closed",
+        "2026-01-01 00:00:00",
+        "2026-01-01 01:00:00",
+    ];
+    assert_eq!(words, expected.map(String::from));
+    assert_eq!((args.parent, args.menu_order), (3, -2));
+    assert_eq!(meta, [("_ext".to_string(), text("a\\'b"))]);
+    let (args, meta) = post_args(&text("x"));
+    assert_eq!((args.name, args.parent, meta.len()), (None, 0, 0));
+}
+
+/// An extension's posts are written in two steps, either of which can
+/// stop the insert, and `current_time()` reads the site's time zone.
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_and_the_clock_go_through_wordpress_s_functions() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let writer = writer.map(Arc::new);
+    let live = |writer: Option<Arc<Writer>>| {
+        Live(
+            Through::Own(writer, Handle::current()),
+            None,
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Some(posting()),
+        )
+    };
+    let (online, offline) = (live(writer.clone()), live(None));
+    let answers = tokio::task::spawn_blocking(move || {
+        let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
+        let public = json(r#"{"public":true}"#);
+        let posts = [
+            online.insert_post(&draft, &json(r#"{"query_var":"x"}"#)),
+            online.insert_post(&json(r#"{"post_status":"private"}"#), &public),
+            online.insert_post(&draft, &public),
+        ];
+        let set = |name: &str, value: &str| {
+            online.update_option(name, text(value), None).unwrap();
+        };
+        set("permalink_structure", "/%postname%/");
+        let published =
+            json(r#"{"post_type":"ext_item","post_title":"B","post_status":"publish"}"#);
+        let pretty = online.insert_post(&published, &public);
+        set("gmt_offset", "2");
+        let times = [
+            online.current_time("timestamp", false),
+            online.current_time("U", true),
+            online.current_time("mysql", false),
+            online.current_time("Y", true),
+            offline.current_time("U", false),
+        ];
+        (posts, pretty, times)
+    });
+    let (posts, pretty, times) = answers.await.unwrap();
+    let unported =
+        |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
+    assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
+    assert!(posts[2].as_ref().is_ok_and(|id| *id > 0), "{posts:?}");
+    assert!(unported(&pretty), "{pretty:?}");
+    let now = crate::now();
+    let int = |answer: &Result<Value, String>| match answer {
+        Ok(Value::Int(n)) => *n,
+        _ => 0,
+    };
+    assert!((now + 7200 - int(&times[0])).abs() <= 5, "{times:?}");
+    assert!((now - int(&times[1])).abs() <= 5, "{times:?}");
+    let local = format_unix("Y-m-d H", now + 7200, Zone::Utc);
+    assert!(matches!(&times[2], Ok(Value::String(at)) if at.starts_with(local.as_bytes())));
+    let year = format_unix("Y", now, Zone::Utc).into_bytes();
+    assert_eq!(times[3], Ok(Value::String(year)));
+    assert_eq!(times[4], Err(READ_ONLY.into()));
+}
+
 /// Transients, meta and roles are read and written as WordPress's
 /// functions do, site transients apart, meta of each kind of object.
 #[tokio::test(flavor = "multi_thread")]
@@ -139,6 +251,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -225,6 +338,7 @@ async fn requests_go_through_the_site_s_client() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -243,6 +357,7 @@ async fn requests_go_through_the_site_s_client() {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            None,
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
         (page, lost, off)
@@ -267,6 +382,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         Arc::default(),
         Arc::default(),
         viewer.clone(),
+        None,
     );
     assert_eq!(
         (live.current_user(), live.user_can("read", &[])),
@@ -291,6 +407,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -305,6 +422,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
@@ -320,6 +438,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -331,6 +450,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
@@ -348,6 +468,7 @@ fn what_is_not_served_yet() {
         Arc::default(),
         fields.clone(),
         Arc::default(),
+        None,
     );
     let unserved = Err(UNSERVED.to_string());
     let missing = Err("settings group g is not on this page".to_string());
@@ -359,6 +480,8 @@ fn what_is_not_served_yet() {
         unserved.clone().map(|()| Found::default())
     );
     assert_eq!(live.post(1), unserved.clone().map(|()| None));
+    let none = Value::Null;
+    assert_eq!(live.insert_post(&none, &none), unserved.clone().map(|()| 0));
     assert_eq!(live.schedule(1, None, "h", &[]), unserved.clone());
     assert_eq!(live.unschedule("h", &[]), unserved.clone().map(|()| 0));
     assert_eq!(live.next_scheduled("h", &[]), None);
@@ -436,6 +559,16 @@ fn faults_are_logged() {
     assert_eq!(String::from_utf8(out).unwrap(), line.repeat(2));
 }
 
+/// Posts written as the administrator of the test site.
+fn posting() -> Posting {
+    Posting {
+        user: 1,
+        home: "http://127.0.0.1:8081".into(),
+        admin: "http://127.0.0.1:8081/hs-admin/".into(),
+        constants: hyscribe_config::Constants::default(),
+    }
+}
+
 /// An action's extensions read the action's own writes, and report their
 /// faults; the action's rollback leaves nothing behind.
 #[tokio::test(flavor = "multi_thread")]
@@ -444,7 +577,7 @@ async fn an_action_s_extensions_report_their_faults() {
     install(dir.path());
     let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
     let found = installed::find(dir.path(), FILE).unwrap();
-    let mut acted = Acted::new(|live| runtime.activating(&[], &found, live)).unwrap();
+    let mut acted = Acted::new(|live| runtime.activating(&[], &found, live), posting()).unwrap();
     let writer = Writer::open(&fixture_database(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let mut write = writer.begin().await.unwrap();
@@ -475,7 +608,7 @@ async fn a_panic_on_the_extensions_thread_is_the_action_s() {
     install(dir.path());
     let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
     let found = installed::find(dir.path(), FILE).unwrap();
-    let mut acted = Acted::new(|live| runtime.activating(&[], &found, live)).unwrap();
+    let mut acted = Acted::new(|live| runtime.activating(&[], &found, live), posting()).unwrap();
     assert_eq!(acted.reports(), Vec::new());
     let writer = Writer::open(&fixture_database(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();

@@ -234,7 +234,7 @@ pub enum ThemeCall {
 /// The site a request runs on. Each call's grant is checked before it is
 /// made; errors answer `sdk-error.failed`.
 pub trait Site: Send + Sync {
-    /// The time, in Unix seconds, for the fault record.
+    /// The time, in Unix seconds: the fault record's and `time()`.
     fn now(&self) -> u64;
     /// `get_option( $name )`.
     fn get_option(&self, name: &str) -> Result<Option<Value>, String>;
@@ -370,4 +370,10 @@ pub trait Site: Send + Sync {
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;
+    /// `wp_insert_post( $postarr )` of a new post of a type the extension
+    /// registered with `registered` as its arguments, its keys, values and
+    /// grants checked: the post's ID.
+    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String>;
+    /// `current_time( $type, $gmt )`.
+    fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
 }

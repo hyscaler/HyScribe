@@ -15,6 +15,10 @@
  * actions and its pages show what HyScribe shows with the extension:
  * - activation adds `ext_active`, and fails with a fatal error while the
  *   option `ext_hooks` is `trap` or `refuse`; deactivation deletes it
+ * - while `ext_hooks` is `posts`, activation also inserts two posts of the
+ *   extension's own type `ext_item` with `wp_insert_post()`, the first with
+ *   meta and the times `current_time()` and `time()` gave; its
+ *   `wp_insert_post_data` and `save_post_ext_item` callbacks mark them
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
@@ -28,7 +32,42 @@ register_activation_hook(
 			throw new Error( 'HyScribe Test does not activate.' );
 		}
 		add_option( 'ext_active', true );
+		if ( 'posts' === get_option( 'ext_hooks' ) ) {
+			// The post type the extension registers in its `init`.
+			register_post_type( 'ext_item', array( 'public' => true ) );
+			$first = wp_insert_post(
+				array(
+					'post_type'    => 'ext_item',
+					'post_status'  => 'publish',
+					'post_title'   => 'Contact form 1',
+					'post_content' => '<p onclick="x()">It\\\'s [text* your-name]</p>',
+					'meta_input'   => array( '_ext' => 'form' ),
+				)
+			);
+			add_post_meta( $first, '_ext_time', current_time( 'mysql' ) );
+			add_post_meta( $first, '_ext_unix', current_time( 'timestamp', true ) );
+			wp_insert_post( array( 'post_type' => 'ext_item' ) );
+		}
 	}
+);
+
+add_filter(
+	'wp_insert_post_data',
+	function ( $data ) {
+		if ( 'ext_item' === $data['post_type'] ) {
+			$data['post_excerpt'] = 'Filtered';
+		}
+		return $data;
+	}
+);
+
+add_action(
+	'save_post_ext_item',
+	function ( $post_id, $post, $update ) {
+		add_post_meta( $post_id, '_ext_saved', $post->post_status . ( $update ? ' update' : ' new' ) );
+	},
+	10,
+	3
 );
 
 register_deactivation_hook(

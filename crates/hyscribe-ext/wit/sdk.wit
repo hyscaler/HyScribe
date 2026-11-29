@@ -521,6 +521,8 @@ world plugin {
     import roles;
     import http;
     import admin;
+    import posts;
+    import clock;
     export guest;
 }
 
@@ -532,4 +534,27 @@ world theme {
     import theme-setup;
     import customize;
     export theme-guest;
+}
+
+/// `wp_insert_post()` of a new post of a post type the extension
+/// registered (after 0.5): the rows PHP writes, sanitized as PHP sanitizes
+/// them, its `wp_insert_post_data` filter, status actions and `save_post`
+/// fired as PHP fires them; served in the Plugins screen's actions.
+interface posts {
+    use types.{sdk-error};
+
+    /// `wp_insert_post( $postarr )`, `$postarr` as JSON and slashed, as PHP
+    /// takes it, its meta keys and post type granted: the new post's ID.
+    insert: func(postarr: string) -> result<u64, sdk-error>;
+}
+
+/// The time (after 0.5): a component reads no clock but this.
+interface clock {
+    use types.{value, sdk-error};
+
+    /// `time()`, the request's.
+    time: func() -> result<s64, sdk-error>;
+    /// `current_time( $type, $gmt )`: `mysql`, `timestamp`, `U` or a
+    /// `date()` format, in the site's time zone or in UTC.
+    current-time: func(kind: string, gmt: bool) -> result<value, sdk-error>;
 }

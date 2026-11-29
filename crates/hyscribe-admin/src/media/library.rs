@@ -19,7 +19,7 @@ use crate::admin_bar::BarSite;
 use crate::assets::cookie_path;
 use crate::list_table::{
     Column, Order, Sort, bulk_actions, column_headers, fill, months_dropdown, pagenum, pagination,
-    row_actions, screen_options, table_description, without_referer,
+    query_subtitle, row_actions, screen_options, table_description, without_referer,
 };
 use crate::menu::{Screen, esc_link, link};
 use crate::page::{HelpTab, Page, Request, admin_page, json, query_strings, text};
@@ -1024,6 +1024,85 @@ fn page_answer(site: &dyn MediaSite, page: &Page, request: &Request) -> Answer {
     )
 }
 
+/// The rows of the list, or the placeholder of an empty one.
+fn list_rows(site: &dyn MediaSite, listing: &Listing) -> String {
+    if listing.posts.is_empty() {
+        let visible = listing
+            .columns
+            .iter()
+            .filter(|column| !listing.hidden.iter().any(|h| h == column.key))
+            .count();
+        let in_trash = if listing.trash { " in Trash" } else { "" };
+        format!(
+            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">No media files found{in_trash}.</td></tr>"
+        )
+    } else {
+        listing
+            .posts
+            .iter()
+            .map(|post| row(site, post, listing))
+            .collect()
+    }
+}
+
+/// The date filter, the Filter button and, for a Trash with files the user
+/// may delete, the Empty Trash button.
+fn list_filters(site: &dyn MediaSite, args: &LibraryArgs, listing: &Listing) -> String {
+    let mut filters = if listing.trash {
+        String::new()
+    } else {
+        months_dropdown(
+            &site.months("attachment", false),
+            args.get("m").unwrap_or_default(),
+            "Filter by date",
+        )
+    };
+    filters.push_str("<input type=\"submit\" name=\"filter_action\" id=\"post-query-submit\" class=\"button button-compact\" value=\"Filter\"  />");
+    if listing.trash && !listing.posts.is_empty() && site.can("edit_others_posts") {
+        filters.push_str("<input type=\"submit\" name=\"delete_all\" id=\"delete_all\" class=\"button apply button-compact\" value=\"Empty Trash\"  />");
+    }
+    filters
+}
+
+/// The admin page of the list around `content`.
+fn list_page(
+    site: &dyn MediaSite,
+    request: &Request,
+    canonical: &str,
+    content: &str,
+    screen_options: &str,
+) -> Answer {
+    let page = Page {
+        screen: Screen {
+            pagenow: "upload.php",
+            typenow: "attachment",
+            taxonomy: "",
+            parent_file: Some("upload.php"),
+            submenu_file: None,
+            plugin_page: None,
+        },
+        id: "upload",
+        title: "Media Library",
+        help: &LIST_HELP,
+        sidebar: SIDEBAR,
+        screen_options,
+        styles: &[],
+        scripts: &["media"],
+        late_scripts: &[],
+        script_data: &[],
+        script_after: &[],
+        late_styles: &[],
+        admin_head: "",
+        admin_footer: "",
+        footer_scripts: "",
+        content,
+        canonical,
+        origin: request.origin,
+        view: None,
+    };
+    page_answer(site, &page, request)
+}
+
 /// The list, after `current_action()` found no action to take.
 fn list(
     site: &dyn MediaSite,
@@ -1062,23 +1141,7 @@ fn list(
         columns,
         hidden: hidden_columns(site, "upload"),
     };
-    let rows = if listing.posts.is_empty() {
-        let visible = listing
-            .columns
-            .iter()
-            .filter(|column| !listing.hidden.iter().any(|h| h == column.key))
-            .count();
-        let in_trash = if trash { " in Trash" } else { "" };
-        format!(
-            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">No media files found{in_trash}.</td></tr>"
-        )
-    } else {
-        listing
-            .posts
-            .iter()
-            .map(|post| row(site, post, &listing))
-            .collect()
-    };
+    let rows = list_rows(site, &listing);
     let order = Order {
         orderby: args.get("orderby"),
         desc: args.get("order") == Some("desc"),
@@ -1088,33 +1151,10 @@ fn list(
     let unpaged = crate::text(&remove_query_arg(&[b"paged"], current.as_bytes()));
     let hidden: Vec<&str> = listing.hidden.iter().map(String::as_str).collect();
     let search = args.get("s").unwrap_or_default();
-    let subtitle = if search.is_empty() {
-        String::new()
-    } else {
-        let shown = if search.len() > 1600 {
-            String::new()
-        } else {
-            esc_attr(search.replace(['\r', '\n'], "").as_bytes())
-        };
-        format!("<span class=\"subtitle\">Search results for: <strong>{shown}</strong></span>")
-    };
     let mode = args
         .get("mode")
         .filter(|m| !is_empty_string(m.as_bytes()))
         .unwrap_or("list");
-    let mut filters = if trash {
-        String::new()
-    } else {
-        months_dropdown(
-            &site.months("attachment", false),
-            args.get("m").unwrap_or_default(),
-            "Filter by date",
-        )
-    };
-    filters.push_str("<input type=\"submit\" name=\"filter_action\" id=\"post-query-submit\" class=\"button button-compact\" value=\"Filter\"  />");
-    if trash && !listing.posts.is_empty() && site.can("edit_others_posts") {
-        filters.push_str("<input type=\"submit\" name=\"delete_all\" id=\"delete_all\" class=\"button apply button-compact\" value=\"Empty Trash\"  />");
-    }
     let referer = remove_query_arg(&[b"_wp_http_referer"], uri.as_bytes());
     let top = format!(
         "<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"{}\" /><input type=\"hidden\" name=\"_wp_http_referer\" value=\"{}\" />{}",
@@ -1136,11 +1176,11 @@ fn list(
                     BarSite::admin_url(site, "media-new.php").as_bytes(),
                 )),
             ),
-            ("subtitle", subtitle),
+            ("subtitle", query_subtitle(search)),
             ("notice", notice.into()),
             ("switch", view_switch(mode, &uri)),
             ("types", type_options(site, &listing)),
-            ("filters", filters),
+            ("filters", list_filters(site, args, &listing)),
             ("search", esc_attr(search.as_bytes())),
             ("top", top),
             ("mode", esc_attr(mode.as_bytes())),
@@ -1166,35 +1206,7 @@ fn list(
         "",
         site.nonce("screen-options-nonce"),
     );
-    let page = Page {
-        screen: Screen {
-            pagenow: "upload.php",
-            typenow: "attachment",
-            taxonomy: "",
-            parent_file: Some("upload.php"),
-            submenu_file: None,
-            plugin_page: None,
-        },
-        id: "upload",
-        title: "Media Library",
-        help: &LIST_HELP,
-        sidebar: SIDEBAR,
-        screen_options: &options,
-        styles: &[],
-        scripts: &["media"],
-        late_scripts: &[],
-        script_data: &[],
-        script_after: &[],
-        late_styles: &[],
-        admin_head: "",
-        admin_footer: "",
-        footer_scripts: "",
-        content: &content,
-        canonical: &canonical,
-        origin: request.origin,
-        view: None,
-    };
-    Some(page_answer(site, &page, request))
+    Some(list_page(site, request, &canonical, &content, &options))
 }
 
 /// `upload.php` for `args`; `None` for an action or an argument not

@@ -1139,3 +1139,47 @@ pub mod admin {
         })
     }
 }
+
+pub mod rewrite {
+    //! `rewrite`.
+
+    use alloc::string::String;
+
+    use super::types::SdkError;
+    use super::{live, registering};
+    use crate::test::{Answer, with};
+
+    pub fn add_rule(regex: &str, query: &str, top: bool) -> Result<(), SdkError> {
+        registering("rewrite.add-rule", |state| {
+            state.rules.push((regex.into(), query.into(), top));
+        })
+    }
+
+    pub fn add_query_var(name: &str) -> Result<(), SdkError> {
+        registering("rewrite.add-query-var", |state| {
+            state.query_vars.push(name.into());
+        })
+    }
+
+    pub fn query_var(name: &str) -> Option<String> {
+        with(|state| state.vars.get(name).cloned())
+    }
+
+    pub fn respond(status: u16, headers: &[(String, String)], body: &[u8]) -> Result<(), SdkError> {
+        live("rewrite.respond", |state| {
+            state.answer = Some(Answer::Sent(status, headers.to_vec(), body.to_vec()));
+        })
+    }
+
+    pub fn redirect(location: &str, status: u16, by: &str) -> Result<(), SdkError> {
+        live("rewrite.redirect", |state| {
+            state.answer = Some(Answer::Redirect(location.into(), status, by.into()));
+        })
+    }
+
+    pub fn set_404() -> Result<(), SdkError> {
+        live("rewrite.set-404", |state| {
+            state.answer = Some(Answer::NotFound)
+        })
+    }
+}

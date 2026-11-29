@@ -26,7 +26,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, content, cron, hooks, http, i18n,
-    json, meta, options, rest, roles, shortcodes, transients,
+    json, meta, options, rest, rewrite, roles, shortcodes, transients,
 };
 
 hyscribe_sdk::callbacks! {
@@ -83,6 +83,11 @@ hyscribe_sdk::callbacks! {
         Upper => upper,
         Valid => valid,
         Made => made,
+        SitemapsOff => sitemaps_off,
+        ParseRequest => parse_request,
+        Front => front,
+        LateFront => late_front,
+        RewriteRound => rewrite_round,
     }
 }
 
@@ -317,6 +322,144 @@ fn made(args: Vec<Value>) -> Answer {
 
 fn render(args: Vec<Value>) -> Answer {
     text(format!("<div>{args:?}</div>"))
+}
+
+/// `wp_sitemaps_enabled`: core's sitemaps off, as Yoast SEO turns them off.
+fn sitemaps_off(_: Vec<Value>) -> Answer {
+    Ok(Value::Bool(false))
+}
+
+/// A query var as `get_query_var()` gives it: `''` when not set.
+fn var(name: &str) -> String {
+    rewrite::query_var(name).unwrap_or_default()
+}
+
+/// PHP's truth of a query var's string.
+fn truthy(value: &str) -> bool {
+    !value.is_empty() && value != "0"
+}
+
+/// `parse_request`: `ext_early` answered as text before the query; for
+/// `round`, what `set-404` answers there.
+fn parse_request(_: Vec<Value>) -> Answer {
+    let Some(early) = rewrite::query_var("ext_early") else {
+        return Ok(Value::Null);
+    };
+    let body = match early.as_str() {
+        "round" => format!("{:?}", rewrite::set_404()),
+        _ => format!("early {early}"),
+    };
+    let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+    rewrite::respond(200, &plain, body.as_bytes()).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `(int)` of a query var's leading digits.
+fn int(value: &str) -> u64 {
+    let digits = value.bytes().take_while(u8::is_ascii_digit);
+    digits.fold(0, |n, d| n.saturating_mul(10).saturating_add(u64::from(d - b'0')))
+}
+
+/// `template_redirect` at 1, before `redirect_canonical()`: the stylesheet,
+/// a map of `ext_n` entries, a 301 for page 1, a 410, a redirect off the
+/// site, core's rule's stand-in, the checks of a `round`, and the 404 page
+/// for any other map.
+fn front(_: Vec<Value>) -> Answer {
+    if truthy(&var("ext_style")) {
+        let headers = [
+            ("X-Robots-Tag", "noindex, follow"),
+            ("Content-Type", "text/css; charset=UTF-8"),
+            ("Pragma", "public"),
+            ("Cache-Control", "max-age=2592000"),
+        ];
+        rewrite::respond(200, &headers, b"body{color:#000}\n").map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let (map, n) = (var("ext_map"), var("ext_n"));
+    let answered = match map.as_str() {
+        "" => return Ok(Value::Null),
+        _ if n == "1" => rewrite::redirect(&format!("/ext-{map}.xml"), 301, "HyScribe Test"),
+        "list" => {
+            let xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><list n=\"{}\"/>\n",
+                int(&n)
+            );
+            let headers = [
+                ("X-Robots-Tag", "noindex, follow"),
+                ("Content-Type", "text/xml; charset=UTF-8"),
+            ];
+            rewrite::respond(200, &headers, xml.as_bytes())
+        }
+        "gone" => rewrite::respond(410, &[], b""),
+        "away" => rewrite::redirect("http://example.test/away", 302, "WordPress"),
+        "core" => rewrite::respond(200, &[], b"core"),
+        "round" => return front_round(),
+        _ => rewrite::set_404(),
+    };
+    answered.map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// What the host refuses on `template_redirect`, answered as text, and
+/// what a second answer gets, kept in the option `ext`.
+fn front_round() -> Answer {
+    let long = "x".repeat(1024);
+    let refused = rounds(&[
+        &rewrite::set_404(),
+        &rewrite::set_404(),
+        &rewrite::respond(302, &[], b""),
+        &rewrite::respond(200, &[("X-Long", long.as_str())], b""),
+        &rewrite::redirect("/x", 200, "by"),
+        &rewrite::query_var("ext_map"),
+        &rewrite::query_var("ext_none"),
+    ])?;
+    let Value::Text(refused) = refused else {
+        return Err("no round".into());
+    };
+    rewrite::respond(200, &[], refused.as_bytes()).map_err(why)?;
+    let again = format!("{:?}", rewrite::redirect("/x", 301, "by"));
+    options::set("ext", &Value::Text(again), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `template_redirect` at 20, after `redirect_canonical()`: `ext_late`.
+fn late_front(_: Vec<Value>) -> Answer {
+    if truthy(&var("ext_late")) {
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        rewrite::respond(200, &plain, b"late").map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// What the host refuses off the front end's hooks, and once `init` is over.
+fn rewrite_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &rewrite::add_rule("x$", "index.php?x=1", true),
+        &rewrite::add_query_var("x"),
+        &rewrite::respond(200, &[], b""),
+        &rewrite::redirect("/x", 301, "by"),
+        &rewrite::set_404(),
+    ])
+}
+
+/// The front end URLs the plugin it stands in for answers: its rules,
+/// core's own coming first, and its query vars.
+fn front_routes() -> Result<(), SdkError> {
+    let rules = [
+        ("ext-([a-z]+?)([0-9]+)?\\.xml$", "index.php?ext_map=$matches[1]&ext_n=$matches[2]", true),
+        ("ext\\.css$", "index.php?ext_style=1", true),
+        ("ext-late/?$", "index.php?ext_late=1", true),
+        ("ext-early$", "index.php?ext_early=1", true),
+        ("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+        ("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+    ];
+    for (regex, query, top) in rules {
+        rewrite::add_rule(regex, query, top)?;
+    }
+    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early"] {
+        rewrite::add_query_var(name)?;
+    }
+    Ok(())
 }
 
 fn rounds(steps: &[&dyn Debug]) -> Answer {
@@ -880,7 +1023,7 @@ Err(SdkError::Invalid("a field's arguments are an object"))
 Err(SdkError::Failed("runs in a request, not in init"))
 []"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 34] = [
+const FILTERS: [(&str, Cb, i32, u32); 36] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -915,6 +1058,8 @@ const FILTERS: [(&str, Cb, i32, u32); 34] = [
     ("ext_roles", Cb::Roles, 10, 1),
     ("ext_http", Cb::Http, 10, 1),
     ("ext_slow", Cb::Slow, 10, 1),
+    ("wp_sitemaps_enabled", Cb::SitemapsOff, 10, 1),
+    ("ext_rewrite", Cb::RewriteRound, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -987,6 +1132,10 @@ impl Plugin for Guest {
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
+        front_routes().map_err(why)?;
+        hooks::on_action("parse_request", Cb::ParseRequest, 10, 1).map_err(why)?;
+        hooks::on_action("template_redirect", Cb::Front, 1, 0).map_err(why)?;
+        hooks::on_action("template_redirect", Cb::LateFront, 20, 0).map_err(why)?;
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

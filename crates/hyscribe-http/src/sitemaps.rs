@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use hyscribe_db::DbError;
 use hyscribe_kses::esc_url;
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{OrderBy, PostQuery};
 use hyscribe_phpser::is_empty_string;
 use hyscribe_render::date::{self, Zone};
@@ -47,17 +48,35 @@ pub(crate) fn redirects(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Feed(_, feed) if feed.redirect.is_some())
 }
 
+/// Whether the query asks for a sitemap or its stylesheet, `0` being
+/// none, as PHP takes it: its 404 is `send_404()`'s, with
+/// `nocache_headers()`.
+pub(crate) fn asked(query: &HashMap<String, String>) -> bool {
+    let var = |name: &str| query.get(name).map_or("", String::as_str);
+    ["sitemap", "sitemap-stylesheet"]
+        .iter()
+        .any(|name| !is_empty_string(var(name).as_bytes()))
+}
+
+/// `WP_Sitemaps::sitemaps_enabled()`: on for a site search engines may
+/// index, as the `wp_sitemaps_enabled` filter answers.
+fn enabled(site: &Site) -> bool {
+    let public = !is_empty_string(site.option("blog_public").as_bytes());
+    let running = site.running.as_ref();
+    if !running.is_some_and(|running| running.request.attached("wp_sitemaps_enabled")) {
+        return public;
+    }
+    tokio::task::block_in_place(|| apply_filters("wp_sitemaps_enabled", public, &[]))
+}
+
 /// The sitemap, stylesheet or 404 of the sitemap query vars; `None`
-/// without them, `0` being none, as PHP takes it.
+/// without them.
 async fn route(
     site: &Arc<Site>,
     query: &HashMap<String, String>,
 ) -> Result<Option<Outcome>, DbError> {
     let var = |name: &str| query.get(name).map_or("", String::as_str);
-    if ["sitemap", "sitemap-stylesheet"]
-        .iter()
-        .all(|name| is_empty_string(var(name).as_bytes()))
-    {
+    if !asked(query) {
         return Ok(None);
     }
     let missing = || Some(Outcome::Page(Box::new(not_found(site, false))));
@@ -66,10 +85,8 @@ async fn route(
         sanitize_text_field(var("sitemap-stylesheet")),
     );
     let (map, stylesheet) = (map.as_str(), stylesheet.as_str());
-    // Sitemaps are on only for a site search engines may index.
-    let public = site.option("blog_public");
     let none = |v: &str| is_empty_string(v.as_bytes());
-    if none(map) && none(stylesheet) || none(&public) {
+    if none(map) && none(stylesheet) || !enabled(site) {
         return Ok(missing());
     }
     if !none(stylesheet) {
@@ -117,7 +134,8 @@ pub(crate) fn robots(site: &Site) -> Vec<u8> {
     let mut text = format!(
         "User-agent: *\nDisallow: {path}/wp-admin/\nAllow: {path}/wp-admin/admin-ajax.php\n"
     );
-    if !is_empty_string(site.option("blog_public").as_bytes()) {
+    // `add_robots()` is added with sitemaps on, and adds for a public site.
+    if enabled(site) && !is_empty_string(site.option("blog_public").as_bytes()) {
         let index = esc_url(sitemap_url(site, "index", "", 1).as_bytes());
         text.push_str(&format!("\nSitemap: {}\n", String::from_utf8_lossy(&index)));
     }

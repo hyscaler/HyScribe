@@ -114,6 +114,8 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 | `WP_Query`, `get_post` | `query::Query` builder, `query::get_post` |
 | `$wpdb` | `db::query` limited to declared tables (SDK 0.2) |
 | `register_rest_route`, `WP_REST_Response`, `WP_Error` | `rest::route` (the permission callback is required and runs first), `rest::response`, `rest::error` (SDK 0.5) |
+| `add_rewrite_rule`, the `query_vars` filter, `get_query_var` | `rewrite::add_rule`, `rewrite::add_query_var` (in `init`), `rewrite::query_var` (the `rewrite` interface, in the next SDK version) |
+| `status_header`, `header`, `echo` and `exit`; `wp_safe_redirect`; `$wp_query->set_404()` | `rewrite::respond`, `rewrite::redirect`, `rewrite::set_404`, from a callback on `parse_request` or `template_redirect` |
 | `add_menu_page`, `add_submenu_page`, `add_options_page` and its kin, `register_setting`, `add_settings_section`, `add_settings_field`, `settings_fields`, `do_settings_sections`, `submit_button` | `admin::add_menu_page` and the rest by WordPress's names, `admin::SUBMIT_BUTTON` (SDK 0.4, in `init`) |
 | `wp_schedule_event`, `wp_clear_scheduled_hook`, `wp_next_scheduled` | `cron::schedule`, `cron::unschedule`, `cron::next` |
 | `wp_register_script`, `wp_enqueue_script`, `wp_add_inline_script` and the styles' | `assets::register`, `assets::enqueue`, `assets::add_inline` |
@@ -157,6 +159,14 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - A callback that traps or runs out of its time or memory, or answers an error of its own (`Err`), is PHP's fatal error: the critical error page, or its JSON for a JSON request, after the headers the REST API sent; a fault is counted as any other's, an error of its own only logged
 - Writes go through the host's calls with their grants, each in a transaction of its own as in a page view, and fail in shadow mode
 - Not yet: batches of an extension's route (501), `override`, a route's own `validate_callback`, `show_in_index`, `allow_batch`, a route's schema, `_embed` of an extension's links, headers of the request beyond its content type, and nonces through `auth` in a route
+
+### Front end URLs (the `rewrite` interface)
+
+- An extension adds rewrite rules (`add_rewrite_rule()`) and query vars (what a `query_vars` filter adds) in `init`: at most 64 of each, a rule's regex of the syntax core's rules use and its query `index.php?` and query vars, each at most 1024 bytes. Its top rules go after core's own top rules (the REST API's and the sitemaps') and before the term permastructs, its bottom rules after all of core's, as PHP orders a plugin's rules added on `init`; a regex core already has keeps core's query. With plain permalinks there are no rules and the query vars come from the query string, as in PHP; the request's own query wins over a rule's
+- `get_query_var()` answers the request's query vars, core's public ones and those the active extensions added. `parse_request` fires once the request is parsed, but for a REST request (which the REST API answers first; in PHP a callback below priority 10 would run before it) and the PHP files of WordPress's that never run `wp()`. `template_redirect` fires with the query made: callbacks below priority 10 before `redirect_canonical()`, the rest after it when it did not redirect, and before core's sitemaps
+- From those callbacks, `respond` ends the request with a status (200 to 599, not a redirection), at most 64 headers of at most 1024 bytes and at most 8 MiB of body, `text/html; charset=UTF-8` unless a header sets the type, each header replacing core's of its name; the headers a REST answer may set are allowed, with `Content-Type` and `Pragma`, and `Location` and every other one dropped. `redirect` is `wp_safe_redirect()` and `exit`: a 3xx, the location kept on the site's host or sent to hs-admin, `X-Redirect-By` as given, nothing for a location that comes out empty. `set_404` (on `template_redirect` only) gives the theme's 404 page and lets the request carry on. The first answer that ends the request ends the hook's chain, and any later answer is refused
+- The `wp_sitemaps_enabled` filter crosses, so an extension turns core's sitemaps off as Yoast SEO does; a sitemap request then gets the 404 page with `nocache_headers()`, as `WP_Sitemaps::send_404()` sends every sitemap 404
+- Not yet: `pre_get_posts` and the other query hooks, the `redirect_canonical`, `x_redirect_by` and `allowed_redirect_hosts` filters, `$_POST` vars, rewrite tags and endpoints (`add_rewrite_tag()`, `add_rewrite_endpoint()`), external rules, and an extension's rules in the `rewrite_rules` option a permalink save writes (Yoast SEO's never are, as it filters them out)
 
 ## WordPress hook points in every subsystem
 

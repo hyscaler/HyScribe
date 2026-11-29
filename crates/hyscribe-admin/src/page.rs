@@ -158,21 +158,21 @@ pub struct HelpTab<'a> {
 
 /// A screen, as its file sets it up before `admin-header.php`.
 pub struct Page<'a> {
-    /// The screen the menu shows.
+    /// Which screen the menu highlights as current.
     pub screen: Screen<'a>,
     /// `$current_screen->id`.
     pub id: &'a str,
     /// `$title`.
     pub title: &'a str,
-    /// The help tabs.
+    /// The Help panel's tabs, in order.
     pub help: &'a [HelpTab<'a>],
     /// The help sidebar, as markup.
     pub sidebar: &'a str,
     /// `WP_Screen::render_screen_options()`'s markup, empty for none.
     pub screen_options: &'a str,
-    /// The styles the screen enqueues.
+    /// Handles of the styles its file enqueues in `admin_enqueue_scripts`.
     pub styles: &'a [&'a str],
-    /// The scripts the screen enqueues.
+    /// Handles of the scripts its file enqueues in `admin_enqueue_scripts`.
     pub scripts: &'a [&'a str],
     /// The scripts the screen's markup enqueues as it prints.
     pub late_scripts: &'a [&'a str],
@@ -202,7 +202,7 @@ pub struct Page<'a> {
 pub struct Request<'a> {
     /// The requested URL without `wp_removable_query_args()`.
     pub canonical: &'a str,
-    /// The scheme and host of the request.
+    /// `scheme://host[:port]`, the base for absolute URLs of the screen.
     pub origin: &'a str,
     /// `$_SERVER['REQUEST_URI']`, slashed.
     pub uri: &'a str,
@@ -411,7 +411,7 @@ pub struct Extras<'a> {
     pub body_class: &'a str,
     /// `$current_screen->is_block_editor()`.
     pub block_editor: bool,
-    /// The script modules the screen enqueues.
+    /// Handles of the script modules its file enqueues.
     pub modules: &'a [String],
     /// The screen's inline scripts and styles, added to what is registered.
     pub assets: Option<&'a dyn Fn(&mut Assets)>,

@@ -18,7 +18,7 @@ use super::{Frame, Notice, Request, Site, User, UserRequest, as_text, error, mes
 /// What one of these actions answers.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
-    /// The screen.
+    /// The rendered `wp-login.php` screen, with a 200.
     Page(Vec<u8>),
     /// `wp_die()`'s page, with a 500.
     Died(Vec<u8>),

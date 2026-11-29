@@ -62,23 +62,21 @@ pub(crate) fn read_character_reference(
     attribute: bool,
 ) -> Option<(Vec<u8>, usize)> {
     let byte = |i: usize| text.get(i).copied();
-    match byte(at + 1)? {
-        b'#' => numeric_reference(text, at),
-        _ => {
-            let name_at = at + 1;
-            if name_at + 2 > text.len() {
-                return None;
-            }
-            let (replacement, name_length) =
-                named_reference(text.get(name_at..).unwrap_or_default())?;
-            let after_name = name_at + name_length;
-            // Without its semicolon, a reference followed by `=` or an
-            // alphanumeric is literal text inside an attribute.
-            let ambiguous = attribute
-                && byte(after_name - 1) != Some(b';')
-                && byte(after_name).is_some_and(|b| b == b'=' || b.is_ascii_alphanumeric());
-            (!ambiguous).then(|| (replacement.to_vec(), after_name - at))
+    if byte(at + 1)? == b'#' {
+        numeric_reference(text, at)
+    } else {
+        let name_at = at + 1;
+        if name_at + 2 > text.len() {
+            return None;
         }
+        let (replacement, name_length) = named_reference(text.get(name_at..).unwrap_or_default())?;
+        let after_name = name_at + name_length;
+        // Without its semicolon, a reference followed by `=` or an
+        // alphanumeric is literal text inside an attribute.
+        let ambiguous = attribute
+            && byte(after_name - 1) != Some(b';')
+            && byte(after_name).is_some_and(|b| b == b'=' || b.is_ascii_alphanumeric());
+        (!ambiguous).then(|| (replacement.to_vec(), after_name - at))
     }
 }
 

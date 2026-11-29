@@ -250,7 +250,7 @@ pub(crate) fn remove_insecure_properties(
     blocks: &Blocks,
     global: &Value,
 ) -> Value {
-    let mut theme_json = sanitize(migrate(theme_json, Origin::Custom), blocks);
+    let mut theme_json = sanitize(&migrate(theme_json, Origin::Custom), blocks);
     let empty = php::array();
     let remover = Remover {
         bare: Tree {

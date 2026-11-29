@@ -73,7 +73,7 @@ struct Item {
     color_scheme: bool,
     deps: Vec<String>,
     ver: String,
-    /// A script printed in the footer.
+    /// Registered with `in_footer`, so it prints with the footer scripts, not in the head.
     footer: bool,
     extra: Value,
     textdomain: bool,

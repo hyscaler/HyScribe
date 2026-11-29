@@ -28,7 +28,7 @@ use crate::Site;
 /// An upload written to its folder, and the attachment to insert for it.
 #[derive(Debug)]
 pub(crate) struct Prepared {
-    /// The file written.
+    /// What `_wp_handle_upload()` returned for the written file.
     pub(crate) handled: Handled,
     /// `wp_insert_attachment()`'s arguments.
     pub(crate) args: PostArgs,
@@ -383,7 +383,7 @@ pub(crate) enum Actions<'a> {
 }
 
 impl Actions<'_> {
-    /// Starts an action.
+    /// Starts the action's write transaction, on the pool or (in tests) a given connection.
     async fn begin(&mut self) -> Result<Write<'_>, DbError> {
         match self {
             Actions::Pool(writer) => writer.begin().await,

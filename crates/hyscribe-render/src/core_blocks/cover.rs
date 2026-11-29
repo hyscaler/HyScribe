@@ -3,7 +3,7 @@
 //! The cover block, `render_block_core_cover()`: the post's featured image
 //! as its background, put before the inner container. An embedded video
 //! background needs `wp_oembed_get()`, a fetch from another site, which is
-//! not made (docs/SECURITY_MODEL.md), so it keeps its saved markup as PHP
+//! not made (`docs/SECURITY_MODEL.md`), so it keeps its saved markup as PHP
 //! does when that fetch fails.
 
 use hyscribe_html::TagProcessor;

@@ -375,13 +375,13 @@ pub fn unhex(hex: &str) -> Vec<u8> {
 pub struct RestCase {
     /// `visitor` or the role of the user who asked.
     pub who: String,
-    /// The method.
+    /// The HTTP method.
     pub method: String,
     /// The path and query.
     pub target: String,
     /// The flags, comma separated.
     pub flags: String,
-    /// The status code.
+    /// PHP's HTTP status for the request.
     pub status: u16,
     /// The headers kept, one `name: value` a line.
     pub headers: Vec<String>,

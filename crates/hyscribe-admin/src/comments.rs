@@ -146,7 +146,7 @@ fn moderation_notice(site: &dyn CommentsSite, args: &CommentArgs) -> Option<Stri
     Some(out)
 }
 
-/// The comments the list asks for, notes aside.
+/// The arguments of the `WP_Comment_Query` the comments list runs.
 pub struct CommentQuery<'a> {
     /// Their `comment_approved` values.
     pub approved: &'a [&'a str],

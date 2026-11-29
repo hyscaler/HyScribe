@@ -320,7 +320,7 @@ fn json(success: bool, data: Value) -> Ajax {
     Ajax::Json(text(&json_body(success, data)))
 }
 
-/// The JSON of `json()`.
+/// The `{"success", "data"}` body of `wp_send_json_success()` and `wp_send_json_error()`.
 fn json_body(success: bool, data: Value) -> Vec<u8> {
     let response = Value::Array(vec![
         (Key::String(b"success".to_vec()), Value::Bool(success)),

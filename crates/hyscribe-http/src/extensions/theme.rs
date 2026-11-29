@@ -16,6 +16,7 @@ use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
+use hyscribe_render::head::DocumentTitle;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Request;
@@ -98,7 +99,7 @@ struct Page {
     /// The global styles of the theme's `theme.json`, none without one.
     global: Option<Arc<GlobalStyles>>,
     /// `wp_get_document_title()`.
-    title: Vec<u8>,
+    title: DocumentTitle,
     enqueued: Mutex<Enqueued>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
@@ -516,7 +517,7 @@ impl Theme {
         &self,
         (site, request): (&Arc<Site>, &Request),
         files: &[TemplateFile],
-        (title, global): (&str, Option<Arc<GlobalStyles>>),
+        (title, global): (&DocumentTitle, Option<Arc<GlobalStyles>>),
     ) {
         let theme = (site.option("template"), site.option("stylesheet"));
         let progress = Progress {
@@ -532,7 +533,7 @@ impl Theme {
             handle: Handle::current(),
             progress: Mutex::new(progress),
             global,
-            title: title.as_bytes().to_vec(),
+            title: title.clone(),
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
             blocks: Mutex::new(false),
@@ -543,8 +544,8 @@ impl Theme {
     /// Starts a block theme's page `request` of `site`, its template
     /// rendering until [`Theme::rendered`]: the extensions' `context` calls
     /// answer over it until [`Theme::finish`].
-    pub(crate) fn begin_blocks(&self, page: (&Arc<Site>, &Request)) {
-        self.begin(page, &[], ("", None));
+    pub(crate) fn begin_blocks(&self, page: (&Arc<Site>, &Request), title: &DocumentTitle) {
+        self.begin(page, &[], (title, None));
         self.set_blocks(true);
     }
 

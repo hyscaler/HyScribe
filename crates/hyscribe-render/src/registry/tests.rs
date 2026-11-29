@@ -58,7 +58,10 @@ fn malformed_registry_data_is_skipped() {
     assert!(load(b"not json").is_empty());
     let types = load(br#"{"7":{},"core/x":{"supports":{"align":true}},"core/y":{"attributes":3}}"#);
     assert_eq!(types.len(), 2);
-    assert!(types[&b"core/x".to_vec()].attributes.is_empty());
+    assert_eq!(
+        types[&b"core/x".to_vec()].attributes,
+        [] as [(hyscribe_phpser::Key, hyscribe_phpser::Value); 0]
+    );
     assert_eq!(types[&b"core/y".to_vec()].supports, Value::Null);
     assert!(block_type("core/paragraph").is_some());
     // `core/missing` is a real block: the stand-in for unsupported ones.

@@ -917,7 +917,7 @@ impl ProfileSite for Admin<'_> {
     fn user_can(&self, id: u64, cap: &str) -> bool {
         Capabilities::load(self, self.site.db.prefix(), id).has_cap(self, cap, &[])
     }
-    /// HyScribe's own sessions.
+    /// Count of user `id`'s unexpired HyScribe sessions at the request's time.
     fn sessions(&self, id: u64) -> usize {
         let sessions = self.site.sessions.as_ref();
         sessions.map_or(0, |sessions| sessions.count(id, self.reads.now))

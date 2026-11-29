@@ -5,10 +5,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-11-28: Extensions write posts and read the clock
 
-- Two interfaces SDK 0.6, `posts` (`insert`, `wp_insert_post()`) and `clock` (`time`, `current-time`), for content an activation creates as PHP does (Contact Form 7's first form, Elementor's default kit). The save reuses `hyscribe-write`'s `wp_insert_post()`, split at its `wp_insert_post_data` filter so the hooks fire on the extensions' thread between two database steps rather than inside one; a post type an extension registered is read from its `register_post_type()` arguments
+- Two interfaces of SDK 0.6, `posts` (`insert`, `wp_insert_post()`) and `clock` (`time`, `current-time`), for content an activation creates as PHP does (Contact Form 7's first form, Elementor's default kit). The save reuses `hyscribe-write`'s `wp_insert_post()`, split at its `wp_insert_post_data` filter so the hooks fire on the extensions' thread between two database steps rather than inside one; a post type an extension registered is read from its `register_post_type()` arguments
 - Grants: the post type in `post_types` and registered by the extension itself, each `meta_input` key in `[meta] keys`. `wp_insert_post_data` joins the sensitive hooks, as it changes a save after its checks; its answer is taken only where it reads back as a row of the same post type
 - Served in the Plugins screen's actions as the administrator acting; elsewhere not yet. The activation golden `admin-plugins-activate-posts` (the test plugin inserting two posts, its hooks marking them) matches PHP's rows
 - Plugin owned tables stay refused: they need their own grant, schema and switch back decision
+
+## 2026-11-28: The head hooks SEO ports need
+
+- Built for the plugin ports (owner, 2026-11-28): on every front end page `wp_head` reaches extensions on a block theme too, among core's callbacks by priority, and `pre_get_document_title`, `document_title_separator`, `document_title_parts`, `document_title` and `wp_robots` reach them with WordPress's names, values and priorities. A filter core has callbacks on now runs them among the extensions' (`apply_filters_among`), as an action that prints already did; core's callbacks added after plugins load (the block theme's viewport and title tags, the script modules) print after an extension's of the same priority, as in PHP. The title is built where PHP builds it, when the title tag, a feed or the embed page prints it, so its filters run once there.
+- Matched against PHP end to end: the test extension and the PHP plugin it stands in for change the head the same way on seven default install requests (home, a post, a page, a search, a 404, a comment reply link, the RSS feed), with the title's parts, separator and text changed and with a title of its own, and with core's canonical link and title tags taken off, recorded by `reference/plugins/golden.sh` into `extension-head.tsv`.
+- `hooks::remove_core` (SDK 0.6) takes `wp_head`'s `rel_canonical` (10), `_wp_render_title_tag` and `_block_template_render_title_tag` (1) off, as Yoast SEO's `remove_action()` calls do: the host's list of core callbacks safe to remove grows by these three, granted with `wp_head` among the manifest's actions. The embed page's canonical link, on `embed_head`, stays. `apply_filters_core` now keeps the content where an extension answers something other than a string, so the extensions' filters carry any value, as `wp_robots`'s arrays need.
 
 ## 2026-11-28: Page context and escaping for plugins (SDK 0.6)
 

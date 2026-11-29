@@ -200,7 +200,7 @@ fn ancestors_stop_at_a_loop() {
     };
     assert_eq!(post_ancestors(&site, &page(201, 202)), [202]);
     assert_eq!(post_ancestors(&site, &page(203, 204)), [204, 205]);
-    assert!(post_ancestors(&site, &page(206, 0)).is_empty());
+    assert_eq!(post_ancestors(&site, &page(206, 0)), [] as [u64; 0]);
     assert_eq!(post_ancestors(&site, &page(207, 999)), [999]);
 }
 

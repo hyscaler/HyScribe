@@ -90,9 +90,10 @@ impl Renderer<'_> {
             links.push_str(" target=\"_blank\"");
         }
         let rel = attribute("rel");
-        let rel = match rel.is_empty() {
-            true => Vec::new(),
-            false => php_trim(&rel.to_php_string()).to_vec(),
+        let rel = if rel.is_empty() {
+            Vec::new()
+        } else {
+            php_trim(&rel.to_php_string()).to_vec()
         };
         if !rel.is_empty() {
             links.push_str(&format!(" rel=\"{}\"", esc_attr(&rel)));
@@ -106,17 +107,19 @@ impl Renderer<'_> {
             let title = item.title().unwrap_or_default();
             let title = html_entity_decode_quotes(&title);
             let title = esc_html(php_trim(&hyscribe_kses::strip_tags(&title)));
-            let title = match title.is_empty() {
-                true => "(no title)".to_string(),
-                false => title,
+            let title = if title.is_empty() {
+                "(no title)".to_string()
+            } else {
+                title
             };
             let link = esc_url(&item.link().unwrap_or_default());
-            let title = match link.is_empty() {
-                true => title,
-                false => format!(
+            let title = if link.is_empty() {
+                title
+            } else {
+                format!(
                     "<a href='{}'{links}>{title}</a>",
                     String::from_utf8_lossy(&link)
-                ),
+                )
             };
             let mut entry = format!(
                 "<li class='wp-block-rss__item'><div class='wp-block-rss__item-title'>{title}</div>"

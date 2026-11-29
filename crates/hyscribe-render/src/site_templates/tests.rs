@@ -157,7 +157,7 @@ impl Site for Saved {
 }
 
 fn candidates(slugs: &[&str]) -> Vec<String> {
-    slugs.iter().map(|slug| slug.to_string()).collect()
+    slugs.iter().map(ToString::to_string).collect()
 }
 
 /// `resolve_block_template()`: the theme's posts by the candidates'

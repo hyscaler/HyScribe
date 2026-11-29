@@ -30,7 +30,6 @@ use crate::reads::Reads;
 use crate::redirect::{wp_safe_redirect, wp_sanitize_redirect, wp_validate_redirect};
 use crate::{Site, now};
 
-/// The login screen's path.
 pub(crate) const PATH: &str = "/hs-login";
 
 const DAY: i64 = 86_400;
@@ -562,7 +561,7 @@ pub(crate) struct Asked {
     pub(crate) query: Option<String>,
     pub(crate) headers: HeaderMap,
     pub(crate) form: Value,
-    /// The connection's address.
+    /// The socket peer, which `client_ip` resolves against `TRUSTED_PROXIES`.
     pub(crate) peer: Option<IpAddr>,
 }
 

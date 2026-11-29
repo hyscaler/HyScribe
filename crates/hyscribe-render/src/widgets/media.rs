@@ -65,81 +65,73 @@ impl Renderer<'_> {
         );
         let caption;
         let caption_width;
-        let mut html = match &image {
-            Some(post) => {
-                caption = match instance.get_str("caption") {
-                    None => Value::String(Vec::new()),
-                    Some(Value::Null) => Value::String(post.excerpt.clone()),
-                    Some(given) if is_empty_string(php_trim(&given.to_php_string())) => {
-                        Value::String(Vec::new())
-                    }
-                    Some(given) => given.clone(),
-                };
-                let size = field("size", Value::String(b"medium".to_vec()));
-                // `in_array( $size, ..., true )`: `custom` is not listed.
-                let named = match &size {
-                    Value::String(name) => IMAGE_SIZES
-                        .into_iter()
-                        .chain(["full"])
-                        .find(|known| known.as_bytes() == name.as_slice()),
-                    _ => None,
-                };
-                let (size, class) = match named {
-                    Some(name) => {
-                        caption_width = size_from_meta(site, post.id, name);
-                        (Size::Named(name), name.as_bytes().to_vec())
-                    }
-                    None => {
-                        caption_width = width.to_int();
-                        let class =
-                            [width.to_php_string(), b"x".to_vec(), height.to_php_string()].concat();
-                        (Size::from_sides(&width, &height), class)
-                    }
-                };
-                let mut classes =
-                    [b"image wp-image-", post.id.to_string().as_bytes(), b" "].concat();
-                classes.extend(text("image_classes").to_php_string());
-                for prefix in [&b" attachment-"[..], b" size-"] {
-                    classes.extend_from_slice(prefix);
-                    classes.extend_from_slice(&class);
+        let mut html = if let Some(post) = &image {
+            caption = match instance.get_str("caption") {
+                None => Value::String(Vec::new()),
+                Some(Value::Null) => Value::String(post.excerpt.clone()),
+                Some(given) if is_empty_string(php_trim(&given.to_php_string())) => {
+                    Value::String(Vec::new())
                 }
-                let mut attr = vec![
-                    ("class", classes),
-                    ("style", b"max-width: 100%; height: auto;".to_vec()),
-                ];
-                let title = text("image_title");
-                if !title.is_empty() {
-                    attr.push(("title", title.to_php_string()));
-                }
-                let alt = text("alt");
-                if !alt.is_empty() {
-                    attr.push(("alt", alt.to_php_string()));
-                }
-                attachment_image(
-                    site,
-                    &self.context.loading,
-                    post.id,
-                    size,
-                    &attr,
-                    &ImageOptions::default(),
-                )
-            }
-            None => {
-                if url.is_empty() {
-                    out.extend_from_slice(&args.after_widget);
-                    return out;
-                }
-                caption = text("caption");
+                Some(given) => given.clone(),
+            };
+            let size = field("size", Value::String(b"medium".to_vec()));
+            // `in_array( $size, ..., true )`: `custom` is not listed.
+            let named = match &size {
+                Value::String(name) => IMAGE_SIZES
+                    .into_iter()
+                    .chain(["full"])
+                    .find(|known| known.as_bytes() == name.as_slice()),
+                _ => None,
+            };
+            let (size, class) = if let Some(name) = named {
+                caption_width = size_from_meta(site, post.id, name);
+                (Size::Named(name), name.as_bytes().to_vec())
+            } else {
                 caption_width = width.to_int();
-                url_image(
-                    &self.context.loading,
-                    &url,
-                    &text("alt"),
-                    &text("image_classes"),
-                    &width,
-                    &height,
-                )
+                let class = [width.to_php_string(), b"x".to_vec(), height.to_php_string()].concat();
+                (Size::from_sides(&width, &height), class)
+            };
+            let mut classes = [b"image wp-image-", post.id.to_string().as_bytes(), b" "].concat();
+            classes.extend(text("image_classes").to_php_string());
+            for prefix in [&b" attachment-"[..], b" size-"] {
+                classes.extend_from_slice(prefix);
+                classes.extend_from_slice(&class);
             }
+            let mut attr = vec![
+                ("class", classes),
+                ("style", b"max-width: 100%; height: auto;".to_vec()),
+            ];
+            let title = text("image_title");
+            if !title.is_empty() {
+                attr.push(("title", title.to_php_string()));
+            }
+            let alt = text("alt");
+            if !alt.is_empty() {
+                attr.push(("alt", alt.to_php_string()));
+            }
+            attachment_image(
+                site,
+                &self.context.loading,
+                post.id,
+                size,
+                &attr,
+                &ImageOptions::default(),
+            )
+        } else {
+            if url.is_empty() {
+                out.extend_from_slice(&args.after_widget);
+                return out;
+            }
+            caption = text("caption");
+            caption_width = width.to_int();
+            url_image(
+                &self.context.loading,
+                &url,
+                &text("alt"),
+                &text("image_classes"),
+                &width,
+                &height,
+            )
         };
         let link_type = field("link_type", Value::String(b"custom".to_vec()));
         let link_type = match &link_type {

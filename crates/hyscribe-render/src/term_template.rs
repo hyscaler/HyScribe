@@ -110,34 +110,31 @@ fn term_args(archive: Option<&Archive>, query: &Value) -> Option<TermArgs> {
         ..TermArgs::default()
     };
     let nested = !get("showNested").is_empty();
-    match archive.filter(|_| !get("inherit").is_empty()) {
-        Some(Archive::Term(taxonomy, term)) => {
-            let term = term.as_ref()?;
-            args.taxonomy = taxonomy.name().into();
-            if hierarchical(&args.taxonomy) {
-                let id = i64::try_from(term.id).unwrap_or(i64::MAX);
-                if nested {
-                    args.child_of = id;
-                } else {
-                    args.parent = Some(id);
-                }
+    if let Some(Archive::Term(taxonomy, term)) = archive.filter(|_| !get("inherit").is_empty()) {
+        let term = term.as_ref()?;
+        args.taxonomy = taxonomy.name().into();
+        if hierarchical(&args.taxonomy) {
+            let id = i64::try_from(term.id).unwrap_or(i64::MAX);
+            if nested {
+                args.child_of = id;
+            } else {
+                args.parent = Some(id);
             }
         }
-        _ => {
-            args.taxonomy = String::from_utf8_lossy(&get("taxonomy").to_php_string()).into_owned();
-            let include = get("include");
-            if !include.is_empty() {
-                for (_, id) in include.as_array().unwrap_or_default() {
-                    let id = absint(id);
-                    if !args.include.contains(&id) {
-                        args.include.push(id);
-                    }
+    } else {
+        args.taxonomy = String::from_utf8_lossy(&get("taxonomy").to_php_string()).into_owned();
+        let include = get("include");
+        if !include.is_empty() {
+            for (_, id) in include.as_array().unwrap_or_default() {
+                let id = absint(id);
+                if !args.include.contains(&id) {
+                    args.include.push(id);
                 }
-                args.orderby = b"include".to_vec();
-                args.order = Value::String(b"asc".to_vec());
-            } else if hierarchical(&args.taxonomy) && !nested {
-                args.parent = Some(0);
             }
+            args.orderby = b"include".to_vec();
+            args.order = Value::String(b"asc".to_vec());
+        } else if hierarchical(&args.taxonomy) && !nested {
+            args.parent = Some(0);
         }
     }
     Some(args)
@@ -194,7 +191,7 @@ pub fn get_terms(site: &dyn Site, args: &TermArgs) -> Vec<Term> {
     let query = TermQuery {
         taxonomy: args.taxonomy.clone(),
         include: args.include.clone(),
-        parent: args.parent.map(|p| p.unsigned_abs()),
+        parent: args.parent.map(i64::unsigned_abs),
         nonempty: args.hide_empty && !hierarchical,
         order: order.map(|order| (order, !ascending)),
         limit: (args.number > 0 && !hierarchical && child_of == 0 && args.parent.is_none())

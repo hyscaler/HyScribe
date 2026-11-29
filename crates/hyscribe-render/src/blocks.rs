@@ -20,7 +20,7 @@ pub struct Block {
     /// The decoded attributes; `None` where their JSON is invalid (PHP's
     /// `null`). Empty when the delimiter has none.
     pub attrs: Option<Vec<(Key, Value)>>,
-    /// Nested blocks.
+    /// `innerBlocks`: the blocks nested between the delimiters, in document order.
     pub inner_blocks: Vec<Block>,
     /// The block's own HTML, without its inner blocks.
     pub inner_html: Vec<u8>,

@@ -151,7 +151,7 @@ pub fn revision(site: &dyn PostsSite, query: &str, request: &Request) -> Option<
     Some(Answer::from_page(admin_page(site, &page, request.browser)))
 }
 
-/// A PHP array of string keys.
+/// A PHP associative array, for the JSON the revisions screen's script reads.
 fn object(entries: Vec<(&str, Value)>) -> Value {
     Value::Array(
         entries
@@ -161,7 +161,7 @@ fn object(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
-/// A PHP list.
+/// A PHP list (sequential keys), for the same JSON.
 fn list(items: Vec<Value>) -> Value {
     Value::Array(
         items

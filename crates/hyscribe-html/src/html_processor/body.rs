@@ -380,8 +380,6 @@ impl HtmlProcessor {
         Ok(true)
     }
 
-    // The algorithms.
-
     fn close_p_in_button_scope(&mut self) {
         if self.open.has_p_in_button_scope() {
             self.close_a_p_element();

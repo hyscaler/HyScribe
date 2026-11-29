@@ -239,8 +239,6 @@ impl HtmlProcessor {
         }
     }
 
-    // The token loop.
-
     /// `next_token()`: the next token as the tree builder sees it, real or
     /// implied; `false` at the end or once processing stops.
     pub fn next_token(&mut self) -> bool {

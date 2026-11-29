@@ -9,9 +9,12 @@ fn matches_wp_theme_json() {
     check_except(
         "is_safe",
         |a| Value::Bool(is_safe(arg(a, 0), arg(a, 1))),
-        |a, php| match arg(a, 1).contains(['{', '}']) {
-            true => b"b:0;".to_vec(),
-            false => php,
+        |a, php| {
+            if arg(a, 1).contains(['{', '}']) {
+                b"b:0;".to_vec()
+            } else {
+                php
+            }
         },
     );
     check("nest_custom", |a| text(&nest_custom(arg(a, 0), arg(a, 1))));

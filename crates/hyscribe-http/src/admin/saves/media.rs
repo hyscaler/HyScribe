@@ -27,7 +27,7 @@ async fn existing(write: &mut Write<'_>, id: u64) -> Result<hyscribe_db::PostFie
     post.ok_or(Error::Unported("a post gone since its checks"))
 }
 
-/// The action's context for attachments.
+/// The action's context with the `attachment` post type's capabilities.
 async fn attachments_context(
     write: &mut Write<'_>,
     asked: &Asked<'_>,

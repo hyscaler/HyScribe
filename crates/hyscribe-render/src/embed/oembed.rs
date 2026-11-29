@@ -264,40 +264,34 @@ fn attributes(text: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
                 let run = after.get(start..).unwrap_or_default();
                 let start = start + run.iter().take_while(|b| space(b)).count();
                 let quoted = after.get(start).filter(|q| matches!(q, b'"' | b'\''));
-                let (value, end) = match quoted {
-                    Some(&quote) => {
-                        let inside = after.get(start + 1..).unwrap_or_default();
-                        let close = inside.iter().position(|&b| b == quote)?;
-                        (inside.get(..close).unwrap_or_default(), start + close + 2)
-                    }
-                    None => {
-                        let length = after
-                            .get(start..)
-                            .unwrap_or_default()
-                            .iter()
-                            .take_while(|b| !space(b) && !matches!(b, b'"' | b'\''))
-                            .count();
-                        let value = after.get(start..start + length);
-                        (value.unwrap_or_default(), start + length)
-                    }
+                let (value, end) = if let Some(&quote) = quoted {
+                    let inside = after.get(start + 1..).unwrap_or_default();
+                    let close = inside.iter().position(|&b| b == quote)?;
+                    (inside.get(..close).unwrap_or_default(), start + close + 2)
+                } else {
+                    let length = after
+                        .get(start..)
+                        .unwrap_or_default()
+                        .iter()
+                        .take_while(|b| !space(b) && !matches!(b, b'"' | b'\''))
+                        .count();
+                    let value = after.get(start..start + length);
+                    (value.unwrap_or_default(), start + length)
                 };
                 // Each alternative ends at white space or the end.
                 (after.get(end).is_none_or(space) && (quoted.is_some() || end > start))
                     .then_some((value, end))
             })
             .flatten();
-        match value {
-            Some((value, end)) => {
-                let key = rest.get(..name).unwrap_or_default().to_ascii_lowercase();
-                found.push((key, value.to_vec()));
-                // The white space after it is skipped as a positional value would be.
-                at += name + end;
-            }
-            None => {
-                // A positional value: up to the next white space.
-                let skip = rest.iter().take_while(|b| !space(b)).count();
-                at += skip.max(1);
-            }
+        if let Some((value, end)) = value {
+            let key = rest.get(..name).unwrap_or_default().to_ascii_lowercase();
+            found.push((key, value.to_vec()));
+            // The white space after it is skipped as a positional value would be.
+            at += name + end;
+        } else {
+            // A positional value: up to the next white space.
+            let skip = rest.iter().take_while(|b| !space(b)).count();
+            at += skip.max(1);
         }
     }
     found
@@ -316,15 +310,13 @@ fn htmlspecialchars_decode(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut at = 0;
     while let Some(rest) = text.get(at..).filter(|rest| !rest.is_empty()) {
-        match entities.iter().find(|(entity, _)| rest.starts_with(entity)) {
-            Some((entity, plain)) => {
-                out.extend_from_slice(plain);
-                at += entity.len();
-            }
-            None => {
-                out.extend(rest.first());
-                at += 1;
-            }
+        if let Some((entity, plain)) = entities.iter().find(|(entity, _)| rest.starts_with(entity))
+        {
+            out.extend_from_slice(plain);
+            at += entity.len();
+        } else {
+            out.extend(rest.first());
+            at += 1;
         }
     }
     out

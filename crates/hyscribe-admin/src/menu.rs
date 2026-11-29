@@ -340,313 +340,383 @@ pub enum Look<'a> {
     Classic(&'a str, bool),
 }
 
+/// The menus `wp-admin/menu.php` registers, in its order.
+#[derive(Default)]
+struct Registry {
+    items: Vec<(i32, Item)>,
+    submenu: Submenu,
+}
+
+impl Registry {
+    /// The Dashboard menu: Home, and Updates under the first update capability the user has.
+    fn dashboard(&mut self, user: &dyn MenuUser) {
+        self.items.push((
+            2,
+            item(
+                "Dashboard",
+                "read",
+                "index.php",
+                "menu-top menu-top-first menu-icon-dashboard",
+                "menu-dashboard",
+                "dashicons-dashboard",
+            ),
+        ));
+        self.submenu
+            .add("index.php", sub("Home", "read", "index.php"));
+        // Nobody here may update anything, so nothing is counted.
+        let updates = ["update_core", "update_plugins", "update_themes"]
+            .into_iter()
+            .find(|cap| user.can(cap))
+            .unwrap_or("update_languages");
+        let count =
+            "<span class=\"update-plugins count-0\"><span class=\"update-count\">0</span></span>";
+        self.submenu.add(
+            "index.php",
+            sub(&format!("Updates {count}"), updates, "update-core.php"),
+        );
+    }
+
+    /// The Media menu.
+    fn media(&mut self) {
+        self.items.push((
+            10,
+            item(
+                "Media",
+                "upload_files",
+                "upload.php",
+                "menu-top menu-icon-media",
+                "menu-media",
+                "dashicons-admin-media",
+            ),
+        ));
+        self.submenu
+            .add("upload.php", sub("Library", "upload_files", "upload.php"));
+        self.submenu.add(
+            "upload.php",
+            sub("Add Media File", "upload_files", "media-new.php"),
+        );
+    }
+
+    /// The Links menu.
+    fn links(&mut self) {
+        self.items.push((
+            15,
+            item(
+                "Links",
+                "manage_links",
+                "link-manager.php",
+                "menu-top menu-icon-links",
+                "menu-links",
+                "dashicons-admin-links",
+            ),
+        ));
+        self.submenu.add(
+            "link-manager.php",
+            sub("All Links", "manage_links", "link-manager.php"),
+        );
+        self.submenu.add(
+            "link-manager.php",
+            sub("Add Link", "manage_links", "link-add.php"),
+        );
+        self.submenu.add(
+            "link-manager.php",
+            sub(
+                "Link Categories",
+                "manage_categories",
+                "edit-tags.php?taxonomy=link_category",
+            ),
+        );
+    }
+
+    /// The Comments menu, with the count awaiting moderation, for a user who may edit posts.
+    fn comments(&mut self, user: &dyn MenuUser) {
+        if user.can("edit_posts") {
+            let moderated = user.moderated_comments();
+            let number = number_format(moderated);
+            let text = if moderated == 1 {
+                "Comment"
+            } else {
+                "Comments"
+            };
+            let title = format!(
+                "Comments <span class=\"awaiting-mod count-{moderated}\"><span class=\"pending-count\" aria-hidden=\"true\">{number}</span><span class=\"comments-in-moderation-text screen-reader-text\">{number} {text} in moderation</span></span>"
+            );
+            self.items.push((
+                25,
+                item(
+                    &title,
+                    "edit_posts",
+                    "edit-comments.php",
+                    "menu-top menu-icon-comments",
+                    "menu-comments",
+                    "dashicons-admin-comments",
+                ),
+            ));
+        }
+        self.submenu.add(
+            "edit-comments.php",
+            sub("All Comments", "edit_posts", "edit-comments.php"),
+        );
+    }
+
+    /// The built in post types' menus, at their own positions.
+    fn post_types(&mut self) {
+        self.items.push((
+            5,
+            item(
+                "Posts",
+                "edit_posts",
+                "edit.php",
+                "menu-top menu-icon-post open-if-no-js",
+                "menu-posts",
+                "dashicons-admin-post",
+            ),
+        ));
+        self.submenu
+            .add("edit.php", sub("All Posts", "edit_posts", "edit.php"));
+        self.submenu
+            .add("edit.php", sub("Add Post", "edit_posts", "post-new.php"));
+        self.submenu.add(
+            "edit.php",
+            sub(
+                "Categories",
+                "manage_categories",
+                "edit-tags.php?taxonomy=category",
+            ),
+        );
+        self.submenu.add(
+            "edit.php",
+            sub(
+                "Tags",
+                "manage_post_tags",
+                "edit-tags.php?taxonomy=post_tag",
+            ),
+        );
+        self.items.push((
+            20,
+            item(
+                "Pages",
+                "edit_pages",
+                "edit.php?post_type=page",
+                "menu-top menu-icon-page",
+                "menu-pages",
+                "dashicons-admin-page",
+            ),
+        ));
+        self.submenu.add(
+            "edit.php?post_type=page",
+            sub("All Pages", "edit_pages", "edit.php?post_type=page"),
+        );
+        self.submenu.add(
+            "edit.php?post_type=page",
+            sub("Add Page", "edit_pages", "post-new.php?post_type=page"),
+        );
+    }
+
+    /// The Appearance menu of the active theme's `look`.
+    fn appearance(&mut self, user: &dyn MenuUser, look: Look) {
+        let appearance = if user.can("switch_themes") {
+            "switch_themes"
+        } else {
+            "edit_theme_options"
+        };
+        self.items.push((
+            60,
+            item(
+                "Appearance",
+                appearance,
+                "themes.php",
+                "menu-top menu-icon-appearance",
+                "menu-appearance",
+                "dashicons-admin-appearance",
+            ),
+        ));
+        self.submenu
+            .add("themes.php", sub("Themes ", appearance, "themes.php"));
+        let editor = match look {
+            Look::Block => sub("Editor", "edit_theme_options", "site-editor.php"),
+            Look::Classic(_, true) => sub("Design", "edit_theme_options", "site-editor.php"),
+            Look::Classic(_, false) => sub(
+                "Patterns",
+                "edit_theme_options",
+                "site-editor.php?p=/pattern",
+            ),
+        };
+        self.submenu.add("themes.php", editor);
+        self.submenu.add(
+            "themes.php",
+            sub("Fonts", "edit_theme_options", "font-library.php"),
+        );
+        if let Look::Classic(url, _) = look {
+            let entry = Sub {
+                class: "hide-if-no-customize",
+                ..sub("Customize", "customize", url)
+            };
+            self.submenu.add("themes.php", entry);
+        }
+    }
+
+    /// The Plugins menu.
+    fn plugins(&mut self) {
+        self.items.push((
+            65,
+            item(
+                "Plugins ",
+                "activate_plugins",
+                "plugins.php",
+                "menu-top menu-icon-plugins",
+                "menu-plugins",
+                "dashicons-admin-plugins",
+            ),
+        ));
+        self.submenu.add(
+            "plugins.php",
+            sub("Installed Plugins", "activate_plugins", "plugins.php"),
+        );
+        self.submenu.add(
+            "plugins.php",
+            sub("Add Plugin", "install_plugins", "plugin-install.php"),
+        );
+    }
+
+    /// The Users menu, or Profile for a user who may not list users.
+    fn users(&mut self, user: &dyn MenuUser) {
+        if user.can("list_users") {
+            self.items.push((
+                70,
+                item(
+                    "Users",
+                    "list_users",
+                    "users.php",
+                    "menu-top menu-icon-users",
+                    "menu-users",
+                    "dashicons-admin-users",
+                ),
+            ));
+            self.submenu
+                .add("users.php", sub("All Users", "list_users", "users.php"));
+            if user.can("create_users") {
+                self.submenu
+                    .add("users.php", sub("Add User", "create_users", "user-new.php"));
+            }
+            self.submenu
+                .add("users.php", sub("Profile", "read", "profile.php"));
+        } else {
+            self.items.push((
+                70,
+                item(
+                    "Profile",
+                    "read",
+                    "profile.php",
+                    "menu-top menu-icon-users",
+                    "menu-users",
+                    "dashicons-admin-users",
+                ),
+            ));
+            self.submenu
+                .add("profile.php", sub("Profile", "read", "profile.php"));
+            if user.can("create_users") {
+                self.submenu.add(
+                    "profile.php",
+                    sub("Add User", "create_users", "user-new.php"),
+                );
+            }
+        }
+    }
+
+    /// The Tools menu.
+    fn tools(&mut self, user: &dyn MenuUser) {
+        self.items.push((
+            75,
+            item(
+                "Tools",
+                "edit_posts",
+                "tools.php",
+                "menu-top menu-icon-tools",
+                "menu-tools",
+                "dashicons-admin-tools",
+            ),
+        ));
+        self.submenu.add(
+            "tools.php",
+            sub("Available Tools", "edit_posts", "tools.php"),
+        );
+        self.submenu
+            .add("tools.php", sub("Import", "import", "import.php"));
+        self.submenu
+            .add("tools.php", sub("Export", "export", "export.php"));
+        let health = format!("Site Health {}", site_health_count(user));
+        self.submenu.add(
+            "tools.php",
+            sub(&health, "view_site_health_checks", "site-health.php"),
+        );
+        self.submenu.add(
+            "tools.php",
+            sub(
+                "Export Personal Data",
+                "export_others_personal_data",
+                "export-personal-data.php",
+            ),
+        );
+        self.submenu.add(
+            "tools.php",
+            sub(
+                "Erase Personal Data",
+                "erase_others_personal_data",
+                "erase-personal-data.php",
+            ),
+        );
+    }
+
+    /// The Settings menu.
+    fn settings(&mut self) {
+        self.items.push((
+            80,
+            item(
+                "Settings",
+                "manage_options",
+                "options-general.php",
+                "menu-top menu-icon-settings",
+                "menu-settings",
+                "dashicons-admin-settings",
+            ),
+        ));
+        for (title, slug) in [
+            ("General", "options-general.php"),
+            ("Connectors", "options-connectors.php"),
+            ("Writing", "options-writing.php"),
+            ("Reading", "options-reading.php"),
+            ("Discussion", "options-discussion.php"),
+            ("Media", "options-media.php"),
+            ("Permalinks", "options-permalink.php"),
+        ] {
+            self.submenu
+                .add("options-general.php", sub(title, "manage_options", slug));
+        }
+        self.submenu.add(
+            "options-general.php",
+            sub("Privacy", "manage_privacy_options", "options-privacy.php"),
+        );
+    }
+}
+
 /// `wp-admin/menu.php` for the active theme's `look`.
 fn build(user: &dyn MenuUser, look: Look) -> Menu {
-    let mut items = Vec::new();
-    let mut submenu = Submenu::default();
-    items.push((
-        2,
-        item(
-            "Dashboard",
-            "read",
-            "index.php",
-            "menu-top menu-top-first menu-icon-dashboard",
-            "menu-dashboard",
-            "dashicons-dashboard",
-        ),
-    ));
-    submenu.add("index.php", sub("Home", "read", "index.php"));
-    // Nobody here may update anything, so nothing is counted.
-    let updates = ["update_core", "update_plugins", "update_themes"]
-        .into_iter()
-        .find(|cap| user.can(cap))
-        .unwrap_or("update_languages");
-    let count =
-        "<span class=\"update-plugins count-0\"><span class=\"update-count\">0</span></span>";
-    submenu.add(
-        "index.php",
-        sub(&format!("Updates {count}"), updates, "update-core.php"),
-    );
-    items.push((4, separator("separator1")));
-    items.push((
-        10,
-        item(
-            "Media",
-            "upload_files",
-            "upload.php",
-            "menu-top menu-icon-media",
-            "menu-media",
-            "dashicons-admin-media",
-        ),
-    ));
-    submenu.add("upload.php", sub("Library", "upload_files", "upload.php"));
-    submenu.add(
-        "upload.php",
-        sub("Add Media File", "upload_files", "media-new.php"),
-    );
-    items.push((
-        15,
-        item(
-            "Links",
-            "manage_links",
-            "link-manager.php",
-            "menu-top menu-icon-links",
-            "menu-links",
-            "dashicons-admin-links",
-        ),
-    ));
-    submenu.add(
-        "link-manager.php",
-        sub("All Links", "manage_links", "link-manager.php"),
-    );
-    submenu.add(
-        "link-manager.php",
-        sub("Add Link", "manage_links", "link-add.php"),
-    );
-    submenu.add(
-        "link-manager.php",
-        sub(
-            "Link Categories",
-            "manage_categories",
-            "edit-tags.php?taxonomy=link_category",
-        ),
-    );
-    if user.can("edit_posts") {
-        let moderated = user.moderated_comments();
-        let number = number_format(moderated);
-        let text = if moderated == 1 {
-            "Comment"
-        } else {
-            "Comments"
-        };
-        let title = format!(
-            "Comments <span class=\"awaiting-mod count-{moderated}\"><span class=\"pending-count\" aria-hidden=\"true\">{number}</span><span class=\"comments-in-moderation-text screen-reader-text\">{number} {text} in moderation</span></span>"
-        );
-        items.push((
-            25,
-            item(
-                &title,
-                "edit_posts",
-                "edit-comments.php",
-                "menu-top menu-icon-comments",
-                "menu-comments",
-                "dashicons-admin-comments",
-            ),
-        ));
-    }
-    submenu.add(
-        "edit-comments.php",
-        sub("All Comments", "edit_posts", "edit-comments.php"),
-    );
-    // The built in post types, at their own positions.
-    items.push((
-        5,
-        item(
-            "Posts",
-            "edit_posts",
-            "edit.php",
-            "menu-top menu-icon-post open-if-no-js",
-            "menu-posts",
-            "dashicons-admin-post",
-        ),
-    ));
-    submenu.add("edit.php", sub("All Posts", "edit_posts", "edit.php"));
-    submenu.add("edit.php", sub("Add Post", "edit_posts", "post-new.php"));
-    submenu.add(
-        "edit.php",
-        sub(
-            "Categories",
-            "manage_categories",
-            "edit-tags.php?taxonomy=category",
-        ),
-    );
-    submenu.add(
-        "edit.php",
-        sub(
-            "Tags",
-            "manage_post_tags",
-            "edit-tags.php?taxonomy=post_tag",
-        ),
-    );
-    items.push((
-        20,
-        item(
-            "Pages",
-            "edit_pages",
-            "edit.php?post_type=page",
-            "menu-top menu-icon-page",
-            "menu-pages",
-            "dashicons-admin-page",
-        ),
-    ));
-    submenu.add(
-        "edit.php?post_type=page",
-        sub("All Pages", "edit_pages", "edit.php?post_type=page"),
-    );
-    submenu.add(
-        "edit.php?post_type=page",
-        sub("Add Page", "edit_pages", "post-new.php?post_type=page"),
-    );
-    items.push((59, separator("separator2")));
-    let appearance = if user.can("switch_themes") {
-        "switch_themes"
-    } else {
-        "edit_theme_options"
-    };
-    items.push((
-        60,
-        item(
-            "Appearance",
-            appearance,
-            "themes.php",
-            "menu-top menu-icon-appearance",
-            "menu-appearance",
-            "dashicons-admin-appearance",
-        ),
-    ));
-    submenu.add("themes.php", sub("Themes ", appearance, "themes.php"));
-    let editor = match look {
-        Look::Block => sub("Editor", "edit_theme_options", "site-editor.php"),
-        Look::Classic(_, true) => sub("Design", "edit_theme_options", "site-editor.php"),
-        Look::Classic(_, false) => sub(
-            "Patterns",
-            "edit_theme_options",
-            "site-editor.php?p=/pattern",
-        ),
-    };
-    submenu.add("themes.php", editor);
-    submenu.add(
-        "themes.php",
-        sub("Fonts", "edit_theme_options", "font-library.php"),
-    );
-    if let Look::Classic(url, _) = look {
-        let entry = Sub {
-            class: "hide-if-no-customize",
-            ..sub("Customize", "customize", url)
-        };
-        submenu.add("themes.php", entry);
-    }
-    items.push((
-        65,
-        item(
-            "Plugins ",
-            "activate_plugins",
-            "plugins.php",
-            "menu-top menu-icon-plugins",
-            "menu-plugins",
-            "dashicons-admin-plugins",
-        ),
-    ));
-    submenu.add(
-        "plugins.php",
-        sub("Installed Plugins", "activate_plugins", "plugins.php"),
-    );
-    submenu.add(
-        "plugins.php",
-        sub("Add Plugin", "install_plugins", "plugin-install.php"),
-    );
-    if user.can("list_users") {
-        items.push((
-            70,
-            item(
-                "Users",
-                "list_users",
-                "users.php",
-                "menu-top menu-icon-users",
-                "menu-users",
-                "dashicons-admin-users",
-            ),
-        ));
-        submenu.add("users.php", sub("All Users", "list_users", "users.php"));
-        if user.can("create_users") {
-            submenu.add("users.php", sub("Add User", "create_users", "user-new.php"));
-        }
-        submenu.add("users.php", sub("Profile", "read", "profile.php"));
-    } else {
-        items.push((
-            70,
-            item(
-                "Profile",
-                "read",
-                "profile.php",
-                "menu-top menu-icon-users",
-                "menu-users",
-                "dashicons-admin-users",
-            ),
-        ));
-        submenu.add("profile.php", sub("Profile", "read", "profile.php"));
-        if user.can("create_users") {
-            submenu.add(
-                "profile.php",
-                sub("Add User", "create_users", "user-new.php"),
-            );
-        }
-    }
-    items.push((
-        75,
-        item(
-            "Tools",
-            "edit_posts",
-            "tools.php",
-            "menu-top menu-icon-tools",
-            "menu-tools",
-            "dashicons-admin-tools",
-        ),
-    ));
-    submenu.add(
-        "tools.php",
-        sub("Available Tools", "edit_posts", "tools.php"),
-    );
-    submenu.add("tools.php", sub("Import", "import", "import.php"));
-    submenu.add("tools.php", sub("Export", "export", "export.php"));
-    let health = format!("Site Health {}", site_health_count(user));
-    submenu.add(
-        "tools.php",
-        sub(&health, "view_site_health_checks", "site-health.php"),
-    );
-    submenu.add(
-        "tools.php",
-        sub(
-            "Export Personal Data",
-            "export_others_personal_data",
-            "export-personal-data.php",
-        ),
-    );
-    submenu.add(
-        "tools.php",
-        sub(
-            "Erase Personal Data",
-            "erase_others_personal_data",
-            "erase-personal-data.php",
-        ),
-    );
-    items.push((
-        80,
-        item(
-            "Settings",
-            "manage_options",
-            "options-general.php",
-            "menu-top menu-icon-settings",
-            "menu-settings",
-            "dashicons-admin-settings",
-        ),
-    ));
-    for (title, slug) in [
-        ("General", "options-general.php"),
-        ("Connectors", "options-connectors.php"),
-        ("Writing", "options-writing.php"),
-        ("Reading", "options-reading.php"),
-        ("Discussion", "options-discussion.php"),
-        ("Media", "options-media.php"),
-        ("Permalinks", "options-permalink.php"),
-    ] {
-        submenu.add("options-general.php", sub(title, "manage_options", slug));
-    }
-    submenu.add(
-        "options-general.php",
-        sub("Privacy", "manage_privacy_options", "options-privacy.php"),
-    );
-    items.push((99, separator("separator-last")));
+    let mut registry = Registry::default();
+    registry.dashboard(user);
+    registry.items.push((4, separator("separator1")));
+    registry.media();
+    registry.links();
+    registry.comments(user);
+    registry.post_types();
+    registry.items.push((59, separator("separator2")));
+    registry.appearance(user, look);
+    registry.plugins();
+    registry.users(user);
+    registry.tools(user);
+    registry.settings();
+    registry.items.push((99, separator("separator-last")));
+    let Registry { items, submenu } = registry;
     let items: Vec<(f64, Item)> = items
         .into_iter()
         .map(|(key, item)| (key as f64, item))

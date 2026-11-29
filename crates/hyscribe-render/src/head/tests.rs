@@ -188,6 +188,74 @@ fn head_for(site: &Options, request: &Request) -> String {
     .unwrap()
 }
 
+/// Takes core's `wp_head` callbacks off, as an extension does with
+/// `remove_action()`.
+struct Removing;
+
+impl hyscribe_model::hooks::Dispatch for Removing {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        let off = [
+            ("rel_canonical", 10),
+            ("_block_template_render_title_tag", 1),
+        ];
+        hook == "wp_head" && off.contains(&(function, priority))
+    }
+}
+
+/// With `rel_canonical` and the title tag taken off, the head has neither,
+/// and keeps the shortlink.
+#[test]
+fn core_s_head_callbacks_taken_off_print_nothing() {
+    let site = Options {
+        base: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: Vec::new(),
+        closed: false,
+    };
+    let mut single = site.base.request("p=1");
+    single.posts = vec![site.post(1).unwrap()];
+    let head = head_for(&site, &single);
+    assert!(head.contains("<title>T</title>") && head.contains("rel=\"canonical\""));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Removing);
+    let head = hyscribe_model::hooks::scoped(&dispatch, || head_for(&site, &single));
+    assert!(
+        !head.contains("<title>") && !head.contains("rel=\"canonical\""),
+        "{head}"
+    );
+    assert!(head.contains("rel='shortlink'"), "{head}");
+    // An embed's `rel_canonical()` is on `embed_head`, which keeps it.
+    let theme = crate::theme::twentytwentyfive();
+    let site = oracle_site();
+    let request = Request {
+        embed: true,
+        ..site.base.request("p=1")
+    };
+    let share = Share {
+        secret: "0123456789".into(),
+        suffix: "RAND".into(),
+    };
+    let page = hyscribe_model::hooks::scoped(&dispatch, || {
+        embed_page(&theme, &site, &request, b"", &share)
+    });
+    assert!(
+        String::from_utf8(page)
+            .unwrap()
+            .contains("rel=\"canonical\"")
+    );
+}
+
 /// `wp_robots()`, `rel_canonical()`, `wp_shortlink_wp_head()` and the
 /// post comments feed link where PHP prints them as shown.
 #[test]

@@ -44,7 +44,6 @@ pub trait Dispatch: Send + Sync {
         self.action(hook, args);
         core(None)
     }
-
     /// [`Dispatch::filter`] of a filter core has callbacks on: before the
     /// callbacks of each priority, `core( Some( $priority ), $value )` runs
     /// core's up to it, and `core( None, $value )` the rest after the last.
@@ -52,10 +51,15 @@ pub trait Dispatch: Send + Sync {
         &self,
         hook: &str,
         value: Value,
+        args: &[Value],
         core: &mut dyn FnMut(Option<i32>, Value) -> Value,
     ) -> Value {
-        let value = self.filter(hook, value, &[]);
-        core(None, value)
+        core(None, self.filter(hook, value, args))
+    }
+    /// Whether an extension took core's callback `function` off `hook` at
+    /// `priority` (`remove_filter()`) and has not put it back.
+    fn core_removed(&self, _hook: &str, _function: &str, _priority: i32) -> bool {
+        false
     }
 }
 
@@ -297,6 +301,37 @@ pub fn apply_filters<T: 'static>(hook: &str, mut value: T, args: &[&dyn Any]) ->
     value
 }
 
+/// `apply_filters( $hook, $value )` of a filter whose core callbacks `core`
+/// runs, as [`Dispatch::filtering`] says: the extensions' callbacks among
+/// them by priority, after core's of the same priority. Without an
+/// extension on the hook, or a value that does not cross, `core` runs alone.
+pub fn apply_filters_core(
+    hook: &str,
+    value: Vec<u8>,
+    core: &mut dyn FnMut(Option<i32>, Vec<u8>) -> Vec<u8>,
+) -> Vec<u8> {
+    let Some(dispatch) = attached(hook) else {
+        return core(None, value);
+    };
+    // An answer that is not a string leaves the content as it was.
+    let mut last = value.clone();
+    let mut run = |upto: Option<i32>, php: Value| {
+        if let Some(answered) = text(&php) {
+            last = answered.to_vec();
+        }
+        last = core(upto, std::mem::take(&mut last));
+        bytes(&last)
+    };
+    let answer = dispatch.filtering(hook, bytes(&value), &[], &mut run);
+    text(&answer).map(<[u8]>::to_vec).unwrap_or(value)
+}
+
+/// Whether an extension took core's callback `function` off `hook` at
+/// `priority` with `remove_filter()`.
+pub fn core_removed(hook: &str, function: &str, priority: i32) -> bool {
+    current().is_some_and(|dispatch| dispatch.core_removed(hook, function, priority))
+}
+
 /// The actions fired, by name, for tests to read.
 #[cfg(feature = "hook-log")]
 pub static FIRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -363,7 +398,7 @@ pub fn apply_filters_among(hook: &str, value: Value, mut core: Vec<CoreFilter<'_
         value
     };
     match attached(hook) {
-        Some(dispatch) => dispatch.filtering(hook, value, &mut run),
+        Some(dispatch) => dispatch.filtering(hook, value, &[], &mut run),
         None => run(None, value),
     }
 }

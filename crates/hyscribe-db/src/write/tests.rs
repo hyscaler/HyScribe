@@ -1789,3 +1789,101 @@ async fn an_action_knows_the_configured_addresses() {
     let plain = writer().await;
     assert_eq!(plain.begin().await.unwrap().configured("home"), None);
 }
+
+/// `WP_Query`'s posts read inside an action: every status or all but some,
+/// the whole title, meta clauses of each comparison joined either way,
+/// sticky posts first, and the count of every page.
+#[tokio::test]
+async fn queries_posts_inside_an_action() {
+    use hyscribe_model::{MetaClause, MetaCompare, MetaQuery, OrderBy, PostQuery};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    write.insert_post_with_id(991, &draft()).await.unwrap();
+    for (post, value) in [(1, "Apple_1"), (2, "banana"), (991, "cherry%")] {
+        let value = Some(value.as_bytes());
+        write.add_meta(Meta::Post, post, "_k", value).await.unwrap();
+    }
+    let any = PostQuery {
+        limit: 10,
+        order: vec![(OrderBy::Id, true)],
+        statuses_out: Some(Vec::new()),
+        ..PostQuery::default()
+    };
+    let mut ids = async |query: PostQuery| {
+        let posts = write.query_posts(&query).await.unwrap();
+        posts.iter().map(|post| post.id).collect::<Vec<u64>>()
+    };
+    assert_eq!(ids(any.clone()).await, [1, 2, 3, 991]);
+    let published = PostQuery {
+        statuses_out: Some(vec!["draft".into()]),
+        ..any.clone()
+    };
+    assert_eq!(ids(published).await, [1, 2]);
+    let titled = PostQuery {
+        title: Some("title".into()),
+        ..any.clone()
+    };
+    assert_eq!(ids(titled).await, [991]);
+    let clause = |compare, value: &str| MetaClause {
+        key: "_k".into(),
+        value: Some((compare, value.into())),
+    };
+    let meta = |any: bool, clauses| MetaQuery { any, clauses };
+    let cases = [
+        (vec![clause(MetaCompare::Equal, "banana")], vec![2]),
+        (vec![clause(MetaCompare::NotEqual, "banana")], vec![1, 991]),
+        (vec![clause(MetaCompare::Like, "e_1")], vec![1]),
+        (vec![clause(MetaCompare::Like, "y%")], vec![991]),
+        (vec![clause(MetaCompare::NotLike, "an")], vec![1, 991]),
+        (vec![clause(MetaCompare::Regexp, "^b")], vec![2]),
+        (vec![clause(MetaCompare::NotRegexp, "^b")], vec![1, 991]),
+        (
+            vec![MetaClause {
+                key: "_k".into(),
+                value: None,
+            }],
+            vec![1, 2, 991],
+        ),
+    ];
+    for (clauses, found) in cases {
+        let query = PostQuery {
+            meta: Some(meta(false, clauses)),
+            ..any.clone()
+        };
+        assert_eq!(ids(query).await, found);
+    }
+    let either = [
+        clause(MetaCompare::Equal, "banana"),
+        clause(MetaCompare::Regexp, "^c"),
+    ];
+    let query = PostQuery {
+        meta: Some(meta(true, either.to_vec())),
+        ..any.clone()
+    };
+    assert_eq!(ids(query).await, [2, 991]);
+    let both = PostQuery {
+        meta: Some(meta(false, either.to_vec())),
+        ..any.clone()
+    };
+    assert!(ids(both).await.is_empty());
+    let stuck = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        sticky: vec![991, 2, MISSING],
+        limit: 2,
+        ..any.clone()
+    };
+    assert_eq!(ids(stuck).await, [2, 1]);
+    assert_eq!(write.count_query_posts(&any).await.unwrap(), 4);
+    drop(write);
+    // A failed statement fails the query, the sticky posts' as the first.
+    for budget in 0..2 {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(budget);
+        let stuck = PostQuery {
+            sticky: vec![MISSING],
+            ..any.clone()
+        };
+        assert!(write.query_posts(&stuck).await.is_err());
+    }
+}

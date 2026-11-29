@@ -131,6 +131,8 @@ pub struct State {
     pub current: Vec<String>,
     /// `did_action()`'s counts.
     pub did: BTreeMap<String, u32>,
+    /// Core's callbacks (hook, function, priority) the plugin took off.
+    pub core_removed: BTreeSet<(String, String, i32)>,
     /// Options by name.
     pub options: BTreeMap<String, Value>,
     /// Meta values by object kind, id and key.
@@ -185,7 +187,8 @@ pub struct State {
     pub in_loop: bool,
     /// How many times `wp_reset_postdata()` ran.
     pub resets: u32,
-    /// The conditional tags that are true.
+    /// The conditional tags that are true, for `template` and `context`, by
+    /// name or by name and arguments, keyed as `printed`.
     pub conditionals: BTreeSet<String>,
     /// The conditional tags the host does not serve.
     pub refused: BTreeSet<String>,
@@ -193,7 +196,8 @@ pub struct State {
     /// the debug form of its arguments (`get_bloginfo[Text("name")]`),
     /// which is tried first; one not here is refused.
     pub printed: BTreeMap<String, Vec<u8>>,
-    /// What each template tag answering a value answers, keyed as `printed`.
+    /// What each template tag answering a value answers, keyed as `printed`,
+    /// and each `context` value and host function (`esc_url`, `wp_hash`).
     pub values: BTreeMap<String, Value>,
     /// Theme features and their arguments.
     pub supports: Vec<(String, Vec<Value>)>,

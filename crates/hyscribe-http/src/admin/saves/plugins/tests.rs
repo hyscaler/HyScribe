@@ -452,6 +452,8 @@ async fn served(
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let site = site
         .with_extensions(plugins.path(), plugins.path())
+        // As PHP serves them, for the page context of an author archive.
+        .with_author_archives(true)
         .with_writer(writer);
     (std::sync::Arc::new(site), cookies, plugins)
 }
@@ -650,8 +652,8 @@ fn body_tag(page: &str) -> String {
 }
 
 /// `reference/plugins/golden.sh`'s body tag of the front end `path` in
-/// `variant`: the page hooks on (`x13hooks`), or set to trap (`x13fail`),
-/// which is the page they do not change.
+/// `variant`: the page hooks on (`x13hooks`), set to trap (`x13fail`),
+/// which is the page they do not change, or the page context (`x16context`).
 fn php_body(variant: &str, path: &str) -> String {
     let golden = include_str!("../../../../tests/golden/extension-pages.tsv");
     let start = format!("{variant}\t{path}\t");
@@ -676,8 +678,9 @@ fn head_of(page: &str) -> String {
 }
 
 /// `reference/plugins/golden.sh`'s heads of the front end in `variant`,
-/// the head hooks on (`x22head`) or giving a title of their own
-/// (`x22title`), by path, as HyScribe names itself.
+/// the head hooks on (`x22head`), giving a title of their own
+/// (`x22title`) or taking core's canonical link and title tags off
+/// (`x22remove`), by path, as HyScribe names itself.
 fn php_heads(variant: &str) -> Vec<(String, String)> {
     let golden = include_str!("../../../../tests/golden/extension-head.tsv");
     let rows = golden
@@ -689,6 +692,17 @@ fn php_heads(variant: &str) -> Vec<(String, String)> {
             (row[1].to_string(), crate::tests::as_hyscribe(head))
         })
         .collect()
+}
+
+/// What `reference/plugins/golden.sh` kept of the content the extension's
+/// `the_content` filters changed: from the first `<!--ext9-->` to the last
+/// `<!-- ext -->`, and the same cut of `page`.
+fn content_cut(page: &str) -> String {
+    let start = page.find("<!--ext9-->").unwrap_or(0);
+    let end = page
+        .rfind("<!-- ext -->")
+        .map_or(0, |end| end + "<!-- ext -->".len());
+    page.get(start..end).unwrap_or_default().to_string()
 }
 
 /// The test extension installed and activated changes the front end and
@@ -774,6 +788,13 @@ async fn the_extension_runs_as_its_hooks_say() {
     hooks("on").await;
     for path in ["/", "/?p=1"] {
         assert_eq!(front(path).await, php_body("x13hooks", path), "{path}");
+        // Its priority 9 filter runs after do_blocks() and before the 10s, and
+        // its priority 10 one after core's (the template's texturizing comes
+        // after both, as PHP's does).
+        let page = page_of(live(&site, path, "").await).await;
+        let kept = php_body("x13hooks-content", path);
+        assert!(kept.contains("&#8220;ext9&#8221; &#8212; raw"), "{kept}");
+        assert_eq!(content_cut(&page), kept, "{path}");
     }
     let page = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
     same(
@@ -788,12 +809,33 @@ async fn the_extension_runs_as_its_hooks_say() {
     );
     // The post's title as PHP's heads were recorded with.
     assert_eq!(rest("POST", "title=Hello+world%21").await.0, 200);
-    for (variant, on) in [("x22head", "head"), ("x22title", "title")] {
+    let heads = [
+        ("x22head", "head"),
+        ("x22title", "title"),
+        ("x22remove", "remove"),
+    ];
+    for (variant, on) in heads {
         hooks(on).await;
         for (path, php) in php_heads(variant) {
             let page = page_of(live(&site, &path, "").await).await;
             assert_eq!(head_of(&page), php, "{variant} {path}");
         }
+    }
+    // What its page context and escaping answer (SDK 0.6), page by page.
+    hooks("context").await;
+    let pages = [
+        "/",
+        "/?p=1",
+        "/?page_id=2",
+        "/?cat=1",
+        "/?author=1",
+        "/?s=welcome",
+        "/?s=nothing",
+        "/?p=999",
+        "/?paged=2",
+    ];
+    for path in pages {
+        assert_eq!(front(path).await, php_body("x16context", path), "{path}");
     }
     hooks("trap").await;
     for _ in 0..3 {
@@ -1027,9 +1069,11 @@ async fn the_extension_s_admin_pages_are_php_s() {
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it
 /// stands in for answers them (`reference/rest/extension.list`), user 1
 /// taking each role in turn: the routes, their arguments, permissions, an
-/// option saved through them and a fatal error's page. PHP's JSON for the
-/// fatal error carries the PHP error too, which an extension has none of;
-/// the requests under pretty permalinks are replayed by `hyscribe-rest`.
+/// option saved through them, a fatal error's page, and its queries over
+/// `extension.sql`'s posts, `get_post()` and `wp_mail()`, whose message
+/// reaches the transport. PHP's JSON for the fatal error carries the PHP
+/// error too, which an extension has none of; the requests under pretty
+/// permalinks are replayed by `hyscribe-rest`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_extension_s_rest_routes_are_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
@@ -1041,6 +1085,13 @@ async fn the_extension_s_rest_routes_are_php_s() {
     hyscribe_testkit::writes::load_default_install(&config)
         .await
         .unwrap();
+    let state = include_str!("../../../../../../reference/rest/extension.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap().to_string();
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(state))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     let open = async || {
         Writer::open(&config, hyscribe_config::Mode::Primary)
             .await
@@ -1049,6 +1100,10 @@ async fn the_extension_s_rest_routes_are_php_s() {
     let writer = open().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let recorder = std::sync::Arc::new(crate::mail::tests::Recorder::default());
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let (site, _) = site.with_mail(&Default::default(), recorder.clone());
+    let site = std::sync::Arc::new(site);
     let folder = plugins.path().join("hyscribe-test");
     let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
     let uri = format!(
@@ -1136,8 +1191,16 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 38);
+    assert_eq!(seen, 6 * 57);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));
+    // `wp_mail()`'s lists, joined as it splits its text arguments.
+    let mail = hyscribe_mail::Mail {
+        to: b"a@example.test,Bee <b@example.test>".to_vec(),
+        subject: b"Hello".to_vec(),
+        message: b"Hi there".to_vec(),
+        headers: b"Cc: c@example.test\nReply-To: r@example.test\n".to_vec(),
+    };
+    assert_eq!(recorder.taken(), vec![mail; 6]);
 }

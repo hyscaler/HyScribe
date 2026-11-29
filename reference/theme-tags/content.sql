@@ -3,7 +3,8 @@
 -- What reference/theme-tags/golden.sh adds to the default install and
 -- deletes after, as the Customizer and Appearance > Menus would store it
 -- for Hello Elementor: a custom logo of 500 by 150 pixels, a header menu
--- of two items in menu-1 and an empty menu in menu-2.
+-- of two items in menu-1 and an empty menu in menu-2; for Twenty
+-- Twenty-One the same logo and the header menu in both its locations.
 INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status,
   comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt,
   post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
@@ -38,7 +39,8 @@ INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, 
   (961, 961, 'nav_menu', '', 0, 2), (962, 962, 'nav_menu', '', 0, 0);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES (962, 961, 0), (963, 961, 0);
 INSERT INTO wp_options (option_id, option_name, option_value, autoload) VALUES
-  (961, 'theme_mods_hello-elementor', 'a:2:{s:11:"custom_logo";i:961;s:18:"nav_menu_locations";a:2:{s:6:"menu-1";i:961;s:6:"menu-2";i:962;}}', 'auto');
+  (961, 'theme_mods_hello-elementor', 'a:2:{s:11:"custom_logo";i:961;s:18:"nav_menu_locations";a:2:{s:6:"menu-1";i:961;s:6:"menu-2";i:962;}}', 'auto'),
+  (962, 'theme_mods_twentytwentyone', 'a:2:{s:11:"custom_logo";i:961;s:18:"nav_menu_locations";a:2:{s:7:"primary";i:961;s:6:"footer";i:961;}}', 'auto');
 -- The first post gets the logo as its featured image and a tag, which the
 -- loop's tags show.
 INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES (979, 1, '_thumbnail_id', '961');

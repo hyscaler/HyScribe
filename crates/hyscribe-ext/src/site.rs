@@ -231,6 +231,19 @@ pub enum ThemeCall {
     Uncustomize(CustomizeKind, String),
 }
 
+/// A call of the `context` interface (SDK 0.6) the site answers, from the
+/// page a request renders as a theme's calls are answered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContextCall {
+    /// A conditional tag by name, with its arguments: answers a boolean.
+    Conditional(String, Vec<Value>),
+    /// A value by name, with its arguments.
+    Get(String, Vec<Value>),
+    /// `strip_shortcodes( $content )` over core's tags and these, the
+    /// active extensions' own.
+    StripShortcodes(Vec<u8>, Vec<String>),
+}
+
 /// The site a request runs on. Each call's grant is checked before it is
 /// made; errors answer `sdk-error.failed`.
 pub trait Site: Send + Sync {
@@ -367,6 +380,13 @@ pub trait Site: Send + Sync {
     ) -> Result<(), String>;
     /// A call of the theme `stylesheet` (SDK 0.3), answered as a PHP value.
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String>;
+    /// A `context` call (SDK 0.6), answered as a PHP value; a post it reads
+    /// must be of a type `readable` accepts.
+    fn context(
+        &self,
+        call: &ContextCall,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String>;
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;

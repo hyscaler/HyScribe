@@ -36,7 +36,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 remove() {
   echo "DELETE FROM wp_posts WHERE ID BETWEEN 961 AND 964; DELETE FROM wp_comments WHERE comment_ID IN (961, 962); DELETE FROM wp_postmeta WHERE meta_id BETWEEN 961 AND 979;
     DELETE FROM wp_terms WHERE term_id IN (961, 962, 963); DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id IN (961, 962, 963);
-    DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id = 964; DELETE FROM wp_options WHERE option_id = 961;
+    DELETE FROM wp_term_relationships WHERE term_taxonomy_id IN (961, 962, 963) OR object_id = 964; DELETE FROM wp_options WHERE option_id IN (961, 962);
     DELETE FROM wp_users WHERE ID BETWEEN 750 AND 752; DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 750 AND 761;
     DELETE FROM wp_posts WHERE ID BETWEEN 750 AND 757;" | sql
 }

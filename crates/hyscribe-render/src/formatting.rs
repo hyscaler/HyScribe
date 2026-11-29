@@ -339,6 +339,40 @@ pub(crate) fn find(s: &[u8], from: usize, literal: &[u8]) -> Option<usize> {
         .map(|at| at + from)
 }
 
+/// `sprintf()` of `%s`, `%n$s` and `%%`; `None` for any other conversion
+/// or a missing argument, which PHP refuses.
+pub(crate) fn sprintf(format: &[u8], args: &[&[u8]]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut next = 0;
+    let mut rest = format;
+    loop {
+        let mut parts = rest.splitn(2, |b| *b == b'%');
+        out.extend(parts.next().unwrap_or_default());
+        let Some(after) = parts.next() else {
+            return Some(out);
+        };
+        rest = after;
+        if let Some(after) = rest.strip_prefix(b"%") {
+            out.push(b'%');
+            rest = after;
+            continue;
+        }
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        let (number, after) = rest.split_at(digits);
+        let (index, after) = if digits == 0 {
+            next += 1;
+            (next - 1, after)
+        } else {
+            let n = number.iter().try_fold(0usize, |n, digit| {
+                n.checked_mul(10)?.checked_add(usize::from(digit - b'0'))
+            })?;
+            (n.checked_sub(1)?, after.strip_prefix(b"$")?)
+        };
+        rest = after.strip_prefix(b"s")?;
+        out.extend_from_slice(args.get(index)?);
+    }
+}
+
 /// `untrailingslashit()`.
 pub(crate) fn untrailingslashit(url: &[u8]) -> &[u8] {
     let slashes = url

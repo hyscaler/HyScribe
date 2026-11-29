@@ -87,3 +87,87 @@ fn rules_without_safe_declarations_print_nothing() {
     let unsafe_rule = rule(".x".into(), &[("color", string("expression(alert(1))"))]);
     assert_eq!(stylesheet(&[unsafe_rule]), "");
 }
+
+/// `wp_restore_group_inner_container()` leaves a flex group, one with its
+/// inner container and markup its expressions do not match as they are,
+/// and wraps the content of a group of any tag, up to its last closing tag
+/// at a line's end.
+#[test]
+fn group_inner_containers_are_restored() {
+    let restore = |html: &str, attrs: &str| {
+        let attributes = json_decode(attrs.as_bytes()).unwrap();
+        String::from_utf8(restore_group_inner_container(html.into(), &attributes)).unwrap()
+    };
+    let flex = r#"{"layout":{"type":"flex"}}"#;
+    let plain = r#"<div class="wp-block-group">x</div>"#;
+    assert_eq!(restore(plain, flex), plain);
+    let held = "<div class=\"wp-block-group\"> <div class=\"wp-block-group__inner-container\">x</div></div>";
+    assert_eq!(restore(held, "{}"), held);
+    for kept in [
+        "<p>x</p>",
+        "<div class=\"wp-block-group\">a</div>b",
+        "<divx class=\"wp-block-group\">a</div>\n",
+        "<div class=\"wp-block-group\"",
+        "<section class=\"wp-block-group\">x</section>\n",
+        "<div_x class=\"wp-block-group\">a</div>\n",
+        "<section class=\"wp-block-group\">x</div>\n",
+        "<p>a</p><div class=\"wp-block-group\">x</div>\n",
+    ] {
+        assert_eq!(restore(kept, "{}"), kept);
+    }
+    let held = "<div class=\"wp-block-group x\">\n<div class=\"wp-block-group__inner-container y\">x</div></div>";
+    assert_eq!(restore(held, "{}"), held);
+    // An inner `div` that is no container is wrapped too.
+    let other = "<div class=\"a-class-name-that-is-long-enough x\">a</div>";
+    assert_eq!(
+        restore(
+            &format!("<div class=\"wp-block-group\">{other}</div>"),
+            "{}"
+        ),
+        format!(
+            "<div class=\"wp-block-group\"><div class=\"wp-block-group__inner-container\">{other}</div></div>"
+        )
+    );
+    // After spaces, on the first line or a later one.
+    let inner = "<div class=\"wp-block-group__inner-container\">x</div>";
+    for before in [" ", "<p>a</p>\n  "] {
+        let group = format!("{before}<div class=\"wp-block-group\">x</div>");
+        let restored = format!("{before}<div class=\"wp-block-group\">{inner}</div>");
+        assert_eq!(restore(&group, "{}"), restored);
+    }
+    assert_eq!(
+        restore(
+            "<section class=\"wp-block-group\">x</section>\n",
+            r#"{"tagName":"section"}"#
+        ),
+        "<section class=\"wp-block-group\"><div class=\"wp-block-group__inner-container\">x</div></section>\n"
+    );
+    assert_eq!(
+        restore(
+            "<div class=\"wp-block-group is-layout-flow\">a</div>\n</div>x",
+            "{}"
+        ),
+        "<div class=\"wp-block-group\"><div class=\"wp-block-group__inner-container is-layout-flow\">a</div></div>\n</div>x"
+    );
+    assert_eq!(
+        restore("<p>a</p>\n<div class=\"wp-block-group\">x</div>", "{}"),
+        "<p>a</p>\n<div class=\"wp-block-group\"><div class=\"wp-block-group__inner-container\">x</div></div>"
+    );
+    // A theme without `theme.json` gets it on its groups as they render.
+    let site = crate::fixture::Fake {
+        options: Vec::new(),
+        posts: Vec::new(),
+        meta: Vec::new(),
+    };
+    let (theme, request) = (twentytwentyfive(), crate::site::Request::default());
+    let mut renderer = crate::template::Renderer::new(&theme, &site, &request);
+    let markup = b"<!-- wp:group --><div class=\"wp-block-group\">x</div><!-- /wp:group -->";
+    let block_theme = String::from_utf8(renderer.render(markup)).unwrap();
+    assert!(!block_theme.contains("inner-container"), "{block_theme}");
+    renderer.without_theme_json = true;
+    let group = String::from_utf8(renderer.render(markup)).unwrap();
+    assert!(
+        group.contains("<div class=\"wp-block-group__inner-container"),
+        "{group}"
+    );
+}

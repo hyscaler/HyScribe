@@ -7,7 +7,7 @@
 //! a teaser, attachments and `wp_filter_content_tags()`.
 
 use hyscribe_kses::{esc_attr, esc_url, url_host, url_scheme};
-use hyscribe_model::Post;
+use hyscribe_model::{Post, hooks};
 use hyscribe_phpser::{Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, php_trim};
 
 use crate::attachment::prepend::prepend_attachment;
@@ -95,29 +95,62 @@ impl Renderer<'_> {
         filtered
     }
 
-    /// The `the_content` filters on `content`, `]]>` escaped first.
+    /// The `the_content` filters on `content`, `]]>` escaped first: core's
+    /// callbacks by priority, with those extensions added among them.
     pub(crate) fn the_content_filters(&mut self, content: &[u8]) -> Vec<u8> {
         let content = replace(content, b"]]>", b"]]&gt;");
-        // `WP_Embed::autoembed()` runs before `do_blocks()`.
-        let content = self.autoembed(&content);
-        let outer = self.context.loading.in_the_content;
-        self.context.loading.in_the_content = true;
-        let rendered = self.render_top_level(&content);
-        self.context.loading.in_the_content = outer;
-        // do_blocks() takes wpautop() off for content with blocks, and
-        // `_restore_wpautop_hook()` puts it back last, for the content after.
-        let blocks = contains(&content, b"<!-- wp:");
-        let filtered = self.content_filters(&rendered, !blocks, true);
+        let (mut stage, mut blocks) = (0, false);
+        let mut run = |upto: Option<i32>, mut value: Vec<u8>| {
+            while let Some(&priority) = THE_CONTENT_PRIORITIES.get(stage) {
+                if upto.is_some_and(|upto| priority > upto) {
+                    break;
+                }
+                value = match priority {
+                    // `WP_Embed::autoembed()` runs before `do_blocks()`.
+                    8 => self.autoembed(&value),
+                    9 => self.do_blocks(&value, &mut blocks),
+                    _ => self.content_stage(priority, &value, !blocks, true),
+                };
+                stage += 1;
+            }
+            value
+        };
+        let filtered = hooks::apply_filters_core("the_content", content, &mut run);
+        // `_restore_wpautop_hook()` puts wpautop() back last, for the content after.
         self.autop_restored |= blocks;
         filtered
+    }
+
+    /// `do_blocks()`, unless an extension took it off `the_content`. It takes
+    /// `wpautop()` off for content with blocks.
+    fn do_blocks(&mut self, content: &[u8], blocks: &mut bool) -> Vec<u8> {
+        if hooks::core_removed("the_content", "do_blocks", 9) {
+            return content.to_vec();
+        }
+        let outer = self.context.loading.in_the_content;
+        self.context.loading.in_the_content = true;
+        let rendered = self.render_top_level(content);
+        self.context.loading.in_the_content = outer;
+        *blocks = contains(content, b"<!-- wp:");
+        rendered
     }
 
     /// The `the_content` filters after `do_blocks()`; `wpautop()` only with
     /// `autop`, `wp_filter_content_tags()` only with `tags` (excerpts unhook
     /// it).
     pub(crate) fn content_filters(&mut self, content: &[u8], autop: bool, tags: bool) -> Vec<u8> {
+        let mut content = content.to_vec();
+        for priority in [10, 11, 12, 20] {
+            content = self.content_stage(priority, &content, autop, tags);
+        }
+        content
+    }
+
+    /// The callbacks core adds to `the_content` at `priority` from 10 on,
+    /// but those an extension took off.
+    fn content_stage(&mut self, priority: i32, content: &[u8], autop: bool, tags: bool) -> Vec<u8> {
         let site = self.context.site;
-        let content = wptexturize(content, &CORE_SHORTCODE_TAGS);
+        let autop = autop && !hooks::core_removed("the_content", "wpautop", priority);
         let autop_restored = self.autop_restored;
         let autop_at = |restored: bool, content: Vec<u8>| {
             if autop && restored == autop_restored {
@@ -126,38 +159,70 @@ impl Renderer<'_> {
                 content
             }
         };
-        let content = autop_at(false, content);
-        let content = shortcode_unautop(&content, &CORE_SHORTCODE_TAGS);
-        let content = match self.attachment.clone() {
-            Some(post) => {
-                let prepended = match self.video_attachment(&post) {
-                    Some(player) => [player, b"\n".to_vec()].concat(),
-                    None => prepend_attachment(
-                        site,
-                        &self.context.loading,
-                        &post,
-                        &self.audio_instances,
-                        &mut self.assets,
-                    ),
+        let content = content.to_vec();
+        let off = |function: &str| hooks::core_removed("the_content", function, priority);
+        match priority {
+            10 => {
+                let content = unless(off("wptexturize"), content, |text| {
+                    wptexturize(&text, &CORE_SHORTCODE_TAGS)
+                });
+                let content = autop_at(false, content);
+                let content = unless(off("shortcode_unautop"), content, |text| {
+                    shortcode_unautop(&text, &CORE_SHORTCODE_TAGS)
+                });
+                let content = match self.attachment.clone() {
+                    Some(post) => {
+                        let prepended = match self.video_attachment(&post) {
+                            Some(player) => [player, b"\n".to_vec()].concat(),
+                            None => prepend_attachment(
+                                site,
+                                &self.context.loading,
+                                &post,
+                                &self.audio_instances,
+                                &mut self.assets,
+                            ),
+                        };
+                        [prepended, content].concat()
+                    }
+                    None => content,
                 };
-                [prepended, content].concat()
+                let content = unless(off("wp_replace_insecure_home_url"), content, |text| {
+                    replace_insecure_home_url(site, &text)
+                });
+                autop_at(true, content)
             }
-            None => content,
-        };
-        let content = replace_insecure_home_url(site, &content);
-        let content = capital_p_dangit(&autop_at(true, content));
-        // `doing_filter( 'the_content' )` for the images shortcodes make.
-        let outer = std::mem::replace(&mut self.context.loading.in_the_content, true);
-        let content = self.do_shortcode(&content);
-        self.context.loading.in_the_content = outer;
-        let content = if tags {
-            wp_filter_content_tags(site, &self.context.loading, &content)
-        } else {
-            content
-        };
-        site_smilies(site, &content)
+            11 => {
+                let content = unless(off("capital_p_dangit"), content, |text| {
+                    capital_p_dangit(&text)
+                });
+                unless(off("do_shortcode"), content, |text| {
+                    // `doing_filter( 'the_content' )` for the images shortcodes make.
+                    let outer = std::mem::replace(&mut self.context.loading.in_the_content, true);
+                    let done = self.do_shortcode(&text);
+                    self.context.loading.in_the_content = outer;
+                    done
+                })
+            }
+            12 => unless(off("wp_filter_content_tags") || !tags, content, |text| {
+                wp_filter_content_tags(site, &self.context.loading, &text)
+            }),
+            _ => unless(off("convert_smilies"), content, |text| {
+                site_smilies(site, &text)
+            }),
+        }
     }
 }
+
+/// `content` as it is when `removed` (an extension took the callback off),
+/// else what `run` makes of it.
+fn unless(removed: bool, content: Vec<u8>, run: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
+    if removed { content } else { run(content) }
+}
+
+/// The priorities at which core adds callbacks to `the_content`: `autoembed`
+/// at 8, `do_blocks` at 9, the formatting at 10, `do_shortcode` at 11,
+/// `wp_filter_content_tags` at 12 and `convert_smilies` at 20.
+const THE_CONTENT_PRIORITIES: [i32; 6] = [8, 9, 10, 11, 12, 20];
 
 /// `get_the_content()` for the main loop's post: the password form for a
 /// protected post, else the requested page of the content, whole on a

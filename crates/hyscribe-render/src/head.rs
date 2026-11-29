@@ -171,9 +171,7 @@ pub fn wp_head(
         queue: &assets.modules,
     };
     core.extend([
-        Core::late(1, || {
-            [&b"<title>"[..], &title.get(), b"</title>\n"].concat()
-        }),
+        Core::late(1, || title_tag(title, "_block_template_render_title_tag")),
         Core::at(2, || head.feed_links()),
         Core::at(3, || head.feed_links_extra()),
         Core::at(4, || head.oembed_links()),
@@ -188,6 +186,21 @@ pub fn wp_head(
     out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");
     out
+}
+
+/// Whether an extension took core's `wp_head` callback `function` off at
+/// `priority`.
+fn removed(function: &str, priority: i32) -> bool {
+    hyscribe_model::hooks::core_removed("wp_head", function, priority)
+}
+
+/// The title tag `function` prints, `<title>` and `wp_get_document_title()`,
+/// unless an extension took it off.
+fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
+    if removed(function, 1) {
+        return Vec::new();
+    }
+    [&b"<title>"[..], &title.get(), b"</title>\n"].concat()
 }
 
 /// `wp_generator()`, with HyScribe's name and version.
@@ -451,14 +464,16 @@ impl Head<'_> {
         )
     }
 
-    /// `rel_canonical()`, and with `shortlink`, `wp_shortlink_wp_head()`.
+    /// `rel_canonical()`, and with `shortlink`, `wp_shortlink_wp_head()`:
+    /// on `wp_head`, where an extension may take `rel_canonical` off.
     fn canonical(&self, shortlink: bool, set_cpage: Option<i64>) -> Vec<u8> {
         let Some(post) = self.queried_post().filter(|post| post.id != 0) else {
             return Vec::new();
         };
         let mut out = Vec::new();
+        let removed = shortlink && removed("rel_canonical", 10);
         // wp_get_canonical_url()
-        if crate::attachment::post_status(self.site, post) == "publish" {
+        if !removed && crate::attachment::post_status(self.site, post) == "publish" {
             let mut url = self.context.permalink(post);
             if self.request.page >= 2 {
                 url = permalinks::paged(self.site, &url, self.request.page);

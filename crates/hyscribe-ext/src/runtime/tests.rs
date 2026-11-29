@@ -210,7 +210,7 @@ fn the_head_hooks_run_among_core_s() {
     let empty = Value::Array(Vec::new());
     // As the hook points call it, through the dispatcher.
     let request: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(on(&site));
-    let kept = request.filtering("wp_robots", empty.clone(), &mut robots);
+    let kept = request.filtering("wp_robots", empty.clone(), &[], &mut robots);
     assert_eq!((kept, seen), (empty.clone(), vec![Some(5), Some(20), None]));
     site.set_option("ext_hooks", "head");
     let request = on(&site);
@@ -236,7 +236,7 @@ fn the_head_hooks_run_among_core_s() {
         }
         _ => value,
     };
-    let robots = request.filtering("wp_robots", empty, &mut core_robots);
+    let robots = request.filtering("wp_robots", empty, &[], &mut core_robots);
     let names: Vec<Vec<u8>> = robots
         .as_array()
         .unwrap()
@@ -258,6 +258,22 @@ fn the_head_hooks_run_among_core_s() {
     site.set_option("ext_hooks", "title");
     let titled = on(&site).filter("pre_get_document_title", text(""), &[]);
     assert_eq!(titled, text("Ext & <i>Raw</i>"));
+    // With `remove`, its callback at 0 takes core's canonical link and
+    // title tags off, granted by `wp_head` among its actions.
+    site.set_option("ext_hooks", "remove");
+    let removing: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(on(&site));
+    removing.printing("wp_head", &[], &mut core);
+    for (function, priority) in [
+        ("rel_canonical", 10),
+        ("_wp_render_title_tag", 1),
+        ("_block_template_render_title_tag", 1),
+    ] {
+        assert!(
+            removing.core_removed("wp_head", function, priority),
+            "{function}"
+        );
+    }
+    assert!(!removing.core_removed("wp_head", "wp_robots", 1));
 }
 
 const THEME: &[u8] = include_bytes!("../../guest/theme/hyscribe.ext.toml");

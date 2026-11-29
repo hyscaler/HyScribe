@@ -5,10 +5,40 @@
 // loader has picked the classic theme's template, the template tags the
 // host answers for a theme (ADR 0023) are printed instead of the page, one
 // line each, hyscribe-tag<TAB>name<TAB>hex(value), and nothing is rendered.
-// It only reads.
+// The theme's own callbacks are taken off first: its port adds them through
+// the same hooks, so the tags are recorded as core answers them. It only
+// reads.
 add_filter(
 	'template_include',
 	function () {
+		global $wp_filter;
+		$roots = array( get_template_directory() . '/', get_stylesheet_directory() . '/' );
+		$own   = array();
+		foreach ( $wp_filter as $hook => $chain ) {
+			foreach ( $chain->callbacks as $priority => $callbacks ) {
+				foreach ( $callbacks as $callback ) {
+					$function = $callback['function'];
+					if ( is_array( $function ) ) {
+						$reflection = new ReflectionMethod( $function[0], $function[1] );
+					} elseif ( is_object( $function ) && ! $function instanceof Closure ) {
+						$reflection = new ReflectionMethod( $function, '__invoke' );
+					} elseif ( is_string( $function ) && str_contains( $function, '::' ) ) {
+						$reflection = new ReflectionMethod( $function );
+					} elseif ( is_string( $function ) && ! function_exists( $function ) ) {
+						continue;
+					} else {
+						$reflection = new ReflectionFunction( $function );
+					}
+					$file = (string) $reflection->getFileName();
+					if ( str_starts_with( $file, $roots[0] ) || str_starts_with( $file, $roots[1] ) ) {
+						$own[] = array( $hook, $function, $priority );
+					}
+				}
+			}
+		}
+		foreach ( $own as $callback ) {
+			remove_filter( $callback[0], $callback[1], $callback[2] );
+		}
 		$out  = array();
 		$bool = fn( $value ) => $value ? 'true' : 'false';
 		$put  = function ( $name, $value ) use ( &$out ) {
@@ -118,6 +148,54 @@ add_filter(
 			$print( $at . 'wp_list_comments', fn() => wp_list_comments( array( 'style' => 'ol', 'short_ping' => true, 'avatar_size' => 42 ) ) );
 			$print( $at . 'comment_form', fn() => comment_form( array( 'title_reply_before' => '<h2 id="reply-title" class="comment-reply-title">', 'title_reply_after' => '</h2>' ) ) );
 		}
+		// The tags of the theme interface added after the above, with the
+		// arguments Twenty Twenty-One's templates give them.
+		while ( have_posts() ) {
+			the_post();
+			$at = 'post:' . get_the_ID() . ':';
+			$put( $at . 'get_the_date', get_the_date() );
+			$put( $at . 'get_the_date:w3c', get_the_date( 'Y-m-d\TH:i:sP' ) );
+			$put( $at . 'get_the_author', get_the_author() );
+			foreach ( array( 'description', 'ID', 'display_name', 'nicename', 'login', 'first_name', 'last_name', 'url' ) as $field ) {
+				$put( $at . "get_the_author_meta:$field", get_the_author_meta( $field ) );
+			}
+			$put( $at . 'get_author_posts_url', get_author_posts_url( get_the_author_meta( 'ID' ) ) );
+			$print( $at . 'edit_post_link', fn() => edit_post_link( 'Edit <span class="screen-reader-text">' . get_the_title() . '</span>', '<span class="edit-link">', '</span>' ) );
+			$put( $at . 'has_category', $bool( has_category() ) );
+			$put( $at . 'get_the_category_list', get_the_category_list( wp_get_list_item_separator() ) );
+			$put( $at . 'get_the_category_list:list', get_the_category_list() );
+			$put( $at . 'get_the_tag_list',get_the_tag_list( '', wp_get_list_item_separator() ) );
+			$print( $at . 'the_post_thumbnail', fn() => the_post_thumbnail( 'post-thumbnail' ) );
+			$print( $at . 'the_post_thumbnail:unloaded', fn() => the_post_thumbnail( 'post-thumbnail', array( 'loading' => false ) ) );
+			$put( $at . 'pings_open', $bool( pings_open() ) );
+			$print( $at . 'the_post_navigation', fn() => the_post_navigation( array( 'next_text' => '<p class="meta-nav">Next post</p><p class="post-title">%title</p>', 'prev_text' => '<p class="meta-nav">Previous post</p><p class="post-title">%title</p>' ) ) );
+			$print( $at . 'the_post_navigation:same', fn() => the_post_navigation( array( 'in_same_term' => true, 'screen_reader_text' => 'Around' ) ) );
+		}
+		$locations = array_keys( get_registered_nav_menus() );
+		foreach ( array_merge( $locations, array( 'nope' ) ) as $location ) {
+			$put( "has_nav_menu:$location", $bool( has_nav_menu( $location ) ) );
+		}
+		foreach ( $locations as $location ) {
+			$print( "wp_nav_menu:print:$location", fn() => wp_nav_menu( array( 'theme_location' => $location, 'fallback_cb' => false ) ) );
+		}
+		$print( 'wp_nav_menu:print:primary-menu', fn() => wp_nav_menu( array( 'theme_location' => 'primary', 'menu_class' => 'menu-wrapper', 'container_class' => 'primary-menu-container', 'items_wrap' => '<ul id="primary-menu-list" class="%2$s">%3$s</ul>', 'fallback_cb' => false ) ) );
+		$print( 'wp_nav_menu:print:footer-menu', fn() => wp_nav_menu( array( 'theme_location' => 'footer', 'items_wrap' => '%3$s', 'container' => false, 'depth' => 1, 'link_before' => '<span>', 'link_after' => '</span>', 'fallback_cb' => false ) ) );
+		global $wp_registered_sidebars;
+		$sidebars = array_unique( array_merge( array_keys( $wp_registered_sidebars ), array( 'sidebar-1', 'sidebar-2', 'nope' ) ) );
+		foreach ( $sidebars as $index ) {
+			$put( "is_active_sidebar:$index", $bool( is_active_sidebar( $index ) ) );
+		}
+		$put( 'is_active_sidebar:1', $bool( is_active_sidebar( 1 ) ) );
+		foreach ( $sidebars as $index ) {
+			$print( "dynamic_sidebar:$index", fn() => dynamic_sidebar( $index ) );
+		}
+		$put( 'get_template_directory_uri', get_template_directory_uri() );
+		$put( 'wp_unique_id:search-form-', wp_unique_id( 'search-form-' ) );
+		$put( 'wp_unique_id', wp_unique_id() );
+		$print( 'the_posts_pagination', fn() => the_posts_pagination() );
+		$print( 'the_posts_pagination:tt1', fn() => the_posts_pagination( array( 'before_page_number' => 'Page ', 'mid_size' => 0, 'prev_text' => '<span class="nav-prev-text">Newer <span class="nav-short">posts</span></span>', 'next_text' => '<span class="nav-next-text">Older <span class="nav-short">posts</span></span>' ) ) );
+		$print( 'the_posts_pagination:all', fn() => the_posts_pagination( array( 'show_all' => true, 'prev_next' => false, 'add_fragment' => '#x', 'aria_current' => 'step', 'screen_reader_text' => 'Pages', 'type' => 'array', 'after_page_number' => '.' ) ) );
+		$print( 'the_posts_pagination:ends', fn() => the_posts_pagination( array( 'end_size' => 0, 'mid_size' => -1 ) ) );
 		echo implode( "\n", $out ), "\n";
 		exit;
 	},

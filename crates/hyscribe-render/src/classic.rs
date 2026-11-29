@@ -7,24 +7,31 @@
 //! extension yet.
 
 use hyscribe_model::hooks::{apply_filters, do_action_printing};
-use hyscribe_phpser::{Value, is_empty_string};
+use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
 use crate::core_blocks::{custom_logo, logo};
+use crate::link::rest_url;
 use crate::media::Loading;
-use crate::navigation::{NavMenu, NavMenuArgs, Printed, wp_nav_menu};
+use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
+use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
+mod navigation;
+mod sidebars;
 mod tags;
+
+pub use sidebars::Sidebar;
 
 /// A tag this host does not serve, or arguments it does not port.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unserved;
 
 /// What the template tags read: the block theme whose context posts take,
-/// the site, the page's request and `current_theme_supports()`.
+/// the site, the page's request, `current_theme_supports()` and what the
+/// classic theme registered.
 pub struct Scope<'a> {
     /// The block theme loaded.
     pub theme: &'a Theme,
@@ -34,6 +41,12 @@ pub struct Scope<'a> {
     pub request: &'a Request,
     /// `current_theme_supports()`.
     pub supports: &'a dyn Fn(&str) -> bool,
+    /// The menu locations `register_nav_menus()` registered.
+    pub menus: &'a [String],
+    /// The sidebars `register_sidebar()` registered, in order.
+    pub sidebars: &'a [Sidebar],
+    /// Whether the theme has a `theme.json`, `wp_theme_has_theme_json()`.
+    pub theme_json: bool,
 }
 
 /// A classic theme's page: the main loop's place and what the page has
@@ -56,6 +69,8 @@ pub struct Classic {
     autop_restored: bool,
     /// The comments `comments_template()` set up.
     comments: Option<crate::core_blocks::Thread>,
+    /// The last number `wp_unique_id()` gave out, in the page's blocks too.
+    unique_id: u64,
 }
 
 impl Classic {
@@ -71,6 +86,7 @@ impl Classic {
             printed: Printed::default(),
             autop_restored: false,
             comments: None,
+            unique_id: 0,
         }
     }
 
@@ -112,13 +128,8 @@ impl Classic {
     }
 
     /// The conditional tag `name` with its arguments.
-    pub fn is(
-        &self,
-        site: &dyn Site,
-        request: &Request,
-        name: &str,
-        args: &[Value],
-    ) -> Result<bool, Unserved> {
+    pub fn is(&self, scope: &Scope<'_>, name: &str, args: &[Value]) -> Result<bool, Unserved> {
+        let (site, request) = (scope.site, scope.request);
         let kind = request
             .posts
             .first()
@@ -127,7 +138,10 @@ impl Classic {
         let term =
             |taxonomy| matches!(&request.archive, Some(Archive::Term(t, _)) if *t == taxonomy);
         let date = Dates::of(request);
-        Ok(match name {
+        // A post, term or taxonomy named is not ported.
+        let naming = ["is_single", "is_page", "is_category", "is_tag", "is_tax"].contains(&name)
+            && !args.iter().all(Value::is_empty);
+        let answer = match name {
             "is_home" => request.home,
             "is_front_page" => request.front_page,
             "is_singular" => kind.is_some_and(|kind| named(args.first(), kind)),
@@ -145,7 +159,7 @@ impl Classic {
             "is_time" => date.time,
             "is_search" => request.search.is_some(),
             "is_404" => request.not_found,
-            "is_paged" => request.is_paged(),
+            "is_paged" => paged(request),
             "is_preview" => request.preview,
             "is_feed" => request.feed,
             "is_embed" => request.embed,
@@ -167,8 +181,22 @@ impl Classic {
             },
             // The front end, in English.
             "is_rtl" => false,
+            "has_nav_menu" => match args {
+                [location] => {
+                    let location = location.to_php_string();
+                    let registered = scope.menus.iter().any(|menu| menu.as_bytes() == location);
+                    let has = registered && has_location(site, &location);
+                    apply_filters("has_nav_menu", has, &[&location])
+                }
+                _ => return Err(Unserved),
+            },
+            "is_active_sidebar" => match args {
+                [index] => sidebars::is_active_sidebar(site, index),
+                _ => return Err(Unserved),
+            },
             _ => return self.is_post(site, request, name, args),
-        })
+        };
+        (!naming).then_some(answer).ok_or(Unserved)
     }
 
     /// What the template tag `name` prints.
@@ -191,7 +219,8 @@ impl Classic {
             // Its `loading` is given, so where it prints does not count.
             "the_custom_logo" => {
                 let options = ImageOptions::default();
-                custom_logo((site, request), theme.1, &self.loading, &options)
+                let unlink = supports("custom-logo/unlink-homepage-logo");
+                custom_logo((site, request), (theme.1, unlink), &self.loading, &options)
             }
             // The queried post's excerpt, the one field and post served.
             "get_post_field" => match args {
@@ -204,6 +233,10 @@ impl Classic {
             },
             "wp_strip_all_tags" => match args {
                 [text] => hyscribe_kses::wp_strip_all_tags(&text.to_php_string(), false),
+                _ => return Err(Unserved),
+            },
+            "dynamic_sidebar" => match args {
+                [index] => self.dynamic_sidebar(scope, index)?,
                 _ => return Err(Unserved),
             },
             _ => return self.print_tag(scope, name, args),
@@ -231,9 +264,94 @@ impl Classic {
             "get_queried_object_id" if args.is_empty() => {
                 Ok(Value::Int(request.queried_object_id as i64))
             }
-            _ => self.get_tag(scope, name, args),
+            "wp_unique_id" if args.len() < 2 => {
+                self.unique_id += 1;
+                let prefix = args.first().map(Value::to_php_string).unwrap_or_default();
+                Ok(Value::String(
+                    [prefix, self.unique_id.to_string().into()].concat(),
+                ))
+            }
+            "get_template_directory_uri" if args.is_empty() => {
+                Ok(Value::String(template_directory_uri(site, &self.theme.0)))
+            }
+            _ => request_value(site, request, (name, args))
+                .unwrap_or_else(|| self.get_tag(scope, name, args)),
         }
     }
+}
+
+/// The values of the request an extension's `context` reads (SDK 0.6)
+/// beside the template tags, none for another name or arguments.
+fn request_value(
+    site: &dyn Site,
+    request: &Request,
+    (name, args): (&str, &[Value]),
+) -> Option<Result<Value, Unserved>> {
+    Some(match (name, args) {
+        ("get_queried_object", []) => queried_object(request),
+        ("REQUEST_URI", []) => Ok(Value::String(request.uri.clone())),
+        // `get_rest_url( null, $path )`, its path given a leading slash.
+        ("get_rest_url", [] | [Value::Null] | [Value::Null, _]) => {
+            let path = args.get(1).map(Value::to_php_string).unwrap_or_default();
+            let start = path.iter().position(|&b| b != b'/').unwrap_or(path.len());
+            let route = [&b"/"[..], path.get(start..).unwrap_or_default()].concat();
+            let links = Permalinks::of(site);
+            let route = String::from_utf8_lossy(&route);
+            Ok(Value::String(rest_url(&site.home_url(), &links, &route)))
+        }
+        // English only: another `WPLANG` is not ported.
+        ("get_locale", []) => match site.option("WPLANG") {
+            Some(locale) if !is_empty_string(&locale) => Err(Unserved),
+            _ => Ok(Value::String(b"en_US".to_vec())),
+        },
+        _ => return None,
+    })
+}
+
+/// `is_paged()`, which `set_404()` clears.
+fn paged(request: &Request) -> bool {
+    request.is_paged() && !request.not_found
+}
+
+/// `get_queried_object()`'s identifying fields: a post shown on its own,
+/// a term's or an author's archive, none elsewhere. A page for posts is not
+/// ported.
+fn queried_object(request: &Request) -> Result<Value, Unserved> {
+    let field = |key: &str, value: Value| (Key::String(key.as_bytes().to_vec()), value);
+    let id = |id: u64| Value::Int(id as i64);
+    let fields = match (&request.archive, request.posts.first()) {
+        _ if request.home && request.queried_object_id != 0 => return Err(Unserved),
+        (_, Some(post)) if request.singular => vec![
+            field("ID", id(post.id)),
+            field(
+                "post_type",
+                Value::String(post.post_type.clone().into_bytes()),
+            ),
+        ],
+        (Some(Archive::Term(taxonomy, Some(term))), _) => vec![
+            field("term_id", id(term.id)),
+            field("taxonomy", Value::String(taxonomy.name().into())),
+        ],
+        (Some(Archive::Author(_, Some(user))), _) => vec![field("ID", id(user.id))],
+        _ => return Ok(Value::Null),
+    };
+    Ok(Value::Array(fields))
+}
+
+/// `get_template_directory_uri()` of `template`: under the themes folder
+/// of `content_url()`, the `siteurl` option's `wp-content`, through the
+/// filters of each, as on a request whose scheme the option names.
+fn template_directory_uri(site: &dyn Site, template: &str) -> Vec<u8> {
+    let siteurl = site.option("siteurl").unwrap_or_default();
+    let path = b"/themes".to_vec();
+    let content = [&siteurl[..], b"/wp-content/themes"].concat();
+    let root = apply_filters("content_url", content, &[&path]);
+    let template = String::from_utf8_lossy(&rawurlencode(template.as_bytes())).replace("%2F", "/");
+    let args: [&dyn std::any::Any; 2] = [&siteurl, &template];
+    let root = apply_filters("theme_root_uri", root, &args);
+    let uri = [&root[..], b"/", template.as_bytes()].concat();
+    let args: [&dyn std::any::Any; 2] = [&template, &root];
+    apply_filters("template_directory_uri", uri, &args)
 }
 
 /// Whether `kind` is among the post types `is_singular( $post_types )`

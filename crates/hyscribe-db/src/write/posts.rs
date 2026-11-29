@@ -5,7 +5,8 @@
 
 use super::{PostFields, Table, Write};
 use crate::dialect::Dialect;
-use crate::{Bind, Columns, DbError, Engine, Row, Sql, date_column};
+use crate::{Bind, Columns, DbError, Engine, Row, Sql, count_sql, date_column, posts_sql, sticky};
+use hyscribe_model::{Post, PostQuery};
 
 fn post_fields(row: &Row) -> Result<PostFields, DbError> {
     let mut c = Columns::new(row);
@@ -198,5 +199,29 @@ impl Write<'_> {
                 c.finish(comment)
             })
             .collect()
+    }
+
+    /// The posts `query` selects as the action sees them, its sticky posts
+    /// first, as [`crate::Db::posts`] selects them.
+    pub async fn query_posts(&mut self, query: &PostQuery) -> Result<Vec<Post>, DbError> {
+        let found = self.selected(posts_sql(query)).await?;
+        let (posts, missing, rest) = sticky(query, found);
+        let stickies = match missing {
+            Some(missing) => self.selected(posts_sql(&missing)).await?,
+            None => Vec::new(),
+        };
+        Ok(posts.into_iter().chain(stickies).chain(rest).collect())
+    }
+
+    /// `found_posts` of `query` as the action sees it, as
+    /// [`crate::Db::count_posts`] counts it.
+    pub async fn count_query_posts(&mut self, query: &PostQuery) -> Result<u64, DbError> {
+        self.count(count_sql(query).query(&self.writer.prefix))
+            .await
+    }
+
+    async fn selected(&mut self, sql: Sql) -> Result<Vec<Post>, DbError> {
+        let rows = self.rows(sql.query(&self.writer.prefix)).await?;
+        rows.iter().map(crate::post).collect()
     }
 }

@@ -908,7 +908,7 @@ fn post_navigation_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 
 /// `get_adjacent_post_link()`: `format` with `%link` as the linked `link`,
 /// whose `%title` and `%date` are the adjacent post's.
-fn adjacent_post_link(
+pub(crate) fn adjacent_post_link(
     context: &Context<'_>,
     format: &[u8],
     link: &[u8],

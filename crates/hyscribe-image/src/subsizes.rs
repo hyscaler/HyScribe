@@ -50,7 +50,7 @@ pub struct SubSize {
 }
 
 /// `wp_get_registered_image_subsizes()` of a site with `option` and
-/// WordPress's own two added sizes, `1536x1536` and `2048x2048`.
+/// WordPress's own two added sizes, 1536x1536 and 2048x2048.
 pub fn wp_get_registered_image_subsizes(option: &dyn Fn(&str) -> Vec<u8>) -> Vec<SubSize> {
     let int = |name: String| {
         let text = String::from_utf8_lossy(&option(&name)).into_owned();

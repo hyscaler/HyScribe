@@ -419,15 +419,12 @@ fn replace_all(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some((&byte, after)) = rest.split_first() {
-        match rest.strip_prefix(from) {
-            Some(tail) => {
-                out.extend_from_slice(to);
-                rest = tail;
-            }
-            None => {
-                out.push(byte);
-                rest = after;
-            }
+        if let Some(tail) = rest.strip_prefix(from) {
+            out.extend_from_slice(to);
+            rest = tail;
+        } else {
+            out.push(byte);
+            rest = after;
         }
     }
     out

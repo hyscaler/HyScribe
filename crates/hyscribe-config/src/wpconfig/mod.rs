@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Reads an existing site's `wp-config.php` without running it
-//! (docs/SETUP_WIZARD.md, step 3).
+//! (`docs/SETUP_WIZARD.md`, step 3).
 //!
 //! The file is tokenized as PHP, but nothing is evaluated: only `define()`
 //! calls and `$table_prefix` assignments whose value is a single literal are

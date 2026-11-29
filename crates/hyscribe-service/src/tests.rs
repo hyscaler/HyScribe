@@ -471,7 +471,7 @@ fn status_and_hold_report_unreadable_files() {
 fn tail_returns_the_last_lines() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("log");
-    assert!(tail(&log, 5).unwrap().is_empty());
+    assert_eq!(tail(&log, 5).unwrap(), [] as [String; 0]);
     std::fs::write(&log, "one\ntwo\nthree\n").unwrap();
     assert_eq!(tail(&log, 2).unwrap(), ["two", "three"]);
     assert_eq!(tail(&log, 9).unwrap(), ["one", "two", "three"]);

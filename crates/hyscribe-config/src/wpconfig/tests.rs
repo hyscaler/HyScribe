@@ -154,7 +154,7 @@ fn defines_that_cannot_be_read_are_skipped() {
     let names: Vec<&str> = config.constants.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["\u{e9}"]);
     let config = parse(b"<?php define('\xff', 1);").unwrap();
-    assert!(config.constants.is_empty());
+    assert_eq!(config.constants, [] as [Constant; 0]);
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn a_dot_needs_digits_on_both_sides_to_make_a_float() {
 #[test]
 fn only_define_defines() {
     let config = php("foo('NOT_A_CONSTANT', 1); defined('ALSO_NOT', 2);");
-    assert!(config.constants.is_empty());
+    assert_eq!(config.constants, [] as [Constant; 0]);
 }
 
 #[test]

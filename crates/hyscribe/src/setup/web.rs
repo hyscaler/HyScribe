@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Setup mode, the browser wizard (docs/SETUP_WIZARD.md): with no `.env`,
+//! Setup mode, the browser wizard (`docs/SETUP_WIZARD.md`): with no `.env`,
 //! `start` serves only these pages until `.env` is written. A stranger who
 //! reaches a fresh install cannot claim it: the pages need the one-time
 //! secret given at start and then the session cookie it gives, every form

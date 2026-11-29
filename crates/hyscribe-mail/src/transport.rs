@@ -43,7 +43,7 @@ impl Relay {
             let builder = TlsParameters::builder(name.to_string());
             let builder = roots.fold(
                 builder.certificate_store(CertificateStore::None),
-                |b, root| b.add_root_certificate(root),
+                lettre::transport::smtp::client::TlsParametersBuilder::add_root_certificate,
             );
             builder.build_rustls()
         };

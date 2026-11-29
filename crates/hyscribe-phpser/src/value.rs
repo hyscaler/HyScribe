@@ -149,13 +149,12 @@ pub fn wp_array_set(value: &mut Value, path: &[&str], new: Value) {
             wp_array_set(child, rest, new);
         }
     };
-    match entries.iter_mut().find(|(k, _)| *k == wanted) {
-        Some((_, child)) => place(child, new),
-        None => {
-            let mut child = Value::Array(Vec::new());
-            place(&mut child, new);
-            entries.push((wanted, child));
-        }
+    if let Some((_, child)) = entries.iter_mut().find(|(k, _)| *k == wanted) {
+        place(child, new)
+    } else {
+        let mut child = Value::Array(Vec::new());
+        place(&mut child, new);
+        entries.push((wanted, child));
     }
 }
 

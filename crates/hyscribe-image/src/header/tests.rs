@@ -16,23 +16,26 @@ fn cases() -> Vec<(String, Vec<u8>, Vec<String>)> {
             let [name, recipe, rest @ ..] = fields.as_slice() else {
                 unreachable!()
             };
-            let bytes = match name.strip_prefix("hex:") {
-                Some(_) => unhex(recipe),
-                None => {
-                    let mut bytes = corpus(name);
-                    let parts: Vec<&str> = recipe.split(':').collect();
-                    match parts.as_slice() {
-                        ["cut", n] => bytes.truncate(n.parse().unwrap()),
-                        ["set", at, byte] => {
-                            bytes[at.parse::<usize>().unwrap()] = byte.parse().unwrap()
-                        }
-                        _ => {}
+            let bytes = if name.starts_with("hex:") {
+                unhex(recipe)
+            } else {
+                let mut bytes = corpus(name);
+                let parts: Vec<&str> = recipe.split(':').collect();
+                match parts.as_slice() {
+                    ["cut", n] => bytes.truncate(n.parse().unwrap()),
+                    ["set", at, byte] => {
+                        bytes[at.parse::<usize>().unwrap()] = byte.parse().unwrap()
                     }
-                    bytes
+                    _ => {}
                 }
+                bytes
             };
             let label = format!("{name} {recipe:.40}");
-            (label, bytes, rest.iter().map(|s| s.to_string()).collect())
+            (
+                label,
+                bytes,
+                rest.iter().map(std::string::ToString::to_string).collect(),
+            )
         })
         .collect()
 }

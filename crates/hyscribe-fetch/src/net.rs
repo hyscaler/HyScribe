@@ -54,7 +54,7 @@ pub fn host_roots() -> RootCertStore {
 pub fn host_certificates() -> Vec<CertificateDer<'static>> {
     let probe = openssl_probe::probe();
     let file = bundle(probe.cert_file, Path::new(MACOS_BUNDLE));
-    roots(file, probe.cert_dir)
+    roots(file, &probe.cert_dir)
 }
 
 /// The bundle the probe found, else `fallback` when it is a file.
@@ -64,7 +64,7 @@ fn bundle(found: Option<PathBuf>, fallback: &Path) -> Option<PathBuf> {
 
 /// The certificates of `file`, else of each file in `dirs`, that are
 /// trust anchors.
-fn roots(file: Option<PathBuf>, dirs: Vec<PathBuf>) -> Vec<CertificateDer<'static>> {
+fn roots(file: Option<PathBuf>, dirs: &[PathBuf]) -> Vec<CertificateDer<'static>> {
     let files = match file {
         Some(file) => vec![file],
         None => dirs

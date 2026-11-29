@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The setup wizard (docs/SETUP_WIZARD.md) without the compatibility scan:
+//! The setup wizard (`docs/SETUP_WIZARD.md`) without the compatibility scan:
 //! it reads an existing site's `wp-config.php`, asks for what it cannot
 //! read, checks the database and writes `.env`. `hyscribe setup` asks in
 //! the terminal, setup mode ([`web`]) in the browser, through the same

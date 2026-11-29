@@ -191,7 +191,10 @@ fn db_host_is_split_as_wordpress_splits_it() {
 #[test]
 fn an_empty_charset_is_left_to_the_default() {
     let config = php("define('DB_CHARSET', '');");
-    assert!(import(&config).values.is_empty());
+    assert_eq!(
+        import(&config).values,
+        [] as [(&str, std::string::String); 0]
+    );
     let config = php("define('DB_CHARSET', 'latin1');");
     assert_eq!(import(&config).values, pairs(&[("DB_CHARSET", "latin1")]));
 }

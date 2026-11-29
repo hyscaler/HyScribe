@@ -57,9 +57,10 @@ pub fn json_decode_checked(json: &[u8]) -> Result<Value, JsonError> {
     parser.whitespace();
     let value = parser.value(0)?;
     parser.whitespace();
-    match parser.pos == json.len() {
-        true => Ok(value),
-        false => Err(parser.unexpected()),
+    if parser.pos == json.len() {
+        Ok(value)
+    } else {
+        Err(parser.unexpected())
     }
 }
 
@@ -188,12 +189,11 @@ impl Parser<'_> {
             }
             self.whitespace();
             let value = self.value(depth)?;
-            match index.get(&key).and_then(|&at| entries.get_mut(at)) {
-                Some(entry) => entry.1 = value,
-                None => {
-                    index.insert(key.clone(), entries.len());
-                    entries.push((key, value));
-                }
+            if let Some(entry) = index.get(&key).and_then(|&at| entries.get_mut(at)) {
+                entry.1 = value
+            } else {
+                index.insert(key.clone(), entries.len());
+                entries.push((key, value));
             }
             if self.closes(b'}', b']')? {
                 break;

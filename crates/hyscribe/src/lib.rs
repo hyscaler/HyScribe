@@ -58,7 +58,7 @@ enum Command {
         #[command(subcommand)]
         command: PluginCommand,
     },
-    /// WP-Cron, for DISABLE_WP_CRON sites whose system cron runs it.
+    /// WP-Cron, for `DISABLE_WP_CRON` sites whose system cron runs it.
     Cron {
         #[command(subcommand)]
         command: CronCommand,
@@ -70,8 +70,8 @@ enum PluginCommand {
     /// Install a `.hyx` package into plugins/<slug>/, replacing an older
     /// one; activate it from the Plugins screen. A local file's signature,
     /// `<file>.minisig`, must verify against the registry's key list kept
-    /// in registry/ or a key in EXTENSION_TRUSTED_KEYS; a name is installed
-    /// from the hosted registry at EXTENSION_REGISTRY.
+    /// in registry/ or a key in `EXTENSION_TRUSTED_KEYS`; a name is installed
+    /// from the hosted registry at `EXTENSION_REGISTRY`.
     Install {
         /// A package's path (ending in .hyx or holding a /), or a plugin's
         /// name in the hosted registry, <name>[@<version>].

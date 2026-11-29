@@ -5,15 +5,43 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-11-28: Forms reach extensions as PHP's superglobals
 
-- A new SDK interface, `superglobals`, added after the others for the next SDK version: `server` (`REMOTE_ADDR`, `HTTP_USER_AGENT` and `HTTP_REFERER` only), `post`, `files` and `uploaded`, read only and unslashed, with no grant of its own, as the request is the one the extension answers. The client's address is the one `comment_post::client_ip` takes, `TRUSTED_PROXIES` applied
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): a new interface in the 0.6.0 package, `superglobals`: `server` (`REMOTE_ADDR`, `HTTP_USER_AGENT` and `HTTP_REFERER` only), `post`, `files` and `uploaded`, read only and unslashed. The client's address, user agent and referer are personal data, so `server` needs the manifest's new `[request] client = true`, listed on the Plugins screen before activation; the form itself needs no grant, as the request is the one the extension answers. The client's address is the one `comment_post::client_ip` takes, `TRUSTED_PROXIES` applied
 - Multipart bodies are read into `$_POST` and `$_FILES` as PHP's RFC 1867 reader reads them, checked against PHP's own reader in the oracle's image (`reference/multipart/golden.sh`): `full_path`, nested names, the per file errors, the 20 file limit (files sent with no name do not count), and what PHP drops (a file under a name it does not register drops every later file too; a part with neither name ends the form). Found doing it: HyScribe read a body with a nameless part as no form at all, and counted files sent with no name towards the limit; both now match PHP, for uploads too
 - No file is written for an upload an extension reads: its `tmp_name` names a slice of the request's body for `uploaded` only. Any `multipart/form-data` body may now be as long as an upload's, one of the 16 read at once
 - `parse_request` fires on page views; with an extension on it, a POST to a page is served as its GET, as PHP serves it, and a POST elsewhere still answers 405. In a REST request a multipart form is the body parameters and the body is empty, as `php://input` is in PHP
 - Recorded against PHP with the plugin the test extension stands in for: its `/ext/v1/form` route and a multipart POST to `/ext/v1/items` (`reference/rest/extension.list`), and forms posted to the front end (`reference/plugins/golden.sh`)
 
+## 2026-11-28: Page context and escaping for plugins (SDK 0.6)
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md), amendment): SDK 0.6 (`hyscribe:sdk@0.6.0`) adds the `context` interface to the `plugin` world, by name as `template` is, so a ported plugin reads the page it runs on: the conditional tags, the queried object's identifying fields, `get_the_ID()`, the request URI, `home_url()`, `get_rest_url()` and `get_locale()`. They are answered from the theme interface's own request state and `hyscribe_render::classic`, now kept for a block theme's page too; on a block theme's page `get_the_ID()` and `in_the_loop()` are refused while the template renders, whose loops move PHP's global post
+- Escaping: `esc_html()` and `esc_attr()` run in the component (the SDK's own escaper, out of the `theme` feature); `esc_url()` with its protocols, `wp_strip_all_tags()`, `strip_shortcodes()`, `get_the_excerpt()` (a post of a type the extension may read), `get_avatar_url()` and `wp_hash()` are the host's, as the SDK cannot carry AGPL code. `wp_hash()` serves the `auth` scheme only: the salts of the login cookies and nonces are never an extension's, and nothing is written where PHP would store a missing salt
+- Found on the way, for themes too: a conditional tag naming a post, term or taxonomy (`is_page( 'about' )`) was answered as if it named none, and now answers not served; `is_paged()` was true on a 404, which `set_404()` clears
+- Tested against PHP 7.1.3 through the plugin the test extension stands in for: in its new `context` state its `body_class` filter adds every answer, recorded on nine pages (front page, post, page, category, author, two searches, two 404s) with the oracle's auth salt fixed by a must-use plugin, all matching
+
+## 2026-11-28: Extension queries, mail and inline styles served
+
+- The host calls `query.posts`, `query.get-post`, `mail.send` and `assets.add-inline`, in the WIT since SDK 0.1, answered `failed` on a live site, which the plugin ports wait on. They are served without a WIT change ([ADR 0022](docs/adr/0022-extension-host.md), amendment of 2026-11-28): `WP_Query` through the post query the front end uses, read in the page view's or the action's transaction, with `post_status`, paging, the order, `title`, `meta_query` (first order clauses, `REGEXP` among the comparisons), `no_found_rows` and sticky posts as `WP_Query::get_posts()` reads them; `get_post()`; `wp_mail()` through the mail transport of ADR 0016; and `wp_add_inline_style()` on an extension's stylesheet. What is not ported answers `failed` as not served, as listed in docs/EXTENSIONS.md
+- Security: every meta key a query names needs the manifest's meta grant, as reading the meta does; inline styles go through the escaping WordPress 7.1.3 gives `</style>` inside them
+- Checked against PHP: the test extension's new routes and the plugin it stands in for run the same fourteen queries, `get_post()` and `wp_mail()` for a visitor and each role (`reference/rest/extension.list` over `extension.sql`), and the inline styles against `reference/inline-styles/golden.php`
+- An action's extensions now answer `is_admin()` as true, as PHP's activation runs in the admin
+
+## 2026-11-28: Read only options and the content filter chain for extensions
+
+- Extensions read ten site options without an options grant (`blogname`, `blogdescription`, `home`, `siteurl`, `html_type`, `timezone_string`, `gmt_offset`, `date_format`, `time_format`, `start_of_week`); `admin_email` and `disallowed_keys` keep the grant as the owner's address and moderation list. ADR 0022's amendment.
+- `the_content` on the front end now runs the extensions' callbacks among core's by priority, and an extension can take core's callbacks off the hook (`hooks.remove-core`, `restore-core`: `wpautop`, `wptexturize` and the rest of core's list) for the request, as a page builder at priority 9 does. Matched against PHP by `reference/plugins/golden.sh`. The WIT gains two functions at the end of `hooks`; the package version is as it was.
+
+## 2026-11-28: Classic theme front end tags
+
+- The theme interface's tags Twenty Twenty-One's templates call are answered as PHP answers them: menus, sidebars, dates, authors, the edit link, terms, the post thumbnail, pagination and post navigation, `pings_open`, `wp_unique_id` (one counter with the page's blocks) and `get_template_directory_uri`; a tag that answers a value prints it as `echo` would.
+- `widgets_init` fires after `after_setup_theme` on every request with extensions, as `init` fires it in PHP, so a theme's sidebars are registered. `register_sidebar` now answers its ID.
+- `reference/theme-tags/golden.sh` takes the theme's own callbacks off before it records, since a port adds them through the same hooks; Hello Elementor's goldens were recorded again (only `body_class` changed) and Twenty Twenty-One's added.
+- A classic theme without `theme.json` gets the group block's inner container back (`wp_restore_group_inner_container()`), and `add_theme_support()`'s argument keys are kept for the custom logo's `unlink-homepage-logo`.
+- Not served: `get_search_form()` rendering the theme's `searchform.php` (the host cannot enter a component that is rendering; a protocol like `comments_template`'s file answer is an open choice), and `edit_post_link` for a logged in user.
+
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.
+- Published as a pre-release the same day with archives for Linux, macOS and Windows; its container image, the first, went to Docker Hub and GHCR for amd64 and arm64 under `0.2.0-rc.2` only.
 
 ## 2026-11-27: v0.2.0-rc.1, the first release candidate
 
@@ -75,6 +103,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - S-13, accepted with tests: every upload route is recorded against PHP with names that step out of the folder, absolute and backslashed paths, a NUL, a line feed, a leading dot, only dots, a device name, a name over 255 bytes and one that is not UTF-8 (38 cases added to `reference/upload-routes/cases.list`, whose golden now also keeps each new attachment's title, GUID and `_wp_attached_file`, and whose script fails if a file appears outside the uploads folder). The file, the rows and the answers are PHP's, and nothing is written outside the folder. One difference was found and fixed: PHP reads a form part's header line as a C string, so a NUL ends it, and the multipart reader now does the same
 - S-14, accepted: names that are not UTF-8 sanitize as in PHP by now. The one difference left is the stricter way: a file sent to `wp/v2/media` as a form under such a name is refused with nothing stored, where PHP stores the file, fails to insert its attachment and leaves the file
 - S-16 stays as it was: not a security finding
+
 ## 2026-11-25: The front end for logged in users
 
 - "View" and "Preview" from hs-admin answered 404 for anything unpublished: the front end never read the login cookie, so every request was a visitor's. It now finds the user as `determine_current_user` does outside the admin (the auth cookie, else the logged in cookie, through the cookie verification hs-admin uses) and applies `WP_Query::get_posts()`'s check of a singular query's post with the ported `map_meta_cap()`: drafts, pending and scheduled posts are previewed by who may edit them (dated now, unless scheduled), private posts shown to who may read them, trash, auto-drafts and revisions to nobody, a post of an unregistered status to who may edit it
@@ -98,15 +127,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The second half of the MP3 and MP4 decision: `hyscribe-image`'s `getid3` reads MP4, M4A, M4V, QuickTime and 3GPP files as getID3's `audio-video.quicktime` module and `analyze()`'s sums do, for what `wp_read_video_metadata()` and `wp_read_audio_metadata()` keep: length, size, codec, data format, bitrates, the audio array, `created_timestamp` and the first cover picture, made an attachment of its own as an MP3's is. Taken under the GNU GPL version 3, as the MP3 port is
 - Matched to PHP by `reference/getid3/golden.sh` over the corpus (ten more ffmpeg files) and the built files of `reference/getid3/mp4-samples.py`, by the upload routes' golden and by the write oracle's MP4, M4A, MOV and M4V actions; what depends on PHP's memory limit, reaches another getID3 module or is not ported answers 501 (listed in the amendment). Fuzz target `upload_quicktime`
 - A video attachment's content now starts with the player `prepend_attachment()` makes (`wp_video_shortcode()` with its size and poster), through the shortcode port; the REST media answer no longer refuses a playable video, and the upload routes' answers for MP4, MOV and M4V uploads match PHP's
+
 ## 2026-11-25: Writes no longer fail on a row PHP changed meanwhile (ADR 0012 amendment)
 
 - `GET /hs-admin/` answered 500 with MariaDB error 1020 while PHP WordPress loaded its dashboard on the same database. Reproduced with two connections on the fixture's MariaDB 11.8 (`REPEATABLE-READ`, `innodb_snapshot_isolation` on, the default since 11.6.2): an action began, another client committed a change to the `cron` option, and the action's update of that row failed with 1020, whether or not the action had read it
 - Every writer connection now turns `innodb_snapshot_isolation` off for its session where the server has it, so an action writes over a row committed meanwhile and the last save wins, as ADR 0012 already decided and as on MySQL and older MariaDB; the isolation level is unchanged. Actions are not retried: some have side effects outside the database, and deadlocks still roll an action back whole
 - Test: `a_row_changed_by_another_client_is_written_over` in `hyscribe-db`, which failed with 1020 before the change
+
 ## 2026-11-25: Porting help in the welcome banner and the footer (ADR 0008 amendment)
 
 - The welcome banner links the release notes of HyScribe's version on GitHub instead of the About page, asks people trying HyScribe out to write to contact@hyscribe.com for help porting custom themes or plugins, and takes the brand's colours and mark; the footer adds a `mailto:` link whose subject names the site's domain (from the stored home URL) and whose body names the home URL and HyScribe's version
 - Done in hs-admin and in the oracle's look plugin alike, and the admin goldens are re-recorded from PHP
+
 ## 2026-11-25: The site folder in the admin's own URLs
 
 - hs-admin answered with the path below the site's folder as `$_SERVER['REQUEST_URI']`, so what PHP builds from it lost the folder of a site at `http://host/blog`: the `redirect_to` of the login redirect (`auth_redirect()`), the canonical link (`wp_admin_canonical_url()`), the `_wp_http_referer` fields and every link or redirect made from the request's query (a page past the last, the list screens' links, an extension settings page's `settings_fields()`). The request URI now carries the folder, from the `siteurl` option, and the path below it only routes
@@ -1276,6 +1308,7 @@ ADR 0023 was accepted as proposed: askama templates compiled into each theme's c
 - The Interactivity API reads a directive's path in place and copies only the value it ends on, merges contexts through a key index, and leaves the markup unprocessed once it has copied 64 MiB of context; kses filters an attribute array's keys through an index. Each was quadratic in the input or copied a context once per nested element
 - New fuzz targets: `render` (a post's content with Twenty Twenty-Five, the site's options, meta and comments taken from the input), `rewrite_pattern`, `http_date` and `text_fields` (`sanitize_text_field()`, permalink tags, PHP numeric strings, `urldecode()`, natural order comparison). The HTTP parsers are reached through a hidden `hyscribe_http::fuzzing` module
 - `rewrite_pattern` found a stack overflow within a minute: a rewrite rule built from a hostile permalink option (`^{111222211}`, or deep groups) made the matcher recurse once per repetition, which aborts the whole process. The engine now refuses what PCRE refuses to compile and gives up with no match past 1,000 levels or 1,000,000 steps, as `preg_match()` returns false past its JIT stack and `pcre.backtrack_limit`; the exact points where each gives up differ, and no rule WordPress generates comes near them. A run of literal bytes matches in a loop, so long literal structures still match as in PHP
+
 ## 2026-11-12: The admin's style and script printing
 
 - The new `hyscribe-admin` crate prints the admin's styles and scripts as `WP_Styles` and `WP_Scripts` do, from a registry exported from an admin request (`is_admin()` registers `postbox` and the other admin scripts a front end request lacks)

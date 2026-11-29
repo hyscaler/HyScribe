@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.5 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.6 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
 /// host links under every later version too: 0.2 added transients, roles
 /// and outbound requests, 0.3 the `theme` world (ADR 0023), 0.4 admin
-/// pages and the settings API, 0.5 the REST routes served.
-package hyscribe:sdk@0.5.0;
+/// pages and the settings API, 0.5 the REST routes served, 0.6 the page
+/// context and escaping for every extension, and the request's
+/// superglobals.
+package hyscribe:sdk@0.6.0;
 
 interface types {
     /// The kind of a PHP value.
@@ -83,6 +85,16 @@ interface hooks {
     /// `doing_filter()`, `current_filter()` and `did_action()`.
     current: func() -> option<string>;
     did-action: func(hook: string) -> u32;
+
+    /// `remove_filter( $hook, $function, $priority )` of a callback core
+    /// adds, by its PHP name (`wpautop` at 10 on `the_content`, among the
+    /// few the host lists): false when it is not there, as PHP answers.
+    /// Needs the hook in the manifest's filters.
+    remove-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
+
+    /// `add_filter( $hook, $function, $priority )` of a callback core added
+    /// and an extension removed: false when it is there already.
+    restore-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
 }
 
 /// `get_option()`, `update_option()`, `add_option()`, `delete_option()`, for
@@ -362,6 +374,19 @@ interface admin {
     settings-fields: func(group: string) -> result<list<u8>, sdk-error>;
 }
 
+/// What an extension reads of the page a request renders, and the
+/// escaping and text functions the host runs (0.6): the conditional tags
+/// (`is_front_page`, `is_singular`, `in_the_loop` and the rest) and the
+/// values and functions by WordPress's name (`get_queried_object`,
+/// `home_url`, `esc_url`, `wp_hash` and the rest), answered as `template`
+/// answers a theme; `invalid` for a name or arguments the host does not serve.
+interface context {
+    use types.{value, sdk-error};
+
+    conditional: func(name: string, args: list<value>) -> result<bool, sdk-error>;
+    get: func(name: string, args: list<value>) -> result<value, sdk-error>;
+}
+
 /// What the host calls in the extension.
 interface guest {
     use types.{value};
@@ -510,7 +535,9 @@ interface superglobals {
 
     /// `$_SERVER[ $name ]` for `REMOTE_ADDR` (the client's address, the
     /// one `TRUSTED_PROXIES` lets through), `HTTP_USER_AGENT` and
-    /// `HTTP_REFERER`: none when it is not set, `invalid` for another name.
+    /// `HTTP_REFERER`: none when it is not set, `invalid` for another name,
+    /// `denied` without the manifest's `[request] client`, as they are
+    /// personal data.
     server: func(name: string) -> result<option<list<u8>>, sdk-error>;
     /// `$_POST` as JSON.
     post: func() -> result<string, sdk-error>;
@@ -542,6 +569,7 @@ world plugin {
     import roles;
     import http;
     import admin;
+    import context;
     import superglobals;
     export guest;
 }

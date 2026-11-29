@@ -48,7 +48,28 @@ pub struct Grants {
     pub capabilities: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
+    /// `[request] client`: the client's address, user agent and referer,
+    /// which are personal data (SDK 0.6).
+    pub client: bool,
 }
+
+/// The options an extension reads without a grant: what a visitor can read
+/// from any page of the site (`get_bloginfo()`, the feeds, the date and time
+/// formats). `admin_email` (the owner's address) and `disallowed_keys` (the
+/// owner's moderation list) are not here: they need the manifest's grant. A
+/// write needs it always.
+const OPEN_OPTIONS: [&str; 10] = [
+    "blogname",
+    "blogdescription",
+    "home",
+    "siteurl",
+    "html_type",
+    "timezone_string",
+    "gmt_offset",
+    "date_format",
+    "time_format",
+    "start_of_week",
+];
 
 /// WordPress's own roles, which no extension removes or adds anew.
 const CORE_ROLES: [&str; 5] = [
@@ -130,6 +151,9 @@ impl Grants {
     /// apart.
     pub fn listed(&self) -> Vec<(&'static str, Vec<String>)> {
         let mail = self.mail.then(|| "wp_mail()".to_string());
+        let client = self
+            .client
+            .then(|| "the client's address, user agent and referer".to_string());
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
             ("Post types", self.post_types.iter().cloned().collect()),
@@ -162,6 +186,7 @@ impl Grants {
                 self.capabilities.iter().cloned().collect(),
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
+            ("Reads of the request", client.into_iter().collect()),
         ];
         lists
             .into_iter()
@@ -223,7 +248,17 @@ impl Grants {
         self.hook(hook, true)
     }
 
-    /// The option `name`.
+    /// Reading the option `name`: the options WordPress shows every plugin
+    /// as site information (`get_bloginfo()` and the date and time settings)
+    /// need no grant, and every other option its name in the manifest.
+    pub(crate) fn option_read(&self, name: &str) -> Result<(), String> {
+        if OPEN_OPTIONS.contains(&name) {
+            return Ok(());
+        }
+        self.option(name)
+    }
+
+    /// The option `name`, to read or write.
     pub(crate) fn option(&self, name: &str) -> Result<(), String> {
         allow(self.options.contains(name), || {
             format!("option {name} is not in the manifest")
@@ -295,6 +330,13 @@ impl Grants {
     pub(crate) fn shortcode(&self, tag: &str) -> Result<(), String> {
         allow(self.shortcodes.contains(tag), || {
             format!("shortcode {tag} is not in the manifest")
+        })
+    }
+
+    /// `$_SERVER`'s client address, user agent and referer.
+    pub(crate) fn client(&self) -> Result<(), String> {
+        allow(self.client, || {
+            "[request] client is not in the manifest".into()
         })
     }
 

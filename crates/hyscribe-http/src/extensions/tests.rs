@@ -68,6 +68,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            None,
             Arc::default(),
         );
         tokio::task::spawn_blocking(move || call(&live))
@@ -140,6 +141,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let answers = tokio::task::spawn_blocking(move || {
@@ -227,6 +229,7 @@ async fn requests_go_through_the_site_s_client() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let request = |url: &str| Outgoing {
@@ -246,6 +249,7 @@ async fn requests_go_through_the_site_s_client() {
             Arc::default(),
             Arc::default(),
             Arc::default(),
+            None,
             Arc::default(),
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
@@ -271,6 +275,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         Arc::default(),
         Arc::default(),
         viewer.clone(),
+        None,
         Arc::default(),
     );
     assert_eq!(
@@ -296,6 +301,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
@@ -311,6 +317,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
@@ -327,6 +334,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
@@ -339,6 +347,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         Arc::default(),
         Arc::default(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
@@ -357,6 +366,7 @@ fn what_is_not_served_yet() {
         Arc::default(),
         fields.clone(),
         Arc::default(),
+        None,
         Arc::default(),
     );
     let unserved = Err(UNSERVED.to_string());
@@ -364,11 +374,14 @@ fn what_is_not_served_yet() {
     assert_eq!(live.settings_fields("g"), missing);
     fields.set([("g".to_string(), b"<input>".to_vec())].into());
     assert_eq!(live.settings_fields("g"), Ok(b"<input>".to_vec()));
-    assert_eq!(
-        live.query(&Value::Null),
-        unserved.clone().map(|()| Found::default())
-    );
-    assert_eq!(live.post(1), unserved.clone().map(|()| None));
+    // An action's queries run in its transaction, which has gone.
+    let gone = Err(GONE.to_string());
+    let asked = Value::Array(vec![(Key::String(b"paged".to_vec()), Value::Int(2))]);
+    assert_eq!(live.query(&asked), gone.clone().map(|()| Found::default()));
+    // `new WP_Query( array() )` queries nothing.
+    assert_eq!(live.query(&Value::Array(Vec::new())), Ok(Found::default()));
+    assert_eq!(live.post(1), gone.map(|()| None));
+    assert_eq!(live.post(0), unserved.clone().map(|()| None));
     assert_eq!(live.schedule(1, None, "h", &[]), unserved.clone());
     assert_eq!(live.unschedule("h", &[]), unserved.clone().map(|()| 0));
     assert_eq!(live.next_scheduled("h", &[]), None);
@@ -521,10 +534,95 @@ fn admin_requests_are_hs_admin_s_and_wp_admin_s_php_files() {
     }
 }
 
-/// A request fires `after_setup_theme` once its extensions are loaded.
+/// A request fires `after_setup_theme`, then `widgets_init`, once its
+/// extensions are loaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn after_setup_theme_fires_for_the_extensions() {
     let ((), fired) = hyscribe_testkit::hooks::recorded(&[], after_setup_theme);
     let hooks: Vec<&str> = fired.iter().map(|(hook, _, _)| hook.as_str()).collect();
-    assert_eq!(hooks, ["after_setup_theme"]);
+    assert_eq!(hooks, ["after_setup_theme", "widgets_init"]);
+}
+
+/// `wp_mail()`'s lists joined as it splits its text arguments; a
+/// recipient with a comma, a header with a line break and attachments are
+/// not served.
+#[test]
+fn mail_arguments_are_joined_as_wp_mail_splits_them() {
+    let message = Message {
+        to: vec!["a@x.test".into(), "B <b@x.test>".into()],
+        subject: "S".into(),
+        body: "M".into(),
+        headers: vec!["Cc: c@x.test".into(), "X-A: 1".into()],
+        attachments: Vec::new(),
+    };
+    let joined = Mail {
+        to: b"a@x.test,B <b@x.test>".to_vec(),
+        subject: b"S".to_vec(),
+        message: b"M".to_vec(),
+        headers: b"Cc: c@x.test\nX-A: 1\n".to_vec(),
+    };
+    assert_eq!(wp_mail_args(&message), Some(joined));
+    let split = |change: fn(&mut Message)| {
+        let mut message = message.clone();
+        change(&mut message);
+        wp_mail_args(&message)
+    };
+    assert_eq!(split(|m| m.to.push("c@x.test, d@x.test".into())), None);
+    assert_eq!(split(|m| m.headers.push("X-B: 1\r".into())), None);
+    assert_eq!(
+        split(|m| m.headers.push("X-B: 1\nBcc: e@x.test".into())),
+        None
+    );
+    assert_eq!(
+        split(|m| m.attachments.push("uploads/ext/a.pdf".into())),
+        None
+    );
+}
+
+/// A query runs in the action's transaction: a failed statement on the
+/// way, reading the options, the posts or their count, fails it, and a
+/// variable not served is said so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_fails_with_its_statement() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let ask = async |budget: Option<usize>, asked: &str| {
+        let asked = hyscribe_phpser::json_decode(asked.as_bytes()).unwrap();
+        let (sender, mut jobs) = mpsc::channel(1);
+        let live = Live(
+            Through::Action(sender),
+            None,
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            None,
+            Arc::default(),
+        );
+        let answer = tokio::task::spawn_blocking(move || live.query(&asked));
+        let mut write = writer.begin().await.unwrap();
+        if let Some(budget) = budget {
+            write.fail_after(budget);
+        }
+        while let Some(Sent::Job(job)) = jobs.recv().await {
+            job(&mut write).await;
+        }
+        answer
+            .await
+            .unwrap()
+            .map(|found| (found.posts.len(), found.total))
+    };
+    let paged = r#"{"posts_per_page":1}"#;
+    assert_eq!(ask(None, paged).await, Ok((1, 1)));
+    let mut failed = 0;
+    for budget in 0..8 {
+        failed += usize::from(ask(Some(budget), paged).await.is_err());
+    }
+    assert!(failed >= 4, "{failed}");
+    assert_eq!(ask(None, r#"{"s":"x"}"#).await, Err(UNSERVED.to_string()));
 }

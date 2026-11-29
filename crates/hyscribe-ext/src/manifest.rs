@@ -25,7 +25,7 @@ const MAX_NAME: usize = 255;
 const MAX_TEXT: usize = 1_000;
 
 /// The SDK versions the host links (ADR 0022).
-pub const SDK: [&str; 5] = ["0.1", "0.2", "0.3", "0.4", "0.5"];
+pub const SDK: [&str; 6] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6"];
 
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
@@ -100,6 +100,7 @@ impl Manifest {
         let mut transients = taken("transients");
         let mut roles = taken("roles");
         let mut http = taken("http");
+        let mut request = taken("request");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -147,6 +148,7 @@ impl Manifest {
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
                 hosts: http.names("hosts"),
+                client: request.flag("client"),
             },
             limits: limits.limits()?,
         };
@@ -171,6 +173,7 @@ impl Manifest {
             transients,
             roles,
             http,
+            request,
         ] {
             keys.done()?;
         }

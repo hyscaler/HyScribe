@@ -25,6 +25,7 @@ fn grants() -> Grants {
         roles: set(&["wpseo_manager"]),
         capabilities: set(&["wpseo_manage_options"]),
         hosts: set(&["www.google.com"]),
+        client: true,
     }
 }
 
@@ -291,9 +292,14 @@ fn lists_what_it_asks_for() {
             "Roles it adds",
             "Capabilities it gives roles",
             "Sends requests to",
+            "Reads of the request",
         ]
     );
     assert_eq!(listed[1].1, ["wpcf7_contact_form"]);
     assert_eq!(listed[9].1, ["wp_mail()"]);
+    assert_eq!(
+        listed[16].1,
+        ["the client's address, user agent and referer"]
+    );
     assert_eq!(Grants::default().listed(), []);
 }

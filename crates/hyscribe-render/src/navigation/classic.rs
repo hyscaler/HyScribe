@@ -96,6 +96,17 @@ pub(crate) fn located_menu(site: &dyn Site, menus: &[Term], location: &str) -> O
     menu_object(menus, locations.get_str(location)?)
 }
 
+/// Whether `get_nav_menu_locations()` assigns `location` a value that is
+/// not `empty()`, as `has_nav_menu()` asks.
+pub(crate) fn has_location(site: &dyn Site, location: &[u8]) -> bool {
+    let mods = theme_mods(site);
+    let locations = mods
+        .as_ref()
+        .and_then(|mods| mods.get_str("nav_menu_locations"));
+    let menu = locations.and_then(|all| all.get(&Key::from_php_string(location.to_vec())));
+    menu.is_some_and(|menu| !menu.is_empty())
+}
+
 /// `wp_get_nav_menu_object( $menu )` among `menus`: by ID, slug or name.
 pub(crate) fn menu_object(menus: &[Term], menu: &Value) -> Option<Term> {
     if menu.is_empty() {

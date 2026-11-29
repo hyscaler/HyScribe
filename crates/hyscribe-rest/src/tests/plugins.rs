@@ -2,10 +2,11 @@
 
 //! The extensions' REST routes (ADR 0022): `extension.tsv`, the answers of
 //! the plugin the test extension stands in for, replayed over a stand-in of
-//! the test extension's routes written here, for a visitor and each role;
-//! then what the oracle cannot show: two extensions on one route, answers
-//! of every shape, the headers an extension may not set, and what is not
-//! ported.
+//! the test extension's routes written here, for a visitor and each role
+//! (its queries, `get_post()` and `wp_mail()` answer from the site, which
+//! `hyscribe-http` replays); then what the oracle cannot show: two
+//! extensions on one route, answers of every shape, the headers an
+//! extension may not set, and what is not ported.
 
 use super::*;
 
@@ -19,7 +20,10 @@ const FAIL: u32 = 48;
 const UPPER: u32 = 49;
 const VALID: u32 = 50;
 const MADE: u32 = 51;
-const FORM: u32 = 54;
+const QUERIED: u32 = 52;
+const GOT_POST: u32 = 53;
+const MAILED: u32 = 54;
+const FORM: u32 = 60;
 const TRAP: u32 = 1;
 
 /// An endpoint of `namespace`'s route `route`.
@@ -74,6 +78,19 @@ fn registered() -> Vec<PluginRoute> {
             r#"{"value":{"type":"string"}}"#.into(),
         ),
         (at("/trap"), &["GET", "POST"], (OPEN, TRAP), "{}".into()),
+        (
+            at("/query/(?P<case>[a-z-]+)"),
+            &["GET"],
+            (OPEN, QUERIED),
+            "{}".into(),
+        ),
+        (
+            at("/post/(?P<id>\\d+)"),
+            &["GET"],
+            (OPEN, GOT_POST),
+            "{}".into(),
+        ),
+        (at("/mail"), &["POST"], (OPEN, MAILED), "{}".into()),
         (at("/form"), &["POST"], (OPEN, FORM), "{}".into()),
     ];
     let routes = each
@@ -160,10 +177,18 @@ fn with(plugins: &'static dyn Plugins, pretty: bool) -> Oracle {
 #[test]
 fn the_test_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/extension.tsv"));
-    assert_eq!(cases.len(), 6 * 45);
-    let forms = |case: &&RestCase| case.flag("multipart") || case.target.ends_with("/ext/v1/form");
+    assert_eq!(cases.len(), 6 * 64);
     let mut fatal = 0;
-    for case in cases.iter().filter(|case| !forms(case)) {
+    let site_s = [
+        "/ext/v1/query/",
+        "/ext/v1/post/",
+        "/ext/v1/mail",
+        "/ext/v1/form",
+    ];
+    for case in &cases {
+        if case.flag("multipart") || site_s.iter().any(|route| case.target.contains(route)) {
+            continue;
+        }
         let served = serve_with(&with(guest(), case.flag("pretty")), case);
         let what = format!(
             "{} {} {} {}",

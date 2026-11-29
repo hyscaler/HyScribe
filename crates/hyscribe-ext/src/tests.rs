@@ -455,6 +455,39 @@ impl Site for TestSite {
         })
     }
 
+    /// A conditional tag answers whether it is `is_home`; a value its name
+    /// and arguments, or for `get_the_excerpt` which post types it may read.
+    fn context(
+        &self,
+        call: &ContextCall,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        self.note(format!("context {call:?}"));
+        Ok(match call {
+            ContextCall::Conditional(name, _) => {
+                fails(name)?;
+                Value::Bool(name == "is_home" && !readable("post"))
+            }
+            ContextCall::Get(name, _) if name == "bytes" => Value::String(vec![0xff]),
+            ContextCall::Get(name, _) if name == "get_the_excerpt" => {
+                let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
+                text(&types.join(" "))
+            }
+            ContextCall::Get(name, args) => {
+                fails(name)?;
+                let args = args
+                    .iter()
+                    .map(|arg| String::from_utf8_lossy(&arg.to_php_string()).into_owned());
+                text(&format!("{name}({})", args.collect::<Vec<_>>().join(",")))
+            }
+            ContextCall::StripShortcodes(content, tags) => {
+                let content = String::from_utf8_lossy(content);
+                fails(&content)?;
+                text(&format!("{content} {}", tags.join(",")))
+            }
+        })
+    }
+
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
         if self.option("ext_hooks") == Some(text("fail")) {
             return Err(FAIL.into());
@@ -496,7 +529,7 @@ pub(crate) fn load(slugs: &[&str], limits: Limits) -> Result<Loaded, Fault> {
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.5",
+            sdk: "0.6",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -565,9 +598,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 38);
+    assert_eq!(extension.hooks().len(), 41);
     assert_eq!(
-        extension.hooks().get(35),
+        extension.hooks().get(38),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -610,6 +643,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/fail",
             "/ext/v1/made",
             "/ext/v1/trap",
+            "/ext/v1/query/(?P<case>[a-z-]+)",
+            "/ext/v1/post/(?P<id>\\d+)",
+            "/ext/v1/mail",
             "/ext/v1/form",
         ]
     );
@@ -651,12 +687,17 @@ fn registers_in_init_only() -> Result<(), Fault> {
 fn options_are_checked_against_their_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
+    site.set_option("blogname", "Site");
+    site.set_option("admin_email", "a@example.test");
     let request = loaded.request(&site);
     let denied = r#"Err(SdkError::Denied("option siteurl is not in the manifest"))"#;
+    let mail = r#"Err(SdkError::Denied("option admin_email is not in the manifest"))"#;
+    let keys = r#"Err(SdkError::Denied("option disallowed_keys is not in the manifest"))"#;
+    let users = r#"Err(SdkError::Denied("option users_can_register is not in the manifest"))"#;
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
     let expected = [
         "Ok(true) Ok(false) Ok(false) Ok(true) Ok(Some(Int(2))) Ok(true) Ok(false) Ok(None)",
-        denied,
+        mail,
         denied,
         denied,
         denied,
@@ -667,9 +708,69 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a value that does not decode"))"#,
         r#"Err(SdkError::Failed("a value that does not cross"))"#,
         r#"Ok(true) Ok(Some(Json("[1,{\"a\":1.5}]")))"#,
+        r#"Ok(Some(Text("Site"))) Ok(None)"#,
+        keys,
+        users,
     ];
     assert_eq!(round(&request, "ext_options"), expected.join(" "));
     assert!(site.option("siteurl").is_none());
+    Ok(())
+}
+
+/// The page context and the host's escaping (SDK 0.6): the escaping the
+/// host runs itself, the rest handed to the site with the post types the
+/// extension may read, and `strip_shortcodes()` with every extension's tags.
+#[test]
+fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let expected = [
+        "Ok(true) Ok(false)",
+        r#"Err(SdkError::Invalid("a value that does not decode"))"#,
+        r#"Ok(0) Ok(Text("get_queried_object()")) Ok(None) Ok("REQUEST_URI()")"#,
+        r#"Ok("home_url(/a)") Ok("get_rest_url(,wp/v2)") Ok("get_locale()")"#,
+        r#"Ok("http://a%20b") Ok("x:y") Ok(Text(""))"#,
+        r#"Err(SdkError::Invalid("esc_url takes text"))"#,
+        r#"Ok("a b") Ok(Text("a"))"#,
+        r#"Err(SdkError::Invalid("wp_strip_all_tags takes text"))"#,
+        r#"Err(SdkError::Invalid("wp_strip_all_tags takes text"))"#,
+        r#"Err(SdkError::Invalid("esc_url takes text"))"#,
+        r#"Err(SdkError::Invalid("esc_url takes text"))"#,
+        r#"Err(SdkError::Invalid("strip_shortcodes takes text"))"#,
+        r#"Err(SdkError::Invalid("a value that does not decode"))"#,
+        r#"Err(SdkError::Failed("the database went away"))"#,
+        r#"Err(SdkError::Failed("the database went away"))"#,
+        r#"Err(SdkError::Failed("the database went away"))"#,
+        r#"Ok("[ext]a[gallery] ext") Ok("post:true ext_item:true secret:false")"#,
+        r#"Ok("wp_hash(d)") Ok("get_avatar_url(1,Array)")"#,
+        r#"Err(SdkError::Failed("a value that does not cross"))"#,
+    ];
+    assert_eq!(round(&request, "ext_context"), expected.join(" "));
+    Ok(())
+}
+
+#[test]
+fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let invalid = |name: &str, priority: i32, hook: &str| {
+        format!(
+            r#"Err(SdkError::Invalid("{name} at {priority} is not a callback of core's on {hook} that an extension may change"))"#
+        )
+    };
+    let expected = [
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        invalid("wpautop", 11, "the_content"),
+        invalid("unknown", 10, "the_content"),
+        invalid("wpautop", 10, "ext_core"),
+        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+    ];
+    assert_eq!(round(&request, "ext_core"), expected.join(" "));
     Ok(())
 }
 
@@ -701,7 +802,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
 }
 
 #[test]
-fn queries_read_public_and_granted_post_types() -> Result<(), Fault> {
+fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
@@ -714,6 +815,11 @@ fn queries_read_public_and_granted_post_types() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Err(SdkError::Invalid("query variables are an object"))"#,
         r#"Err(SdkError::Invalid("not JSON"))"#,
+        "Ok(([1, 2], 3, 1))",
+        r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
+        r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
+        r#"Err(SdkError::Invalid("a meta key is a string"))"#,
+        "Ok(([1, 2], 3, 1))",
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",
@@ -895,7 +1001,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 10);
+    assert_eq!(routes.len(), 13);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
@@ -1035,7 +1141,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.5",
+        sdk: "0.6",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1046,7 +1152,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.5",
+        sdk: "0.6",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1181,7 +1287,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.5",
+        sdk: "0.6",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1220,7 +1326,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.5",
+        sdk: "0.6",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1254,7 +1360,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.5",
+        sdk: "0.6",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -1268,7 +1374,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.5.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.6.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -1311,11 +1417,11 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
         folder: folder.path(),
     };
     let Err(Fault::Refused(why)) = host.load(package) else {
-        panic!("a 0.5 component loaded as 0.1");
+        panic!("a 0.6 component loaded as 0.1");
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.5.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.6.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
@@ -1442,7 +1548,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
     let asking = Value::Array(vec![(key("ask"), text("x"))]);
-    let answered = request.route((0, 9), 54, std::slice::from_ref(&asking));
+    let answered = request.route((0, 12), 60, std::slice::from_ref(&asking));
     let got = Value::Array(vec![(key("got"), asking.clone())]);
     let form_value = hyscribe_phpser::json_decode(form.as_bytes()).unwrap();
     let mut both = got.as_array().unwrap().to_vec();
@@ -1485,6 +1591,44 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     ];
     assert_eq!(classes, Value::Array(shown.to_vec()));
     assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// The client's address, user agent and referer, personal data, need the
+/// manifest's `[request] client`; the form the request sends does not.
+#[test]
+fn the_client_needs_its_grant() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.6",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            client: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site: Arc<dyn Site> = TestSite::new();
+    let request = Request::new(&host, &extensions, site);
+    let denied = r#"Err(SdkError::Denied("[request] client is not in the manifest"))"#;
+    let invalid = r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#;
+    let hello = format!("Some({:?})", b"hello");
+    let expected = [
+        denied,
+        denied,
+        denied,
+        invalid,
+        r#"Ok("[]")"#,
+        r#"Ok("[]")"#,
+        &hello,
+        "None",
+    ];
+    assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     Ok(())
 }
 

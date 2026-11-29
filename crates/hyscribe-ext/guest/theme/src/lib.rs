@@ -29,6 +29,7 @@ hyscribe_sdk::callbacks! {
         Meta => meta,
         Late => late,
         Setup => setup,
+        Widgets => widgets,
     }
 }
 
@@ -158,6 +159,13 @@ fn setup(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `widgets_init`: a footer sidebar, as Twenty Twenty-One registers it.
+fn widgets(_: Vec<Value>) -> Answer {
+    let args = r#"{"name":"Footer","id":"sidebar-1","before_widget":"<section id=\"%1$s\" class=\"widget %2$s\">","after_widget":"</section>","before_title":"<h2 class=\"widget-title\">","after_title":"</h2>"}"#;
+    theme::register_sidebar(args).map_err(|e| format!("{e:?}"))?;
+    Ok(Value::Null)
+}
+
 /// `wp_head`, an action that prints what its callback answers.
 fn meta(_: Vec<Value>) -> Answer {
     Ok(Value::Text("<meta name=\"theme\">\n".into()))
@@ -183,6 +191,7 @@ impl Plugin for TestTheme {
         hooks::on_action("wp_head", Cb::Meta, 10, 0).map_err(why)?;
         hooks::on_action("wp_footer", Cb::Late, 10, 0).map_err(why)?;
         hooks::on_action("after_setup_theme", Cb::Setup, 10, 0).map_err(why)?;
+        hooks::on_action("widgets_init", Cb::Widgets, 10, 0).map_err(why)?;
         theme::templates(&[
             file("index.php", None, &[]),
             file("single.php", None, &[]),
@@ -235,13 +244,19 @@ impl Theme for TestTheme {
                 Ok(page)
             }
             "single.php" => core::arch::wasm32::unreachable(),
-            // The tags the host answers over the page being rendered.
+            // The tags the host answers over the page being rendered, the
+            // sidebar its `widgets_init` registered among them.
             "front-page.php" => {
                 let why = |e: SdkError| format!("{e:?}");
                 let front = template::is("is_front_page", &[]).map_err(why)?;
                 let mut page = b"<body ".to_vec();
                 page.extend(template::print("body_class", &[]).map_err(why)?);
-                page.extend_from_slice(if front { b">front</body>" } else { b">other</body>" });
+                page.extend_from_slice(if front { b">front" } else { b">other" });
+                let sidebar = [Value::Text("sidebar-1".into())];
+                if template::is("is_active_sidebar", &sidebar).map_err(why)? {
+                    page.extend(template::print("dynamic_sidebar", &sidebar).map_err(why)?);
+                }
+                page.extend_from_slice(b"</body>");
                 Ok(page)
             }
             "slow.php" => template::print("slow", &[]).map_err(|e| format!("{e:?}")),

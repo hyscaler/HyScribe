@@ -30,7 +30,7 @@ const ROLES: [(&str, &str); 5] = [
 
 /// `wordpress_saves` as the golden script leaves the oracle's database:
 /// the default install, `reference/rest/users.sql` and the golden's posts.
-async fn database() -> hyscribe_config::Database {
+pub(crate) async fn database() -> hyscribe_config::Database {
     let db = hyscribe_config::Database {
         name: "wordpress_saves".into(),
         ..fixture_config()
@@ -63,7 +63,11 @@ async fn execute(db: &hyscribe_config::Database, sql: &str) {
 
 /// The site over `db` with the oracle's address, salts and sessions in
 /// `dir`, under the permalink structure `options` names.
-async fn site(db: &hyscribe_config::Database, dir: &std::path::Path, options: &str) -> Arc<Site> {
+pub(crate) async fn site(
+    db: &hyscribe_config::Database,
+    dir: &std::path::Path,
+    options: &str,
+) -> Arc<Site> {
     let conn = hyscribe_db::Db::connect(db).await.unwrap();
     let oracle = Some("http://127.0.0.1:8081".to_string());
     let mut site = Site::load(conn, oracle.clone(), oracle).await.unwrap();
@@ -81,7 +85,7 @@ async fn site(db: &hyscribe_config::Database, dir: &std::path::Path, options: &s
 }
 
 /// The cookies of `login` logged in at `/hs-login`.
-async fn logged_in(site: &Arc<Site>, login: &str) -> String {
+pub(crate) async fn logged_in(site: &Arc<Site>, login: &str) -> String {
     let form = format!("log={login}&pwd=reference-only-password");
     let asked = axum::http::Request::builder()
         .method("POST")

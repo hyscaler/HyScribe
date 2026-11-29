@@ -77,6 +77,9 @@ pub(crate) trait Dialect {
     /// The integer `value` writes, as a signed 64 bit integer.
     fn integer(sql: &mut Sql, value: impl FnOnce(&mut Sql));
 
+    /// The condition that `column` matches the regular expression `pattern`.
+    fn matching(sql: &mut Sql, column: &'static str, pattern: String);
+
     /// The condition that `column` does not match the regular expression
     /// `pattern`.
     fn not_matching(sql: &mut Sql, column: &'static str, pattern: String);
@@ -286,6 +289,12 @@ impl Dialect for MySql {
         sql.push("CAST(");
         value(sql);
         sql.dialect(" AS SIGNED)");
+    }
+
+    fn matching(sql: &mut Sql, column: &'static str, pattern: String) {
+        sql.push(column);
+        sql.dialect(" REGEXP ?");
+        sql.bind(Bind::Text(pattern));
     }
 
     fn not_matching(sql: &mut Sql, column: &'static str, pattern: String) {

@@ -1704,7 +1704,7 @@ fn render_page(
     viewer: Option<Arc<viewer::Viewer>>,
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
-    reads.read_as(viewer);
+    reads.read_as(viewer.clone());
     let running = site.running.as_ref();
     let classic = running.and_then(|running| Some((running, running.request.templates()?)));
     // What the extensions' `context` calls read on a block theme's page.
@@ -1723,6 +1723,7 @@ fn render_page(
         let candidates = with_page_template(&reads, request, candidates);
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         let global = classic_global_styles(site, &reads, &running.themes);
+        running.theme.view_as(viewer);
         running.theme.begin((site, request), files, (title, global));
         lossy(&running.theme.end(running.request.render(file))?)
     } else {

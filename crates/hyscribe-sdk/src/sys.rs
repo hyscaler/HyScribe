@@ -203,6 +203,22 @@ pub mod hooks {
     pub fn did_action(hook: &str) -> u32 {
         with(|state| state.did.get(hook).copied().unwrap_or_default())
     }
+
+    pub fn remove_core(hook: &str, function: &str, priority: i32) -> Result<bool, SdkError> {
+        live("hooks.remove-core", |state| {
+            state
+                .core_removed
+                .insert((hook.into(), function.into(), priority))
+        })
+    }
+
+    pub fn restore_core(hook: &str, function: &str, priority: i32) -> Result<bool, SdkError> {
+        live("hooks.restore-core", |state| {
+            state
+                .core_removed
+                .remove(&(hook.into(), function.into(), priority))
+        })
+    }
 }
 
 pub mod options {

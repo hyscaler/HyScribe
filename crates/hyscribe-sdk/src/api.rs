@@ -132,6 +132,19 @@ pub mod hooks {
     pub fn did_action(hook: &str) -> u32 {
         wit::did_action(hook)
     }
+
+    /// `remove_filter( $hook, $function, $priority )` of a callback core
+    /// adds: `wpautop` at 10 on `the_content`, among the few the host lists
+    /// (`SdkError::Invalid` for another). False when it is not there.
+    pub fn remove_core(hook: &str, function: &str, priority: i32) -> Result<bool, SdkError> {
+        wit::remove_core(hook, function, priority)
+    }
+
+    /// `add_filter( $hook, $function, $priority )` of a callback core added
+    /// and `remove_core` took off. False when it is there already.
+    pub fn restore_core(hook: &str, function: &str, priority: i32) -> Result<bool, SdkError> {
+        wit::restore_core(hook, function, priority)
+    }
 }
 
 /// `get_option()` and friends, for the option names the manifest grants.

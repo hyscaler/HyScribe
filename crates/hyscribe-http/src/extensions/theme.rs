@@ -14,7 +14,7 @@ use hyscribe_db::DbError;
 use hyscribe_ext::{Asset, AssetKind, ContextCall, Part, TemplateFile, ThemeCall, locate};
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
-use hyscribe_render::classic::{Classic, Scope, Unserved};
+use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::shortcode::strip_shortcodes;
@@ -27,6 +27,7 @@ use tokio::runtime::Handle;
 use super::{UNSERVED, lock};
 use crate::Site;
 use crate::reads::Reads;
+use crate::viewer::Viewer;
 
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
@@ -75,6 +76,14 @@ struct State {
     supports: Vec<String>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
+    /// `wp_add_inline_style()`'s code, by handle, in the order added.
+    inline: Vec<(String, String)>,
+    /// `register_nav_menus()`' locations, in the order first registered.
+    menus: Vec<String>,
+    /// `register_sidebar()`'s sidebars, by ID in the order first registered.
+    sidebars: Vec<Sidebar>,
+    /// Who views the page, whose capabilities the tags check.
+    viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
 }
 
@@ -95,6 +104,7 @@ struct Page {
     hole: String,
     /// Whether a block theme's template is rendering.
     blocks: Mutex<bool>,
+    viewer: Option<Arc<Viewer>>,
 }
 
 struct Progress {
@@ -130,11 +140,64 @@ impl Theme {
         }))
     }
 
+    /// Whether the request is the admin's, where `is_admin()` is true.
+    pub(crate) fn admin(&self) -> bool {
+        lock(&self.0).admin
+    }
+
+    /// The page's tags check `viewer`'s capabilities.
+    pub(crate) fn view_as(&self, viewer: Option<Arc<Viewer>>) {
+        lock(&self.0).viewer = viewer;
+    }
+
+    /// `register_nav_menus( $locations )`: a location registered again
+    /// keeps its place, as `array_merge()` keeps a string key's.
+    fn nav_menus(&self, locations: &[(String, String)]) -> Result<Value, String> {
+        {
+            let menus = &mut lock(&self.0).menus;
+            for (location, _) in locations {
+                if !menus.contains(location) {
+                    menus.push(location.clone());
+                }
+            }
+        }
+        self.support("menus");
+        Ok(Value::Null)
+    }
+
+    /// `register_sidebar( $args )`: its ID; a sidebar of an ID registered
+    /// before replaces it in its place. It adds `widgets`.
+    fn sidebar(&self, args: &Value) -> Result<Value, String> {
+        let id = {
+            let sidebars = &mut lock(&self.0).sidebars;
+            let sidebar = Sidebar::registered(args, sidebars.len() + 1).ok_or(UNSERVED)?;
+            let id = sidebar.id.clone();
+            match sidebars.iter_mut().find(|known| known.id == id) {
+                Some(known) => *known = sidebar,
+                None => sidebars.push(sidebar),
+            }
+            id
+        };
+        self.support("widgets");
+        Ok(Value::String(id))
+    }
+
     /// `add_theme_support( $feature )`, once.
-    fn support(&self, feature: &str) -> Result<Value, String> {
+    fn support(&self, feature: &str) {
         let supports = &mut lock(&self.0).supports;
         if !supports.iter().any(|known| known == feature) {
             supports.push(feature.into());
+        }
+    }
+
+    /// `add_theme_support( $feature, $args )`: each key of `$args` that is
+    /// set is supported too, as `feature/key`, for `get_theme_support()`.
+    fn support_with(&self, feature: &str, args: &[Value]) -> Result<Value, String> {
+        self.support(feature);
+        let given = args.first().and_then(Value::as_array).unwrap_or_default();
+        for (key, _) in given.iter().filter(|(_, value)| !value.is_empty()) {
+            let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+            self.support(&format!("{feature}/{key}"));
         }
         Ok(Value::Null)
     }
@@ -145,12 +208,16 @@ impl Theme {
     /// Menus screen, the block editor, embeds) follows with its port.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         match call {
-            ThemeCall::AddSupport(feature, _) => self.support(feature),
-            ThemeCall::NavMenus(_) => self.support("menus"),
-            ThemeCall::EditorStyle(_) => self.support("editor-style"),
+            ThemeCall::AddSupport(feature, args) => self.support_with(feature, args),
+            ThemeCall::NavMenus(locations) => self.nav_menus(locations),
+            ThemeCall::Sidebar(args) => self.sidebar(args),
+            ThemeCall::EditorStyle(_) => {
+                self.support("editor-style");
+                Ok(Value::Null)
+            }
             ThemeCall::ContentWidth(_) => Ok(Value::Null),
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
-                Ok(Value::Bool(lock(&self.0).admin))
+                Ok(Value::Bool(self.admin()))
             }
             ThemeCall::HavePosts => self.on_page(&|classic, _, shared| {
                 Ok(Value::Bool(classic.have_posts(&shared.request)))
@@ -170,11 +237,9 @@ impl Theme {
             ThemeCall::InTheLoop => {
                 self.on_page(&|classic, _, _| Ok(Value::Bool(classic.in_the_loop())))
             }
-            ThemeCall::Conditional(name, args) => self.on_page(&|classic, reads, shared| {
-                classic
-                    .is(reads, &shared.request, name, args)
-                    .map(Value::Bool)
-            }),
+            ThemeCall::Conditional(name, args) => {
+                self.tag(&|classic, scope| classic.is(scope, name, args).map(Value::Bool))
+            }
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_head" => {
                 self.printed(true)
             }
@@ -209,7 +274,8 @@ impl Theme {
     ) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let mut classic = lock(&page.progress).classic.clone();
-        let reads = Reads::new(&page.site, page.handle.clone());
+        let mut reads = Reads::new(&page.site, page.handle.clone());
+        reads.read_as(page.viewer.clone());
         let answer = tag(&mut classic, &reads, &page);
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
@@ -231,7 +297,11 @@ impl Theme {
         &self,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
-        let supports = lock(&self.0).supports.clone();
+        let (supports, menus, sidebars) = {
+            let state = lock(&self.0);
+            let registered = (state.menus.clone(), state.sidebars.clone());
+            (state.supports.clone(), registered.0, registered.1)
+        };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         self.on_page(&|classic, reads, shared| {
             let scope = Scope {
@@ -239,6 +309,9 @@ impl Theme {
                 site: reads,
                 request: &shared.request,
                 supports: &supported,
+                menus: &menus,
+                sidebars: &sidebars,
+                theme_json: shared.global.is_some(),
             };
             tag(classic, &scope)
         })
@@ -251,7 +324,8 @@ impl Theme {
         let global = page.global.clone().ok_or(UNSERVED)?;
         let supports = lock(&self.0).supports.clone();
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
-        let reads = Reads::new(&page.site, page.handle.clone());
+        let mut reads = Reads::new(&page.site, page.handle.clone());
+        reads.read_as(page.viewer.clone());
         let stylesheet = page.site.option("stylesheet");
         let classic = ClassicPage {
             theme: &page.site.theme,
@@ -292,10 +366,12 @@ impl Theme {
     /// `wp_enqueue_script()` of a script core registers, on the page; as
     /// in PHP, a handle no one registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
-        let (page, registered) = {
+        let (page, registered, after) = {
             let state = lock(&self.0);
             let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
-            (state.page.clone().ok_or(NO_PAGE)?, found.cloned())
+            let after = state.inline.iter().filter(|(h, _)| h == handle);
+            let after = after.map(|(_, css)| css.clone()).collect();
+            (state.page.clone().ok_or(NO_PAGE)?, found.cloned(), after)
         };
         let mut enqueued = lock(&page.enqueued);
         match (kind, registered) {
@@ -312,6 +388,7 @@ impl Theme {
                     handle: handle.into(),
                     href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
                     version: asset.version,
+                    after,
                 });
             }
             (AssetKind::Style, None) => {}
@@ -403,6 +480,35 @@ impl Theme {
         })
     }
 
+    /// `wp_add_inline_style()` of a style an extension registered: printed
+    /// after it, from the next time it prints. Inline scripts, and styles
+    /// core registers, are not served.
+    pub(crate) fn add_inline(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        data: &str,
+    ) -> Result<(), String> {
+        let page = {
+            let mut state = lock(&self.0);
+            let registered = state.assets.iter().any(|(_, a)| a.handle == handle);
+            if kind == AssetKind::Script || !registered {
+                return Err(UNSERVED.into());
+            }
+            let css = inline_css(data);
+            // `WP_Styles::add_inline_style()` takes no empty code.
+            if css.is_empty() || css == "0" {
+                return Ok(());
+            }
+            state.inline.push((handle.into(), css.clone()));
+            state.page.clone().map(|page| (page, css))
+        };
+        if let Some((page, css)) = page {
+            lock(&page.enqueued).add_inline_style(handle, &css);
+        }
+        Ok(())
+    }
+
     /// Starts the page `request` of `site`, whose theme lists `files`, its
     /// document `title` and `global` styles: the theme's calls answer over
     /// it until [`Theme::end`].
@@ -417,7 +523,9 @@ impl Theme {
             classic: Classic::new((&theme.0, &theme.1)),
             error: None,
         };
-        lock(&self.0).page = Some(Arc::new(Page {
+        let mut state = lock(&self.0);
+        let viewer = state.viewer.clone();
+        state.page = Some(Arc::new(Page {
             site: site.clone(),
             request: request.clone(),
             files: files.to_vec(),
@@ -428,6 +536,7 @@ impl Theme {
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
             blocks: Mutex::new(false),
+            viewer,
         }));
     }
 
@@ -484,6 +593,25 @@ fn avatar_size(entries: &[(Key, Value)]) -> Result<i64, Unserved> {
         [(Key::String(key), size)] if key == b"size" => Ok(size.to_int()),
         _ => Err(Unserved),
     }
+}
+
+/// `wp_add_inline_style()`'s `$data`: with `</style>` in it, what is inside
+/// `#<style[^>]*>(.*)</style>#is` taken out of its tags, and trimmed.
+fn inline_css(data: &str) -> String {
+    let lower = data.to_ascii_lowercase();
+    if !lower.contains("</style>") {
+        return data.into();
+    }
+    let inner = |open: usize| {
+        let end = open + lower.get(open..).unwrap_or_default().find('>')? + 1;
+        let close = end + lower.get(end..).unwrap_or_default().rfind("</style>")?;
+        let part = |range: std::ops::Range<usize>| data.get(range).unwrap_or_default();
+        let rest = data.get(close + 8..).unwrap_or_default();
+        Some([part(0..open), part(end..close), rest].concat())
+    };
+    let replaced = lower.find("<style").and_then(inner);
+    let replaced = replaced.unwrap_or_else(|| data.into());
+    String::from_utf8_lossy(hyscribe_phpser::php_trim(replaced.as_bytes())).into_owned()
 }
 
 /// `get_header()`, `get_footer()`, `get_sidebar()` and `get_template_part()`:

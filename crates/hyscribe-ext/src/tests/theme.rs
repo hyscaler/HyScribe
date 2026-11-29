@@ -16,6 +16,7 @@ fn theme_grants() -> Grants {
             "wp_head",
             "wp_footer",
             "after_setup_theme",
+            "widgets_init",
         ]
         .map(String::from)
         .into(),

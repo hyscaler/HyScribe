@@ -9,10 +9,30 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Escaping: `esc_html()` and `esc_attr()` run in the component (the SDK's own escaper, out of the `theme` feature); `esc_url()` with its protocols, `wp_strip_all_tags()`, `strip_shortcodes()`, `get_the_excerpt()` (a post of a type the extension may read), `get_avatar_url()` and `wp_hash()` are the host's, as the SDK cannot carry AGPL code. `wp_hash()` serves the `auth` scheme only: the salts of the login cookies and nonces are never an extension's, and nothing is written where PHP would store a missing salt
 - Found on the way, for themes too: a conditional tag naming a post, term or taxonomy (`is_page( 'about' )`) was answered as if it named none, and now answers not served; `is_paged()` was true on a 404, which `set_404()` clears
 - Tested against PHP 7.1.3 through the plugin the test extension stands in for: in its new `context` state its `body_class` filter adds every answer, recorded on nine pages (front page, post, page, category, author, two searches, two 404s) with the oracle's auth salt fixed by a must-use plugin, all matching
+## 2026-11-28: Extension queries, mail and inline styles served
+
+- The host calls `query.posts`, `query.get-post`, `mail.send` and `assets.add-inline`, in the WIT since SDK 0.1, answered `failed` on a live site, which the plugin ports wait on. They are served without a WIT change ([ADR 0022](docs/adr/0022-extension-host.md), amendment of 2026-11-28): `WP_Query` through the post query the front end uses, read in the page view's or the action's transaction, with `post_status`, paging, the order, `title`, `meta_query` (first order clauses, `REGEXP` among the comparisons), `no_found_rows` and sticky posts as `WP_Query::get_posts()` reads them; `get_post()`; `wp_mail()` through the mail transport of ADR 0016; and `wp_add_inline_style()` on an extension's stylesheet. What is not ported answers `failed` as not served, as listed in docs/EXTENSIONS.md
+- Security: every meta key a query names needs the manifest's meta grant, as reading the meta does; inline styles go through the escaping WordPress 7.1.3 gives `</style>` inside them
+- Checked against PHP: the test extension's new routes and the plugin it stands in for run the same fourteen queries, `get_post()` and `wp_mail()` for a visitor and each role (`reference/rest/extension.list` over `extension.sql`), and the inline styles against `reference/inline-styles/golden.php`
+- An action's extensions now answer `is_admin()` as true, as PHP's activation runs in the admin
+
+## 2026-11-28: Read only options and the content filter chain for extensions
+
+- Extensions read ten site options without an options grant (`blogname`, `blogdescription`, `home`, `siteurl`, `html_type`, `timezone_string`, `gmt_offset`, `date_format`, `time_format`, `start_of_week`); `admin_email` and `disallowed_keys` keep the grant as the owner's address and moderation list. ADR 0022's amendment.
+- `the_content` on the front end now runs the extensions' callbacks among core's by priority, and an extension can take core's callbacks off the hook (`hooks.remove-core`, `restore-core`: `wpautop`, `wptexturize` and the rest of core's list) for the request, as a page builder at priority 9 does. Matched against PHP by `reference/plugins/golden.sh`. The WIT gains two functions at the end of `hooks`; the package version is as it was.
+
+## 2026-11-28: Classic theme front end tags
+
+- The theme interface's tags Twenty Twenty-One's templates call are answered as PHP answers them: menus, sidebars, dates, authors, the edit link, terms, the post thumbnail, pagination and post navigation, `pings_open`, `wp_unique_id` (one counter with the page's blocks) and `get_template_directory_uri`; a tag that answers a value prints it as `echo` would.
+- `widgets_init` fires after `after_setup_theme` on every request with extensions, as `init` fires it in PHP, so a theme's sidebars are registered. `register_sidebar` now answers its ID.
+- `reference/theme-tags/golden.sh` takes the theme's own callbacks off before it records, since a port adds them through the same hooks; Hello Elementor's goldens were recorded again (only `body_class` changed) and Twenty Twenty-One's added.
+- A classic theme without `theme.json` gets the group block's inner container back (`wp_restore_group_inner_container()`), and `add_theme_support()`'s argument keys are kept for the custom logo's `unlink-homepage-logo`.
+- Not served: `get_search_form()` rendering the theme's `searchform.php` (the host cannot enter a component that is rendering; a protocol like `comments_template`'s file answer is an open choice), and `edit_post_link` for a logged in user.
 
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.
+- Published as a pre-release the same day with archives for Linux, macOS and Windows; its container image, the first, went to Docker Hub and GHCR for amd64 and arm64 under `0.2.0-rc.2` only.
 
 ## 2026-11-27: v0.2.0-rc.1, the first release candidate
 

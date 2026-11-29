@@ -31,7 +31,7 @@ filters = [
   "ext_auth", "ext_assets", "ext_fire", "ext_chain", "ext_remove", "ext_current",
   "ext_bad_json", "ext_error", "ext_stack", "ext_count", "ext_gone", "ext_nest",
   "body_class", "admin_footer_text", "ext_transients", "ext_roles", "ext_http",
-  "ext_slow", "ext_context",
+  "ext_slow", "ext_core", "ext_context",
 ]
 shortcodes = ["ext", "ext_gone"]
 sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post"]

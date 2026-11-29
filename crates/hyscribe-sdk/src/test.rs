@@ -131,6 +131,8 @@ pub struct State {
     pub current: Vec<String>,
     /// `did_action()`'s counts.
     pub did: BTreeMap<String, u32>,
+    /// Core's callbacks (hook, function, priority) the plugin took off.
+    pub core_removed: BTreeSet<(String, String, i32)>,
     /// Options by name.
     pub options: BTreeMap<String, Value>,
     /// Meta values by object kind, id and key.

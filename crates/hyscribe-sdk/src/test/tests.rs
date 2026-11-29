@@ -240,6 +240,14 @@ fn fires_hooks_as_core_and_as_the_plugin() {
         assert_eq!(host.action("demo_seen", &[]), "");
     }
     assert_eq!(hooks::did_action("demo_seen"), 2);
+    assert_eq!(hooks::remove_core("the_content", "wpautop", 10), Ok(true));
+    assert_eq!(hooks::remove_core("the_content", "wpautop", 10), Ok(false));
+    host.state(|state| assert_eq!(state.core_removed.len(), 1));
+    assert_eq!(hooks::restore_core("the_content", "wpautop", 10), Ok(true));
+    assert_eq!(hooks::restore_core("the_content", "wpautop", 10), Ok(false));
+    host.state(|state| state.fails.insert("hooks.restore-core"));
+    assert!(hooks::restore_core("the_content", "wpautop", 10).is_err());
+    host.state(|state| state.fails.remove("hooks.restore-core"));
     assert_eq!(hooks::did_action("demo_other"), 0);
     host.add("demo_seen", 20, |_| {
         text(&hooks::current().unwrap_or_default())

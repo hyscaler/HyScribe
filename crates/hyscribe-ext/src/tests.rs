@@ -583,9 +583,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 37);
+    assert_eq!(extension.hooks().len(), 39);
     assert_eq!(
-        extension.hooks().get(35),
+        extension.hooks().get(37),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -628,6 +628,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/fail",
             "/ext/v1/made",
             "/ext/v1/trap",
+            "/ext/v1/query/(?P<case>[a-z-]+)",
+            "/ext/v1/post/(?P<id>\\d+)",
+            "/ext/v1/mail",
         ]
     );
     assert_eq!(
@@ -668,12 +671,17 @@ fn registers_in_init_only() -> Result<(), Fault> {
 fn options_are_checked_against_their_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
+    site.set_option("blogname", "Site");
+    site.set_option("admin_email", "a@example.test");
     let request = loaded.request(&site);
     let denied = r#"Err(SdkError::Denied("option siteurl is not in the manifest"))"#;
+    let mail = r#"Err(SdkError::Denied("option admin_email is not in the manifest"))"#;
+    let keys = r#"Err(SdkError::Denied("option disallowed_keys is not in the manifest"))"#;
+    let users = r#"Err(SdkError::Denied("option users_can_register is not in the manifest"))"#;
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
     let expected = [
         "Ok(true) Ok(false) Ok(false) Ok(true) Ok(Some(Int(2))) Ok(true) Ok(false) Ok(None)",
-        denied,
+        mail,
         denied,
         denied,
         denied,
@@ -684,6 +692,9 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a value that does not decode"))"#,
         r#"Err(SdkError::Failed("a value that does not cross"))"#,
         r#"Ok(true) Ok(Some(Json("[1,{\"a\":1.5}]")))"#,
+        r#"Ok(Some(Text("Site"))) Ok(None)"#,
+        keys,
+        users,
     ];
     assert_eq!(round(&request, "ext_options"), expected.join(" "));
     assert!(site.option("siteurl").is_none());
@@ -724,6 +735,30 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
 }
 
 #[test]
+fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let invalid = |name: &str, priority: i32, hook: &str| {
+        format!(
+            r#"Err(SdkError::Invalid("{name} at {priority} is not a callback of core's on {hook} that an extension may change"))"#
+        )
+    };
+    let expected = [
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        invalid("wpautop", 11, "the_content"),
+        invalid("unknown", 10, "the_content"),
+        invalid("wpautop", 10, "ext_core"),
+        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
+        r#"Err(SdkError::Denied("the_title is not in the manifest"))"#.to_string(),
+    ];
+    assert_eq!(round(&request, "ext_core"), expected.join(" "));
+    Ok(())
+}
+
+#[test]
 fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
@@ -751,7 +786,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
 }
 
 #[test]
-fn queries_read_public_and_granted_post_types() -> Result<(), Fault> {
+fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
@@ -764,6 +799,11 @@ fn queries_read_public_and_granted_post_types() -> Result<(), Fault> {
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Err(SdkError::Invalid("query variables are an object"))"#,
         r#"Err(SdkError::Invalid("not JSON"))"#,
+        "Ok(([1, 2], 3, 1))",
+        r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
+        r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
+        r#"Err(SdkError::Invalid("a meta key is a string"))"#,
+        "Ok(([1, 2], 3, 1))",
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
         "Ok(None)",
@@ -945,7 +985,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 9);
+    assert_eq!(routes.len(), 12);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);

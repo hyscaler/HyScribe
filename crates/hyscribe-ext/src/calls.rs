@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.5.0`, ADR 0022 and 0023). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.6.0`, ADR 0022 and 0023). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use hyscribe_kses::esc_attr;
+use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
@@ -22,8 +22,8 @@ use crate::host::{Chain, Phase, State};
 use crate::request::{Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetKind, Caps, CustomizeKind, Found, Incoming, Message, ObjectKind,
-    Outgoing, Part, Post, Setting, Site, ThemeCall,
+    AdminPage, Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message,
+    ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -1043,6 +1043,63 @@ fn customize(
     theme_call(state, call).map(drop)
 }
 
+/// `context.get` (SDK 0.6): the escaping functions the host runs itself,
+/// anywhere, and the rest answered by the site, a post read only when the
+/// extension may read its type.
+fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, SdkError> {
+    let args = lifted_all(args)?;
+    let text = |value: &Value| match value {
+        Value::Array(_) => Err(SdkError::Invalid(format!("{name} takes text"))),
+        value => Ok(value.to_php_string()),
+    };
+    match (name.as_str(), args.as_slice()) {
+        // `esc_url( $url, $protocols )`: anything but an array is the defaults.
+        ("esc_url", [url]) => Ok(Value::String(esc_url(&text(url)?))),
+        ("esc_url", [url, Value::Array(protocols)]) => {
+            let protocols: Vec<String> = protocols
+                .iter()
+                .map(|(_, protocol)| String::from_utf8_lossy(&protocol.to_php_string()).into())
+                .collect();
+            let protocols: Vec<&str> = protocols.iter().map(String::as_str).collect();
+            Ok(Value::String(esc_url_protocols(&text(url)?, &protocols)))
+        }
+        ("esc_url", [url, _]) => Ok(Value::String(esc_url(&text(url)?))),
+        ("wp_strip_all_tags", [value]) => {
+            Ok(Value::String(wp_strip_all_tags(&text(value)?, false)))
+        }
+        ("wp_strip_all_tags", [value, breaks]) => {
+            let stripped = wp_strip_all_tags(&text(value)?, !breaks.is_empty());
+            Ok(Value::String(stripped))
+        }
+        ("strip_shortcodes", [content]) => {
+            let (site, shared, _) = state.live()?;
+            let extensions = shared.extensions.list.iter();
+            let tags = extensions.flat_map(|extension| extension.shortcodes().iter());
+            let tags = tags.map(|(tag, _)| tag.clone()).collect();
+            let call = ContextCall::StripShortcodes(text(content)?, tags);
+            site.context(&call, &no_posts).map_err(failed)
+        }
+        _ => {
+            let site = state.site()?;
+            let readable = |post_type: &str| state.readable(site, post_type).is_ok();
+            let call = ContextCall::Get(name, args);
+            site.context(&call, &readable).map_err(failed)
+        }
+    }
+}
+
+/// What a call that reads no post may read.
+fn no_posts(_: &str) -> bool {
+    false
+}
+
+/// `context.conditional` (SDK 0.6), answered by the site.
+fn context_is(state: &State, name: String, args: Vec<Lifted>) -> Result<bool, SdkError> {
+    let call = ContextCall::Conditional(name, lifted_all(args)?);
+    let answer = state.site()?.context(&call, &no_posts).map_err(failed)?;
+    Ok(answer == Value::Bool(true))
+}
+
 /// The core menus a page may go under: `add_options_page()` and its kin.
 const PARENTS: [&str; 11] = [
     "index.php",
@@ -1323,7 +1380,7 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 5] = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"];
+const VERSIONS: [&str; 6] = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"];
 
 /// Defines one interface's functions under each version from `since` on,
 /// each a closure of the store and its arguments, without an error path
@@ -1461,6 +1518,12 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-field" => |mut cx: Cx<'_>, args| answer(add_field(cx.data_mut(), args)),
             func_wrap "sections" => |cx: Cx<'_>, (page,): (String,)| Ok((sections(cx.data(), &page),)),
             func_wrap "settings-fields" => |cx: Cx<'_>, (group,): (String,)| answer(settings_fields(cx.data(), &group)),
+        }),
+        interface!(linker, "context", 5, {
+            func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),
+            func_wrap "get" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| {
+                answer(context_get(cx.data(), name, args).and_then(|value| crossed(&value)))
+            },
         }),
         interface!(linker, "template", 2, {
             func_wrap "have-posts" => |cx: Cx<'_>, (): ()| Ok((yes(theme_call(cx.data(), ThemeCall::HavePosts)),)),

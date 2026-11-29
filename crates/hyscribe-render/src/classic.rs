@@ -7,12 +7,14 @@
 //! extension yet.
 
 use hyscribe_model::hooks::{apply_filters, do_action_printing};
-use hyscribe_phpser::{Value, is_empty_string, rawurlencode};
+use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
 use crate::core_blocks::{custom_logo, logo};
+use crate::link::rest_url;
 use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
+use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::theme::Theme;
@@ -136,7 +138,10 @@ impl Classic {
         let term =
             |taxonomy| matches!(&request.archive, Some(Archive::Term(t, _)) if *t == taxonomy);
         let date = Dates::of(request);
-        Ok(match name {
+        // A post, term or taxonomy named is not ported.
+        let naming = ["is_single", "is_page", "is_category", "is_tag", "is_tax"].contains(&name)
+            && !args.iter().all(Value::is_empty);
+        let answer = match name {
             "is_home" => request.home,
             "is_front_page" => request.front_page,
             "is_singular" => kind.is_some_and(|kind| named(args.first(), kind)),
@@ -154,7 +159,7 @@ impl Classic {
             "is_time" => date.time,
             "is_search" => request.search.is_some(),
             "is_404" => request.not_found,
-            "is_paged" => request.is_paged(),
+            "is_paged" => paged(request),
             "is_preview" => request.preview,
             "is_feed" => request.feed,
             "is_embed" => request.embed,
@@ -190,7 +195,8 @@ impl Classic {
                 _ => return Err(Unserved),
             },
             _ => return self.is_post(site, request, name, args),
-        })
+        };
+        (!naming).then_some(answer).ok_or(Unserved)
     }
 
     /// What the template tag `name` prints.
@@ -268,9 +274,68 @@ impl Classic {
             "get_template_directory_uri" if args.is_empty() => {
                 Ok(Value::String(template_directory_uri(site, &self.theme.0)))
             }
-            _ => self.get_tag(scope, name, args),
+            _ => request_value(site, request, (name, args))
+                .unwrap_or_else(|| self.get_tag(scope, name, args)),
         }
     }
+}
+
+/// The values of the request an extension's `context` reads (SDK 0.6)
+/// beside the template tags, none for another name or arguments.
+fn request_value(
+    site: &dyn Site,
+    request: &Request,
+    (name, args): (&str, &[Value]),
+) -> Option<Result<Value, Unserved>> {
+    Some(match (name, args) {
+        ("get_queried_object", []) => queried_object(request),
+        ("REQUEST_URI", []) => Ok(Value::String(request.uri.clone())),
+        // `get_rest_url( null, $path )`, its path given a leading slash.
+        ("get_rest_url", [] | [Value::Null] | [Value::Null, _]) => {
+            let path = args.get(1).map(Value::to_php_string).unwrap_or_default();
+            let start = path.iter().position(|&b| b != b'/').unwrap_or(path.len());
+            let route = [&b"/"[..], path.get(start..).unwrap_or_default()].concat();
+            let links = Permalinks::of(site);
+            let route = String::from_utf8_lossy(&route);
+            Ok(Value::String(rest_url(&site.home_url(), &links, &route)))
+        }
+        // English only: another `WPLANG` is not ported.
+        ("get_locale", []) => match site.option("WPLANG") {
+            Some(locale) if !is_empty_string(&locale) => Err(Unserved),
+            _ => Ok(Value::String(b"en_US".to_vec())),
+        },
+        _ => return None,
+    })
+}
+
+/// `is_paged()`, which `set_404()` clears.
+fn paged(request: &Request) -> bool {
+    request.is_paged() && !request.not_found
+}
+
+/// `get_queried_object()`'s identifying fields: a post shown on its own,
+/// a term's or an author's archive, none elsewhere. A page for posts is not
+/// ported.
+fn queried_object(request: &Request) -> Result<Value, Unserved> {
+    let field = |key: &str, value: Value| (Key::String(key.as_bytes().to_vec()), value);
+    let id = |id: u64| Value::Int(id as i64);
+    let fields = match (&request.archive, request.posts.first()) {
+        _ if request.home && request.queried_object_id != 0 => return Err(Unserved),
+        (_, Some(post)) if request.singular => vec![
+            field("ID", id(post.id)),
+            field(
+                "post_type",
+                Value::String(post.post_type.clone().into_bytes()),
+            ),
+        ],
+        (Some(Archive::Term(taxonomy, Some(term))), _) => vec![
+            field("term_id", id(term.id)),
+            field("taxonomy", Value::String(taxonomy.name().into())),
+        ],
+        (Some(Archive::Author(_, Some(user))), _) => vec![field("ID", id(user.id))],
+        _ => return Ok(Value::Null),
+    };
+    Ok(Value::Array(fields))
 }
 
 /// `get_template_directory_uri()` of `template`: under the themes folder

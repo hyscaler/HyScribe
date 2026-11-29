@@ -25,8 +25,8 @@ use hyscribe_sdk::bindings::hyscribe::sdk::types::ValueKind;
 use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, content, cron, hooks, http, i18n,
-    json, meta, options, rest, roles, shortcodes, transients,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, content, context, cron, format, hooks,
+    http, i18n, json, meta, options, rest, roles, shortcodes, transients,
 };
 
 hyscribe_sdk::callbacks! {
@@ -88,6 +88,7 @@ hyscribe_sdk::callbacks! {
         Mailed => mailed,
         ContentEarly => content_early,
         CoreRound => core_round,
+        Context => context_round,
     }
 }
 
@@ -118,7 +119,8 @@ fn content_filter(args: Vec<Value>) -> Answer {
 /// they would have changed (straight quotes, a double hyphen, a blank line).
 fn content_early(args: Vec<Value>) -> Answer {
     match (switched().as_deref(), args.first()) {
-        (Some(on), Some(Value::Text(content))) if on != "trap" => {
+        // Off in the `context` state, whose excerpt runs the content filters.
+        (Some(on), Some(Value::Text(content))) if on != "trap" && on != "context" => {
             // False when another call took them off already, as PHP answers.
             let _ = hooks::remove_core("the_content", "wptexturize", 10);
             let _ = hooks::remove_core("the_content", "wpautop", 10);
@@ -225,16 +227,121 @@ fn body_class(args: Vec<Value>) -> Answer {
     let classes = args.into_iter().next().unwrap_or(Value::Null);
     match (switched().as_deref(), classes) {
         (Some("trap"), _) => trap(Vec::new()),
-        (Some(_), Value::Json(list)) => {
-            let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+        (Some(on), Value::Json(list)) => {
+            let added = if on == "context" {
+                context_classes()
+            } else {
+                let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+                vec!["ext-body".into(), format!("ext-n{calls}")]
+            };
             let open = list.strip_suffix(']').unwrap_or("[");
+            let added: Vec<String> = added.iter().map(|class| json::string(class)).collect();
             let comma = if open.ends_with('[') { "" } else { "," };
-            Ok(Value::Json(format!(
-                "{open}{comma}\"ext-body\",\"ext-n{calls}\"]"
-            )))
+            Ok(Value::Json(format!("{open}{comma}{}]", added.join(","))))
         }
         (_, classes) => Ok(classes),
     }
+}
+
+/// What the page context and the host's escaping answer on this page
+/// (SDK 0.6), as the plugin it stands in for adds them in its `context`
+/// state: `ext-<tag>` for each conditional tag that is true, then
+/// `ext-<name>-<hex of the answer>` for each value, `false` for none.
+fn context_classes() -> Vec<String> {
+    let tags = [
+        ("is_front_page", context::is_front_page()),
+        ("is_home", context::is_home()),
+        ("is_singular", context::is_singular(&[])),
+        ("is_singular_page", context::is_singular(&["page"])),
+        ("is_single", context::is_single()),
+        ("is_page", context::is_page()),
+        ("is_archive", context::is_archive()),
+        ("is_category", context::is_category()),
+        ("is_tag", context::is_tag()),
+        ("is_author", context::is_author()),
+        ("is_search", context::is_search()),
+        ("is_404", context::is_404()),
+        ("is_paged", context::is_paged()),
+        ("is_rtl", context::is_rtl()),
+        ("in_the_loop", context::in_the_loop()),
+    ];
+    let mut classes: Vec<String> = tags
+        .iter()
+        .filter(|(_, is)| matches!(is, Ok(true)))
+        .map(|(name, _)| format!("ext-{name}"))
+        .collect();
+    let queried = context::get_queried_object().map(|object| match object {
+        Value::Json(json) => json,
+        _ => "null".into(),
+    });
+    let id = context::get_the_id().map(|id| id.map_or("false".into(), |id| id.to_string()));
+    let html = "<a href=\"x\">'&amp;&#39;&</a>";
+    let values = [
+        ("queried", queried),
+        ("queried_id", context::get_queried_object_id().map(|id| id.to_string())),
+        ("the_id", id),
+        ("uri", context::request_uri()),
+        ("home", context::home_url("/path?x=1")),
+        ("rest", context::get_rest_url("wp/v2/posts")),
+        ("locale", context::get_locale()),
+        ("esc_html", Ok(format::esc_html(html))),
+        ("esc_attr", Ok(format::esc_attr(html))),
+        ("esc_url", format::esc_url("example.com/a b?x=1&y='2'", None)),
+        ("esc_url_script", format::esc_url("javascript:alert(1)", None)),
+        ("esc_url_ftp", format::esc_url("ftp://example.com/x", Some(&["http", "https"]))),
+        ("esc_url_own", format::esc_url("ftp://example.com/x", Some(&["ftp"]))),
+        ("strip", format::wp_strip_all_tags("<p>a</p>\n<script>x</script><b>b</b>  c", true)),
+        ("strip_kept", format::wp_strip_all_tags("<p>a</p>\n<b>b</b>", false)),
+        ("shortcodes", format::strip_shortcodes("a[gallery ids=\"1\"]b[[caption]x[/caption]]c[unknown]d")),
+        ("excerpt", format::get_the_excerpt(1)),
+        ("hash", format::wp_hash("admin1")),
+        ("avatar", format::get_avatar_url(&Value::Int(1), Some(96))),
+        ("avatar_email", format::get_avatar_url(&"Someone@Example.com".into(), None)),
+    ];
+    for (name, answer) in values {
+        let answer = answer.unwrap_or_else(|e| format!("{e:?}"));
+        let hex: String = answer.bytes().map(|b| format!("{b:02x}")).collect();
+        classes.push(format!("ext-{name}-{hex}"));
+    }
+    classes
+}
+
+/// The page context and the host's escaping and text functions (SDK 0.6),
+/// each answer, with arguments the host refuses.
+fn context_round(_: Vec<Value>) -> Answer {
+    let list = Value::Json("[1]".into());
+    rounds(&[
+        &context::is_home(),
+        &context::is_singular(&["page"]),
+        &context::is("is_page", &[Value::Json("{".into())]),
+        &context::get_queried_object_id(),
+        &context::get_queried_object(),
+        &context::get_the_id(),
+        &context::request_uri(),
+        &context::home_url("/a"),
+        &context::get_rest_url("wp/v2"),
+        &context::get_locale(),
+        &format::esc_url("a b", None),
+        &format::esc_url("x:y", Some(&["x"])),
+        &context::get("esc_url", &[Value::from("x:y"), Value::Null]),
+        &context::get("esc_url", &[list.clone()]),
+        &format::wp_strip_all_tags("<b>a</b>\n b", true),
+        &context::get("wp_strip_all_tags", &[Value::from("<b>a</b>\n")]),
+        &context::get("wp_strip_all_tags", &[list.clone()]),
+        &context::get("wp_strip_all_tags", &[list.clone(), Value::Bool(true)]),
+        &context::get("esc_url", &[list.clone(), list.clone()]),
+        &context::get("esc_url", &[list.clone(), Value::Null]),
+        &context::get("strip_shortcodes", &[list]),
+        &context::get("esc_url", &[Value::Json("{".into())]),
+        &format::strip_shortcodes("fail"),
+        &context::is("is_fail", &[]),
+        &context::get("get_fail", &[]),
+        &format::strip_shortcodes("[ext]a[gallery]"),
+        &format::get_the_excerpt(1),
+        &format::wp_hash("d"),
+        &format::get_avatar_url(&Value::Int(1), Some(96)),
+        &context::get("bytes", &[]),
+    ])
 }
 
 /// `admin_footer_text`: a span added to the text.
@@ -864,7 +971,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 72] = [
+    let steps: [&dyn Debug; 76] = [
         &options::get("ext"),
         &transients::get("ext_cache"),
         &transients::set("ext_cache", &one, 0),
@@ -937,6 +1044,10 @@ fn in_init() -> String {
         &admin::add_settings_field("x", "X", Cb::Field, "ext", "x", "1"),
         &admin::settings_fields("hyscribe_test"),
         &admin::do_settings_sections::<Guest>("hyscribe-test"),
+        &format::esc_url("x", None),
+        &format::strip_shortcodes("x"),
+        &context::is_home(),
+        &context::get_locale(),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -1013,9 +1124,13 @@ Err(SdkError::Invalid("reading is not a settings page of its own"))
 Err(SdkError::Invalid(" is not a settings page of its own"))
 Err(SdkError::Invalid("a field's arguments are an object"))
 Err(SdkError::Failed("runs in a request, not in init"))
-[]"#;
+[]
+Ok("http://x")
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 36] = [
+const FILTERS: [(&str, Cb, i32, u32); 37] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -1052,6 +1167,7 @@ const FILTERS: [(&str, Cb, i32, u32); 36] = [
     ("ext_slow", Cb::Slow, 10, 1),
     ("the_content", Cb::ContentEarly, 9, 1),
     ("ext_core", Cb::CoreRound, 10, 1),
+    ("ext_context", Cb::Context, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

@@ -2033,3 +2033,133 @@ async fn filters_and_escaping_follow_their_arguments() {
     let escaped = b"a&quot;b&lt;c &amp; d".to_vec();
     assert_eq!(answers, [escaped.clone(), escaped, b"a\"b<c & d".to_vec()]);
 }
+
+/// An extension's `context` calls (SDK 0.6) over a block theme's page: the
+/// loop's tags refused while its template renders, the theme's answers
+/// after, and the functions that read the site answering what is ported,
+/// a post only of a type the extension may read.
+#[tokio::test(flavor = "multi_thread")]
+async fn context_calls_answer_over_a_block_theme_s_page() {
+    let config = hyscribe_testkit::fixture_database();
+    let plain = site_on(&config, "").await;
+    let site = site_on(&config, "").await;
+    let site = Arc::new(crate::admin::tests::salted(
+        Arc::try_unwrap(site).ok().unwrap(),
+    ));
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let answers = tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let readable = |post_type: &str| post_type == "post";
+        let get = |name: &str, args: Vec<Value>| {
+            shown(theme.context(&ContextCall::Get(name.into(), args), &readable))
+        };
+        let is = |name: &str| {
+            shown(theme.context(
+                &ContextCall::Conditional(name.into(), Vec::new()),
+                &readable,
+            ))
+        };
+        let strip = ContextCall::StripShortcodes(b"[ext]a[gallery]b".to_vec(), vec!["ext".into()]);
+        let mut answers = vec![shown(theme.context(&strip, &readable))];
+        theme.rendered();
+        answers.push(get("get_the_ID", Vec::new()));
+        theme.begin_blocks((&site, &request));
+        answers.extend([
+            is("in_the_loop"),
+            get("get_the_ID", Vec::new()),
+            is("is_single"),
+        ]);
+        theme.rendered();
+        answers.extend([
+            is("in_the_loop"),
+            get("get_the_ID", Vec::new()),
+            is("is_admin"),
+        ]);
+        // A page named is not ported.
+        let named = ContextCall::Conditional("is_page".into(), vec![text("about")]);
+        answers.push(shown(theme.context(&named, &readable)));
+        let size = |size: Value| array(&[("size", size)]);
+        let calls = [
+            ("get_bloginfo", Vec::new()),
+            ("get_the_excerpt", vec![Value::Int(1)]),
+            ("get_the_excerpt", vec![Value::Int(2)]),
+            ("get_the_excerpt", vec![Value::Int(-1)]),
+            ("get_the_excerpt", vec![Value::Int(999)]),
+            ("wp_hash", vec![text("admin1")]),
+            ("wp_hash", vec![text("admin1"), text("auth")]),
+            ("wp_hash", vec![text("admin1"), text("nonce")]),
+            ("wp_hash", vec![text("admin1"), Value::Int(1)]),
+            ("get_avatar_url", vec![Value::Int(1)]),
+            ("get_avatar_url", vec![Value::Int(1), size(Value::Int(50))]),
+            (
+                "get_avatar_url",
+                vec![text("Someone@Example.com"), array(&[])],
+            ),
+            (
+                "get_avatar_url",
+                vec![Value::Int(1), array(&[("x", Value::Int(1))])],
+            ),
+            ("get_avatar_url", vec![Value::Int(99)]),
+            ("get_avatar_url", vec![Value::Int(-1)]),
+            ("get_avatar_url", vec![Value::Null]),
+            ("get_avatar_url", vec![Value::Int(1), Value::Int(5)]),
+        ];
+        answers.extend(calls.map(|(name, args)| get(name, args)));
+        answers.push(format!("{:?}", theme.finish()));
+        answers.push(get("get_the_ID", Vec::new()));
+        // A site without the salts `wp_hash()` signs with.
+        theme.begin_blocks((&plain, &request));
+        answers.push(get("wp_hash", vec![text("admin1")]));
+        answers
+    })
+    .await
+    .unwrap();
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into()));
+    let in_blocks = format!("{:?}", Err::<Value, String>(IN_BLOCKS.into()));
+    let no_page = format!("{:?}", Err::<Value, String>(NO_PAGE.into()));
+    let avatar = "https://secure.gravatar.com/avatar/3ced7b04cb8af8aad8864056a4efbb62ed3ad5fc5e56a89b8e55928a6cfe9ab5";
+    let email = "https://secure.gravatar.com/avatar/72497f475e4f76d0b28f57c73a084ece576d170874eba3ee2609d9afe4b71aab?s=96&d=mm&r=g";
+    let hash = "d7e674056907c8ace2f2b8968f92711c";
+    let expected = [
+        "ab",
+        &no_page,
+        &in_blocks,
+        &in_blocks,
+        "true",
+        "false",
+        "1",
+        &unserved,
+        &unserved,
+        &unserved,
+        "Welcome to WordPress. This is your first post. Edit or delete it, then start writing!",
+        &unserved,
+        &unserved,
+        &unserved,
+        hash,
+        hash,
+        &unserved,
+        &unserved,
+        &format!("{avatar}?s=96&d=mm&r=g"),
+        &format!("{avatar}?s=50&d=mm&r=g"),
+        email,
+        &unserved,
+        &unserved,
+        &unserved,
+        &unserved,
+        &unserved,
+        "Ok(())",
+        &no_page,
+        &unserved,
+    ];
+    assert_eq!(answers, expected);
+}
+
+/// An answer as text: a string as it is, a boolean or integer as PHP prints it.
+fn shown(answer: Result<Value, String>) -> String {
+    match answer {
+        Ok(Value::String(text)) => String::from_utf8_lossy(&text).into_owned(),
+        Ok(Value::Bool(is)) => is.to_string(),
+        Ok(Value::Int(n)) => n.to_string(),
+        other => format!("{other:?}"),
+    }
+}

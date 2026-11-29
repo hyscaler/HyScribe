@@ -16,10 +16,12 @@
  * - activation adds `ext_active`, and fails with a fatal error while the
  *   option `ext_hooks` is `trap` or `refuse`; deactivation deletes it
  * - `the_content` gains `<!-- ext -->` at priority 10 and, while `ext_hooks`
- *   holds any other text than `trap`, at priority 9 takes `wptexturize` and
+ *   holds any other text than `trap` or `context`, at priority 9 takes `wptexturize` and
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
- *   and `admin_footer_text` a span, each counting the request's calls
+ *   and `admin_footer_text` a span, each counting the request's calls; while
+ *   it is `context`, `body_class` gains what the page context and the
+ *   escaping functions answer instead (SDK 0.6)
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
@@ -50,6 +52,73 @@ $hyscribe_test_calls = function () {
 	return is_string( $on ) && 'trap' !== $on ? ++$calls : 0;
 };
 
+// What the page context and the escaping functions answer on this page, as
+// the extension adds them: `ext-<tag>` for each conditional tag that is
+// true, then `ext-<name>-<hex of the answer>` for each value.
+$hyscribe_test_context = function () {
+	$tags    = array(
+		'is_front_page'    => is_front_page(),
+		'is_home'          => is_home(),
+		'is_singular'      => is_singular(),
+		'is_singular_page' => is_singular( array( 'page' ) ),
+		'is_single'        => is_single(),
+		'is_page'          => is_page(),
+		'is_archive'       => is_archive(),
+		'is_category'      => is_category(),
+		'is_tag'           => is_tag(),
+		'is_author'        => is_author(),
+		'is_search'        => is_search(),
+		'is_404'           => is_404(),
+		'is_paged'         => is_paged(),
+		'is_rtl'           => is_rtl(),
+		'in_the_loop'      => in_the_loop(),
+	);
+	$classes = array();
+	foreach ( $tags as $name => $is ) {
+		if ( $is ) {
+			$classes[] = "ext-$name";
+		}
+	}
+	$object = get_queried_object();
+	if ( $object instanceof WP_Post ) {
+		$queried = wp_json_encode( array( 'ID' => $object->ID, 'post_type' => $object->post_type ) );
+	} elseif ( $object instanceof WP_Term ) {
+		$queried = wp_json_encode( array( 'term_id' => $object->term_id, 'taxonomy' => $object->taxonomy ) );
+	} elseif ( $object instanceof WP_User ) {
+		$queried = wp_json_encode( array( 'ID' => $object->ID ) );
+	} else {
+		$queried = 'null';
+	}
+	$id     = get_the_ID();
+	$html   = '<a href="x">\'&amp;&#39;&</a>';
+	$values = array(
+		'queried'        => $queried,
+		'queried_id'     => (string) get_queried_object_id(),
+		'the_id'         => false === $id ? 'false' : (string) $id,
+		'uri'            => $_SERVER['REQUEST_URI'],
+		'home'           => home_url( '/path?x=1' ),
+		'rest'           => get_rest_url( null, 'wp/v2/posts' ),
+		'locale'         => get_locale(),
+		'esc_html'       => esc_html( $html ),
+		'esc_attr'       => esc_attr( $html ),
+		'esc_url'        => esc_url( "example.com/a b?x=1&y='2'" ),
+		'esc_url_script' => esc_url( 'javascript:alert(1)' ),
+		'esc_url_ftp'    => esc_url( 'ftp://example.com/x', array( 'http', 'https' ) ),
+		'esc_url_own'    => esc_url( 'ftp://example.com/x', array( 'ftp' ) ),
+		'strip'          => wp_strip_all_tags( "<p>a</p>\n<script>x</script><b>b</b>  c", true ),
+		'strip_kept'     => wp_strip_all_tags( "<p>a</p>\n<b>b</b>", false ),
+		'shortcodes'     => strip_shortcodes( 'a[gallery ids="1"]b[[caption]x[/caption]]c[unknown]d' ),
+		'excerpt'        => get_the_excerpt( 1 ),
+		'hash'           => wp_hash( 'admin1' ),
+		'avatar'         => get_avatar_url( 1, array( 'size' => 96 ) ),
+		'avatar_email'   => get_avatar_url( 'Someone@Example.com' ),
+	);
+	foreach ( $values as $name => $value ) {
+		$classes[] = "ext-$name-" . bin2hex( $value );
+	}
+	return $classes;
+};
+
 add_filter(
 	'the_content',
 	function ( $content ) {
@@ -61,7 +130,7 @@ add_filter(
 	'the_content',
 	function ( $content ) {
 		$on = get_option( 'ext_hooks' );
-		if ( ! is_string( $on ) || 'trap' === $on ) {
+		if ( ! is_string( $on ) || in_array( $on, array( 'trap', 'context' ), true ) ) {
 			return $content;
 		}
 		remove_filter( 'the_content', 'wptexturize' );
@@ -73,7 +142,10 @@ add_filter(
 
 add_filter(
 	'body_class',
-	function ( $classes ) use ( $hyscribe_test_calls ) {
+	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context ) {
+		if ( 'context' === get_option( 'ext_hooks' ) ) {
+			return array_merge( $classes, $hyscribe_test_context() );
+		}
 		$calls = $hyscribe_test_calls();
 		return $calls ? array_merge( $classes, array( 'ext-body', "ext-n$calls" ) ) : $classes;
 	}

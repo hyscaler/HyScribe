@@ -1707,6 +1707,8 @@ fn render_page(
     reads.read_as(viewer.clone());
     let running = site.running.as_ref();
     let classic = running.and_then(|running| Some((running, running.request.templates()?)));
+    // What the extensions' `context` calls read on a block theme's page.
+    let mut extensions_read = Ok(());
     let document = if request.embed {
         lossy(&embed_page(
             &site.theme,
@@ -1728,7 +1730,15 @@ fn render_page(
         let candidates = with_page_template(&reads, request, candidates);
         // Every block theme has an index template.
         let template = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        // The extensions' `context` calls answer over the page (SDK 0.6).
+        let theme = running.map(|running| &running.theme);
+        if let Some(theme) = theme {
+            theme.begin_blocks((site, request));
+        }
         let (html, assets) = render_template(&site.theme, &reads, request, &template);
+        if let Some(theme) = theme {
+            theme.rendered();
+        }
         let classes = body_class(
             &reads,
             request,
@@ -1736,6 +1746,7 @@ fn render_page(
         );
         let head = wp_head(&site.theme, &reads, request, &assets, title.as_bytes());
         let footer = wp_footer(&reads, &assets);
+        extensions_read = theme.map_or(Ok(()), |theme| theme.finish());
         layout(
             &lossy(&head),
             &format!(
@@ -1746,7 +1757,8 @@ fn render_page(
             ),
         )
     };
-    reads.finish().map_err(extensions::Failed::Database)?;
+    let read = reads.finish().and(extensions_read);
+    read.map_err(extensions::Failed::Database)?;
     Ok(document)
 }
 

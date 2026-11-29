@@ -276,6 +276,140 @@ fn page_numbers_are_dropped_only_with_digits() {
     assert_eq!(without(b"x/3/"), b"x/3/");
 }
 
+/// The values an extension's `context` reads beside the theme's tags
+/// (SDK 0.6): the queried object's fields, the request URI, the REST URL
+/// and the locale; a conditional tag naming a post, term or taxonomy and a
+/// 404's page number are not taken as a page's.
+#[test]
+fn the_page_context_answers_its_values() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let get = |site: &Fixture, request: &Request, name: &str, args: &[Value]| {
+        let scope = Scope {
+            theme: &theme,
+            site,
+            request,
+            supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
+        };
+        classic().get(&scope, name, args)
+    };
+    let site = Fixture::default();
+    let fields = |fields: &[(&str, Value)]| {
+        let fields = fields
+            .iter()
+            .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value.clone()));
+        Ok(Value::Array(fields.collect()))
+    };
+    let queried = |request: &Request| get(&site, request, "get_queried_object", &[]);
+    let single = Request {
+        singular: true,
+        posts: vec![post(4, "page")],
+        ..Request::default()
+    };
+    let page = [("ID", Value::Int(4)), ("post_type", text("page"))];
+    assert_eq!(queried(&single), fields(&page));
+    let listed = Request {
+        posts: vec![post(4, "page")],
+        ..Request::default()
+    };
+    assert_eq!(queried(&listed), Ok(Value::Null));
+    let term = Term {
+        id: 3,
+        ..Term::default()
+    };
+    let archive = |archive| Request {
+        archive: Some(archive),
+        posts: vec![post(4, "post")],
+        ..Request::default()
+    };
+    let tagged = archive(Archive::Term(Taxonomy::Tag, Some(term)));
+    let tag = [("term_id", Value::Int(3)), ("taxonomy", text("post_tag"))];
+    assert_eq!(queried(&tagged), fields(&tag));
+    assert_eq!(
+        queried(&archive(Archive::Term(Taxonomy::Tag, None))),
+        Ok(Value::Null)
+    );
+    let user = hyscribe_model::User {
+        id: 5,
+        ..hyscribe_model::User::default()
+    };
+    let author = archive(Archive::Author(5, Some(user)));
+    assert_eq!(queried(&author), fields(&[("ID", Value::Int(5))]));
+    assert_eq!(queried(&archive(Archive::Author(5, None))), Ok(Value::Null));
+    let posts_page = Request {
+        home: true,
+        queried_object_id: 9,
+        ..Request::default()
+    };
+    assert_eq!(queried(&posts_page), Err(Unserved));
+    let home = Request {
+        home: true,
+        ..Request::default()
+    };
+    assert_eq!(queried(&home), Ok(Value::Null));
+    assert_eq!(
+        get(&site, &home, "get_queried_object", &[Value::Null]),
+        Err(Unserved)
+    );
+    let asked = Request {
+        uri: b"/?p=1".to_vec(),
+        ..Request::default()
+    };
+    assert_eq!(get(&site, &asked, "REQUEST_URI", &[]), Ok(text("/?p=1")));
+    let rest = |site: &Fixture, args: &[Value]| get(site, &home, "get_rest_url", args);
+    let plain = |route: &str| Ok(text(&format!("/index.php?rest_route={route}")));
+    assert_eq!(rest(&site, &[]), plain("/"));
+    assert_eq!(rest(&site, &[Value::Null]), plain("/"));
+    assert_eq!(
+        rest(&site, &[Value::Null, text("//wp/v2")]),
+        plain("/wp/v2")
+    );
+    assert_eq!(rest(&site, &[Value::Null, text("wp/")]), plain("/wp/"));
+    assert_eq!(rest(&site, &[Value::Int(1)]), Err(Unserved));
+    let mut pretty = Fixture::default();
+    pretty
+        .options
+        .insert("permalink_structure", b"/%postname%/");
+    assert_eq!(
+        rest(&pretty, &[Value::Null, text("wp/v2")]),
+        Ok(text("/wp-json/wp/v2"))
+    );
+    let locale = |site: &Fixture| get(site, &home, "get_locale", &[]);
+    assert_eq!(locale(&site), Ok(text("en_US")));
+    let mut english = Fixture::default();
+    english.options.insert("WPLANG", b"");
+    assert_eq!(locale(&english), Ok(text("en_US")));
+    let mut french = Fixture::default();
+    french.options.insert("WPLANG", b"fr_FR");
+    assert_eq!(locale(&french), Err(Unserved));
+    assert_eq!(
+        get(&site, &home, "get_locale", &[Value::Null]),
+        Err(Unserved)
+    );
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    for name in ["is_single", "is_page", "is_category", "is_tag", "is_tax"] {
+        assert_eq!(is(&single, name, &[text("about")]), Err(Unserved), "{name}");
+        assert_eq!(
+            is(&single, name, &[text("")]),
+            Ok(name == "is_page"),
+            "{name}"
+        );
+    }
+    assert_eq!(is(&single, "is_singular", &[text("page")]), Ok(true));
+    let paged = |not_found| Request {
+        paged: 2,
+        not_found,
+        ..Request::default()
+    };
+    assert_eq!(is(&paged(false), "is_paged", &[]), Ok(true));
+    assert_eq!(is(&paged(true), "is_paged", &[]), Ok(false));
+    assert_eq!(is(&paged(true), "is_404", &[]), Ok(true));
+    assert_eq!(is(&paged(false), "is_404", &[]), Ok(false));
+}
+
 /// A post in no category lists `Uncategorized`, as `get_the_category_list()`
 /// does.
 #[test]

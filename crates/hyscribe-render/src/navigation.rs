@@ -30,6 +30,7 @@ use crate::template::Renderer;
 mod classic;
 
 use classic::Conversion;
+pub(crate) use classic::has_location;
 pub use classic::{Classic, NavMenu, NavMenuArgs, Printed, wp_nav_menu};
 
 /// What `WP_Navigation_Fallback::get_fallback()` finds or makes, for a

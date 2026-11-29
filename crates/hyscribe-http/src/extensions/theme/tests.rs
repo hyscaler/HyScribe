@@ -11,8 +11,70 @@ use crate::tests::classic::{page_of, site_on};
 /// PHP's answers, `reference/theme-tags/golden.sh`.
 const GOLDEN: &str = include_str!("../../../tests/golden/theme-tags-hello-elementor.tsv");
 
-/// The class Hello's own `body_class` filter adds, which its port answers.
-const HELLO_CLASS: &str = " hello-elementor-default";
+/// PHP's answers for Twenty Twenty-One, `reference/theme-tags/golden.sh`.
+const TT1_GOLDEN: &str = include_str!("../../../tests/golden/theme-tags-twentytwentyone.tsv");
+
+/// What a theme registers that the tags of `tags.php` read, and the tags
+/// whose answers are the theme's own templates, which are not compared.
+struct Setup {
+    calls: Vec<ThemeCall>,
+    locations: &'static [&'static str],
+    sidebars: &'static [&'static str],
+    own: &'static [&'static str],
+}
+
+/// Hello's menu locations; it registers no sidebar.
+fn hello_setup() -> Setup {
+    let menus = vec![
+        ("menu-1".into(), "Header".into()),
+        ("menu-2".into(), "Footer".into()),
+    ];
+    Setup {
+        calls: vec![ThemeCall::NavMenus(menus)],
+        locations: &["menu-1", "menu-2"],
+        sidebars: &[],
+        own: &[],
+    }
+}
+
+/// Twenty Twenty-One's menu locations and footer sidebar; its
+/// `comments.php` is its own.
+fn tt1_setup() -> Setup {
+    let menus = vec![
+        ("primary".into(), "Primary menu".into()),
+        ("footer".into(), "Secondary menu".into()),
+    ];
+    let sidebar = array(&[
+        ("name", text("Footer")),
+        ("id", text("sidebar-1")),
+        (
+            "description",
+            text("Add widgets here to appear in your footer."),
+        ),
+        (
+            "before_widget",
+            text("<section id=\"%1$s\" class=\"widget %2$s\">"),
+        ),
+        ("after_widget", text("</section>")),
+        ("before_title", text("<h2 class=\"widget-title\">")),
+        ("after_title", text("</h2>")),
+    ]);
+    let logo = array(&[
+        ("height", Value::Int(0)),
+        ("flex-width", Value::Bool(true)),
+        ("unlink-homepage-logo", Value::Bool(true)),
+    ]);
+    Setup {
+        calls: vec![
+            ThemeCall::NavMenus(menus),
+            ThemeCall::Sidebar(sidebar),
+            ThemeCall::AddSupport("custom-logo".into(), vec![logo]),
+        ],
+        locations: &["primary", "footer"],
+        sidebars: &["sidebar-1"],
+        own: &["comments_template"],
+    }
+}
 
 fn text(s: &str) -> Value {
     Value::String(s.as_bytes().to_vec())
@@ -273,7 +335,7 @@ fn more_tags(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
 /// The tags of `reference/theme-tags/tags.php` over the page being
 /// rendered, in its order; the loop's IDs are the request's posts it went
 /// through.
-fn tags(theme: &Theme, request: &Request) -> Vec<(String, Vec<u8>)> {
+fn tags(theme: &Theme, request: &Request, setup: &Setup) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let names = [
         "is_home",
@@ -357,7 +419,201 @@ fn tags(theme: &Theme, request: &Request) -> Vec<(String, Vec<u8>)> {
         out.push((format!("the_custom_logo:{part}"), told(theme, logo.clone())));
     }
     more_tags(theme, &mut out);
+    interface_tags(theme, setup, &mut out);
     out
+}
+
+/// The tags `tags.php` records last, with the arguments Twenty
+/// Twenty-One's templates give them.
+fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>) {
+    macro_rules! put {
+        ($name:expr, $call:expr $(,)?) => {
+            out.push(($name, told(theme, $call)))
+        };
+    }
+    let call = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    let is = |name: &str, args: Vec<Value>| ThemeCall::Conditional(name.into(), args);
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let at = |name: &str| format!("post:{id}:{name}");
+        put!(at("get_the_date"), get("get_the_date", &[]));
+        put!(
+            at("get_the_date:w3c"),
+            get("get_the_date", &["Y-m-d\\TH:i:sP"])
+        );
+        put!(at("get_the_author"), get("get_the_author", &[]));
+        let fields = [
+            "description",
+            "ID",
+            "display_name",
+            "nicename",
+            "login",
+            "first_name",
+            "last_name",
+            "url",
+        ];
+        for field in fields {
+            let meta = get("get_the_author_meta", &[field]);
+            put!(at(&format!("get_the_author_meta:{field}")), meta);
+        }
+        let author = theme.answer(&get("get_the_author_meta", &["ID"])).unwrap();
+        put!(
+            at("get_author_posts_url"),
+            call("get_author_posts_url", vec![author])
+        );
+        let title = String::from_utf8(told(theme, get("get_the_title", &[]))).unwrap();
+        let edit = format!("Edit <span class=\"screen-reader-text\">{title}</span>");
+        let edit = print(
+            "edit_post_link",
+            &[edit.as_str(), "<span class=\"edit-link\">", "</span>"],
+        );
+        put!(at("edit_post_link"), edit);
+        put!(at("has_category"), is("has_category", Vec::new()));
+        let separator = told(theme, print("wp_get_list_item_separator", &[]));
+        let separator = Value::String(separator);
+        let categories = call("get_the_category_list", vec![separator.clone()]);
+        put!(at("get_the_category_list"), categories);
+        let list = get("get_the_category_list", &[]);
+        put!(at("get_the_category_list:list"), list);
+        let tags = call("get_the_tag_list", vec![text(""), separator]);
+        put!(at("get_the_tag_list"), tags);
+        put!(
+            at("the_post_thumbnail"),
+            print("the_post_thumbnail", &["post-thumbnail"])
+        );
+        let unloaded = vec![
+            text("post-thumbnail"),
+            array(&[("loading", Value::Bool(false))]),
+        ];
+        put!(
+            at("the_post_thumbnail:unloaded"),
+            call("the_post_thumbnail", unloaded)
+        );
+        put!(at("pings_open"), is("pings_open", Vec::new()));
+        let navigation = array(&[
+            (
+                "next_text",
+                text("<p class=\"meta-nav\">Next post</p><p class=\"post-title\">%title</p>"),
+            ),
+            (
+                "prev_text",
+                text("<p class=\"meta-nav\">Previous post</p><p class=\"post-title\">%title</p>"),
+            ),
+        ]);
+        put!(
+            at("the_post_navigation"),
+            call("the_post_navigation", vec![navigation])
+        );
+        let same = array(&[
+            ("in_same_term", Value::Bool(true)),
+            ("screen_reader_text", text("Around")),
+        ]);
+        put!(
+            at("the_post_navigation:same"),
+            call("the_post_navigation", vec![same])
+        );
+    }
+    for location in setup.locations.iter().chain(&["nope"]) {
+        let has = is("has_nav_menu", vec![text(location)]);
+        put!(format!("has_nav_menu:{location}"), has);
+    }
+    for location in setup.locations {
+        let args = array(&[
+            ("theme_location", text(location)),
+            ("fallback_cb", Value::Bool(false)),
+        ]);
+        put!(
+            format!("wp_nav_menu:print:{location}"),
+            call("wp_nav_menu", vec![args])
+        );
+    }
+    let primary = array(&[
+        ("theme_location", text("primary")),
+        ("menu_class", text("menu-wrapper")),
+        ("container_class", text("primary-menu-container")),
+        (
+            "items_wrap",
+            text("<ul id=\"primary-menu-list\" class=\"%2$s\">%3$s</ul>"),
+        ),
+        ("fallback_cb", Value::Bool(false)),
+    ]);
+    put!(
+        "wp_nav_menu:print:primary-menu".into(),
+        call("wp_nav_menu", vec![primary])
+    );
+    let footer = array(&[
+        ("theme_location", text("footer")),
+        ("items_wrap", text("%3$s")),
+        ("container", Value::Bool(false)),
+        ("depth", Value::Int(1)),
+        ("link_before", text("<span>")),
+        ("link_after", text("</span>")),
+        ("fallback_cb", Value::Bool(false)),
+    ]);
+    put!(
+        "wp_nav_menu:print:footer-menu".into(),
+        call("wp_nav_menu", vec![footer])
+    );
+    let mut sidebars: Vec<&str> = setup.sidebars.to_vec();
+    for index in ["sidebar-1", "sidebar-2", "nope"] {
+        if !sidebars.contains(&index) {
+            sidebars.push(index);
+        }
+    }
+    for index in &sidebars {
+        let active = is("is_active_sidebar", vec![text(index)]);
+        put!(format!("is_active_sidebar:{index}"), active);
+    }
+    let active = is("is_active_sidebar", vec![Value::Int(1)]);
+    put!("is_active_sidebar:1".into(), active);
+    for index in &sidebars {
+        put!(
+            format!("dynamic_sidebar:{index}"),
+            print("dynamic_sidebar", &[*index])
+        );
+    }
+    let uri = print("get_template_directory_uri", &[]);
+    put!("get_template_directory_uri".into(), uri);
+    let id = print("wp_unique_id", &["search-form-"]);
+    put!("wp_unique_id:search-form-".into(), id);
+    put!("wp_unique_id".into(), print("wp_unique_id", &[]));
+    put!(
+        "the_posts_pagination".into(),
+        print("the_posts_pagination", &[])
+    );
+    let pagination = array(&[
+        ("before_page_number", text("Page ")),
+        ("mid_size", Value::Int(0)),
+        (
+            "prev_text",
+            text(
+                "<span class=\"nav-prev-text\">Newer <span class=\"nav-short\">posts</span></span>",
+            ),
+        ),
+        (
+            "next_text",
+            text(
+                "<span class=\"nav-next-text\">Older <span class=\"nav-short\">posts</span></span>",
+            ),
+        ),
+    ]);
+    let pagination = call("the_posts_pagination", vec![pagination]);
+    put!("the_posts_pagination:tt1".into(), pagination);
+    let all = array(&[
+        ("show_all", Value::Bool(true)),
+        ("prev_next", Value::Bool(false)),
+        ("add_fragment", text("#x")),
+        ("aria_current", text("step")),
+        ("screen_reader_text", text("Pages")),
+        ("type", text("array")),
+        ("after_page_number", text(".")),
+    ]);
+    let all = call("the_posts_pagination", vec![all]);
+    put!("the_posts_pagination:all".into(), all);
+    let ends = array(&[("end_size", Value::Int(0)), ("mid_size", Value::Int(-1))]);
+    let ends = call("the_posts_pagination", vec![ends]);
+    put!("the_posts_pagination:ends".into(), ends);
 }
 
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
@@ -374,23 +630,31 @@ fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
 /// `reference/theme-tags/authors.list` with author archives on.
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_s_tags_answer_as_php() {
+    tags_answer_as_php(GOLDEN, &hello_setup()).await;
+}
+
+/// Twenty Twenty-One's template tags answer as PHP answers them, on the
+/// pages and with the content Hello's do.
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_twenty_one_s_tags_answer_as_php() {
+    tags_answer_as_php(TT1_GOLDEN, &tt1_setup()).await;
+}
+
+/// The tags of `golden`'s pages answer as PHP answered them, with the
+/// theme set up as `setup` says.
+async fn tags_answer_as_php(golden: &str, setup: &Setup) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = with_content().await;
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
     let (mut failures, mut pages) = (Vec::new(), 0);
-    let mut lines = GOLDEN.lines().peekable();
+    let mut lines = golden.lines().peekable();
     while let Some(line) = lines.next() {
         let fields: Vec<&str> = line.strip_prefix("page\t").unwrap().split('\t').collect();
         let mut expected = Vec::new();
         while let Some(tag) = lines.peek().and_then(|l| l.strip_prefix("tag\t")) {
             let (name, value) = tag.split_once('\t').unwrap();
             lines.next();
-            let mut value = hyscribe_testkit::unhex(value);
-            if name == "body_class" {
-                let class = String::from_utf8(value).unwrap();
-                value = class.replace(HELLO_CLASS, "").into_bytes();
-            }
-            expected.push((name.to_string(), value));
+            expected.push((name.to_string(), hyscribe_testkit::unhex(value)));
         }
         let path = String::from_utf8(hyscribe_testkit::unhex(fields[1])).unwrap();
         if expected.is_empty() {
@@ -416,6 +680,11 @@ async fn hello_s_tags_answer_as_php() {
             failures.push(format!("{} {path}: no page", fields[0]));
             continue;
         };
+        let calls = setup.calls.clone();
+        let replay = Setup {
+            calls: Vec::new(),
+            ..*setup
+        };
         let got = tokio::task::spawn_blocking(move || {
             let theme = Theme::default();
             let support = ThemeCall::AddSupport("responsive-embeds".into(), Vec::new());
@@ -423,15 +692,23 @@ async fn hello_s_tags_answer_as_php() {
             assert_eq!(theme.answer(&support), Ok(Value::Null));
             let support = ThemeCall::AddSupport("post-thumbnails".into(), Vec::new());
             assert_eq!(theme.answer(&support), Ok(Value::Null));
+            for call in &calls {
+                assert!(theme.answer(call).is_ok());
+            }
             theme.begin((&site, &request), &hello_files(), ("", None));
-            let got = tags(&theme, &request);
+            let got = tags(&theme, &request, &replay);
             assert!(theme.end(Ok(Vec::new())).is_ok());
             got
         })
         .await
         .unwrap();
         for ((name, php), (_, ours)) in expected.iter().zip(&got) {
-            if php != ours {
+            let own = setup.own.iter().any(|own| name.ends_with(own));
+            // The comment pages the latest comments block links to after
+            // `comments_template()` over paged comments are not ported.
+            let paged =
+                fields[0].contains("page_comments=1") && name.starts_with("dynamic_sidebar");
+            if php != ours && !own && !paged {
                 failures.push(format!(
                     "{} {path} {name}:\n  php:  {}\n  ours: {}",
                     fields[0],
@@ -443,8 +720,18 @@ async fn hello_s_tags_answer_as_php() {
         assert_eq!(expected.len(), got.len(), "{path}");
         pages += 1;
     }
-    assert_eq!(pages, 143);
+    assert_eq!(pages, 146);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The tag `name` that `golden` recorded on the page of `options` and `path`.
+fn golden_tag(golden: &str, (options, path): (&str, &str), name: &str) -> String {
+    let hex: String = path.bytes().map(|b| format!("{b:02x}")).collect();
+    let page = format!("page\t{options}\t{hex}\t");
+    let mut lines = golden.lines().skip_while(|line| !line.starts_with(&page));
+    let tag = format!("tag\t{name}\t");
+    let value = lines.find_map(|line| line.strip_prefix(&tag)).unwrap();
+    String::from_utf8(hyscribe_testkit::unhex(value)).unwrap()
 }
 
 /// The page `path` of the default install with Hello active.
@@ -642,7 +929,15 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
     assert_eq!(response.status(), 200);
     let page = crate::admin::tests::page_of(response).await;
     let classes = "home blog wp-theme-hyscribe-theme";
-    assert_eq!(page, format!("<body class=\"{classes}\">front</body>"));
+    // The sidebar the theme's `widgets_init` registered, with the default
+    // install's widgets, as PHP prints Twenty Twenty-One's.
+    let options = "_tags=content&template=twentytwentyone&stylesheet=twentytwentyone";
+    let at = (options, "/?preview=true");
+    let sidebar = golden_tag(TT1_GOLDEN, at, "dynamic_sidebar:sidebar-1");
+    assert_eq!(
+        page,
+        format!("<body class=\"{classes}\">front{sidebar}</body>")
+    );
     // A theme that faults answers PHP's critical error page.
     let fatal = GOLDEN_HEAD
         .lines()
@@ -1021,6 +1316,7 @@ fn setup_calls_are_taken_as_php_takes_them() {
     let calls = [
         ThemeCall::NavMenus(vec![("menu-1".into(), "Header".into())]),
         ThemeCall::NavMenus(vec![("menu-2".into(), "Footer".into())]),
+        ThemeCall::NavMenus(vec![("menu-1".into(), "Again".into())]),
         ThemeCall::EditorStyle(vec!["assets/css/editor-styles.css".into()]),
         ThemeCall::ContentWidth(800),
     ];
@@ -1028,6 +1324,7 @@ fn setup_calls_are_taken_as_php_takes_them() {
         assert_eq!(theme.answer(&call), Ok(Value::Null));
     }
     assert_eq!(lock(&theme.0).supports, ["menus", "editor-style"]);
+    assert_eq!(lock(&theme.0).menus, ["menu-1", "menu-2"]);
     let admin = ThemeCall::Conditional("is_admin".into(), Vec::new());
     assert_eq!(theme.answer(&admin), Ok(Value::Bool(false)));
     assert_eq!(Theme::new(true).answer(&admin), Ok(Value::Bool(true)));
@@ -1122,6 +1419,10 @@ async fn is_author_naming_an_author_is_refused() {
     let named = || ThemeCall::Conditional("is_author".into(), vec![text("admin")]);
     let answers = on_page(&site, "/?author=1", (true, false), vec![named()]).await;
     assert_eq!(answers, [unserved]);
+    // Before the loop, `$authordata` is the queried author.
+    let author = vec![get("get_the_author", &[])];
+    let answers = on_page(&site, "/?author=1", (true, false), author).await;
+    assert_eq!(answers, [b"admin".to_vec()]);
     let answers = on_page(&site, "/?cat=1", (true, false), vec![named()]).await;
     assert_eq!(answers, [b"false".to_vec()]);
     // `$authordata` is the queried author's, none for ID 0, until
@@ -1281,6 +1582,8 @@ async fn tags_refuse_what_is_not_ported() {
         "get_post_type",
         "get_comments_number",
         "get_the_post_thumbnail",
+        "get_the_tag_list",
+        "get_the_category_list",
     ] {
         calls.push(get(name, &[]));
     }
@@ -1311,6 +1614,282 @@ async fn tags_refuse_what_is_not_ported() {
     ];
     let answers = on_page(&content, "/", (true, true), calls).await;
     assert_eq!((&answers[2][..], &answers[4][..]), (&b"964"[..], &b"1"[..]));
+}
+
+/// Sidebars found by name or ID print their widgets in their own markup,
+/// a widget no one registers skipped and one whose instance is `false`
+/// printing nothing; widgets and markup not ported, and the other tags'
+/// arguments not ported, answer not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn sidebars_and_meta_follow_their_arguments() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let widgets = "a:6:{s:4:\"wide\";a:3:{i:0;s:7:\"block-2\";i:1;s:6:\"nope-3\";i:2;s:10:\"archives-2\";}\
+        s:5:\"empty\";a:1:{i:0;s:6:\"text-2\";}s:3:\"rss\";a:1:{i:0;s:5:\"rss-2\";}\
+        s:3:\"bad\";a:1:{i:0;s:7:\"block-2\";}s:4:\"badw\";a:1:{i:0;s:7:\"block-2\";}\
+        s:5:\"blank\";a:0:{}}";
+    let db = content_db(&format!(
+        "UPDATE wp_options SET option_value = '{widgets}' WHERE option_name = 'sidebars_widgets';
+        UPDATE wp_options SET option_value = 'a:1:{{i:2;b:0;}}' WHERE option_name = 'widget_text';
+        UPDATE wp_options SET option_value = 'a:1:{{i:2;a:0:{{}}}}' WHERE option_name = 'widget_rss';
+        UPDATE wp_options SET option_value = 'a:1:{{i:2;a:1:{{s:8:\"dropdown\";i:1;}}}}' WHERE option_name = 'widget_archives';"
+    ))
+    .await;
+    let options = "template=hello-elementor&stylesheet=hello-elementor";
+    let site = site_on(&db, options).await;
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    let sidebar = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(&str, Value)> = pairs.iter().map(|(k, v)| (*k, text(v))).collect();
+        ThemeCall::Sidebar(array(&pairs))
+    };
+    let raw = |name: &str, args: Vec<Value>| ThemeCall::Print(name.into(), args);
+    let wide = [
+        ("name", "Wide Area"),
+        ("id", "wide"),
+        ("class", "c"),
+        ("before_sidebar", "<div id=\"%1$s\" class=\"%2$s\">"),
+        ("after_sidebar", "</div>"),
+    ];
+    let calls = vec![
+        ThemeCall::Sidebar(Value::Int(1)),
+        sidebar(&[("id", "wide")]),
+        sidebar(&[]),
+        sidebar(&wide),
+        sidebar(&[("id", "empty")]),
+        sidebar(&[("id", "rss")]),
+        sidebar(&[("id", "bad"), ("before_sidebar", "%3$s")]),
+        sidebar(&[("id", "badw"), ("before_widget", "%3$s")]),
+        sidebar(&[("id", "blank")]),
+        print("dynamic_sidebar", &["Wide Area"]),
+        raw("dynamic_sidebar", vec![Value::Int(1)]),
+        print("dynamic_sidebar", &["empty"]),
+        print("dynamic_sidebar", &["rss"]),
+        print("dynamic_sidebar", &["bad"]),
+        print("dynamic_sidebar", &["badw"]),
+        print("dynamic_sidebar", &["blank"]),
+        print("dynamic_sidebar", &[]),
+        ThemeCall::ThePost,
+        ThemeCall::Conditional("is_active_sidebar".into(), Vec::new()),
+        ThemeCall::Conditional("has_nav_menu".into(), Vec::new()),
+        get("get_the_date", &["U"]),
+        get("wp_unique_id", &["a", "b"]),
+        get("get_the_tag_list", &["", ", ", "", "x"]),
+        get("get_the_category_list", &[", ", "", "x"]),
+        get("get_template_directory_uri", &["x"]),
+        get("get_the_author_meta", &["nickname"]),
+        ThemeCall::Get(
+            "get_author_posts_url".into(),
+            vec![Value::Int(1), text("x")],
+        ),
+        get("get_the_category_list", &[", ", "single"]),
+        raw(
+            "the_post_thumbnail",
+            vec![text("large"), array(&[("width", Value::Int(1))])],
+        ),
+        raw(
+            "the_post_thumbnail",
+            vec![text("large"), Value::Array(vec![(Key::Int(0), text("x"))])],
+        ),
+        raw("the_post_thumbnail", vec![text("large"), Value::Int(3)]),
+        raw(
+            "the_post_navigation",
+            vec![array(&[("excluded_terms", text("3"))])],
+        ),
+        raw("the_post_navigation", vec![array(&[("nope", text("3"))])]),
+        raw("the_post_navigation", vec![Value::Int(1)]),
+    ];
+    let answers = on_page(&site, "/?p=1", (true, true), calls).await;
+    let answers: Vec<String> = answers
+        .iter()
+        .map(|answer| String::from_utf8_lossy(answer).into_owned())
+        .collect();
+    let unserved = String::from_utf8(unserved).unwrap();
+    assert_eq!(
+        answers[..9],
+        [
+            &unserved,
+            "wide",
+            "sidebar-2",
+            "wide",
+            "empty",
+            "rss",
+            "bad",
+            "badw",
+            "blank"
+        ]
+    );
+    let shown = &answers[9];
+    assert!(shown.starts_with("<div id=\"wide\" class=\"c\"><li id=\"block-2\" class=\"widget widget_block widget_search\"><form role=\"search\""), "{shown}");
+    assert!(
+        shown.contains("</form></li>\n<li id=\"archives-2\" class=\"widget widget_archive\">"),
+        "{shown}"
+    );
+    assert!(shown.contains("archives-dropdown-2") && shown.ends_with("</li>\n</div>"));
+    assert_eq!(
+        answers[10..17],
+        ["", "", &unserved, &unserved, &unserved, "", &unserved]
+    );
+    assert_eq!(answers[17], "Ok(Null)");
+    assert_eq!(answers[18..], vec![unserved.clone(); answers.len() - 18]);
+    // A label of its own, and no post to navigate from.
+    let labelled = array(&[("aria_label", text("Near"))]);
+    let calls = vec![raw("the_post_navigation", vec![labelled])];
+    assert_eq!(on_page(&site, "/?p=1", (true, true), calls).await, [b""]);
+    // Without a global post the date is false and the author's meta empty,
+    // the list separator English's; a post's unset date is false too.
+    let calls = vec![
+        get("get_the_date", &[]),
+        ThemeCall::Get(
+            "get_the_author_meta".into(),
+            vec![text("ID"), Value::Bool(false)],
+        ),
+        print("wp_get_list_item_separator", &[]),
+    ];
+    let answers = on_page(&site, "/?p=3", (true, true), calls).await;
+    assert_eq!(answers, [b"false".to_vec(), Vec::new(), b", ".to_vec()]);
+    let undated = Request {
+        posts: vec![hyscribe_model::Post {
+            id: 1,
+            date: "0000-00-00 00:00:00".into(),
+            ..hyscribe_model::Post::default()
+        }],
+        ..Request::default()
+    };
+    let calls = vec![get("get_the_date", &[])];
+    let answers = on_request(&site, undated, (true, true), calls).await;
+    assert_eq!(answers, [b"false".to_vec()]);
+    // A pagination of a type not ported, an argument not ported, and a
+    // navigation template a filter breaks.
+    let request = Request {
+        uri: b"/?paged=2".to_vec(),
+        paged: 2,
+        max_pages: 3,
+        ..Request::default()
+    };
+    let calls = vec![
+        raw(
+            "the_posts_pagination",
+            vec![array(&[("type", text("list"))])],
+        ),
+        raw("the_posts_pagination", vec![array(&[("base", text("x"))])]),
+        raw("the_posts_pagination", vec![text("x")]),
+    ];
+    let answers = on_request(&site, request.clone(), (true, true), calls).await;
+    assert_eq!(answers, vec![unserved.clone().into_bytes(); 3]);
+    // `_navigation_markup()` names an empty screen reader text, and labels
+    // the navigation with it where the label is empty.
+    let calls = vec![
+        raw(
+            "the_posts_pagination",
+            vec![array(&[("screen_reader_text", text(""))])],
+        ),
+        raw(
+            "the_posts_pagination",
+            vec![array(&[("aria_label", text(""))])],
+        ),
+        raw(
+            "the_posts_pagination",
+            vec![array(&[
+                ("screen_reader_text", text("Pages")),
+                ("aria_label", text("Nav")),
+            ])],
+        ),
+    ];
+    let answers = on_request(&site, request.clone(), (true, true), calls).await;
+    let starts = |label: &str, text: &str| {
+        format!(
+            "\n\t<nav class=\"navigation pagination\" aria-label=\"{label}\">\n\t\t<h2 class=\"screen-reader-text\">{text}</h2>"
+        )
+    };
+    let answers: Vec<String> = answers
+        .iter()
+        .map(|a| String::from_utf8_lossy(a).into())
+        .collect();
+    assert!(
+        answers[0].starts_with(&starts("Posts pagination", "Posts navigation")),
+        "{}",
+        answers[0]
+    );
+    assert!(
+        answers[1].starts_with(&starts("Posts pagination", "Posts pagination")),
+        "{}",
+        answers[1]
+    );
+    assert!(
+        answers[2].starts_with(&starts("Nav", "Pages")),
+        "{}",
+        answers[2]
+    );
+    let broken = [("navigation_markup_template", text("%5$s"))];
+    let site = site.clone();
+    let (answers, _) = tokio::task::spawn_blocking(move || {
+        hyscribe_testkit::hooks::recorded(&broken, || {
+            let theme = Theme::default();
+            theme.begin((&site, &request), &hello_files(), ("", None));
+            let answer = told(&theme, print("the_posts_pagination", &[]));
+            assert!(theme.end(Ok(Vec::new())).is_ok());
+            answer
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(answers, unserved.clone().into_bytes());
+    // The comments' navigation too, over paged comments.
+    let options =
+        "template=hello-elementor&stylesheet=hello-elementor&page_comments=1&comments_per_page=1";
+    let site = site_on(&with_content().await, options).await;
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let broken = [("navigation_markup_template", text("%5$s"))];
+    let (answers, _) = tokio::task::spawn_blocking(move || {
+        hyscribe_testkit::hooks::recorded(&broken, || {
+            let theme = Theme::default();
+            theme.begin((&site, &request), &hello_files(), ("", None));
+            assert_eq!(told(&theme, print("comments_template", &[])), b"");
+            // A location the theme did not register has no menu, though one
+            // is assigned to it.
+            let menus = vec![("menu-1".into(), "Header".into())];
+            assert_eq!(theme.answer(&ThemeCall::NavMenus(menus)), Ok(Value::Null));
+            let has =
+                |location| ThemeCall::Conditional("has_nav_menu".into(), vec![text(location)]);
+            assert_eq!(told(&theme, has("menu-1")), b"true");
+            assert_eq!(told(&theme, has("menu-2")), b"false");
+            let answer = told(&theme, print("the_comments_navigation", &[]));
+            assert!(theme.end(Ok(Vec::new())).is_ok());
+            answer
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(answers, unserved.into_bytes());
+}
+
+/// The page's tags check who views it: a logged in user's edit link is not
+/// ported, a visitor's is nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_check_who_views_the_page() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::tests::private_views::database().await;
+    let site = crate::tests::private_views::site(&db, dir.path(), "").await;
+    let cookie = crate::tests::private_views::logged_in(&site, "admin").await;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(axum::http::header::COOKIE, cookie.parse().unwrap());
+    let viewer = crate::viewer::current(&site, &headers, false).await;
+    assert!(viewer.is_some());
+    let (request, _, _) = page_of(&site, "/?p=1").await.unwrap();
+    let answers = tokio::task::spawn_blocking(move || {
+        [None, viewer].map(|viewer| {
+            let theme = Theme::default();
+            theme.view_as(viewer);
+            theme.begin((&site, &request), &hello_files(), ("", None));
+            let answer = told(&theme, print("edit_post_link", &[]));
+            assert!(theme.end(Ok(Vec::new())).is_ok());
+            answer
+        })
+    })
+    .await
+    .unwrap();
+    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
+    assert_eq!(answers, [Vec::new(), unserved]);
 }
 
 /// `get_pagenum_link()` under pretty permalinks keeps the query and drops
@@ -1351,6 +1930,55 @@ async fn page_links_follow_pretty_permalinks() {
     .await;
     let path = "http://127.0.0.1:8081/category/x/page/2";
     assert_eq!(answers, [format!("<a href=\"{path}\" >p</a>").into_bytes()]);
+    // Page links without a slash at the end, as the structure has none.
+    let calls = vec![print("the_posts_pagination", &[])];
+    let answers = on_request(&site, request("/category/x/page/3/"), (true, true), calls).await;
+    let link = |n: u64| match n {
+        1 => "http://127.0.0.1:8081/category/x/".to_string(),
+        n => format!("http://127.0.0.1:8081/category/x/page/{n}"),
+    };
+    let links = [
+        format!(
+            "<a class=\"prev page-numbers\" href=\"{}\">Previous</a>",
+            link(2)
+        ),
+        format!("<a class=\"page-numbers\" href=\"{}\">1</a>", link(1)),
+        format!("<a class=\"page-numbers\" href=\"{}\">2</a>", link(2)),
+        "<span aria-current=\"page\" class=\"page-numbers current\">3</span>".to_string(),
+        format!("<a class=\"page-numbers\" href=\"{}\">4</a>", link(4)),
+        format!("<a class=\"page-numbers\" href=\"{}\">5</a>", link(5)),
+        format!(
+            "<a class=\"next page-numbers\" href=\"{}\">Next</a>",
+            link(4)
+        ),
+    ];
+    let nav = format!(
+        "\n\t<nav class=\"navigation pagination\" aria-label=\"Posts pagination\">\n\t\t<h2 class=\"screen-reader-text\">Posts pagination</h2>\n\t\t<div class=\"nav-links\">{}</div>\n\t</nav>",
+        links.join("\n")
+    );
+    assert_eq!(String::from_utf8_lossy(&answers[0]), nav);
+    // Without page links for the pages between, but one gap.
+    let first = Request {
+        uri: b"/category/x/".to_vec(),
+        paged: 1,
+        max_pages: 5,
+        ..Request::default()
+    };
+    let near = vec![ThemeCall::Print(
+        "the_posts_pagination".into(),
+        vec![array(&[("mid_size", Value::Int(0))])],
+    )];
+    let answers = on_request(&site, first, (true, true), near).await;
+    let links = [
+        "<span aria-current=\"page\" class=\"page-numbers current\">1</span>".to_string(),
+        "<span class=\"page-numbers dots\">&hellip;</span>".to_string(),
+        format!("<a class=\"page-numbers\" href=\"{}\">5</a>", link(5)),
+        format!(
+            "<a class=\"next page-numbers\" href=\"{}\">Next</a>",
+            link(2)
+        ),
+    ];
+    assert!(String::from_utf8_lossy(&answers[0]).contains(&links.join("\n")));
     // On the last page but one the next link is still printed, and on the
     // last page it is not (`$nextpage <= $max_page`).
     let near = |paged| Request {
@@ -1369,9 +1997,11 @@ async fn page_links_follow_pretty_permalinks() {
     let options = "template=hello-elementor&stylesheet=hello-elementor&permalink_structure=%2Findex.php%2F%25postname%25%2F";
     let site = site_on(&config, options).await;
     let next = print("next_posts_link", &["n"]);
-    let answers = on_request(&site, request("/"), (true, true), vec![previous(), next]).await;
+    let pages = print("the_posts_pagination", &[]);
+    let calls = vec![previous(), next, pages];
+    let answers = on_request(&site, request("/"), (true, true), calls).await;
     let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
-    assert_eq!(answers, [unserved.clone(), unserved]);
+    assert_eq!(answers, vec![unserved; 3]);
 }
 
 /// `get_bloginfo( $show, $filter )` runs the display filters only for

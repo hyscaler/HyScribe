@@ -13,7 +13,7 @@ use hyscribe_db::DbError;
 use hyscribe_ext::{Asset, AssetKind, Part, TemplateFile, ThemeCall, locate};
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
-use hyscribe_render::classic::{Classic, Scope, Unserved};
+use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::site::Request;
 use hyscribe_render::theme::GlobalStyles;
@@ -22,6 +22,7 @@ use tokio::runtime::Handle;
 use super::{UNSERVED, lock};
 use crate::Site;
 use crate::reads::Reads;
+use crate::viewer::Viewer;
 
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
@@ -40,6 +41,12 @@ struct State {
     assets: Vec<(String, Asset)>,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
+    /// `register_nav_menus()`' locations, in the order first registered.
+    menus: Vec<String>,
+    /// `register_sidebar()`'s sidebars, by ID in the order first registered.
+    sidebars: Vec<Sidebar>,
+    /// Who views the page, whose capabilities the tags check.
+    viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
 }
 
@@ -58,6 +65,7 @@ struct Page {
     enqueued: Mutex<Enqueued>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
+    viewer: Option<Arc<Viewer>>,
 }
 
 struct Progress {
@@ -98,11 +106,59 @@ impl Theme {
         lock(&self.0).admin
     }
 
+    /// The page's tags check `viewer`'s capabilities.
+    pub(crate) fn view_as(&self, viewer: Option<Arc<Viewer>>) {
+        lock(&self.0).viewer = viewer;
+    }
+
+    /// `register_nav_menus( $locations )`: a location registered again
+    /// keeps its place, as `array_merge()` keeps a string key's.
+    fn nav_menus(&self, locations: &[(String, String)]) -> Result<Value, String> {
+        {
+            let menus = &mut lock(&self.0).menus;
+            for (location, _) in locations {
+                if !menus.contains(location) {
+                    menus.push(location.clone());
+                }
+            }
+        }
+        self.support("menus");
+        Ok(Value::Null)
+    }
+
+    /// `register_sidebar( $args )`: its ID; a sidebar of an ID registered
+    /// before replaces it in its place. It adds `widgets`.
+    fn sidebar(&self, args: &Value) -> Result<Value, String> {
+        let id = {
+            let sidebars = &mut lock(&self.0).sidebars;
+            let sidebar = Sidebar::registered(args, sidebars.len() + 1).ok_or(UNSERVED)?;
+            let id = sidebar.id.clone();
+            match sidebars.iter_mut().find(|known| known.id == id) {
+                Some(known) => *known = sidebar,
+                None => sidebars.push(sidebar),
+            }
+            id
+        };
+        self.support("widgets");
+        Ok(Value::String(id))
+    }
+
     /// `add_theme_support( $feature )`, once.
-    fn support(&self, feature: &str) -> Result<Value, String> {
+    fn support(&self, feature: &str) {
         let supports = &mut lock(&self.0).supports;
         if !supports.iter().any(|known| known == feature) {
             supports.push(feature.into());
+        }
+    }
+
+    /// `add_theme_support( $feature, $args )`: each key of `$args` that is
+    /// set is supported too, as `feature/key`, for `get_theme_support()`.
+    fn support_with(&self, feature: &str, args: &[Value]) -> Result<Value, String> {
+        self.support(feature);
+        let given = args.first().and_then(Value::as_array).unwrap_or_default();
+        for (key, _) in given.iter().filter(|(_, value)| !value.is_empty()) {
+            let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+            self.support(&format!("{feature}/{key}"));
         }
         Ok(Value::Null)
     }
@@ -113,9 +169,13 @@ impl Theme {
     /// Menus screen, the block editor, embeds) follows with its port.
     pub(crate) fn answer(&self, call: &ThemeCall) -> Result<Value, String> {
         match call {
-            ThemeCall::AddSupport(feature, _) => self.support(feature),
-            ThemeCall::NavMenus(_) => self.support("menus"),
-            ThemeCall::EditorStyle(_) => self.support("editor-style"),
+            ThemeCall::AddSupport(feature, args) => self.support_with(feature, args),
+            ThemeCall::NavMenus(locations) => self.nav_menus(locations),
+            ThemeCall::Sidebar(args) => self.sidebar(args),
+            ThemeCall::EditorStyle(_) => {
+                self.support("editor-style");
+                Ok(Value::Null)
+            }
             ThemeCall::ContentWidth(_) => Ok(Value::Null),
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
                 Ok(Value::Bool(self.admin()))
@@ -138,11 +198,9 @@ impl Theme {
             ThemeCall::InTheLoop => {
                 self.on_page(&|classic, _, _| Ok(Value::Bool(classic.in_the_loop())))
             }
-            ThemeCall::Conditional(name, args) => self.on_page(&|classic, reads, shared| {
-                classic
-                    .is(reads, &shared.request, name, args)
-                    .map(Value::Bool)
-            }),
+            ThemeCall::Conditional(name, args) => {
+                self.tag(&|classic, scope| classic.is(scope, name, args).map(Value::Bool))
+            }
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_head" => {
                 self.printed(true)
             }
@@ -177,7 +235,8 @@ impl Theme {
     ) -> Result<Value, String> {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let mut classic = lock(&page.progress).classic.clone();
-        let reads = Reads::new(&page.site, page.handle.clone());
+        let mut reads = Reads::new(&page.site, page.handle.clone());
+        reads.read_as(page.viewer.clone());
         let answer = tag(&mut classic, &reads, &page);
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
@@ -199,7 +258,11 @@ impl Theme {
         &self,
         tag: &dyn Fn(&mut Classic, &Scope<'_>) -> Result<Value, Unserved>,
     ) -> Result<Value, String> {
-        let supports = lock(&self.0).supports.clone();
+        let (supports, menus, sidebars) = {
+            let state = lock(&self.0);
+            let registered = (state.menus.clone(), state.sidebars.clone());
+            (state.supports.clone(), registered.0, registered.1)
+        };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         self.on_page(&|classic, reads, shared| {
             let scope = Scope {
@@ -207,6 +270,9 @@ impl Theme {
                 site: reads,
                 request: &shared.request,
                 supports: &supported,
+                menus: &menus,
+                sidebars: &sidebars,
+                theme_json: shared.global.is_some(),
             };
             tag(classic, &scope)
         })
@@ -219,7 +285,8 @@ impl Theme {
         let global = page.global.clone().ok_or(UNSERVED)?;
         let supports = lock(&self.0).supports.clone();
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
-        let reads = Reads::new(&page.site, page.handle.clone());
+        let mut reads = Reads::new(&page.site, page.handle.clone());
+        reads.read_as(page.viewer.clone());
         let stylesheet = page.site.option("stylesheet");
         let classic = ClassicPage {
             theme: &page.site.theme,
@@ -333,7 +400,9 @@ impl Theme {
             classic: Classic::new((&theme.0, &theme.1)),
             error: None,
         };
-        lock(&self.0).page = Some(Arc::new(Page {
+        let mut state = lock(&self.0);
+        let viewer = state.viewer.clone();
+        state.page = Some(Arc::new(Page {
             site: site.clone(),
             request: request.clone(),
             files: files.to_vec(),
@@ -343,6 +412,7 @@ impl Theme {
             title: title.as_bytes().to_vec(),
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
+            viewer,
         }));
     }
 

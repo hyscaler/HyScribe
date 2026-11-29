@@ -698,9 +698,14 @@ pub(crate) fn admin_request(path: &str) -> bool {
 
 /// `after_setup_theme`, fired once the extensions are loaded as
 /// `wp-settings.php` fires it once the theme's `functions.php` is: the
-/// features their callbacks add are the request's (ADR 0023).
+/// features their callbacks add are the request's (ADR 0023); then
+/// `widgets_init`, which `init` fires next, where the sidebars are
+/// registered.
 pub(crate) fn after_setup_theme() {
-    tokio::task::block_in_place(|| hooks::do_action("after_setup_theme", &[]));
+    tokio::task::block_in_place(|| {
+        hooks::do_action("after_setup_theme", &[]);
+        hooks::do_action("widgets_init", &[]);
+    });
 }
 
 /// `running`'s request as the dispatcher of the hooks fired within it.

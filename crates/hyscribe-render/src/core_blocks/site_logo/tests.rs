@@ -125,3 +125,41 @@ fn unlink_needs_a_whole_link() {
         assert_eq!(super::unlink(logo), unlinked);
     }
 }
+
+/// With `unlink-homepage-logo`, the front page's logo is in a span, with
+/// an empty `alt`; a paged front page keeps the link.
+#[test]
+fn the_front_page_logo_can_be_unlinked() {
+    let golden = include_str!("../../../tests/golden/site-logo.tsv");
+    let id = golden
+        .lines()
+        .map(|line| line.split('\t').nth(1).unwrap_or_default())
+        .find(|id| !id.contains(':') && *id != "none")
+        .unwrap();
+    let site = WithLogo {
+        base: ThemeTestData {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        logo: Some(id.as_bytes().to_vec()),
+        theme_mods: None,
+        no_alt: false,
+    };
+    let logo = |request: &Request| {
+        let options = crate::attachment::ImageOptions::default();
+        let loading = crate::media::Loading::default();
+        let logo = super::custom_logo((&site, request), ("t", true), &loading, &options);
+        String::from_utf8(logo).unwrap()
+    };
+    let front = Request {
+        front_page: true,
+        ..Request::default()
+    };
+    let unlinked = logo(&front);
+    assert!(
+        unlinked.starts_with("<span class=\"custom-logo-link\"><img "),
+        "{unlinked}"
+    );
+    assert!(unlinked.contains(" alt=\"\"") && unlinked.ends_with(" /></span>"));
+    let paged = Request { paged: 2, ..front };
+    assert!(logo(&paged).starts_with("<a href="));
+}

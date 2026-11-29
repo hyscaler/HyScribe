@@ -132,7 +132,7 @@ fn conditionals_take_their_arguments() {
         ..Request::default()
     };
     let is = |site: &Fixture, request: &Request, name: &str, args: &[Value]| {
-        classic().is(site, request, name, args).unwrap()
+        conditional(site, request, name, args).unwrap()
     };
     let list = |names: &[&str]| {
         let items = names.iter().enumerate();
@@ -173,7 +173,27 @@ fn conditionals_take_their_arguments() {
     assert!(!is(&site, &page, "is_page_template", &[list(&["default"])]));
     assert!(!is(&site, &page, "is_page_template", &[text("default")]));
     assert!(!is(&site, &Request::default(), "is_page_template", &[]));
-    assert_eq!(classic().is(&site, &page, "is_none", &[]), Err(Unserved));
+    assert_eq!(conditional(&site, &page, "is_none", &[]), Err(Unserved));
+}
+
+/// What the conditional tag `name` answers over `site` and `request`.
+fn conditional(
+    site: &Fixture,
+    request: &Request,
+    name: &str,
+    args: &[Value],
+) -> Result<bool, Unserved> {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+    };
+    classic().is(&scope, name, args)
 }
 
 /// `language_attributes()` for each document type and `html_type`.
@@ -194,6 +214,9 @@ fn language_attributes_follow_the_document_type() {
             site: &site,
             request: &request,
             supports: &|_| false,
+            menus: &[],
+            sidebars: &[],
+            theme_json: true,
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
         String::from_utf8(printed.unwrap()).unwrap()
@@ -226,6 +249,9 @@ fn unported_arguments_are_unserved() {
         site: &site,
         request: &request,
         supports: &|feature| feature == "responsive-embeds",
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
     };
     let mut page = classic();
     let print = |page: &mut Classic, name: &str, args: &[Value]| page.print(&scope, (name, args));
@@ -248,4 +274,29 @@ fn page_numbers_are_dropped_only_with_digits() {
     assert_eq!(without(b"x/page//"), b"x/page//");
     assert_eq!(without(b"x/page/"), b"x/page/");
     assert_eq!(without(b"x/3/"), b"x/3/");
+}
+
+/// A post in no category lists `Uncategorized`, as `get_the_category_list()`
+/// does.
+#[test]
+fn a_post_without_categories_is_uncategorized() {
+    let site = Fixture::default();
+    let request = Request {
+        posts: vec![post(1, "post")],
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site: &site,
+        request: &request,
+        supports: &|_| false,
+        menus: &[],
+        sidebars: &[],
+        theme_json: true,
+    };
+    let mut page = classic();
+    page.the_post();
+    let list = page.get(&scope, "get_the_category_list", &[text(", ")]);
+    assert_eq!(list, Ok(text("Uncategorized")));
 }

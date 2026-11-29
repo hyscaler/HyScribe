@@ -169,7 +169,10 @@ async fn publishing_what_is_missing_published_or_unported_writes_nothing() {
         let id = id.await.unwrap();
         w.remove_relationships(id, &[1]).await.unwrap();
         wp_publish_post(w, &ctx, id).await.unwrap();
-        assert!(w.object_terms(id, "category").await.unwrap().is_empty());
+        assert_eq!(
+            w.object_terms(id, "category").await.unwrap(),
+            [] as [(u64, u64); 0]
+        );
         // An attachment is not a ported type.
         let post = w.post(1).await.unwrap().unwrap();
         let attachment = hyscribe_db::PostFields {

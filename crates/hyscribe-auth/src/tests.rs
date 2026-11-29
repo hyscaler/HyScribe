@@ -137,7 +137,9 @@ fn salts_and_nonces_match_php() {
             let owned = constants(f[2]);
             let options = json_decode(&unhex(f[3])).unwrap();
             let ours = wp_salt(f[1], &borrowed(&owned), |name| {
-                options.get_str(name).map(|v| v.to_php_string())
+                options
+                    .get_str(name)
+                    .map(hyscribe_phpser::Value::to_php_string)
             });
             let php = (f[4] != "~").then(|| unhex(f[4]));
             assert_eq!(ours, php, "{line}");

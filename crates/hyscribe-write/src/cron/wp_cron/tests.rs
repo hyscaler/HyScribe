@@ -341,12 +341,11 @@ async fn database_errors_stop_a_run() {
             let settings = (Constants::default(), uploads.as_path());
             let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
             started = count.get();
-            match ran {
-                Err(err) => assert!(matches!(err, crate::Error::Db(_)), "{err:?}"),
-                Ok(_) => {
-                    worked = true;
-                    break;
-                }
+            if let Err(err) = ran {
+                assert!(matches!(err, crate::Error::Db(_)), "{err:?}")
+            } else {
+                worked = true;
+                break;
             }
         }
         assert!(worked, "action {action}");

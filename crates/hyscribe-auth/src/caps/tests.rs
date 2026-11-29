@@ -201,8 +201,11 @@ fn roles_grant_capabilities() {
         roles_with(&data, "wp_", "manage_options"),
         ["administrator"]
     );
-    assert!(roles_with(&data, "wp_", "no_such_cap").is_empty());
-    assert!(roles_with(&Fixture::default(), "wp_", "read").is_empty());
+    assert_eq!(roles_with(&data, "wp_", "no_such_cap"), [] as [String; 0]);
+    assert_eq!(
+        roles_with(&Fixture::default(), "wp_", "read"),
+        [] as [String; 0]
+    );
 }
 
 /// `$user->allcaps`: the role's capabilities, then the role itself, as the

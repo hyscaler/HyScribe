@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `wp_get_document_title()`: the parts the query gave, through the filters
-//! `pre_get_document_title`, `document_title_separator`,
-//! `document_title_parts` and `document_title`, the last among core's
-//! callbacks, which escape the title the extensions' parts give too. A
-//! title `pre_get_document_title` answers is printed as it is, as in PHP.
+//! `wp_get_document_title()` through its four filters, core's escaping among
+//! the extensions'; a `pre_get_document_title` answer prints unescaped, as in PHP.
 
 use hyscribe_kses::esc_html;
 use hyscribe_model::hooks::{CoreFilter, apply_filters, apply_filters_among};

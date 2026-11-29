@@ -383,9 +383,8 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
     own && state.removed.insert((hook, callback, priority))
 }
 
-/// The callbacks core adds to `the_content` and `wp_head` that an extension
-/// may take off and put back, as PHP's `default-filters.php` and the block
-/// template loader add them: none of them a check.
+/// Core's `the_content` and `wp_head` callbacks an extension may take off
+/// and put back, at PHP's priorities: none of them a check.
 const CORE_FILTERS: [(&str, &str, i32); 12] = [
     ("wp_head", "_wp_render_title_tag", 1),
     ("wp_head", "_block_template_render_title_tag", 1),

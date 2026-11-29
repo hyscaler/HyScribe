@@ -677,10 +677,8 @@ fn head_of(page: &str) -> String {
     page[start..end].to_string()
 }
 
-/// `reference/plugins/golden.sh`'s heads of the front end in `variant`,
-/// the head hooks on (`x22head`), giving a title of their own
-/// (`x22title`) or taking core's canonical link and title tags off
-/// (`x22remove`), by path, as HyScribe names itself.
+/// `reference/plugins/golden.sh`'s front end heads in `variant`, by path,
+/// as HyScribe names itself.
 fn php_heads(variant: &str) -> Vec<(String, String)> {
     let golden = include_str!("../../../../tests/golden/extension-head.tsv");
     let rows = golden

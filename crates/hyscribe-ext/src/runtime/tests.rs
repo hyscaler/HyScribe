@@ -187,9 +187,8 @@ fn the_page_hooks_follow_ext_hooks() {
     }
 }
 
-/// The test extension's head hooks, on while `ext_hooks` is `head` or
-/// `title`: its `wp_head` callbacks print among core's by priority, and
-/// its `wp_robots` callbacks run before and after core's.
+/// The test extension's `wp_head` callbacks print among core's by priority,
+/// and its `wp_robots` callbacks run before and after core's.
 #[test]
 fn the_head_hooks_run_among_core_s() {
     let (_dir, _, runtime) = installed();

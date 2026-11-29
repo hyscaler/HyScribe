@@ -31,11 +31,8 @@
 #   last <!-- ext --> (newlines as they are), or nothing
 #   (the auth salt is the tests' by the must-use plugin hyscribe-salt.php,
 #   as the container's are random, so wp_hash() answers alike)
-# - the head of front end pages as a visitor with the plugin active and its
-#   head hooks on (x22head), giving a title of its own (x22title) or taking
-#   core's canonical link and title tags off (x22remove), and a feed's first
-#   title, as crates/hyscribe-http/tests/golden/extension-head.tsv:
-#   variant<TAB>path<TAB>hex(head)
+# - the front end's head in x22head, x22title and x22remove (the plugin's
+#   ext_hooks), and a feed's first title, as extension-head.tsv: variant<TAB>path<TAB>hex(head)
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -202,9 +199,8 @@ for variant in x13hooks x13fail; do
     sql < "$OPTIONS"
   done
 done
-# The head of front end pages as a visitor with the head hooks on (x22head),
-# the title of its own (x22title) or core's canonical link and title tags
-# taken off (x22remove), and a feed's first title.
+# The front end's head as a visitor in each head variant, and a feed's
+# first title.
 : > "$HEAD"
 for variant in x22head x22title x22remove; do
   for path in / '/?p=1' '/?page_id=2' '/?s=hello' '/?p=404404' '/?p=1&replytocom=1' '/?feed=rss2'; do

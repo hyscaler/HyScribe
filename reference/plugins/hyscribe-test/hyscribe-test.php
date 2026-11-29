@@ -22,9 +22,8 @@
  *   and `admin_footer_text` a span, each counting the request's calls; while
  *   it is `context`, `body_class` gains what the page context and the
  *   escaping functions answer instead (SDK 0.6)
- * - while it is `head`, `title` or `remove`, the head hooks change the front
- *   end's head; with `remove`, `wp_head` at 0 takes core's canonical link
- *   and title tags off, as Yoast SEO does
+ * - while it is `head`, `title` or `remove`, the head hooks change the head;
+ *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
@@ -154,10 +153,8 @@ add_filter(
 	}
 );
 
-// The head hooks, while `ext_hooks` is `head`, `title` or `remove`: a meta tag at
-// three priorities of `wp_head`, the title's separator, parts and text
-// changed, or with `title` a title of its own, printed as it is, and robots
-// directives before and after core's.
+// While `ext_hooks` is `head`, `title` or `remove`: meta tags on `wp_head`,
+// the title's filters, and robots directives before and after core's.
 $hyscribe_test_head = function () {
 	$on = get_option( 'ext_hooks' );
 	return in_array( $on, array( 'head', 'title', 'remove' ), true ) ? $on : '';

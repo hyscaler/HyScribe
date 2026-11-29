@@ -126,11 +126,8 @@ fn enqueue(queue: &mut Vec<String>, name: &str) {
     }
 }
 
-/// The `<head>` of a page rendered from a block template, as
-/// `template-canvas.php` prints it around `wp_head()`: core's callbacks at
-/// their priorities among the extensions', the viewport, the title and the
-/// script modules added after the extensions' (the template loader and
-/// `after_setup_theme` add them).
+/// A block template page's `<head>`, as `template-canvas.php` prints it; the
+/// viewport, title and script modules follow an extension's at their priority.
 pub fn wp_head(
     theme: &Theme,
     site: &dyn Site,
@@ -252,9 +249,8 @@ impl Head<'_> {
         // A comment reply link, or an unapproved comment's preview.
         let asked = |name| self.request.get.get_str(name).is_some();
         let reply = asked("replytocom") || asked("unapproved") && asked("moderation-hash");
-        // wp_robots_noindex(), wp_robots_noindex_embeds(),
-        // wp_robots_noindex_search(), wp_robots_max_image_preview_large(),
-        // and for a reply wp_robots_no_robots().
+        // wp_robots_noindex(), _noindex_embeds(), _noindex_search(),
+        // _max_image_preview_large(), and for a reply wp_robots_no_robots().
         let core: Vec<CoreFilter<'_>> = [
             (!public, &no_robots[..]),
             (self.request.embed, &no_robots),

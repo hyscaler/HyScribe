@@ -63,9 +63,8 @@ pub trait Dispatch: Send + Sync {
     }
 }
 
-/// A callback core adds to an action that prints, at its priority: what it
-/// prints when it runs. Core adds most before any extension's, and a few
-/// later (`late`), after the extensions' of the same priority.
+/// A callback core adds to an action that prints, at its priority, before
+/// the extensions' or (`late`) after those of the same priority.
 pub struct Core<'a> {
     priority: i32,
     late: bool,
@@ -385,9 +384,8 @@ pub fn do_action_printing(hook: &str, args: &[&dyn Any], mut core: Vec<Core<'_>>
     }
 }
 
-/// `apply_filters( $hook, $value )` of a filter core added `core` to, in
-/// that order: the extensions' callbacks run among them by priority, after
-/// core's of the same priority.
+/// `apply_filters( $hook, $value )` over core's callbacks `core` and the
+/// extensions', by priority, core's first at the same priority.
 pub fn apply_filters_among(hook: &str, value: Value, mut core: Vec<CoreFilter<'_>>) -> Value {
     core.sort_by_key(|(priority, _)| *priority);
     let mut core = core.into_iter().peekable();

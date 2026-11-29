@@ -112,6 +112,174 @@ pub enum Notice {
     Previewed,
 }
 
+/// What each theme's entry on the Themes screen depends on.
+struct Grid<'a> {
+    site: &'a dyn PostsSite,
+    stylesheet: &'a [u8],
+    template: &'a [u8],
+    /// Whether the active theme is installed.
+    active: bool,
+    /// Whether the user may edit theme options, and switch themes.
+    options: bool,
+    switch: bool,
+    /// The screen's URL, encoded for the site editor's way back.
+    back: &'a [u8],
+    /// `auto_update_themes`.
+    enabled: &'a [(Key, Value)],
+}
+
+/// `esc_url()` as a string.
+fn escaped(url: &[u8]) -> String {
+    String::from_utf8_lossy(&esc_url(url)).into_owned()
+}
+
+impl Grid<'_> {
+    /// The theme's `_wpThemeSettings` entry and its block in the grid.
+    fn theme(&self, theme: &Listed) -> (String, String) {
+        let site = self.site;
+        let (stylesheet, template) = (self.stylesheet, self.template);
+        let slug = theme.slug;
+        let is_active = self.active && slug.as_bytes() == stylesheet;
+        let screenshot = format!(
+            "{}/wp-content/themes/{slug}/screenshot.png",
+            crate::assets::Urls::site_url(site)
+        );
+        let customize = self.options.then(|| {
+            let preview = (!is_active).then_some(slug.as_bytes());
+            let url = add_query_arg(
+                &[(b"wp_theme_preview", preview), (b"return", Some(self.back))],
+                BarSite::admin_url(site, "site-editor.php").as_bytes(),
+            );
+            esc_url(&url)
+        });
+        let activate = self.switch.then(|| {
+            // `wp_nonce_url()` escapes with `esc_html()`.
+            let url = BarSite::admin_url(
+                site,
+                &format!(
+                    "themes.php?action=activate&stylesheet={slug}&_wpnonce={}",
+                    site.nonce(&format!("switch-theme_{slug}"))
+                ),
+            );
+            esc_html(url.as_bytes()).into_bytes()
+        });
+        let buttons = buttons(theme, is_active, customize.as_deref(), activate.as_deref());
+        let auto_update = self
+            .enabled
+            .iter()
+            .any(|(_, value)| value.as_bytes() == Some(slug.as_bytes()));
+        let string =
+            |value: Option<Vec<u8>>| value.map_or("null".into(), |v| json(&Value::String(v)));
+        let text = |value: &str| json(&Value::String(value.as_bytes().to_vec()));
+        let entry = fill(
+            THEME_JSON,
+            &[
+                ("id", text(slug)),
+                ("name", text(&theme.name)),
+                ("screenshot", string(Some(screenshot.clone().into_bytes()))),
+                ("description", text(&theme.description)),
+                ("author", text(&theme.author)),
+                ("author_and_uri", text(&theme.author_and_uri)),
+                ("tags", text(&theme.tags)),
+                ("version", text(&theme.version)),
+                (
+                    "parent",
+                    theme.parent.as_deref().map_or("false".into(), text),
+                ),
+                ("activate", string(activate)),
+                ("customize", string(customize)),
+                // The parent of the active theme cannot be deleted.
+                (
+                    "delete",
+                    if self.active && stylesheet != template && slug.as_bytes() == template {
+                        String::new()
+                    } else {
+                        "\"delete\":null,".into()
+                    },
+                ),
+                ("enabled", auto_update.to_string()),
+                ("active", is_active.to_string()),
+            ],
+        );
+        let name = if is_active {
+            format!("\n\t\t\t\t<span>Active:</span> {}\t\t\t", theme.title())
+        } else {
+            theme.title()
+        };
+        let block = fill(
+            THEME_BLOCK,
+            &[
+                ("class", if is_active { " active" } else { "" }.into()),
+                (
+                    "screenshot",
+                    escaped(format!("{screenshot}?ver={}", theme.version).as_bytes()),
+                ),
+                ("slug", slug.into()),
+                ("title", theme.title()),
+                ("author", esc_html(theme.author.as_bytes())),
+                ("name", name),
+                ("actions", buttons),
+            ],
+        );
+        (entry, block)
+    }
+}
+
+/// A theme's buttons: Customize for the active one, Activate and Live
+/// Preview for another; `customize` maps to `edit_theme_options`.
+fn buttons(
+    theme: &Listed,
+    is_active: bool,
+    customize: Option<&[u8]>,
+    activate: Option<&[u8]>,
+) -> String {
+    if is_active {
+        let button = customize.map_or(String::new(), |url| {
+            format!(
+                "\t\t<a class=\"button button-compact button-primary customize load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{}\"\n\t\t\t\t\taria-label=\"Customize {}\"\n\t\t\t\t>Customize</a>\n\t\t\t\t\t",
+                escaped(url),
+                theme.title()
+            )
+        });
+        return format!("\t\t\t\t\t\t\t{button}\n");
+    }
+    let preview = customize.map_or(String::new(), |url| {
+        format!(
+            "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{}\"\n\t\t\t\t\taria-label=\"Live Preview {{{{ data.name }}}}\"\n\t\t\t\t>Live Preview</a>\n",
+            escaped(url)
+        )
+    });
+    // Only a user who may switch themes is shown an inactive one.
+    format!(
+        "\t\t\t\t\t\t\t\t<a class=\"button button-compact activate\"\n\t\t\t\thref=\"{}\"\n\t\t\t\taria-label=\"Activate {{{{ data.name }}}}\"\n\t\t\t>Activate</a>\n\n{preview}\t\t\t\t\t\n",
+        escaped(activate.unwrap_or_default())
+    )
+}
+
+/// The notice of `asked`, or of an active theme or parent the site lacks.
+fn themes_notice(site: &dyn PostsSite, asked: Notice, installed: bool) -> String {
+    let visit = || {
+        let home = String::from_utf8_lossy(&site.option("home").unwrap_or_default()).into_owned();
+        let url = esc_url(format!("{}/", home.trim_end_matches('/')).as_bytes());
+        String::from_utf8_lossy(&url).into_owned()
+    };
+    if asked == Notice::Broken || !installed {
+        "<div id=\"message1\" class=\"notice is-dismissible updated\"><p>The active theme is broken. Reverting to the default theme.</p></div>".to_string()
+    } else if asked == Notice::Previewed {
+        format!(
+            "<div id=\"message2\" class=\"notice is-dismissible updated\"><p>Settings saved and theme activated. <a href=\"{}\">Visit site</a></p></div>",
+            visit()
+        )
+    } else if asked == Notice::Activated {
+        format!(
+            "<div id=\"message2\" class=\"notice is-dismissible updated\"><p>New theme activated. <a href=\"{}\">Visit site</a></p></div>",
+            visit()
+        )
+    } else {
+        String::new()
+    }
+}
+
 /// `themes.php` for `request` with the notice its arguments ask for. An active theme or parent the site does not have is shown as PHP
 /// shows it, without `switch_theme()`'s write.
 pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer {
@@ -135,125 +303,28 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
         .iter()
         .filter(|t| switch || (active && t.slug.as_bytes() == stylesheet))
         .collect();
-    let listed = !shown.is_empty();
     // `$_SERVER['REQUEST_URI']` without `wp_removable_query_args()`.
     let uri = request
         .canonical
         .strip_prefix(request.origin)
         .unwrap_or_default();
     let back = urlencode(&esc_url_raw(&stripslashes(uri.as_bytes())));
-    let escaped = |url: &[u8]| String::from_utf8_lossy(&esc_url(url)).into_owned();
     let enabled = match maybe_unserialize(&site.option("auto_update_themes").unwrap_or_default()) {
         Maybe::Value(Value::Array(items)) => items,
         _ => Vec::new(),
     };
-    let string = |value: Option<Vec<u8>>| value.map_or("null".into(), |v| json(&Value::String(v)));
-    let mut blocks = Vec::new();
-    let mut entries = Vec::new();
-    for theme in &shown {
-        let slug = theme.slug;
-        let is_active = active && slug.as_bytes() == stylesheet;
-        let screenshot = format!(
-            "{}/wp-content/themes/{slug}/screenshot.png",
-            crate::assets::Urls::site_url(site)
-        );
-        let customize = options.then(|| {
-            let preview = (!is_active).then_some(slug.as_bytes());
-            let url = add_query_arg(
-                &[(b"wp_theme_preview", preview), (b"return", Some(&back))],
-                BarSite::admin_url(site, "site-editor.php").as_bytes(),
-            );
-            esc_url(&url)
-        });
-        let activate = switch.then(|| {
-            // `wp_nonce_url()` escapes with `esc_html()`.
-            let url = BarSite::admin_url(
-                site,
-                &format!(
-                    "themes.php?action=activate&stylesheet={slug}&_wpnonce={}",
-                    site.nonce(&format!("switch-theme_{slug}"))
-                ),
-            );
-            esc_html(url.as_bytes()).into_bytes()
-        });
-        // `customize` maps to `edit_theme_options`.
-        let buttons = if is_active {
-            let button = customize.as_deref().map_or(String::new(), |url| {
-                format!(
-                    "\t\t<a class=\"button button-compact button-primary customize load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{}\"\n\t\t\t\t\taria-label=\"Customize {}\"\n\t\t\t\t>Customize</a>\n\t\t\t\t\t",
-                    escaped(url),
-                    theme.title()
-                )
-            });
-            format!("\t\t\t\t\t\t\t{button}\n")
-        } else {
-            let preview = customize.as_deref().map_or(String::new(), |url| {
-                format!(
-                    "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{}\"\n\t\t\t\t\taria-label=\"Live Preview {{{{ data.name }}}}\"\n\t\t\t\t>Live Preview</a>\n",
-                    escaped(url)
-                )
-            });
-            // Only a user who may switch themes is shown an inactive one.
-            format!(
-                "\t\t\t\t\t\t\t\t<a class=\"button button-compact activate\"\n\t\t\t\thref=\"{}\"\n\t\t\t\taria-label=\"Activate {{{{ data.name }}}}\"\n\t\t\t>Activate</a>\n\n{preview}\t\t\t\t\t\n",
-                escaped(activate.as_deref().unwrap_or_default())
-            )
-        };
-        let auto_update = enabled
-            .iter()
-            .any(|(_, value)| value.as_bytes() == Some(slug.as_bytes()));
-        let text = |value: &str| json(&Value::String(value.as_bytes().to_vec()));
-        entries.push(fill(
-            THEME_JSON,
-            &[
-                ("id", text(slug)),
-                ("name", text(&theme.name)),
-                ("screenshot", string(Some(screenshot.clone().into_bytes()))),
-                ("description", text(&theme.description)),
-                ("author", text(&theme.author)),
-                ("author_and_uri", text(&theme.author_and_uri)),
-                ("tags", text(&theme.tags)),
-                ("version", text(&theme.version)),
-                (
-                    "parent",
-                    theme.parent.as_deref().map_or("false".into(), text),
-                ),
-                ("activate", string(activate)),
-                ("customize", string(customize)),
-                // The parent of the active theme cannot be deleted.
-                (
-                    "delete",
-                    if active && stylesheet != template && slug.as_bytes() == template {
-                        String::new()
-                    } else {
-                        "\"delete\":null,".into()
-                    },
-                ),
-                ("enabled", auto_update.to_string()),
-                ("active", is_active.to_string()),
-            ],
-        ));
-        let name = if is_active {
-            format!("\n\t\t\t\t<span>Active:</span> {}\t\t\t", theme.title())
-        } else {
-            theme.title()
-        };
-        blocks.push(fill(
-            THEME_BLOCK,
-            &[
-                ("class", if is_active { " active" } else { "" }.into()),
-                (
-                    "screenshot",
-                    escaped(format!("{screenshot}?ver={}", theme.version).as_bytes()),
-                ),
-                ("slug", slug.into()),
-                ("title", theme.title()),
-                ("author", esc_html(theme.author.as_bytes())),
-                ("name", name),
-                ("actions", buttons),
-            ],
-        ));
-    }
+    let grid = Grid {
+        site,
+        stylesheet: &stylesheet,
+        template: &template,
+        active,
+        options,
+        switch,
+        back: &back,
+        enabled: &enabled,
+    };
+    let (entries, blocks): (Vec<String>, Vec<String>) =
+        shown.iter().map(|theme| grid.theme(theme)).unzip();
     let admin_path = parse_url(BarSite::admin_url(site, "").as_bytes())
         .and_then(|parts| parts.path)
         .unwrap_or_default();
@@ -264,27 +335,6 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
             ("admin_path", json(&Value::String(admin_path))),
         ],
     );
-    let block = blocks.join("\n");
-    let visit = || {
-        let home = String::from_utf8_lossy(&site.option("home").unwrap_or_default()).into_owned();
-        let url = esc_url(format!("{}/", home.trim_end_matches('/')).as_bytes());
-        String::from_utf8_lossy(&url).into_owned()
-    };
-    let notice = if asked == Notice::Broken || !active || !parent {
-        "<div id=\"message1\" class=\"notice is-dismissible updated\"><p>The active theme is broken. Reverting to the default theme.</p></div>".to_string()
-    } else if asked == Notice::Previewed {
-        format!(
-            "<div id=\"message2\" class=\"notice is-dismissible updated\"><p>Settings saved and theme activated. <a href=\"{}\">Visit site</a></p></div>",
-            visit()
-        )
-    } else if asked == Notice::Activated {
-        format!(
-            "<div id=\"message2\" class=\"notice is-dismissible updated\"><p>New theme activated. <a href=\"{}\">Visit site</a></p></div>",
-            visit()
-        )
-    } else {
-        String::new()
-    };
     // The Appearance submenu's items but the theme's own screens, of which
     // Design and Editor are.
     let actions = match (options, active || parent) {
@@ -304,13 +354,13 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
         THEMES,
         &[
             ("count", shown.len().to_string()),
-            ("notice", notice),
+            ("notice", themes_notice(site, asked, active && parent)),
             (
                 "theme",
-                if listed {
-                    format!("\n{block}")
-                } else {
+                if shown.is_empty() {
                     String::new()
+                } else {
+                    format!("\n{}", blocks.join("\n"))
                 },
             ),
             ("actions", actions),
@@ -318,15 +368,26 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
         ],
     ) + NOTICES
         + UPDATE_ROWS;
+    Answer::from_page(themes_page(site, request, &content, &settings))
+}
+
+/// The admin page of the Themes screen around `content`, the theme
+/// script given `settings`.
+fn themes_page(
+    site: &dyn PostsSite,
+    request: &Request<'_>,
+    content: &str,
+    settings: &str,
+) -> Option<String> {
     let mut help = Vec::new();
-    if switch {
+    if site.can("switch_themes") {
         help.push(HelpTab {
             id: "overview",
             title: "Overview",
             content: THEMES_OVERVIEW,
         });
     }
-    if options {
+    if site.can("edit_theme_options") {
         help.push(HelpTab {
             id: "customize-preview-themes",
             title: "Previewing and Customizing",
@@ -359,12 +420,12 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
         admin_head: "",
         admin_footer: "",
         footer_scripts: "",
-        content: &content,
+        content,
         canonical: request.canonical,
         origin: request.origin,
         view: None,
     };
-    Answer::from_page(admin_page(site, &page, request.browser))
+    admin_page(site, &page, request.browser)
 }
 
 /// `_wpUpdatesSettings`, which `updates` gets, then the screen's

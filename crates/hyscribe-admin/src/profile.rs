@@ -526,6 +526,94 @@ fn roles_of(capabilities: &[u8], roles: &[String]) -> Vec<String> {
     }
 }
 
+/// The user's profile picture row, which points to Gravatar on the user's
+/// own profile; none without an avatar.
+fn profile_picture(site: &dyn ProfileSite, user: &User, profile: bool) -> String {
+    let avatar = text(&user_avatar(&|name| site.option(name), user, 96));
+    let gravatar = if profile {
+        "\t\t\t\t\t\t\t\t\t<a href=\"https://gravatar.com/\">You can change your profile picture on Gravatar</a>.\t\t\t\t\t\t\t\t"
+    } else {
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t"
+    };
+    if avatar.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\t\t\t\t\t\t\t\t\t\t\t<tr class=\"user-profile-picture\">\n\t\t\t\t\t\t\t<th>Profile Picture</th>\n\t\t\t\t\t\t\t<td>\n\t\t\t\t\t\t\t\t{avatar}\t\t\t\t\t\t\t\t<p class=\"description\">\n{gravatar}</p>\n\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t</tr>\n"
+    )
+}
+
+/// The admin page of the profile form of user `id` around `content`; `https`
+/// sites get the application passwords' scripts.
+fn profile_page(
+    site: &dyn ProfileSite,
+    shown: &Edit,
+    id: u64,
+    request: &Request<'_>,
+    title: &str,
+    content: &str,
+    https: bool,
+) -> Option<String> {
+    let help = [HelpTab {
+        id: "overview",
+        title: "Overview",
+        content: HELP_OVERVIEW,
+    }];
+    let edit_users = site.can("edit_users");
+    let users = |on: bool| if on { "users.php" } else { "profile.php" };
+    let mut script_data: Vec<(&str, String)> = shown
+        .script_id
+        .map(|id| profile_script(site, id))
+        .into_iter()
+        .collect();
+    if https {
+        script_data.push(("wp-api-request", apps::api_settings(site)));
+    }
+    let scripts: &[&str] = if https {
+        &["user-profile", "application-passwords"]
+    } else {
+        &["user-profile"]
+    };
+    let author = site.author_url(id);
+    let page = Page {
+        screen: Screen {
+            pagenow: if shown.profile_page {
+                "profile.php"
+            } else {
+                "user-edit.php"
+            },
+            typenow: "",
+            taxonomy: "",
+            parent_file: Some(users(edit_users)),
+            submenu_file: Some(users(edit_users && !shown.profile)),
+            plugin_page: None,
+        },
+        id: if shown.profile_page {
+            "profile"
+        } else {
+            "user-edit"
+        },
+        title,
+        help: &help,
+        sidebar: HELP_SIDEBAR,
+        screen_options: "",
+        styles: &[],
+        scripts,
+        late_scripts: &[],
+        script_data: script_data.as_slice(),
+        script_after: &[],
+        late_styles: &[],
+        admin_head: "",
+        admin_footer: "",
+        footer_scripts: "",
+        content,
+        canonical: request.canonical,
+        origin: request.origin,
+        view: (!shown.profile_page).then_some(("View User", author.as_str())),
+    };
+    admin_page(site, &page, request.browser)
+}
+
 /// The profile form of `user` as `shown`, after the `notices` of a save.
 fn form(
     site: &dyn ProfileSite,
@@ -540,19 +628,6 @@ fn form(
     let option = |name: &str| site.user_option_of(id, name).unwrap_or_default();
     let [rich, syntax, shortcuts, scrolling] = personal_options(site, id, profile);
     let nickname = edit(&option("nickname"));
-    let avatar = text(&user_avatar(&|name| site.option(name), user, 96));
-    let gravatar = if profile {
-        "\t\t\t\t\t\t\t\t\t<a href=\"https://gravatar.com/\">You can change your profile picture on Gravatar</a>.\t\t\t\t\t\t\t\t"
-    } else {
-        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t"
-    };
-    let picture = if avatar.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\t\t\t\t\t\t\t\t\t\t\t<tr class=\"user-profile-picture\">\n\t\t\t\t\t\t\t<th>Profile Picture</th>\n\t\t\t\t\t\t\t<td>\n\t\t\t\t\t\t\t\t{avatar}\t\t\t\t\t\t\t\t<p class=\"description\">\n{gravatar}</p>\n\t\t\t\t\t\t\t</td>\n\t\t\t\t\t\t</tr>\n"
-        )
-    };
     // `is_role()`: the roles WordPress names.
     let roles = role_names(&site.user_roles().unwrap_or_default());
     let keys: Vec<String> = roles.iter().map(|(key, _)| key.clone()).collect();
@@ -632,7 +707,7 @@ fn form(
             ("url", edit(&esc_url(edit(&user.url).as_bytes()))),
             ("about", either("About Yourself", "About the user")),
             ("description", esc_html(&user.description)),
-            ("picture", picture),
+            ("picture", profile_picture(site, user, profile)),
             ("password", esc_attr(site.generated_password().as_bytes())),
             (
                 "pass2",
@@ -650,64 +725,9 @@ fn form(
             ("submit", either("Update Profile", "Update User")),
         ],
     );
-    let help = [HelpTab {
-        id: "overview",
-        title: "Overview",
-        content: HELP_OVERVIEW,
-    }];
-    let edit_users = site.can("edit_users");
-    let users = |on: bool| if on { "users.php" } else { "profile.php" };
-    let mut script_data: Vec<(&str, String)> = shown
-        .script_id
-        .map(|id| profile_script(site, id))
-        .into_iter()
-        .collect();
-    if https {
-        script_data.push(("wp-api-request", apps::api_settings(site)));
-    }
-    let scripts: &[&str] = if https {
-        &["user-profile", "application-passwords"]
-    } else {
-        &["user-profile"]
-    };
-    let author = site.author_url(id);
-    let page = Page {
-        screen: Screen {
-            pagenow: if shown.profile_page {
-                "profile.php"
-            } else {
-                "user-edit.php"
-            },
-            typenow: "",
-            taxonomy: "",
-            parent_file: Some(users(edit_users)),
-            submenu_file: Some(users(edit_users && !profile)),
-            plugin_page: None,
-        },
-        id: if shown.profile_page {
-            "profile"
-        } else {
-            "user-edit"
-        },
-        title: &title,
-        help: &help,
-        sidebar: HELP_SIDEBAR,
-        screen_options: "",
-        styles: &[],
-        scripts,
-        late_scripts: &[],
-        script_data: script_data.as_slice(),
-        script_after: &[],
-        late_styles: &[],
-        admin_head: "",
-        admin_footer: "",
-        footer_scripts: "",
-        content: &content,
-        canonical: request.canonical,
-        origin: request.origin,
-        view: (!shown.profile_page).then_some(("View User", author.as_str())),
-    };
-    Some(Answer::from_page(admin_page(site, &page, request.browser)))
+    Some(Answer::from_page(profile_page(
+        site, shown, id, request, &title, &content, https,
+    )))
 }
 
 #[cfg(test)]

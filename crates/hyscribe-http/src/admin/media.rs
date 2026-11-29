@@ -22,7 +22,7 @@ use hyscribe_render::attachment::{
 use hyscribe_render::date::{Zone, format, stored_unix};
 use hyscribe_render::formatting::html_entity_decode;
 
-use super::{Admin, JSON, ajax_text, not_ported};
+use super::{Admin, JSON, ajax_text, not_ported, object, text};
 
 /// `wp_send_json_error()` without data.
 const ERROR: &[u8] = b"{\"success\":false}";
@@ -90,18 +90,6 @@ fn query_attachments(admin: &Admin, asked: &Asked) -> Option<Response> {
         headers.insert("x-wp-totalpages", HeaderValue::from(pages));
         response
     })
-}
-
-/// A PHP array with string keys.
-fn object(entries: Vec<(&str, Value)>) -> Value {
-    let entries = entries
-        .into_iter()
-        .map(|(key, value)| (Key::String(key.into()), value));
-    Value::Array(entries.collect())
-}
-
-fn text(bytes: impl Into<Vec<u8>>) -> Value {
-    Value::String(bytes.into())
 }
 
 /// `landscape` or `portrait`.

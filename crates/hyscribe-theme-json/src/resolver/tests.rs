@@ -129,7 +129,7 @@ fn a_child_theme_s_theme_json_is_merged_over_its_parent_s() {
     assert_eq!(field("area"), b"footer");
     assert_eq!(field("title"), b"P");
     assert_eq!(styles.list("customTemplates").len(), 1);
-    assert!(styles.list("nothing").is_empty());
+    assert_eq!(styles.list("nothing"), []);
     // Without a parent's file, only the child's own is read.
     let alone = Sources {
         parent_theme: None,

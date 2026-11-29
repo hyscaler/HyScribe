@@ -201,7 +201,7 @@ pub(crate) fn setting_paths(data: &Value) -> Vec<Vec<String>> {
 pub(crate) fn new(theme_json: Value, origin: Origin, blocks: &Blocks) -> Value {
     let theme_json = schema::migrate(theme_json, origin);
     let theme_json = unwrap_shared_variations(theme_json, blocks);
-    let mut data = sanitize::sanitize(theme_json, blocks);
+    let mut data = sanitize::sanitize(&theme_json, blocks);
     opt_in(&mut data);
 
     for node in setting_paths(&data) {

@@ -116,12 +116,11 @@ impl<K: Clone + Eq + std::hash::Hash, V> Ordered<K, V> {
     }
 
     pub(crate) fn put(&mut self, key: K, value: V) {
-        match self.index.get(&key).and_then(|&at| self.items.get_mut(at)) {
-            Some(item) => item.1 = value,
-            None => {
-                self.index.insert(key.clone(), self.items.len());
-                self.items.push((key, value));
-            }
+        if let Some(item) = self.index.get(&key).and_then(|&at| self.items.get_mut(at)) {
+            item.1 = value
+        } else {
+            self.index.insert(key.clone(), self.items.len());
+            self.items.push((key, value));
         }
     }
 

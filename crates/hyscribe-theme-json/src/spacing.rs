@@ -14,11 +14,11 @@ use crate::php::{self, round, string};
 /// hostile theme.json loop for ever.
 const MAX_STEPS: usize = 100;
 
-fn preset(name: &str, slug: i64, size: String) -> Value {
+fn preset(name: &str, slug: i64, size: &str) -> Value {
     Value::Array(vec![
         (php::key("name"), string(name)),
         (php::key("slug"), string(&slug.to_string())),
-        (php::key("size"), string(&size)),
+        (php::key("size"), string(size)),
     ])
 }
 
@@ -93,7 +93,7 @@ pub(crate) fn compute_sizes(scale: &Value) -> Vec<Value> {
         below.push(preset(
             &name,
             slug,
-            format!("{}{unit}", float_to_string(round(current, 2))),
+            &format!("{}{unit}", float_to_string(round(current, 2))),
         ));
         if count == mid - 2.0 {
             x_small = Some(2);
@@ -105,7 +105,7 @@ pub(crate) fn compute_sizes(scale: &Value) -> Vec<Value> {
     }
     below.reverse();
     let medium_text = php::php_string(field("mediumStep").unwrap_or(&Value::Null));
-    below.push(preset("Medium", 50, format!("{medium_text}{unit}")));
+    below.push(preset("Medium", 50, &format!("{medium_text}{unit}")));
 
     let mut current = medium;
     let mut x_large: Option<i64> = None;
@@ -128,7 +128,7 @@ pub(crate) fn compute_sizes(scale: &Value) -> Vec<Value> {
         below.push(preset(
             &name,
             slug,
-            format!("{}{unit}", float_to_string(round(current, 2))),
+            &format!("{}{unit}", float_to_string(round(current, 2))),
         ));
         if count == 1 {
             x_large = Some(2);

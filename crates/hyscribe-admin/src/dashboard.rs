@@ -12,7 +12,7 @@ use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::convert_chars;
 use hyscribe_render::{comment_avatar, number_format, wp_trim_words};
 
-use crate::admin_bar::BarSite;
+use crate::admin_bar::{BarSite, Browser};
 use crate::comments::{comment_classes, comment_reply, comment_views, editor_footer};
 use crate::list_table::{view_list, wp_nonce_field};
 use crate::look::{porting_mailto, release_url};
@@ -837,28 +837,13 @@ fn events(site: &dyn DashboardSite) -> String {
     EVENTS.replace("%ajax%", &String::from_utf8_lossy(&ajax))
 }
 
-/// The Dashboard for `request`, or `None` when the user may not see it.
-pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> {
-    let &Request {
-        canonical,
-        origin,
-        uri: request_uri,
-        browser,
-    } = request;
-    let hidden = listed(site, "metaboxhidden_dashboard");
-    let closed = listed(site, "closedpostboxes_dashboard");
-    let future = site.recent_posts("future");
-    let published = site.recent_posts("publish");
-    let comments = site.recent_comments(published.last().or(future.last()));
-    let data = Activity {
-        future,
-        published,
-        comments,
-    };
-    let registered = widgets(site, &data, request_uri);
-    // The screen options list the widgets before `do_meta_boxes()` sorts them.
-    let mut labels: String = registered
-        .iter()
+/// The screen options' checkbox of each of `boxes`, checked unless it is
+/// `hidden`.
+pub(crate) fn postbox_labels<'a>(
+    boxes: impl Iterator<Item = &'a Widget>,
+    hidden: &[String],
+) -> String {
+    boxes
         .map(|widget| {
             let id = widget.id;
             let checked = if hidden.iter().any(|h| h == id) {
@@ -868,8 +853,16 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
             };
             format!("<label for=\"{id}-hide\"><input class=\"hide-postbox-tog\" name=\"{id}-hide\" type=\"checkbox\" id=\"{id}-hide\" value=\"{id}\" {checked} />{}</label>", widget.title)
         })
-        .collect();
-    let widgets = sorted(site, "meta-box-order_dashboard", registered);
+        .collect()
+}
+
+/// The four widget columns of `widgets`, `(closed, hidden)` as the user
+/// left them, and the nonces that keep their order and state.
+fn widget_columns(
+    site: &dyn DashboardSite,
+    widgets: &[Widget],
+    (closed, hidden): (&[String], &[String]),
+) -> String {
     let mut columns = String::from("<div id=\"dashboard-widgets\" class=\"metabox-holder\">\n");
     for (number, context) in ["normal", "side", "column3", "column4"].iter().enumerate() {
         columns.push_str(&format!(
@@ -893,12 +886,31 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
         site.nonce("closedpostboxes"),
         site.nonce("meta-box-order")
     ));
-    let content = format!(
-        "\n<div class=\"wrap\">\n\t<h1>Dashboard</h1>\n\n\t{}\n\n{}\t<div id=\"dashboard-widgets-wrap\">\n\t{columns}</div><!-- dashboard-widgets-wrap -->\n\n</div><!-- wrap -->{TEMPLATES}",
-        remind_later(site, request_uri),
-        welcome_panel(site)
-    );
+    columns
+}
 
+/// The Dashboard for `request`, or `None` when the user may not see it.
+pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> {
+    let hidden = listed(site, "metaboxhidden_dashboard");
+    let closed = listed(site, "closedpostboxes_dashboard");
+    let future = site.recent_posts("future");
+    let published = site.recent_posts("publish");
+    let comments = site.recent_comments(published.last().or(future.last()));
+    let data = Activity {
+        future,
+        published,
+        comments,
+    };
+    let registered = widgets(site, &data, request.uri);
+    // The screen options list the widgets before `do_meta_boxes()` sorts them.
+    let mut labels = postbox_labels(registered.iter(), &hidden);
+    let widgets = sorted(site, "meta-box-order_dashboard", registered);
+    let content = format!(
+        "\n<div class=\"wrap\">\n\t<h1>Dashboard</h1>\n\n\t{}\n\n{}\t<div id=\"dashboard-widgets-wrap\">\n\t{}</div><!-- dashboard-widgets-wrap -->\n\n</div><!-- wrap -->{TEMPLATES}",
+        remind_later(site, request.uri),
+        welcome_panel(site),
+        widget_columns(site, &widgets, (&closed, &hidden))
+    );
     if site.can("edit_theme_options") {
         let checked = if welcome_hidden(site) {
             ""
@@ -910,6 +922,70 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
     let screen_options = SCREEN_OPTIONS
         .replace("%labels%", &labels)
         .replace("%nonce%", &site.nonce("screen-options-nonce"));
+    // `WP_List_Table::_js_vars()` of each comments list table the Activity
+    // widget made: the counts' and the reply form's.
+    let tables = if data.comments.is_empty() {
+        0
+    } else if site.can("edit_posts") {
+        2
+    } else {
+        1
+    };
+    dashboard_page(site, request, &content, &screen_options, tables)
+}
+
+/// The scripts and styles of the Dashboard, and the scripts' data.
+fn dashboard_assets(
+    site: &dyn DashboardSite,
+    browser: &Browser,
+) -> (
+    Vec<&'static str>,
+    Vec<&'static str>,
+    Vec<(&'static str, String)>,
+) {
+    let time_format = text_option(site, "time_format");
+    let community = object(vec![
+        ("nonce", text(&site.nonce("community_events"))),
+        ("cache", text("")),
+        ("time_format", text(&time_format)),
+    ]);
+    let mut script_data = vec![(
+        "dashboard",
+        format!("var communityEventsData = {};", json(&community)),
+    )];
+    if site.can("view_site_health_checks") {
+        script_data.push((
+            "site-health",
+            site_health_data(site, "dashboard", Vec::new()),
+        ));
+    }
+    let mut styles = Vec::new();
+    let mut scripts = Vec::new();
+    if site.can("view_site_health_checks") {
+        styles.push("site-health");
+        scripts.push("site-health");
+    }
+    scripts.push("dashboard");
+    if site.can("upload_files") {
+        scripts.push("media-upload");
+    }
+    styles.push("thickbox");
+    scripts.push("thickbox");
+    if browser.is_mobile() {
+        scripts.push("jquery-touch-punch");
+    }
+    (styles, scripts, script_data)
+}
+
+/// The admin page of the Dashboard around `content`, with the scripts of
+/// the comments list `tables` its Activity widget made.
+fn dashboard_page(
+    site: &dyn DashboardSite,
+    request: &Request<'_>,
+    content: &str,
+    screen_options: &str,
+    tables: usize,
+) -> Option<String> {
     let help_content = help_content(site);
     let help = [
         HelpTab {
@@ -938,52 +1014,13 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
         "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/dashboard-screen/\">Documentation on Dashboard</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p><p><a href=\"https://wordpress.org/documentation/wordpress-version/version-{}/\">Version {version}</a></p>",
         version.replace('.', "-")
     );
-    // `WP_List_Table::_js_vars()` of each comments list table the Activity
-    // widget made: the counts' and the reply form's.
-    let tables = if data.comments.is_empty() {
-        0
-    } else if site.can("edit_posts") {
-        2
-    } else {
-        1
-    };
     let admin_footer = "<script>list_args = {\"class\":\"WP_Comments_List_Table\",\"screen\":{\"id\":\"dashboard\",\"base\":\"dashboard\"}};</script>\n".repeat(tables);
-    let time_format = text_option(site, "time_format");
-    let community = object(vec![
-        ("nonce", text(&site.nonce("community_events"))),
-        ("cache", text("")),
-        ("time_format", text(&time_format)),
-    ]);
-    let mut script_data = vec![(
-        "dashboard",
-        format!("var communityEventsData = {};", json(&community)),
-    )];
-    if site.can("view_site_health_checks") {
-        script_data.push((
-            "site-health",
-            site_health_data(site, "dashboard", Vec::new()),
-        ));
-    }
+    let (styles, scripts, script_data) = dashboard_assets(site, request.browser);
     let footer_scripts = if tables > 0 {
         editor_footer(site)
     } else {
         String::new()
     };
-    let mut styles = Vec::new();
-    let mut scripts = Vec::new();
-    if site.can("view_site_health_checks") {
-        styles.push("site-health");
-        scripts.push("site-health");
-    }
-    scripts.push("dashboard");
-    if site.can("upload_files") {
-        scripts.push("media-upload");
-    }
-    styles.push("thickbox");
-    scripts.push("thickbox");
-    if browser.is_mobile() {
-        scripts.push("jquery-touch-punch");
-    }
     let page = Page {
         screen: Screen {
             pagenow: "index.php",
@@ -997,7 +1034,7 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
         title: "Dashboard",
         help: &help,
         sidebar: &sidebar,
-        screen_options: &screen_options,
+        screen_options,
         styles: &styles,
         scripts: &scripts,
         late_scripts: if tables > 0 {
@@ -1011,12 +1048,12 @@ pub fn dashboard(site: &dyn DashboardSite, request: &Request) -> Option<String> 
         admin_head: "",
         admin_footer: &admin_footer,
         footer_scripts: &footer_scripts,
-        content: &content,
-        canonical,
-        origin,
+        content,
+        canonical: request.canonical,
+        origin: request.origin,
         view: None,
     };
-    admin_page(site, &page, browser)
+    admin_page(site, &page, request.browser)
 }
 
 const HELP_OVERVIEW: &str = "<p>Welcome to your HyScribe Dashboard!</p><p>The Dashboard is the first place you will come to every time you log into your site. It is where you will find all your HyScribe tools. If you need help, just click the &#8220;Help&#8221; tab above the screen title.</p>";

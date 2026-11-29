@@ -282,176 +282,208 @@ pub(crate) fn html_excerpt(text: &str, count: usize, more: &str) -> String {
 /// The command palette's script, which labels its shortcut for Apple systems.
 const PALETTE_SCRIPT: &str = "<script>\n( \t( applePattern, appleOSLabel ) => {\n\t\tif ( ! ( new RegExp( applePattern, 'i' ) ).test( navigator.userAgent ) ) {\n\t\t\treturn;\n\t\t}\n\t\tconst kbd = document.querySelector( '#wp-admin-bar-command-palette .ab-label kbd' );\n\t\tif ( kbd ) {\n\t\t\tkbd.textContent = appleOSLabel;\n\t\t}\n\t} )( \"Macintosh|Mac OS X|Mac_PowerPC\", \"\\u2318K\" );\n//# sourceURL=wp_admin_bar_command_palette_menu\n</script>\n";
 
-/// The admin bar on an admin screen, for `browser`, with `view`'s label
-/// and link to what the screen is about.
-pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str)>) -> String {
-    let mut bar = Bar::default();
-    let icon = "<span class=\"ab-icon\" aria-hidden=\"true\"></span>";
-    let profile = site.admin_url("profile.php");
-    let (display_name, login) = site.names();
-    // wp_admin_bar_my_account_menu(), at priority 0.
-    bar.add_group("user-actions", "my-account", "");
-    let mut info = site.avatar(64);
-    info.push_str(&format!("<span class='display-name'>{display_name}</span>"));
-    if display_name != login {
-        info.push_str(&format!("<span class='username'>{login}</span>"));
-    }
-    info.push_str("<span class='display-name edit-profile'>Edit Profile</span>");
-    bar.add(
-        "user-info",
-        "user-actions",
-        info,
-        profile.clone(),
-        Meta::default(),
-    );
-    bar.add(
-        "logout",
-        "user-actions",
-        "Log Out".into(),
-        site.logout_url(),
-        Meta::default(),
-    );
-    // wp_admin_bar_sidebar_toggle().
-    let toggle = format!("{icon}<span class=\"screen-reader-text\">Menu</span>");
-    bar.add("menu-toggle", "", toggle, "#".into(), Meta::default());
-    // In place of wp_admin_bar_wp_menu()'s WordPress logo menu, a HyScribe
-    // item linked to the Dashboard (ADR 0008).
-    let mark = format!("{icon}<span class=\"screen-reader-text\">HyScribe Dashboard</span>");
-    bar.add("hyscribe", "", mark, site.admin_url(""), Meta::default());
-    // wp_admin_bar_site_menu(), without a site icon.
-    let mut blogname = site.blogname();
-    if hyscribe_phpser::is_empty_string(blogname.as_bytes()) {
-        // `get_home_url()`, which has no trailing slash.
-        let home = site.home_url();
-        let home = home.strip_suffix('/').unwrap_or(&home);
-        let bare = home
-            .trim_start_matches("https://")
-            .trim_start_matches("http://");
-        blogname = bare.strip_prefix("www.").unwrap_or(bare).to_string();
-    }
-    let mut title = html_excerpt(&blogname, 40, "&hellip;");
-    let mut meta = Meta {
-        menu_title: title.clone(),
-        ..Meta::default()
-    };
-    if site.site_icon(512).is_some() {
-        let url = |size| site.site_icon(size).unwrap_or_default();
-        let (one, two) = (url(32), url(64));
-        let srcset = if two.is_empty() || one == two {
-            String::new()
-        } else {
-            format!(" srcset=\"{} 2x\"", String::from_utf8_lossy(&esc_url(&two)))
-        };
-        title = format!(
-            "<img class=\"site-icon\" src=\"{}\"{srcset} alt=\"\" width=\"20\" height=\"20\" />{title}",
-            String::from_utf8_lossy(&esc_url(&one))
+/// The icon span of a top level item.
+const ICON: &str = "<span class=\"ab-icon\" aria-hidden=\"true\"></span>";
+
+impl Bar {
+    /// `wp_admin_bar_my_account_menu()`, at priority 0: the user's details
+    /// and the log out link.
+    fn my_account_menu(&mut self, site: &dyn BarSite) {
+        let (display_name, login) = site.names();
+        self.add_group("user-actions", "my-account", "");
+        let mut info = site.avatar(64);
+        info.push_str(&format!("<span class='display-name'>{display_name}</span>"));
+        if display_name != login {
+            info.push_str(&format!("<span class='username'>{login}</span>"));
+        }
+        info.push_str("<span class='display-name edit-profile'>Edit Profile</span>");
+        self.add(
+            "user-info",
+            "user-actions",
+            info,
+            site.admin_url("profile.php"),
+            Meta::default(),
         );
-        meta.class = "has-site-icon".into();
-    }
-    bar.add("site-name", "", title, site.home_url(), meta);
-    bar.add(
-        "view-site",
-        "site-name",
-        "Visit Site".into(),
-        site.home_url(),
-        Meta::default(),
-    );
-    // wp_admin_bar_command_palette_menu().
-    let agent = browser.user_agent.to_ascii_lowercase();
-    let apple = ["macintosh", "mac os x", "mac_powerpc"]
-        .iter()
-        .any(|name| agent.windows(name.len()).any(|w| w == name.as_bytes()));
-    let shortcut = if apple { "⌘K" } else { "Ctrl+K" };
-    let palette = format!(
-        "{icon}<span class=\"ab-label\"><kbd>{shortcut}</kbd><span class=\"screen-reader-text\"> Open command palette</span></span>"
-    );
-    let meta = Meta {
-        class: "hide-if-no-js".into(),
-        onclick: "wp.data.dispatch( &quot;core/commands&quot; ).open(); return false;",
-        html: PALETTE_SCRIPT.into(),
-        ..Meta::default()
-    };
-    bar.add("command-palette", "", palette, "#".into(), meta);
-    // wp_admin_bar_comments_menu().
-    if site.can("edit_posts") {
-        let moderated = site.moderated_comments();
-        let number = number_format(moderated);
-        let noun = if moderated == 1 {
-            "Comment"
-        } else {
-            "Comments"
-        };
-        let title = format!(
-            "{icon}<span class=\"ab-label awaiting-mod pending-count count-{moderated}\" aria-hidden=\"true\">{number}</span><span class=\"screen-reader-text comments-in-moderation-text\">{number} {noun} in moderation</span>"
-        );
-        bar.add(
-            "comments",
-            "",
-            title,
-            site.admin_url("edit-comments.php"),
+        self.add(
+            "logout",
+            "user-actions",
+            "Log Out".into(),
+            site.logout_url(),
             Meta::default(),
         );
     }
-    // wp_admin_bar_new_content_menu().
-    let actions: Vec<(&str, &str, &str)> = [
-        ("post-new.php", "Post", "new-post", "edit_posts"),
-        ("media-new.php", "Media", "new-media", "upload_files"),
-        ("link-add.php", "Link", "new-link", "manage_links"),
-        (
-            "post-new.php?post_type=page",
-            "Page",
-            "new-page",
-            "edit_pages",
-        ),
-        ("user-new.php", "User", "new-user", "create_users"),
-    ]
-    .into_iter()
-    .filter(|(_, _, _, cap)| site.can(cap))
-    .map(|(link, title, id, _)| (link, title, id))
-    .collect();
-    if let Some((first, _, _)) = actions.first() {
-        let title = format!("{icon}<span class=\"ab-label\">New</span>");
-        let meta = Meta {
-            menu_title: "New".into(),
+
+    /// `wp_admin_bar_site_menu()`: the site's name, with its icon if it has
+    /// one, and Visit Site.
+    fn site_menu(&mut self, site: &dyn BarSite) {
+        let mut blogname = site.blogname();
+        if hyscribe_phpser::is_empty_string(blogname.as_bytes()) {
+            // `get_home_url()`, which has no trailing slash.
+            let home = site.home_url();
+            let home = home.strip_suffix('/').unwrap_or(&home);
+            let bare = home
+                .trim_start_matches("https://")
+                .trim_start_matches("http://");
+            blogname = bare.strip_prefix("www.").unwrap_or(bare).to_string();
+        }
+        let mut title = html_excerpt(&blogname, 40, "&hellip;");
+        let mut meta = Meta {
+            menu_title: title.clone(),
             ..Meta::default()
         };
-        bar.add("new-content", "", title, site.admin_url(first), meta);
-        for (link, title, id) in &actions {
-            bar.add(
-                id,
-                "new-content",
-                (*title).into(),
-                site.admin_url(link),
+        if site.site_icon(512).is_some() {
+            let url = |size| site.site_icon(size).unwrap_or_default();
+            let (one, two) = (url(32), url(64));
+            let srcset = if two.is_empty() || one == two {
+                String::new()
+            } else {
+                format!(" srcset=\"{} 2x\"", String::from_utf8_lossy(&esc_url(&two)))
+            };
+            title = format!(
+                "<img class=\"site-icon\" src=\"{}\"{srcset} alt=\"\" width=\"20\" height=\"20\" />{title}",
+                String::from_utf8_lossy(&esc_url(&one))
+            );
+            meta.class = "has-site-icon".into();
+        }
+        self.add("site-name", "", title, site.home_url(), meta);
+        self.add(
+            "view-site",
+            "site-name",
+            "Visit Site".into(),
+            site.home_url(),
+            Meta::default(),
+        );
+    }
+
+    /// `wp_admin_bar_command_palette_menu()`, its shortcut as `browser`'s
+    /// system names it.
+    fn command_palette_menu(&mut self, browser: &Browser) {
+        let agent = browser.user_agent.to_ascii_lowercase();
+        let apple = ["macintosh", "mac os x", "mac_powerpc"]
+            .iter()
+            .any(|name| agent.windows(name.len()).any(|w| w == name.as_bytes()));
+        let shortcut = if apple { "⌘K" } else { "Ctrl+K" };
+        let palette = format!(
+            "{ICON}<span class=\"ab-label\"><kbd>{shortcut}</kbd><span class=\"screen-reader-text\"> Open command palette</span></span>"
+        );
+        let meta = Meta {
+            class: "hide-if-no-js".into(),
+            onclick: "wp.data.dispatch( &quot;core/commands&quot; ).open(); return false;",
+            html: PALETTE_SCRIPT.into(),
+            ..Meta::default()
+        };
+        self.add("command-palette", "", palette, "#".into(), meta);
+    }
+
+    /// `wp_admin_bar_comments_menu()`, for a user who may edit posts.
+    fn comments_menu(&mut self, site: &dyn BarSite) {
+        if site.can("edit_posts") {
+            let moderated = site.moderated_comments();
+            let number = number_format(moderated);
+            let noun = if moderated == 1 {
+                "Comment"
+            } else {
+                "Comments"
+            };
+            let title = format!(
+                "{ICON}<span class=\"ab-label awaiting-mod pending-count count-{moderated}\" aria-hidden=\"true\">{number}</span><span class=\"screen-reader-text comments-in-moderation-text\">{number} {noun} in moderation</span>"
+            );
+            self.add(
+                "comments",
+                "",
+                title,
+                site.admin_url("edit-comments.php"),
                 Meta::default(),
             );
         }
     }
+
+    /// `wp_admin_bar_new_content_menu()`: what the user may add.
+    fn new_content_menu(&mut self, site: &dyn BarSite) {
+        let actions: Vec<(&str, &str, &str)> = [
+            ("post-new.php", "Post", "new-post", "edit_posts"),
+            ("media-new.php", "Media", "new-media", "upload_files"),
+            ("link-add.php", "Link", "new-link", "manage_links"),
+            (
+                "post-new.php?post_type=page",
+                "Page",
+                "new-page",
+                "edit_pages",
+            ),
+            ("user-new.php", "User", "new-user", "create_users"),
+        ]
+        .into_iter()
+        .filter(|(_, _, _, cap)| site.can(cap))
+        .map(|(link, title, id, _)| (link, title, id))
+        .collect();
+        if let Some((first, _, _)) = actions.first() {
+            let title = format!("{ICON}<span class=\"ab-label\">New</span>");
+            let meta = Meta {
+                menu_title: "New".into(),
+                ..Meta::default()
+            };
+            self.add("new-content", "", title, site.admin_url(first), meta);
+            for (link, title, id) in &actions {
+                self.add(
+                    id,
+                    "new-content",
+                    (*title).into(),
+                    site.admin_url(link),
+                    Meta::default(),
+                );
+            }
+        }
+    }
+
+    /// `wp_admin_bar_my_account_item()`: the greeting and avatar linked to
+    /// the profile.
+    fn my_account_item(&mut self, site: &dyn BarSite) {
+        let (display_name, _) = site.names();
+        let howdy = format!("Howdy, <span class=\"display-name\">{display_name}</span>");
+        let avatar = site.avatar(28);
+        let meta = Meta {
+            class: if avatar.is_empty() {
+                String::new()
+            } else {
+                "with-avatar".into()
+            },
+            menu_title: String::from_utf8_lossy(&wp_strip_all_tags(howdy.as_bytes(), false))
+                .into_owned(),
+            ..Meta::default()
+        };
+        self.add(
+            "my-account",
+            "top-secondary",
+            format!("{howdy}{avatar}"),
+            site.admin_url("profile.php"),
+            meta,
+        );
+    }
+}
+
+/// The admin bar on an admin screen, for `browser`, with `view`'s label
+/// and link to what the screen is about.
+pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str)>) -> String {
+    let mut bar = Bar::default();
+    bar.my_account_menu(site);
+    // wp_admin_bar_sidebar_toggle().
+    let toggle = format!("{ICON}<span class=\"screen-reader-text\">Menu</span>");
+    bar.add("menu-toggle", "", toggle, "#".into(), Meta::default());
+    // In place of wp_admin_bar_wp_menu()'s WordPress logo menu, a HyScribe
+    // item linked to the Dashboard (ADR 0008).
+    let mark = format!("{ICON}<span class=\"screen-reader-text\">HyScribe Dashboard</span>");
+    bar.add("hyscribe", "", mark, site.admin_url(""), Meta::default());
+    bar.site_menu(site);
+    bar.command_palette_menu(browser);
+    bar.comments_menu(site);
+    bar.new_content_menu(site);
     // wp_admin_bar_edit_menu().
     if let Some((title, href)) = view {
         bar.add("view", "", title.into(), href.into(), Meta::default());
     }
     // wp_admin_bar_add_secondary_groups().
     bar.add_group("top-secondary", "", "ab-top-secondary");
-    // wp_admin_bar_my_account_item().
-    let howdy = format!("Howdy, <span class=\"display-name\">{display_name}</span>");
-    let avatar = site.avatar(28);
-    let meta = Meta {
-        class: if avatar.is_empty() {
-            String::new()
-        } else {
-            "with-avatar".into()
-        },
-        menu_title: String::from_utf8_lossy(&wp_strip_all_tags(howdy.as_bytes(), false))
-            .into_owned(),
-        ..Meta::default()
-    };
-    bar.add(
-        "my-account",
-        "top-secondary",
-        format!("{howdy}{avatar}"),
-        profile,
-        meta,
-    );
+    bar.my_account_item(site);
     let root = bar.bind();
     let mobile = if browser.is_mobile() { " mobile" } else { "" };
     let mut out = format!(

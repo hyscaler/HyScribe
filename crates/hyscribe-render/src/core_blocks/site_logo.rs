@@ -30,7 +30,7 @@ pub(super) fn site_logo(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     };
     let logo = custom_logo(
         (context.site, context.request),
-        context.theme.slug(),
+        (context.theme.slug(), false),
         &context.loading,
         &options,
     );
@@ -68,21 +68,21 @@ pub(super) fn site_logo(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     .concat()
 }
 
-/// `get_custom_logo()` for the theme `stylesheet` without
-/// `unlink-homepage-logo`.
+/// `get_custom_logo()` for the theme `stylesheet`, which supports the
+/// custom logo's `unlink-homepage-logo` when `unlink`.
 pub(crate) fn custom_logo(
     page: (&dyn Site, &Request),
-    stylesheet: &str,
+    theme: (&str, bool),
     loading: &Loading,
     options: &ImageOptions<'_>,
 ) -> Vec<u8> {
-    let logo = unfiltered_logo(page, stylesheet, loading, options);
+    let logo = unfiltered_logo(page, theme, loading, options);
     apply_filters("get_custom_logo", logo, &[&0_i64])
 }
 
 fn unfiltered_logo(
     (site, request): (&dyn Site, &Request),
-    stylesheet: &str,
+    (stylesheet, unlink): (&str, bool),
     loading: &Loading,
     options: &ImageOptions<'_>,
 ) -> Vec<u8> {
@@ -91,10 +91,14 @@ fn unfiltered_logo(
     };
     let mut attr: Vec<(&str, Vec<u8>)> =
         vec![("class", b"custom-logo".to_vec()), ("loading", Vec::new())];
+    // On the front page an unlinked logo has an empty `alt`.
+    let unlinked = unlink && request.front_page && !request.is_paged();
     let alt = site
         .post_meta(id, "_wp_attachment_image_alt")
         .unwrap_or_default();
-    if is_empty_string(&alt) {
+    if unlinked {
+        attr.push(("alt", Vec::new()));
+    } else if is_empty_string(&alt) {
         // `get_bloginfo( 'name', 'display' )`.
         let name = site.option("blogname").unwrap_or_default();
         let name = convert_chars(&wptexturize(&name, &CORE_SHORTCODE_TAGS));
@@ -103,6 +107,14 @@ fn unfiltered_logo(
     let image = wp_get_attachment_image(site, loading, id, "full", &attr, options);
     if image.is_empty() {
         return image;
+    }
+    if unlinked {
+        return [
+            &b"<span class=\"custom-logo-link\">"[..],
+            &image,
+            b"</span>",
+        ]
+        .concat();
     }
     let current = !request.is_paged() && request.is_site_home(site);
     let home = esc_url(&[&site.home_url()[..], b"/"].concat());

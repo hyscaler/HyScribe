@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `wp_insert_post()` of a new post of a type an extension registered: the
-//! `register_post_type()` arguments the save reads, the `$data` its
-//! `wp_insert_post_data` filter is given and what it takes back, and the
-//! GUID `get_post_permalink()` gives the post. The caller fires the
-//! extensions' hooks between the two steps.
+//! `wp_insert_post()` of a new post of a type an extension registered, in two
+//! steps around `wp_insert_post_data`, whose hooks the caller fires.
 
 use hyscribe_db::{PostFields, Write};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
@@ -144,9 +141,8 @@ impl Prepared {
         wp_slash(Value::Array(keys.zip(values).collect()))
     }
 
-    /// Takes `data`, the filter's answer, unslashed, where it reads back as
-    /// a row of the same post type, each of `$data`'s keys and no other;
-    /// keeps the row as it was otherwise.
+    /// Takes the filter's answer, unslashed, only where it reads back as a row
+    /// of the same post type; keeps the row otherwise.
     pub fn filtered(&mut self, data: &Value) {
         if let Some(fields) = row(data).filter(|row| row.post_type == self.fields.post_type) {
             self.fields = fields;
@@ -222,9 +218,8 @@ pub async fn wp_insert_post_data(
     prepare(write, ctx, args, None, Some(post_type)).await
 }
 
-/// The rest of [`wp_insert_post_data`]'s `wp_insert_post()`, `meta` updated
-/// as its `meta_input`, up to the hooks the caller fires: the post's ID
-/// and its row.
+/// The rest of [`wp_insert_post_data`]'s insert, `meta` as its `meta_input`:
+/// the post's ID and row, before the hooks the caller fires.
 pub async fn wp_insert_registered_post(
     write: &mut Write<'_>,
     ctx: &Context,

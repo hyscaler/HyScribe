@@ -32,6 +32,8 @@ pub struct Link {
     pub href: String,
     /// `$ver`, `None` for WordPress's version.
     pub version: Option<String>,
+    /// `wp_add_inline_style()`'s code, printed after it.
+    pub after: Vec<String>,
 }
 
 /// A style in the queue: core's, by handle, or an extension's file.
@@ -65,6 +67,18 @@ impl Enqueued {
     /// `wp_enqueue_style()` of an extension's file, once for each handle.
     pub fn enqueue_style(&mut self, link: Link) {
         self.style(Queued::Link(link));
+    }
+
+    /// `wp_add_inline_style()` of an extension's style already enqueued,
+    /// printed with it unless it was printed already.
+    pub fn add_inline_style(&mut self, handle: &str, css: &str) {
+        for queued in &mut self.styles {
+            if let Queued::Link(link) = queued
+                && link.handle == handle
+            {
+                link.after.push(css.into());
+            }
+        }
     }
 
     /// `wp_enqueue_script()` of a script core registers.
@@ -216,9 +230,11 @@ impl ClassicPage<'_> {
             Queued::Core("wp-block-styles-placeholder") => b"\n".to_vec(),
             // `wp-global-styles-placeholder`, which the buffer replaces.
             Queued::Core(_) => [self.hole.as_bytes(), b"\n"].concat(),
-            Queued::Link(link) => {
-                Style::link(&link.handle, &link.href, link.version.as_deref()).print("")
+            Queued::Link(link) => Style {
+                after: link.after.clone(),
+                ..Style::link(&link.handle, &link.href, link.version.as_deref())
             }
+            .print(""),
         }
     }
 

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! An extension's post types as their arguments describe them, and the
-//! two steps of their posts' insert; the rows themselves are checked
-//! against PHP's by the Plugins screen's activation (`admin-plugins-activate-posts`).
+//! The two steps of an extension's post insert; its rows are checked against
+//! PHP's by the activation golden `admin-plugins-activate-posts`.
 
 use hyscribe_db::Writer;
 use hyscribe_phpser::json_decode;
@@ -158,9 +157,8 @@ async fn the_filter_takes_a_row_of_the_same_type_only() {
     );
 }
 
-/// A published post's GUID has its query variable, a draft's its type and
-/// ID; its comment and ping statuses follow its supports; an empty post is
-/// refused only where it supports the editor, a title and an excerpt.
+/// GUIDs, comment and ping statuses, empty posts and slugs follow the type's
+/// arguments.
 #[tokio::test]
 async fn registered_posts_are_written_as_their_type_says() {
     let _one = ONE_AT_A_TIME.lock().await;

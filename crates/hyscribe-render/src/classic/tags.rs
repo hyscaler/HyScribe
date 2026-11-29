@@ -8,9 +8,10 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::hooks::{apply_filters, do_action};
-use hyscribe_model::{Post, User};
+use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string, remove_query_arg};
 
+use super::navigation::navigation_markup;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
@@ -18,7 +19,7 @@ use crate::core_blocks::{Look, Style, TITLE, Thread, comments_open_at, open_comm
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
 use crate::media::Loading;
-use crate::permalinks::{feed_link, permalink, term_link};
+use crate::permalinks::{Permalinks, author_posts_url, feed_link, permalink, term_link};
 use crate::post::{post_class, the_title};
 use crate::query_pagination::{home_path, is_single, link, pagenum_link};
 use crate::site::{Archive, Request, Site};
@@ -27,7 +28,7 @@ use crate::title::archive_title;
 
 impl Classic {
     /// The global post.
-    fn post<'r>(&self, request: &'r Request) -> Option<&'r Post> {
+    pub(super) fn post<'r>(&self, request: &'r Request) -> Option<&'r Post> {
         request.posts.get(self.global)
     }
 
@@ -60,12 +61,20 @@ impl Classic {
 
     /// A renderer of `post` as the global post, counting on from the
     /// page's tags so far.
-    fn renderer<'a>(&self, scope: &Scope<'a>, post: &Post) -> Renderer<'a> {
+    pub(super) fn renderer<'a>(&self, scope: &Scope<'a>, post: &Post) -> Renderer<'a> {
         let mut renderer = Renderer::new(scope.theme, scope.site, scope.request);
         renderer.context.post_id = Some(post.id);
         renderer.context.loading = self.loop_loading();
         renderer.autop_restored = self.autop_restored;
+        renderer.unique_id = self.unique_id;
+        renderer.without_theme_json = !scope.theme_json;
         renderer
+    }
+
+    /// Keeps what `renderer` changed of the page's state.
+    pub(super) fn kept(&mut self, renderer: &Renderer<'_>) {
+        self.autop_restored = renderer.autop_restored;
+        self.unique_id = renderer.unique_id;
     }
 
     /// The conditional tags of the global post.
@@ -99,6 +108,11 @@ impl Classic {
                 apply_filters("has_post_thumbnail", has, &[&(post.id as i64)])
             }
             "has_tag" => !site.post_terms(post.id, "post_tag").is_empty(),
+            "has_category" => !site.post_terms(post.id, "category").is_empty(),
+            "pings_open" => {
+                let open = post.ping_status == "open";
+                apply_filters("pings_open", open, &[&(post.id as i64)])
+            }
             "comments_open" => {
                 let option = |name: &str| site.option(name).unwrap_or_default();
                 let close = (
@@ -171,14 +185,14 @@ impl Classic {
                 let post = self.needs_post(request)?;
                 let mut renderer = self.renderer(scope, post);
                 let content = renderer.the_content(post);
-                self.autop_restored = renderer.autop_restored;
+                self.kept(&renderer);
                 content
             }
             ("the_excerpt", 0) => {
                 let post = self.needs_post(request)?;
                 let mut renderer = self.renderer(scope, post);
                 let excerpt = renderer.the_excerpt_filtered(post, EXCERPT_LENGTH);
-                self.autop_restored = renderer.autop_restored;
+                self.kept(&renderer);
                 excerpt
             }
             ("wp_link_pages", 0) => {
@@ -189,11 +203,19 @@ impl Classic {
                 let post = self.needs_post(request)?;
                 let before = label(args, b"Tags: ");
                 let separator = text(1).unwrap_or_else(|| b", ".to_vec());
-                the_tags(
-                    site,
-                    post,
-                    (&before, &separator, &text(2).unwrap_or_default()),
-                )
+                let after = text(2).unwrap_or_default();
+                tag_list(site, post, (&before, &separator, &after)).unwrap_or_default()
+            }
+            // As a visitor, who may edit no post; a user's link is not ported.
+            ("edit_post_link", 0..=5) if site.viewer().user == 0 => Vec::new(),
+            ("the_posts_pagination", 0 | 1) => self.posts_pagination(scope, args.first())?,
+            ("the_post_navigation", 0 | 1) => self.post_navigation(scope, args.first())?,
+            ("the_post_thumbnail", 0..=2) => {
+                let size = args
+                    .first()
+                    .map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
+                let attr = args.get(1).cloned().unwrap_or(Value::String(Vec::new()));
+                self.post_thumbnail(scope, &String::from_utf8_lossy(&size), &attr)?
             }
             ("comments_template", 0) => {
                 let post = self.needs_post(request)?;
@@ -243,7 +265,8 @@ impl Classic {
                 if let Some(newer) = thread.newer(context, "Newer comments") {
                     links.push_str(&format!("<div class=\"nav-next\">{newer}</div>"));
                 }
-                format!("\n\t<nav class=\"navigation comment-navigation\" aria-label=\"Comments\">\n\t\t<h2 class=\"screen-reader-text\">Comments navigation</h2>\n\t\t<div class=\"nav-links\">{links}</div>\n\t</nav>").into_bytes()
+                let labels = (&b"Comments navigation"[..], &b"Comments"[..]);
+                navigation_markup(links.as_bytes(), b"comment-navigation", labels.0, labels.1)?
             }
             ("comment_form", 0 | 1) => {
                 let (mut before, mut after) = (TITLE.0.to_string(), TITLE.1.to_string());
@@ -321,7 +344,12 @@ impl Classic {
                 let attributes = apply_filters("next_posts_link_attributes", Vec::new(), &[]);
                 link(&href, &attributes, &encode_ampersands(&label, false))
             }
-            _ => return Err(Unserved),
+            // A tag that answers a value prints it, as `echo` would.
+            _ => {
+                return self
+                    .get(scope, name, args)
+                    .map(|value| value.to_php_string());
+            }
         })
     }
 
@@ -352,7 +380,8 @@ impl Classic {
                 let size = args
                     .get(1)
                     .map_or(b"post-thumbnail".to_vec(), Value::to_php_string);
-                string(self.post_thumbnail(scope, &String::from_utf8_lossy(&size))?)
+                let attr = Value::String(Vec::new());
+                string(self.post_thumbnail(scope, &String::from_utf8_lossy(&size), &attr)?)
             }
             ("get_search_query", [] | [_]) => {
                 let query = apply_filters("get_search_query", request.search_query.clone(), &[]);
@@ -372,8 +401,117 @@ impl Classic {
             }
             // `$wp_query->max_num_pages`.
             ("max_num_pages", []) => Value::Int(request.max_pages as i64),
+            // In English.
+            ("wp_get_list_item_separator", []) => string(b", ".to_vec()),
+            ("get_the_tag_list", _) if args.len() <= 3 => {
+                let post = self.needs_post(request)?;
+                let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
+                let list = tag_list(site, post, (&text(0), &text(1), &text(2)));
+                list.map_or(Value::Bool(false), string)
+            }
+            ("get_the_category_list", _) if args.len() <= 2 => {
+                let post = self.needs_post(request)?;
+                let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
+                string(category_list(site, post, (&text(0), &text(1)))?)
+            }
+            ("get_the_date", [] | [_]) => match self.post(request) {
+                Some(post) => self.the_date(scope, post, args.first())?,
+                None => Value::Bool(false),
+            },
+            ("get_the_author", []) => {
+                let user = self.author(site, request);
+                let name = user.map(|user| user.display_name).unwrap_or_default();
+                string(apply_filters("the_author", name, &[]))
+            }
+            ("get_the_author_meta", [field] | [field, Value::Bool(false)]) => {
+                self.author_meta(site, request, &field.to_php_string())?
+            }
+            ("get_author_posts_url", [id] | [id, Value::String(_)]) => {
+                let nicename = args.get(1).map(Value::to_php_string).unwrap_or_default();
+                if !nicename.is_empty() {
+                    return Err(Unserved);
+                }
+                let id = id.to_int();
+                let user = u64::try_from(id).ok().and_then(|id| site.user(id));
+                let nicename = user.map(|user| user.nicename).unwrap_or_default();
+                let link = author_posts_url(site, id);
+                let args: [&dyn std::any::Any; 2] = [&id, &nicename];
+                string(apply_filters("author_link", link, &args))
+            }
             _ => return Err(Unserved),
         })
+    }
+
+    /// `$authordata` as the template tags read it: the queried author's on
+    /// their archive until a post is set up.
+    fn author(&self, site: &dyn Site, request: &Request) -> Option<User> {
+        let queried = match &request.archive {
+            Some(Archive::Author(_, queried)) => queried.clone(),
+            _ => None,
+        };
+        self.authordata(site, request, &queried)
+    }
+
+    /// `get_the_author_meta( $field )` of `$authordata`: a user's columns
+    /// and the meta the host reads; other meta is not ported.
+    fn author_meta(
+        &self,
+        site: &dyn Site,
+        request: &Request,
+        field: &[u8],
+    ) -> Result<Value, Unserved> {
+        let field = match field {
+            b"login" | b"pass" | b"nicename" | b"email" | b"url" | b"registered"
+            | b"activation_key" | b"status" => [b"user_", field].concat(),
+            _ => field.to_vec(),
+        };
+        let user = self.author(site, request);
+        let id = user.as_ref().map_or(0, |user| user.id as i64);
+        let value = match (&user, &field[..]) {
+            (None, _) => Value::String(Vec::new()),
+            (Some(user), b"ID") => Value::Int(user.id as i64),
+            (Some(user), b"display_name") => Value::String(user.display_name.clone()),
+            (Some(user), b"user_nicename") => Value::String(user.nicename.clone()),
+            (Some(user), b"user_login") => Value::String(user.login.clone()),
+            (Some(user), b"user_url") => Value::String(user.url.clone()),
+            (Some(user), b"first_name") => Value::String(user.first_name.clone()),
+            (Some(user), b"last_name") => Value::String(user.last_name.clone()),
+            (Some(user), b"description") => Value::String(user.description.clone()),
+            _ => return Err(Unserved),
+        };
+        let hook = format!("get_the_author_{}", String::from_utf8_lossy(&field));
+        let args: [&dyn std::any::Any; 2] = [&id, &false];
+        Ok(apply_filters(&hook, value, &args))
+    }
+
+    /// `get_the_date( $format )` of `post`: `get_post_time()` in the site's
+    /// zone, the `date_format` option for an `empty()` format; a Unix time
+    /// (`U` or `G`) is not ported.
+    fn the_date(
+        &self,
+        scope: &Scope<'_>,
+        post: &Post,
+        format: Option<&Value>,
+    ) -> Result<Value, Unserved> {
+        let given = format.map(Value::to_php_string).unwrap_or_default();
+        let format = match format.filter(|format| !format.is_empty()) {
+            Some(_) => given.clone(),
+            None => scope.site.option("date_format").unwrap_or_default(),
+        };
+        if format == b"U" || format == b"G" {
+            return Err(Unserved);
+        }
+        let stored = post.date.as_str();
+        if stored.is_empty() || stored == "0000-00-00 00:00:00" {
+            return Ok(Value::Bool(false));
+        }
+        let zone = self.renderer(scope, post).context.zone();
+        let format = String::from_utf8_lossy(&format).into_owned();
+        let formatted = crate::date::format(&format, stored, zone).into_bytes();
+        let args: [&dyn std::any::Any; 2] = [&format, &false];
+        let time = Value::String(apply_filters("get_post_time", formatted, &args));
+        let args: [&dyn std::any::Any; 2] = [&given, &(post.id as i64)];
+        Ok(apply_filters("get_the_date", time, &args))
     }
 
     /// `get_the_archive_title()`: `Archives` outside an archive.
@@ -398,8 +536,32 @@ impl Classic {
         archive_title(archive, posted, zone, &date_format, true)
     }
 
-    /// `get_the_post_thumbnail( null, $size )` of the global post.
-    fn post_thumbnail(&self, scope: &Scope<'_>, size: &str) -> Result<Vec<u8>, Unserved> {
+    /// `get_the_post_thumbnail( null, $size, $attr )` of the global post:
+    /// `attr` an array or an empty string; a `width`, `height` or
+    /// `decoding` in it is not ported.
+    fn post_thumbnail(
+        &self,
+        scope: &Scope<'_>,
+        size: &str,
+        attr: &Value,
+    ) -> Result<Vec<u8>, Unserved> {
+        let given = match attr {
+            Value::Array(given) => given.clone(),
+            _ if attr.is_empty() => Vec::new(),
+            _ => return Err(Unserved),
+        };
+        let mut attrs = Vec::new();
+        for (key, value) in &given {
+            let name = String::from_utf8_lossy(key_name(key)).into_owned();
+            if ["", "width", "height", "decoding"].contains(&name.as_str()) {
+                return Err(Unserved);
+            }
+            attrs.push((name, value.to_php_string()));
+        }
+        let attrs: Vec<(&str, Vec<u8>)> = attrs
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.clone()))
+            .collect();
         let post = self.needs_post(scope.request)?;
         let id = post.id as i64;
         let thumbnail = post_thumbnail_id(scope.site, Some(post.id));
@@ -415,11 +577,11 @@ impl Classic {
                 ..ImageOptions::default()
             };
             let image =
-                wp_get_attachment_image(scope.site, &loading, thumbnail, &size, &[], &options);
+                wp_get_attachment_image(scope.site, &loading, thumbnail, &size, &attrs, &options);
             do_action("end_fetch_post_thumbnail_html", &args);
             image
         };
-        let args: [&dyn std::any::Any; 4] = [&id, &(thumbnail as i64), &size, &String::new()];
+        let args: [&dyn std::any::Any; 4] = [&id, &(thumbnail as i64), &size, attr];
         Ok(apply_filters("post_thumbnail_html", html, &args))
     }
 }
@@ -427,7 +589,7 @@ impl Classic {
 /// `get_pagenum_link( $page )`, escaped: with pretty permalinks the
 /// request's path without its page, then `page/<n>`; pretty permalinks
 /// under `index.php` are not ported.
-fn pagenum(site: &dyn Site, request: &Request, page: u64) -> Result<Vec<u8>, Unserved> {
+pub(super) fn pagenum(site: &dyn Site, request: &Request, page: u64) -> Result<Vec<u8>, Unserved> {
     let home = site.home_url();
     let structure = site.option("permalink_structure").unwrap_or_default();
     if structure.is_empty() {
@@ -497,7 +659,7 @@ fn trim(text: &[u8], byte: u8, start: bool) -> &[u8] {
 }
 
 /// The global `$paged`: the query var, which a page not found keeps.
-fn paged(request: &Request) -> u64 {
+pub(super) fn paged(request: &Request) -> u64 {
     let var = request.vars.get_str("paged").map_or(0, Value::to_int);
     request.paged.max(var.unsigned_abs())
 }
@@ -512,7 +674,7 @@ fn label(args: &[Value], default: &[u8]) -> Vec<u8> {
 }
 
 /// An argument array's key, as a string.
-fn key_name(key: &Key) -> &[u8] {
+pub(super) fn key_name(key: &Key) -> &[u8] {
     match key {
         Key::String(name) => name,
         Key::Int(_) => b"",
@@ -550,16 +712,16 @@ fn post_type_supports(post_type: &[u8], feature: &[u8]) -> bool {
     features.contains(&feature)
 }
 
-/// `the_tags( $before, $sep, $after )` of `post`: its tags linked, nothing
-/// without any.
-fn the_tags(
+/// `get_the_tag_list( $before, $sep, $after )` of `post`: its tags
+/// linked, none without any.
+fn tag_list(
     site: &dyn Site,
     post: &Post,
     (before, separator, after): (&[u8], &[u8], &[u8]),
-) -> Vec<u8> {
+) -> Option<Vec<u8>> {
     let terms = site.post_terms(post.id, "post_tag");
     if terms.is_empty() {
-        return Vec::new();
+        return None;
     }
     let links: Vec<Vec<u8>> = terms
         .iter()
@@ -583,7 +745,51 @@ fn the_tags(
         &after.to_vec(),
         &(post.id as i64),
     ];
-    apply_filters("the_tags", list, &args)
+    Some(apply_filters("the_tags", list, &args))
+}
+
+/// `get_the_category_list( $separator, $parents )` of `post`, its
+/// categories linked; `$parents`, which links their parents too, is not
+/// ported.
+fn category_list(
+    site: &dyn Site,
+    post: &Post,
+    (separator, parents): (&[u8], &[u8]),
+) -> Result<Vec<u8>, Unserved> {
+    if !parents.is_empty() {
+        return Err(Unserved);
+    }
+    let args: [&dyn std::any::Any; 2] = [&separator.to_vec(), &parents.to_vec()];
+    // Of core's post types, only posts have categories.
+    if post.post_type != "post" {
+        return Ok(apply_filters("the_category", Vec::new(), &args));
+    }
+    let categories = site.post_terms(post.id, "category");
+    if categories.is_empty() {
+        let none = b"Uncategorized".to_vec();
+        return Ok(apply_filters("the_category", none, &args));
+    }
+    let rel: &[u8] = if Permalinks::of(site).pretty() {
+        b"rel=\"category tag\""
+    } else {
+        b"rel=\"category\""
+    };
+    let link = |term: &Term| {
+        let href = esc_url(&term_link(site, "category", term));
+        let parts: [&[u8]; 7] = [b"<a href=\"", &href, b"\" ", rel, b">", &term.name, b"</a>"];
+        parts.concat()
+    };
+    let list = if separator.is_empty() {
+        let items = categories
+            .iter()
+            .map(|term| [&b"\n\t<li>"[..], &link(term), b"</li>"].concat());
+        let items = items.collect::<Vec<_>>().concat();
+        [&b"<ul class=\"post-categories\">"[..], &items, b"</ul>"].concat()
+    } else {
+        let links: Vec<Vec<u8>> = categories.iter().map(link).collect();
+        links.join(separator)
+    };
+    Ok(apply_filters("the_category", list, &args))
 }
 
 /// `get_bloginfo( $show, $filter )`, `display` running the `bloginfo` or

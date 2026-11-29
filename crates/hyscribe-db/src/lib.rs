@@ -18,9 +18,9 @@ use std::fmt;
 
 use hyscribe_config::{Database, Prefix};
 use hyscribe_model::{
-    COMMENT_ORDERBY, CalendarMonth, Comment, Credentials, DateCount, OrderBy, Period, Post,
-    PostQuery, StatusFilter, Term, TermOrder, TermQuery, TimeCondition, USER_ORDERBY,
-    USER_SEARCH_COLUMNS, User, UserField,
+    COMMENT_ORDERBY, CalendarMonth, Comment, Credentials, DateCount, MetaCompare, MetaQuery,
+    OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery, TimeCondition,
+    USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
 };
 use sqlx::Row as _;
 
@@ -394,25 +394,10 @@ impl Db {
     /// first.
     pub async fn posts(&self, query: &PostQuery) -> Result<Vec<Post>, DbError> {
         let found = self.select(posts_sql(query)).await?;
-        let (posts, rest): (Vec<Post>, Vec<Post>) = found
-            .into_iter()
-            .partition(|post| query.sticky.contains(&post.id));
-        let missing: Vec<u64> = query
-            .sticky
-            .iter()
-            .copied()
-            .filter(|id| !posts.iter().any(|post| post.id == *id) && !query.exclude.contains(id))
-            .collect();
-        let stickies = if missing.is_empty() {
-            Ok(Vec::new())
-        } else {
-            let stickies = PostQuery {
-                post_types: query.post_types.clone(),
-                limit: u32::MAX,
-                include: Some(missing),
-                ..PostQuery::default()
-            };
-            self.select(posts_sql(&stickies)).await
+        let (posts, missing, rest) = sticky(query, found);
+        let stickies = match missing {
+            Some(missing) => self.select(posts_sql(&missing)).await,
+            None => Ok(Vec::new()),
         };
         stickies.map(|stickies| posts.into_iter().chain(stickies).chain(rest).collect())
     }
@@ -429,9 +414,7 @@ impl Db {
 
     /// `found_posts`: how many posts `query` matches on every page.
     pub async fn count_posts(&self, query: &PostQuery) -> Result<u64, DbError> {
-        let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}posts WHERE ");
-        post_criteria(&mut sql, query);
-        let row = sql
+        let row = count_sql(query)
             .query(&self.prefix)
             .fetch_one(&self.pool)
             .await
@@ -1888,6 +1871,71 @@ fn status_criteria(sql: &mut Sql, statuses: &[StatusFilter]) {
     sql.push(")");
 }
 
+/// The sticky posts of `query` that `found` holds, in its order, the query
+/// of those it misses but did not exclude, and the rest of `found`.
+fn sticky(query: &PostQuery, found: Vec<Post>) -> (Vec<Post>, Option<PostQuery>, Vec<Post>) {
+    let (posts, rest): (Vec<Post>, Vec<Post>) = found
+        .into_iter()
+        .partition(|post| query.sticky.contains(&post.id));
+    let missing: Vec<u64> = query
+        .sticky
+        .iter()
+        .copied()
+        .filter(|id| !posts.iter().any(|post| post.id == *id) && !query.exclude.contains(id))
+        .collect();
+    let missing = (!missing.is_empty()).then(|| PostQuery {
+        post_types: query.post_types.clone(),
+        limit: u32::MAX,
+        include: Some(missing),
+        ..PostQuery::default()
+    });
+    (posts, missing, rest)
+}
+
+/// The statement [`Db::count_posts`] runs for `query`.
+fn count_sql(query: &PostQuery) -> Sql {
+    let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}posts WHERE ");
+    post_criteria(&mut sql, query);
+    sql
+}
+
+/// `WP_Meta_Query`'s condition: each clause a meta row of the post, as
+/// the rows its joins take each clause from.
+fn meta_criteria(sql: &mut Sql, meta: &MetaQuery) {
+    for (i, clause) in meta.clauses.iter().enumerate() {
+        sql.push(match (i, meta.any) {
+            (0, _) => " AND (",
+            (_, true) => " OR ",
+            (_, false) => " AND ",
+        });
+        sql.push(
+            "EXISTS (SELECT 1 FROM {prefix}postmeta mq WHERE mq.post_id = {prefix}posts.ID \
+             AND mq.meta_key = ?",
+        );
+        sql.bind(Bind::Text(clause.key.clone()));
+        if let Some((compare, value)) = &clause.value {
+            sql.push(" AND ");
+            let value = value.clone();
+            match compare {
+                MetaCompare::Equal => bound(sql, "mq.meta_value = ?", value),
+                MetaCompare::NotEqual => bound(sql, "mq.meta_value != ?", value),
+                MetaCompare::Like => bound(sql, "mq.meta_value LIKE ?", like(&value)),
+                MetaCompare::NotLike => bound(sql, "mq.meta_value NOT LIKE ?", like(&value)),
+                MetaCompare::Regexp => Engine::matching(sql, "mq.meta_value", value),
+                MetaCompare::NotRegexp => Engine::not_matching(sql, "mq.meta_value", value),
+            }
+        }
+        sql.push(")");
+    }
+    sql.push(")");
+}
+
+/// `fragment`, its parameter `value`.
+fn bound(sql: &mut Sql, fragment: &'static str, value: String) {
+    sql.push(fragment);
+    sql.bind(Bind::Text(value));
+}
+
 /// The statement [`Db::posts`] runs for `query`.
 fn posts_sql(query: &PostQuery) -> Sql {
     let mut sql = select_posts(" FROM {prefix}posts WHERE ");
@@ -2029,7 +2077,14 @@ fn relevance(sql: &mut Sql, query: &PostQuery) {
 /// types (any, if none), authors in or out, parents, terms, formats, inclusions,
 /// search and date.
 fn post_criteria(sql: &mut Sql, query: &PostQuery) {
-    status_criteria(sql, &query.statuses);
+    match &query.statuses_out {
+        Some(out) if out.is_empty() => sql.push("post_status IS NOT NULL"),
+        Some(out) => {
+            sql.push("post_status NOT IN (");
+            list(sql, out.iter().map(|status| Bind::Text(status.clone())));
+        }
+        None => status_criteria(sql, &query.statuses),
+    }
     if !query.post_types.is_empty() {
         sql.push(" AND post_type IN (");
         list(sql, query.post_types.iter().map(|t| Bind::Text(t.clone())));
@@ -2069,6 +2124,13 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
     if let Some(order) = query.menu_order {
         sql.push(" AND menu_order = ?");
         sql.bind(Bind::Signed(order));
+    }
+    if let Some(title) = &query.title {
+        sql.push(" AND post_title = ?");
+        sql.bind(Bind::Text(title.clone()));
+    }
+    if let Some(meta) = &query.meta {
+        meta_criteria(sql, meta);
     }
     for filter in &query.terms {
         sql.push(if filter.exclude {

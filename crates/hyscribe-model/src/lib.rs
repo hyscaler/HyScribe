@@ -253,6 +253,50 @@ pub struct PostQuery {
     pub limit: u32,
     /// How many to skip.
     pub offset: u32,
+    /// `post_status` `any`, or only statuses no post type registers: every
+    /// status but these, in place of `statuses`.
+    pub statuses_out: Option<Vec<String>>,
+    /// `title`: the whole `post_title`.
+    pub title: Option<String>,
+    /// `meta_query`, when it has clauses.
+    pub meta: Option<MetaQuery>,
+}
+
+/// `WP_Meta_Query` of first order clauses on post meta, all of which a
+/// post must meet, or one when `any` (`relation` `OR`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MetaQuery {
+    /// `relation` `OR`.
+    pub any: bool,
+    /// The clauses.
+    pub clauses: Vec<MetaClause>,
+}
+
+/// A meta query clause: a row with `meta_key` `key`, and a `meta_value`
+/// that compares as asked, when it gives one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetaClause {
+    /// `key`.
+    pub key: String,
+    /// `compare` and `value`.
+    pub value: Option<(MetaCompare, String)>,
+}
+
+/// A meta query clause's `compare`, as far as served.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetaCompare {
+    /// `=`.
+    Equal,
+    /// `!=`.
+    NotEqual,
+    /// `LIKE`, the value inside `%`.
+    Like,
+    /// `NOT LIKE`.
+    NotLike,
+    /// `REGEXP` or `RLIKE`.
+    Regexp,
+    /// `NOT REGEXP`.
+    NotRegexp,
 }
 
 /// A status a query selects, and the only author whose posts of it it

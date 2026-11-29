@@ -127,9 +127,8 @@ struct Mailing(Arc<Mailer>, Handle);
 /// checked: where their database calls run, how they fetch, what the
 /// active theme's calls answer from, the admin page's settings fields,
 /// who asks and how they mail.
-/// The superglobals of the request a page view or a REST request serves,
-/// which the extensions' `superglobals` calls answer, and its files that
-/// arrived; empty elsewhere.
+/// The superglobals and files of the page view or REST request being
+/// served; empty elsewhere.
 #[derive(Default)]
 pub(crate) struct Held(std::sync::Mutex<(Arc<Superglobals>, Uploads)>);
 
@@ -144,10 +143,8 @@ impl Held {
     }
 }
 
-/// The superglobals of a request and its files: `$_POST` and `$_FILES` of
-/// a POST's URL-encoded or `multipart/form-data` body as PHP reads them, a
-/// file over the upload limit refused as one over `upload_max_filesize`,
-/// and the client's address, user agent and referer.
+/// A request's superglobals and files, a POST's form read as PHP reads it
+/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`.
 pub(crate) fn superglobals(
     site: &Site,
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
@@ -808,10 +805,8 @@ pub(crate) fn after_setup_theme() {
     });
 }
 
-/// `parse_request`, fired as `WP::parse_request()` fires it on a page
-/// view, with the request's superglobals set first: where a plugin
-/// handles a form posted to the front end. Its `$wp` does not cross, so
-/// it has no argument.
+/// `parse_request` on a page view, after the superglobals are set; with
+/// no argument, as `$wp` does not cross.
 pub(crate) fn parse_request(running: &Running, superglobals: (Superglobals, Uploads)) {
     running.superglobals.set(superglobals);
     tokio::task::block_in_place(|| hooks::do_action("parse_request", &[]));

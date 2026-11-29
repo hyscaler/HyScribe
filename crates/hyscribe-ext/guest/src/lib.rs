@@ -236,9 +236,8 @@ fn parsed(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
-/// What the request's superglobals hold, as the PHP plugin shows them:
-/// `$_POST`, `$_FILES` with the `tmp_name` of each file that arrived as
-/// `TMP:` and its bytes, and the client's address, user agent and referer.
+/// The request's superglobals as the PHP plugin shows them, each file's
+/// `tmp_name` as `TMP:` and its bytes.
 fn form() -> String {
     let post = superglobals::post().unwrap_or_default();
     let mut files = superglobals::files().unwrap_or_default();

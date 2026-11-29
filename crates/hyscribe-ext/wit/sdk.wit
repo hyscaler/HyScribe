@@ -526,18 +526,13 @@ interface theme-guest {
     render: func(file: string) -> result<list<u8>, string>;
 }
 
-/// The request being served as PHP's superglobals hold it, in any hook of
-/// a request: a form's fields and files, as PHP reads a
-/// `multipart/form-data` or URL-encoded POST, and who sent it. Read only,
-/// and no file is written: a file's `tmp_name` names it for `uploaded`.
+/// The request being served as PHP's superglobals hold it, read only; no
+/// file is written, so a file's `tmp_name` names it for `uploaded` only.
 interface superglobals {
     use types.{sdk-error};
 
-    /// `$_SERVER[ $name ]` for `REMOTE_ADDR` (the client's address, the
-    /// one `TRUSTED_PROXIES` lets through), `HTTP_USER_AGENT` and
-    /// `HTTP_REFERER`: none when it is not set, `invalid` for another name,
-    /// `denied` without the manifest's `[request] client`, as they are
-    /// personal data.
+    /// `$_SERVER[ $name ]` for `REMOTE_ADDR`, `HTTP_USER_AGENT` and
+    /// `HTTP_REFERER`, personal data: `denied` without `[request] client`.
     server: func(name: string) -> result<option<list<u8>>, sdk-error>;
     /// `$_POST` as JSON.
     post: func() -> result<string, sdk-error>;

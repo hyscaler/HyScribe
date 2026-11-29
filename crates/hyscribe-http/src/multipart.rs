@@ -46,12 +46,8 @@ impl Form<'_> {
         parse_str(&pairs.join(&b'&'))
     }
 
-    /// `$_FILES`, as PHP registers each file's `name`, `full_path`, `type`,
-    /// `tmp_name`, `error` and `size` under its field's name, and the bytes
-    /// of the files that arrived, in order: a file's `tmp_name` is
-    /// [`tmp_name`] of its place among them, as none is written. A file
-    /// over `max` bytes has the error of one over `upload_max_filesize`,
-    /// one sent with no file name that of none sent.
+    /// `$_FILES` with `max` as `upload_max_filesize`, and the bytes of the
+    /// files that arrived, each named by [`tmp_name`] as none is written.
     pub fn files(&self, max: u64) -> (Value, Vec<&[u8]>) {
         let mut arrived = Vec::new();
         let mut pairs = Vec::new();
@@ -236,12 +232,8 @@ pub fn disposition_filename(value: &[u8]) -> Option<Vec<u8>> {
     (!is_empty_string(unquoted)).then(|| unquoted.to_vec())
 }
 
-/// The form a body with `boundary` sends. As PHP reads it, a part with
-/// neither a name nor a file name ends the form, a file without a name is
-/// named by its count among those (`0`, `1`, ...), and one under a name
-/// PHP does not register is dropped, and so is every file after it, as
-/// are those past the limit, which files sent with no file name do not
-/// count towards.
+/// The form a body with `boundary` sends, as PHP reads it: once a file is
+/// dropped (a bad name, past the limit) every later file is too.
 pub fn read<'a>(body: &'a [u8], boundary: &[u8]) -> Option<Form<'a>> {
     let (_, mut rest) = split(body, &[b"--", boundary].concat())?;
     let separator = [b"\r\n--", boundary].concat();

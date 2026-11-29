@@ -630,9 +630,8 @@ pub mod http {
     }
 }
 
-/// The request being served as PHP's superglobals hold it, as a plugin
-/// reads a form posted to it on `parse_request` or in a REST route:
-/// read only, and no file is written.
+/// The request being served as PHP's superglobals hold it, read only, as
+/// a plugin reads a form on `parse_request` or in a REST route.
 pub mod superglobals {
     use alloc::string::String;
     use alloc::vec::Vec;
@@ -640,9 +639,8 @@ pub mod superglobals {
     use super::SdkError;
     use crate::sys::superglobals as wit;
 
-    /// `wp_unslash( $_SERVER[ $name ] )` for `REMOTE_ADDR` (the client's
-    /// address), `HTTP_USER_AGENT` and `HTTP_REFERER`: none when it is not
-    /// set.
+    /// `wp_unslash( $_SERVER[ $name ] )` for `REMOTE_ADDR`, `HTTP_USER_AGENT`
+    /// and `HTTP_REFERER`, which need the manifest's `[request] client`.
     pub fn server(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::server(name)
     }

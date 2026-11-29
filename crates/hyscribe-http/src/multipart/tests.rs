@@ -208,9 +208,8 @@ fn shown(value: &mut Value, arrived: &[&[u8]]) {
     }
 }
 
-/// `$_POST`, `$_FILES` and `php://input` of the bodies of
-/// `reference/multipart/golden.sh`, as PHP's RFC 1867 reader makes them
-/// with the oracle's `upload_max_filesize` of 2M.
+/// The forms of `reference/multipart/golden.sh` as PHP's RFC 1867 reader
+/// makes them, with the oracle's `upload_max_filesize` of 2M.
 #[test]
 fn forms_are_php_s() {
     let golden = include_str!("../../tests/golden/multipart.tsv");

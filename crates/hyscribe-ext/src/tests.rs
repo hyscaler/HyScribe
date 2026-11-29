@@ -1513,9 +1513,8 @@ fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
     Ok(())
 }
 
-/// The request's superglobals: `$_SERVER`'s served names only, `$_POST`
-/// and `$_FILES` as JSON, and the files that arrived by their `tmp_name`,
-/// read in `parse_request`, a page's `body_class` and a REST route.
+/// The request's superglobals as `parse_request`, a page's `body_class`
+/// and a REST route read them.
 #[test]
 fn superglobals_are_the_request_s() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;

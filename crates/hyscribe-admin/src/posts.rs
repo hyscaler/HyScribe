@@ -23,9 +23,10 @@ use crate::admin_bar::BarSite;
 use crate::admin_bar::Browser;
 use crate::assets::Urls;
 use crate::list_table::{
-    Column, Order, Sort, View, bulk_actions, column_headers, fill, months_dropdown, pagination,
-    row_actions, screen_options as list_screen_options, search_box, selected as selected_if,
-    table_description, views, without_referer, wp_nonce_field,
+    Column, Order, Sort, View, bulk_actions, column_headers, fill, months_dropdown,
+    ordered_search_box, pagination, query_subtitle, row_actions,
+    screen_options as list_screen_options, selected as selected_if, table_description, views,
+    without_referer, wp_nonce_field,
 };
 use crate::login::set_url_scheme;
 use crate::menu::Screen;
@@ -1526,6 +1527,48 @@ fn tablenav(
     )
 }
 
+/// The rows of `listing` with `(columns, hidden)`, a tree's indented, or the
+/// placeholder of an empty list over `visible` columns.
+fn post_rows(
+    site: &dyn PostsSite,
+    listing: &Listing,
+    (columns, hidden): (&[Column], &[&str]),
+    visible: usize,
+) -> String {
+    if listing.posts.is_empty() {
+        let in_trash = if listing.trash() { " in Trash" } else { "" };
+        return format!(
+            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">No {} found{in_trash}.</td></tr>",
+            listing.kind.lower()
+        );
+    }
+    let extended = listing.mode == "excerpt";
+    listing
+        .posts
+        .iter()
+        .enumerate()
+        .map(|(i, post)| {
+            let level = listing
+                .levels
+                .as_ref()
+                .and_then(|levels| levels.get(i).copied());
+            let row = row(
+                site,
+                post,
+                columns,
+                hidden,
+                &listing.filter,
+                extended,
+                level.map_or(Level::Flat(0), Level::Tree),
+            );
+            match level {
+                Some(_) => format!("\t{row}"),
+                None => row,
+            }
+        })
+        .collect()
+}
+
 /// The list's markup, from its heading to the inline editors.
 /// `url` is the page's and `request_uri` its path and query.
 fn list_content(
@@ -1539,30 +1582,6 @@ fn list_content(
     let columns = columns(kind, &listing.filter, listing.orderby.is_some());
     let months = site.months(kind.name, listing.trash());
     let extended = listing.mode == "excerpt";
-    let rows: String = listing
-        .posts
-        .iter()
-        .enumerate()
-        .map(|(i, post)| {
-            let level = listing
-                .levels
-                .as_ref()
-                .and_then(|levels| levels.get(i).copied());
-            let row = row(
-                site,
-                post,
-                &columns,
-                hidden,
-                &listing.filter,
-                extended,
-                level.map_or(Level::Flat(0), Level::Tree),
-            );
-            match level {
-                Some(_) => format!("\t{row}"),
-                None => row,
-            }
-        })
-        .collect();
     let visible = columns
         .iter()
         .filter(|column| !hidden.contains(&column.key))
@@ -1575,16 +1594,6 @@ fn list_content(
     // `edit.php` removes its notices' arguments from the request first.
     let request_uri = text(&remove_query_arg(&NOTICE_ARGS, request_uri.as_bytes()));
     let unpaged = crate::list_table::columns_url(origin, &request_uri);
-    let kept =
-        |value: &Option<String>| text(&addslashes(value.as_deref().unwrap_or_default().as_bytes()));
-    let order_fields = [
-        ("orderby", kept(&listing.orderby)),
-        ("order", kept(&listing.order)),
-    ];
-    let order_fields: Vec<(&str, &str)> = order_fields
-        .iter()
-        .map(|(name, value)| (*name, value.as_str()))
-        .collect();
     let new_post = if kind == POST {
         "post-new.php".to_string()
     } else {
@@ -1595,33 +1604,15 @@ fn list_content(
         kind.plural,
         text(&esc_url(BarSite::admin_url(site, &new_post).as_bytes())),
         kind.singular,
-        // `get_search_query()`, the query var without line breaks.
-        match listing.search.as_deref().filter(|s| !s.is_empty()) {
-            Some(search) => format!(
-                "<span class=\"subtitle\">Search results for: <strong>{}</strong></span>",
-                // `parse_query()` empties a search over 1600 bytes.
-                if search.len() > 1600 {
-                    String::new()
-                } else {
-                    esc_attr(search.replace(['\r', '\n'], "").as_bytes())
-                }
-            ),
-            None => String::new(),
-        },
+        query_subtitle(listing.search.as_deref().unwrap_or_default()),
         listing.notice,
         views(&format!("Filter {} list", kind.lower()), &links),
-        if listing.posts.is_empty()
-            && listing
-                .search
-                .as_deref()
-                .is_none_or(|s| is_empty_string(s.as_bytes()))
-        {
-            String::new()
-        } else {
-            let search = listing.search.as_deref().unwrap_or_default();
-            let label = format!("Search {}", kind.plural);
-            search_box(&label, "post", search, &order_fields)
-        },
+        ordered_search_box(
+            (&format!("Search {}", kind.plural), "post"),
+            listing.search.as_deref().unwrap_or_default(),
+            (listing.orderby.as_deref(), listing.order.as_deref()),
+            listing.posts.is_empty(),
+        ),
         if is_empty_string(listing.filter.as_bytes()) {
             "all".to_string()
         } else {
@@ -1661,15 +1652,7 @@ fn list_content(
         )
     };
     out.push_str(&tablenav(site, listing, "top", &months, pages("top")));
-    let rows = if empty {
-        let in_trash = if listing.trash() { " in Trash" } else { "" };
-        format!(
-            "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">No {} found{in_trash}.</td></tr>",
-            kind.lower()
-        )
-    } else {
-        rows
-    };
+    let rows = post_rows(site, listing, (&columns, hidden), visible);
     out.push_str(&format!(
         "<h2 class='screen-reader-text'>{} list</h2><table class=\"wp-list-table widefat fixed striped {} {}\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
         kind.plural,
@@ -2207,6 +2190,110 @@ pub(crate) fn view_mode(
     }
 }
 
+/// Whether the list holds the user's own posts alone: a user who may not
+/// edit others' posts, asking for no status, author or sticky posts.
+fn own_only(site: &dyn PostsSite, args: &ListArgs) -> bool {
+    !site.can(&args.post_type.cap("edit_others_posts"))
+        && [
+            args.status.as_str(),
+            args.author.as_deref().unwrap_or_default(),
+        ]
+        .iter()
+        .all(|arg| is_empty_string(arg.as_bytes()))
+        && args
+            .all_posts
+            .as_deref()
+            .is_none_or(|all| is_empty_string(all.as_bytes()))
+        && !args.show_sticky
+}
+
+/// The query of the list's page `requested` and its order; a whole tree is
+/// read for a hierarchical type in menu order.
+fn list_query(
+    site: &dyn PostsSite,
+    args: &ListArgs,
+    own_only: bool,
+    per_page: u64,
+    requested: u64,
+    sticky_ids: &[u64],
+) -> (PostQuery, String) {
+    let kind = args.post_type;
+    let author_ids = author_ids(args.author.as_deref().unwrap_or_default());
+    let (authors, excluded_authors) = if own_only {
+        (vec![site.user_id()], Vec::new())
+    } else {
+        author_lists(&author_ids.clone().unwrap_or_default())
+    };
+    let (orderby, tree) = list_orderby(kind, args);
+    let mut query = PostQuery {
+        post_types: vec![kind.name.into()],
+        statuses: filtered(site, kind, &args.status),
+        authors,
+        excluded_authors,
+        limit: if tree {
+            u32::MAX
+        } else {
+            u32::try_from(per_page).unwrap_or(u32::MAX)
+        },
+        ..args.filters.clone()
+    };
+    if args.show_sticky && !sticky_ids.is_empty() {
+        query.include = Some(sticky_ids.to_vec());
+    }
+    query.order = sort(args, &query, &orderby, tree);
+    if !tree {
+        query.offset = u32::try_from((requested - 1).saturating_mul(per_page)).unwrap_or(u32::MAX);
+    }
+    (query, orderby)
+}
+
+/// The admin page of the posts list of `kind` around `content`.
+fn edit_page(
+    site: &dyn PostsSite,
+    kind: PostType,
+    (canonical, origin): (&str, &str),
+    browser: &Browser,
+    content: &str,
+    screen_options: &str,
+) -> Option<String> {
+    let (help, sidebar) = help(kind);
+    let file = if kind == POST {
+        "edit.php".to_string()
+    } else {
+        format!("edit.php?post_type={}", kind.name)
+    };
+    let id = format!("edit-{}", kind.name);
+    let page = Page {
+        screen: Screen {
+            pagenow: "edit.php",
+            typenow: kind.name,
+            taxonomy: "",
+            parent_file: Some(&file),
+            submenu_file: Some(&file),
+            plugin_page: None,
+        },
+        id: &id,
+        title: kind.plural,
+        help: &help,
+        sidebar,
+        screen_options,
+        styles: &[],
+        scripts: &["inline-edit-post", "heartbeat"],
+        late_scripts: &[],
+        script_data: &[],
+        script_after: &[],
+        late_styles: &[],
+        admin_head: "",
+        admin_footer: "",
+        footer_scripts: "",
+        content,
+        canonical,
+        origin,
+        view: None,
+    };
+    admin_page(site, &page, browser)
+}
+
 /// `edit.php` for `args`: the list, a redirect from a page past the last or
 /// a refusal; `None` for an Edit link in its notice not ported.
 pub fn edit(
@@ -2234,45 +2321,12 @@ pub fn edit(
     let own = site.own_posts(kind.name);
     let filter = args.status.as_str();
     let author = args.author.as_deref().unwrap_or_default();
-    let own_only = own > 0
-        && !site.can(&kind.cap("edit_others_posts"))
-        && [filter, author]
-            .iter()
-            .all(|arg| is_empty_string(arg.as_bytes()))
-        && args
-            .all_posts
-            .as_deref()
-            .is_none_or(|all| is_empty_string(all.as_bytes()))
-        && !args.show_sticky;
+    let own_only = own > 0 && own_only(site, args);
     let per_page = per_page(site, &format!("edit_{}_per_page", kind.name), 20);
     let author_ids = author_ids(author);
-    let (authors, excluded_authors) = if own_only {
-        (vec![site.user_id()], Vec::new())
-    } else {
-        author_lists(&author_ids.clone().unwrap_or_default())
-    };
     let sticky_ids = sticky_posts(&site.option("sticky_posts").unwrap_or_default());
-    let (orderby, tree) = list_orderby(kind, args);
-    let mut query = PostQuery {
-        post_types: vec![kind.name.into()],
-        statuses: filtered(site, kind, filter),
-        authors,
-        excluded_authors,
-        limit: if tree {
-            u32::MAX
-        } else {
-            u32::try_from(per_page).unwrap_or(u32::MAX)
-        },
-        ..args.filters.clone()
-    };
-    if args.show_sticky && !sticky_ids.is_empty() {
-        query.include = Some(sticky_ids.clone());
-    }
-    query.order = sort(args, &query, &orderby, tree);
     let requested = crate::list_table::pagenum(args.paged.as_deref());
-    if !tree {
-        query.offset = u32::try_from((requested - 1).saturating_mul(per_page)).unwrap_or(u32::MAX);
-    }
+    let (query, orderby) = list_query(site, args, own_only, per_page, requested, &sticky_ids);
     let (posts, found) = site.list_posts(&query);
     // A tree's pages are counted as listed.
     let display = kind.hierarchical() && orderby == "menu_order title";
@@ -2343,42 +2397,15 @@ pub fn edit(
     );
     let columns = columns(kind, filter, args.orderby.is_some());
     let screen_options = screen_options(site, kind, &columns, &hidden, per_page, &listing.mode);
-    let (help, sidebar) = help(kind);
-    let file = if kind == POST {
-        "edit.php".to_string()
-    } else {
-        format!("edit.php?post_type={}", kind.name)
-    };
-    let id = format!("edit-{}", kind.name);
-    let page = Page {
-        screen: Screen {
-            pagenow: "edit.php",
-            typenow: kind.name,
-            taxonomy: "",
-            parent_file: Some(&file),
-            submenu_file: Some(&file),
-            plugin_page: None,
-        },
-        id: &id,
-        title: kind.plural,
-        help: &help,
-        sidebar,
-        screen_options: &screen_options,
-        styles: &[],
-        scripts: &["inline-edit-post", "heartbeat"],
-        late_scripts: &[],
-        script_data: &[],
-        script_after: &[],
-        late_styles: &[],
-        admin_head: "",
-        admin_footer: "",
-        footer_scripts: "",
-        content: &content,
-        canonical,
-        origin,
-        view: None,
-    };
-    admin_page(site, &page, browser).map(Answer::Page)
+    edit_page(
+        site,
+        kind,
+        (canonical, origin),
+        browser,
+        &content,
+        &screen_options,
+    )
+    .map(Answer::Page)
 }
 
 #[cfg(test)]

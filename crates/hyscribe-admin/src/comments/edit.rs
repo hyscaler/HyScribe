@@ -155,13 +155,14 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
     };
     let comment = &row.comment;
     let (zone, now) = site.clock();
-    let permalink = match row.status == "approved" && comment.post_id > 0 {
-        true => format!(
+    let permalink = if row.status == "approved" && comment.post_id > 0 {
+        format!(
             "<div class=\"inside\">\n\t<div id=\"comment-link-box\">\n\t\t<strong>Permalink:</strong>\n\t\t<span id=\"sample-permalink\">\n\t\t\t<a href=\"{}\">\n\t\t\t\t{}\t\t\t</a>\n\t\t</span>\n\t</div>\n</div>\n",
             text(&esc_url(row.link.as_bytes())),
             esc_html(row.link.as_bytes())
-        ),
-        false => String::new(),
+        )
+    } else {
+        String::new()
     };
     let content = text(&esc_textarea(&comment.content));
     let editor = format!(
@@ -186,24 +187,6 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
         date::format("M j, Y", &comment.date, Zone::Utc),
         date::format("H:i", &comment.date, Zone::Utc)
     );
-    // The post's title linked to its editor: a user who may edit the
-    // comment may edit its post.
-    let post_link = row.post.as_ref().map_or_else(String::new, |post| {
-        let edit = BarSite::admin_url(site, &format!("post.php?post={}&action=edit", post.id));
-        let title = esc_html(&admin_title(post));
-        format!("<a href='{}'>{title}</a>", text(&esc_url(edit.as_bytes())))
-    });
-    let parent_display = match (comment.parent != 0)
-        .then(|| site.parent_comment(comment.parent))
-        .flatten()
-    {
-        Some((link, author)) => format!(
-            "<a href=\"{}\">{}</a>",
-            text(&esc_url(link.as_bytes())),
-            esc_html(&author)
-        ),
-        None => "None".to_string(),
-    };
     let threaded = super::option_int(site, "thread_comments") != 0;
     let parent_edit = if threaded {
         parent_edit(site, &row)
@@ -211,24 +194,6 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
         String::new()
     };
     let referer = site.referer();
-    let (action, label) = if site.uses_trash() {
-        ("trashcomment", "Move to Trash")
-    } else {
-        ("deletecomment", "Delete Permanently")
-    };
-    let delete_url = format!(
-        "comment.php?action={action}&c={id}&_wp_original_http_referer={}",
-        text(&urlencode(referer.as_deref().unwrap_or_default()))
-    );
-    let nonce = site.nonce(&format!("delete-comment_{id}"));
-    let delete_url = add_query_arg(
-        &[(b"_wpnonce", Some(nonce.as_bytes()))],
-        delete_url.as_bytes(),
-    );
-    let delete = format!(
-        "<a class='submitdelete deletion' href='{}'>{label}</a>\n",
-        link(&esc_html(&delete_url))
-    );
     let referred = referer
         .as_deref()
         .map_or_else(String::new, |r| text(&esc_url(r)));
@@ -270,15 +235,65 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
                 "touch_time",
                 touch_time(Some(&comment.date), zone, now, false),
             ),
-            ("post_link", post_link),
-            ("parent_display", parent_display),
+            ("post_link", post_link(site, &row)),
+            ("parent_display", parent_display(site, comment.parent)),
             ("parent_edit", parent_edit),
-            ("delete", delete),
+            ("delete", delete_link(site, id, referer.as_deref())),
             ("referredby", referred.clone()),
             ("original", esc_attr(referer.as_deref().unwrap_or_default())),
             ("focus", focus.to_string()),
         ],
     );
+    Some(Answer::from_page(edit_page(site, request, &content)))
+}
+
+/// The comment's post title linked to its editor: a user who may edit the
+/// comment may edit its post.
+fn post_link(site: &dyn CommentEditSite, row: &RecentComment) -> String {
+    row.post.as_ref().map_or_else(String::new, |post| {
+        let edit = BarSite::admin_url(site, &format!("post.php?post={}&action=edit", post.id));
+        let title = esc_html(&admin_title(post));
+        format!("<a href='{}'>{title}</a>", text(&esc_url(edit.as_bytes())))
+    })
+}
+
+/// The parent comment's author linked to it, `None` for a top level one.
+fn parent_display(site: &dyn CommentEditSite, parent: u64) -> String {
+    match (parent != 0).then(|| site.parent_comment(parent)).flatten() {
+        Some((link, author)) => format!(
+            "<a href=\"{}\">{}</a>",
+            text(&esc_url(link.as_bytes())),
+            esc_html(&author)
+        ),
+        None => "None".to_string(),
+    }
+}
+
+/// The link that moves comment `id` to the Trash, or deletes it where the
+/// Trash is off, coming back to `referer`.
+fn delete_link(site: &dyn CommentEditSite, id: u64, referer: Option<&[u8]>) -> String {
+    let (action, label) = if site.uses_trash() {
+        ("trashcomment", "Move to Trash")
+    } else {
+        ("deletecomment", "Delete Permanently")
+    };
+    let delete_url = format!(
+        "comment.php?action={action}&c={id}&_wp_original_http_referer={}",
+        text(&urlencode(referer.unwrap_or_default()))
+    );
+    let nonce = site.nonce(&format!("delete-comment_{id}"));
+    let delete_url = add_query_arg(
+        &[(b"_wpnonce", Some(nonce.as_bytes()))],
+        delete_url.as_bytes(),
+    );
+    format!(
+        "<a class='submitdelete deletion' href='{}'>{label}</a>\n",
+        link(&esc_html(&delete_url))
+    )
+}
+
+/// The admin page of the comment edit form around `content`.
+fn edit_page(site: &dyn CommentEditSite, request: &Request<'_>, content: &str) -> Option<String> {
     // The editor is the form's `content`, not the reply form's.
     let editor = super::editor_footer(site).replace(
         "'replycontent':{id:\"replycontent\"",
@@ -307,10 +322,10 @@ pub fn comment_edit(site: &dyn CommentEditSite, id: u64, request: &Request) -> O
         admin_head: "",
         admin_footer: "",
         footer_scripts: &editor,
-        content: &content,
+        content,
         canonical: request.canonical,
         origin: request.origin,
         view: None,
     };
-    Some(Answer::from_page(admin_page(site, &page, request.browser)))
+    admin_page(site, &page, request.browser)
 }

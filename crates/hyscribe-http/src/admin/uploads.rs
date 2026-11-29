@@ -15,10 +15,10 @@ use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_kses::esc_html;
-use hyscribe_phpser::{Key, Value, absint, json_encode, json_encode_localized};
+use hyscribe_phpser::{Value, absint, json_encode, json_encode_localized};
 use hyscribe_write::posts::Context;
 
-use super::{Admin, died, not_ported, redirect, refused, screen_headers};
+use super::{Admin, died, not_ported, object, redirect, refused, screen_headers, text};
 use crate::login::{nocache, response};
 use crate::uploads::attach::upload_time;
 use crate::uploads::{Refused, Sent, Who};
@@ -38,18 +38,6 @@ fn plain(status: StatusCode, body: Vec<u8>, id: Option<u64>) -> Response {
     }));
     headers.push((header::CONTENT_TYPE, PLAIN.into()));
     response(status, headers, body)
-}
-
-/// A PHP array with string keys.
-fn object(entries: Vec<(&str, Value)>) -> Value {
-    let entries = entries
-        .into_iter()
-        .map(|(key, value)| (Key::String(key.into()), value));
-    Value::Array(entries.collect())
-}
-
-fn text(bytes: impl Into<Vec<u8>>) -> Value {
-    Value::String(bytes.into())
 }
 
 /// `upload-attachment`'s refusal: `{"success":false,"data":{...}}`.

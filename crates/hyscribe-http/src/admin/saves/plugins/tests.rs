@@ -1226,3 +1226,100 @@ async fn the_extension_s_rest_routes_are_php_s() {
     };
     assert_eq!(recorder.taken(), vec![mail; 6]);
 }
+
+/// The test extension answers its front end URLs as the plugin it stands
+/// in for does in PHP (`reference/front-routes/golden.sh`), in both states.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_front_end_urls_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/extension-front.tsv");
+    let mut seen = 0;
+    for state in ["plain", "pretty"] {
+        if state == "pretty" {
+            let mut write = writer.begin().await.unwrap();
+            let structure = Value::String(b"/%postname%/".to_vec());
+            update_option(&mut write, "permalink_structure", &structure, None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
+        }
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        for row in rows.filter(|row| row[0] == state) {
+            let response = live(&site, row[1], "").await;
+            let what = format!("{state} {}", row[1]);
+            assert_eq!(response.status().as_str(), row[2], "{what}");
+            let header = |name: &str| {
+                let value = response.headers().get(name);
+                value
+                    .map_or("", |value| value.to_str().unwrap())
+                    .to_string()
+            };
+            let php: Vec<String> = row[3..10]
+                .iter()
+                .map(|value| value.replace("/wp-admin/", "/hs-admin/"))
+                .collect();
+            let names = [
+                "content-type",
+                "location",
+                "x-redirect-by",
+                "x-robots-tag",
+                "pragma",
+                "cache-control",
+                "expires",
+            ];
+            let mut ours: Vec<String> = names.iter().map(|name| header(name)).collect();
+            // Core's canonical redirects lack the type `WP::send_headers()`
+            // sends, a gap of core's that is not this feature's.
+            if row[5] == "WordPress" && !row[1].contains("ext_map") {
+                ours[0] = php[0].clone();
+            }
+            assert_eq!(ours, php, "{what}");
+            let page = page_of(response).await;
+            let php = String::from_utf8(hyscribe_testkit::unhex(row[10])).unwrap();
+            let php = if php.starts_with("<!DOCTYPE html>") {
+                crate::tests::as_hyscribe(php)
+            } else {
+                php
+            };
+            assert!(
+                page == php,
+                "{what}: {}",
+                crate::tests::first_difference(&php, &page)
+            );
+            seen += 1;
+        }
+        if state == "plain" {
+            // Logged in, `WP::send_headers()`'s `nocache_headers()` come
+            // first and the extension's replace those of their name.
+            let response = live(&site, "/?ext_style=1", &cookies).await;
+            let header = |name| response.headers().get(name).unwrap().to_str().unwrap();
+            assert_eq!(header("cache-control"), "max-age=2592000");
+            assert_eq!(header("expires"), "Wed, 11 Jan 1984 05:00:00 GMT");
+            assert_eq!(header("content-type"), "text/css; charset=UTF-8");
+        }
+    }
+    assert_eq!(seen, golden.lines().count());
+}

@@ -313,12 +313,11 @@ fn widget(context: &Context, params: &Params) -> Result<Response, RestError> {
     let registered = registered(context).unwrap_or_default();
     let found = registered.iter().find(|widget| widget.id == id);
     // The retrieved sidebars list registered widgets alone.
-    match (listed, found) {
-        (Some(sidebar), Some(widget)) => prepare_widget(context, params, widget, &sidebar),
-        _ => {
-            let message = "No widget was found with that id.";
-            Err(RestError::status("rest_widget_not_found", message, 404))
-        }
+    if let (Some(sidebar), Some(widget)) = (listed, found) {
+        prepare_widget(context, params, widget, &sidebar)
+    } else {
+        let message = "No widget was found with that id.";
+        Err(RestError::status("rest_widget_not_found", message, 404))
     }
 }
 

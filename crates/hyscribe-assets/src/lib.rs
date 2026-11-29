@@ -21,6 +21,7 @@ pub fn wp_includes_read(path: &str) -> Option<&'static [u8]> {
 
 /// Every file served from the release, by path under `wordpress/`, with
 /// its modification time and SHA-256 in hex.
+#[allow(clippy::unreadable_literal)]
 const RELEASE: &[(&str, u64, &str)] = include!(concat!(env!("OUT_DIR"), "/release.rs"));
 
 /// The modification time (Unix seconds) and SHA-256 (hex) that a file

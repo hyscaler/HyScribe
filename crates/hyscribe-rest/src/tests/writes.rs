@@ -563,10 +563,9 @@ fn footnotes_are_planned() {
     let save = plan("administrator", "POST", "/wp/v2/posts/1", &meta("null"));
     assert_eq!(save.meta, vec![("footnotes", Value::Null)]);
     let other = r#"{"meta":{"other":"x"}}"#;
-    assert!(
-        plan("administrator", "POST", "/wp/v2/posts/1", other)
-            .meta
-            .is_empty()
+    assert_eq!(
+        plan("administrator", "POST", "/wp/v2/posts/1", other).meta,
+        [] as [(&str, hyscribe_phpser::Value); 0]
     );
     let unfiltered = oracle("administrator", &["DISALLOW_UNFILTERED_HTML"]);
     let asked = Asked::new("administrator", "POST", "/wp/v2/posts/1", &meta(notes));
@@ -1502,7 +1501,7 @@ fn what_a_media_update_does_not_port_is_refused_before_it_writes() {
     assert!(plan.is_none() && served.status == 501 && served.body.is_empty());
 }
 
-/// A media delete is forced, or refused as MEDIA_TRASH is off; with it on,
+/// A media delete is forced, or refused as `MEDIA_TRASH` is off; with it on,
 /// the trash is not ported.
 #[test]
 fn media_deletes_are_forced() {

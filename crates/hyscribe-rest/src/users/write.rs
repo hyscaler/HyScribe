@@ -79,9 +79,12 @@ pub(crate) fn writing(regex: &str, index: usize) -> Option<Writing> {
 /// `get_endpoint_args_for_item_schema()` of a create (`required` names)
 /// or an update.
 pub(super) fn save_args(create: bool) -> Vec<Arg> {
-    let required = |schema: &str| match create {
-        true => schema.replacen('{', r#"{"required":true,"#, 1),
-        false => schema.to_string(),
+    let required = |schema: &str| {
+        if create {
+            schema.replacen('{', r#"{"required":true,"#, 1)
+        } else {
+            schema.to_string()
+        }
     };
     let string = r#"{"type":"string"}"#;
     let field = |name| arg(name, string, true, Sanitize::TextField);
@@ -437,16 +440,15 @@ fn insert_error(code: &str) -> &'static str {
 /// What PHP answers where it refused a write: `wp_insert_user()`'s
 /// error, or for a delete `rest_cannot_delete`.
 fn refusal(plan: &Plan, outcome: Outcome) -> RestError {
-    match (outcome, &plan.write) {
-        (Outcome::Refused(code), Write::User(_)) => RestError {
+    if let (Outcome::Refused(code), Write::User(_)) = (outcome, &plan.write) {
+        RestError {
             code,
             message: insert_error(code).into(),
             data: Value::Null,
-        },
-        _ => {
-            let message = "The user cannot be deleted.";
-            RestError::status("rest_cannot_delete", message, 500)
         }
+    } else {
+        let message = "The user cannot be deleted.";
+        RestError::status("rest_cannot_delete", message, 500)
     }
 }
 

@@ -751,9 +751,10 @@ fn validate_enum(value: &Value, schema: &Value, ty: &str, param: &str) -> Checke
     let choices = entries(schema.get_str("enum").unwrap_or(&Value::Null));
     let sanitized = sanitize_as(value, schema, ty, param);
     sanitized.and_then(|sanitized| {
-        match choices.iter().any(|(_, choice)| equal(&sanitized, choice)) {
-            true => Ok(()),
-            false => not_in_enum(choices, param),
+        if choices.iter().any(|(_, choice)| equal(&sanitized, choice)) {
+            Ok(())
+        } else {
+            not_in_enum(choices, param)
         }
     })
 }
@@ -817,12 +818,11 @@ pub fn sanitize_value_from_schema(value: &Value, schema: &Value, param: &str) ->
         Some(one) => {
             // PHP goes on with an error, which arrays and objects sanitize as empty.
             sanitized = sanitize_value_from_schema(value, &one, param).unwrap_or(Value::Null);
-            let schema = match get(schema, "type") {
-                Some(_) => schema,
-                None => {
-                    typed = with_type(schema, get(&one, "type"));
-                    &typed
-                }
+            let schema = if get(schema, "type").is_some() {
+                schema
+            } else {
+                typed = with_type(schema, get(&one, "type"));
+                &typed
             };
             (&sanitized, schema)
         }

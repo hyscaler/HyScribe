@@ -493,7 +493,7 @@ fn error_response((code, message, data): (Value, Value, Value)) -> Response {
 /// The headers an extension may set on its answer: none that frames or
 /// encodes it, sets a cookie, CORS, the nonce or a security policy, or
 /// asks the server in front to serve a file.
-fn settable(name: &str) -> bool {
+pub fn settable(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     const NAMED: [&str; 11] = [
         "location",

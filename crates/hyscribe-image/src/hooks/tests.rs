@@ -16,10 +16,9 @@ fn returns_each_value_unchanged_with_nothing_attached() {
         NoHooks.wp_generate_attachment_metadata(meta.clone(), 1, "create"),
         meta
     );
-    assert!(
-        NoHooks
-            .intermediate_image_sizes_advanced(Vec::new(), &meta, 1)
-            .is_empty()
+    assert_eq!(
+        NoHooks.intermediate_image_sizes_advanced(Vec::new(), &meta, 1),
+        [] as [SubSize; 0]
     );
     assert_eq!(NoHooks.wp_read_audio_metadata(meta.clone(), None), meta);
     assert_eq!(

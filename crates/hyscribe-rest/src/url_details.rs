@@ -80,13 +80,12 @@ fn parse_url_details(context: &Context, params: &Params) -> Result<Response, Res
         .get(..end.map_or(0, |end| end + 1))
         .unwrap_or_default();
     let key = format!("g_url_details_response_{}", md5(url));
-    let body = match cached(context, &key) {
-        Some(body) => body,
-        None => {
-            let body = remote(context, url)?;
-            context.site.set_site_transient(&key, &body, EXPIRATION);
-            body
-        }
+    let body = if let Some(body) = cached(context, &key) {
+        body
+    } else {
+        let body = remote(context, url)?;
+        context.site.set_site_transient(&key, &body, EXPIRATION);
+        body
     };
     let [title, icon, description, image] = details(&body, url);
     let data = object([

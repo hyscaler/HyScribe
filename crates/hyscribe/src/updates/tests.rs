@@ -108,7 +108,7 @@ async fn the_task_checks_at_once_until_stopped() {
     assert_eq!(state, "keys 1\nindex 1\n");
     let mut none = Vec::new();
     task(None, (EVERY, &stop), &mut none).await;
-    assert!(none.is_empty());
+    assert_eq!(none, [] as [u8; 0]);
 }
 
 /// A stop ends a check under way; a check is bounded in time, and a
@@ -124,7 +124,7 @@ async fn a_check_ends_on_stop_on_its_limit_and_on_failure() {
         stop.notify_one();
     };
     tokio::join!(task(Some(&hanging), (EVERY, &stop), &mut out), stopping);
-    assert!(out.is_empty());
+    assert_eq!(out, [] as [u8; 0]);
     once(&hanging, Duration::ZERO, &mut out).await;
     let bad = check(stuck(), "https://pages.test:22/", home.path());
     once(&bad, LIMIT, &mut out).await;

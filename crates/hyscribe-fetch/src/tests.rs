@@ -152,7 +152,7 @@ async fn refuses_addresses_that_are_not_public() {
     ] {
         assert_eq!(get(&client, url).await, failed(Kind::Refused, 0), "{url}");
     }
-    assert!(table.dialed().is_empty());
+    assert_eq!(table.dialed(), [] as [std::net::SocketAddr; 0]);
     // Redirects into them, checked on the hop they lead to.
     let metadata = get(&client, "http://pages.test/redirect-metadata").await;
     assert_eq!(metadata, failed(Kind::Invalid, 1));

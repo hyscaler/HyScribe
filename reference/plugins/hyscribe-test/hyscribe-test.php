@@ -29,6 +29,8 @@
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
+ * - front end URLs of its own rewrite rules and query vars, answered on
+ *   `parse_request` and `template_redirect`, with core's sitemaps off
  */
 
 register_activation_hook(
@@ -605,4 +607,99 @@ add_action(
 			)
 		);
 	}
+);
+
+// The front end URLs the extension answers (the SDK's rewrite): its rules,
+// core's own coming first, and query vars on init, answered on
+// parse_request and template_redirect as the extension answers, with core's
+// sitemaps off, as Yoast SEO turns them off.
+add_action(
+	'init',
+	function () {
+		add_rewrite_rule( 'ext-([a-z]+?)([0-9]+)?\.xml$', 'index.php?ext_map=$matches[1]&ext_n=$matches[2]', 'top' );
+		add_rewrite_rule( 'ext\.css$', 'index.php?ext_style=1', 'top' );
+		add_rewrite_rule( 'ext-late/?$', 'index.php?ext_late=1', 'top' );
+		add_rewrite_rule( 'ext-early$', 'index.php?ext_early=1', 'top' );
+		add_rewrite_rule( 'wp-sitemap\.xml$', 'index.php?ext_map=core', 'top' );
+		add_rewrite_rule( '([^/]+)-ext$', 'index.php?ext_map=$matches[1]' );
+	}
+);
+
+add_filter(
+	'query_vars',
+	function ( $vars ) {
+		return array_merge( $vars, array( 'ext_map', 'ext_n', 'ext_style', 'ext_late', 'ext_early' ) );
+	}
+);
+
+add_filter( 'wp_sitemaps_enabled', '__return_false' );
+
+add_action(
+	'parse_request',
+	function ( $wp ) {
+		if ( isset( $wp->query_vars['ext_early'] ) ) {
+			header( 'Content-Type: text/plain; charset=UTF-8' );
+			echo 'early ' . $wp->query_vars['ext_early'];
+			exit;
+		}
+	}
+);
+
+// Before redirect_canonical(): the stylesheet, a map of ext_n entries, a 301
+// for page 1, a 410, a redirect off the site, core's rule's stand-in, and the
+// 404 page for any other map.
+add_action(
+	'template_redirect',
+	function () {
+		global $wp_query;
+		if ( get_query_var( 'ext_style' ) ) {
+			header( 'X-Robots-Tag: noindex, follow' );
+			header( 'Content-Type: text/css; charset=UTF-8' );
+			header( 'Pragma: public' );
+			header( 'Cache-Control: max-age=2592000' );
+			echo "body{color:#000}\n";
+			exit;
+		}
+		$map = get_query_var( 'ext_map' );
+		$n   = get_query_var( 'ext_n' );
+		if ( '' === $map ) {
+			return;
+		}
+		if ( '1' === $n ) {
+			wp_safe_redirect( "/ext-$map.xml", 301, 'HyScribe Test' );
+			exit;
+		}
+		switch ( $map ) {
+			case 'list':
+				header( 'X-Robots-Tag: noindex, follow' );
+				header( 'Content-Type: text/xml; charset=UTF-8' );
+				echo '<?xml version="1.0" encoding="UTF-8"?><list n="' . (int) $n . '"/>' . "\n";
+				exit;
+			case 'gone':
+				status_header( 410 );
+				exit;
+			case 'away':
+				wp_safe_redirect( 'http://example.test/away', 302 );
+				exit;
+			case 'core':
+				echo 'core';
+				exit;
+		}
+		$wp_query->set_404();
+		status_header( 404 );
+	},
+	1
+);
+
+// After redirect_canonical(): ext_late.
+add_action(
+	'template_redirect',
+	function () {
+		if ( get_query_var( 'ext_late' ) ) {
+			header( 'Content-Type: text/plain; charset=UTF-8' );
+			echo 'late';
+			exit;
+		}
+	},
+	20
 );

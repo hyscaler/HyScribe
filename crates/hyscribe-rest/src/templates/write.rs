@@ -27,13 +27,14 @@ const AREAS: [&[u8]; 4] = [
 /// The arguments of a create, with `required` and defaults, or an update.
 pub(super) fn save_args(kind: Kind, create: bool) -> Vec<Arg> {
     let value = |name, schema: &str| arg(name, schema, true, Sanitize::Value);
-    let (required, empty, publish) = match create {
-        true => (
+    let (required, empty, publish) = if create {
+        (
             r#","required":true"#,
             r#","default":"""#,
             r#","default":"publish""#,
-        ),
-        false => ("", "", ""),
+        )
+    } else {
+        ("", "", "")
     };
     let text_or =
         |raw: &str| format!(r#"{{"type":["object","string"],"properties":{{{raw}}}{empty}}}"#);

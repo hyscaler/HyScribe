@@ -1010,6 +1010,54 @@ pub mod admin {
     }
 }
 
+/// Front end URLs the WordPress way: rewrite rules and query
+/// vars added in `init`, the request answered from a callback on
+/// `parse_request` or `template_redirect`.
+pub mod rewrite {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::rewrite as wit;
+
+    /// `add_rewrite_rule( $regex, $query, $after )`, `top` for `'top'`:
+    /// `$query` is `index.php?` and query vars, `$matches[n]` a group.
+    pub fn add_rule(regex: &str, query: &str, top: bool) -> Result<(), SdkError> {
+        wit::add_rule(regex, query, top)
+    }
+
+    /// `$wp->add_query_var( $name )`, what a `query_vars` filter adds.
+    pub fn add_query_var(name: &str) -> Result<(), SdkError> {
+        wit::add_query_var(name)
+    }
+
+    /// `get_query_var( $name )`: none when it is not set.
+    pub fn query_var(name: &str) -> Option<String> {
+        wit::query_var(name)
+    }
+
+    /// `status_header( $status )`, each `header()`, the body echoed and
+    /// `exit`: the request's answer, sent once the callback returns.
+    pub fn respond(status: u16, headers: &[(&str, &str)], body: &[u8]) -> Result<(), SdkError> {
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(name, value)| (String::from(*name), String::from(*value)))
+            .collect();
+        wit::respond(status, &headers, body)
+    }
+
+    /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and `exit`.
+    pub fn redirect(location: &str, status: u16, x_redirect_by: &str) -> Result<(), SdkError> {
+        wit::redirect(location, status, x_redirect_by)
+    }
+
+    /// `$wp_query->set_404()` and `status_header( 404 )`, on
+    /// `template_redirect`: the 404 page is sent.
+    pub fn set_404() -> Result<(), SdkError> {
+        wit::set_404()
+    }
+}
+
 /// What an extension reads of the page a request renders (SDK 0.6), as a
 /// theme's templates read it: the conditional tags and the values that
 /// name the request, by WordPress's names. They answer on a front end page

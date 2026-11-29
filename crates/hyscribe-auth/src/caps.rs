@@ -582,18 +582,22 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
                 .ok()
                 .and_then(|id| data.post(id))
                 .and_then(|post| registry.post_types.get(&post.post_type))
-                .map(|post_type| match post_type.map_meta_cap {
-                    true => "edit_post".to_string(),
-                    false => format!("edit_{}", post_type.capability_type),
+                .map(|post_type| {
+                    if post_type.map_meta_cap {
+                        "edit_post".to_string()
+                    } else {
+                        format!("edit_{}", post_type.capability_type)
+                    }
                 });
             match edit {
                 Some(edit) => map_meta_cap(data, user, &edit, &[Value::Int(id)]),
                 None => deny(),
             }
         }
-        _ => match registry.post_type_meta_caps.get(cap) {
-            Some(meta) => map_meta_cap(data, user, meta, args),
-            None => {
+        _ => {
+            if let Some(meta) = registry.post_type_meta_caps.get(cap) {
+                map_meta_cap(data, user, meta, args)
+            } else {
                 let blocks = [
                     "edit_blocks",
                     "edit_others_blocks",
@@ -613,7 +617,7 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
                     one(cap)
                 }
             }
-        },
+        }
     }
 }
 

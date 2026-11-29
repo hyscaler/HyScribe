@@ -198,18 +198,15 @@ impl Snapshot {
             let tag = columns.next().map(|(_, tag)| tag).unwrap_or_default();
             let values: Row = columns.collect();
             let mut tables = TABLES.iter().zip(&mut snapshot.tables);
-            match tables.find(|(table, _)| table.name.as_bytes() == tag) {
-                Some((table, rows)) => {
-                    rows.insert(key(&values, table.key), values);
-                }
-                None => {
-                    let time = |unix, utc| {
-                        let seconds = number(value(&values, unix)).unwrap_or_default();
-                        (seconds, value(&values, utc).to_vec())
-                    };
-                    snapshot.clock = time("unix", "utc");
-                    snapshot.earlier = time("earlier", "earlier_utc");
-                }
+            if let Some((table, rows)) = tables.find(|(table, _)| table.name.as_bytes() == tag) {
+                rows.insert(key(&values, table.key), values);
+            } else {
+                let time = |unix, utc| {
+                    let seconds = number(value(&values, unix)).unwrap_or_default();
+                    (seconds, value(&values, utc).to_vec())
+                };
+                snapshot.clock = time("unix", "utc");
+                snapshot.earlier = time("earlier", "earlier_utc");
             }
         }
         snapshot
@@ -508,15 +505,12 @@ fn hash_masked(value: &[u8]) -> Vec<u8> {
             .filter(|(hash, after)| {
                 after.starts_with(b"\"") && hash.iter().all(|b| b"0123456789abcdef".contains(b))
             });
-        match hash {
-            Some((_, after)) => {
-                out.extend_from_slice(b"s:32:\"%hash%");
-                rest = after;
-            }
-            None => {
-                out.push(first);
-                rest = tail;
-            }
+        if let Some((_, after)) = hash {
+            out.extend_from_slice(b"s:32:\"%hash%");
+            rest = after;
+        } else {
+            out.push(first);
+            rest = tail;
         }
     }
     out

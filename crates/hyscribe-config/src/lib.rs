@@ -178,7 +178,7 @@ impl Constants {
     }
 }
 
-/// Login rate limits (docs/SECURITY_MODEL.md): the failed logins one client
+/// Login rate limits (`docs/SECURITY_MODEL.md`): the failed logins one client
 /// address, or one account, may make in a window before guesses are refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoginLimits {

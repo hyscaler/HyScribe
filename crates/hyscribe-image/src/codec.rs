@@ -262,9 +262,10 @@ fn webp(bytes: &[u8], header: &Header) -> Result<Decoded, Error> {
     let (width, height) = decoder.dimensions();
     let icc = decoder.icc_profile().ok().flatten();
     let mut data = vec![0; decoder.output_buffer_size().unwrap_or(0)];
-    let read = match decoder.is_animated() {
-        true => decoder.read_frame(&mut data).map(|_| ()),
-        false => decoder.read_image(&mut data),
+    let read = if decoder.is_animated() {
+        decoder.read_frame(&mut data).map(|_| ())
+    } else {
+        decoder.read_image(&mut data)
     };
     read.map_err(|_| Error::Undecodable)?;
     let channels = if decoder.has_alpha() { 4 } else { 3 };

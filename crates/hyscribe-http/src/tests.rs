@@ -4064,6 +4064,15 @@ fn the_rules_compile_once_per_options() {
     assert!(Arc::ptr_eq(&postname, &again));
     let dated = compiled.rewriter(&settings("/%year%/%postname%/"));
     assert!(!Arc::ptr_eq(&postname, &dated));
+    // The last two are kept: a request with extensions asks for core's
+    // rules, then with theirs.
+    let kept = compiled.rewriter(&settings("/%postname%/"));
+    assert!(Arc::ptr_eq(&postname, &kept));
+    compiled.rewriter(&settings("/%day%/%postname%/"));
+    let still = compiled.rewriter(&settings("/%year%/%postname%/"));
+    assert!(Arc::ptr_eq(&dated, &still));
+    let dropped = compiled.rewriter(&settings("/%postname%/"));
+    assert!(!Arc::ptr_eq(&postname, &dropped));
 }
 
 /// The pages of `reference/attachment-page/golden.sh`: attachments by ID

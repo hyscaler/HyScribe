@@ -108,9 +108,10 @@ fn find(context: &Context, taxonomy: &str, id: i64) -> Option<Term> {
 fn plan_save(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let taxonomy = taxonomy(params);
     // An update's permission check found its term.
-    let id = match params.route.ends_with(')') {
-        true => get_term(context, params).unwrap_or_default().id,
-        false => 0,
+    let id = if params.route.ends_with(')') {
+        get_term(context, params).unwrap_or_default().id
+    } else {
+        0
     };
     let parent = params.get("parent").map(Value::to_int);
     if let Some(parent) = parent {

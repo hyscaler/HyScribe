@@ -95,6 +95,19 @@ async fn reset_front_page(write: &mut Write<'_>, id: u64, kind: Kind) -> Result<
     unstick_post(write, id).await
 }
 
+/// `wp_delete_comment( $id, true )` for each of the post's comments.
+async fn delete_comments(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+    let comments = crate::comments::Context {
+        now: ctx.now,
+        home: &ctx.home,
+        empty_trash_days: ctx.constants.empty_trash_days,
+    };
+    for comment in write.post_comment_ids(id).await? {
+        crate::comments::delete_comment(write, comments, comment, true).await?;
+    }
+    Ok(())
+}
+
 /// `wp_trash_post( $id )`: whether the post went to the trash, or with
 /// `EMPTY_TRASH_DAYS` at 0 was deleted.
 pub async fn wp_trash_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
@@ -205,14 +218,7 @@ async fn delete_one(
     }
     let revisions = write.child_ids(id, "revision").await?;
     write.reparent_posts(id, "attachment", post.parent).await?;
-    let comments = crate::comments::Context {
-        now: ctx.now,
-        home: &ctx.home,
-        empty_trash_days: ctx.constants.empty_trash_days,
-    };
-    for comment in write.post_comment_ids(id).await? {
-        crate::comments::delete_comment(write, comments, comment, true).await?;
-    }
+    delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
     // block_core_calendar_update_has_published_post_on_delete().
     if post.status == "publish" && kind == Kind::Post {
@@ -385,14 +391,7 @@ pub async fn wp_delete_attachment(
     site::delete_object_terms(write, id, &["category", "post_tag"]).await?;
     let thumbnail = Value::String(id.to_string().into_bytes());
     delete_metadata(write, Meta::Post, 0, "_thumbnail_id", &thumbnail, true).await?;
-    let comments = crate::comments::Context {
-        now: ctx.now,
-        home: &ctx.home,
-        empty_trash_days: ctx.constants.empty_trash_days,
-    };
-    for comment in write.post_comment_ids(id).await? {
-        crate::comments::delete_comment(write, comments, comment, true).await?;
-    }
+    delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
     write.delete_post(id).await?;
     Ok(Some(AttachmentDeleted::Deleted(files)))

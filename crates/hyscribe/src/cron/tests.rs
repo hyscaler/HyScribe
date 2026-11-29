@@ -31,7 +31,7 @@ fn primary(extra: &[(&str, &str)]) -> Config {
 fn the_configuration_decides_whether_cron_runs() {
     let home = Path::new("/srv/hyscribe");
     let (lines, plain) = settings(&primary(&[]), home);
-    assert!(lines.is_empty());
+    assert_eq!(lines, [] as [String; 0]);
     let plain = plain.unwrap();
     assert_eq!(plain.uploads, home.join("uploads"));
     assert_eq!(plain.constants, hyscribe_config::Constants::default());
@@ -71,7 +71,11 @@ fn settings_of(config: &Config) -> (Vec<String>, Result<(), String>) {
 
 /// Runs `test` with a writer over `wordpress_saves` after `sql`.
 fn with_saves(sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
-    saves_with(&sql.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    saves_with(
+        &sql.iter()
+            .map(std::string::ToString::to_string)
+            .collect::<Vec<_>>(),
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -93,7 +97,9 @@ async fn logged(writer: &Writer, settings: &Settings, time: f64) -> String {
 
 #[test]
 fn each_run_is_logged() {
-    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     with_saves(&[], async |writer, settings| {
         // Before any event is due, nothing; PHP's lock held, a wait.
         assert_eq!(logged(writer, settings, 1_000.0).await, "");
@@ -153,7 +159,9 @@ fn each_run_is_logged() {
 
 #[test]
 fn the_task_runs_until_it_is_stopped() {
-    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     with_saves(&[], async |writer, settings| {
         let stop = tokio::sync::Notify::new();
         let mut out = Vec::new();

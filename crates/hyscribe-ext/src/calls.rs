@@ -15,11 +15,11 @@ use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut};
 
 use crate::extension::{
-    Block, Field, Hook, MetaKey, Registrations, Route, Section, Taxonomy, TemplateFile,
+    Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
 };
 use crate::grants::relative;
 use crate::host::{Chain, Phase, State};
-use crate::request::{Fired, Shared};
+use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message,
@@ -383,9 +383,12 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
     own && state.removed.insert((hook, callback, priority))
 }
 
-/// The callbacks core adds to `the_content` that an extension may take off
-/// and put back, as PHP's `default-filters.php` adds them.
-const CORE_FILTERS: [(&str, &str, i32); 9] = [
+/// Core's `the_content` and `wp_head` callbacks an extension may take off
+/// and put back, at PHP's priorities: none of them a check.
+const CORE_FILTERS: [(&str, &str, i32); 12] = [
+    ("wp_head", "_wp_render_title_tag", 1),
+    ("wp_head", "_block_template_render_title_tag", 1),
+    ("wp_head", "rel_canonical", 10),
     ("the_content", "do_blocks", 9),
     ("the_content", "wptexturize", 10),
     ("the_content", "wpautop", 10),
@@ -404,7 +407,11 @@ fn core_filter(
     (hook, function, priority): (String, String, i32),
     remove: bool,
 ) -> Result<bool, SdkError> {
-    state.grants.hook(&hook, false).map_err(denied)?;
+    // `wp_head` is an action, granted as one.
+    state
+        .grants
+        .hook(&hook, hook == "wp_head")
+        .map_err(denied)?;
     if !CORE_FILTERS.contains(&(hook.as_str(), function.as_str(), priority)) {
         return Err(SdkError::Invalid(format!(
             "{function} at {priority} is not a callback of core's on {hook} that an extension may change"
@@ -854,6 +861,109 @@ fn route_args(args: &Value) -> Result<(), SdkError> {
         }
     }
     Ok(())
+}
+
+/// The rewrite rules an extension may add, and its query vars.
+const MAX_RULES: usize = 64;
+
+/// The longest rule, query var name or header an extension gives.
+const MAX_TEXT: usize = 1024;
+
+/// The most headers and bytes of body a front end answer carries.
+const MAX_HEADERS: usize = 64;
+const MAX_BODY: usize = 8 << 20;
+
+/// The hooks a front end request is answered on.
+const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
+
+fn add_rule(
+    state: &mut State,
+    (regex, query, top): (String, String, bool),
+) -> Result<(), SdkError> {
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let readable = regex.len() <= MAX_TEXT && hyscribe_phpser::Pattern::new(&regex).is_some();
+    if !readable {
+        return invalid("a rule is a regex of the syntax rewrite rules use, of at most 1024 bytes");
+    }
+    if query.len() > MAX_TEXT || !query.starts_with("index.php?") {
+        return invalid("a rule's query is index.php? and query vars, of at most 1024 bytes");
+    }
+    let registered = state.registering()?;
+    if registered.rules.len() >= MAX_RULES {
+        return invalid("an extension adds at most 64 rules");
+    }
+    registered.rules.push(Rule { regex, query, top });
+    Ok(())
+}
+
+fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    if !(1..=64).contains(&name.len()) || !name.bytes().all(known) {
+        let why = "a query var is 1 to 64 letters, digits, _ and -";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let registered = state.registering()?;
+    if registered.query_vars.len() >= MAX_RULES {
+        return Err(SdkError::Invalid(
+            "an extension adds at most 64 query vars".into(),
+        ));
+    }
+    if !registered.query_vars.contains(&name) {
+        registered.query_vars.push(name);
+    }
+    Ok(())
+}
+
+/// The request an answer goes to, when one of `hooks` is running.
+fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
+    let (_, shared, _) = state.live()?;
+    let on = shared
+        .current()
+        .is_some_and(|hook| hooks.contains(&hook.as_str()));
+    if on {
+        Ok(shared)
+    } else {
+        let why = format!("answered on {} only", hooks.join(" or "));
+        Err(SdkError::Denied(why))
+    }
+}
+
+/// `answer` as the request's, unless one already ends it.
+fn answer_request(shared: &Shared, answer: Reply) -> Result<(), SdkError> {
+    if shared.answer_with(answer) {
+        Ok(())
+    } else {
+        Err(SdkError::Invalid("the request is answered".into()))
+    }
+}
+
+type Respond = (u16, Vec<(String, String)>, Vec<u8>);
+
+fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkError> {
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    if !(200..600).contains(&status) || (300..400).contains(&status) {
+        return invalid("a status from 200 to 599, but a redirection");
+    }
+    let long = |(name, value): &(String, String)| name.len() + value.len() > MAX_TEXT;
+    if headers.len() > MAX_HEADERS || headers.iter().any(long) || body.len() > MAX_BODY {
+        return invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
+    }
+    let shared = answering(state, &ANSWERED_ON)?;
+    answer_request(&shared, Reply::Sent(status, headers, body))
+}
+
+fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Result<(), SdkError> {
+    if !(300..400).contains(&status) || location.len() + by.len() > MAX_TEXT {
+        let why = "a redirection status, and a location and name of at most 1024 bytes";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let shared = answering(state, &ANSWERED_ON)?;
+    answer_request(&shared, Reply::Redirect(location, status, by))
+}
+
+fn set_404(state: &State) -> Result<(), SdkError> {
+    let shared = answering(state, &["template_redirect"])?;
+    answer_request(&shared, Reply::NotFound)
 }
 
 fn add_shortcode(state: &mut State, (tag, callback): (String, u32)) -> Result<(), SdkError> {
@@ -1548,6 +1658,16 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-field" => |mut cx: Cx<'_>, args| answer(add_field(cx.data_mut(), args)),
             func_wrap "sections" => |cx: Cx<'_>, (page,): (String,)| Ok((sections(cx.data(), &page),)),
             func_wrap "settings-fields" => |cx: Cx<'_>, (group,): (String,)| answer(settings_fields(cx.data(), &group)),
+        }),
+        interface!(linker, "rewrite", 5, {
+            func_wrap "add-rule" => |mut cx: Cx<'_>, args| answer(add_rule(cx.data_mut(), args)),
+            func_wrap "add-query-var" => |mut cx: Cx<'_>, (name,): (String,)| answer(add_query_var(cx.data_mut(), name)),
+            func_wrap "query-var" => |cx: Cx<'_>, (name,): (String,)| {
+                Ok((cx.data().live().ok().and_then(|(_, shared, _)| shared.query_var(&name)),))
+            },
+            func_wrap "respond" => |cx: Cx<'_>, args| answer(respond(cx.data(), args)),
+            func_wrap "redirect" => |cx: Cx<'_>, args| answer(redirect(cx.data(), args)),
+            func_wrap "set-404" => |cx: Cx<'_>, (): ()| answer(set_404(cx.data())),
         }),
         interface!(linker, "context", 5, {
             func_wrap "conditional" => |cx: Cx<'_>, (name, args): (String, Vec<Lifted>)| answer(context_is(cx.data(), name, args)),

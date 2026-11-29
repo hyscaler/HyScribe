@@ -205,17 +205,16 @@ fn header(data: &str, name: &str) -> Option<String> {
         .find_map(|line| line.strip_prefix(&format!("{name}: ")))?;
     let mut decoded = String::new();
     for word in line.split(' ') {
-        match word
+        if let Some(encoded) = word
             .strip_prefix("=?utf-8?b?")
             .and_then(|w| w.strip_suffix("?="))
         {
-            Some(encoded) => decoded.push_str(&String::from_utf8(base64(encoded)).unwrap()),
-            None => {
-                if !decoded.is_empty() {
-                    decoded.push(' ');
-                }
-                decoded.push_str(word);
+            decoded.push_str(&String::from_utf8(base64(encoded)).unwrap())
+        } else {
+            if !decoded.is_empty() {
+                decoded.push(' ');
             }
+            decoded.push_str(word);
         }
     }
     Some(decoded)
@@ -642,7 +641,7 @@ async fn header_injection_is_refused() {
     assert_eq!(hooks.calls().last().unwrap(), why);
     let no_recipient = mail(b"", b"Hi", b"");
     assert!(!mailer.wp_mail(no_recipient, "test", true).await);
-    assert!(told.lock().unwrap().data.is_empty());
+    assert_eq!(told.lock().unwrap().data, [] as [String; 0]);
     // A comma list and names reach the relay, Bcc dropped.
     let list = mail(
         b"A <a@example.test>, b@example.test",

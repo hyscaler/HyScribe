@@ -77,9 +77,10 @@ pub fn unshuffle(page: &[u8]) -> Vec<u8> {
         let mut put = start;
         for ((first, last), (item, lazy)) in spans.into_iter().zip(sorted.iter().zip(lazy)) {
             out.extend(part(page, put, first));
-            out.extend(match lazy {
-                true => swap(item, IMG, LAZY),
-                false => item.clone(),
+            out.extend(if lazy {
+                swap(item, IMG, LAZY)
+            } else {
+                item.clone()
             });
             put = last;
         }

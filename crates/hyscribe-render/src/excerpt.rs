@@ -167,12 +167,11 @@ fn excerpt_remove_footnotes(content: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(content.len());
     let mut at = 0;
     while let Some(rest) = content.get(at..).filter(|r| !r.is_empty()) {
-        match footnote(rest) {
-            Some(len) => at += len,
-            None => {
-                out.extend(rest.get(..1).unwrap_or_default());
-                at += 1;
-            }
+        if let Some(len) = footnote(rest) {
+            at += len
+        } else {
+            out.extend(rest.get(..1).unwrap_or_default());
+            at += 1;
         }
     }
     out

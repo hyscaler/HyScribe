@@ -203,12 +203,11 @@ fn matches_php() {
             site.content = Some(content.clone());
         }
         let mut renderer = Renderer::new(&theme, &site, &request);
-        let ours = match content_mode {
-            true => {
-                let post = site.post(1).unwrap();
-                renderer.the_content(&post)
-            }
-            false => renderer.autoembed(&content),
+        let ours = if content_mode {
+            let post = site.post(1).unwrap();
+            renderer.the_content(&post)
+        } else {
+            renderer.autoembed(&content)
         };
         let queued = renderer.assets.scripts.iter().any(|s| s == "wp-embed");
         let rows = site.rows().replace("=1800000000\n", "=%now%\n");

@@ -35,15 +35,15 @@ mod site;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Route, Setting, Taxonomy,
-    TemplateFile,
+    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Route, Rule, Setting,
+    Taxonomy, TemplateFile,
 };
 pub use grants::Grants;
 pub use hierarchy::locate;
 pub use host::{Host, TICK};
 pub use limits::{CEILING, DEFAULT, Limits};
 pub use manifest::Manifest;
-pub use request::{Report, Request};
+pub use request::{Answer, Report, Request};
 pub use runtime::{Active, Runtime};
 pub use site::{
     Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message, ObjectKind,

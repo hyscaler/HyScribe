@@ -805,13 +805,6 @@ pub(crate) fn after_setup_theme() {
     });
 }
 
-/// `parse_request` on a page view, after the superglobals are set; with
-/// no argument, as `$wp` does not cross.
-pub(crate) fn parse_request(running: &Running, superglobals: (Superglobals, Uploads)) {
-    running.superglobals.set(superglobals);
-    tokio::task::block_in_place(|| hooks::do_action("parse_request", &[]));
-}
-
 /// `running`'s request as the dispatcher of the hooks fired within it.
 pub(crate) fn dispatch(running: &Running) -> Arc<dyn Dispatch> {
     running.request.clone()

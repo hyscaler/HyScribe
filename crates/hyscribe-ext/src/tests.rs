@@ -598,9 +598,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 41);
+    assert_eq!(extension.hooks().len(), 55);
     assert_eq!(
-        extension.hooks().get(38),
+        extension.hooks().get(46),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -1138,6 +1138,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     assert_eq!(request.reports(), Vec::new());
     assert_eq!(request.activate(0), Err(Fault::Disabled));
     assert!(request.routes().is_empty());
+    assert!(request.rules().is_empty() && request.query_vars().is_empty());
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
@@ -1160,6 +1161,108 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
         folder,
     };
     assert!(!loaded.host.load(cleared)?.disabled());
+    Ok(())
+}
+
+/// An answer ends the chain and takes no other, the 404 page lets it carry
+/// on, and none is taken off `parse_request` and `template_redirect`.
+#[test]
+fn answers_front_end_requests() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    assert_eq!(extension.rules().len(), 6);
+    let bottom = Rule {
+        regex: "([^/]+)-ext$".into(),
+        query: "index.php?ext_map=$matches[1]".into(),
+        top: false,
+    };
+    assert_eq!(extension.rules().get(5), Some(&bottom));
+    let added = ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early"];
+    assert_eq!(extension.query_vars(), added);
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    assert_eq!(request.rules(), extension.rules());
+    assert_eq!(request.query_vars(), added);
+    let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
+    let init = r#"Err(SdkError::Denied("registered in init only"))"#;
+    let front = "parse_request or template_redirect";
+    let off = [
+        init,
+        init,
+        &denied(front),
+        &denied(front),
+        &denied("template_redirect"),
+    ];
+    assert_eq!(round(&request, "ext_rewrite"), off.join(" "));
+    let asked = |vars: &[(&str, &str)]| {
+        let vars = vars.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        request.set_query_vars(vars.collect());
+    };
+    let fired = |part| {
+        request.action_between("template_redirect", &[], part);
+        request.answer()
+    };
+    let (early, late, all) = ((i32::MIN, 9), (10, i32::MAX), (i32::MIN, i32::MAX));
+    let headers = |pairs: &[(&str, &str)]| {
+        let each = pairs.iter().map(|(n, v)| (n.to_string(), v.to_string()));
+        each.collect::<Vec<_>>()
+    };
+    let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><list n=\"2\"/>\n".to_vec();
+    let robots = ("X-Robots-Tag", "noindex, follow");
+    let list = headers(&[robots, ("Content-Type", "text/xml; charset=UTF-8")]);
+    let plain = headers(&[("Content-Type", "text/plain; charset=UTF-8")]);
+    asked(&[("ext_map", "list"), ("ext_n", "2"), ("ext_late", "1")]);
+    assert_eq!(
+        fired(early),
+        Some(Answer::Sent(200, list.clone(), xml.clone()))
+    );
+    assert_eq!(
+        fired(late),
+        Some(Answer::Sent(200, plain, b"late".to_vec()))
+    );
+    // At once, the first answer ends it; the action counts once a part.
+    assert_eq!(fired(all), Some(Answer::Sent(200, list, xml)));
+    let late_plain = headers(&[("Content-Type", "text/plain; charset=UTF-8")]);
+    asked(&[("ext_late", "1")]);
+    assert_eq!(fired((10, 19)), None);
+    let at_20 = Answer::Sent(200, late_plain.clone(), b"late".to_vec());
+    assert_eq!(fired((20, 20)), Some(at_20));
+    asked(&[]);
+    assert_eq!(fired(early), None);
+    assert_eq!(fired(all), None);
+    // Each part from the first priority, and only those.
+    assert_eq!(request.0.did_action("template_redirect"), 4);
+    asked(&[("ext_map", "nope"), ("ext_late", "1")]);
+    assert_eq!(fired(early), Some(Answer::NotFound));
+    asked(&[("ext_map", "nope"), ("ext_late", "1")]);
+    let carried = Some(Answer::Sent(200, late_plain, b"late".to_vec()));
+    assert_eq!(fired(all), carried);
+    asked(&[("ext_map", "list"), ("ext_n", "1")]);
+    let page_one = Answer::Redirect("/ext-list.xml".into(), 301, "HyScribe Test".into());
+    assert_eq!(fired(early), Some(page_one));
+    asked(&[("ext_map", "round")]);
+    let checks = [
+        "Ok(())",
+        "Ok(())",
+        r#"Err(SdkError::Invalid("a status from 200 to 599, but a redirection"))"#,
+        r#"Err(SdkError::Invalid("at most 64 headers of 1024 bytes and 8 MiB of body"))"#,
+        r#"Err(SdkError::Invalid("a redirection status, and a location and name of at most 1024 bytes"))"#,
+        r#"Some("round")"#,
+        "None",
+    ];
+    let checked = checks.join(" ").into_bytes();
+    assert_eq!(fired(early), Some(Answer::Sent(200, Vec::new(), checked)));
+    let again = r#"Err(SdkError::Invalid("the request is answered"))"#;
+    assert_eq!(site.option("ext"), Some(text(again)));
+    asked(&[("ext_early", "round")]);
+    request.action_between("parse_request", &[], all);
+    let refused = denied("template_redirect").into_bytes();
+    let early_plain = headers(&[("Content-Type", "text/plain; charset=UTF-8")]);
+    assert_eq!(
+        request.answer(),
+        Some(Answer::Sent(200, early_plain, refused))
+    );
+    assert_eq!(request.answer(), None);
     Ok(())
 }
 
@@ -1547,7 +1650,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
     let asking = Value::Array(vec![(key("ask"), text("x"))]);
-    let answered = request.route((0, 12), 60, std::slice::from_ref(&asking));
+    let answered = request.route((0, 12), 74, std::slice::from_ref(&asking));
     let got = Value::Array(vec![(key("got"), asking.clone())]);
     let form_value = hyscribe_phpser::json_decode(form.as_bytes()).unwrap();
     let mut both = got.as_array().unwrap().to_vec();

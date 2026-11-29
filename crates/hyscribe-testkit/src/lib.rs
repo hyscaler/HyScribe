@@ -187,15 +187,12 @@ fn decoded(text: &str) -> String {
         let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
         let after = tail.strip_prefix(digits.as_str()).unwrap_or(tail);
         let code = digits.parse::<u8>().ok().filter(u8::is_ascii);
-        match (after.strip_prefix(';'), code) {
-            (Some(after), Some(code)) => {
-                out.push(char::from(code));
-                rest = after;
-            }
-            _ => {
-                out.push_str("&#");
-                rest = tail;
-            }
+        if let (Some(after), Some(code)) = (after.strip_prefix(';'), code) {
+            out.push(char::from(code));
+            rest = after;
+        } else {
+            out.push_str("&#");
+            rest = tail;
         }
     }
     out.push_str(rest);
@@ -375,13 +372,13 @@ pub fn unhex(hex: &str) -> Vec<u8> {
 pub struct RestCase {
     /// `visitor` or the role of the user who asked.
     pub who: String,
-    /// The method.
+    /// The HTTP method.
     pub method: String,
     /// The path and query.
     pub target: String,
     /// The flags, comma separated.
     pub flags: String,
-    /// The status code.
+    /// PHP's HTTP status for the request.
     pub status: u16,
     /// The headers kept, one `name: value` a line.
     pub headers: Vec<String>,

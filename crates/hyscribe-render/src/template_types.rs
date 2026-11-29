@@ -111,11 +111,11 @@ pub fn default_type(slug: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 
 /// A template part area of `get_allowed_block_template_part_areas()`.
 pub struct Area {
-    /// Its slug.
+    /// The `area` value a template part stores, such as `header`.
     pub area: &'static str,
-    /// Its name.
+    /// The `label` the editor shows for the area.
     pub label: &'static str,
-    /// What it holds.
+    /// The `description` the editor shows for the area.
     pub description: &'static str,
     /// The name of its icon in the editor.
     pub icon: &'static str,

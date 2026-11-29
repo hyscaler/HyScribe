@@ -106,12 +106,11 @@ impl Renderer<'_> {
         let max_page = paging.as_ref().map_or(0, |p| p.max_pages);
         // get_next_comments_link(); without a page count of its own, the
         // main query's is 0 in a block theme.
-        let page = match paging.and_then(|p| p.paged) {
-            Some(paged) => paged,
-            None => {
-                let raw = cpage(self.context.request);
-                if raw.is_empty() { 1 } else { raw.to_int() }
-            }
+        let page = if let Some(paged) = paging.and_then(|p| p.paged) {
+            paged
+        } else {
+            let raw = cpage(self.context.request);
+            if raw.is_empty() { 1 } else { raw.to_int() }
         };
         let next = page + 1;
         if !self.context.request.singular || next > max_page {

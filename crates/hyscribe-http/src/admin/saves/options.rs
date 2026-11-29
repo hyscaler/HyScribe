@@ -339,6 +339,7 @@ pub(in crate::admin) async fn flush_rewrite_rules(write: &mut Write<'_>) -> Resu
         tag_base: &tag_base,
         page_on_front: &page_on_front,
         home_path: home_path(&home),
+        added: &[],
     };
     let rules = rules(&settings).into_iter().map(|(regex, query)| {
         (

@@ -32,6 +32,8 @@
 #   last <!-- ext --> (newlines as they are), or nothing
 #   (the auth salt is the tests' by the must-use plugin hyscribe-salt.php,
 #   as the container's are random, so wp_hash() answers alike)
+# - the front end's head in x22head, x22title and x22remove (the plugin's
+#   ext_hooks), and a feed's first title, as extension-head.tsv: variant<TAB>path<TAB>hex(head)
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -47,6 +49,7 @@ SCREENS="$ROOT/crates/hyscribe-admin/tests/golden/plugins.tsv"
 ACTIONS="$ROOT/crates/hyscribe-http/tests/golden/plugin-actions.tsv"
 PAGES="$ROOT/crates/hyscribe-http/tests/golden/extension-pages.tsv"
 ADMIN="$ROOT/crates/hyscribe-http/tests/golden/extension-admin.tsv"
+HEAD="$ROOT/crates/hyscribe-http/tests/golden/extension-head.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 PLUGIN=/var/www/html/wp-content/plugins/hyscribe-test
 TMP=$(mktemp)
@@ -90,6 +93,9 @@ state() {
     x13active | x24active) active="a:1:{i:0;s:31:\"$file\";}" ;;
     x14page) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" ;;
     x13hooks) active="a:1:{i:0;s:31:\"$file\";}" hooks=on ;;
+    x22head) active="a:1:{i:0;s:31:\"$file\";}" hooks=head ;;
+    x22title) active="a:1:{i:0;s:31:\"$file\";}" hooks=title ;;
+    x22remove) active="a:1:{i:0;s:31:\"$file\";}" hooks=remove ;;
     x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
@@ -217,6 +223,22 @@ done
 front x13hooks / application/x-www-form-urlencoded "_ext_form=1&your-name=Ann+O%27Neil&tags[]=a"
 front x13hooks '/?p=1' 'multipart/form-data; boundary=B' '--B\r\nContent-Disposition: form-data; name="your-name"\r\n\r\nAnn\r\n--B\r\nContent-Disposition: form-data; name="file-1"; filename="notes.txt"\r\nContent-Type: text/plain\r\n\r\nPlain notes.\r\n--B\r\nContent-Disposition: form-data; name="none"; filename=""\r\n\r\n\r\n--B--\r\n'
 "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-client.php"
+
+# The front end's head as a visitor in each head variant, and a feed's
+# first title.
+: > "$HEAD"
+for variant in x22head x22title x22remove; do
+  for path in / '/?p=1' '/?page_id=2' '/?s=hello' '/?p=404404' '/?p=1&replytocom=1' '/?feed=rss2'; do
+    state "$variant"
+    : > "$TMP"
+    curl -s -o "$TMP" "$BASE$path"
+    head=$(php -r '$p = file_get_contents( $argv[1] ); $at = strpos( $p, "<head>" );
+      if ( false === $at ) { preg_match( "#<title>.*?</title>#s", $p, $m ); echo $m[0]; }
+      else { echo substr( $p, $at, strpos( $p, "</head>" ) + 7 - $at ); }' "$TMP" | xxd -p | tr -d '\n')
+    printf '%s\t%s\t%s\n' "$variant" "$path" "$head" >> "$HEAD"
+    sql < "$OPTIONS"
+  done
+done
 printf '%s\n' "<?php add_filter( 'salt', function ( \$salt, \$scheme ) { return 'auth' === \$scheme ? 'AUTH_KEYAUTH_SALT' : \$salt; }, 10, 2 );" |
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-salt.php"
 for path in / '/?p=1' '/?page_id=2' '/?cat=1' '/?author=1' '/?s=welcome' '/?s=nothing' '/?p=999' '/?paged=2'; do
@@ -227,4 +249,4 @@ for path in / '/?p=1' '/?page_id=2' '/?cat=1' '/?author=1' '/?s=welcome' '/?s=no
   sql < "$OPTIONS"
 done
 "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-salt.php"
-wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN"
+wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN" "$HEAD"

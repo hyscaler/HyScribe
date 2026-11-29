@@ -99,7 +99,7 @@ fn no_salts_no_signed_instances() {
     let markup = br#"<!-- wp:legacy-widget {"idBase":"search","instance":{"encoded":"YTowOnt9","hash":"x"}} /-->"#;
     assert_eq!(site.wp_hash(b"a:0:{}"), None);
     let html = Renderer::new(&twentytwentyfive(), &site, &request).render(markup);
-    assert!(html.is_empty());
+    assert_eq!(html, [] as [u8; 0]);
 }
 
 /// The default install with `reference/recent-posts-widget/golden.sh`'s
@@ -398,7 +398,7 @@ impl Site for Paged {
     fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
         use hyscribe_model::OrderBy;
         // get_pages() asks for every published page, and only those.
-        assert!(query.statuses.is_empty());
+        assert_eq!(query.statuses, [] as [hyscribe_model::StatusFilter; 0]);
         assert_eq!(query.limit, u32::MAX);
         let mut posts: Vec<_> = self
             .posts
@@ -757,7 +757,9 @@ fn media_gallery_matches_php() {
         let state = hyscribe_phpser::json_decode(&unhex(f[2])).unwrap();
         let site = Galleried {
             attached: attached(&state),
-            per_page: state.get_str("posts_per_page").map(|n| n.to_php_string()),
+            per_page: state
+                .get_str("posts_per_page")
+                .map(hyscribe_phpser::Value::to_php_string),
         };
         let query = unhex(f[1]);
         let request = Request {

@@ -33,12 +33,11 @@ pub(super) fn term_description(context: &Context<'_>, block: &Block<'_>) -> Vec<
 /// The term of the term template's `termId` and `taxonomy` context, else
 /// the queried term, with its taxonomy.
 fn queried_term(context: &Context<'_>) -> Option<(String, Term)> {
-    match &context.terms.term {
-        Some((taxonomy, id)) => Some((taxonomy.clone(), context.site.term(*id, taxonomy)?)),
-        None => {
-            let (taxonomy, term) = context.request.archive.as_ref()?.term()?;
-            Some((taxonomy.name().into(), term.clone()))
-        }
+    if let Some((taxonomy, id)) = &context.terms.term {
+        Some((taxonomy.clone(), context.site.term(*id, taxonomy)?))
+    } else {
+        let (taxonomy, term) = context.request.archive.as_ref()?.term()?;
+        Some((taxonomy.name().into(), term.clone()))
     }
 }
 

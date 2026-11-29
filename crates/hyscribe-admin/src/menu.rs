@@ -71,7 +71,7 @@ pub struct Screen<'a> {
     pub pagenow: &'a str,
     /// `$typenow`, the post type it lists or edits.
     pub typenow: &'a str,
-    /// The taxonomy it lists, if any.
+    /// `$taxnow`, the taxonomy it lists or edits, empty for none.
     pub taxonomy: &'a str,
     /// `$parent_file`, if the screen sets one. PHP checks access before the
     /// screen's file runs, so the check starts without it.

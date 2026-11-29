@@ -26,7 +26,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, content, context, cron, format, hooks,
-    http, i18n, json, meta, options, rest, roles, shortcodes, superglobals, transients,
+    http, i18n, json, meta, options, rest, rewrite, roles, shortcodes, superglobals, transients,
 };
 
 hyscribe_sdk::callbacks! {
@@ -83,6 +83,20 @@ hyscribe_sdk::callbacks! {
         Upper => upper,
         Valid => valid,
         Made => made,
+        SitemapsOff => sitemaps_off,
+        ParseRequest => parse_request,
+        Front => front,
+        LateFront => late_front,
+        RewriteRound => rewrite_round,
+        HeadZero => head_zero,
+        HeadOne => head_one,
+        HeadTen => head_ten,
+        PreTitle => pre_title,
+        TitleSep => title_sep,
+        TitleParts => title_parts,
+        TitleText => title_text,
+        RobotsFirst => robots_first,
+        RobotsLast => robots_last,
         Queried => queried,
         GotPost => got_post,
         Mailed => mailed,
@@ -287,6 +301,104 @@ fn body_class(args: Vec<Value>) -> Answer {
         }
         (_, classes) => Ok(classes),
     }
+}
+
+/// The head hooks are on while `ext_hooks` is `head`, `title` or `remove`.
+fn head_on() -> Option<String> {
+    switched().filter(|on| ["head", "title", "remove"].contains(&on.as_str()))
+}
+
+/// `wp_head` at `priority`: a meta tag naming it.
+fn head_meta(priority: u32) -> Answer {
+    match head_on() {
+        Some(_) => text(format!("<meta name=\"ext-head\" content=\"{priority}\" />\n")),
+        None => Ok(Value::Null),
+    }
+}
+
+/// `wp_head` at 0, which with `remove` takes core's canonical link and
+/// title tags off first, as Yoast SEO does.
+fn head_zero(_: Vec<Value>) -> Answer {
+    if head_on().as_deref() == Some("remove") {
+        for (function, priority) in [
+            ("rel_canonical", 10),
+            ("_wp_render_title_tag", 1),
+            ("_block_template_render_title_tag", 1),
+        ] {
+            hooks::remove_core("wp_head", function, priority).map_err(why)?;
+        }
+    }
+    head_meta(0)
+}
+
+fn head_one(_: Vec<Value>) -> Answer {
+    head_meta(1)
+}
+
+fn head_ten(_: Vec<Value>) -> Answer {
+    head_meta(10)
+}
+
+/// The hook's value, or `on` in its place while the head hooks are on.
+fn head_answer(args: Vec<Value>, on: impl FnOnce(String, Value) -> Answer) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match head_on() {
+        Some(mode) => on(mode, value),
+        None => Ok(value),
+    }
+}
+
+/// An array's JSON with `more` members after its own.
+fn with_members(value: Value, more: &str) -> Answer {
+    match value {
+        Value::Json(json) if json == "[]" => Ok(Value::Json(format!("{{{more}}}"))),
+        Value::Json(json) => {
+            let open = json.strip_suffix('}').unwrap_or("{");
+            Ok(Value::Json(format!("{open},{more}}}")))
+        }
+        value => Ok(value),
+    }
+}
+
+/// `pre_get_document_title`: a title of its own, printed as it is.
+fn pre_title(args: Vec<Value>) -> Answer {
+    head_answer(args, |mode, title| match mode.as_str() {
+        "title" => text("Ext & <i>Raw</i>".into()),
+        _ => Ok(title),
+    })
+}
+
+fn title_sep(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, _| text("|".into()))
+}
+
+/// `document_title_parts`: a part of its own and an empty one.
+fn title_parts(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, parts| {
+        with_members(parts, "\"ext\":\"A & B\",\"none\":\"0\"")
+    })
+}
+
+/// `document_title` before core's filters, which escape what it adds.
+fn title_text(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, title| match title {
+        Value::Text(title) => text(format!("{title} \"Wordpress\"")),
+        title => Ok(title),
+    })
+}
+
+/// `wp_robots` before core's callbacks, which take one of its directives.
+fn robots_first(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, robots| {
+        with_members(robots, "\"max-image-preview\":\"none\",\"ext-first\":true")
+    })
+}
+
+/// `wp_robots` after core's: a directive with a value, and one off.
+fn robots_last(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, robots| {
+        with_members(robots, "\"ext-last\":\"yes\",\"ext-off\":false")
+    })
 }
 
 /// What the page context and the host's escaping answer on this page
@@ -621,6 +733,142 @@ fn mailed(_: Vec<Value>) -> Answer {
 
 fn render(args: Vec<Value>) -> Answer {
     text(format!("<div>{args:?}</div>"))
+}
+
+/// `wp_sitemaps_enabled`: core's sitemaps off, as Yoast SEO turns them off.
+fn sitemaps_off(_: Vec<Value>) -> Answer {
+    Ok(Value::Bool(false))
+}
+
+/// A query var as `get_query_var()` gives it: `''` when not set.
+fn var(name: &str) -> String {
+    rewrite::query_var(name).unwrap_or_default()
+}
+
+/// PHP's truth of a query var's string.
+fn truthy(value: &str) -> bool {
+    !value.is_empty() && value != "0"
+}
+
+/// `parse_request`: `ext_early` answered as text before the query; for
+/// `round`, what `set-404` answers there.
+fn parse_request(_: Vec<Value>) -> Answer {
+    let Some(early) = rewrite::query_var("ext_early") else {
+        return Ok(Value::Null);
+    };
+    let body = match early.as_str() {
+        "round" => format!("{:?}", rewrite::set_404()),
+        _ => format!("early {early}"),
+    };
+    let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+    rewrite::respond(200, &plain, body.as_bytes()).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `(int)` of a query var's leading digits.
+fn int(value: &str) -> u64 {
+    let digits = value.bytes().take_while(u8::is_ascii_digit);
+    digits.fold(0, |n, d| n.saturating_mul(10).saturating_add(u64::from(d - b'0')))
+}
+
+/// `template_redirect` at 1, before `redirect_canonical()`: each map's
+/// answer, as the plugin it stands in for gives it; the 404 page otherwise.
+fn front(_: Vec<Value>) -> Answer {
+    if truthy(&var("ext_style")) {
+        let headers = [
+            ("X-Robots-Tag", "noindex, follow"),
+            ("Content-Type", "text/css; charset=UTF-8"),
+            ("Pragma", "public"),
+            ("Cache-Control", "max-age=2592000"),
+        ];
+        rewrite::respond(200, &headers, b"body{color:#000}\n").map_err(why)?;
+        return Ok(Value::Null);
+    }
+    let (map, n) = (var("ext_map"), var("ext_n"));
+    let answered = match map.as_str() {
+        "" => return Ok(Value::Null),
+        _ if n == "1" => rewrite::redirect(&format!("/ext-{map}.xml"), 301, "HyScribe Test"),
+        "list" => {
+            let xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><list n=\"{}\"/>\n",
+                int(&n)
+            );
+            let headers = [
+                ("X-Robots-Tag", "noindex, follow"),
+                ("Content-Type", "text/xml; charset=UTF-8"),
+            ];
+            rewrite::respond(200, &headers, xml.as_bytes())
+        }
+        "gone" => rewrite::respond(410, &[], b""),
+        "away" => rewrite::redirect("http://example.test/away", 302, "WordPress"),
+        "core" => rewrite::respond(200, &[], b"core"),
+        "round" => return front_round(),
+        _ => rewrite::set_404(),
+    };
+    answered.map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// What the host refuses on `template_redirect`, answered as text, and
+/// what a second answer gets, kept in the option `ext`.
+fn front_round() -> Answer {
+    let long = "x".repeat(1024);
+    let refused = rounds(&[
+        &rewrite::set_404(),
+        &rewrite::set_404(),
+        &rewrite::respond(302, &[], b""),
+        &rewrite::respond(200, &[("X-Long", long.as_str())], b""),
+        &rewrite::redirect("/x", 200, "by"),
+        &rewrite::query_var("ext_map"),
+        &rewrite::query_var("ext_none"),
+    ])?;
+    let Value::Text(refused) = refused else {
+        return Err("no round".into());
+    };
+    rewrite::respond(200, &[], refused.as_bytes()).map_err(why)?;
+    let again = format!("{:?}", rewrite::redirect("/x", 301, "by"));
+    options::set("ext", &Value::Text(again), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `template_redirect` at 20, after `redirect_canonical()`: `ext_late`.
+fn late_front(_: Vec<Value>) -> Answer {
+    if truthy(&var("ext_late")) {
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        rewrite::respond(200, &plain, b"late").map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+/// What the host refuses off the front end's hooks, and once `init` is over.
+fn rewrite_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &rewrite::add_rule("x$", "index.php?x=1", true),
+        &rewrite::add_query_var("x"),
+        &rewrite::respond(200, &[], b""),
+        &rewrite::redirect("/x", 301, "by"),
+        &rewrite::set_404(),
+    ])
+}
+
+/// The front end URLs the plugin it stands in for answers: its rules,
+/// core's own coming first, and its query vars.
+fn front_routes() -> Result<(), SdkError> {
+    let rules = [
+        ("ext-([a-z]+?)([0-9]+)?\\.xml$", "index.php?ext_map=$matches[1]&ext_n=$matches[2]", true),
+        ("ext\\.css$", "index.php?ext_style=1", true),
+        ("ext-late/?$", "index.php?ext_late=1", true),
+        ("ext-early$", "index.php?ext_early=1", true),
+        ("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+        ("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+    ];
+    for (regex, query, top) in rules {
+        rewrite::add_rule(regex, query, top)?;
+    }
+    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early"] {
+        rewrite::add_query_var(name)?;
+    }
+    Ok(())
 }
 
 fn rounds(steps: &[&dyn Debug]) -> Answer {
@@ -1209,7 +1457,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 38] = [
+const FILTERS: [(&str, Cb, i32, u32); 46] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -1244,6 +1492,14 @@ const FILTERS: [(&str, Cb, i32, u32); 38] = [
     ("ext_roles", Cb::Roles, 10, 1),
     ("ext_http", Cb::Http, 10, 1),
     ("ext_slow", Cb::Slow, 10, 1),
+    ("wp_sitemaps_enabled", Cb::SitemapsOff, 10, 1),
+    ("ext_rewrite", Cb::RewriteRound, 10, 1),
+    ("pre_get_document_title", Cb::PreTitle, 10, 1),
+    ("document_title_separator", Cb::TitleSep, 10, 1),
+    ("document_title_parts", Cb::TitleParts, 10, 1),
+    ("document_title", Cb::TitleText, 9, 1),
+    ("wp_robots", Cb::RobotsFirst, 5, 1),
+    ("wp_robots", Cb::RobotsLast, 20, 1),
     ("the_content", Cb::ContentEarly, 9, 1),
     ("ext_core", Cb::CoreRound, 10, 1),
     ("ext_context", Cb::Context, 10, 1),
@@ -1320,11 +1576,18 @@ impl Plugin for Guest {
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
         hooks::on_action("parse_request", Cb::Parsed, 20, 0).map_err(why)?;
+        for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
+            hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
+        }
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
+        front_routes().map_err(why)?;
+        hooks::on_action("parse_request", Cb::ParseRequest, 10, 1).map_err(why)?;
+        hooks::on_action("template_redirect", Cb::Front, 1, 0).map_err(why)?;
+        hooks::on_action("template_redirect", Cb::LateFront, 20, 0).map_err(why)?;
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

@@ -157,9 +157,10 @@ async fn check_comment(
     }
     let email = stripslashes(&fields.email);
     let email = php_trim(&email);
-    let user = match is_empty_string(email) {
-        true => None,
-        false => step!(steps, user_id_by_email(email)),
+    let user = if is_empty_string(email) {
+        None
+    } else {
+        step!(steps, user_id_by_email(email))
     };
     let (author, email) = (&fields.author, &fields.email);
     let approved_before = match user {

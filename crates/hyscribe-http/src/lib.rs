@@ -31,9 +31,11 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::{
-    CORE_SHORTCODE_TAGS, capital_p_dangit, convert_chars, sanitize_title_for_query, wptexturize,
+    CORE_SHORTCODE_TAGS, convert_chars, sanitize_title_for_query, wptexturize,
 };
-use hyscribe_render::head::{Share, embed_page, wp_footer, wp_head};
+use hyscribe_render::head::{
+    Context as TitleContext, DocumentTitle, Share, embed_page, wp_footer, wp_head,
+};
 use hyscribe_render::link;
 use hyscribe_render::permalinks::{self, Permalinks, home_path};
 use hyscribe_render::post::{body_class, is_privacy_policy};
@@ -52,6 +54,7 @@ mod comment_post;
 mod extensions;
 mod feed;
 mod files;
+mod front;
 mod loaders;
 mod login;
 mod mail;
@@ -496,14 +499,18 @@ impl Site {
         )
     }
 
-    /// The rewrite rules for the permalink options as they are now.
+    /// The rewrite rules for the permalink options as they are now, with
+    /// the running extensions' own.
     fn build_rewriter(&mut self) {
+        let running = self.running.as_ref();
+        let added = running.map(|running| running.request.rules());
         self.rewriter = self.compiled.rewriter(&rewrite::Settings {
             structure: &self.option("permalink_structure"),
             category_base: &self.option("category_base"),
             tag_base: &self.option("tag_base"),
             page_on_front: &self.option("page_on_front"),
             home_path: home_path(&self.home),
+            added: &added.unwrap_or_default(),
         });
     }
 
@@ -746,10 +753,14 @@ async fn current(
                     under_folder(home_path(&now.option("siteurl")), uri.path()).unwrap_or("/"),
                 ),
             );
-            let now = Site {
+            let mut now = Site {
                 running: running.clone(),
                 ..now
             };
+            // With the extensions' rules among core's.
+            if running.is_some() {
+                now.build_rewriter();
+            }
             let site = State(Arc::new(now));
             let setup = running.is_some();
             let served = async move {
@@ -955,13 +966,15 @@ enum Outcome {
     Favicon,
     /// `wp-trackback.php`: the post's ID, 0 for none, and the query's status.
     Trackback(i64, StatusCode),
+    /// What an extension answered on `template_redirect`.
+    Answered(Response),
 }
 
 /// One page to render: the status, the document title, and the request
 /// rendered with the first of the template slugs the theme has.
 struct Page {
     status: StatusCode,
-    title: String,
+    title: DocumentTitle,
     candidates: Vec<String>,
     request: Request,
     /// It asks for a post visitors cannot see, whose redirects
@@ -1113,13 +1126,28 @@ async fn page(
         None if !page_method => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
         None => {}
     }
-    // A form posted to the front end is a plugin's to handle on
-    // `parse_request`; the page is then served as for a GET.
-    let handled = site.running.as_ref().is_some_and(|running| {
+    // `parse_request`, which no PHP file of WordPress's but `index.php` fires,
+    // over the request's superglobals; a form posted to a page it handles is then served as a GET.
+    if let Some(running) = &site.running {
         let read = (&headers, &body, peer);
-        extensions::parse_request(running, extensions::superglobals(&site, read, post));
-        running.request.attached("parse_request")
-    });
+        running
+            .superglobals
+            .set(extensions::superglobals(&site, read, post));
+    }
+    let local = original.path();
+    let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
+    let index = !PHP_FILES.contains(&local);
+    let parsed = index
+        .then(|| front::fire(&site, "parse_request", &query, (i32::MIN, i32::MAX)))
+        .flatten();
+    if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
+        return answered;
+    }
+    let handled = index
+        && site
+            .running
+            .as_ref()
+            .is_some_and(|r| r.request.attached("parse_request"));
     // `WP::send_headers()` sends the status `error` asks for; these end the
     // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;
@@ -1142,6 +1170,8 @@ async fn page(
     };
     let handled_page = handled && matches!(outcome, Outcome::Page(_));
     let mut response = match outcome {
+        // Its own headers stand over `WP::send_headers()`'s, and its status.
+        Outcome::Answered(response) => return response,
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {
             [(header::CONTENT_TYPE, "text/html; charset=UTF-8")].into_response()
@@ -1191,7 +1221,8 @@ async fn page(
                     .headers_mut()
                     .insert("x-wp-embed", HeaderValue::from_static("true"));
             }
-            response
+            // A sitemap's 404, `WP_Sitemaps::send_404()`'s.
+            uncached(response, sitemaps::asked(&query))
         }
     };
     // Redirects and failures keep their own.
@@ -1288,7 +1319,7 @@ async fn pretty_request(
         &[b"error"],
         uri.query().unwrap_or_default().as_bytes(),
     ));
-    for (name, value) in parsed.query_vars() {
+    for (name, value) in parsed.query_vars(&front::query_vars(site)) {
         if query.contains_key(&name) {
             continue;
         }
@@ -1317,6 +1348,13 @@ async fn outcome(
     viewer: Option<&Arc<viewer::Viewer>>,
 ) -> Result<(Outcome, Vec<String>), DbError> {
     let outcome = route(site, uri.path(), uri.query(), query, viewer).await?;
+    // `template_redirect`, the extensions' callbacks before 10 running
+    // before `redirect_canonical()`, the rest after it.
+    let sent = || viewer.map_or_else(Vec::new, |_| login::nocache());
+    let outcome = match redirected(site, query, outcome, (i32::MIN, 9), sent()) {
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+        ControlFlow::Continue(outcome) => outcome,
+    };
     let links = link_headers(
         site,
         match &outcome {
@@ -1339,6 +1377,16 @@ async fn outcome(
             }
         },
     };
+    // Nothing runs after `redirect_canonical()` redirected.
+    let moved = matches!(outcome, Outcome::Redirect(_)) || sitemaps::redirects(&outcome);
+    let outcome = if moved {
+        outcome
+    } else {
+        match redirected(site, query, outcome, (10, i32::MAX), sent()) {
+            ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+            ControlFlow::Continue(outcome) => outcome,
+        }
+    };
     let outcome = robots(site, query, sitemaps::serve(site, query, outcome).await?);
     let sent = match &outcome {
         Outcome::Redirect(_) | Outcome::Xml(_) => false,
@@ -1346,6 +1394,24 @@ async fn outcome(
         _ => true,
     };
     Ok((outcome, if sent { links } else { Vec::new() }))
+}
+
+/// `template_redirect`'s extension callbacks of `priorities`: an answer
+/// that ends the request, or `outcome`, the 404 page for `set-404`.
+fn redirected(
+    site: &Site,
+    query: &HashMap<String, String>,
+    outcome: Outcome,
+    priorities: (i32, i32),
+    sent: Vec<(HeaderName, String)>,
+) -> ControlFlow<Outcome, Outcome> {
+    let Some(answer) = front::fire(site, "template_redirect", query, priorities) else {
+        return ControlFlow::Continue(outcome);
+    };
+    match front::response(site, answer, sent) {
+        Some(response) => ControlFlow::Break(Outcome::Answered(response)),
+        None => ControlFlow::Continue(Outcome::Page(Box::new(not_found(site, false)))),
+    }
 }
 
 /// `rest_output_link_header()` and `wp_shortlink_header()`: the REST API
@@ -1710,7 +1776,7 @@ fn database_error(site: &Site, err: &dyn std::fmt::Display) -> Rendered {
 /// head its blocks enqueued styles for; or for an embed, the embed page.
 fn render_page(
     site: &Arc<Site>,
-    (candidates, request, title): (&[String], &Request, &str),
+    (candidates, request, title): (&[String], &Request, &DocumentTitle),
     viewer: Option<Arc<viewer::Viewer>>,
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
@@ -1724,7 +1790,7 @@ fn render_page(
             &site.theme,
             &reads,
             request,
-            title.as_bytes(),
+            &title.get(),
             &share(),
         ))
     } else if let Some((running, files)) = classic {
@@ -1743,7 +1809,7 @@ fn render_page(
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
         if let Some(theme) = theme {
-            theme.begin_blocks((site, request));
+            theme.begin_blocks((site, request), title);
         }
         let (html, assets) = render_template(&site.theme, &reads, request, &template);
         if let Some(theme) = theme {
@@ -1754,7 +1820,7 @@ fn render_page(
             request,
             (site.theme.template_slug(), site.theme.slug()),
         );
-        let head = wp_head(&site.theme, &reads, request, &assets, title.as_bytes());
+        let head = wp_head(&site.theme, &reads, request, &assets, title);
         let footer = wp_footer(&reads, &assets);
         extensions_read = theme.map_or(Ok(()), |theme| theme.finish());
         layout(
@@ -2295,11 +2361,7 @@ fn posts_page_titled(
     }
     if let Some(post) = found {
         page.request.queried_object_id = id;
-        page.title = document_title([
-            Some(single_post_title(post)),
-            paging.title(),
-            Some(site.name()),
-        ]);
+        page.title = document_title(site, single_post_title(post), paging, false);
     }
     page
 }
@@ -2344,18 +2406,18 @@ fn term_title(name: &[u8]) -> String {
     lossy(&strip_tags(&wptexturize(name, &CORE_SHORTCODE_TAGS)))
 }
 
-/// `wp_get_document_title()`: the parts that are not empty, joined by
-/// dashes, through the `document_title` filters.
-fn document_title(parts: [Option<String>; 3]) -> String {
-    let title = parts
-        .into_iter()
-        .flatten()
-        .filter(|part| !is_empty_string(part.as_bytes()))
-        .collect::<Vec<_>>()
-        .join(" - ");
-    let title = wptexturize(title.as_bytes(), &CORE_SHORTCODE_TAGS);
-    let title = esc_html(&convert_chars(&title));
-    lossy(&capital_p_dangit(title.as_bytes()))
+/// What `wp_get_document_title()` builds a title from: `title`, the page
+/// part, and on the front page the tagline, elsewhere the site's name.
+fn document_title(site: &Site, title: String, paging: Paging, front: bool) -> DocumentTitle {
+    DocumentTitle {
+        title,
+        page: paging.title(),
+        context: if front {
+            TitleContext::Tagline(site.tagline())
+        } else {
+            TitleContext::Site(site.name())
+        },
+    }
 }
 
 /// A singular page with the `page` var: the page if `(int)` of it is within
@@ -2475,14 +2537,9 @@ fn single_page(site: &Site, post: Post, paging: Paging) -> Page {
     Page {
         status: StatusCode::OK,
         title: if front {
-            let tagline = Some(site.tagline()).filter(|t| !t.is_empty());
-            document_title([Some(site.name()), paging.title(), tagline])
+            document_title(site, site.name(), paging, true)
         } else {
-            document_title([
-                Some(single_post_title(&post)),
-                paging.title(),
-                Some(site.name()),
-            ])
+            document_title(site, single_post_title(&post), paging, false)
         },
         candidates,
         request: Request {
@@ -2807,19 +2864,11 @@ async fn list(
     let front = site.posts_on_front();
     let title = match heading {
         // A term or date archive without a title has the site's name alone.
-        Some(heading) => document_title([
-            Some(heading).filter(|h| !h.is_empty()),
-            paging.title(),
-            Some(site.name()),
-        ]),
+        Some(heading) => document_title(site, heading, paging, false),
         // A feed is never `is_home()`, and posts away from the front have
         // no title of their own but the posts page's.
-        None if feed || !front => document_title([None, paging.title(), Some(site.name())]),
-        None => document_title([
-            Some(site.name()),
-            paging.title(),
-            Some(site.tagline()).filter(|t| !t.is_empty()),
-        ]),
+        None if feed || !front => document_title(site, String::new(), paging, false),
+        None => document_title(site, site.name(), paging, true),
     };
     let mut candidates = list_templates(
         &terms.kinds,
@@ -3382,10 +3431,11 @@ fn not_found(site: &Site, feed: bool) -> Page {
     };
     Page {
         status: StatusCode::NOT_FOUND,
+        // A feed is no 404 to `wp_get_document_title()`.
         title: if feed {
-            site.name()
+            document_title(site, String::new(), Paging::default(), false)
         } else {
-            document_title([Some("Page not found".into()), None, Some(site.name())])
+            document_title(site, "Page not found".into(), Paging::default(), false)
         },
         candidates: vec!["404".into(), "index".into()],
         request,

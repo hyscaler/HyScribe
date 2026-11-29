@@ -241,6 +241,25 @@ pub struct State {
     pub files: String,
     /// The bytes of each file that arrived, by its `tmp_name`.
     pub uploads: BTreeMap<String, Vec<u8>>,
+    /// `add_rewrite_rule()`: regex, query and whether on top.
+    pub rules: Vec<(String, String, bool)>,
+    /// The query vars added.
+    pub query_vars: Vec<String>,
+    /// What `get_query_var()` answers.
+    pub vars: BTreeMap<String, String>,
+    /// What the plugin answered the request with, the last answer kept.
+    pub answer: Option<Answer>,
+}
+
+/// A front end request's answer (`rewrite`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// `respond`: status, headers and body.
+    Sent(u16, Vec<(String, String)>, Vec<u8>),
+    /// `redirect`: location, status and `X-Redirect-By`.
+    Redirect(String, u16, String),
+    /// `set-404`.
+    NotFound,
 }
 
 /// `register_setting()`.

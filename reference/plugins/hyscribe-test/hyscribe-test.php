@@ -23,9 +23,13 @@
  *   `body_class` a class for what `parse_request` read and one showing a
  *   form posted to the page; while it is `context`, `body_class` gains
  *   what the page context and the escaping functions answer instead (SDK 0.6)
+ * - while it is `head`, `title` or `remove`, the head hooks change the head;
+ *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
+ * - front end URLs of its own rewrite rules and query vars, answered on
+ *   `parse_request` and `template_redirect`, with core's sitemaps off
  */
 
 register_activation_hook(
@@ -201,6 +205,88 @@ add_filter(
 		}
 		return $classes;
 	}
+);
+
+// While `ext_hooks` is `head`, `title` or `remove`: meta tags on `wp_head`,
+// the title's filters, and robots directives before and after core's.
+$hyscribe_test_head = function () {
+	$on = get_option( 'ext_hooks' );
+	return in_array( $on, array( 'head', 'title', 'remove' ), true ) ? $on : '';
+};
+
+foreach ( array( 0, 1, 10 ) as $hyscribe_test_priority ) {
+	add_action(
+		'wp_head',
+		function () use ( $hyscribe_test_head, $hyscribe_test_priority ) {
+			$on = $hyscribe_test_head();
+			if ( 'remove' === $on && 0 === $hyscribe_test_priority ) {
+				remove_action( 'wp_head', 'rel_canonical' );
+				remove_action( 'wp_head', '_wp_render_title_tag', 1 );
+				remove_action( 'wp_head', '_block_template_render_title_tag', 1 );
+			}
+			if ( $on ) {
+				echo "<meta name=\"ext-head\" content=\"$hyscribe_test_priority\" />\n";
+			}
+		},
+		$hyscribe_test_priority
+	);
+}
+
+add_filter(
+	'pre_get_document_title',
+	function ( $title ) use ( $hyscribe_test_head ) {
+		return 'title' === $hyscribe_test_head() ? 'Ext & <i>Raw</i>' : $title;
+	}
+);
+
+add_filter(
+	'document_title_separator',
+	function ( $sep ) use ( $hyscribe_test_head ) {
+		return $hyscribe_test_head() ? '|' : $sep;
+	}
+);
+
+add_filter(
+	'document_title_parts',
+	function ( $parts ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$parts['ext']  = 'A & B';
+			$parts['none'] = '0';
+		}
+		return $parts;
+	}
+);
+
+add_filter(
+	'document_title',
+	function ( $title ) use ( $hyscribe_test_head ) {
+		return $hyscribe_test_head() ? $title . ' "Wordpress"' : $title;
+	},
+	9
+);
+
+add_filter(
+	'wp_robots',
+	function ( $robots ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$robots['max-image-preview'] = 'none';
+			$robots['ext-first']         = true;
+		}
+		return $robots;
+	},
+	5
+);
+
+add_filter(
+	'wp_robots',
+	function ( $robots ) use ( $hyscribe_test_head ) {
+		if ( $hyscribe_test_head() ) {
+			$robots['ext-last'] = 'yes';
+			$robots['ext-off']  = false;
+		}
+		return $robots;
+	},
+	20
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a
@@ -550,4 +636,99 @@ add_action(
 			)
 		);
 	}
+);
+
+// The front end URLs the extension answers (the SDK's rewrite): its rules,
+// core's own coming first, and query vars on init, answered on
+// parse_request and template_redirect as the extension answers, with core's
+// sitemaps off, as Yoast SEO turns them off.
+add_action(
+	'init',
+	function () {
+		add_rewrite_rule( 'ext-([a-z]+?)([0-9]+)?\.xml$', 'index.php?ext_map=$matches[1]&ext_n=$matches[2]', 'top' );
+		add_rewrite_rule( 'ext\.css$', 'index.php?ext_style=1', 'top' );
+		add_rewrite_rule( 'ext-late/?$', 'index.php?ext_late=1', 'top' );
+		add_rewrite_rule( 'ext-early$', 'index.php?ext_early=1', 'top' );
+		add_rewrite_rule( 'wp-sitemap\.xml$', 'index.php?ext_map=core', 'top' );
+		add_rewrite_rule( '([^/]+)-ext$', 'index.php?ext_map=$matches[1]' );
+	}
+);
+
+add_filter(
+	'query_vars',
+	function ( $vars ) {
+		return array_merge( $vars, array( 'ext_map', 'ext_n', 'ext_style', 'ext_late', 'ext_early' ) );
+	}
+);
+
+add_filter( 'wp_sitemaps_enabled', '__return_false' );
+
+add_action(
+	'parse_request',
+	function ( $wp ) {
+		if ( isset( $wp->query_vars['ext_early'] ) ) {
+			header( 'Content-Type: text/plain; charset=UTF-8' );
+			echo 'early ' . $wp->query_vars['ext_early'];
+			exit;
+		}
+	}
+);
+
+// Before redirect_canonical(): the stylesheet, a map of ext_n entries, a 301
+// for page 1, a 410, a redirect off the site, core's rule's stand-in, and the
+// 404 page for any other map.
+add_action(
+	'template_redirect',
+	function () {
+		global $wp_query;
+		if ( get_query_var( 'ext_style' ) ) {
+			header( 'X-Robots-Tag: noindex, follow' );
+			header( 'Content-Type: text/css; charset=UTF-8' );
+			header( 'Pragma: public' );
+			header( 'Cache-Control: max-age=2592000' );
+			echo "body{color:#000}\n";
+			exit;
+		}
+		$map = get_query_var( 'ext_map' );
+		$n   = get_query_var( 'ext_n' );
+		if ( '' === $map ) {
+			return;
+		}
+		if ( '1' === $n ) {
+			wp_safe_redirect( "/ext-$map.xml", 301, 'HyScribe Test' );
+			exit;
+		}
+		switch ( $map ) {
+			case 'list':
+				header( 'X-Robots-Tag: noindex, follow' );
+				header( 'Content-Type: text/xml; charset=UTF-8' );
+				echo '<?xml version="1.0" encoding="UTF-8"?><list n="' . (int) $n . '"/>' . "\n";
+				exit;
+			case 'gone':
+				status_header( 410 );
+				exit;
+			case 'away':
+				wp_safe_redirect( 'http://example.test/away', 302 );
+				exit;
+			case 'core':
+				echo 'core';
+				exit;
+		}
+		$wp_query->set_404();
+		status_header( 404 );
+	},
+	1
+);
+
+// After redirect_canonical(): ext_late.
+add_action(
+	'template_redirect',
+	function () {
+		if ( get_query_var( 'ext_late' ) ) {
+			header( 'Content-Type: text/plain; charset=UTF-8' );
+			echo 'late';
+			exit;
+		}
+	},
+	20
 );

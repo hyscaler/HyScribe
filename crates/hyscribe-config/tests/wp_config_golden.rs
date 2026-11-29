@@ -122,7 +122,7 @@ fn db_host_matches_wpdb() {
                 fields[2],
                 "{input}: port"
             );
-            let socket = ours.socket.map(|s| s.into_bytes());
+            let socket = ours.socket.map(std::string::String::into_bytes);
             let expected = (fields[3] != "-").then(|| unhex(fields[3]));
             assert_eq!(socket, expected, "{input}: socket");
             assert_eq!(ours.ipv6, fields[4] == "1", "{input}: ipv6");

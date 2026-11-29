@@ -24,12 +24,11 @@ pub fn iptcparse(b: &[u8]) -> Option<Datasets<'_>> {
     let mut places: HashMap<String, usize> = HashMap::new();
     while let Some((key, value, next)) = dataset(b, at) {
         at = next;
-        match places.get(&key).and_then(|&place| out.get_mut(place)) {
-            Some((_, values)) => values.push(value),
-            None => {
-                places.insert(key.clone(), out.len());
-                out.push((key, vec![value]));
-            }
+        if let Some((_, values)) = places.get(&key).and_then(|&place| out.get_mut(place)) {
+            values.push(value)
+        } else {
+            places.insert(key.clone(), out.len());
+            out.push((key, vec![value]));
         }
     }
     (!out.is_empty()).then_some(out)

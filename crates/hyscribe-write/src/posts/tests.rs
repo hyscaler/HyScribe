@@ -637,7 +637,7 @@ async fn trash_status(w: &mut Write<'_>, id: u64) -> Result<u64> {
     Ok(w.update_post(id, &post).await?)
 }
 
-/// `$posts_trash_raw()`: the status changed without wp_trash_post().
+/// `$posts_trash_raw()`: the status changed without `wp_trash_post()`.
 async fn trash_raw(writer: &Writer, conn: &mut Connection, id: u64) -> StdResult<u64, String> {
     act(writer, conn, &admin(), async |w, _| {
         trash_status(w, id).await
@@ -1077,7 +1077,10 @@ async fn attachments_keep_their_old_slugs_while_they_inherit() {
         slugs.await.unwrap()
     };
     assert_eq!(old_slugs("inherit").await.len(), 1);
-    assert!(old_slugs("private").await.is_empty());
+    assert_eq!(
+        old_slugs("private").await,
+        [] as [hyscribe_phpser::Value; 0]
+    );
 }
 
 /// What no ported function takes, a post of a type other than the ported

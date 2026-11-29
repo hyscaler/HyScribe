@@ -14,6 +14,9 @@ pub(crate) struct Settings<'a> {
     /// The path of the home URL, which keeps the robots, favicon and
     /// sitemap rules out when it is not the root.
     pub(crate) home_path: &'a str,
+    /// The extensions' rules, `add_rewrite_rule()`'s, which a plugin adds
+    /// on `init` after core's.
+    pub(crate) added: &'a [Rule],
 }
 
 const INDEX: &str = "index.php";
@@ -53,6 +56,16 @@ impl Rules {
         }
         self
     }
+
+    /// `later`'s rules after these, but those whose regex these have.
+    fn extend(mut self, later: Rules) -> Rules {
+        for (regex, query) in later.0 {
+            if !self.0.iter().any(|(seen, _)| *seen == regex) {
+                self.0.push((regex, query));
+            }
+        }
+        self
+    }
 }
 
 impl<const N: usize> From<[(String, String); N]> for Rules {
@@ -72,6 +85,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{Site, lossy, page_exists};
 use hyscribe_db::DbError;
+use hyscribe_ext::Rule;
 use hyscribe_phpser::{Pattern, Value, parse_str, urldecode, urlencode};
 use hyscribe_render::permalinks::{Permalinks, tokens};
 
@@ -93,15 +107,16 @@ impl Rewriter {
     }
 }
 
-/// The last rules compiled, with the options they were compiled from.
+/// The last two rules compiled and what they were compiled from: a request
+/// with extensions compiles core's, then with theirs.
 #[derive(Debug, Default)]
-pub(crate) struct Compiled(Mutex<Option<(Vec<String>, Arc<Rewriter>)>>);
+pub(crate) struct Compiled(Mutex<Vec<(Vec<String>, Arc<Rewriter>)>>);
 
 impl Compiled {
     /// The rules for `settings`, compiled again only when they change, as
     /// compiling takes most of a millisecond.
     pub(crate) fn rewriter(&self, settings: &Settings) -> Arc<Rewriter> {
-        let key: Vec<String> = [
+        let mut key: Vec<String> = [
             settings.structure,
             settings.category_base,
             settings.tag_base,
@@ -110,12 +125,17 @@ impl Compiled {
         ]
         .map(String::from)
         .into();
+        for rule in settings.added {
+            key.extend([rule.regex.clone(), rule.query.clone(), rule.top.to_string()]);
+        }
         let last = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, rewriter)) = last().as_ref().filter(|(seen, _)| *seen == key) {
+        if let Some((_, rewriter)) = last().iter().find(|(seen, _)| *seen == key) {
             return Arc::clone(rewriter);
         }
         let rewriter = Arc::new(Rewriter::new(settings));
-        *last() = Some((key, Arc::clone(&rewriter)));
+        let mut kept = last();
+        kept.truncate(1);
+        kept.insert(0, (key, Arc::clone(&rewriter)));
         rewriter
     }
 }
@@ -190,6 +210,14 @@ pub(crate) fn rules(settings: &Settings) -> Vec<(String, String)> {
         ]
         .map(|(r, q)| (r.to_string(), q.to_string())),
     );
+    // A plugin's rules from `init` follow core's top rules; a regex of
+    // core's keeps core's query.
+    let added = |top: bool| {
+        let each = settings.added.iter().filter(move |rule| rule.top == top);
+        let rules = each.map(|rule| (rule.regex.clone(), rule.query.clone()));
+        Rules::default().merge(Rules(rules.collect()))
+    };
+    top = top.extend(added(true));
     for rules in extra {
         top = top.merge(rules);
     }
@@ -234,6 +262,7 @@ pub(crate) fn rules(settings: &Settings) -> Vec<(String, String)> {
     [root_rules, comments, search, author, date, first, second]
         .into_iter()
         .fold(top, Rules::merge)
+        .extend(added(false))
         .0
 }
 
@@ -583,13 +612,13 @@ pub(crate) fn is_query_var(name: &str) -> bool {
 
 impl Parsed {
     /// The query vars the path gives, where the request's query does not
-    /// set them: the rule's public ones, term names with their spaces back
-    /// as '+', and `error=404` when no rule matched.
-    pub(crate) fn query_vars(&self) -> Vec<(String, Vec<u8>)> {
+    /// set them: the rule's public ones and those `added`, term names with
+    /// their spaces back as '+', and `error=404` when no rule matched.
+    pub(crate) fn query_vars(&self, added: &[String]) -> Vec<(String, Vec<u8>)> {
         let mut vars: Vec<(String, Vec<u8>)> = self
             .vars
             .iter()
-            .filter(|(name, _)| PUBLIC_QUERY_VARS.contains(&name.as_str()))
+            .filter(|(name, _)| is_query_var(name) || added.contains(name))
             .map(|(name, value)| {
                 let value = if matches!(name.as_str(), "category_name" | "tag" | "post_format") {
                     value
@@ -689,6 +718,7 @@ mod tests {
                 tag_base: setup[2],
                 page_on_front: setup[3],
                 home_path: "",
+                added: &[],
             };
             let rewriter = rewriters
                 .entry(fields[0])
@@ -706,7 +736,7 @@ mod tests {
             let get: Vec<String> = ours.iter().map(|(k, _)| k.clone()).collect();
             ours.extend(
                 parsed
-                    .query_vars()
+                    .query_vars(&[])
                     .into_iter()
                     .filter(|(k, _)| !get.contains(k)),
             );
@@ -779,12 +809,67 @@ mod tests {
             ..Parsed::default()
         };
         assert_eq!(
-            parsed.query_vars(),
+            parsed.query_vars(&[]),
             [
                 ("category_name".to_string(), b"a+b".to_vec()),
                 ("name".to_string(), b"a b".to_vec())
             ]
         );
+    }
+
+    /// The test extension's rules among core's where PHP puts a plugin's
+    /// `add_rewrite_rule()` on `init` (`reference/front-routes/golden.sh`),
+    /// a regex added twice in its first place with its last query, and one
+    /// of core's keeping core's query.
+    #[test]
+    fn an_extension_s_rules_go_where_php_puts_a_plugin_s() {
+        let rule = |regex: &str, query: &str, top| Rule {
+            regex: regex.into(),
+            query: query.into(),
+            top,
+        };
+        let added = [
+            rule(
+                "ext-([a-z]+?)([0-9]+)?\\.xml$",
+                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
+                true,
+            ),
+            rule("ext\\.css$", "index.php?ext_style=1", true),
+            rule("ext-late/?$", "index.php?ext_late=1", true),
+            rule("ext-early$", "index.php?ext_early=1", true),
+            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+        ];
+        let settings = |added| Settings {
+            structure: "/%postname%/",
+            added,
+            ..Settings::default()
+        };
+        let ours: String = rules(&settings(&added))
+            .iter()
+            .map(|(regex, query)| format!("{regex}\t{query}\n"))
+            .collect();
+        assert_eq!(ours, include_str!("../tests/golden/extension-rules.tsv"));
+        let twice = [
+            rule("a$", "index.php?a=1", true),
+            rule("b$", "index.php?b=1", true),
+            rule("a$", "index.php?a=2", true),
+            rule("^wp-json/?$", "index.php?x=1", true),
+            rule("^wp-json/?$", "index.php?x=1", false),
+            rule("(.?.+?)/embed/?$", "index.php?x=1", false),
+        ];
+        let made = rules(&settings(&twice));
+        let at = |regex: &str| made.iter().position(|(r, _)| r == regex);
+        let query = |regex: &str| at(regex).and_then(|n| made.get(n)).map(|(_, q)| q.as_str());
+        assert_eq!(at("a$"), Some(9));
+        assert_eq!(at("b$"), Some(10));
+        assert_eq!(query("a$"), Some("index.php?a=2"));
+        assert_eq!(query("^wp-json/?$"), Some("index.php?rest_route=/"));
+        assert_eq!(
+            query("(.?.+?)/embed/?$"),
+            Some("index.php?pagename=$matches[1]&embed=true")
+        );
+        assert_eq!(made.len(), 96);
     }
 
     /// Every setup of `reference/rewrite/golden.sh`.
@@ -801,6 +886,7 @@ mod tests {
                 tag_base: fields[2],
                 page_on_front: fields[3],
                 home_path: "",
+                added: &[],
             };
             let ours: String = rules(&settings)
                 .iter()

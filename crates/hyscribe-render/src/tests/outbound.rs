@@ -47,9 +47,10 @@ pub(crate) fn get(url: &[u8], limit: Option<usize>) -> Result<Response, Vec<u8>>
         let location = headers.iter().find(|(name, _)| name == "location");
         if let (300..=399, Some((_, to))) = (status, location) {
             let to = String::from_utf8_lossy(to);
-            url = match to.starts_with('/') {
-                true => format!("http://pages.test:8080{to}"),
-                false => to.into_owned(),
+            url = if to.starts_with('/') {
+                format!("http://pages.test:8080{to}")
+            } else {
+                to.into_owned()
             };
             continue;
         }

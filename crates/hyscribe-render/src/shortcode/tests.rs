@@ -68,7 +68,7 @@ fn unwrapped_shortcodes_match_php() {
 #[test]
 fn tags_are_those_after_a_bracket_in_registration_order() {
     let registered: [&[u8]; 3] = [b"b", b"a", b"c"];
-    assert!(tags_in(&registered, b"no brackets a b").is_empty());
+    assert_eq!(tags_in(&registered, b"no brackets a b"), [] as [&[u8]; 0]);
     assert_eq!(
         tags_in(&registered, b"[a] [b x] [c] [d]"),
         [b"b", b"a", b"c"]
@@ -78,7 +78,10 @@ fn tags_are_those_after_a_bracket_in_registration_order() {
         tags_in(&registered, b"[a=1] [b/] [c<] [a&] [[b]"),
         [b"b", b"a", b"c"]
     );
-    assert!(tags_in(&registered, b"[ a] [] [\x01a] [ax] [bb]").is_empty());
+    assert_eq!(
+        tags_in(&registered, b"[ a] [] [\x01a] [ax] [bb]"),
+        [] as [&[u8]; 0]
+    );
 }
 
 #[test]

@@ -685,7 +685,7 @@ async fn an_email_change_waits_for_its_confirmation() {
         let own = b" admin@default-install.test";
         assert_eq!(request_email_change(write, 1, own).await.unwrap(), None);
         let gone = get_metadata(write, Meta::User, 1, "_new_email").await;
-        assert!(gone.unwrap().is_empty());
+        assert_eq!(gone.unwrap(), [] as [hyscribe_phpser::Value; 0]);
     })
     .await;
     let setup = async |_: &mut Write<'_>| {};
@@ -706,7 +706,7 @@ async fn a_set_password_stores_its_hash() {
         let (_, user) = write.user(1).await.unwrap().unwrap();
         assert_eq!(user.pass, hash);
         assert!(check_password(b"new", hash.as_bytes()));
-        assert!(user.activation_key.is_empty());
+        assert_eq!(user.activation_key, "");
     })
     .await;
 }

@@ -105,7 +105,7 @@ struct Walker<'a> {
     context: &'a Context<'a>,
     /// The page the request shows, or none.
     current: u64,
-    /// The pages above it.
+    /// The ids of the current page's ancestors, as `get_post_ancestors()` lists them.
     ancestors: Vec<u64>,
     /// Its parent, when it exists.
     current_parent: Option<u64>,

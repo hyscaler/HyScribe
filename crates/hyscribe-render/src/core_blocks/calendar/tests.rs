@@ -59,7 +59,7 @@ impl Site for Dated {
     }
 
     /// The month's reads over the dates, compared as strings as MySQL
-    /// compares them with get_calendar()'s, which turns a date in a month
+    /// compares them with `get_calendar()`'s, which turns a date in a month
     /// past 12 into the zero date.
     fn calendar_month(&self, year: i64, month: u64, last_day: u64) -> CalendarMonth {
         let zero = "0000-00-00 00:00:00".to_string();

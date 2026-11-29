@@ -77,14 +77,15 @@ fn embed_links(
             let embeddable = link.get_str("embeddable").is_some_and(|e| !e.is_empty());
             let found = match href.filter(|_| embeddable) {
                 None => Value::Array(Vec::new()),
-                Some(href) => match cache.iter().find(|(known, _)| *known == href) {
-                    Some((_, data)) => data.clone(),
-                    None => {
+                Some(href) => {
+                    if let Some((_, data)) = cache.iter().find(|(known, _)| *known == href) {
+                        data.clone()
+                    } else {
                         let data = serve(context, &href)?;
                         cache.push((href, data.clone()));
                         data
                     }
-                },
+                }
             };
             embeds.push(found);
         }

@@ -286,9 +286,10 @@ pub(super) fn encoder_options(stream: &Stream<'_>) -> String {
     } else if let Some(full) = full.filter(|full| full.vbr_quality != 0) {
         let exact = |wildcard: bool| {
             KNOWN.iter().find_map(|known| {
-                let minimum = match wildcard {
-                    true => known.0.is_none(),
-                    false => known.0 == Some(full.min_bitrate),
+                let minimum = if wildcard {
+                    known.0.is_none()
+                } else {
+                    known.0 == Some(full.min_bitrate)
                 };
                 let same = (known.1, known.2, known.3, known.4, known.5, known.6)
                     == (

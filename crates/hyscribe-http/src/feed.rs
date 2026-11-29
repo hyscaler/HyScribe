@@ -223,7 +223,8 @@ pub(crate) async fn respond(
         let mut reads = Reads::new(&rendering, tokio::runtime::Handle::current());
         reads.read_as(viewer);
         let last = feed.last_post.as_deref();
-        let (theme, title) = (&rendering.theme, title.as_bytes());
+        let title = title.get();
+        let (theme, title) = (&rendering.theme, &title[..]);
         // RDF and RSS 0.92 list the query's posts, comment feed or not.
         let made = match (feed.format, &feed.comments) {
             (Format::Atom, Some(comments)) => {

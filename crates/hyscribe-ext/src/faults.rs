@@ -54,11 +54,11 @@ impl Kind {
 /// One counted fault: when, which kind, on which hook.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Counted {
-    /// Unix seconds.
+    /// When the fault happened, in Unix seconds.
     pub at: u64,
     /// Its kind.
     pub kind: Kind,
-    /// The hook its callback ran on.
+    /// The WordPress hook name whose extension callback faulted.
     pub hook: String,
 }
 

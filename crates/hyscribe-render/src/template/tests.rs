@@ -433,7 +433,10 @@ fn sites_without_user_data_have_no_users() {
     assert_eq!(DefaultInstall.user(1), None);
     let post = hyscribe_model::Post::default();
     assert_eq!(DefaultInstall.adjacent_post(&post, true, None, &[]), None);
-    assert!(DefaultInstall.comments(1).is_empty());
+    assert_eq!(
+        DefaultInstall.comments(1),
+        [] as [hyscribe_model::Comment; 0]
+    );
     // Nor anyone who may read what is not public.
     assert!(!DefaultInstall.can_read_post(1));
 }
@@ -540,11 +543,23 @@ fn empty_templates_render_nothing() {
     let request = Request::default();
     for template in [&b""[..], b"0"] {
         let (html, assets) = render_template(&theme, &site, &request, template);
-        assert!(html.is_empty());
-        let head = crate::head::wp_head(&theme, &site, &request, &assets, b"T");
+        assert_eq!(html, [] as [u8; 0]);
+        let head = crate::head::wp_head(
+            &theme,
+            &site,
+            &request,
+            &assets,
+            &crate::head::DocumentTitle::of_site("T"),
+        );
         assert!(!String::from_utf8(head).unwrap().contains("skip-link"));
     }
     let (_, assets) = render_template(&theme, &site, &request, b"<p>x</p>");
-    let head = crate::head::wp_head(&theme, &site, &request, &assets, b"T");
+    let head = crate::head::wp_head(
+        &theme,
+        &site,
+        &request,
+        &assets,
+        &crate::head::DocumentTitle::of_site("T"),
+    );
     assert!(String::from_utf8(head).unwrap().contains("skip-link"));
 }

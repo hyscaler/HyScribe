@@ -114,11 +114,11 @@ fn with_core_schedules(mut schedules: Vec<Schedule>) -> Vec<Schedule> {
 /// A due event of a hook HyScribe runs, as `wp-cron.php` reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
-    /// Its timestamp.
+    /// The Unix time the event is due.
     pub at: i64,
-    /// Its hook's job.
+    /// The work the event's hook does.
     pub job: Job,
-    /// Its arguments, an array.
+    /// The `$args` array the event was scheduled with, PHP-serialized in the option.
     pub args: Value,
     /// The recurrence and interval of a recurring event.
     pub recurrence: Option<Schedule>,

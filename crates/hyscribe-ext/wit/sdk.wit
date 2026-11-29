@@ -7,7 +7,8 @@
 /// host links under every later version too: 0.2 added transients, roles
 /// and outbound requests, 0.3 the `theme` world (ADR 0023), 0.4 admin
 /// pages and the settings API, 0.5 the REST routes served, 0.6 the page
-/// context and escaping for every extension, and the request's
+/// context and escaping for every extension, front end URLs an
+/// extension routes and answers (`rewrite`), and the request's
 /// superglobals.
 package hyscribe:sdk@0.6.0;
 
@@ -526,6 +527,39 @@ interface theme-guest {
     render: func(file: string) -> result<list<u8>, string>;
 }
 
+/// Front end URLs (0.6): rules and query vars added in `init`, answered on
+/// `parse_request` or `template_redirect`; core's rules and REST come first.
+interface rewrite {
+    use types.{sdk-error};
+
+    /// `add_rewrite_rule( $regex, $query, $after )`, `top` after core's top
+    /// rules, else after all of core's. In `init` only.
+    add-rule: func(regex: string, query: string, top: bool) -> result<_, sdk-error>;
+
+    /// `$wp->add_query_var( $name )`, as a `query_vars` filter adds one.
+    /// In `init` only.
+    add-query-var: func(name: string) -> result<_, sdk-error>;
+
+    /// `get_query_var( $name )`: the request's value of a query var,
+    /// none when it is not set or not a query var.
+    query-var: func(name: string) -> option<string>;
+
+    /// A header: its name and its value.
+    type header = tuple<string, string>;
+
+    /// `status_header()`, `header()`, the body echoed and `exit`; not a 3xx,
+    /// which `redirect` sends. On `parse_request` or `template_redirect` only.
+    respond: func(status: u16, headers: list<header>, body: list<u8>) -> result<_, sdk-error>;
+
+    /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
+    /// `exit`: a location off the site's host goes to the admin.
+    redirect: func(location: string, status: u16, by: string) -> result<_, sdk-error>;
+
+    /// `$wp_query->set_404()` and `status_header( 404 )` on
+    /// `template_redirect`: the request carries on to the 404 page.
+    set-404: func() -> result<_, sdk-error>;
+}
+
 /// The request being served as PHP's superglobals hold it, read only; no
 /// file is written, so a file's `tmp_name` names it for `uploaded` only.
 interface superglobals {
@@ -564,6 +598,7 @@ world plugin {
     import roles;
     import http;
     import admin;
+    import rewrite;
     import context;
     import superglobals;
     export guest;

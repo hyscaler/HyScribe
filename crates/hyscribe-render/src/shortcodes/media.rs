@@ -230,7 +230,7 @@ impl Renderer<'_> {
             else {
                 return Vec::new();
             };
-            set_att(&mut atts, "src", Value::String(url));
+            set_att(&mut atts, "src", &Value::String(url));
             attachment = Some(found);
             types.insert(0, "src".into());
         }
@@ -249,7 +249,7 @@ impl Renderer<'_> {
             if youtube {
                 // Without the `feature` argument, over HTTPS.
                 let src = https(&remove_query_arg(&[b"feature"], &src));
-                set_att(&mut atts, "src", Value::String(src));
+                set_att(&mut atts, "src", &Value::String(src));
             } else if vimeo {
                 let parts = wp_parse_url(&src).unwrap_or_default();
                 let looped = if att(&atts, "loop").is_empty() {
@@ -264,11 +264,11 @@ impl Renderer<'_> {
                 ]
                 .concat();
                 let src = add_query_arg(&[(b"loop", Some(looped.as_bytes()))], &bare);
-                set_att(&mut atts, "src", Value::String(src));
+                set_att(&mut atts, "src", &Value::String(src));
             }
         }
         let class = hooks.media_shortcode_class(name, get(&atts, "class"), &atts);
-        set_att(&mut atts, "class", Value::String(class.clone()));
+        set_att(&mut atts, "class", &Value::String(class.clone()));
         let html = self.player_html(
             kind,
             &atts,
@@ -386,7 +386,7 @@ impl Renderer<'_> {
 }
 
 /// `$atts[ $name ] = $value`, in place.
-fn set_att(atts: &mut [(String, Value)], name: &str, value: Value) {
+fn set_att(atts: &mut [(String, Value)], name: &str, value: &Value) {
     for (_, found) in atts.iter_mut().filter(|(known, _)| known == name) {
         *found = value.clone();
     }

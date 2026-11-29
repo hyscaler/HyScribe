@@ -9,7 +9,7 @@
 //! (`themes/pinned.tsv`), checked the same way before it is unpacked
 //! (`HYSCRIBE_THEME_ZIPS` is a folder of them for offline builds). Each file served
 //! from the release, the embedded themes' too, keeps its modification time
-//! and SHA-256 for `Last-Modified` and `ETag`. HyScribe's own files under
+//! and SHA-256 for `Last-Modified` and ETag. HyScribe's own files under
 //! `wp-admin` (ADR 0008), the brand's marks and the HyScribe colour scheme,
 //! are embedded from `brand/` and `colors/` with their SHA-256 for the `ETag`.
 

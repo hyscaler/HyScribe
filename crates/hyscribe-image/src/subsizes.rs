@@ -39,18 +39,18 @@ impl Crop {
 /// One of `wp_get_registered_image_subsizes()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubSize {
-    /// The size's name.
+    /// The size's key, such as `thumbnail` or `medium_large`.
     pub name: String,
-    /// The width, 0 for any.
+    /// The width in pixels, 0 for any.
     pub width: u32,
-    /// The height, 0 for any.
+    /// The height in pixels, 0 for any.
     pub height: u32,
-    /// The crop.
+    /// `crop` of `add_image_size()`: whether and where the size is cropped.
     pub crop: Crop,
 }
 
 /// `wp_get_registered_image_subsizes()` of a site with `option` and
-/// WordPress's own two added sizes, `1536x1536` and `2048x2048`.
+/// WordPress's own two added sizes, 1536x1536 and 2048x2048.
 pub fn wp_get_registered_image_subsizes(option: &dyn Fn(&str) -> Vec<u8>) -> Vec<SubSize> {
     let int = |name: String| {
         let text = String::from_utf8_lossy(&option(&name)).into_owned();
@@ -154,11 +154,11 @@ pub fn image_resize_dimensions(
 /// attachment.
 #[derive(Clone, Copy, Debug)]
 pub struct Upload<'a> {
-    /// The file's bytes.
+    /// The original file's bytes, read once for every size.
     pub bytes: &'a [u8],
     /// `2026/11/name.jpg`.
     pub file: &'a str,
-    /// The attachment's ID.
+    /// The attachment post's ID, which `wp_generate_attachment_metadata()` takes.
     pub attachment: u64,
 }
 

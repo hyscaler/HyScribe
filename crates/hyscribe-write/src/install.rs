@@ -32,11 +32,11 @@ const GENERATED_LENGTH: usize = 12;
 pub struct Answers<'a> {
     /// The site title, which may be empty.
     pub title: &'a str,
-    /// The first administrator's user name.
+    /// `user_name` of `wp_install()`, the first administrator's `user_login`.
     pub login: &'a str,
     /// Its password, or empty for one made at random.
     pub password: &'a str,
-    /// The password again.
+    /// The confirmation field, which must equal the password.
     pub repeat: &'a str,
     /// Its email address, which is also the site's.
     pub email: &'a str,
@@ -367,15 +367,12 @@ fn expand(text: &str, fill: &dyn Fn(&str) -> Option<String>) -> String {
         let known = after
             .split_once('%')
             .and_then(|(token, tail)| fill(token).map(|value| (value, tail)));
-        match known {
-            Some((value, tail)) => {
-                out.push_str(&value);
-                rest = tail;
-            }
-            None => {
-                out.push('%');
-                rest = after;
-            }
+        if let Some((value, tail)) = known {
+            out.push_str(&value);
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = after;
         }
     }
     out.push_str(rest);

@@ -20,7 +20,7 @@ use crate::faults::{Counted, Kind};
 use crate::host::{Phase, State, begin, classify};
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Setting, Site, TemplateFile,
+    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Rule, Setting, Site, TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -34,6 +34,24 @@ pub struct Report {
     pub callback: Option<u32>,
     /// What went wrong.
     pub fault: Fault,
+}
+
+/// What an extension answered a front end request with (`rewrite`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// `respond`: the status, the headers and the body.
+    Sent(u16, Vec<(String, String)>, Vec<u8>),
+    /// `redirect`: the location as given, the status and `X-Redirect-By`.
+    Redirect(String, u16, String),
+    /// `set-404`: the request carries on to the 404 page.
+    NotFound,
+}
+
+impl Answer {
+    /// Whether it ends the request, as PHP's `exit` does.
+    fn ends(&self) -> bool {
+        !matches!(self, Answer::NotFound)
+    }
 }
 
 /// An instance made in the request, and the export it calls.
@@ -87,6 +105,10 @@ pub(crate) struct Shared {
     reports: Mutex<Vec<Report>>,
     /// `wp_unique_id()`'s count.
     unique: Mutex<u64>,
+    /// The query vars `get_query_var()` answers.
+    vars: Mutex<BTreeMap<String, String>>,
+    /// What an extension answered the request with.
+    answer: Mutex<Option<Answer>>,
     /// Core's callbacks (hook, function, priority) an extension took off.
     core_removed: Mutex<BTreeSet<(String, String, i32)>>,
 }
@@ -114,6 +136,8 @@ impl Request {
             did: Mutex::default(),
             reports: Mutex::default(),
             unique: Mutex::default(),
+            vars: Mutex::default(),
+            answer: Mutex::default(),
             core_removed: Mutex::default(),
         }))
     }
@@ -143,8 +167,7 @@ impl Request {
 
     /// [`Request::filter`] of a filter core has callbacks on: before the
     /// callbacks of each priority, `core( Some( $priority ), $value )` runs
-    /// core's up to it, then `core( None, $value )` the rest. A callback
-    /// that does not answer a string leaves the value as it was.
+    /// core's up to it, then `core( None, $value )` the rest.
     pub fn filtering(
         &self,
         hook: &str,
@@ -156,12 +179,10 @@ impl Request {
         for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
             let priority = entries.first().and_then(at).unwrap_or_default();
             value = core(Some(priority), value);
-            let mut all = vec![value.clone()];
+            let mut all = vec![value];
             all.extend_from_slice(args);
             self.0.fire(hook, entries, &mut all, Fired::Filter);
-            if let Some(answer @ Value::String(_)) = all.into_iter().next() {
-                value = answer;
-            }
+            value = all.swap_remove(0);
         }
         core(None, value)
     }
@@ -236,6 +257,48 @@ impl Request {
             each.map(move |(n, route)| ((ext, n), route.clone()))
         });
         routes.collect()
+    }
+
+    /// The rewrite rules of the request's extensions, but a disabled
+    /// one's, in load order, then in the order added.
+    pub fn rules(&self) -> Vec<Rule> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running.flat_map(|e| e.rules().iter().cloned()).collect()
+    }
+
+    /// The query vars the request's extensions added, but a disabled one's.
+    pub fn query_vars(&self) -> Vec<String> {
+        let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .flat_map(|e| e.query_vars().iter().cloned())
+            .collect()
+    }
+
+    /// The request's query vars, which `get_query_var()` answers.
+    pub fn set_query_vars(&self, vars: BTreeMap<String, String>) {
+        *lock(&self.0.vars) = vars;
+    }
+
+    /// [`Request::action`] of the callbacks whose priority is from `from`
+    /// to `to`, for an action core's own callbacks run amid; the part
+    /// from `i32::MIN` counts it as done.
+    pub fn action_between(&self, hook: &str, args: &[Value], (from, to): (i32, i32)) {
+        if from == i32::MIN {
+            *lock(&self.0.did).entry(hook.to_string()).or_default() += 1;
+        }
+        let within = |entry: &&(usize, usize)| {
+            let priority = self.0.extensions.hook(**entry).map(|h| h.priority);
+            priority.is_some_and(|p| (from..=to).contains(&p))
+        };
+        let chain = self.0.chain(hook).iter();
+        let entries: Vec<(usize, usize)> = chain.filter(within).copied().collect();
+        self.0
+            .fire(hook, &entries, &mut args.to_vec(), Fired::Action);
+    }
+
+    /// What an extension answered the request with so far, taken.
+    pub fn answer(&self) -> Option<Answer> {
+        lock(&self.0.answer).take()
     }
 
     /// The callback `callback` of the REST route `route` of extension
@@ -385,6 +448,10 @@ impl Shared {
             registered.map(|registered| (entry.0, registered))
         });
         for (ext, registered) in found {
+            // An answer ends the request, as PHP's `exit` does.
+            if lock(&self.answer).as_ref().is_some_and(Answer::ends) {
+                break;
+            }
             let accepted = args.len().min(registered.accepted_args as usize);
             let given = args.get(..accepted).unwrap_or_default();
             let answer = self.call(
@@ -411,6 +478,21 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// `get_query_var( $name )`.
+    pub(crate) fn query_var(&self, name: &str) -> Option<String> {
+        lock(&self.vars).get(name).cloned()
+    }
+
+    /// Takes `answer` as the request's, unless one already ends it.
+    pub(crate) fn answer_with(&self, answer: Answer) -> bool {
+        let mut slot = lock(&self.answer);
+        if slot.as_ref().is_some_and(Answer::ends) {
+            return false;
+        }
+        *slot = Some(answer);
+        true
     }
 
     /// Takes core's callback off or puts it back; whether that changed it.

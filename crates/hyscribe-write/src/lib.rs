@@ -111,15 +111,12 @@ pub(crate) fn convert_invalid_entities(content: &[u8]) -> Vec<u8> {
             }
             _ => None,
         });
-        match reference {
-            Some(replacement) => {
-                out.extend_from_slice(replacement);
-                at += 6;
-            }
-            None => {
-                out.push(*byte);
-                at += 1;
-            }
+        if let Some(replacement) = reference {
+            out.extend_from_slice(replacement);
+            at += 6;
+        } else {
+            out.push(*byte);
+            at += 1;
         }
     }
     out

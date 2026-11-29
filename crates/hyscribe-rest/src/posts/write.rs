@@ -108,7 +108,7 @@ pub struct Upload {
 /// What a write does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Write {
-    /// Creates or updates a post.
+    /// `wp_insert_post()` for id 0, else `wp_update_post()`.
     Save(Box<Save>),
     /// Uploads a file to the media collection.
     Upload(Box<Upload>),
@@ -119,17 +119,17 @@ pub enum Write {
     /// `wp_delete_post( $id, true )` of an attachment, which is
     /// `wp_delete_attachment( $id, true )`: its files go once it commits.
     DeleteAttachment(u64),
-    /// Creates or updates a term.
+    /// `wp_insert_term()` for id 0, else `wp_update_term()`.
     Term(Box<crate::terms::write::TermSave>),
     /// `wp_delete_term( $id, $taxonomy )`.
     DeleteTerm(&'static str, u64),
-    /// Creates or updates a comment.
+    /// `wp_insert_comment()` for id 0, else `wp_update_comment()`.
     Comment(Box<crate::comments::write::CommentSave>),
     /// `wp_trash_comment( $id )`.
     TrashComment(u64),
     /// `wp_delete_comment( $id, true )`.
     DeleteComment(u64),
-    /// Creates or updates a user.
+    /// `wp_insert_user()` for id 0, else `wp_update_user()`.
     User(Box<crate::users::write::UserSave>),
     /// `wp_delete_user( $id, $reassign )`.
     DeleteUser(u64, Option<u64>),
@@ -151,7 +151,7 @@ pub enum Write {
 /// A write whose checks passed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// The current user.
+    /// The ID of the user the write runs as (`get_current_user_id()`).
     pub user: u64,
     /// Whether the user may publish the post (`wp_insert_post()`'s check
     /// of a pending post's slug).
@@ -438,9 +438,10 @@ pub(crate) fn planned_save(
         false => (raw(params, "description")?, raw(params, "caption")?),
         true => (
             raw(params, "content")?,
-            match field(kind, "excerpt") {
-                true => raw(params, "excerpt")?,
-                false => None,
+            if field(kind, "excerpt") {
+                raw(params, "excerpt")?
+            } else {
+                None
             },
         ),
     };
@@ -761,16 +762,18 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let post = get_post(context, params, kind).unwrap_or_default();
     let force = params.get("force").is_some_and(|force| !force.is_empty());
     let media = kind == Kind::Attachment;
-    let trashes = match media {
-        true => context.site.uses_media_trash(),
-        false => context.site.uses_trash(),
+    let trashes = if media {
+        context.site.uses_media_trash()
+    } else {
+        context.site.uses_trash()
     };
     let (write, previous) = if force {
         let mut edit = params.clone();
         edit.set("context", text("edit"));
-        let write = match media {
-            true => Write::DeleteAttachment(post.id),
-            false => Write::Delete(post.id),
+        let write = if media {
+            Write::DeleteAttachment(post.id)
+        } else {
+            Write::Delete(post.id)
         };
         (
             write,

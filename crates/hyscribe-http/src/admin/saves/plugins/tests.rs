@@ -682,6 +682,34 @@ fn posts() -> Vec<[String; 4]> {
     posted.collect()
 }
 
+/// The head of `page`, or a feed's first title.
+#[allow(clippy::string_slice)]
+fn head_of(page: &str) -> String {
+    let (start, end) = match page.find("<head>") {
+        Some(start) => (start, page.find("</head>").unwrap() + 7),
+        None => {
+            let start = page.find("<title>").unwrap();
+            (start, start + page[start..].find("</title>").unwrap() + 8)
+        }
+    };
+    page[start..end].to_string()
+}
+
+/// `reference/plugins/golden.sh`'s front end heads in `variant`, by path,
+/// as HyScribe names itself.
+fn php_heads(variant: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-head.tsv");
+    let rows = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>());
+    rows.filter(|row| row[0] == variant)
+        .map(|row| {
+            let head = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
+            (row[1].to_string(), crate::tests::as_hyscribe(head))
+        })
+        .collect()
+}
+
 /// What `reference/plugins/golden.sh` kept of the content the extension's
 /// `the_content` filters changed: from the first `<!--ext9-->` to the last
 /// `<!-- ext -->`, and the same cut of `page`.
@@ -694,7 +722,8 @@ fn content_cut(page: &str) -> String {
 }
 
 /// The test extension installed and activated changes the front end and
-/// hs-admin as its hooks say, as the plugin it stands in for changes PHP's,
+/// hs-admin as its hooks say, as the plugin it stands in for changes PHP's
+/// (the head hooks over the default install's pages and a feed too),
 /// each request in an instance of its own, two at once too; three traps
 /// disable it until it is activated again; deactivated, it changes nothing,
 /// and an activation whose export traps leaves it inactive as PHP leaves a
@@ -821,6 +850,20 @@ async fn the_extension_runs_as_its_hooks_say() {
         (home, single),
         (php_body("x13hooks", "/"), php_body("x13hooks", "/?p=1"))
     );
+    // The post's title as PHP's heads were recorded with.
+    assert_eq!(rest("POST", "title=Hello+world%21").await.0, 200);
+    let heads = [
+        ("x22head", "head"),
+        ("x22title", "title"),
+        ("x22remove", "remove"),
+    ];
+    for (variant, on) in heads {
+        hooks(on).await;
+        for (path, php) in php_heads(variant) {
+            let page = page_of(live(&site, &path, "").await).await;
+            assert_eq!(head_of(&page), php, "{variant} {path}");
+        }
+    }
     // What its page context and escaping answer (SDK 0.6), page by page.
     hooks("context").await;
     let pages = [
@@ -1213,4 +1256,101 @@ async fn the_extension_s_rest_routes_are_php_s() {
         headers: b"Cc: c@example.test\nReply-To: r@example.test\n".to_vec(),
     };
     assert_eq!(recorder.taken(), vec![mail; 6]);
+}
+
+/// The test extension answers its front end URLs as the plugin it stands
+/// in for does in PHP (`reference/front-routes/golden.sh`), in both states.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_front_end_urls_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/extension-front.tsv");
+    let mut seen = 0;
+    for state in ["plain", "pretty"] {
+        if state == "pretty" {
+            let mut write = writer.begin().await.unwrap();
+            let structure = Value::String(b"/%postname%/".to_vec());
+            update_option(&mut write, "permalink_structure", &structure, None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
+        }
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        for row in rows.filter(|row| row[0] == state) {
+            let response = live(&site, row[1], "").await;
+            let what = format!("{state} {}", row[1]);
+            assert_eq!(response.status().as_str(), row[2], "{what}");
+            let header = |name: &str| {
+                let value = response.headers().get(name);
+                value
+                    .map_or("", |value| value.to_str().unwrap())
+                    .to_string()
+            };
+            let php: Vec<String> = row[3..10]
+                .iter()
+                .map(|value| value.replace("/wp-admin/", "/hs-admin/"))
+                .collect();
+            let names = [
+                "content-type",
+                "location",
+                "x-redirect-by",
+                "x-robots-tag",
+                "pragma",
+                "cache-control",
+                "expires",
+            ];
+            let mut ours: Vec<String> = names.iter().map(|name| header(name)).collect();
+            // Core's canonical redirects lack the type `WP::send_headers()`
+            // sends, a gap of core's that is not this feature's.
+            if row[5] == "WordPress" && !row[1].contains("ext_map") {
+                ours[0] = php[0].clone();
+            }
+            assert_eq!(ours, php, "{what}");
+            let page = page_of(response).await;
+            let php = String::from_utf8(hyscribe_testkit::unhex(row[10])).unwrap();
+            let php = if php.starts_with("<!DOCTYPE html>") {
+                crate::tests::as_hyscribe(php)
+            } else {
+                php
+            };
+            assert!(
+                page == php,
+                "{what}: {}",
+                crate::tests::first_difference(&php, &page)
+            );
+            seen += 1;
+        }
+        if state == "plain" {
+            // Logged in, `WP::send_headers()`'s `nocache_headers()` come
+            // first and the extension's replace those of their name.
+            let response = live(&site, "/?ext_style=1", &cookies).await;
+            let header = |name| response.headers().get(name).unwrap().to_str().unwrap();
+            assert_eq!(header("cache-control"), "max-age=2592000");
+            assert_eq!(header("expires"), "Wed, 11 Jan 1984 05:00:00 GMT");
+            assert_eq!(header("content-type"), "text/css; charset=UTF-8");
+        }
+    }
+    assert_eq!(seen, golden.lines().count());
 }

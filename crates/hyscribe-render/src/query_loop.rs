@@ -581,7 +581,7 @@ fn term_filters(query: &Value) -> Vec<TermFilter> {
 }
 
 /// `array_filter( array_map( 'intval', $ids ) )`, as `WP_Query` then reads
-/// them with absint().
+/// them with `absint()`.
 fn ids(list: &Value) -> Vec<u64> {
     list.as_array()
         .unwrap_or_default()

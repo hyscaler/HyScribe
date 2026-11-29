@@ -61,7 +61,12 @@ pub(crate) fn request_calendar(context: &Context<'_>) -> String {
 /// the month of week `w` of `m`'s year; else `m`'s; else now's.
 fn shown_month(context: &Context<'_>, chosen: Option<(i64, i64)>) -> (i64, i64) {
     let request = context.request;
-    let var = |name| request.vars.get_str(name).map_or(0, |v| v.to_int());
+    let var = |name| {
+        request
+            .vars
+            .get_str(name)
+            .map_or(0, hyscribe_phpser::Value::to_int)
+    };
     let (month, year) = chosen.unwrap_or_else(|| (var("monthnum").abs(), var("year").abs()));
     if month != 0 && year != 0 {
         return (year, month);

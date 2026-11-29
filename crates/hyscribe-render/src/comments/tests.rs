@@ -185,7 +185,10 @@ fn a_site_without_comments_holds_none() {
     let site = DefaultInstall {
         home: b"http://127.0.0.1:8081".to_vec(),
     };
-    assert!(site.held_comments(1, b"held@example.test", None).is_empty());
+    assert_eq!(
+        site.held_comments(1, b"held@example.test", None),
+        [] as [hyscribe_model::Comment; 0]
+    );
 }
 
 /// A site without notes counts its comments' top level ones from before

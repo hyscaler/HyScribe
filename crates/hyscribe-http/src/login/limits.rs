@@ -37,7 +37,7 @@ struct Counter {
     since: i64,
     /// Refusals in a row, each twice as long as the one before.
     strikes: u32,
-    /// Refused until then.
+    /// Unix time until which attempts are refused.
     until: i64,
 }
 

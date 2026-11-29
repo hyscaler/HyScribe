@@ -575,9 +575,10 @@ fn tax_query(params: &Params, kind: Kind) -> Result<Vec<TermFilter>, RestError> 
                 continue;
             };
             let field = |key: &str| limit.get_str(key).filter(|value| !value.is_empty());
-            let terms = match crate::schema::is_list(limit) {
-                true => Some(limit),
-                false => field("terms"),
+            let terms = if crate::schema::is_list(limit) {
+                Some(limit)
+            } else {
+                field("terms")
             };
             let all = !exclude && field("operator").is_some_and(|op| op.as_bytes() == Some(b"AND"));
             if field("include_children").is_some() || all {

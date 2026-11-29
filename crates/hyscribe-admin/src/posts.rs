@@ -64,9 +64,9 @@ pub trait PostsSite: PageSite {
     fn terms(&self, taxonomy: &str) -> Vec<Term>;
     /// The IDs of the ten terms of `taxonomy` with the most posts.
     fn popular_terms(&self, taxonomy: &str) -> Vec<u64>;
-    /// The users who have `cap`, by display name.
+    /// The users who have `cap`, by display name, as `wp_dropdown_users( [ 'capability' => ... ] )` lists them.
     fn authors(&self, cap: &str) -> Vec<User>;
-    /// The post formats the theme supports.
+    /// The slugs of `get_theme_support( 'post-formats' )`, for the Format dropdown.
     fn post_formats(&self) -> &[&'static str];
     /// The posts `query` selects and how many it matches on every page.
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64);
@@ -122,7 +122,7 @@ impl Default for PostType {
 }
 
 impl PostType {
-    /// The type the list shows by `name`, if any.
+    /// The type behind a `post_type` query value, `None` for any other (only `post` and `page` are listed).
     pub fn named(name: &[u8]) -> Option<Self> {
         [POST, PAGE]
             .into_iter()
@@ -1330,12 +1330,12 @@ struct Listing {
     m: String,
     post_format: String,
     cat: String,
-    /// The notice of a bulk action, empty for none.
+    /// The message of `bulk_notice()`, empty for none.
     notice: String,
 }
 
 impl Listing {
-    /// The Trash is listed.
+    /// Whether the Trash view is the one listed, which gives rows Restore and Delete Permanently.
     fn trash(&self) -> bool {
         self.filter == "trash"
     }
@@ -2168,7 +2168,7 @@ pub(crate) fn author_ids(raw: &str) -> Option<Vec<i64>> {
 /// What a screen answers: its page, or a redirect to the URL given.
 #[derive(Debug, PartialEq)]
 pub enum Answer {
-    /// The page.
+    /// The screen's HTML, with a 200.
     Page(String),
     /// A `302` to this URL.
     Redirect(String),

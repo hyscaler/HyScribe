@@ -183,16 +183,14 @@ fn is_space_separator(c: char) -> bool {
 /// `sanitize_file_name( $filename )`.
 pub fn sanitize_file_name(filename: &[u8], unfiltered_html: bool) -> String {
     let name = remove_accents(filename);
-    let name = match std::str::from_utf8(&name) {
-        Ok(name) => name.to_string(),
-        // Not UTF-8: the name part as a slug, the extension as it is.
-        Err(_) => {
-            let at = name.iter().rposition(|&b| b == b'.');
-            let (stem, ext) = at.map_or((&name[..], &b""[..]), |at| name.split_at(at));
-            let ext = ext.strip_prefix(b".").unwrap_or_default();
-            let slug = sanitize_title_for_query(stem);
-            String::from_utf8_lossy(&[slug.as_slice(), b".", ext].concat()).into_owned()
-        }
+    let name = if let Ok(name) = std::str::from_utf8(&name) {
+        name.to_string()
+    } else {
+        let at = name.iter().rposition(|&b| b == b'.');
+        let (stem, ext) = at.map_or((&name[..], &b""[..]), |at| name.split_at(at));
+        let ext = ext.strip_prefix(b".").unwrap_or_default();
+        let slug = sanitize_title_for_query(stem);
+        String::from_utf8_lossy(&[slug.as_slice(), b".", ext].concat()).into_owned()
     };
     let mut out = String::new();
     for c in name

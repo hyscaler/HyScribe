@@ -46,7 +46,7 @@ impl Permalinks {
         }
     }
 
-    /// The site's options.
+    /// From the `permalink_structure`, `category_base` and `tag_base` options.
     pub fn of(site: &dyn Site) -> Permalinks {
         let option =
             |name| String::from_utf8_lossy(&site.option(name).unwrap_or_default()).into_owned();
@@ -660,20 +660,19 @@ pub fn category_paths(site: &dyn Site, post_id: u64) -> Vec<String> {
 /// `%category%`: the path of slugs of the post's category with the lowest
 /// ID, or the default category's slug alone.
 fn category_path(site: &dyn Site, post: &Post) -> String {
-    match site
+    if let Some(term) = site
         .post_terms(post.id, "category")
         .into_iter()
         .min_by_key(|term| term.id)
     {
-        Some(term) => term_slugs(site, "category", &term).join("/"),
-        None => {
-            let id = absint(&Value::String(
-                site.option("default_category").unwrap_or_default(),
-            ));
-            site.term(id, "category").map_or_else(String::new, |term| {
-                String::from_utf8_lossy(&term.slug).into_owned()
-            })
-        }
+        term_slugs(site, "category", &term).join("/")
+    } else {
+        let id = absint(&Value::String(
+            site.option("default_category").unwrap_or_default(),
+        ));
+        site.term(id, "category").map_or_else(String::new, |term| {
+            String::from_utf8_lossy(&term.slug).into_owned()
+        })
     }
 }
 

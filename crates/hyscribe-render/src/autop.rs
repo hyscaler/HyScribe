@@ -326,18 +326,15 @@ fn restore_pre(text: &[u8], pre_tags: &PreTags) -> Vec<u8> {
             .and_then(|n| n.parse::<usize>().ok())
             .filter(|n| n.to_string().len() == len && *n >= first);
         let placeholder = number.and_then(|n| pre_tags.get(n).map(|tag| (n, tag)));
-        match placeholder
-            .filter(|(_, (name, _))| rest.get(at..).is_some_and(|r| r.starts_with(name)))
+        if let Some((n, (name, tag))) =
+            placeholder.filter(|(_, (name, _))| rest.get(at..).is_some_and(|r| r.starts_with(name)))
         {
-            Some((n, (name, tag))) => {
-                out.extend_from_slice(rest.get(..at).unwrap_or_default());
-                stack.push((rest.get(at + name.len()..).unwrap_or_default(), first));
-                stack.push((tag, n + 1));
-            }
-            None => {
-                out.extend_from_slice(rest.get(..=at).unwrap_or_default());
-                stack.push((rest.get(at + 1..).unwrap_or_default(), first));
-            }
+            out.extend_from_slice(rest.get(..at).unwrap_or_default());
+            stack.push((rest.get(at + name.len()..).unwrap_or_default(), first));
+            stack.push((tag, n + 1));
+        } else {
+            out.extend_from_slice(rest.get(..=at).unwrap_or_default());
+            stack.push((rest.get(at + 1..).unwrap_or_default(), first));
         }
     }
     out
@@ -349,15 +346,12 @@ fn substitute(text: &[u8], mut pattern: impl FnMut(&[u8], usize) -> Found) -> Ve
     let mut out = Vec::with_capacity(text.len());
     let mut at = 0;
     while let Some(&byte) = text.get(at) {
-        match pattern(text, at) {
-            Some((end, with)) => {
-                out.extend(with);
-                at = end;
-            }
-            None => {
-                out.push(byte);
-                at += 1;
-            }
+        if let Some((end, with)) = pattern(text, at) {
+            out.extend(with);
+            at = end;
+        } else {
+            out.push(byte);
+            at += 1;
         }
     }
     out

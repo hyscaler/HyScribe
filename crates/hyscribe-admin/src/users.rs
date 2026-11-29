@@ -15,9 +15,9 @@ use hyscribe_render::{number_format, user_avatar};
 use crate::admin_bar::BarSite;
 use crate::dashboard::DashboardSite;
 use crate::list_table::{
-    Column, Order, Sort, View, bulk_actions, column_headers, fill, pagenum, pagination,
-    row_actions, screen_options, search_box, table_description, views, without_referer,
-    wp_nonce_field,
+    Column, Order, Paging, Sort, View, bulk_actions, column_headers, fill, ordered_search_box,
+    pagenum, row_actions, screen_options, search_subtitle, slashed, table_description, views,
+    without_referer, wp_nonce_field,
 };
 use crate::menu::{Screen, link};
 use crate::page::{HelpTab, Page, Request, admin_notice, admin_page, wp_admin_notice};
@@ -545,14 +545,113 @@ fn posts_cell(id: u64, posts: u64) -> String {
     )
 }
 
+/// The users of no role, for the `none` view: those whose capabilities
+/// name none of `roles`.
+fn users_without_role(site: &dyn UsersSite, roles: &[(String, String)]) -> Vec<u64> {
+    let names: Vec<&str> = roles.iter().map(|(key, _)| key.as_str()).collect();
+    let regex: String = names
+        .join("|")
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic() || "_|-".contains(*c))
+        .collect();
+    site.users_without_role(&regex)
+}
+
+/// The roles `role` asks for, trimmed, each once; none for `none`.
+fn wanted_roles(role: &str) -> Vec<String> {
+    if role == "none" || is_empty_string(role.as_bytes()) {
+        return Vec::new();
+    }
+    let mut wanted: Vec<String> = Vec::new();
+    for name in role.split(',').map(|name| text(php_trim(name.as_bytes()))) {
+        if !wanted.contains(&name) {
+            wanted.push(name);
+        }
+    }
+    wanted
+}
+
+/// `get_views()`: All, each role with users and No role, `role` current.
+fn role_views(site: &dyn UsersSite, roles: &[(String, String)], role: &str) -> Vec<View> {
+    let (count, avail) = count_users(site, roles);
+    let mut links = vec![View {
+        class: "all".into(),
+        url: "users.php".into(),
+        label: format!(
+            "All <span class=\"count\">({})</span>",
+            number_format(count)
+        ),
+        current: is_empty_string(role.as_bytes()),
+    }];
+    for (key, name) in roles {
+        if let Some((_, n)) = avail.iter().find(|(counted, _)| counted == key) {
+            links.push(View {
+                class: key.clone(),
+                url: format!("users.php?role={key}"),
+                label: format!(
+                    "{name} <span class=\"count\">({})</span>",
+                    number_format(*n)
+                ),
+                current: key == role,
+            });
+        }
+    }
+    if let Some((_, none)) = avail.iter().find(|(key, n)| key == "none" && *n > 0) {
+        links.push(View {
+            class: "none".into(),
+            url: "users.php?role=none".into(),
+            label: format!(
+                "No role <span class=\"count\">({})</span>",
+                number_format(*none)
+            ),
+            current: role == "none",
+        });
+    }
+    links
+}
+
+/// `display_tablenav()` of the users list.
+struct Tablenav<'a> {
+    site: &'a dyn UsersSite,
+    /// `get_bulk_actions()`, those the user may take.
+    actions: Vec<(&'static str, &'static str)>,
+    /// The role options of the change role menu.
+    options: String,
+    empty: bool,
+    paging: Paging,
+    canonical: &'a str,
+}
+
+impl Tablenav<'_> {
+    /// The navigation above or below the table, as `which` says: the bulk
+    /// actions, hidden for an empty list, the change role menu and the pages.
+    fn show(&self, which: &str) -> String {
+        let (id, button) = if which == "bottom" {
+            ("new_role2", "changeit2")
+        } else {
+            ("new_role", "changeit")
+        };
+        let change = if self.site.can("promote_users") && !self.empty {
+            format!(
+                "<label class=\"screen-reader-text\" for=\"{id}\">\n\t\t\tChange role to&hellip;\t\t</label>\n\t\t<select name=\"{id}\" id=\"{id}\">\n\t\t\t<option value=\"\">Change role to&hellip;</option>\n\t\t\t{}\t\t\t<option value=\"none\">&mdash; No role for this site &mdash;</option>\n\t\t</select>\n\t\t\t<input type=\"submit\" name=\"{button}\" id=\"{button}\" class=\"button\" value=\"Change\"  />\t\t",
+                self.options
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{}\">\n\t\t\t{}\t\t</div>\n\t\t\t<div class=\"alignleft actions\">\n\t\t\t\t{change}</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>",
+            if self.empty { " hidden" } else { "" },
+            bulk_actions(which, &self.actions),
+            self.paging
+                .nav(which, "Users list navigation", self.canonical)
+        )
+    }
+}
+
 /// `users.php` for those who may list users.
 pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer {
-    let &Request {
-        canonical,
-        origin,
-        uri: request_uri,
-        ..
-    } = request;
+    let request_uri = request.uri;
     if !site.can("list_users") {
         return Answer::Denied(
             "<h1>You need a higher level of permission.</h1><p>Sorry, you are not allowed to list users.</p>",
@@ -565,30 +664,11 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
     let page = pagenum(args.paged.as_deref());
     let roles = role_names(&site.user_roles().unwrap_or_default());
     // `$_REQUEST['role']` as requested, slashed; `none` lists those of no role.
-    let role = text(&addslashes(
-        args.role.as_deref().unwrap_or_default().as_bytes(),
-    ));
+    let role = slashed(args.role.as_deref());
     let include = if role == "none" {
-        let names: Vec<&str> = roles.iter().map(|(key, _)| key.as_str()).collect();
-        let regex: String = names
-            .join("|")
-            .chars()
-            .filter(|c| c.is_ascii_alphabetic() || "_|-".contains(*c))
-            .collect();
-        site.users_without_role(&regex)
+        users_without_role(site, &roles)
     } else {
         Vec::new()
-    };
-    let wanted: Vec<String> = if role == "none" || is_empty_string(role.as_bytes()) {
-        Vec::new()
-    } else {
-        let mut wanted: Vec<String> = Vec::new();
-        for name in role.split(',').map(|name| text(php_trim(name.as_bytes()))) {
-            if !wanted.contains(&name) {
-                wanted.push(name);
-            }
-        }
-        wanted
     };
     // `wp_unslash( trim( $_REQUEST['s'] ) )`, trimmed while slashed as PHP
     // does, so a NUL stays; sought between wildcards.
@@ -596,7 +676,7 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
     let usersearch = text(&stripslashes(php_trim(&raw)));
     let sought = usersearch.trim_matches('*');
     let (found, total) = site.list_users(&UserQuery {
-        roles: &wanted,
+        roles: &wanted_roles(&role),
         include: &include,
         search: (!usersearch.is_empty()).then(|| (search_columns(sought), sought)),
         order: &args.clauses,
@@ -633,82 +713,27 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
             .map(|listed| format!("\n\t{}", listing.row(listed)))
             .collect()
     };
-    let (count, avail) = count_users(site, &roles);
-    let mut links = vec![View {
-        class: "all".into(),
-        url: "users.php".into(),
-        label: format!(
-            "All <span class=\"count\">({})</span>",
-            number_format(count)
-        ),
-        current: is_empty_string(role.as_bytes()),
-    }];
-    for (key, name) in &roles {
-        if let Some((_, n)) = avail.iter().find(|(counted, _)| counted == key) {
-            links.push(View {
-                class: key.clone(),
-                url: format!("users.php?role={key}"),
-                label: format!(
-                    "{name} <span class=\"count\">({})</span>",
-                    number_format(*n)
-                ),
-                current: *key == role,
-            });
-        }
-    }
-    if let Some((_, none)) = avail.iter().find(|(key, n)| key == "none" && *n > 0) {
-        links.push(View {
-            class: "none".into(),
-            url: "users.php?role=none".into(),
-            label: format!(
-                "No role <span class=\"count\">({})</span>",
-                number_format(*none)
-            ),
-            current: role == "none",
-        });
-    }
-    let actions: Vec<(&str, &str)> = [
-        ("delete", "Delete", "delete_users"),
-        ("resetpassword", "Send password reset", "edit_users"),
-    ]
-    .into_iter()
-    .filter(|(_, _, cap)| site.can(cap))
-    .map(|(action, label, _)| (action, label))
-    .collect();
-    let options = dropdown_roles(&roles, "");
-    // `display_tablenav()` hides the bulk actions of an empty list.
-    let bulk_hidden = if found.is_empty() { " hidden" } else { "" };
-    let tablenav = |which: &str| {
-        let (id, button) = if which == "bottom" {
-            ("new_role2", "changeit2")
-        } else {
-            ("new_role", "changeit")
-        };
-        let change = if site.can("promote_users") && !found.is_empty() {
-            format!(
-                "<label class=\"screen-reader-text\" for=\"{id}\">\n\t\t\tChange role to&hellip;\t\t</label>\n\t\t<select name=\"{id}\" id=\"{id}\">\n\t\t\t<option value=\"\">Change role to&hellip;</option>\n\t\t\t{options}\t\t\t<option value=\"none\">&mdash; No role for this site &mdash;</option>\n\t\t</select>\n\t\t\t<input type=\"submit\" name=\"{button}\" id=\"{button}\" class=\"button\" value=\"Change\"  />\t\t"
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{bulk_hidden}\">\n\t\t\t{}\t\t</div>\n\t\t\t<div class=\"alignleft actions\">\n\t\t\t\t{change}</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>",
-            bulk_actions(which, &actions),
-            pagination(
-                which,
-                "Users list navigation",
-                total,
-                pages,
-                page,
-                canonical
-            )
-        )
+    let links = role_views(site, &roles, &role);
+    let tablenav = Tablenav {
+        site,
+        actions: [
+            ("delete", "Delete", "delete_users"),
+            ("resetpassword", "Send password reset", "edit_users"),
+        ]
+        .into_iter()
+        .filter(|(_, _, cap)| site.can(cap))
+        .map(|(action, label, _)| (action, label))
+        .collect(),
+        options: dropdown_roles(&roles, ""),
+        empty: found.is_empty(),
+        paging: Paging { total, pages, page },
+        canonical: request.canonical,
     };
     let order = Order {
         orderby: args.orderby.as_deref(),
         desc: args.order.as_deref() == Some("desc"),
     };
-    let unpaged = crate::list_table::columns_url(origin, request_uri);
+    let unpaged = crate::list_table::columns_url(request.origin, request_uri);
     let add = if site.can("create_users") {
         format!(
             "<a href=\"{}\" class=\"page-title-action\">Add User</a>",
@@ -719,25 +744,12 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
     } else {
         String::new()
     };
-    let subtitle = if usersearch.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<span class=\"subtitle\">Search results for: <strong>{}</strong></span>",
-            esc_html(usersearch.as_bytes())
-        )
-    };
-    // The order fields are kept as requested, slashed.
-    let slashed =
-        |value: &Option<String>| text(&addslashes(value.as_deref().unwrap_or_default().as_bytes()));
-    let (orderby, order_arg) = (slashed(&args.orderby), slashed(&args.order));
-    let requested = args.search.as_deref().unwrap_or_default();
-    let search = if found.is_empty() && is_empty_string(requested.as_bytes()) {
-        String::new()
-    } else {
-        let fields = [("orderby", orderby.as_str()), ("order", order_arg.as_str())];
-        search_box("Search Users", "user", requested, &fields)
-    };
+    let search = ordered_search_box(
+        ("Search Users", "user"),
+        args.search.as_deref().unwrap_or_default(),
+        (args.orderby.as_deref(), args.order.as_deref()),
+        found.is_empty(),
+    );
     let role_field = if is_empty_string(role.as_bytes()) {
         String::new()
     } else {
@@ -750,7 +762,10 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
         PAGE,
         &[
             ("notices", user_notices(site, args, request_uri)),
-            ("heading_links", format!("{add}{subtitle}")),
+            (
+                "heading_links",
+                format!("{add}{}", search_subtitle(&usersearch)),
+            ),
             ("views", views("Filter users list", &links)),
             ("search", search),
             ("role", role_field),
@@ -758,7 +773,7 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
                 "nonce",
                 wp_nonce_field(site, "bulk-users", "_wpnonce", request_uri),
             ),
-            ("top", format!("{}\n\t\t", tablenav("top"))),
+            ("top", format!("{}\n\t\t", tablenav.show("top"))),
             ("caption", table_description(&columns, &order)),
             (
                 "head",
@@ -775,7 +790,7 @@ pub fn users(site: &dyn UsersSite, args: &UserArgs, request: &Request) -> Answer
                 if found.is_empty() {
                     String::new()
                 } else {
-                    format!("\t{}\n\t\t", tablenav("bottom"))
+                    format!("\t{}\n\t\t", tablenav.show("bottom"))
                 },
             ),
         ],

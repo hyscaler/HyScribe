@@ -132,6 +132,17 @@ impl Route {
     }
 }
 
+/// `add_rewrite_rule()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    /// `$regex`, matched at the start of the path.
+    pub regex: String,
+    /// `$query`: `index.php?` and query vars.
+    pub query: String,
+    /// `$after` is `top`.
+    pub top: bool,
+}
+
 /// `register_block_type()` from the package's `block.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -221,6 +232,8 @@ pub(crate) struct Registrations {
     pub(crate) shortcodes: Vec<(String, u32)>,
     pub(crate) blocks: Vec<Block>,
     pub(crate) templates: Vec<TemplateFile>,
+    pub(crate) rules: Vec<Rule>,
+    pub(crate) query_vars: Vec<String>,
 }
 
 /// The guest's exports beside `init`, and a theme's `render`.
@@ -418,6 +431,16 @@ impl Extension {
     /// Its REST routes.
     pub fn routes(&self) -> &[Route] {
         &self.registered.routes
+    }
+
+    /// Its rewrite rules, in the order added.
+    pub fn rules(&self) -> &[Rule] {
+        &self.registered.rules
+    }
+
+    /// The query vars it added.
+    pub fn query_vars(&self) -> &[String] {
+        &self.registered.query_vars
     }
 
     /// Its shortcodes and their callbacks.

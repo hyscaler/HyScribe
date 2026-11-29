@@ -238,3 +238,87 @@ fn routes_are_checked_when_registered() {
     let first = state.registered.routes.first().map(|route| route.owns(7));
     assert_eq!((state.registered.routes.len(), first), (256, Some(true)));
 }
+
+/// Rules, query vars and answers are checked and bounded before anything
+/// else, an answer then refused in `init`.
+#[test]
+fn rules_query_vars_and_answers_are_bounded() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    let rule = |regex: &str, query: &str| (regex.to_string(), query.to_string(), true);
+    let unread =
+        invalid("a rule is a regex of the syntax rewrite rules use, of at most 1024 bytes");
+    assert_eq!(add_rule(state, rule("(", "index.php?x=1")), unread);
+    assert_eq!(
+        add_rule(state, rule(&"a".repeat(1025), "index.php?x=1")),
+        unread
+    );
+    let query = invalid("a rule's query is index.php? and query vars, of at most 1024 bytes");
+    assert_eq!(add_rule(state, rule("a$", "other.php?x=1")), query);
+    let long = format!("index.php?{}", "x".repeat(1015));
+    assert_eq!(add_rule(state, rule("a$", &long)), query);
+    let exact = format!("index.php?{}", "x".repeat(1014));
+    assert_eq!(add_rule(state, rule(&"a".repeat(1024), &exact)), Ok(()));
+    for n in 1..64 {
+        assert_eq!(
+            add_rule(state, rule(&format!("a{n}$"), "index.php?x=1")),
+            Ok(())
+        );
+    }
+    let rules = invalid("an extension adds at most 64 rules");
+    assert_eq!(add_rule(state, rule("b$", "index.php?x=1")), rules);
+    assert_eq!(state.registered.rules.len(), 64);
+    let named = invalid("a query var is 1 to 64 letters, digits, _ and -");
+    for bad in ["", "a b", "a.b", &"x".repeat(65)] {
+        assert_eq!(add_query_var(state, bad.into()), named, "{bad}");
+    }
+    for good in ["a", "A_b-9", &"x".repeat(64), "a"] {
+        assert_eq!(add_query_var(state, good.into()), Ok(()), "{good}");
+    }
+    for n in 3..64 {
+        assert_eq!(add_query_var(state, format!("v{n}")), Ok(()));
+    }
+    assert_eq!(state.registered.query_vars.len(), 64);
+    let vars = invalid("an extension adds at most 64 query vars");
+    assert_eq!(add_query_var(state, "w".into()), vars);
+    let in_init = Err(SdkError::Failed(IN_REQUEST.into()));
+    let status = invalid("a status from 200 to 599, but a redirection");
+    let sent = |status| respond(state, (status, Vec::new(), Vec::new()));
+    for code in [199, 300, 399, 600] {
+        assert_eq!(sent(code), status, "{code}");
+    }
+    for code in [200, 400, 599] {
+        assert_eq!(sent(code), in_init, "{code}");
+    }
+    let sized = invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
+    let header = |name: usize, value: usize| ("x".repeat(name), "y".repeat(value));
+    let headers = |n| vec![header(1, 1); n];
+    assert_eq!(respond(state, (200, headers(65), Vec::new())), sized);
+    assert_eq!(respond(state, (200, headers(64), Vec::new())), in_init);
+    assert_eq!(
+        respond(state, (200, vec![header(1, 1024)], Vec::new())),
+        sized
+    );
+    assert_eq!(
+        respond(state, (200, vec![header(24, 1000)], Vec::new())),
+        in_init
+    );
+    assert_eq!(
+        respond(state, (200, Vec::new(), vec![0; (8 << 20) + 1])),
+        sized
+    );
+    assert_eq!(respond(state, (200, Vec::new(), vec![0; 8 << 20])), in_init);
+    let moved = invalid("a redirection status, and a location and name of at most 1024 bytes");
+    let to =
+        |location: &str, status, by: &str| redirect(state, (location.into(), status, by.into()));
+    for code in [299, 400] {
+        assert_eq!(to("/x", code, "by"), moved, "{code}");
+    }
+    for code in [300, 399] {
+        assert_eq!(to("/x", code, "by"), in_init, "{code}");
+    }
+    assert_eq!(to(&"x".repeat(1022), 301, "by"), in_init);
+    assert_eq!(to(&"x".repeat(1023), 301, "by"), moved);
+    assert_eq!(set_404(state), in_init);
+}

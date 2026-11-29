@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The requests golden.sh records, `state<TAB>path`: plain permalinks, then
+# /%postname%/. A map of entries, page 1's 301, a 410, a redirect off the
+# site, the 404 page (with a sitemap query var too, which core's sitemaps,
+# turned off, answer with nocache_headers()), the stylesheet, an answer on
+# parse_request and one after redirect_canonical(), core's sitemap and
+# robots.txt with sitemaps off, the request's own query winning over a
+# rule's, a REST request parse_request never sees, and core's sitemap rule
+# winning over the plugin's.
+plain	/?ext_map=list
+plain	/?ext_map=list&ext_n=2
+plain	/?ext_map=list&ext_n=1
+plain	/?ext_map=list&p=1
+plain	/?ext_map=gone
+plain	/?ext_map=away
+plain	/?ext_map=nope
+plain	/?ext_map=nope&sitemap=x
+plain	/?ext_style=1
+plain	/?ext_style=0
+plain	/?ext_early=1
+plain	/?ext_early=
+plain	/?ext_late=1
+plain	/?p=1&ext_late=1
+plain	/?feed=rss&ext_late=1
+plain	/?sitemap=index
+plain	/?robots=1
+plain	/?rest_route=/ext/v1/closed&ext_early=1
+pretty	/ext-list.xml
+pretty	/ext-list2.xml
+pretty	/ext-list1.xml
+pretty	/ext-gone.xml
+pretty	/ext-away.xml
+pretty	/ext-nope.xml
+pretty	/ext.css
+pretty	/ext-early
+pretty	/ext-late/
+pretty	/hello-world/?ext_late=1
+pretty	/?p=1&ext_late=1
+pretty	/ext-list.xml?ext_map=gone
+pretty	/ext-list.xml?ext_n=3
+pretty	/wp-sitemap.xml
+pretty	/robots.txt
+pretty	/wp-json/ext/v1/closed?ext_early=1
+pretty	/hello-world/

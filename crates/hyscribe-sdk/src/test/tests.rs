@@ -847,6 +847,51 @@ fn route_answers_are_the_json_the_host_reads() {
     assert_eq!(error, Value::Json(json.into()));
 }
 
+/// Front end URLs: rules and query vars in `init` only, the query vars the
+/// test host answers, and the last answer kept.
+#[test]
+fn front_end_rules_and_answers() {
+    use crate::rewrite;
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(rewrite::add_rule("x$", "index.php?x=1", true), denied);
+    assert_eq!(rewrite::add_query_var("x"), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(
+        rewrite::add_rule("x$", "index.php?x=$matches[1]", false),
+        Ok(())
+    );
+    assert_eq!(rewrite::add_query_var("x"), Ok(()));
+    let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
+    assert_eq!(rewrite::set_404(), in_init);
+    host.state(|state| state.registering = false);
+    host.state(|state| {
+        let rule = ("x$".into(), "index.php?x=$matches[1]".into(), false);
+        assert_eq!(state.rules, [rule]);
+        assert_eq!(state.query_vars, ["x"]);
+        state.vars.insert("x".into(), "1".into());
+    });
+    assert_eq!(rewrite::query_var("x").as_deref(), Some("1"));
+    assert_eq!(rewrite::query_var("y"), None);
+    assert_eq!(rewrite::set_404(), Ok(()));
+    assert_eq!(
+        host.state(|state| state.answer.clone()),
+        Some(Answer::NotFound)
+    );
+    assert_eq!(rewrite::redirect("/a", 301, "Demo"), Ok(()));
+    let moved = Answer::Redirect("/a".into(), 301, "Demo".into());
+    assert_eq!(host.state(|state| state.answer.clone()), Some(moved));
+    assert_eq!(rewrite::respond(410, &[("X-A", "b")], b"gone"), Ok(()));
+    let headers = vec![("X-A".to_string(), "b".to_string())];
+    let sent = Answer::Sent(410, headers, b"gone".to_vec());
+    assert_eq!(host.state(|state| state.answer.clone()), Some(sent));
+    host.state(|state| state.fails.insert("rewrite.respond"));
+    assert_eq!(
+        rewrite::respond(200, &[], b""),
+        Err(failed("rewrite.respond"))
+    );
+}
+
 /// A plugin's page context and the host's escaping and text functions (SDK
 /// 0.6) answer from the answers held for the template tags, by name or by
 /// name and arguments; `esc_html()` and `esc_attr()` run in the component.

@@ -54,6 +54,7 @@ mod comment_post;
 mod extensions;
 mod feed;
 mod files;
+mod front;
 mod loaders;
 mod login;
 mod mail;
@@ -498,14 +499,18 @@ impl Site {
         )
     }
 
-    /// The rewrite rules for the permalink options as they are now.
+    /// The rewrite rules for the permalink options as they are now, with
+    /// the running extensions' own.
     fn build_rewriter(&mut self) {
+        let running = self.running.as_ref();
+        let added = running.map(|running| running.request.rules());
         self.rewriter = self.compiled.rewriter(&rewrite::Settings {
             structure: &self.option("permalink_structure"),
             category_base: &self.option("category_base"),
             tag_base: &self.option("tag_base"),
             page_on_front: &self.option("page_on_front"),
             home_path: home_path(&self.home),
+            added: &added.unwrap_or_default(),
         });
     }
 
@@ -746,10 +751,14 @@ async fn current(
                     under_folder(home_path(&now.option("siteurl")), uri.path()).unwrap_or("/"),
                 ),
             );
-            let now = Site {
+            let mut now = Site {
                 running: running.clone(),
                 ..now
             };
+            // With the extensions' rules among core's.
+            if running.is_some() {
+                now.build_rewriter();
+            }
             let site = State(Arc::new(now));
             let setup = running.is_some();
             let served = async move {
@@ -955,6 +964,8 @@ enum Outcome {
     Favicon,
     /// `wp-trackback.php`: the post's ID, 0 for none, and the query's status.
     Trackback(i64, StatusCode),
+    /// What an extension answered on `template_redirect`.
+    Answered(Response),
 }
 
 /// One page to render: the status, the document title, and the request
@@ -1113,6 +1124,15 @@ async fn page(
         None if !page_method => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
         None => {}
     }
+    // `parse_request`, which no PHP file of WordPress's but `index.php` fires.
+    let local = original.path();
+    let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
+    let parsed = (!PHP_FILES.contains(&local))
+        .then(|| front::fire(&site, "parse_request", &query, (i32::MIN, i32::MAX)))
+        .flatten();
+    if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
+        return answered;
+    }
     // `WP::send_headers()` sends the status `error` asks for; these end the
     // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;
@@ -1134,6 +1154,8 @@ async fn page(
         Err(err) => return html(database_error(&site, &err)),
     };
     let mut response = match outcome {
+        // Its own headers stand over `WP::send_headers()`'s, and its status.
+        Outcome::Answered(response) => return response,
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {
             [(header::CONTENT_TYPE, "text/html; charset=UTF-8")].into_response()
@@ -1183,7 +1205,8 @@ async fn page(
                     .headers_mut()
                     .insert("x-wp-embed", HeaderValue::from_static("true"));
             }
-            response
+            // A sitemap's 404, `WP_Sitemaps::send_404()`'s.
+            uncached(response, sitemaps::asked(&query))
         }
     };
     // Redirects and failures keep their own.
@@ -1280,7 +1303,7 @@ async fn pretty_request(
         &[b"error"],
         uri.query().unwrap_or_default().as_bytes(),
     ));
-    for (name, value) in parsed.query_vars() {
+    for (name, value) in parsed.query_vars(&front::query_vars(site)) {
         if query.contains_key(&name) {
             continue;
         }
@@ -1309,6 +1332,13 @@ async fn outcome(
     viewer: Option<&Arc<viewer::Viewer>>,
 ) -> Result<(Outcome, Vec<String>), DbError> {
     let outcome = route(site, uri.path(), uri.query(), query, viewer).await?;
+    // `template_redirect`, the extensions' callbacks before 10 running
+    // before `redirect_canonical()`, the rest after it.
+    let sent = || viewer.map_or_else(Vec::new, |_| login::nocache());
+    let outcome = match redirected(site, query, outcome, (i32::MIN, 9), sent()) {
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+        ControlFlow::Continue(outcome) => outcome,
+    };
     let links = link_headers(
         site,
         match &outcome {
@@ -1331,6 +1361,16 @@ async fn outcome(
             }
         },
     };
+    // Nothing runs after `redirect_canonical()` redirected.
+    let moved = matches!(outcome, Outcome::Redirect(_)) || sitemaps::redirects(&outcome);
+    let outcome = if moved {
+        outcome
+    } else {
+        match redirected(site, query, outcome, (10, i32::MAX), sent()) {
+            ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+            ControlFlow::Continue(outcome) => outcome,
+        }
+    };
     let outcome = robots(site, query, sitemaps::serve(site, query, outcome).await?);
     let sent = match &outcome {
         Outcome::Redirect(_) | Outcome::Xml(_) => false,
@@ -1338,6 +1378,24 @@ async fn outcome(
         _ => true,
     };
     Ok((outcome, if sent { links } else { Vec::new() }))
+}
+
+/// `template_redirect`'s extension callbacks of `priorities`: an answer
+/// that ends the request, or `outcome`, the 404 page for `set-404`.
+fn redirected(
+    site: &Site,
+    query: &HashMap<String, String>,
+    outcome: Outcome,
+    priorities: (i32, i32),
+    sent: Vec<(HeaderName, String)>,
+) -> ControlFlow<Outcome, Outcome> {
+    let Some(answer) = front::fire(site, "template_redirect", query, priorities) else {
+        return ControlFlow::Continue(outcome);
+    };
+    match front::response(site, answer, sent) {
+        Some(response) => ControlFlow::Break(Outcome::Answered(response)),
+        None => ControlFlow::Continue(Outcome::Page(Box::new(not_found(site, false)))),
+    }
 }
 
 /// `rest_output_link_header()` and `wp_shortlink_header()`: the REST API

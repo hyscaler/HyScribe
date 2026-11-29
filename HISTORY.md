@@ -3,6 +3,14 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-28: Front end URLs an extension answers
+
+- An extension adds rewrite rules and query vars in `init` and answers the front end requests they route from a callback on `parse_request` or `template_redirect`: a status, headers and body of its own, `wp_safe_redirect()`'s redirect, or the 404 page. This is what Yoast SEO's sitemaps need (`sitemap_index.xml`, `<name>-sitemap<n>.xml`, `main-sitemap.css`, a 301 for page 1, a 404). The WIT gains a `rewrite` interface in SDK 0.6
+- Core wins where PHP's core would: an extension's top rules go after core's own top rules (REST and sitemaps), its bottom rules after all of core's, as for a plugin's rules added on `init`; a regex core has keeps core's query (in PHP a plugin's would replace it). A REST request never reaches an extension's `parse_request`, where in PHP one below priority 10 would run first. `template_redirect` callbacks below priority 10 run before `redirect_canonical()`, the rest after it
+- Bounded: 64 rules and 64 query vars an extension, rules and headers of 1024 bytes, 64 headers and 8 MiB of body an answer, within the extension's own time and memory budgets; the headers it may set are a REST answer's (but `Location`) and `Content-Type` and `Pragma`, so no cookie, security header or file the server in front would send
+- With it, the `wp_sitemaps_enabled` filter crosses to extensions, and a sitemap's 404 is sent with `nocache_headers()`, as WordPress 7.1.1's `WP_Sitemaps::send_404()` sends it
+- Matched against PHP: the test extension and the plugin it stands in for answer the same 35 requests with plain and `/%postname%/` permalinks (`reference/front-routes/golden.sh`), and the rules come out in PHP's order
+
 ## 2026-11-28: The head hooks SEO ports need
 
 - Built for the plugin ports (owner, 2026-11-28): on every front end page `wp_head` reaches extensions on a block theme too, among core's callbacks by priority, and `pre_get_document_title`, `document_title_separator`, `document_title_parts`, `document_title` and `wp_robots` reach them with WordPress's names, values and priorities. A filter core has callbacks on now runs them among the extensions' (`apply_filters_among`), as an action that prints already did; core's callbacks added after plugins load (the block theme's viewport and title tags, the script modules) print after an extension's of the same priority, as in PHP. The title is built where PHP builds it, when the title tag, a feed or the embed page prints it, so its filters run once there.

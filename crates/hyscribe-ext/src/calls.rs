@@ -784,6 +784,73 @@ fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
     Ok(post)
 }
 
+/// The keys of `$postarr` a new post is written from, its meta among them.
+const POSTARR: [&str; 15] = [
+    "post_type",
+    "post_title",
+    "post_content",
+    "post_content_filtered",
+    "post_excerpt",
+    "post_status",
+    "post_name",
+    "post_parent",
+    "menu_order",
+    "comment_status",
+    "ping_status",
+    "post_password",
+    "post_date",
+    "post_date_gmt",
+    "meta_input",
+];
+
+/// `wp_insert_post( $postarr )` of a new post of a type the extension
+/// registered and its manifest grants, each meta key granted too.
+fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let postarr = json(postarr)?;
+    let invalid = |why: String| Err(SdkError::Invalid(why));
+    let Value::Array(entries) = &postarr else {
+        return invalid("$postarr is an object".into());
+    };
+    for (key, value) in entries {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        if !POSTARR.contains(&key.as_str()) {
+            return invalid(format!("{key} is not served"));
+        }
+        if key != "meta_input" && matches!(value, Value::Array(_)) {
+            return invalid(format!("{key} is a string or a number"));
+        }
+    }
+    let post_type = match lookup(entries, "post_type") {
+        None => "post".into(),
+        Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
+        Some(_) => return invalid("post_type is a string".into()),
+    };
+    state.grants.post_type(&post_type).map_err(denied)?;
+    let meta = match lookup(entries, "meta_input") {
+        None => &[][..],
+        Some(Value::Array(meta)) => meta,
+        Some(_) => return invalid("meta_input is an object".into()),
+    };
+    for (key, _) in meta {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        state.grants.meta(&key).map_err(denied)?;
+    }
+    let own = shared.extensions.list.get(me).and_then(|extension| {
+        let registered = extension.registered.post_types.iter();
+        registered.into_iter().find(|(name, _)| *name == post_type)
+    });
+    let (_, registered) = own.ok_or(SdkError::Invalid(
+        "a post type the extension registered".into(),
+    ))?;
+    site.insert_post(&postarr, registered).map_err(failed)
+}
+
+fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
+    let value = state.site()?.current_time(&kind, gmt).map_err(failed)?;
+    crossed(&value)
+}
+
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
     state.grants.rest(&route.namespace).map_err(denied)?;
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
@@ -1713,6 +1780,15 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "remove-mod" => |cx: Cx<'_>, (name,): (String,)| {
                 answer(theme_call(cx.data(), ThemeCall::RemoveMod(name)).map(|removed| removed == Value::Bool(true)))
             },
+        }),
+        interface!(linker, "posts", 5, {
+            func_wrap "insert" => |cx: Cx<'_>, (postarr,): (String,)| answer(insert_post(cx.data(), &postarr)),
+        }),
+        interface!(linker, "clock", 5, {
+            func_wrap "time" => |cx: Cx<'_>, (): ()| {
+                answer(cx.data().site().map(|site| site.now().cast_signed()))
+            },
+            func_wrap "current-time" => |cx: Cx<'_>, args| answer(current_time(cx.data(), args)),
         }),
         interface!(linker, "customize", 2, {
             func_wrap "add" => |cx: Cx<'_>, args| answer(customize(cx.data(), args)),

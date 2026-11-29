@@ -7,8 +7,8 @@
 /// host links under every later version too: 0.2 added transients, roles
 /// and outbound requests, 0.3 the `theme` world (ADR 0023), 0.4 admin
 /// pages and the settings API, 0.5 the REST routes served, 0.6 the page
-/// context and escaping for every extension, and front end URLs an
-/// extension routes and answers (`rewrite`).
+/// context and escaping for every extension, front end URLs an extension
+/// routes and answers (`rewrite`), writing posts and the clock.
 package hyscribe:sdk@0.6.0;
 
 interface types {
@@ -580,6 +580,8 @@ world plugin {
     import http;
     import admin;
     import rewrite;
+    import posts;
+    import clock;
     import context;
     export guest;
 }
@@ -592,4 +594,25 @@ world theme {
     import theme-setup;
     import customize;
     export theme-guest;
+}
+
+/// `wp_insert_post()` of a new post of a type the extension registered (0.6),
+/// writing and firing hooks as PHP does; served in the Plugins screen's actions.
+interface posts {
+    use types.{sdk-error};
+
+    /// `wp_insert_post( $postarr )`, `$postarr` as JSON and slashed, as PHP
+    /// takes it, its meta keys and post type granted: the new post's ID.
+    insert: func(postarr: string) -> result<u64, sdk-error>;
+}
+
+/// The time (0.6): a component reads no clock but this.
+interface clock {
+    use types.{value, sdk-error};
+
+    /// `time()`, the request's.
+    time: func() -> result<s64, sdk-error>;
+    /// `current_time( $type, $gmt )`: `mysql`, `timestamp`, `U` or a
+    /// `date()` format, in the site's time zone or in UTC.
+    current-time: func(kind: string, gmt: bool) -> result<value, sdk-error>;
 }

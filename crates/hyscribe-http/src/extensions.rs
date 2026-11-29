@@ -10,7 +10,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use hyscribe_db::{DbError, Write, Writer};
+use hyscribe_config::Constants;
+use hyscribe_db::{DbError, PostFields, Write, Writer};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
 };
@@ -18,11 +19,16 @@ use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
 use hyscribe_model::PostQuery;
 use hyscribe_model::hooks::{self, Dispatch};
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, lookup, stripslashes};
+use hyscribe_render::date::{Zone, format_unix};
+use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
     get_transient, set_site_transient, set_transient, update_metadata, update_option,
+};
+use hyscribe_write::posts::{
+    Context, PostArgs, PostType, wp_insert_post_data, wp_insert_registered_post,
 };
 use hyscribe_write::roles::{add_role, get_role, remove_role, set_cap};
 use tokio::runtime::Handle;
@@ -116,6 +122,33 @@ impl Viewer {
     }
 }
 
+/// Who an action's extensions write posts as (`wp_insert_post()`): the
+/// acting user, on the site at `home` with its admin at `admin`.
+#[derive(Clone)]
+pub(crate) struct Posting {
+    pub(crate) user: u64,
+    pub(crate) home: String,
+    pub(crate) admin: String,
+    pub(crate) constants: Constants,
+}
+
+impl Posting {
+    /// The posts' context, `kses_init()` asking whether the user may post
+    /// unfiltered HTML.
+    async fn context(&self, write: &mut Write<'_>) -> Result<Context, DbError> {
+        let caps = UserCaps::load(write, self.user, None, self.constants).await?;
+        Ok(Context {
+            user: self.user,
+            can_publish: false,
+            home: self.home.as_bytes().to_vec(),
+            upload_host: hyscribe_render::link::host(self.admin.as_bytes()),
+            unfiltered_html: caps.can("unfiltered_html", &[]),
+            constants: self.constants,
+            now: crate::now(),
+        })
+    }
+}
+
 /// The mail transport of an extension's `wp_mail()`, and the runtime that
 /// sends through it.
 struct Mailing(Arc<Mailer>, Handle);
@@ -123,7 +156,7 @@ struct Mailing(Arc<Mailer>, Handle);
 /// The site an extension's host calls reach, once their grants are
 /// checked: where their database calls run, how they fetch, what the
 /// active theme's calls answer from, the admin page's settings fields,
-/// who asks and how they mail.
+/// who asks, how they mail and who an action's posts are written as.
 struct Live(
     Through,
     Option<Outbound>,
@@ -131,7 +164,102 @@ struct Live(
     Arc<Fields>,
     Arc<Viewer>,
     Option<Mailing>,
+    Option<Posting>,
 );
+
+/// `$postarr`'s fields as `wp_insert_post()` writes them, unslashed, and its
+/// `meta_input`, slashed as `update_post_meta()` takes it.
+fn post_args(postarr: &Value) -> (PostArgs, Vec<(String, Value)>) {
+    let entries = postarr.as_array().unwrap_or_default();
+    let field = |key| lookup(entries, key).map(|value| stripslashes(&value.to_php_string()));
+    let bytes = |key| field(key).unwrap_or_default();
+    let text = |key| String::from_utf8_lossy(&bytes(key)).into_owned();
+    let int = |key| lookup(entries, key).map_or(0, Value::to_int);
+    let meta = match lookup(entries, "meta_input") {
+        Some(Value::Array(meta)) => meta.as_slice(),
+        _ => &[],
+    };
+    let meta = meta.iter().map(|(key, value)| {
+        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+        (key, value.clone())
+    });
+    let args = PostArgs {
+        post_type: text("post_type"),
+        title: bytes("post_title"),
+        content: bytes("post_content"),
+        content_filtered: bytes("post_content_filtered"),
+        excerpt: bytes("post_excerpt"),
+        status: text("post_status"),
+        name: field("post_name"),
+        parent: u64::try_from(int("post_parent")).unwrap_or_default(),
+        menu_order: int("menu_order"),
+        comment_status: text("comment_status"),
+        ping_status: text("ping_status"),
+        password: bytes("post_password"),
+        date: text("post_date"),
+        date_gmt: text("post_date_gmt"),
+        ..PostArgs::default()
+    };
+    (args, meta.collect())
+}
+
+/// `get_post( $id )` of a row just written, as the save's hooks are given it.
+fn wp_post(id: u64, row: &PostFields) -> Value {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let properties = [
+        ("ID", Value::Int(id.cast_signed())),
+        ("post_author", text(row.author.to_string().as_bytes())),
+        ("post_date", text(row.date.as_bytes())),
+        ("post_date_gmt", text(row.date_gmt.as_bytes())),
+        ("post_content", text(&row.content)),
+        ("post_title", text(&row.title)),
+        ("post_excerpt", text(&row.excerpt)),
+        ("post_status", text(row.status.as_bytes())),
+        ("comment_status", text(row.comment_status.as_bytes())),
+        ("ping_status", text(row.ping_status.as_bytes())),
+        ("post_password", text(&row.password)),
+        ("post_name", text(&row.name)),
+        ("to_ping", text(&row.to_ping)),
+        ("pinged", text(&row.pinged)),
+        ("post_modified", text(row.modified.as_bytes())),
+        ("post_modified_gmt", text(row.modified_gmt.as_bytes())),
+        ("post_content_filtered", text(&row.content_filtered)),
+        ("post_parent", Value::Int(row.parent.cast_signed())),
+        ("guid", text(&row.guid)),
+        ("menu_order", Value::Int(row.menu_order)),
+        ("post_type", text(row.post_type.as_bytes())),
+        ("post_mime_type", text(row.mime_type.as_bytes())),
+        ("comment_count", text(b"0")),
+        ("filter", text(b"raw")),
+    ];
+    let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
+    Value::Object {
+        class: b"WP_Post".to_vec(),
+        properties: properties.into(),
+    }
+}
+
+/// What `wp_insert_post()` fires once a new post is written:
+/// `wp_transition_post_status()`'s actions, then the save's.
+fn saved(id: u64, row: &PostFields) {
+    let post = wp_post(id, row);
+    let (status, post_type) = (&row.status, &row.post_type);
+    hooks::do_action(
+        "transition_post_status",
+        &[status, &"new".to_string(), &post],
+    );
+    hooks::do_action(&format!("new_to_{status}"), &[&post]);
+    hooks::do_action(&format!("{status}_{post_type}"), &[&id, &post]);
+    let saves = [
+        format!("save_post_{post_type}"),
+        "save_post".into(),
+        "wp_insert_post".into(),
+    ];
+    for hook in saves {
+        hooks::do_action(&hook, &[&id, &post, &false]);
+    }
+    hooks::do_action("wp_after_insert_post", &[&id, &post, &false, &Value::Null]);
+}
 
 fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
@@ -612,6 +740,48 @@ impl hyscribe_ext::Site for Live {
         let fields = lock(&self.3.0).get(group).cloned();
         fields.ok_or(format!("settings group {group} is not on this page"))
     }
+
+    /// Served in an action as the user acting; `wp_insert_post_data` fires on
+    /// this thread between the two database steps, so its callbacks can call back.
+    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let (args, meta) = post_args(postarr);
+        let post_type = PostType::registered(&args.post_type, registered).map_err(failed)?;
+        let (ctx, mut prepared) = self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                let prepared = wp_insert_post_data(write, &ctx, args, &post_type).await?;
+                Ok::<_, hyscribe_write::Error>((ctx, prepared))
+            })
+        }))?;
+        let given: [&dyn std::any::Any; 3] = [postarr, postarr, &false];
+        let data = hooks::apply_filters("wp_insert_post_data", prepared.data(), &given);
+        prepared.filtered(&data);
+        let (id, row) = self.ask(Box::new(move |write| {
+            Box::pin(async move { wp_insert_registered_post(write, &ctx, prepared, &meta).await })
+        }))?;
+        saved(id, &row);
+        Ok(id)
+    }
+
+    fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
+        let zone = if gmt {
+            Zone::Utc
+        } else {
+            let zone: Work<_, _> =
+                Box::new(|write| Box::pin(async move { hyscribe_write::wp_timezone(write).await }));
+            self.ask(zone)?
+        };
+        let now = crate::now();
+        let offset = format_unix("Z", now, zone)
+            .parse::<i64>()
+            .unwrap_or_default();
+        Ok(match kind {
+            "timestamp" | "U" => Value::Int(now + offset),
+            "mysql" => Value::String(format_unix("Y-m-d H:i:s", now, zone).into_bytes()),
+            format => Value::String(format_unix(format, now, zone).into_bytes()),
+        })
+    }
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -676,6 +846,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             fields.clone(),
             viewer.clone(),
             Some(Mailing(site.mailer.clone(), Handle::current())),
+            None,
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -735,9 +906,11 @@ pub(crate) struct Acted {
 }
 
 impl Acted {
-    /// The request `make` gives over a site whose calls the action runs.
+    /// The request `make` gives over a site whose calls the action runs,
+    /// its posts written as `posting` says.
     pub(crate) fn new<E>(
         make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E>,
+        posting: Posting,
     ) -> Result<Acted, E> {
         let (sender, jobs) = mpsc::channel(1);
         let live = Live(
@@ -747,6 +920,7 @@ impl Acted {
             Arc::default(),
             Arc::default(),
             None,
+            Some(posting),
         );
         let request = make(Arc::new(live))?;
         Ok(Acted {

@@ -19,7 +19,7 @@ pub struct View {
     pub url: String,
     /// Its label, as markup.
     pub label: String,
-    /// The view shown.
+    /// Whether it is the view the request selected, marked `class="current"`.
     pub current: bool,
 }
 

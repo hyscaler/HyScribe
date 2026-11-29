@@ -67,7 +67,7 @@ impl Limits {
             })
     }
 
-    /// A call's deadline.
+    /// The time one call into an extension may take (`call_ms`).
     pub fn call(&self) -> Duration {
         Duration::from_millis(self.call_ms)
     }
@@ -77,7 +77,7 @@ impl Limits {
         Duration::from_millis(self.request_ms)
     }
 
-    /// An instance's linear memory, in bytes.
+    /// The WebAssembly linear memory an instance may grow to (`memory_mib`), in bytes.
     pub fn memory(&self) -> usize {
         usize::try_from(self.memory_mib << 20).unwrap_or(usize::MAX)
     }

@@ -383,9 +383,12 @@ fn remove(state: &mut State, (hook, callback, priority): (String, u32, i32)) -> 
     own && state.removed.insert((hook, callback, priority))
 }
 
-/// The callbacks core adds to `the_content` that an extension may take off
-/// and put back, as PHP's `default-filters.php` adds them.
-const CORE_FILTERS: [(&str, &str, i32); 9] = [
+/// Core's `the_content` and `wp_head` callbacks an extension may take off
+/// and put back, at PHP's priorities: none of them a check.
+const CORE_FILTERS: [(&str, &str, i32); 12] = [
+    ("wp_head", "_wp_render_title_tag", 1),
+    ("wp_head", "_block_template_render_title_tag", 1),
+    ("wp_head", "rel_canonical", 10),
     ("the_content", "do_blocks", 9),
     ("the_content", "wptexturize", 10),
     ("the_content", "wpautop", 10),
@@ -404,7 +407,11 @@ fn core_filter(
     (hook, function, priority): (String, String, i32),
     remove: bool,
 ) -> Result<bool, SdkError> {
-    state.grants.hook(&hook, false).map_err(denied)?;
+    // `wp_head` is an action, granted as one.
+    state
+        .grants
+        .hook(&hook, hook == "wp_head")
+        .map_err(denied)?;
     if !CORE_FILTERS.contains(&(hook.as_str(), function.as_str(), priority)) {
         return Err(SdkError::Invalid(format!(
             "{function} at {priority} is not a callback of core's on {hook} that an extension may change"

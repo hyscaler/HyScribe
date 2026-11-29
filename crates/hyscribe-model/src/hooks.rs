@@ -12,7 +12,8 @@
 //! its future, wherever it is polled, and [`carry`] for work it hands to a
 //! blocking thread. An action that prints runs core's callbacks among the
 //! extensions' by priority, and an extension's callback prints the string
-//! it answers there (ADR 0023's 2026-11-23 amendment).
+//! it answers there (ADR 0023's 2026-11-23 amendment); a filter core has
+//! callbacks on runs them among the extensions' the same way.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -62,9 +63,37 @@ pub trait Dispatch: Send + Sync {
     }
 }
 
-/// A callback core adds to an action that prints, at its priority: what it
-/// prints when it runs.
-pub type Core<'a> = (i32, Box<dyn FnOnce() -> Vec<u8> + 'a>);
+/// A callback core adds to an action that prints, at its priority, before
+/// the extensions' or (`late`) after those of the same priority.
+pub struct Core<'a> {
+    priority: i32,
+    late: bool,
+    print: Box<dyn FnOnce() -> Vec<u8> + 'a>,
+}
+
+impl<'a> Core<'a> {
+    /// A callback core adds before the extensions'.
+    pub fn at(priority: i32, print: impl FnOnce() -> Vec<u8> + 'a) -> Core<'a> {
+        Core {
+            priority,
+            late: false,
+            print: Box::new(print),
+        }
+    }
+
+    /// A callback core adds after the extensions' (on `after_setup_theme`,
+    /// or the template loader).
+    pub fn late(priority: i32, print: impl FnOnce() -> Vec<u8> + 'a) -> Core<'a> {
+        Core {
+            late: true,
+            ..Core::at(priority, print)
+        }
+    }
+}
+
+/// A callback core adds to a filter before the extensions', at its
+/// priority: the value it answers for the value it is handed.
+pub type CoreFilter<'a> = (i32, Box<dyn FnOnce(Value) -> Value + 'a>);
 
 thread_local! {
     static DISPATCH: RefCell<Option<Arc<dyn Dispatch>>> = const { RefCell::new(None) };
@@ -283,9 +312,14 @@ pub fn apply_filters_core(
     let Some(dispatch) = attached(hook) else {
         return core(None, value);
     };
+    // An answer that is not a string leaves the content as it was.
+    let mut last = value.clone();
     let mut run = |upto: Option<i32>, php: Value| {
-        let value = text(&php).map(<[u8]>::to_vec).unwrap_or_default();
-        bytes(&core(upto, value))
+        if let Some(answered) = text(&php) {
+            last = answered.to_vec();
+        }
+        last = core(upto, std::mem::take(&mut last));
+        bytes(&last)
     };
     let answer = dispatch.filtering(hook, bytes(&value), &[], &mut run);
     text(&answer).map(<[u8]>::to_vec).unwrap_or(value)
@@ -326,12 +360,17 @@ pub fn do_action_printing(hook: &str, args: &[&dyn Any], mut core: Vec<Core<'_>>
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(hook.to_string());
-    core.sort_by_key(|(priority, _)| *priority);
+    core.sort_by_key(|core| (core.priority, core.late));
     let mut core = core.into_iter().peekable();
+    // Before the extensions' callbacks at `upto`: core's below it, and
+    // those at it core added first.
     let mut run = |upto: Option<i32>| {
         let mut printed = Vec::new();
-        while let Some((_, print)) = core.next_if(|(at, _)| upto.is_none_or(|upto| *at <= upto)) {
-            printed.extend(print());
+        let due = |core: &Core<'_>| {
+            upto.is_none_or(|upto| core.priority < upto || core.priority == upto && !core.late)
+        };
+        while let Some(core) = core.next_if(due) {
+            printed.extend((core.print)());
         }
         printed
     };
@@ -342,6 +381,23 @@ pub fn do_action_printing(hook: &str, args: &[&dyn Any], mut core: Vec<Core<'_>>
     match (attached(hook), given) {
         (Some(dispatch), Some(given)) => dispatch.printing(hook, &given, &mut run),
         _ => run(None),
+    }
+}
+
+/// `apply_filters( $hook, $value )` over core's callbacks `core` and the
+/// extensions', by priority, core's first at the same priority.
+pub fn apply_filters_among(hook: &str, value: Value, mut core: Vec<CoreFilter<'_>>) -> Value {
+    core.sort_by_key(|(priority, _)| *priority);
+    let mut core = core.into_iter().peekable();
+    let mut run = |upto: Option<i32>, mut value: Value| {
+        while let Some((_, filter)) = core.next_if(|(at, _)| upto.is_none_or(|upto| *at <= upto)) {
+            value = filter(value);
+        }
+        value
+    };
+    match attached(hook) {
+        Some(dispatch) => dispatch.filtering(hook, value, &[], &mut run),
+        None => run(None, value),
     }
 }
 

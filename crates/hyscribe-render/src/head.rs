@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `wp_head()`: what a page's `<head>` prints, from the styles and script
-//! modules the rendered blocks enqueued. The generator names HyScribe, and
-//! the RSD tag is left out while XML-RPC is off.
+//! modules the rendered blocks enqueued, through the `wp_head` action and
+//! the `wp_robots` filter. The generator names HyScribe, and the RSD tag is
+//! left out while XML-RPC is off.
 
 use std::sync::OnceLock;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw, strip_tags, wp_strip_all_tags};
 use hyscribe_model::Term;
+use hyscribe_model::hooks::{Core, CoreFilter, apply_filters_among, do_action_printing};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, json_decode, urlencode};
 
 use crate::comment_pages::{comments_pagenum_link, cpage};
@@ -25,12 +27,14 @@ mod block_styles;
 pub mod classic;
 mod embed;
 mod footer;
+mod title;
 
 use block_styles::{BLOCK_STYLES, THEME_STYLES};
 pub use embed::{Share, embed_page, embed_secret, post_embed_html};
 pub use footer::{emoji_detection_script, wp_footer};
 #[cfg(test)]
 pub(crate) use footer::{head_scripts, mediaelement_scripts};
+pub use title::{Context, DocumentTitle};
 
 /// The WordPress version the bundled assets come from.
 const WP_VERSION: &str = include_str!("../../../wordpress/VERSION");
@@ -122,15 +126,14 @@ fn enqueue(queue: &mut Vec<String>, name: &str) {
     }
 }
 
-/// The `<head>` of a page rendered from a block template, as
-/// `template-canvas.php` prints it around `wp_head()`; `title` is
-/// `wp_get_document_title()`.
+/// A block template page's `<head>`, as `template-canvas.php` prints it; the
+/// viewport, title and script modules follow an extension's at their priority.
 pub fn wp_head(
     theme: &Theme,
     site: &dyn Site,
     request: &Request,
     assets: &Assets,
-    title: &[u8],
+    title: &DocumentTitle,
 ) -> Vec<u8> {
     let renderer = Renderer::new(theme, site, request);
     let head = Head {
@@ -141,36 +144,60 @@ pub fn wp_head(
     };
     let charset = site.option("blog_charset").unwrap_or_default();
     let mut out = [&b"<head>\n\t<meta charset=\""[..], &charset, b"\" />\n\t"].concat();
-    out.extend_from_slice(
-        b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n",
-    );
-    out.extend(head.robots());
-    if let Some(post) = request.posts.first().filter(|_| request.preview) {
-        out.extend(post_preview_js(post.id));
-    }
-    out.extend([&b"<title>"[..], title, b"</title>\n"].concat());
-    out.extend(head.feed_links());
-    out.extend(head.feed_links_extra());
-    out.extend(head.oembed_links());
     let siteurl = head.siteurl();
-    for style in head.styles(assets) {
-        out.extend(style.print(&siteurl));
+    let registry = registered_modules(&siteurl);
+    let head = &head;
+    // _block_template_viewport_meta_tag(), wp_robots() and
+    // _block_template_render_title_tag().
+    let mut core = vec![
+        Core::late(0, || {
+            b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n".to_vec()
+        }),
+        Core::at(1, || head.robots()),
+    ];
+    if let Some(post) = request.posts.first().filter(|_| request.preview) {
+        core.push(Core::at(1, move || post_preview_js(post.id)));
     }
-    out.extend(footer::head_scripts(&siteurl, &assets.scripts));
-    out.extend(head.rest_links());
-    out.extend(generator());
-    out.extend(head.canonical(true, assets.cpage));
-    let registry = registered_modules(&head.siteurl());
-    out.extend(
-        Modules {
-            registry: &registry,
-            queue: &assets.modules,
-        }
-        .head(),
-    );
-    out.extend(head.font_faces());
+    let siteurl = &siteurl;
+    let styles = move || {
+        let styles = head.styles(assets).into_iter();
+        styles.flat_map(|style| style.print(siteurl)).collect()
+    };
+    let modules = Modules {
+        registry: &registry,
+        queue: &assets.modules,
+    };
+    core.extend([
+        Core::late(1, || title_tag(title, "_block_template_render_title_tag")),
+        Core::at(2, || head.feed_links()),
+        Core::at(3, || head.feed_links_extra()),
+        Core::at(4, || head.oembed_links()),
+        Core::at(8, styles),
+        Core::at(9, move || footer::head_scripts(siteurl, &assets.scripts)),
+        Core::at(10, || head.rest_links()),
+        Core::at(10, generator),
+        Core::at(10, || head.canonical(true, assets.cpage)),
+        Core::late(10, move || modules.head()),
+        Core::at(50, || head.font_faces()),
+    ]);
+    out.extend(do_action_printing("wp_head", &[], core));
     out.extend_from_slice(b"</head>");
     out
+}
+
+/// Whether an extension took core's `wp_head` callback `function` off at
+/// `priority`.
+fn removed(function: &str, priority: i32) -> bool {
+    hyscribe_model::hooks::core_removed("wp_head", function, priority)
+}
+
+/// The title tag `function` prints, `<title>` and `wp_get_document_title()`,
+/// unless an extension took it off.
+fn title_tag(title: &DocumentTitle, function: &str) -> Vec<u8> {
+    if removed(function, 1) {
+        return Vec::new();
+    }
+    [&b"<title>"[..], &title.get(), b"</title>\n"].concat()
 }
 
 /// `wp_generator()`, with HyScribe's name and version.
@@ -212,35 +239,51 @@ impl Head<'_> {
         self.request.posts.first().filter(|_| self.request.singular)
     }
 
-    /// `wp_robots()` with the default `wp_robots` filters.
+    /// `wp_robots()`: the `wp_robots` filter over core's callbacks, each
+    /// setting directives where `when` says.
     fn robots(&self) -> Vec<u8> {
         let public = self.truthy("blog_public");
-        let mut robots: Vec<(&str, Option<&str>)> = Vec::new();
-        // wp_robots_no_robots()
-        let no_robots = |robots: &mut Vec<(&str, Option<&str>)>| {
-            set(robots, "noindex", None);
-            set(robots, if public { "follow" } else { "nofollow" }, None);
-        };
-        if !public || self.request.embed || self.request.search.is_some() {
-            no_robots(&mut robots);
-        }
-        if public {
-            set(&mut robots, "max-image-preview", Some("large"));
-        }
+        let follow = if public { "follow" } else { "nofollow" };
+        let no_robots = [("noindex", Value::Bool(true)), (follow, Value::Bool(true))];
+        let large = [("max-image-preview", Value::String(b"large".to_vec()))];
         // A comment reply link, or an unapproved comment's preview.
-        let set = |name| self.request.get.get_str(name).is_some();
-        if set("replytocom") || set("unapproved") && set("moderation-hash") {
-            no_robots(&mut robots);
-        }
-        let content: Vec<String> = robots
+        let asked = |name| self.request.get.get_str(name).is_some();
+        let reply = asked("replytocom") || asked("unapproved") && asked("moderation-hash");
+        // wp_robots_noindex(), _noindex_embeds(), _noindex_search(),
+        // _max_image_preview_large(), and for a reply wp_robots_no_robots().
+        let core: Vec<CoreFilter<'_>> = [
+            (!public, &no_robots[..]),
+            (self.request.embed, &no_robots),
+            (self.request.search.is_some(), &no_robots),
+            (public, &large),
+            (reply, &no_robots),
+        ]
+        .into_iter()
+        .map(|(when, directives)| -> CoreFilter<'_> {
+            (
+                10,
+                Box::new(move |robots| directed(robots, when, directives)),
+            )
+        })
+        .collect();
+        let robots = apply_filters_among("wp_robots", Value::Array(Vec::new()), core);
+        let content: Vec<Vec<u8>> = robots
+            .as_array()
+            .unwrap_or_default()
             .iter()
-            .map(|(name, value)| {
-                value.map_or((*name).to_owned(), |value| format!("{name}:{value}"))
+            .filter_map(|(directive, value)| match value {
+                Value::String(value) => {
+                    Some([&directive.to_php_string(), &b":"[..], value].concat())
+                }
+                value => (!value.is_empty()).then(|| directive.to_php_string()),
             })
             .collect();
+        if content.is_empty() {
+            return Vec::new();
+        }
         format!(
             "<meta name='robots' content='{}' />\n",
-            esc_attr(content.join(", ").as_bytes())
+            esc_attr(&content.join(&b", "[..]))
         )
         .into_bytes()
     }
@@ -417,14 +460,16 @@ impl Head<'_> {
         )
     }
 
-    /// `rel_canonical()`, and with `shortlink`, `wp_shortlink_wp_head()`.
+    /// `rel_canonical()`, and with `shortlink`, `wp_shortlink_wp_head()`:
+    /// on `wp_head`, where an extension may take `rel_canonical` off.
     fn canonical(&self, shortlink: bool, set_cpage: Option<i64>) -> Vec<u8> {
         let Some(post) = self.queried_post().filter(|post| post.id != 0) else {
             return Vec::new();
         };
         let mut out = Vec::new();
+        let removed = shortlink && removed("rel_canonical", 10);
         // wp_get_canonical_url()
-        if crate::attachment::post_status(self.site, post) == "publish" {
+        if !removed && crate::attachment::post_status(self.site, post) == "publish" {
             let mut url = self.context.permalink(post);
             if self.request.page >= 2 {
                 url = permalinks::paged(self.site, &url, self.request.page);
@@ -737,6 +782,21 @@ const VALID_FONT_PROPERTIES: [&str; 14] = [
 ];
 
 /// `$array[ $key ] = $value`: in place, or appended.
+/// `$robots[ $directive ] = $value` for each of `directives` when `when`,
+/// on the directives so far; core's callbacks take only an array.
+fn directed(mut robots: Value, when: bool, directives: &[(&str, Value)]) -> Value {
+    if let (true, Value::Array(entries)) = (when, &mut robots) {
+        for (directive, value) in directives {
+            set(
+                entries,
+                Key::String(directive.as_bytes().to_vec()),
+                value.clone(),
+            );
+        }
+    }
+    robots
+}
+
 fn set<K: PartialEq, V>(entries: &mut Vec<(K, V)>, key: K, value: V) {
     match entries.iter_mut().find(|(k, _)| *k == key) {
         Some(entry) => entry.1 = value,

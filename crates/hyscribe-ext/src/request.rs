@@ -167,8 +167,7 @@ impl Request {
 
     /// [`Request::filter`] of a filter core has callbacks on: before the
     /// callbacks of each priority, `core( Some( $priority ), $value )` runs
-    /// core's up to it, then `core( None, $value )` the rest. A callback
-    /// that does not answer a string leaves the value as it was.
+    /// core's up to it, then `core( None, $value )` the rest.
     pub fn filtering(
         &self,
         hook: &str,
@@ -180,12 +179,10 @@ impl Request {
         for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
             let priority = entries.first().and_then(at).unwrap_or_default();
             value = core(Some(priority), value);
-            let mut all = vec![value.clone()];
+            let mut all = vec![value];
             all.extend_from_slice(args);
             self.0.fire(hook, entries, &mut all, Fired::Filter);
-            if let Some(answer @ Value::String(_)) = all.into_iter().next() {
-                value = answer;
-            }
+            value = all.swap_remove(0);
         }
         core(None, value)
     }

@@ -1074,7 +1074,7 @@ async fn a_render_that_panics_is_a_server_error() {
         .unwrap_err();
     let page = Page {
         status: StatusCode::OK,
-        title: "x".into(),
+        title: document_title(&site, "x".into(), Paging::default(), false),
         candidates: Vec::new(),
         request: hyscribe_render::site::Request::default(),
         hidden: false,
@@ -2488,7 +2488,11 @@ async fn pages_of_a_post_match_php() {
                 // `paged` names one in the title only.
                 let second = title.contains("Page 2") && !raw.contains("&paged=");
                 assert_eq!(page.request.page == 2, second, "{raw}");
-                (page.status.as_u16(), String::new(), page.title)
+                (
+                    page.status.as_u16(),
+                    String::new(),
+                    lossy(&page.title.get()),
+                )
             }
             Outcome::Redirect(location) => (301, location, String::new()),
             _ => unreachable!(),

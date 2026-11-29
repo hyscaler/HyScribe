@@ -12,7 +12,7 @@ use hyscribe_phpser::Value;
 use crate::index::Entry;
 use crate::json::{self, Object};
 
-/// The largest version document, in bytes.
+/// The largest version document read, 1 MiB; a bigger one is refused.
 pub const MAX_BYTES: u64 = 1 << 20;
 
 /// The largest package, the package format's limit, in bytes.

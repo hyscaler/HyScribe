@@ -51,11 +51,11 @@ pub fn generate_auth_cookie(
 
 /// A cookie `wp_parse_auth_cookie()` splits into its four parts.
 pub struct AuthCookie<'a> {
-    /// The user's login.
+    /// The `user_login` the cookie was issued for.
     pub username: &'a [u8],
-    /// The expiration, as given.
+    /// The expiry as Unix seconds in decimal text, as `wp_generate_auth_cookie()` wrote it.
     pub expiration: &'a [u8],
-    /// The session token.
+    /// The `WP_Session_Tokens` token, whose hash keys the user's session.
     pub token: &'a [u8],
     hmac: &'a [u8],
 }

@@ -389,7 +389,7 @@ impl Listing<'_> {
 /// A term `wp_insert_term()` added, as `get_term()` reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Added {
-    /// The term.
+    /// The `wp_terms` and `wp_term_taxonomy` fields of the new term.
     pub term: Term,
     /// `term_group`.
     pub term_group: i64,

@@ -31,7 +31,7 @@ const TEMPLATES: &str = include_str!("dashboard/templates.html");
 
 /// A comment the Activity widget lists, with what its row shows.
 pub struct RecentComment {
-    /// The comment.
+    /// The `wp_comments` row.
     pub comment: Comment,
     /// `wp_get_comment_status()`: `approved`, `unapproved`, `spam` or `trash`.
     pub status: &'static str,

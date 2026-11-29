@@ -178,7 +178,82 @@ impl Site for Options {
 
 fn head_for(site: &Options, request: &Request) -> String {
     let theme = crate::theme::twentytwentyfive();
-    String::from_utf8(wp_head(&theme, site, request, &Assets::default(), b"T")).unwrap()
+    String::from_utf8(wp_head(
+        &theme,
+        site,
+        request,
+        &Assets::default(),
+        &DocumentTitle::of_site("T"),
+    ))
+    .unwrap()
+}
+
+/// Takes core's `wp_head` callbacks off, as an extension does with
+/// `remove_action()`.
+struct Removing;
+
+impl hyscribe_model::hooks::Dispatch for Removing {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        let off = [
+            ("rel_canonical", 10),
+            ("_block_template_render_title_tag", 1),
+        ];
+        hook == "wp_head" && off.contains(&(function, priority))
+    }
+}
+
+/// With `rel_canonical` and the title tag taken off, the head has neither,
+/// and keeps the shortlink.
+#[test]
+fn core_s_head_callbacks_taken_off_print_nothing() {
+    let site = Options {
+        base: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: Vec::new(),
+        closed: false,
+    };
+    let mut single = site.base.request("p=1");
+    single.posts = vec![site.post(1).unwrap()];
+    let head = head_for(&site, &single);
+    assert!(head.contains("<title>T</title>") && head.contains("rel=\"canonical\""));
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Removing);
+    let head = hyscribe_model::hooks::scoped(&dispatch, || head_for(&site, &single));
+    assert!(
+        !head.contains("<title>") && !head.contains("rel=\"canonical\""),
+        "{head}"
+    );
+    assert!(head.contains("rel='shortlink'"), "{head}");
+    // An embed's `rel_canonical()` is on `embed_head`, which keeps it.
+    let theme = crate::theme::twentytwentyfive();
+    let site = oracle_site();
+    let request = Request {
+        embed: true,
+        ..site.base.request("p=1")
+    };
+    let share = Share {
+        secret: "0123456789".into(),
+        suffix: "RAND".into(),
+    };
+    let page = hyscribe_model::hooks::scoped(&dispatch, || {
+        embed_page(&theme, &site, &request, b"", &share)
+    });
+    assert!(
+        String::from_utf8(page)
+            .unwrap()
+            .contains("rel=\"canonical\"")
+    );
 }
 
 /// `wp_robots()`, `rel_canonical()`, `wp_shortlink_wp_head()` and the
@@ -208,6 +283,12 @@ fn head_links_match_php() {
             "<meta name='robots' content='noindex, follow, max-image-preview:large' />\n"
         )
     );
+
+    // Directives an extension answers that are not an array print no tag.
+    let answers = [("wp_robots", Value::Int(1))];
+    let (head, _) =
+        hyscribe_testkit::hooks::recorded(&answers, || head_for(&private, &Request::default()));
+    assert!(!head.contains("name='robots'"), "{head}");
 
     let closed = site(Vec::new(), true);
     let mut single = closed.base.request("p=1");
@@ -316,8 +397,14 @@ fn page_heads_match_php() {
                     ..title_start + php.get(title_start..).unwrap().find("</title>").unwrap(),
             )
             .unwrap();
-        let ours =
-            String::from_utf8(wp_head(&theme, &site, &request, &assets, title.as_bytes())).unwrap();
+        let ours = String::from_utf8(wp_head(
+            &theme,
+            &site,
+            &request,
+            &assets,
+            &DocumentTitle::of_site(title),
+        ))
+        .unwrap();
         assert_eq!(ours, php, "{path}");
         checked += 1;
     }
@@ -395,7 +482,13 @@ fn block_style_css_follows_its_block_stylesheet() {
         styles: vec!["wp-block-list".into()],
         ..Assets::default()
     };
-    let head = wp_head(&theme, &oracle_site(), &Request::default(), &assets, b"T");
+    let head = wp_head(
+        &theme,
+        &oracle_site(),
+        &Request::default(),
+        &assets,
+        &crate::head::DocumentTitle::of_site("T"),
+    );
     let php = "<style id=\"wp-block-list-inline-css\">\nol,ul{box-sizing:border-box}:root :where(.wp-block-list.has-background){padding:1.25em 2.375em}\n\n\t\t\t\tul.is-style-checkmark-list {\n\t\t\t\t\tlist-style-type: \"\\2713\";\n\t\t\t\t}\n\n\t\t\t\tul.is-style-checkmark-list li {\n\t\t\t\t\tpadding-inline-start: 1ch;\n\t\t\t\t}\n/*# sourceURL=wp-block-list-inline-css */\n</style>\n";
     assert!(String::from_utf8(head).unwrap().contains(php));
 }

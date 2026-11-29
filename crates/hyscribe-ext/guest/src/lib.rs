@@ -88,6 +88,15 @@ hyscribe_sdk::callbacks! {
         Front => front,
         LateFront => late_front,
         RewriteRound => rewrite_round,
+        HeadZero => head_zero,
+        HeadOne => head_one,
+        HeadTen => head_ten,
+        PreTitle => pre_title,
+        TitleSep => title_sep,
+        TitleParts => title_parts,
+        TitleText => title_text,
+        RobotsFirst => robots_first,
+        RobotsLast => robots_last,
         Queried => queried,
         GotPost => got_post,
         Mailed => mailed,
@@ -246,6 +255,104 @@ fn body_class(args: Vec<Value>) -> Answer {
         }
         (_, classes) => Ok(classes),
     }
+}
+
+/// The head hooks are on while `ext_hooks` is `head`, `title` or `remove`.
+fn head_on() -> Option<String> {
+    switched().filter(|on| ["head", "title", "remove"].contains(&on.as_str()))
+}
+
+/// `wp_head` at `priority`: a meta tag naming it.
+fn head_meta(priority: u32) -> Answer {
+    match head_on() {
+        Some(_) => text(format!("<meta name=\"ext-head\" content=\"{priority}\" />\n")),
+        None => Ok(Value::Null),
+    }
+}
+
+/// `wp_head` at 0, which with `remove` takes core's canonical link and
+/// title tags off first, as Yoast SEO does.
+fn head_zero(_: Vec<Value>) -> Answer {
+    if head_on().as_deref() == Some("remove") {
+        for (function, priority) in [
+            ("rel_canonical", 10),
+            ("_wp_render_title_tag", 1),
+            ("_block_template_render_title_tag", 1),
+        ] {
+            hooks::remove_core("wp_head", function, priority).map_err(why)?;
+        }
+    }
+    head_meta(0)
+}
+
+fn head_one(_: Vec<Value>) -> Answer {
+    head_meta(1)
+}
+
+fn head_ten(_: Vec<Value>) -> Answer {
+    head_meta(10)
+}
+
+/// The hook's value, or `on` in its place while the head hooks are on.
+fn head_answer(args: Vec<Value>, on: impl FnOnce(String, Value) -> Answer) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match head_on() {
+        Some(mode) => on(mode, value),
+        None => Ok(value),
+    }
+}
+
+/// An array's JSON with `more` members after its own.
+fn with_members(value: Value, more: &str) -> Answer {
+    match value {
+        Value::Json(json) if json == "[]" => Ok(Value::Json(format!("{{{more}}}"))),
+        Value::Json(json) => {
+            let open = json.strip_suffix('}').unwrap_or("{");
+            Ok(Value::Json(format!("{open},{more}}}")))
+        }
+        value => Ok(value),
+    }
+}
+
+/// `pre_get_document_title`: a title of its own, printed as it is.
+fn pre_title(args: Vec<Value>) -> Answer {
+    head_answer(args, |mode, title| match mode.as_str() {
+        "title" => text("Ext & <i>Raw</i>".into()),
+        _ => Ok(title),
+    })
+}
+
+fn title_sep(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, _| text("|".into()))
+}
+
+/// `document_title_parts`: a part of its own and an empty one.
+fn title_parts(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, parts| {
+        with_members(parts, "\"ext\":\"A & B\",\"none\":\"0\"")
+    })
+}
+
+/// `document_title` before core's filters, which escape what it adds.
+fn title_text(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, title| match title {
+        Value::Text(title) => text(format!("{title} \"Wordpress\"")),
+        title => Ok(title),
+    })
+}
+
+/// `wp_robots` before core's callbacks, which take one of its directives.
+fn robots_first(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, robots| {
+        with_members(robots, "\"max-image-preview\":\"none\",\"ext-first\":true")
+    })
+}
+
+/// `wp_robots` after core's: a directive with a value, and one off.
+fn robots_last(args: Vec<Value>) -> Answer {
+    head_answer(args, |_, robots| {
+        with_members(robots, "\"ext-last\":\"yes\",\"ext-off\":false")
+    })
 }
 
 /// What the page context and the host's escaping answer on this page
@@ -1271,7 +1378,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 39] = [
+const FILTERS: [(&str, Cb, i32, u32); 45] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -1308,6 +1415,12 @@ const FILTERS: [(&str, Cb, i32, u32); 39] = [
     ("ext_slow", Cb::Slow, 10, 1),
     ("wp_sitemaps_enabled", Cb::SitemapsOff, 10, 1),
     ("ext_rewrite", Cb::RewriteRound, 10, 1),
+    ("pre_get_document_title", Cb::PreTitle, 10, 1),
+    ("document_title_separator", Cb::TitleSep, 10, 1),
+    ("document_title_parts", Cb::TitleParts, 10, 1),
+    ("document_title", Cb::TitleText, 9, 1),
+    ("wp_robots", Cb::RobotsFirst, 5, 1),
+    ("wp_robots", Cb::RobotsLast, 20, 1),
     ("the_content", Cb::ContentEarly, 9, 1),
     ("ext_core", Cb::CoreRound, 10, 1),
     ("ext_context", Cb::Context, 10, 1),
@@ -1381,6 +1494,9 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
+            hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
+        }
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;

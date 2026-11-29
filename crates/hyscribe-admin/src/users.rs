@@ -41,7 +41,7 @@ pub trait UsersSite: DashboardSite {
     fn owns_content(&self, id: u64) -> bool;
 }
 
-/// The users the list asks for.
+/// The arguments of the `WP_User_Query` the users list runs.
 pub struct UserQuery<'a> {
     /// Roles each user has.
     pub roles: &'a [String],
@@ -240,7 +240,7 @@ fn search_columns(search: &str) -> &'static [&'static str] {
 
 /// A user on the list.
 pub struct ListedUser {
-    /// The user.
+    /// The `wp_users` row, as `get_userdata()` reads it.
     pub user: User,
     /// Their `{prefix}capabilities`, as stored.
     pub capabilities: Vec<u8>,

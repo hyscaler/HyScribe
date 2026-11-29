@@ -485,6 +485,14 @@ impl hyscribe_ext::Site for Live {
         self.2.answer(call)
     }
 
+    fn context(
+        &self,
+        call: &hyscribe_ext::ContextCall,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        self.2.context(call, readable)
+    }
+
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
         let fields = lock(&self.3.0).get(group).cloned();
         fields.ok_or(format!("settings group {group} is not on this page"))

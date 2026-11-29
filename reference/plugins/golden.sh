@@ -21,9 +21,13 @@
 #   crates/hyscribe-http/tests/golden/extension-admin.tsv:
 #   variant<TAB>path<TAB>role<TAB>status<TAB>hex(page)
 # - the body tag of front end pages as a visitor with the plugin active and
-#   its page hooks on (x13hooks) or set to trap (x13fail), as
+#   its page hooks on (x13hooks) or set to trap (x13fail), and over more
+#   pages (a 404 among them) with what its page context and escaping
+#   answer (x16context, SDK 0.6), as
 #   crates/hyscribe-http/tests/golden/extension-pages.tsv:
 #   variant<TAB>path<TAB>hex(body tag)
+#   (the auth salt is the tests' by the must-use plugin hyscribe-salt.php,
+#   as the container's are random, so wp_hash() answers alike)
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -49,7 +53,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 cleanup() {
   sql < "$OPTIONS"
   rm -f "$TMP" "$TMP.h" "$NONCES" "$OPTIONS"
-  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php" "$PLUGIN"
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php" "$MU/hyscribe-salt.php" "$PLUGIN"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
@@ -82,6 +86,7 @@ state() {
     x13active | x24active) active="a:1:{i:0;s:31:\"$file\";}" ;;
     x14page) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" ;;
     x13hooks) active="a:1:{i:0;s:31:\"$file\";}" hooks=on ;;
+    x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
     x13other) active="a:1:{i:0;s:23:\"wordfence/wordfence.php\";}" ;;
@@ -181,4 +186,14 @@ for variant in x13hooks x13fail; do
     sql < "$OPTIONS"
   done
 done
+printf '%s\n' "<?php add_filter( 'salt', function ( \$salt, \$scheme ) { return 'auth' === \$scheme ? 'AUTH_KEYAUTH_SALT' : \$salt; }, 10, 2 );" |
+  "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-salt.php"
+for path in / '/?p=1' '/?page_id=2' '/?cat=1' '/?author=1' '/?s=welcome' '/?s=nothing' '/?p=999' '/?paged=2'; do
+  state x16context
+  : > "$TMP"
+  curl -s -o "$TMP" "$BASE$path"
+  printf '%s\t%s\t%s\n' x16context "$path" "$(grep -o '<body class="[^"]*">' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$PAGES"
+  sql < "$OPTIONS"
+done
+"$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-salt.php"
 wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN"

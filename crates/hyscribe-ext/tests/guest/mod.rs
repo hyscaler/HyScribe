@@ -9,8 +9,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, Found, Grants, Incoming, Message, ObjectKind, Outgoing, Post, Site,
-    ThemeCall,
+    Asset, AssetKind, Caps, ContextCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing,
+    Post, Site, ThemeCall,
 };
 use hyscribe_phpser::Value;
 
@@ -184,6 +184,9 @@ impl Site for Quiet {
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
+    fn context(&self, _: &ContextCall, _: &(dyn Fn(&str) -> bool + Sync)) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
@@ -204,7 +207,7 @@ pub fn grants() -> Grants {
             "the_content ext_trap ext_loop ext_grow ext_late ext_order ext_options ext_cron ext_echo \
              ext_meta ext_query ext_mail ext_auth ext_assets ext_fire ext_chain ext_remove ext_current \
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
-             admin_footer_text ext_transients ext_roles ext_http ext_slow",
+             admin_footer_text ext_transients ext_roles ext_http ext_slow ext_context",
         ),
         actions: names("ext_action ext_event"),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post"),

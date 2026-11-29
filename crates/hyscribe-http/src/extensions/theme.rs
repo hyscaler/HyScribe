@@ -5,18 +5,23 @@
 //! whose template tags `hyscribe_render::classic` answers, with its head
 //! and footer, the styles the extensions enqueue among them. No lock is held
 //! while a tag runs, so the hooks it fires may call back: such a call sees
-//! the page as it was before the tag.
+//! the page as it was before the tag. A block theme's page is kept too,
+//! for the extensions' `context` calls (SDK 0.6).
 
 use std::sync::{Arc, Mutex};
 
 use hyscribe_db::DbError;
-use hyscribe_ext::{Asset, AssetKind, Part, TemplateFile, ThemeCall, locate};
+use hyscribe_ext::{Asset, AssetKind, ContextCall, Part, TemplateFile, ThemeCall, locate};
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::classic::{Classic, Scope, Unserved};
+use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
+use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Request;
+use hyscribe_render::site::Site as _;
 use hyscribe_render::theme::GlobalStyles;
+use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
 
 use super::{UNSERVED, lock};
@@ -25,6 +30,38 @@ use crate::reads::Reads;
 
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
+
+/// The conditional tags and values an extension's `context` reads (SDK
+/// 0.6), answered as a theme's tags are.
+const CONDITIONALS: [&str; 14] = [
+    "is_front_page",
+    "is_home",
+    "is_singular",
+    "is_single",
+    "is_page",
+    "is_archive",
+    "is_category",
+    "is_tag",
+    "is_author",
+    "is_search",
+    "is_404",
+    "is_paged",
+    "is_rtl",
+    "in_the_loop",
+];
+const VALUES: [&str; 7] = [
+    "get_queried_object",
+    "get_queried_object_id",
+    "get_the_ID",
+    "REQUEST_URI",
+    "home_url",
+    "get_rest_url",
+    "get_locale",
+];
+
+/// What `get_the_ID()` and `in_the_loop()` answer while a block template
+/// renders, whose query loops move PHP's global post.
+const IN_BLOCKS: &str = "the global post inside a block template is not ported";
 
 /// A classic theme's state in one request.
 #[derive(Default)]
@@ -56,6 +93,8 @@ struct Page {
     enqueued: Mutex<Enqueued>,
     /// Where the head leaves the global styles, unique to the page.
     hole: String,
+    /// Whether a block theme's template is rendering.
+    blocks: Mutex<bool>,
 }
 
 struct Progress {
@@ -280,6 +319,90 @@ impl Theme {
         Ok(())
     }
 
+    /// An extension's `context` call (SDK 0.6) on the page being rendered,
+    /// a post read only of a type `readable` accepts: the conditional tags
+    /// and values as the theme's tags answer them, and the functions that
+    /// read the site; `strip_shortcodes()` on any page.
+    pub(crate) fn context(
+        &self,
+        call: &ContextCall,
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        let looping = |name: &str| ["in_the_loop", "get_the_ID"].contains(&name);
+        match call {
+            ContextCall::StripShortcodes(content, tags) => {
+                let own = tags.iter().map(String::as_bytes);
+                let tags: Vec<&[u8]> = CORE_SHORTCODE_TAGS.iter().copied().chain(own).collect();
+                Ok(Value::String(strip_shortcodes(content, &tags)))
+            }
+            ContextCall::Conditional(name, _) | ContextCall::Get(name, _)
+                if looping(name) && self.in_blocks() =>
+            {
+                Err(IN_BLOCKS.into())
+            }
+            ContextCall::Conditional(name, args) if CONDITIONALS.contains(&name.as_str()) => {
+                self.answer(&ThemeCall::Conditional(name.clone(), args.clone()))
+            }
+            ContextCall::Get(name, args) if VALUES.contains(&name.as_str()) => {
+                self.answer(&ThemeCall::Get(name.clone(), args.clone()))
+            }
+            ContextCall::Get(name, args) => self.site_value(name, args, readable),
+            ContextCall::Conditional(..) => Err(UNSERVED.into()),
+        }
+    }
+
+    /// Whether a block theme's template is rendering.
+    fn in_blocks(&self) -> bool {
+        let page = lock(&self.0).page.clone();
+        page.is_some_and(|page| *lock(&page.blocks))
+    }
+
+    /// `get_the_excerpt( $post )`, `wp_hash( $data )` and `get_avatar_url()`
+    /// on the page being rendered, read only.
+    fn site_value(
+        &self,
+        name: &str,
+        args: &[Value],
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        self.on_page(&|_, reads, page| {
+            let answer = match (name, args) {
+                ("get_the_excerpt", [id]) => {
+                    let id = u64::try_from(id.to_int()).map_err(|_| Unserved)?;
+                    let post = reads.post(id).filter(|post| readable(&post.post_type));
+                    the_excerpt(&page.site.theme, reads, &post.ok_or(Unserved)?)
+                }
+                // The `auth` scheme only: those of the login cookies and
+                // nonces are never an extension's (ADR 0022).
+                ("wp_hash", [data] | [data, Value::String(_)])
+                    if args.get(1).is_none_or(|s| s.to_php_string() == b"auth") =>
+                {
+                    let hash = reads.wp_hash(&data.to_php_string()).ok_or(Unserved)?;
+                    hash.into_bytes()
+                }
+                ("get_avatar_url", [who] | [who, Value::Array(_)]) => {
+                    let entries = match args.get(1) {
+                        Some(Value::Array(entries)) => entries.as_slice(),
+                        _ => &[],
+                    };
+                    let size = avatar_size(entries)?;
+                    let option = |name: &str| reads.option(name);
+                    match who {
+                        Value::Int(id) => {
+                            let user = u64::try_from(*id).ok().and_then(|id| reads.user(id));
+                            let user = user.ok_or(Unserved)?;
+                            avatar_url(&option, &user.email, &user_name(&user), size)
+                        }
+                        Value::String(email) => avatar_url(&option, email, b"", size),
+                        _ => return Err(Unserved),
+                    }
+                }
+                _ => return Err(Unserved),
+            };
+            Ok(Value::String(answer))
+        })
+    }
+
     /// Starts the page `request` of `site`, whose theme lists `files`, its
     /// document `title` and `global` styles: the theme's calls answer over
     /// it until [`Theme::end`].
@@ -304,7 +427,36 @@ impl Theme {
             title: title.as_bytes().to_vec(),
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
+            blocks: Mutex::new(false),
         }));
+    }
+
+    /// Starts a block theme's page `request` of `site`, its template
+    /// rendering until [`Theme::rendered`]: the extensions' `context` calls
+    /// answer over it until [`Theme::finish`].
+    pub(crate) fn begin_blocks(&self, page: (&Arc<Site>, &Request)) {
+        self.begin(page, &[], ("", None));
+        self.set_blocks(true);
+    }
+
+    /// The block template is rendered: the head, the body class and the
+    /// footer follow, as PHP prints them once its loop is over.
+    pub(crate) fn rendered(&self) {
+        self.set_blocks(false);
+    }
+
+    fn set_blocks(&self, rendering: bool) {
+        if let Some(page) = lock(&self.0).page.clone() {
+            *lock(&page.blocks) = rendering;
+        }
+    }
+
+    /// Ends a block theme's page: the first database error the extensions'
+    /// calls met, which fails the page.
+    pub(crate) fn finish(&self) -> Result<(), DbError> {
+        let page = lock(&self.0).page.take();
+        let failed = page.and_then(|page| lock(&page.progress).error.take());
+        failed.map_or(Ok(()), Err)
     }
 
     /// Ends the page with what the theme `rendered`, its late styles moved
@@ -322,6 +474,15 @@ impl Theme {
         }
         let rendered = rendered.map_err(Failed::Theme)?;
         Ok(hoist(&rendered, &page.enqueued, &page.hole))
+    }
+}
+
+/// `get_avatar_url()`'s `size`, the one argument ported, 96 by default.
+fn avatar_size(entries: &[(Key, Value)]) -> Result<i64, Unserved> {
+    match entries {
+        [] => Ok(96),
+        [(Key::String(key), size)] if key == b"size" => Ok(size.to_int()),
+        _ => Err(Unserved),
     }
 }
 

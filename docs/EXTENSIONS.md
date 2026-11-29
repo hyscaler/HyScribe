@@ -100,7 +100,7 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 
 ## SDK surface (WordPress equivalents)
 
-`hyscribe-sdk` (`crates/hyscribe-sdk`, Apache-2.0 OR MIT) is a `no_std` crate over the WIT world of ADR 0022: 0.1 since MVP 11.2, 0.2 (11.4) adding transients, roles and outbound requests, 0.3 (10.5) the `theme` world of ADR 0023 for classic themes, 0.4 (11.4) admin pages and the settings API, and 0.5 the REST routes served. A plugin implements `Plugin` (`init`, `activate`, `deactivate`, `invoke`), numbers its callbacks with `callbacks!` and exports itself with `plugin!`, which also gives the component its allocator and comparisons without `std`, so it imports nothing from WASI. The test extension in `crates/hyscribe-ext/guest` drives every call below.
+`hyscribe-sdk` (`crates/hyscribe-sdk`, Apache-2.0 OR MIT) is a `no_std` crate over the WIT world of ADR 0022: 0.1 since MVP 11.2, 0.2 (11.4) adding transients, roles and outbound requests, 0.3 (10.5) the `theme` world of ADR 0023 for classic themes, 0.4 (11.4) admin pages and the settings API, 0.5 the REST routes served, and 0.6 the page context and escaping for every extension. A plugin implements `Plugin` (`init`, `activate`, `deactivate`, `invoke`), numbers its callbacks with `callbacks!` and exports itself with `plugin!`, which also gives the component its allocator and comparisons without `std`, so it imports nothing from WASI. The test extension in `crates/hyscribe-ext/guest` drives every call below.
 
 | WordPress | HyScribe SDK |
 | --- | --- |
@@ -123,6 +123,8 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 | `get_role`, `add_role`, `remove_role`, `WP_Role::add_cap`, `WP_Role::remove_cap` | `roles::get`, `roles::add`, `roles::remove`, `roles::add_cap`, `roles::remove_cap` (SDK 0.2) |
 | `wp_safe_remote_request` | `http::send` to granted hosts, through the client of ADR 0019 (SDK 0.2) |
 | `wp_json_encode` of query variables and arguments | `json::string`, `json::object` |
+| `is_front_page`, `is_home`, `is_singular`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `get_queried_object`, `get_queried_object_id`, `get_the_ID`, `$_SERVER['REQUEST_URI']`, `home_url`, `get_rest_url`, `get_locale` | `context::is_front_page` and the rest by WordPress's names, `context::request_uri` (SDK 0.6, on a page view) |
+| `esc_html`, `esc_attr`, `esc_url`, `wp_strip_all_tags`, `strip_shortcodes`, `get_the_excerpt`, `wp_hash`, `get_avatar_url` | `format::esc_html` and the rest (SDK 0.6) |
 | `have_posts`, `the_post`, `rewind_posts`, `wp_reset_postdata`, `in_the_loop` | `template::have_posts` and the rest (SDK 0.3, themes) |
 | The conditional tags, the template tags that print and those that answer a value | `template::is`, `template::print`, `template::get`, by WordPress's name (`template::print("wp_head", &[])`) |
 | `get_header`, `get_footer`, `get_sidebar`, `get_template_part` | `template::get_header` and the rest: the template file the host found, which the theme renders itself |
@@ -147,6 +149,14 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - The page prints the string its callback answers where PHP runs `do_action( $page_hook )`, inside hs-admin's frame, as an action that prints prints it. Titles and the page's own output are the extension's markup, as in PHP, and escaping what it prints is its own; the markup of `settings_fields()` and `do_settings_sections()` is the host's, the latter handed over in pieces so the SDK runs the extension's section and field callbacks itself
 - `register_setting()` needs the option in the manifest's `options` grant, takes a group of the extension's own (none of core's Settings groups) and `type`, `label` and `description`; its sanitize callback is a filter on `sanitize_option_{$option}`. The settings page prints the group's form; its save through `options.php` (the group's nonce, `manage_options`, the sanitize filter, PHP's rows) follows in the next slice and answers 501 until then
 - Not yet: `add_users_page()` (its parent depends on the user), hidden pages without a parent, query arguments beside `page`, `add_settings_error()`, a setting's `default`, sections on core's Settings screens, other extensions' callbacks on a page's hook, and the current user and nonces through `auth` on a page
+
+### Page context and escaping (SDK 0.6)
+
+- Every extension, not only a theme, reads the page a front end request renders through the `context` interface: the conditional tags, the queried object, `get_the_ID()`, the request URI, `home_url()`, `get_rest_url()` and the locale, answered from the same request state and functions as a theme's `template` tags, so a plugin and a theme on one page see one answer. `context::get_queried_object()` answers the object's identifying fields as JSON (`ID` and `post_type`, `term_id` and `taxonomy`, or `ID` of a user), `Value::Null` for none
+- On a block theme's page, `get_the_ID()` and `in_the_loop()` answer once the template has rendered (in the head, the body class and the footer), as PHP's do after `get_the_block_template_html()`, and are refused while it renders, whose query loops move PHP's global post; on a classic theme's page they follow the theme's loop
+- `format::esc_html` and `format::esc_attr` run in the component (the SDK's own `esc_html()`, as a theme's templates escape); `esc_url` with its protocol list, `wp_strip_all_tags` and `strip_shortcodes` (core's and every active extension's shortcodes) run the host's functions; `get_the_excerpt` of a post whose type the extension may read, `get_avatar_url` of a user id or an email with its `size`, and `wp_hash` with the `auth` scheme only (never the salts of the login cookies or nonces) read the site on a page view. Nothing writes; where PHP would write a missing salt, the call fails
+- Checked against PHP through the plugin the test extension stands in for, whose `body_class` filter adds every answer on nine pages of the default install (`reference/plugins/golden.sh`, `x16context`)
+- Not yet: the page context in REST routes, hs-admin and cron, `get_the_ID()` inside a block template's query loops, the conditional tags naming a post or term, a page for posts as the queried object, `wp_hash()`'s other schemes, the `clean_url`, `rest_url` and `locale` filters, and locale switching
 
 ### REST routes (SDK 0.5)
 

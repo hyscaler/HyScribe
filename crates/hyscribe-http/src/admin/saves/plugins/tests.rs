@@ -452,6 +452,8 @@ async fn served(
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let site = site
         .with_extensions(plugins.path(), plugins.path())
+        // As PHP serves them, for the page context of an author archive.
+        .with_author_archives(true)
         .with_writer(writer);
     (std::sync::Arc::new(site), cookies, plugins)
 }
@@ -650,8 +652,8 @@ fn body_tag(page: &str) -> String {
 }
 
 /// `reference/plugins/golden.sh`'s body tag of the front end `path` in
-/// `variant`: the page hooks on (`x13hooks`), or set to trap (`x13fail`),
-/// which is the page they do not change.
+/// `variant`: the page hooks on (`x13hooks`), set to trap (`x13fail`),
+/// which is the page they do not change, or the page context (`x16context`).
 fn php_body(variant: &str, path: &str) -> String {
     let golden = include_str!("../../../../tests/golden/extension-pages.tsv");
     let start = format!("{variant}\t{path}\t");
@@ -756,6 +758,22 @@ async fn the_extension_runs_as_its_hooks_say() {
         (home, single),
         (php_body("x13hooks", "/"), php_body("x13hooks", "/?p=1"))
     );
+    // What its page context and escaping answer (SDK 0.6), page by page.
+    hooks("context").await;
+    let pages = [
+        "/",
+        "/?p=1",
+        "/?page_id=2",
+        "/?cat=1",
+        "/?author=1",
+        "/?s=welcome",
+        "/?s=nothing",
+        "/?p=999",
+        "/?paged=2",
+    ];
+    for path in pages {
+        assert_eq!(front(path).await, php_body("x16context", path), "{path}");
+    }
     hooks("trap").await;
     for _ in 0..3 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));

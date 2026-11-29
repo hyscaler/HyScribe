@@ -3,6 +3,13 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-28: Page context and escaping for plugins (SDK 0.6)
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md), amendment): SDK 0.6 (`hyscribe:sdk@0.6.0`) adds the `context` interface to the `plugin` world, by name as `template` is, so a ported plugin reads the page it runs on: the conditional tags, the queried object's identifying fields, `get_the_ID()`, the request URI, `home_url()`, `get_rest_url()` and `get_locale()`. They are answered from the theme interface's own request state and `hyscribe_render::classic`, now kept for a block theme's page too; on a block theme's page `get_the_ID()` and `in_the_loop()` are refused while the template renders, whose loops move PHP's global post
+- Escaping: `esc_html()` and `esc_attr()` run in the component (the SDK's own escaper, out of the `theme` feature); `esc_url()` with its protocols, `wp_strip_all_tags()`, `strip_shortcodes()`, `get_the_excerpt()` (a post of a type the extension may read), `get_avatar_url()` and `wp_hash()` are the host's, as the SDK cannot carry AGPL code. `wp_hash()` serves the `auth` scheme only: the salts of the login cookies and nonces are never an extension's, and nothing is written where PHP would store a missing salt
+- Found on the way, for themes too: a conditional tag naming a post, term or taxonomy (`is_page( 'about' )`) was answered as if it named none, and now answers not served; `is_paged()` was true on a 404, which `set_404()` clears
+- Tested against PHP 7.1.3 through the plugin the test extension stands in for: in its new `context` state its `body_class` filter adds every answer, recorded on nine pages (front page, post, page, category, author, two searches, two 404s) with the oracle's auth salt fixed by a must-use plugin, all matching
+
 ## 2026-11-28: v0.2.0-rc.2 in place of rc.1
 
 - The `v0.2.0-rc.1` tag's CI stopped at the format check (one line of the registry's version reader), before any build or release; nothing was published from it. The tag is kept and the candidate is tagged again as `v0.2.0-rc.2` from the fixed `main`, with no other change.

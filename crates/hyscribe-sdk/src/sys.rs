@@ -812,10 +812,21 @@ pub mod template {
         live("template.in-the-loop", |state| state.in_loop).unwrap_or_default()
     }
 
-    pub fn conditional(name: &str, _: &[Wire]) -> Result<bool, SdkError> {
-        let held = live("template.conditional", |state| {
+    pub fn conditional(name: &str, args: &[Wire]) -> Result<bool, SdkError> {
+        held_conditional("template.conditional", name, args)
+    }
+
+    /// Whether the conditional tag `name` with `args` is held true, by its
+    /// name and arguments as [`held`] keys them or by its name, for `call`.
+    pub(super) fn held_conditional(
+        call: &str,
+        name: &str,
+        args: &[Wire],
+    ) -> Result<bool, SdkError> {
+        let given = format!("{name}{:?}", super::values(args));
+        let held = live(call, |state| {
             let served = !state.refused.contains(name);
-            served.then(|| state.conditionals.contains(name))
+            served.then(|| state.conditionals.contains(&given) || state.conditionals.contains(name))
         })?;
         held.ok_or_else(|| unserved(name))
     }
@@ -842,7 +853,12 @@ pub mod template {
     }
 
     pub fn get(name: &str, args: &[Wire]) -> Result<Wire, SdkError> {
-        let value = live("template.get", |state| held(&state.values, name, args))?;
+        held_value("template.get", name, args)
+    }
+
+    /// The value held for `name` with `args`, for the call `call`.
+    pub(super) fn held_value(call: &str, name: &str, args: &[Wire]) -> Result<Wire, SdkError> {
+        let value = live(call, |state| held(&state.values, name, args))?;
         value
             .map(|value| value.__to_wit())
             .ok_or_else(|| unserved(name))
@@ -858,6 +874,22 @@ pub mod template {
             candidates.into_iter().find(listed)
         });
         found.ok().flatten()
+    }
+}
+
+pub mod context {
+    //! `context` (SDK 0.6): answered from the answers held for `template`'s
+    //! tags, the host's escaping and text functions among them.
+
+    use super::template::{held_conditional, held_value};
+    use super::types::{SdkError, Value as Wire};
+
+    pub fn conditional(name: &str, args: &[Wire]) -> Result<bool, SdkError> {
+        held_conditional("context.conditional", name, args)
+    }
+
+    pub fn get(name: &str, args: &[Wire]) -> Result<Wire, SdkError> {
+        held_value("context.get", name, args)
     }
 }
 

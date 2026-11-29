@@ -17,10 +17,10 @@ use hyscribe_render::{
 
 use crate::admin_bar::{BarSite, html_excerpt};
 use crate::dashboard::{CommentCounts, DashboardSite, RecentComment, approved_of};
-use crate::list_table::{Column, Order, Sort, View, bulk_actions, column_headers, pagination};
+use crate::list_table::{Column, Order, Paging, Sort, View, bulk_actions, column_headers};
 use crate::list_table::{
-    nonce_url, pagenum, screen_options, search_box, table_description, views, without_referer,
-    wp_nonce_field,
+    nonce_url, ordered_search_box, pagenum, screen_options, search_subtitle, slashed,
+    table_description, views, without_referer, wp_nonce_field,
 };
 use crate::media::image::response_thumbnail;
 use crate::menu::{Screen, esc_link, link};
@@ -990,6 +990,237 @@ pub fn ajax_row(site: &dyn CommentsSite, row: &RecentComment, post: u64) -> Stri
     listing.row(row, &mut 0)
 }
 
+/// One page of the comments a list found.
+struct Found<'a> {
+    items: &'a [RecentComment],
+    /// The rows past the page, which replace those acted on.
+    extra: &'a [RecentComment],
+    paging: Paging,
+}
+
+impl Listing<'_> {
+    /// `get_column_count()`: the columns not hidden.
+    fn column_count(&self) -> usize {
+        self.columns
+            .iter()
+            .filter(|column| !self.hidden.contains(&column.key))
+            .count()
+    }
+}
+
+/// `get_bulk_actions()` of `view`, none for those who may not moderate.
+fn comment_bulk_actions(site: &dyn CommentsSite, view: &str) -> Vec<(&'static str, &'static str)> {
+    let moderate = site.can("moderate_comments");
+    let delete = matches!(view, "spam" | "trash") || !site.uses_trash();
+    [
+        ("unapprove", "Unapprove", matches!(view, "all" | "approved")),
+        ("approve", "Approve", matches!(view, "all" | "moderated")),
+        ("spam", "Mark as spam", !matches!(view, "mine" | "spam")),
+        ("untrash", "Restore", view == "trash"),
+        ("unspam", "Not spam", view == "spam"),
+        ("delete", "Delete permanently", delete),
+        ("trash", "Move to Trash", !delete),
+    ]
+    .into_iter()
+    .filter(|(_, _, offered)| moderate && *offered)
+    .map(|(action, label, _)| (action, label))
+    .collect()
+}
+
+/// `extra_tablenav()`: the comment type filter's options, for the types the
+/// site has comments of, `kind` selected.
+fn type_options(site: &dyn CommentsSite, kind: &str) -> String {
+    [("comment", "Comments"), ("pings", "Pings")]
+        .iter()
+        .filter(|(value, _)| site.has_comments(&comment_types(value)))
+        .map(|(value, label)| {
+            let selected = crate::list_table::selected(kind == *value);
+            format!("\t<option value='{value}'{selected}>{label}</option>\n")
+        })
+        .collect()
+}
+
+/// `extra_tablenav()`: the button that empties a spam or trashed list.
+fn empty_all_button(site: &dyn CommentsSite, view: &str, request_uri: &str) -> String {
+    if !(site.can("moderate_comments") && matches!(view, "spam" | "trash")) {
+        return String::new();
+    }
+    format!(
+        "{}<input type=\"submit\" name=\"delete_all\" id=\"delete_all\" class=\"button apply\" value=\"{}\"  />",
+        wp_nonce_field(site, "bulk-destroy", "_destroy_nonce", request_uri),
+        if view == "spam" {
+            "Empty Spam"
+        } else {
+            "Empty Trash"
+        }
+    )
+}
+
+/// `WP_Comments_List_Table::display()`: the table of `found` in `mode`, its
+/// nonces and its navigation above and below.
+fn list_table(
+    listing: &Listing<'_>,
+    args: &CommentArgs,
+    request: &Request<'_>,
+    found: &Found<'_>,
+    kind: &str,
+    mode: &str,
+) -> String {
+    let site = listing.site;
+    let view = listing.view;
+    let mut index = 0;
+    let rows: String = found
+        .items
+        .iter()
+        .map(|row| listing.row(row, &mut index))
+        .collect();
+    let extra_rows: String = found
+        .extra
+        .iter()
+        .map(|row| listing.row(row, &mut index))
+        .collect();
+    let none = format!(
+        "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{}\">{}</td></tr>",
+        listing.column_count(),
+        match view {
+            "moderated" => "No comments awaiting moderation.",
+            "trash" => "No comments found in Trash.",
+            _ => "No comments found.",
+        }
+    );
+    let empty = found.items.is_empty();
+    let rows = if empty { none.clone() } else { rows };
+    let extra_rows = if found.extra.is_empty() {
+        none
+    } else {
+        extra_rows
+    };
+    let actions = comment_bulk_actions(site, view);
+    let types = type_options(site, kind);
+    let field = |name: &str, action: &str| wp_nonce_field(site, action, name, request.uri);
+    let destroy = empty_all_button(site, view, request.uri);
+    let tablenav = |which: &str| {
+        if empty {
+            return String::new();
+        }
+        let extra = if which == "top" {
+            format!(
+                "<label class=\"screen-reader-text\" for=\"filter-by-comment-type\">Filter by comment type</label><select id=\"filter-by-comment-type\" name=\"comment_type\">\t<option value=''>All comment types</option>{types}</select><input type=\"submit\" name=\"filter_action\" id=\"post-query-submit\" class=\"button button-compact\" value=\"Filter\"  />"
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions\">\n\t\t\t{}\t\t</div>\n\t\t<div class=\"alignleft actions\">{extra}{destroy}</div>{}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
+            bulk_actions(which, &actions),
+            found
+                .paging
+                .nav(which, "Comments list navigation", request.canonical)
+        )
+    };
+    let order = Order {
+        orderby: args.orderby.as_deref(),
+        desc: args.order.as_deref() == Some("desc"),
+    };
+    let unpaged = crate::list_table::columns_url(request.origin, request.uri);
+    // The initial view is ordered by a date no column shows.
+    let caption = if args.orderby.is_none() {
+        "<caption class=\"screen-reader-text\">Ordered by Comment Date, descending.</caption>"
+            .into()
+    } else {
+        table_description(listing.columns, &order)
+    };
+    format!(
+        "{}{}{}<h2 class='screen-reader-text'>Comments list</h2><table class=\"wp-list-table widefat fixed striped {} comments\">\n\t\t{caption}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-comment-list\" data-wp-lists=\"list:comment\">\n\t\t{rows}\t</tbody>\n\n\t<tbody id=\"the-extra-comment-list\" data-wp-lists=\"list:comment\" style=\"display: none;\">\n\t\t{extra_rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t{}",
+        field(
+            "_ajax_fetch_list_nonce",
+            "fetch-list-WP_Comments_List_Table"
+        ),
+        if empty {
+            String::new()
+        } else {
+            field("_wpnonce", "bulk-comments")
+        },
+        tablenav("top"),
+        esc_attr(format!("table-view-{mode}").as_bytes()),
+        column_headers(listing.columns, listing.hidden, &order, &unpaged, 1, true),
+        column_headers(listing.columns, listing.hidden, &order, &unpaged, 2, false),
+        tablenav("bottom")
+    )
+}
+
+/// The post a list is limited to, as the heading, the title and the toolbar
+/// name it.
+struct ListedPost {
+    /// `_draft_or_post_title()` cut to 50 characters; `None` for every post.
+    name: Option<String>,
+    heading: String,
+    /// The link to the post on the site, beside the heading.
+    view_link: String,
+    /// `wp_admin_bar_edit_menu()`'s View link, for a post the user may read.
+    bar_view: Option<(&'static str, String)>,
+}
+
+impl ListedPost {
+    /// The post `post_id` names, 0 for every post.
+    fn new(site: &dyn CommentsSite, post_id: u64) -> Self {
+        let post = if post_id == 0 {
+            None
+        } else {
+            site.post(post_id)
+        };
+        // `_draft_or_post_title()` and its editor's link.
+        let listed = (post_id > 0).then(|| {
+            let title = post.as_ref().map(|post| esc_html(&admin_title(post)));
+            let title = title
+                .filter(|title| !is_empty_string(title.as_bytes()))
+                .unwrap_or_else(|| "(no title)".into());
+            let edit = post
+                .as_ref()
+                .filter(|post| site.can_post("edit_post", post))
+                .map_or_else(String::new, |post| edit_link(site, post));
+            (edit, html_excerpt(&title, 50, "&hellip;"))
+        });
+        let heading = match &listed {
+            Some((edit, name)) => {
+                format!("Comments on &#8220;<a href=\"{edit}\">{name}</a>&#8221;")
+            }
+            None => "Comments".into(),
+        };
+        let viewed = post
+            .as_ref()
+            .map(|post| (post, view_item(&post.post_type), site.permalink(post)));
+        let view_link = viewed
+            .as_ref()
+            .map_or_else(String::new, |(_, label, href)| {
+                format!("<a href=\"{href}\" class=\"comments-view-item-link\">{label}</a>")
+            });
+        let bar_view = viewed
+            .filter(|(post, ..)| site.can_post("read_post", post))
+            .map(|(_, label, href)| (label, href));
+        ListedPost {
+            name: listed.map(|(_, name)| name),
+            heading,
+            view_link,
+            bar_view,
+        }
+    }
+}
+
+/// The screen's title: the comments awaiting moderation, and the post
+/// `name` of a list limited to one.
+fn screen_title(name: Option<&str>, moderated: u64) -> String {
+    match name {
+        None if moderated > 0 => format!("Comments ({})", number_format(moderated)),
+        None => "Comments".into(),
+        Some(name) if moderated > 0 => format!(
+            "Comments ({}) on &#8220;{name}&#8221;",
+            number_format(moderated)
+        ),
+        Some(name) => format!("Comments on &#8220;{name}&#8221;"),
+    }
+}
+
 /// `edit-comments.php`: the comments `args` ask for, in the view mode of
 /// `settings` (the cookie) or the user's; `None` where PHP fails.
 pub fn edit_comments(
@@ -998,16 +1229,10 @@ pub fn edit_comments(
     settings: Option<&str>,
     request: &Request,
 ) -> Option<Answer> {
-    let &Request {
-        canonical,
-        origin,
-        uri: request_uri,
-        browser,
-    } = request;
     if args.sent_back {
         // The menu turns away who may not edit posts before the screen runs.
         return Some(if site.can("edit_posts") {
-            Answer::Redirect(without_referer(request_uri))
+            Answer::Redirect(without_referer(request.uri))
         } else {
             Answer::from_page(None)
         });
@@ -1027,19 +1252,13 @@ pub fn edit_comments(
     } else {
         site.comment_counts()
     };
-    // The type, search and order as requested, slashed.
-    let slashed = |value: &Option<String>| {
-        String::from_utf8_lossy(&addslashes(value.as_deref().unwrap_or_default().as_bytes()))
-            .into_owned()
-    };
-    let kind = slashed(&args.kind);
+    let kind = slashed(args.kind.as_deref());
     let kind = if is_empty_string(kind.as_bytes()) || kind == "note" {
         String::new()
     } else {
         kind
     };
-    let search = slashed(&args.search);
-    let (orderby, order_arg) = (slashed(&args.orderby), slashed(&args.order));
+    let search = slashed(args.search.as_deref());
     // A few more than a page, for the rows that replace those acted on.
     let (found, total) = site.list_comments(&CommentQuery {
         approved,
@@ -1058,7 +1277,7 @@ pub fn edit_comments(
     let pages = total.div_ceil(per_page);
     if pages > 0 && page > pages {
         let last = pages.to_string();
-        let to = add_query_arg(&[(b"paged", Some(last.as_bytes()))], request_uri.as_bytes());
+        let to = add_query_arg(&[(b"paged", Some(last.as_bytes()))], request.uri.as_bytes());
         return Some(Answer::Redirect(String::from_utf8_lossy(&to).into_owned()));
     }
     let notice = moderation_notice(site, args)?;
@@ -1069,11 +1288,6 @@ pub fn edit_comments(
     let columns = columns(post_id == 0);
     let hidden = hidden_columns(site, "edit-comments");
     let hidden_keys: Vec<&str> = hidden.iter().map(String::as_str).collect();
-    // `get_column_count()`: the columns not hidden.
-    let visible = columns
-        .iter()
-        .filter(|column| !hidden_keys.contains(&column.key))
-        .count();
     let listing = Listing {
         site,
         columns: &columns,
@@ -1081,135 +1295,22 @@ pub fn edit_comments(
         excerpt: mode == "excerpt",
         view,
     };
-    let mut index = 0;
-    let rows: String = items
-        .iter()
-        .map(|row| listing.row(row, &mut index))
-        .collect();
-    let extra_rows: String = extra
-        .iter()
-        .map(|row| listing.row(row, &mut index))
-        .collect();
-    let none = format!(
-        "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"{visible}\">{}</td></tr>",
-        match view {
-            "moderated" => "No comments awaiting moderation.",
-            "trash" => "No comments found in Trash.",
-            _ => "No comments found.",
-        }
-    );
-    let empty = items.is_empty();
-    let rows = if empty { none.clone() } else { rows };
-    let extra_rows = if extra.is_empty() { none } else { extra_rows };
-    let moderate = site.can("moderate_comments");
-    let delete = matches!(view, "spam" | "trash") || !site.uses_trash();
-    // `get_bulk_actions()`, none for those who may not moderate.
-    let actions: Vec<(&str, &str)> = [
-        ("unapprove", "Unapprove", matches!(view, "all" | "approved")),
-        ("approve", "Approve", matches!(view, "all" | "moderated")),
-        ("spam", "Mark as spam", !matches!(view, "mine" | "spam")),
-        ("untrash", "Restore", view == "trash"),
-        ("unspam", "Not spam", view == "spam"),
-        ("delete", "Delete permanently", delete),
-        ("trash", "Move to Trash", !delete),
-    ]
-    .into_iter()
-    .filter(|(_, _, offered)| moderate && *offered)
-    .map(|(action, label, _)| (action, label))
-    .collect();
-    let types: String = [("comment", "Comments"), ("pings", "Pings")]
-        .iter()
-        .filter(|(value, _)| site.has_comments(&comment_types(value)))
-        .map(|(value, label)| {
-            let selected = crate::list_table::selected(kind == *value);
-            format!("\t<option value='{value}'{selected}>{label}</option>\n")
-        })
-        .collect();
-    let field = |name: &str, action: &str| wp_nonce_field(site, action, name, request_uri);
-    // `extra_tablenav()`: a spam or trashed list can be emptied.
-    let destroy = if moderate && matches!(view, "spam" | "trash") {
-        format!(
-            "{}<input type=\"submit\" name=\"delete_all\" id=\"delete_all\" class=\"button apply\" value=\"{}\"  />",
-            field("_destroy_nonce", "bulk-destroy"),
-            if view == "spam" {
-                "Empty Spam"
-            } else {
-                "Empty Trash"
-            }
-        )
-    } else {
-        String::new()
+    let found = Found {
+        items,
+        extra,
+        paging: Paging { total, pages, page },
     };
-    let tablenav = |which: &str| {
-        if empty {
-            return String::new();
-        }
-        let extra = if which == "top" {
-            format!(
-                "<label class=\"screen-reader-text\" for=\"filter-by-comment-type\">Filter by comment type</label><select id=\"filter-by-comment-type\" name=\"comment_type\">\t<option value=''>All comment types</option>{types}</select><input type=\"submit\" name=\"filter_action\" id=\"post-query-submit\" class=\"button button-compact\" value=\"Filter\"  />"
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions\">\n\t\t\t{}\t\t</div>\n\t\t<div class=\"alignleft actions\">{extra}{destroy}</div>{}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
-            bulk_actions(which, &actions),
-            pagination(
-                which,
-                "Comments list navigation",
-                total,
-                pages,
-                page,
-                canonical
-            )
-        )
-    };
-    let order = Order {
-        orderby: args.orderby.as_deref(),
-        desc: args.order.as_deref() == Some("desc"),
-    };
-    let unpaged = crate::list_table::columns_url(origin, request_uri);
-    // The initial view is ordered by a date no column shows.
-    let caption = if args.orderby.is_none() {
-        "<caption class=\"screen-reader-text\">Ordered by Comment Date, descending.</caption>"
-            .into()
-    } else {
-        table_description(&columns, &order)
-    };
-    let list = format!(
-        "{}{}{}<h2 class='screen-reader-text'>Comments list</h2><table class=\"wp-list-table widefat fixed striped {} comments\">\n\t\t{caption}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-comment-list\" data-wp-lists=\"list:comment\">\n\t\t{rows}\t</tbody>\n\n\t<tbody id=\"the-extra-comment-list\" data-wp-lists=\"list:comment\" style=\"display: none;\">\n\t\t{extra_rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t{}",
-        field(
-            "_ajax_fetch_list_nonce",
-            "fetch-list-WP_Comments_List_Table"
-        ),
-        if empty {
-            String::new()
-        } else {
-            field("_wpnonce", "bulk-comments")
-        },
-        tablenav("top"),
-        esc_attr(format!("table-view-{mode}").as_bytes()),
-        column_headers(&columns, &hidden_keys, &order, &unpaged, 1, true),
-        column_headers(&columns, &hidden_keys, &order, &unpaged, 2, false),
-        tablenav("bottom")
-    );
+    let list = list_table(&listing, args, request, &found, &kind, &mode);
     // `current_time( 'mysql', true )`.
     let now = site.clock().1;
     let requested = args.search.as_deref().unwrap_or_default();
-    let search_box = if empty && is_empty_string(requested.as_bytes()) {
-        String::new()
-    } else {
-        let fields = [("orderby", orderby.as_str()), ("order", order_arg.as_str())];
-        search_box("Search Comments", "comment", requested, &fields)
-    };
-    let subtitle = if requested.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<span class=\"subtitle\">Search results for: <strong>{}</strong></span>",
-            esc_html(requested.as_bytes())
-        )
-    };
+    let search_box = ordered_search_box(
+        ("Search Comments", "comment"),
+        requested,
+        (args.orderby.as_deref(), args.order.as_deref()),
+        items.is_empty(),
+    );
+    let subtitle = search_subtitle(requested);
     // `absint()` of the page asked for, which may be 0.
     let paged = args.paged.as_deref().map_or_else(String::new, |paged| {
         format!(
@@ -1217,57 +1318,28 @@ pub fn edit_comments(
             Value::String(paged.into()).to_int().unsigned_abs()
         )
     });
-    let listed_post = if post_id == 0 {
-        None
-    } else {
-        site.post(post_id)
-    };
-    // `_draft_or_post_title()` cut to 50 characters, and its editor's link.
-    let listed = (post_id > 0).then(|| {
-        let title = listed_post
-            .as_ref()
-            .map(|post| esc_html(&admin_title(post)));
-        let title = title
-            .filter(|title| !is_empty_string(title.as_bytes()))
-            .unwrap_or_else(|| "(no title)".into());
-        let edit = listed_post
-            .as_ref()
-            .filter(|post| site.can_post("edit_post", post))
-            .map_or_else(String::new, |post| edit_link(site, post));
-        (edit, html_excerpt(&title, 50, "&hellip;"))
-    });
-    let heading = match &listed {
-        Some((edit, name)) => {
-            format!("Comments on &#8220;<a href=\"{edit}\">{name}</a>&#8221;")
-        }
-        None => "Comments".into(),
-    };
-    let viewed = listed_post
-        .as_ref()
-        .map(|post| (post, view_item(&post.post_type), site.permalink(post)));
-    let view_link = viewed
-        .as_ref()
-        .map_or_else(String::new, |(_, label, href)| {
-            format!("<a href=\"{href}\" class=\"comments-view-item-link\">{label}</a>")
-        });
-    // `wp_admin_bar_edit_menu()`'s View link, for a post the user may read.
-    let bar_view = viewed
-        .filter(|(post, ..)| site.can_post("read_post", post))
-        .map(|(_, label, href)| (label, href));
+    let listed = ListedPost::new(site, post_id);
     let post_field = if post_id > 0 {
         format!("<input type=\"hidden\" name=\"p\" value=\"{post_id}\" />\n")
     } else {
         String::new()
     };
     let content = format!(
-        "\n<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{heading}</h1>\n\n{view_link}{subtitle}\n<hr class=\"wp-header-end\">\n\n{notice}\n{}\n<form id=\"comments-form\" method=\"get\">\n\n{}\n{post_field}<input type=\"hidden\" name=\"comment_status\" value=\"{view}\" />\n<input type=\"hidden\" name=\"pagegen_timestamp\" value=\"{}\" />\n\n<input type=\"hidden\" name=\"_total\" value=\"{total}\" />\n<input type=\"hidden\" name=\"_per_page\" value=\"{per_page}\" />\n<input type=\"hidden\" name=\"_page\" value=\"{page}\" />\n\n{paged}\n{list}</form>\n</div>\n\n<div id=\"ajax-response\"></div>\n\n{}\t",
+        "\n<div class=\"wrap\">\n<h1 class=\"wp-heading-inline\">\n{}</h1>\n\n{}{subtitle}\n<hr class=\"wp-header-end\">\n\n{notice}\n{}\n<form id=\"comments-form\" method=\"get\">\n\n{search_box}\n{post_field}<input type=\"hidden\" name=\"comment_status\" value=\"{view}\" />\n<input type=\"hidden\" name=\"pagegen_timestamp\" value=\"{}\" />\n\n<input type=\"hidden\" name=\"_total\" value=\"{total}\" />\n<input type=\"hidden\" name=\"_per_page\" value=\"{per_page}\" />\n<input type=\"hidden\" name=\"_page\" value=\"{page}\" />\n\n{paged}\n{list}</form>\n</div>\n\n<div id=\"ajax-response\"></div>\n\n{}\t",
+        listed.heading,
+        listed.view_link,
         views(
             "Filter comments list",
             &comment_views(site, counts, view, &kind, post_id)
         ),
-        search_box,
         date::format_unix("Y-m-d H:i:s", now, Zone::Utc),
-        comment_reply(site, Some(visible), (true, "detail"), -1, true)
+        comment_reply(
+            site,
+            Some(listing.column_count()),
+            (true, "detail"),
+            -1,
+            true
+        )
     );
     let screen_options = screen_options(
         &columns,
@@ -1277,6 +1349,24 @@ pub fn edit_comments(
         &view_mode_fields(&mode),
         site.nonce("screen-options-nonce"),
     );
+    let title = screen_title(listed.name.as_deref(), counts.moderated);
+    let view = listed
+        .bar_view
+        .as_ref()
+        .map(|(label, href)| (*label, href.as_str()));
+    let page = comments_page(site, request, &content, &screen_options, &title, view);
+    Some(Answer::from_page(page))
+}
+
+/// The admin page of the comments list around `content`.
+fn comments_page(
+    site: &dyn CommentsSite,
+    request: &Request<'_>,
+    content: &str,
+    screen_options: &str,
+    title: &str,
+    view: Option<(&str, &str)>,
+) -> Option<String> {
     let help = [
         HelpTab {
             id: "overview",
@@ -1289,16 +1379,6 @@ pub fn edit_comments(
             content: HELP_MODERATING,
         },
     ];
-    let moderated = counts.moderated;
-    let title = match &listed {
-        None if moderated > 0 => format!("Comments ({})", number_format(moderated)),
-        None => "Comments".into(),
-        Some((_, name)) if moderated > 0 => format!(
-            "Comments ({}) on &#8220;{name}&#8221;",
-            number_format(moderated)
-        ),
-        Some((_, name)) => format!("Comments on &#8220;{name}&#8221;"),
-    };
     // `enqueue_comment_hotkeys_js()`: for a user who turned shortcuts on.
     let shortcuts = site.user_option("comment_shortcuts").as_deref() == Some(b"true");
     let scripts: &[&str] = if shortcuts {
@@ -1316,10 +1396,10 @@ pub fn edit_comments(
             plugin_page: None,
         },
         id: "edit-comments",
-        title: &title,
+        title,
         help: &help,
         sidebar: HELP_SIDEBAR,
-        screen_options: &screen_options,
+        screen_options,
         styles: &[],
         scripts,
         late_scripts: &["quicktags", "wplink", "jquery-ui-autocomplete"],
@@ -1330,14 +1410,12 @@ pub fn edit_comments(
         // `_js_vars()` of the list table, which loads its pages by Ajax.
         admin_footer: "<script>list_args = {\"class\":\"WP_Comments_List_Table\",\"screen\":{\"id\":\"edit-comments\",\"base\":\"edit-comments\"}};</script>\n",
         footer_scripts: &editor_footer(site),
-        content: &content,
-        canonical,
-        origin,
-        view: bar_view
-            .as_ref()
-            .map(|(label, href)| (*label, href.as_str())),
+        content,
+        canonical: request.canonical,
+        origin: request.origin,
+        view,
     };
-    Some(Answer::from_page(admin_page(site, &page, browser)))
+    admin_page(site, &page, request.browser)
 }
 
 #[cfg(test)]

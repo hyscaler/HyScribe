@@ -3,7 +3,9 @@
 //! `WP_List_Table`: the parts every admin list shares.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
-use hyscribe_phpser::{Value, add_query_arg, is_empty_string, remove_query_arg, stripslashes};
+use hyscribe_phpser::{
+    Value, add_query_arg, addslashes, is_empty_string, remove_query_arg, stripslashes,
+};
 use hyscribe_render::date::MONTHS;
 use hyscribe_render::number_format;
 
@@ -52,6 +54,57 @@ pub fn view_list(views: &[View]) -> String {
     format!(
         "<ul class='subsubsub'>\n{}</li>\n</ul>",
         links.join(" |</li>\n")
+    )
+}
+
+/// `addslashes()` of a request argument, empty when it is missing.
+pub(crate) fn slashed(value: Option<&str>) -> String {
+    String::from_utf8_lossy(&addslashes(value.unwrap_or_default().as_bytes())).into_owned()
+}
+
+/// [`search_box`] of the search `requested` with the order as requested,
+/// slashed; a list left empty by no search goes without it.
+pub(crate) fn ordered_search_box(
+    (label, input_id): (&str, &str),
+    requested: &str,
+    (orderby, order): (Option<&str>, Option<&str>),
+    empty: bool,
+) -> String {
+    if empty && is_empty_string(requested.as_bytes()) {
+        return String::new();
+    }
+    let (orderby, order) = (slashed(orderby), slashed(order));
+    search_box(
+        label,
+        input_id,
+        requested,
+        &[("orderby", orderby.as_str()), ("order", order.as_str())],
+    )
+}
+
+/// The heading's subtitle naming `get_search_query()` of `search`, the query
+/// var without line breaks; empty for none.
+pub(crate) fn query_subtitle(search: &str) -> String {
+    if search.is_empty() {
+        return String::new();
+    }
+    // `parse_query()` empties a search over 1600 bytes.
+    let shown = if search.len() > 1600 {
+        String::new()
+    } else {
+        esc_attr(search.replace(['\r', '\n'], "").as_bytes())
+    };
+    format!("<span class=\"subtitle\">Search results for: <strong>{shown}</strong></span>")
+}
+
+/// The heading's subtitle naming the search `requested`, empty for none.
+pub(crate) fn search_subtitle(requested: &str) -> String {
+    if requested.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<span class=\"subtitle\">Search results for: <strong>{}</strong></span>",
+        esc_html(requested.as_bytes())
     )
 }
 
@@ -219,6 +272,22 @@ pub fn months_dropdown(months: &[(u32, u32)], m: &str, filter_label: &str) -> St
     }
     out.push_str("\t\t</select>\n\t\t");
     out
+}
+
+/// Where a page of a list stands: the items found, the pages and the page
+/// shown.
+#[derive(Clone, Copy)]
+pub(crate) struct Paging {
+    pub(crate) total: u64,
+    pub(crate) pages: u64,
+    pub(crate) page: u64,
+}
+
+impl Paging {
+    /// [`pagination`] of this page of `url` under `heading`.
+    pub(crate) fn nav(self, which: &str, heading: &str, url: &str) -> String {
+        pagination(which, heading, self.total, self.pages, self.page, url)
+    }
 }
 
 /// `pagination( $which )`: `total` items over `pages` pages, page `current`

@@ -74,9 +74,10 @@ fn finish(
         _ => u64::try_from(plan.previous.to_int()).unwrap_or_default(),
     };
     let fields = fields_for_response(params, PROPERTIES);
-    let data = match is_field_included("id", &fields) {
-        true => object([("id", int(id))]),
-        false => Value::Array(Vec::new()),
+    let data = if is_field_included("id", &fields) {
+        object([("id", int(id))])
+    } else {
+        Value::Array(Vec::new())
     };
     let mut response = Response::new(data, 200);
     if links_wanted(&fields) {

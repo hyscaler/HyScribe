@@ -34,9 +34,10 @@ fn files() -> Vec<(String, Vec<u8>, Vec<u8>)> {
 /// What `wp_generate_attachment_metadata()` reads a file with, by its name.
 fn read(name: &str, bytes: &[u8]) -> Result<Vec<Entry>, Unported> {
     let video = wp_check_filetype(name, false).is_some_and(|(_, kind)| kind.starts_with("video/"));
-    match video {
-        true => wp_read_video_metadata(bytes),
-        false => wp_read_audio_metadata(bytes, b""),
+    if video {
+        wp_read_video_metadata(bytes)
+    } else {
+        wp_read_audio_metadata(bytes, b"")
     }
 }
 

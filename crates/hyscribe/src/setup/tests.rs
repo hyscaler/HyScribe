@@ -433,7 +433,9 @@ fn unreachable_databases_are_reported() {
 
 #[test]
 fn unsupported_db_versions_are_refused() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let install = Install::new(Some(&wp_config_for("wordpress_saves", true, "")));
     let newer = |version: &str| {
         format!(
@@ -462,7 +464,9 @@ fn unsupported_db_versions_are_refused() {
 
 #[test]
 fn myisam_tables_refuse_primary_mode() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     saves_with(&["ALTER TABLE wp_links ENGINE=MyISAM".into()]);
     let install = Install::new(Some(&wp_config_for("wordpress_saves", true, "")));
     let refused = "writes refused: wp_links uses the MyISAM engine, which cannot roll back, so \
@@ -862,7 +866,9 @@ fn good_site(password: &str) -> String {
 
 #[test]
 fn a_new_site_is_installed_in_an_empty_database() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     empty_saves();
     let install = Install::new(Some(&wp_config("")));
     let ran = wizard(
@@ -910,7 +916,9 @@ fn a_new_site_is_installed_in_an_empty_database() {
 
 #[test]
 fn a_made_password_is_shown_once_and_works() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     empty_saves();
     let install = Install::new(None);
     // Discouraging search engines, at another address, in another prefix.
@@ -944,7 +952,9 @@ fn a_made_password_is_shown_once_and_works() {
 
 #[test]
 fn a_new_site_asks_again_after_a_refusal() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     empty_saves();
     let install = Install::new(None);
     let refused = "T\nbad/name\npw\npw\na@b.co\n\n\n";
@@ -977,7 +987,9 @@ fn a_new_site_asks_again_after_a_refusal() {
 
 #[test]
 fn a_new_site_is_not_installed_over_tables() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     saves_with(&[]);
     let install = Install::new(None);
     let ran = wizard(&install.home, &new_site_answers("", "", &good_site("pw")));
@@ -997,7 +1009,9 @@ fn a_new_site_is_not_installed_over_tables() {
 
 #[test]
 fn a_failure_after_the_install_drops_the_new_site() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     empty_saves();
     let tables = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()";
     let install = Install::new(None);
@@ -1062,7 +1076,9 @@ async fn tables_that_cannot_be_dropped_are_reported() {
 /// wizard: the input, or the output that shows what it says.
 #[test]
 fn every_new_site_question_can_stop_the_wizard() {
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     empty_saves();
     let install = Install::new(None);
     let refused = "T\nbad/name\npw\npw\na@b.co\n\n\n";

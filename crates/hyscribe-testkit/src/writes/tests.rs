@@ -448,7 +448,7 @@ fn escapes_as_php_does() {
 fn compares_lines_with_golden() {
     let golden = b"# comment\n\nt\tk\t+\tc\tv\nt\tk\t~\td\ta\tb\n";
     let ours = [b"t\tk\t+\tc\tv".to_vec(), b"t\tk\t~\td\ta\tb".to_vec()];
-    assert!(differences(golden, &ours).is_empty());
+    assert_eq!(differences(golden, &ours), [] as [String; 0]);
     assert_eq!(
         differences(golden, &ours[..1]),
         ["t d (~ k): PHP \"a -> b\", HyScribe nothing"]

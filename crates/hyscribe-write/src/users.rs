@@ -661,22 +661,19 @@ async fn delete(
     if step!(steps, user(id)).is_none() {
         return Ok(false);
     }
-    match reassign {
-        Some(heir) => {
-            step!(steps, reassign_posts(id, heir));
-            step!(steps, reassign_links(id, heir));
+    if let Some(heir) = reassign {
+        step!(steps, reassign_posts(id, heir));
+        step!(steps, reassign_links(id, heir));
+    } else {
+        for post in step!(steps, author_post_ids_of_types(id, &DELETED_WITH_USER)) {
+            let deleted = async |w: &mut Write<'_>| {
+                crate::posts::wp_delete_post(w, request, post, false).await
+            };
+            steps.run(deleted).await;
         }
-        None => {
-            for post in step!(steps, author_post_ids_of_types(id, &DELETED_WITH_USER)) {
-                let deleted = async |w: &mut Write<'_>| {
-                    crate::posts::wp_delete_post(w, request, post, false).await
-                };
-                steps.run(deleted).await;
-            }
-            // `wp_delete_link()` of each link, once ported.
-            if !step!(steps, owner_link_ids(id)).is_empty() {
-                return Err(Error::Unported("wp_delete_link"));
-            }
+        // `wp_delete_link()` of each link, once ported.
+        if !step!(steps, owner_link_ids(id)).is_empty() {
+            return Err(Error::Unported("wp_delete_link"));
         }
     }
     steps

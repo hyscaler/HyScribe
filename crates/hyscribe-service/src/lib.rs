@@ -343,7 +343,7 @@ fn pid_lock(lock: File, paths: &Paths) -> io::Result<PidLock> {
 }
 
 /// `options` for a file its owner alone may use: mode 0600 on Unix; on
-/// Windows the file takes its folder's permissions (docs/SECURITY_MODEL.md).
+/// Windows the file takes its folder's permissions (`docs/SECURITY_MODEL.md`).
 fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     #[cfg(unix)]
     options.mode(0o600);

@@ -187,15 +187,12 @@ fn decoded(text: &str) -> String {
         let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
         let after = tail.strip_prefix(digits.as_str()).unwrap_or(tail);
         let code = digits.parse::<u8>().ok().filter(u8::is_ascii);
-        match (after.strip_prefix(';'), code) {
-            (Some(after), Some(code)) => {
-                out.push(char::from(code));
-                rest = after;
-            }
-            _ => {
-                out.push_str("&#");
-                rest = tail;
-            }
+        if let (Some(after), Some(code)) = (after.strip_prefix(';'), code) {
+            out.push(char::from(code));
+            rest = after;
+        } else {
+            out.push_str("&#");
+            rest = tail;
         }
     }
     out.push_str(rest);

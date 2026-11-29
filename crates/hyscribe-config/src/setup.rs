@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the setup wizard writes (docs/SETUP_WIZARD.md): the `.env` keys an
+//! What the setup wizard writes (`docs/SETUP_WIZARD.md`): the `.env` keys an
 //! existing site's `wp-config.php` gives, and `.env` itself.
 
 use std::io::Write as _;

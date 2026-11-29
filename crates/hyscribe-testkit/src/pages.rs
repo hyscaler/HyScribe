@@ -138,6 +138,6 @@ mod tests {
         early.shutdown(std::net::Shutdown::Write).unwrap();
         let mut nothing = Vec::new();
         early.read_to_end(&mut nothing).unwrap();
-        assert!(nothing.is_empty());
+        assert_eq!(nothing, [] as [u8; 0]);
     }
 }

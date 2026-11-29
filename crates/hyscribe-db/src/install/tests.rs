@@ -60,7 +60,7 @@ async fn count(installer: &Installer, table: &str) -> i64 {
 async fn tables_are_made_filled_and_dropped() {
     let _one = ONE_AT_A_TIME.lock().await;
     let mut installer = emptied("ins_").await;
-    assert!(installer.existing().await.unwrap().is_empty());
+    assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
     // One connection, so the session's lock wait limit holds for every statement.
     assert_eq!(installer.pool.options().get_max_connections(), 1);
     assert_eq!(installer.create(THINGS).await.unwrap(), "things");
@@ -78,7 +78,7 @@ async fn tables_are_made_filled_and_dropped() {
     let upper = Installer::open(&config("INS_")).await.unwrap();
     assert_eq!(upper.existing().await.unwrap(), ["ins_things"]);
     installer.undo().await.unwrap();
-    assert!(installer.existing().await.unwrap().is_empty());
+    assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
 }
 
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn tables_made_earlier_are_dropped_by_name() {
     assert!(installer.drop_tables(&["bad name".into()]).await.is_err());
     assert_eq!(installer.existing().await.unwrap(), ["ins_things"]);
     installer.drop_tables(&["things".into()]).await.unwrap();
-    assert!(installer.existing().await.unwrap().is_empty());
+    assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
 }
 
 /// A drop that another connection's open transaction blocks gives up.
@@ -123,7 +123,7 @@ async fn a_drop_that_is_blocked_gives_up() {
     sqlx::raw_sql("ROLLBACK").execute(&mut other).await.unwrap();
     // Nothing was forgotten: the drop works once the lock is gone.
     installer.undo().await.unwrap();
-    assert!(installer.existing().await.unwrap().is_empty());
+    assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
 }
 
 #[tokio::test]
@@ -140,7 +140,7 @@ async fn bad_statements_and_names_are_refused() {
     // The server's own refusal.
     let broken = "CREATE TABLE `{prefix}things` (id nonsense)";
     assert!(installer.create(broken).await.is_err());
-    assert!(installer.existing().await.unwrap().is_empty());
+    assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
     installer.create(THINGS).await.unwrap();
     assert!(installer.create(THINGS).await.is_err());
     for bad in [
@@ -190,7 +190,7 @@ async fn every_statement_can_fail() {
         assert_eq!(err.to_string(), "the test's statement budget is spent");
         installer.fail_after(None);
         installer.undo().await.unwrap();
-        assert!(installer.existing().await.unwrap().is_empty());
+        assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
     }
     let mut installer = emptied("ins_").await;
     installer.fail_after(Some(7));

@@ -534,11 +534,12 @@ fn prepare(
 fn revision_properties(kind: Kind) -> Vec<(&'static str, &'static [&'static str])> {
     let own = properties(kind);
     let inherited = ["title", "content", "excerpt"];
-    let take = |property: &(&'static str, &'static [&'static str])| match inherited
-        .contains(&property.0)
-    {
-        true => own.iter().find(|(name, _)| *name == property.0).copied(),
-        false => Some(*property),
+    let take = |property: &(&'static str, &'static [&'static str])| {
+        if inherited.contains(&property.0) {
+            own.iter().find(|(name, _)| *name == property.0).copied()
+        } else {
+            Some(*property)
+        }
     };
     REVISION.iter().filter_map(take).collect()
 }

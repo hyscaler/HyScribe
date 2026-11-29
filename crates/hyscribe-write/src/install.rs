@@ -367,15 +367,12 @@ fn expand(text: &str, fill: &dyn Fn(&str) -> Option<String>) -> String {
         let known = after
             .split_once('%')
             .and_then(|(token, tail)| fill(token).map(|value| (value, tail)));
-        match known {
-            Some((value, tail)) => {
-                out.push_str(&value);
-                rest = tail;
-            }
-            None => {
-                out.push('%');
-                rest = after;
-            }
+        if let Some((value, tail)) = known {
+            out.push_str(&value);
+            rest = tail;
+        } else {
+            out.push('%');
+            rest = after;
         }
     }
     out.push_str(rest);

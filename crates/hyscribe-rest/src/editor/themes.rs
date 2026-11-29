@@ -65,9 +65,10 @@ pub(crate) fn writing(regex: &str, _: usize) -> Option<Writing> {
 /// when its links are wanted and the site has none, else nothing.
 fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
     let active = [(Key::Int(0), text("active"))];
-    let asked = match params.route == ITEM_ROUTE {
-        true => params.text("stylesheet") == context.site.theme().slug().as_bytes(),
-        false => params.get("status") == Some(&Value::Array(active.to_vec())),
+    let asked = if params.route == ITEM_ROUTE {
+        params.text("stylesheet") == context.site.theme().slug().as_bytes()
+    } else {
+        params.get("status") == Some(&Value::Array(active.to_vec()))
     };
     let creates = asked
         && bundled(context)
@@ -85,9 +86,10 @@ fn finish(
     _: Plan,
     _: Outcome,
 ) -> Result<Response, RestError> {
-    match params.route == ITEM_ROUTE {
-        true => item(context, params),
-        false => items(context, params),
+    if params.route == ITEM_ROUTE {
+        item(context, params)
+    } else {
+        items(context, params)
     }
 }
 

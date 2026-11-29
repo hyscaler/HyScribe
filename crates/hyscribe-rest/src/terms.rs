@@ -306,7 +306,7 @@ fn prepared(params: &Params) -> TermQuery {
     let parent = params
         .get("parent")
         .filter(|_| hierarchical(taxonomy))
-        .map(|parent| parent.to_int())
+        .map(hyscribe_phpser::Value::to_int)
         .filter(|parent| *parent != 0 || params.get("parent") == Some(&Value::Int(0)));
     let descending = params.text("order") == b"desc";
     TermQuery {

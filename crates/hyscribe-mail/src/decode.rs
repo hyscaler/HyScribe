@@ -10,15 +10,12 @@ pub fn wp_specialchars_decode(text: &[u8], quotes: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((&byte, after)) = rest.split_first() {
-        match entity(rest, quotes) {
-            Some((length, decoded)) => {
-                out.push(decoded);
-                rest = rest.get(length..).unwrap_or_default();
-            }
-            None => {
-                out.push(byte);
-                rest = after;
-            }
+        if let Some((length, decoded)) = entity(rest, quotes) {
+            out.push(decoded);
+            rest = rest.get(length..).unwrap_or_default();
+        } else {
+            out.push(byte);
+            rest = after;
         }
     }
     out

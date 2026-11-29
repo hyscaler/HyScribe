@@ -306,7 +306,10 @@ async fn an_install_can_be_removed() {
     let installed = plan.install(&config).await.unwrap();
     Plan::remove(&config, &installed).await.unwrap();
     let left = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()";
-    assert!(text_of(&mut conn, left.into(), 0).await.is_empty());
+    assert_eq!(
+        text_of(&mut conn, left.into(), 0).await,
+        [] as [std::option::Option<std::string::String>; 0]
+    );
     let unreachable = Database {
         port: 1,
         ..config.clone()
@@ -329,7 +332,10 @@ async fn a_failed_install_drops_its_tables() {
         "{stopped}"
     );
     let left = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()";
-    assert!(text_of(&mut conn, left.into(), 0).await.is_empty());
+    assert_eq!(
+        text_of(&mut conn, left.into(), 0).await,
+        [] as [std::option::Option<std::string::String>; 0]
+    );
 }
 
 #[tokio::test]
@@ -340,7 +346,7 @@ async fn an_unreachable_database_is_reported() {
     };
     let plan = Plan::new(&answers(&cases()[0]), NOW).unwrap();
     let err = plan.install(&unreachable).await.unwrap_err();
-    assert!(!err.to_string().is_empty());
+    assert_ne!(err.to_string(), "");
 }
 
 #[tokio::test]
@@ -607,7 +613,7 @@ async fn no_table_is_made_without_a_password() {
     emptied(&config).await;
     let mut db = Installer::open(&config).await.unwrap();
     let made = Plan::new(&answers(&cases()[2]), NOW).unwrap();
-    assert!(cases()[2].password.is_empty());
+    assert_eq!(cases()[2].password, "");
     let secrets = Secrets {
         generate: no_random,
         hash: cheap_hash,
@@ -632,7 +638,7 @@ async fn no_table_is_made_without_a_password() {
         err.to_string(),
         "the kernel's random source failed: no hash"
     );
-    assert!(db.existing().await.unwrap().is_empty());
+    assert_eq!(db.existing().await.unwrap(), [] as [String; 0]);
 }
 
 /// Every statement of an install can fail, and none leaves a table behind
@@ -690,5 +696,8 @@ async fn every_statement_of_an_install_can_fail() {
     let mut db = Installer::open(&config).await.unwrap();
     Plan::remove_on(&mut db, &installed).await.unwrap();
     let left = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()";
-    assert!(text_of(&mut conn, left.into(), 0).await.is_empty());
+    assert_eq!(
+        text_of(&mut conn, left.into(), 0).await,
+        [] as [std::option::Option<std::string::String>; 0]
+    );
 }

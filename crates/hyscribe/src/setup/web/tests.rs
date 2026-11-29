@@ -798,7 +798,9 @@ async fn the_secret_file_does_not_outlive_setup_mode() {
 #[test]
 fn a_new_site_is_installed_through_the_pages() {
     use crate::tests::{SAVES, empty_saves, saves_scalar, saves_value};
-    let _one = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     empty_saves();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

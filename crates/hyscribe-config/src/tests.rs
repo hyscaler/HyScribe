@@ -370,7 +370,7 @@ fn embed_hosts_have_forms() {
         |value: &str| from_map(&with(&[("EMBED_ALLOWED_HOSTS", value)])).map(|c| c.embed_allowed);
     let of = |providers, hosts: &[&str]| EmbedAllowed {
         providers,
-        hosts: hosts.iter().map(|h| h.to_string()).collect(),
+        hosts: hosts.iter().map(std::string::ToString::to_string).collect(),
     };
     assert_eq!(embed_allowed(None), Ok(of(true, &[])));
     for value in ["", " , ", "providers", "Providers,providers"] {

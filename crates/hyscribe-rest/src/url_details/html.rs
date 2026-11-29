@@ -230,20 +230,17 @@ fn metadata<'a>(metas: &[Meta<'a>], attr: &str, values: &[&str]) -> &'a [u8] {
 /// `values` with white space around; an unquoted one starts with one.
 fn attr_is(element: &[u8], at: usize, values: &[&str]) -> bool {
     let skip = |from: usize| from + element.iter().skip(from).take_while(|&&b| space(b)).count();
-    match quote(element, at) {
-        Some(q) => {
-            let from = skip(at + 1);
-            values.iter().any(|value| {
-                at_word(element, from, value.as_bytes())
-                    && element.get(skip(from + value.len())) == Some(&q)
-            })
-        }
-        None => {
-            let from = skip(at);
-            values
-                .iter()
-                .any(|value| at_word(element, from, value.as_bytes()))
-        }
+    if let Some(q) = quote(element, at) {
+        let from = skip(at + 1);
+        values.iter().any(|value| {
+            at_word(element, from, value.as_bytes())
+                && element.get(skip(from + value.len())) == Some(&q)
+        })
+    } else {
+        let from = skip(at);
+        values
+            .iter()
+            .any(|value| at_word(element, from, value.as_bytes()))
     }
 }
 

@@ -30,7 +30,6 @@ use crate::reads::Reads;
 use crate::redirect::{wp_safe_redirect, wp_sanitize_redirect, wp_validate_redirect};
 use crate::{Site, now};
 
-/// The login screen's path.
 pub(crate) const PATH: &str = "/hs-login";
 
 const DAY: i64 = 86_400;

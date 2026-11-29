@@ -18,7 +18,7 @@ use authenticate::{Account, Authenticate};
 pub enum Session {
     /// No login cookie.
     None,
-    /// A cookie that does not validate.
+    /// A login cookie that fails `wp_validate_auth_cookie()`, expired or forged.
     Expired,
     /// A valid session of this user.
     User(Account),
@@ -35,7 +35,7 @@ pub struct Request<'a> {
     pub test_cookie: bool,
     /// Whether a logged in cookie came, valid or not.
     pub logged_in_cookie: bool,
-    /// The auth cookie.
+    /// What `wp_validate_auth_cookie()` made of the auth cookie.
     pub session: Session,
     /// The reset password cookie's value, `login:key`.
     pub reset_cookie: Option<&'a [u8]>,
@@ -117,7 +117,7 @@ pub trait Site: Urls {
 
 /// What the login screen answers.
 pub enum Login {
-    /// The screen to show.
+    /// The login form or message screen, as HTML.
     Page(Vec<u8>),
     /// The credentials or the session are good: log `user` in and redirect.
     LoggedIn {

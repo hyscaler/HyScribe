@@ -2526,7 +2526,7 @@ fn mysql_only(sql: &str) -> Option<&'static str> {
 /// of it in the portable text.
 #[test]
 fn the_guard_finds_only_the_dialect() {
-    let pieces: [fn(&mut Sql); 15] = [
+    let pieces: [fn(&mut Sql); 16] = [
         Engine::random,
         |sql| Engine::seeded_random(sql, 1),
         |sql| Engine::list_order(sql, "ID", std::iter::once(Bind::Int(1))),
@@ -2539,6 +2539,7 @@ fn the_guard_finds_only_the_dialect() {
         |sql| Engine::date_text(sql, "post_date"),
         |sql| Engine::integer(sql, |sql| sql.push("menu_order")),
         |sql| Engine::not_matching(sql, "meta_value", "^a$".into()),
+        |sql| Engine::matching(sql, "meta_value", "^a$".into()),
         |sql| Engine::rollback_less(sql, std::iter::once(Bind::Text("wp_posts".into()))),
         |sql| Engine::insert_or_update(sql, &["option_value"]),
         Engine::privileges,

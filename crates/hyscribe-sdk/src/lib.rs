@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! HyScribe's extension SDK 0.5 (ADR 0022): a WordPress plugin or classic
+//! HyScribe's extension SDK 0.6 (ADR 0022): a WordPress plugin or classic
 //! theme (ADR 0023) ported to Rust and built as a WebAssembly component
 //! for `wasm32-wasip2`.
 //!
@@ -49,6 +49,7 @@
 extern crate alloc;
 
 mod api;
+pub mod format;
 pub mod json;
 #[cfg(any(feature = "theme", not(target_arch = "wasm32")))]
 pub mod page;

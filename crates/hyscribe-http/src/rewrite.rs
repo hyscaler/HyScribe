@@ -107,9 +107,8 @@ impl Rewriter {
     }
 }
 
-/// The last two rules compiled, with the options and extensions' rules
-/// they were compiled from: a request with extensions compiles core's
-/// first, then with theirs.
+/// The last two rules compiled and what they were compiled from: a request
+/// with extensions compiles core's, then with theirs.
 #[derive(Debug, Default)]
 pub(crate) struct Compiled(Mutex<Vec<(Vec<String>, Arc<Rewriter>)>>);
 
@@ -211,8 +210,7 @@ pub(crate) fn rules(settings: &Settings) -> Vec<(String, String)> {
         ]
         .map(|(r, q)| (r.to_string(), q.to_string())),
     );
-    // `add_rewrite_rule()`'s on `init`, after core's own top rules and
-    // before the permastructs `rewrite_rules()` adds to them; a regex of
+    // A plugin's rules from `init` follow core's top rules; a regex of
     // core's keeps core's query.
     let added = |top: bool| {
         let each = settings.added.iter().filter(move |rule| rule.top == top);

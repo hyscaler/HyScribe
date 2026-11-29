@@ -132,6 +132,19 @@ pub mod hooks {
     pub fn did_action(hook: &str) -> u32 {
         wit::did_action(hook)
     }
+
+    /// `remove_filter( $hook, $function, $priority )` of a callback core
+    /// adds: `wpautop` at 10 on `the_content`, among the few the host lists
+    /// (`SdkError::Invalid` for another). False when it is not there.
+    pub fn remove_core(hook: &str, function: &str, priority: i32) -> Result<bool, SdkError> {
+        wit::remove_core(hook, function, priority)
+    }
+
+    /// `add_filter( $hook, $function, $priority )` of a callback core added
+    /// and `remove_core` took off. False when it is there already.
+    pub fn restore_core(hook: &str, function: &str, priority: i32) -> Result<bool, SdkError> {
+        wit::restore_core(hook, function, priority)
+    }
 }
 
 /// `get_option()` and friends, for the option names the manifest grants.
@@ -1042,5 +1055,99 @@ pub mod rewrite {
     /// `template_redirect`: the 404 page is sent.
     pub fn set_404() -> Result<(), SdkError> {
         wit::set_404()
+    }
+}
+
+/// What an extension reads of the page a request renders (SDK 0.6), as a
+/// theme's templates read it: the conditional tags and the values that
+/// name the request, by WordPress's names. They answer on a front end page
+/// view; elsewhere the host answers `SdkError::Failed`.
+pub mod context {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::{SdkError, to_wit};
+    use crate::Value;
+    use crate::sys::context as wit;
+
+    /// A conditional tag by name: `is( "is_404", &[] )` is `is_404()`.
+    pub fn is(name: &str, args: &[Value]) -> Result<bool, SdkError> {
+        wit::conditional(name, &to_wit(args))
+    }
+
+    /// A value or function by name, with its arguments.
+    pub fn get(name: &str, args: &[Value]) -> Result<Value, SdkError> {
+        wit::get(name, &to_wit(args)).map(Value::__from_wit)
+    }
+
+    /// The conditional tags that take no argument here.
+    macro_rules! conditionals {
+        ($($name:ident),* $(,)?) => {
+            $(
+                #[doc = concat!("`", stringify!($name), "()`.")]
+                pub fn $name() -> Result<bool, SdkError> {
+                    is(stringify!($name), &[])
+                }
+            )*
+        };
+    }
+
+    conditionals! {
+        is_front_page, is_home, is_single, is_page, is_archive, is_category, is_tag,
+        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop,
+    }
+
+    /// `is_singular( $post_types )`: of any type when `post_types` is empty.
+    pub fn is_singular(post_types: &[&str]) -> Result<bool, SdkError> {
+        let listed: Vec<String> = post_types.iter().map(|t| crate::json::string(t)).collect();
+        let args = match listed.is_empty() {
+            true => Vec::new(),
+            false => Vec::from([Value::Json(alloc::format!("[{}]", listed.join(",")))]),
+        };
+        is("is_singular", &args)
+    }
+
+    /// The text `name` answers.
+    fn text(name: &str, args: &[Value]) -> Result<String, SdkError> {
+        crate::format::text(get(name, args))
+    }
+
+    /// `get_queried_object_id()`.
+    pub fn get_queried_object_id() -> Result<u64, SdkError> {
+        let id = get("get_queried_object_id", &[])?;
+        Ok(id.int().and_then(|id| u64::try_from(id).ok()).unwrap_or(0))
+    }
+
+    /// `get_queried_object()`'s identifying fields as JSON: `ID` and
+    /// `post_type` of a post, `term_id` and `taxonomy` of a term, `ID` of
+    /// a user; `Value::Null` for none.
+    pub fn get_queried_object() -> Result<Value, SdkError> {
+        get("get_queried_object", &[])
+    }
+
+    /// `get_the_ID()`: none for `false`, with no post.
+    pub fn get_the_id() -> Result<Option<u64>, SdkError> {
+        let id = get("get_the_ID", &[])?;
+        Ok(id.int().and_then(|id| u64::try_from(id).ok()))
+    }
+
+    /// `$_SERVER['REQUEST_URI']`: the path and query as requested.
+    pub fn request_uri() -> Result<String, SdkError> {
+        text("REQUEST_URI", &[])
+    }
+
+    /// `home_url( $path )`.
+    pub fn home_url(path: &str) -> Result<String, SdkError> {
+        text("home_url", &[Value::from(path)])
+    }
+
+    /// `get_rest_url( null, $path )`.
+    pub fn get_rest_url(path: &str) -> Result<String, SdkError> {
+        text("get_rest_url", &[Value::Null, Value::from(path)])
+    }
+
+    /// `get_locale()`.
+    pub fn get_locale() -> Result<String, SdkError> {
+        text("get_locale", &[])
     }
 }

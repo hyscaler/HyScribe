@@ -15,8 +15,8 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, content, cron, hooks, http, i18n, meta, options, rest, roles,
-    shortcodes, template, transients,
+    SdkError, auth, blocks, content, context, cron, format, hooks, http, i18n, meta, options, rest,
+    roles, shortcodes, template, transients,
 };
 
 crate::callbacks! {
@@ -240,6 +240,14 @@ fn fires_hooks_as_core_and_as_the_plugin() {
         assert_eq!(host.action("demo_seen", &[]), "");
     }
     assert_eq!(hooks::did_action("demo_seen"), 2);
+    assert_eq!(hooks::remove_core("the_content", "wpautop", 10), Ok(true));
+    assert_eq!(hooks::remove_core("the_content", "wpautop", 10), Ok(false));
+    host.state(|state| assert_eq!(state.core_removed.len(), 1));
+    assert_eq!(hooks::restore_core("the_content", "wpautop", 10), Ok(true));
+    assert_eq!(hooks::restore_core("the_content", "wpautop", 10), Ok(false));
+    host.state(|state| state.fails.insert("hooks.restore-core"));
+    assert!(hooks::restore_core("the_content", "wpautop", 10).is_err());
+    host.state(|state| state.fails.remove("hooks.restore-core"));
     assert_eq!(hooks::did_action("demo_other"), 0);
     host.add("demo_seen", 20, |_| {
         text(&hooks::current().unwrap_or_default())
@@ -882,4 +890,137 @@ fn front_end_rules_and_answers() {
         rewrite::respond(200, &[], b""),
         Err(failed("rewrite.respond"))
     );
+}
+
+/// A plugin's page context and the host's escaping and text functions (SDK
+/// 0.6) answer from the answers held for the template tags, by name or by
+/// name and arguments; `esc_html()` and `esc_attr()` run in the component.
+#[test]
+fn a_plugin_reads_the_page_and_escapes() {
+    let host = host();
+    let escaped = "&lt;a href=&#039;x&#039;&gt;&amp; &amp;&lt;/a&gt;";
+    assert_eq!(format::esc_html("<a href='x'>&amp; &</a>"), escaped);
+    assert_eq!(format::esc_attr("\"&lt;&"), "&quot;&lt;&amp;");
+    let unserved = |name: &str| SdkError::Invalid(format!("{name} is not served by the test host"));
+    assert_eq!(context::is_404(), Ok(false));
+    assert_eq!(context::request_uri(), Err(unserved("REQUEST_URI")));
+    let held = [
+        "is_front_page",
+        "is_single",
+        "is_archive",
+        "is_tag",
+        "is_search",
+        "is_paged",
+        "in_the_loop",
+        "is_singular[Json(\"[\\\"page\\\",\\\"post\\\"]\")]",
+    ];
+    host.state(|state| state.conditionals.extend(held.map(String::from)));
+    let answers = [
+        context::is_front_page(),
+        context::is_home(),
+        context::is_single(),
+        context::is_page(),
+        context::is_archive(),
+        context::is_category(),
+        context::is_tag(),
+        context::is_author(),
+        context::is_search(),
+        context::is_404(),
+        context::is_paged(),
+        context::is_rtl(),
+        context::in_the_loop(),
+        context::is_singular(&["page", "post"]),
+        context::is_singular(&[]),
+        context::is("is_tag", &[]),
+    ];
+    let answers = answers.map(|answer| answer == Ok(true));
+    let expected = [
+        true, false, true, false, true, false, true, false, true, false, true, false, true, true,
+        false, true,
+    ];
+    assert_eq!(answers, expected);
+    host.state(|state| state.conditionals.insert("is_singular".into()));
+    assert_eq!(context::is_singular(&[]), Ok(true));
+    host.state(|state| state.fails.insert("context.conditional"));
+    assert_eq!(context::is_tag(), Err(failed("context.conditional")));
+    let values = [
+        ("get_queried_object_id", Value::Int(7)),
+        ("get_queried_object", Value::Json("{\"ID\":7}".into())),
+        ("get_the_ID", Value::Int(3)),
+        ("REQUEST_URI", text("/?p=7")),
+        ("home_url[Text(\"/a\")]", text("http://site.test/a")),
+        (
+            "get_rest_url[Null, Text(\"wp/v2\")]",
+            text("http://site.test/wp-json/wp/v2"),
+        ),
+        ("get_locale", text("en_US")),
+        ("esc_url[Text(\"a b\")]", text("http://a%20b")),
+        (
+            "esc_url[Text(\"x:y\"), Json(\"[\\\"x\\\",\\\"y\\\"]\")]",
+            text("x:y"),
+        ),
+        (
+            "wp_strip_all_tags[Text(\"<b>a</b>\"), Bool(true)]",
+            text("a"),
+        ),
+        ("strip_shortcodes[Text(\"[gallery]a\")]", text("a")),
+        ("get_the_excerpt[Int(5)]", text("Five")),
+        ("wp_hash[Text(\"d\")]", text("0123")),
+        (
+            "get_avatar_url[Int(1), Json(\"{\\\"size\\\":96}\")]",
+            text("https://avatar/96"),
+        ),
+        (
+            "get_avatar_url[Text(\"a@b.test\")]",
+            text("https://avatar/a"),
+        ),
+    ];
+    host.state(|state| {
+        state.fails.clear();
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(context::get_queried_object_id(), Ok(7));
+    let queried = context::get_queried_object();
+    assert_eq!(queried, Ok(Value::Json("{\"ID\":7}".into())));
+    assert_eq!(context::get_the_id(), Ok(Some(3)));
+    assert_eq!(context::request_uri(), Ok("/?p=7".into()));
+    assert_eq!(context::home_url("/a"), Ok("http://site.test/a".into()));
+    let rest = context::get_rest_url("wp/v2");
+    assert_eq!(rest, Ok("http://site.test/wp-json/wp/v2".into()));
+    assert_eq!(context::get_locale(), Ok("en_US".into()));
+    assert_eq!(format::esc_url("a b", None), Ok("http://a%20b".into()));
+    let url = format::esc_url("x:y", Some(&["x", "y"]));
+    assert_eq!(url, Ok("x:y".into()));
+    let stripped = format::wp_strip_all_tags("<b>a</b>", true);
+    assert_eq!(stripped, Ok("a".into()));
+    assert_eq!(format::strip_shortcodes("[gallery]a"), Ok("a".into()));
+    assert_eq!(format::get_the_excerpt(5), Ok("Five".into()));
+    let far = SdkError::Invalid(format!("no post {}", u64::MAX));
+    assert_eq!(format::get_the_excerpt(u64::MAX), Err(far));
+    assert_eq!(format::wp_hash("d"), Ok("0123".into()));
+    let avatar = format::get_avatar_url(&Value::Int(1), Some(96));
+    assert_eq!(avatar, Ok("https://avatar/96".into()));
+    let avatar = format::get_avatar_url(&text("a@b.test"), None);
+    assert_eq!(avatar, Ok("https://avatar/a".into()));
+    // `false`, and an id that is none.
+    let values = [
+        ("get_the_ID", Value::Bool(false)),
+        ("get_queried_object_id", Value::Null),
+        ("get_locale", Value::Int(1)),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(context::get_the_id(), Ok(None));
+    assert_eq!(context::get_queried_object_id(), Ok(0));
+    let not_text = SdkError::Failed("Int(1) is not text".into());
+    assert_eq!(context::get_locale(), Err(not_text));
+    host.state(|state| state.fails.insert("context.get"));
+    assert_eq!(context::get_locale(), Err(failed("context.get")));
+    assert_eq!(format::wp_hash("d"), Err(failed("context.get")));
+    assert_eq!(context::get_the_id(), Err(failed("context.get")));
+    let id = context::get_queried_object_id();
+    assert_eq!(id, Err(failed("context.get")));
 }

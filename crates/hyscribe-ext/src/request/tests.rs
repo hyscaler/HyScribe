@@ -67,6 +67,54 @@ fn a_spent_budget_ends_the_extension_s_request() -> Result<(), Fault> {
 }
 
 #[test]
+fn filters_run_among_core_s_callbacks_by_priority() -> Result<(), Fault> {
+    use hyscribe_model::hooks::{Dispatch, apply_filters_core, core_removed, scoped};
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(loaded.request(&site));
+    let core = |upto: Option<i32>, mut value: Vec<u8>| {
+        let step = match upto {
+            Some(upto) => format!("[core<={upto}]"),
+            None => "[core rest]".to_string(),
+        };
+        value.extend_from_slice(step.as_bytes());
+        value
+    };
+    let run = || apply_filters_core("the_content", b"x".to_vec(), &mut { core });
+    // The extension's callbacks at 9 and 10 run after core's of the same
+    // priority; its priority 9 one does nothing with the page hooks off.
+    let (content, removed) = scoped(&dispatch, || {
+        (run(), core_removed("the_content", "wpautop", 10))
+    });
+    assert_eq!(
+        String::from_utf8_lossy(&content),
+        "x[core<=9][core<=10]<!-- ext -->[core rest]"
+    );
+    assert!(!removed);
+    // With them on, it takes wptexturize and wpautop off at 9, and the
+    // answer of a callback that is not text changes nothing.
+    site.set_option("ext_hooks", "on");
+    let content = scoped(&dispatch, || {
+        assert!(!core_removed("the_content", "wpautop", 10));
+        let content = run();
+        assert!(core_removed("the_content", "wpautop", 10));
+        assert!(core_removed("the_content", "wptexturize", 10));
+        assert!(!core_removed("the_content", "wpautop", 11));
+        content
+    });
+    let text = String::from_utf8_lossy(&content);
+    assert!(text.starts_with("x[core<=9]<!--ext9-->"), "{text}");
+    assert!(
+        text.ends_with("[core<=10]<!-- ext -->[core rest]"),
+        "{text}"
+    );
+    let by_filter = loaded.request(&site);
+    let answer = by_filter.filtering("ext_echo", Value::Int(1), &[], &mut |_, v| v);
+    assert_eq!(answer, Value::Int(1));
+    Ok(())
+}
+
+#[test]
 fn the_subsystems_hook_points_reach_the_extensions() -> Result<(), Fault> {
     use hyscribe_model::hooks::{Dispatch, apply_filters, do_action, scoped};
     let loaded = load(&["ext"], Limits::default())?;

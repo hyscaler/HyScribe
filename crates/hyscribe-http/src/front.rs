@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Front end URLs an extension answers (the SDK's `rewrite`): its query
-//! vars among the request's, its callbacks on `parse_request` and
-//! `template_redirect` fired where PHP fires them around core's work, and
-//! the answer they give sent as PHP sends it.
+//! Front end URLs an extension answers (the SDK's `rewrite`): its hooks
+//! fired where PHP fires them, and its answer sent as PHP sends it.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -21,9 +19,8 @@ pub(crate) fn query_vars(site: &Site) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Fires the extensions' callbacks on `hook` whose priority is in
-/// `priorities` over the request's query vars, which `get_query_var()`
-/// answers: what they answered, if anything.
+/// Fires the extensions' callbacks on `hook` in `priorities`, with the
+/// request's query vars for `get_query_var()`; what they answered.
 pub(crate) fn fire(
     site: &Site,
     hook: &str,
@@ -50,11 +47,8 @@ fn sendable(name: &str) -> bool {
         || (name != "location" && hyscribe_rest::settable(&name))
 }
 
-/// The response of an answer that ends the request, over the headers
-/// core `sent` before it: `respond`'s status, headers and body, each
-/// header replacing one of its name, as `header()` does; or the redirect
-/// of `wp_safe_redirect()`, kept on the site's host, which sends nothing
-/// for a location that comes out empty. None for the 404 page.
+/// An ending answer's response, its headers replacing core's `sent` of
+/// their name as `header()` does; None for the 404 page.
 pub(crate) fn response(
     site: &Site,
     answer: Answer,

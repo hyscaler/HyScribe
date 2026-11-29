@@ -12,9 +12,8 @@ fn named(response: &axum::response::Response, name: &str) -> Option<String> {
     Some(value.to_str().unwrap().to_string())
 }
 
-/// An extension's headers replace core's of their name and are sent as
-/// `header()` sends them, but those it may not set and those HTTP cannot
-/// carry.
+/// An extension's headers replace core's of their name, but those it may
+/// not set and those HTTP cannot carry.
 #[tokio::test]
 async fn an_answer_sends_the_headers_it_may() {
     let site = oracle_site().await;
@@ -58,9 +57,8 @@ async fn an_answer_sends_the_headers_it_may() {
     assert_eq!(html, "text/html; charset=UTF-8");
 }
 
-/// `wp_safe_redirect()` keeps a redirect on the site's host, sends an off
-/// host one to the admin, and sends nothing for a location that comes out
-/// empty; the 404 page is the caller's.
+/// `wp_safe_redirect()` keeps a redirect on the site's host, else sends it
+/// to the admin; an empty location sends nothing.
 #[tokio::test]
 async fn a_redirect_stays_on_the_site() {
     let site = oracle_site().await;

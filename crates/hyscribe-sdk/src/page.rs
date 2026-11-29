@@ -14,7 +14,6 @@
 //! extensions = ["html"]
 //! ```
 
-use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -23,6 +22,8 @@ use core::cell::RefCell;
 use core::fmt::{self, Write};
 
 use askama::filters::Safe;
+
+use crate::format::esc_html as escape;
 
 /// Opens a marker; the index of the bytes kept aside follows, then
 /// [`CLOSE`]. With no index between them it stands for itself.
@@ -144,109 +145,6 @@ pub fn splice(out: &str, kept: &[Vec<u8>]) -> Result<Vec<u8>, String> {
 pub fn esc_html(text: &[u8]) -> Vec<u8> {
     core::str::from_utf8(text).map_or_else(|_| Vec::new(), |text| escape(text).into_bytes())
 }
-
-/// What `esc_html()` makes of `text`: `<`, `>`, `"` and `'` as entities,
-/// and `&` as `&amp;` unless it starts an entity WordPress allows, which
-/// is kept, a numeric one written in its normal form.
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(['&', '<', '>', '"', '\'']) {
-        let (before, from) = rest.split_at(at);
-        out.push_str(before);
-        // What was found is one ASCII byte.
-        let (found, after) = from.split_at(1);
-        rest = match found {
-            "&" => {
-                let (entity, after) = entity(after);
-                out.push_str(&entity);
-                after
-            }
-            "<" => after_pushing(&mut out, "&lt;", after),
-            ">" => after_pushing(&mut out, "&gt;", after),
-            "\"" => after_pushing(&mut out, "&quot;", after),
-            _ => after_pushing(&mut out, "&#039;", after),
-        };
-    }
-    out.push_str(rest);
-    out
-}
-
-/// `rest` after `entity` is pushed to `out`.
-fn after_pushing<'a>(out: &mut String, entity: &str, rest: &'a str) -> &'a str {
-    out.push_str(entity);
-    rest
-}
-
-/// The entity an `&` followed by `after` starts, written as it is
-/// printed, and what follows it; `&amp;` and `after` when it starts none.
-fn entity(after: &str) -> (String, &str) {
-    let ampersand = || (String::from("&amp;"), after);
-    let Some((body, rest)) = after.split_once(';') else {
-        return ampersand();
-    };
-    if let Some(number) = body.strip_prefix('#') {
-        let (hex, digits) = match number.strip_prefix(['x', 'X']) {
-            Some(digits) => (true, digits),
-            None => (false, number),
-        };
-        // Leading zeros, then one to seven decimal or six hex digits, the
-        // first of them not a zero.
-        let kept = digits.trim_start_matches('0');
-        let (radix, longest) = if hex { (16, 6) } else { (10, 7) };
-        let shape = kept.chars().all(|c| c.is_digit(radix)) && (1..=longest).contains(&kept.len());
-        let Some(code) = u32::from_str_radix(kept, radix).ok().filter(|_| shape) else {
-            return ampersand();
-        };
-        return match (valid_unicode(code), hex) {
-            (true, true) => (format!("&#x{kept};"), rest),
-            (true, false) => (format!("&#{kept:0>3};"), rest),
-            (false, true) => (format!("&amp;#x{digits};"), rest),
-            (false, false) => (format!("&amp;#{digits};"), rest),
-        };
-    }
-    // `&apos;` is allowed but is not HTML 4.01's, so it is encoded again.
-    if body == "apos" {
-        (String::from("&amp;apos;"), rest)
-    } else if ENTITY_NAMES.contains(&body) {
-        (format!("&{body};"), rest)
-    } else {
-        ampersand()
-    }
-}
-
-/// A character XML allows: no surrogate, U+FFFE or U+FFFF.
-fn valid_unicode(code: u32) -> bool {
-    matches!(code, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
-}
-
-/// The named entities of HTML 4.01.
-const ENTITY_NAMES: [&str; 252] = [
-    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf",
-    "laquo", "not", "shy", "reg", "macr", "deg", "plusmn", "acute", "micro", "para", "middot",
-    "cedil", "ordm", "raquo", "iquest", "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring",
-    "AElig", "Ccedil", "Egrave", "Eacute", "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml",
-    "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times", "Oslash", "Ugrave",
-    "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig", "agrave", "aacute", "acirc", "atilde",
-    "auml", "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml", "igrave", "iacute",
-    "icirc", "iuml", "eth", "ntilde", "ograve", "oacute", "ocirc", "otilde", "ouml", "divide",
-    "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute", "thorn", "yuml", "quot", "amp", "lt",
-    "gt", "OElig", "oelig", "Scaron", "scaron", "Yuml", "circ", "tilde", "ensp", "emsp", "thinsp",
-    "zwnj", "zwj", "lrm", "rlm", "ndash", "mdash", "lsquo", "rsquo", "sbquo", "ldquo", "rdquo",
-    "bdquo", "dagger", "Dagger", "permil", "lsaquo", "rsaquo", "euro", "fnof", "Alpha", "Beta",
-    "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa", "Lambda", "Mu", "Nu",
-    "Xi", "Omicron", "Pi", "Rho", "Sigma", "Tau", "Upsilon", "Phi", "Chi", "Psi", "Omega", "alpha",
-    "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu",
-    "nu", "xi", "omicron", "pi", "rho", "sigmaf", "sigma", "tau", "upsilon", "phi", "chi", "psi",
-    "omega", "thetasym", "upsih", "piv", "bull", "hellip", "prime", "Prime", "oline", "frasl",
-    "weierp", "image", "real", "trade", "alefsym", "larr", "uarr", "rarr", "darr", "harr", "crarr",
-    "lArr", "uArr", "rArr", "dArr", "hArr", "forall", "part", "exist", "empty", "nabla", "isin",
-    "notin", "ni", "prod", "sum", "minus", "lowast", "radic", "prop", "infin", "ang", "and", "or",
-    "cap", "cup", "int", "sim", "cong", "asymp", "ne", "equiv", "le", "ge", "sub", "sup", "nsub",
-    "sube", "supe", "oplus", "otimes", "perp", "sdot", "lceil", "rceil", "lfloor", "rfloor",
-    "lang", "rang", "loz", "spades", "clubs", "hearts", "diams", "sup1", "sup2", "sup3", "frac14",
-    "frac12", "frac34", "there4",
-];
 
 /// Checks a port's sources against what would print markup unescaped
 /// outside [`Html`]: askama's `safe` filter in `templates/`, a marker

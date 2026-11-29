@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.5 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.6 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
 /// host links under every later version too: 0.2 added transients, roles
 /// and outbound requests, 0.3 the `theme` world (ADR 0023), 0.4 admin
-/// pages and the settings API, 0.5 the REST routes served.
-package hyscribe:sdk@0.5.0;
+/// pages and the settings API, 0.5 the REST routes served, 0.6 the page
+/// context and escaping for every extension, and front end URLs an
+/// extension routes and answers (`rewrite`).
+package hyscribe:sdk@0.6.0;
 
 interface types {
     /// The kind of a PHP value.
@@ -83,6 +85,16 @@ interface hooks {
     /// `doing_filter()`, `current_filter()` and `did_action()`.
     current: func() -> option<string>;
     did-action: func(hook: string) -> u32;
+
+    /// `remove_filter( $hook, $function, $priority )` of a callback core
+    /// adds, by its PHP name (`wpautop` at 10 on `the_content`, among the
+    /// few the host lists): false when it is not there, as PHP answers.
+    /// Needs the hook in the manifest's filters.
+    remove-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
+
+    /// `add_filter( $hook, $function, $priority )` of a callback core added
+    /// and an extension removed: false when it is there already.
+    restore-core: func(hook: string, function: string, priority: s32) -> result<bool, sdk-error>;
 }
 
 /// `get_option()`, `update_option()`, `add_option()`, `delete_option()`, for
@@ -362,6 +374,19 @@ interface admin {
     settings-fields: func(group: string) -> result<list<u8>, sdk-error>;
 }
 
+/// What an extension reads of the page a request renders, and the
+/// escaping and text functions the host runs (0.6): the conditional tags
+/// (`is_front_page`, `is_singular`, `in_the_loop` and the rest) and the
+/// values and functions by WordPress's name (`get_queried_object`,
+/// `home_url`, `esc_url`, `wp_hash` and the rest), answered as `template`
+/// answers a theme; `invalid` for a name or arguments the host does not serve.
+interface context {
+    use types.{value, sdk-error};
+
+    conditional: func(name: string, args: list<value>) -> result<bool, sdk-error>;
+    get: func(name: string, args: list<value>) -> result<value, sdk-error>;
+}
+
 /// What the host calls in the extension.
 interface guest {
     use types.{value};
@@ -501,22 +526,17 @@ interface theme-guest {
     render: func(file: string) -> result<list<u8>, string>;
 }
 
-/// Front end URLs an extension answers the WordPress way: rewrite rules and
-/// query vars registered in `init`, answered on `parse_request` or
-/// `template_redirect` with a status, headers and a body of its own, a
-/// redirect, or the 404 page. Core's rules and routes come first, as a
-/// plugin's do in PHP; REST requests never reach these hooks.
+/// Front end URLs (0.6): rules and query vars added in `init`, answered on
+/// `parse_request` or `template_redirect`; core's rules and REST come first.
 interface rewrite {
     use types.{sdk-error};
 
-    /// `add_rewrite_rule( $regex, $query, $after )`: `query` is
-    /// `index.php?` and query vars, `$matches[n]` standing for a group;
-    /// `top` puts it before core's generated rules, after its own top
-    /// ones, else after all of them. In `init` only.
+    /// `add_rewrite_rule( $regex, $query, $after )`, `top` after core's top
+    /// rules, else after all of core's. In `init` only.
     add-rule: func(regex: string, query: string, top: bool) -> result<_, sdk-error>;
 
-    /// `$wp->add_query_var( $name )`, as the `query_vars` filter adds
-    /// one: the request's value of it is kept. In `init` only.
+    /// `$wp->add_query_var( $name )`, as a `query_vars` filter adds one.
+    /// In `init` only.
     add-query-var: func(name: string) -> result<_, sdk-error>;
 
     /// `get_query_var( $name )`: the request's value of a query var,
@@ -526,11 +546,8 @@ interface rewrite {
     /// A header: its name and its value.
     type header = tuple<string, string>;
 
-    /// `status_header( $status )`, `header()`, the body echoed and
-    /// `exit`: the request's answer, `Content-Type` `text/html;
-    /// charset=UTF-8` unless a header sets it. A redirection status is
-    /// refused (`redirect` sends one). On `parse_request` or
-    /// `template_redirect` only.
+    /// `status_header()`, `header()`, the body echoed and `exit`; not a 3xx,
+    /// which `redirect` sends. On `parse_request` or `template_redirect` only.
     respond: func(status: u16, headers: list<header>, body: list<u8>) -> result<_, sdk-error>;
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
@@ -563,6 +580,7 @@ world plugin {
     import http;
     import admin;
     import rewrite;
+    import context;
     export guest;
 }
 

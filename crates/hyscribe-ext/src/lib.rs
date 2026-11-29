@@ -46,8 +46,8 @@ pub use manifest::Manifest;
 pub use request::{Answer, Report, Request};
 pub use runtime::{Active, Runtime};
 pub use site::{
-    Asset, AssetKind, Caps, CustomizeKind, Found, Incoming, Message, ObjectKind, Outgoing, Part,
-    Post, Site, ThemeCall,
+    Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message, ObjectKind,
+    Outgoing, Part, Post, Site, ThemeCall,
 };
 
 /// What went wrong in an extension.

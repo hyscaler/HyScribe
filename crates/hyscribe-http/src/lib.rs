@@ -1378,9 +1378,8 @@ async fn outcome(
     Ok((outcome, if sent { links } else { Vec::new() }))
 }
 
-/// `template_redirect`'s extension callbacks of `priorities` over
-/// `outcome`: an answer that ends the request, over the headers core
-/// `sent`, or the outcome, the 404 page in its place for `set-404`.
+/// `template_redirect`'s extension callbacks of `priorities`: an answer
+/// that ends the request, or `outcome`, the 404 page for `set-404`.
 fn redirected(
     site: &Site,
     query: &HashMap<String, String>,
@@ -1763,9 +1762,11 @@ fn render_page(
     viewer: Option<Arc<viewer::Viewer>>,
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
-    reads.read_as(viewer);
+    reads.read_as(viewer.clone());
     let running = site.running.as_ref();
     let classic = running.and_then(|running| Some((running, running.request.templates()?)));
+    // What the extensions' `context` calls read on a block theme's page.
+    let mut extensions_read = Ok(());
     let document = if request.embed {
         lossy(&embed_page(
             &site.theme,
@@ -1780,13 +1781,22 @@ fn render_page(
         let candidates = with_page_template(&reads, request, candidates);
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
         let global = classic_global_styles(site, &reads, &running.themes);
+        running.theme.view_as(viewer);
         running.theme.begin((site, request), files, (title, global));
         lossy(&running.theme.end(running.request.render(file))?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
         // Every block theme has an index template.
         let template = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        // The extensions' `context` calls answer over the page (SDK 0.6).
+        let theme = running.map(|running| &running.theme);
+        if let Some(theme) = theme {
+            theme.begin_blocks((site, request));
+        }
         let (html, assets) = render_template(&site.theme, &reads, request, &template);
+        if let Some(theme) = theme {
+            theme.rendered();
+        }
         let classes = body_class(
             &reads,
             request,
@@ -1794,6 +1804,7 @@ fn render_page(
         );
         let head = wp_head(&site.theme, &reads, request, &assets, title.as_bytes());
         let footer = wp_footer(&reads, &assets);
+        extensions_read = theme.map_or(Ok(()), |theme| theme.finish());
         layout(
             &lossy(&head),
             &format!(
@@ -1804,7 +1815,8 @@ fn render_page(
             ),
         )
     };
-    reads.finish().map_err(extensions::Failed::Database)?;
+    let read = reads.finish().and(extensions_read);
+    read.map_err(extensions::Failed::Database)?;
     Ok(document)
 }
 

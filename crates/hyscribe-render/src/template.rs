@@ -20,7 +20,7 @@ use crate::excerpt::visible;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_smilies, wptexturize};
 use crate::head::Assets;
 use crate::interactivity::process_directives;
-use crate::layout::{LayoutBlock, render_layout};
+use crate::layout::{LayoutBlock, render_layout, restore_group_inner_container};
 use crate::media::{Filter, Loading};
 use crate::registry::block_type;
 use crate::site::{Request, Site};
@@ -260,6 +260,8 @@ pub(crate) struct Renderer<'a> {
     /// `_restore_wpautop_hook()` has added `wpautop()` back after content
     /// with blocks, last of its priority, after `prepend_attachment()`.
     pub(crate) autop_restored: bool,
+    /// The theme has no `theme.json`: a classic theme without one.
+    pub(crate) without_theme_json: bool,
 }
 
 /// A string attribute.
@@ -319,6 +321,7 @@ impl<'a> Renderer<'a> {
             prefixed_ids: HashMap::new(),
             shortcode_depth: 0,
             autop_restored: false,
+            without_theme_json: false,
         }
     }
 
@@ -512,6 +515,10 @@ impl Renderer<'_> {
         let html = variation_class(html, block);
         let html = match block.name.as_deref() {
             Some("core/paragraph") => paragraph_class(&html),
+            Some("core/group") if self.without_theme_json => {
+                let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
+                restore_group_inner_container(html, &attributes)
+            }
             Some("core/details") => details_images(&html, block),
             _ => html,
         };

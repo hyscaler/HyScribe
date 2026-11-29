@@ -15,10 +15,16 @@
  * actions and its pages show what HyScribe shows with the extension:
  * - activation adds `ext_active`, and fails with a fatal error while the
  *   option `ext_hooks` is `trap` or `refuse`; deactivation deletes it
+ * - `the_content` gains `<!-- ext -->` at priority 10 and, while `ext_hooks`
+ *   holds any other text than `trap` or `context`, at priority 9 takes `wptexturize` and
+ *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
- *   and `admin_footer_text` a span, each counting the request's calls
+ *   and `admin_footer_text` a span, each counting the request's calls; while
+ *   it is `context`, `body_class` gains what the page context and the
+ *   escaping functions answer instead (SDK 0.6)
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
- *   answering what the extension's answers
+ *   answering what the extension's answers, its queries, get_post() and
+ *   wp_mail() among them
  * - front end URLs of its own rewrite rules and query vars, answered on
  *   `parse_request` and `template_redirect`, with core's sitemaps off
  */
@@ -48,9 +54,100 @@ $hyscribe_test_calls = function () {
 	return is_string( $on ) && 'trap' !== $on ? ++$calls : 0;
 };
 
+// What the page context and the escaping functions answer on this page, as
+// the extension adds them: `ext-<tag>` for each conditional tag that is
+// true, then `ext-<name>-<hex of the answer>` for each value.
+$hyscribe_test_context = function () {
+	$tags    = array(
+		'is_front_page'    => is_front_page(),
+		'is_home'          => is_home(),
+		'is_singular'      => is_singular(),
+		'is_singular_page' => is_singular( array( 'page' ) ),
+		'is_single'        => is_single(),
+		'is_page'          => is_page(),
+		'is_archive'       => is_archive(),
+		'is_category'      => is_category(),
+		'is_tag'           => is_tag(),
+		'is_author'        => is_author(),
+		'is_search'        => is_search(),
+		'is_404'           => is_404(),
+		'is_paged'         => is_paged(),
+		'is_rtl'           => is_rtl(),
+		'in_the_loop'      => in_the_loop(),
+	);
+	$classes = array();
+	foreach ( $tags as $name => $is ) {
+		if ( $is ) {
+			$classes[] = "ext-$name";
+		}
+	}
+	$object = get_queried_object();
+	if ( $object instanceof WP_Post ) {
+		$queried = wp_json_encode( array( 'ID' => $object->ID, 'post_type' => $object->post_type ) );
+	} elseif ( $object instanceof WP_Term ) {
+		$queried = wp_json_encode( array( 'term_id' => $object->term_id, 'taxonomy' => $object->taxonomy ) );
+	} elseif ( $object instanceof WP_User ) {
+		$queried = wp_json_encode( array( 'ID' => $object->ID ) );
+	} else {
+		$queried = 'null';
+	}
+	$id     = get_the_ID();
+	$html   = '<a href="x">\'&amp;&#39;&</a>';
+	$values = array(
+		'queried'        => $queried,
+		'queried_id'     => (string) get_queried_object_id(),
+		'the_id'         => false === $id ? 'false' : (string) $id,
+		'uri'            => $_SERVER['REQUEST_URI'],
+		'home'           => home_url( '/path?x=1' ),
+		'rest'           => get_rest_url( null, 'wp/v2/posts' ),
+		'locale'         => get_locale(),
+		'esc_html'       => esc_html( $html ),
+		'esc_attr'       => esc_attr( $html ),
+		'esc_url'        => esc_url( "example.com/a b?x=1&y='2'" ),
+		'esc_url_script' => esc_url( 'javascript:alert(1)' ),
+		'esc_url_ftp'    => esc_url( 'ftp://example.com/x', array( 'http', 'https' ) ),
+		'esc_url_own'    => esc_url( 'ftp://example.com/x', array( 'ftp' ) ),
+		'strip'          => wp_strip_all_tags( "<p>a</p>\n<script>x</script><b>b</b>  c", true ),
+		'strip_kept'     => wp_strip_all_tags( "<p>a</p>\n<b>b</b>", false ),
+		'shortcodes'     => strip_shortcodes( 'a[gallery ids="1"]b[[caption]x[/caption]]c[unknown]d' ),
+		'excerpt'        => get_the_excerpt( 1 ),
+		'hash'           => wp_hash( 'admin1' ),
+		'avatar'         => get_avatar_url( 1, array( 'size' => 96 ) ),
+		'avatar_email'   => get_avatar_url( 'Someone@Example.com' ),
+	);
+	foreach ( $values as $name => $value ) {
+		$classes[] = "ext-$name-" . bin2hex( $value );
+	}
+	return $classes;
+};
+
+add_filter(
+	'the_content',
+	function ( $content ) {
+		return $content . '<!-- ext -->';
+	}
+);
+
+add_filter(
+	'the_content',
+	function ( $content ) {
+		$on = get_option( 'ext_hooks' );
+		if ( ! is_string( $on ) || in_array( $on, array( 'trap', 'context' ), true ) ) {
+			return $content;
+		}
+		remove_filter( 'the_content', 'wptexturize' );
+		remove_filter( 'the_content', 'wpautop' );
+		return $content . "<!--ext9-->\"ext9\" -- raw\n\nline<!--/ext9-->";
+	},
+	9
+);
+
 add_filter(
 	'body_class',
-	function ( $classes ) use ( $hyscribe_test_calls ) {
+	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context ) {
+		if ( 'context' === get_option( 'ext_hooks' ) ) {
+			return array_merge( $classes, $hyscribe_test_context() );
+		}
 		$calls = $hyscribe_test_calls();
 		return $calls ? array_merge( $classes, array( 'ext-body', "ext-n$calls" ) ) : $classes;
 	}
@@ -319,6 +416,71 @@ add_action(
 				'methods'             => array( 'GET', 'POST' ),
 				'callback'            => function () {
 					hyscribe_no_such_function();
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		// A case's WP_Query (the extension's are the same JSON), get_post()
+		// and wp_mail(), each answering what the extension answers.
+		$queries = array(
+			'empty'       => '{}',
+			'default'     => '{"post_type":"post"}',
+			'any-page'    => '{"post_type":"page","post_status":"any","posts_per_page":1,"offset":0,"orderby":"ID","order":"ASC"}',
+			'paged'       => '{"post_type":["post","page"],"post_status":"publish,draft","posts_per_page":2,"paged":2,"orderby":"title","order":"ASC"}',
+			'all'         => '{"post_type":"page","posts_per_page":-1,"orderby":"menu_order title"}',
+			'title'       => '{"post_type":"page","post_status":"any","title":" privacy policy "}',
+			'regexp'      => '{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"REGEXP","value":"^ab"}]}',
+			'meta-or'     => '{"post_type":["post","page"],"post_status":"any","orderby":"ID","order":"ASC","meta_query":{"relation":"or","a":{"key":"_ext_hash","value":"xyz"},"b":{"key":"_ext_note","compare":"like","value":"_b%"}}}',
+			'meta-not'    => '{"post_status":"any","meta_query":[{"key":"_ext_hash","compare":"NOT REGEXP","value":"^abc"},{"key":"_ext_hash","compare":"!=","value":"zzz"}]}',
+			'meta-exists' => '{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"EXISTS"}],"no_found_rows":true}',
+			'meta-like'   => '{"post_status":"any","meta_query":[{"key":"_ext_note","compare":"NOT LIKE","value":"world"}]}',
+			'trash'       => '{"post_type":"page","post_status":"trash"}',
+			'bogus'       => '{"post_status":"bogus","posts_per_page":"2"}',
+			'nopaging'    => '{"nopaging":true,"posts_per_page":1,"post_status":["publish","PRIVATE"]}',
+		);
+		$post    = function ( $post ) {
+			return array( $post->ID, $post->post_type, $post->post_status, (int) $post->post_author, $post->post_parent, $post->menu_order, $post->post_name, $post->post_title, $post->post_content, $post->post_excerpt, $post->post_date_gmt, $post->post_modified_gmt );
+		};
+		register_rest_route(
+			'ext/v1',
+			'/query/(?P<case>[a-z-]+)',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function ( WP_REST_Request $request ) use ( $queries, $post ) {
+					if ( ! isset( $queries[ $request['case'] ] ) ) {
+						return new WP_Error( 'ext_case', 'No such case.', array( 'status' => 404 ) );
+					}
+					$query = new WP_Query( json_decode( $queries[ $request['case'] ], true ) );
+					return array(
+						'posts' => array_map( $post, $query->posts ?? array() ),
+						'total' => $query->found_posts,
+						'max'   => $query->max_num_pages,
+					);
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext/v1',
+			'/post/(?P<id>\\d+)',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function ( WP_REST_Request $request ) use ( $post ) {
+					$found = get_post( (int) $request['id'] );
+					return array( 'post' => $found ? $post( $found ) : null );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		register_rest_route(
+			'ext/v1',
+			'/mail',
+			array(
+				'methods'             => 'POST',
+				'callback'            => function () {
+					$to      = array( 'a@example.test', 'Bee <b@example.test>' );
+					$headers = array( 'Cc: c@example.test', 'Reply-To: r@example.test' );
+					return array( 'sent' => wp_mail( $to, 'Hello', 'Hi there', $headers ) );
 				},
 				'permission_callback' => '__return_true',
 			)

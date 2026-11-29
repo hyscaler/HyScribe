@@ -36,7 +36,8 @@ pub fn attachments_query(
             .collect(),
         ..PostQuery::default()
     };
-    let per_page = per_page(site, get("posts_per_page"))?;
+    let stored = site.option("posts_per_page").unwrap_or_default();
+    let per_page = posts_per_page(get("posts_per_page"), &stored)?;
     found.limit = match per_page {
         -1 => u32::MAX,
         n => u32::try_from(n).ok()?,
@@ -97,14 +98,14 @@ pub fn attachments_query(
     Some((found, per_page))
 }
 
-/// `WP_Query`'s `posts_per_page`: the site's when empty, -1 for all, a
-/// lower number as its absolute value; `None` for a value that is not a
-/// whole number.
-fn per_page(site: &dyn PostsSite, given: Option<&Value>) -> Option<i64> {
+/// `WP_Query`'s `posts_per_page`: the site's, `stored`, when empty, -1 for
+/// all, a lower number as its absolute value; `None` for a value that is
+/// not a whole number.
+pub fn posts_per_page(given: Option<&Value>, stored: &[u8]) -> Option<i64> {
     let given = match given.filter(|given| !given.is_empty()) {
-        Some(Value::String(text)) => text.clone(),
+        Some(given @ (Value::String(_) | Value::Int(_))) => given.to_php_string(),
         Some(_) => return None,
-        None => site.option("posts_per_page").unwrap_or_default(),
+        None => stored.to_vec(),
     };
     let text = String::from_utf8_lossy(&given);
     let number = text.parse::<i64>().ok()?;

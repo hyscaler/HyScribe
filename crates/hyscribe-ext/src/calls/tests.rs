@@ -239,9 +239,8 @@ fn routes_are_checked_when_registered() {
     assert_eq!((state.registered.routes.len(), first), (256, Some(true)));
 }
 
-/// Rules and query vars are checked and bounded as they are added; an
-/// answer is checked and bounded before the request it goes to, which
-/// `init` has none of.
+/// Rules, query vars and answers are checked and bounded before anything
+/// else, an answer then refused in `init`.
 #[test]
 fn rules_query_vars_and_answers_are_bounded() {
     let mut store = in_init();

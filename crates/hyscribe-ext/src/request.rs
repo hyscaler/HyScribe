@@ -7,7 +7,7 @@
 //! as a component cannot be entered twice and a template's host calls fire
 //! hooks the theme's callbacks answer; both share its budget.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -109,6 +109,8 @@ pub(crate) struct Shared {
     vars: Mutex<BTreeMap<String, String>>,
     /// What an extension answered the request with.
     answer: Mutex<Option<Answer>>,
+    /// Core's callbacks (hook, function, priority) an extension took off.
+    core_removed: Mutex<BTreeSet<(String, String, i32)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -136,6 +138,7 @@ impl Request {
             unique: Mutex::default(),
             vars: Mutex::default(),
             answer: Mutex::default(),
+            core_removed: Mutex::default(),
         }))
     }
 
@@ -160,6 +163,31 @@ impl Request {
         self.0
             .fire(hook, self.0.chain(hook), &mut all, Fired::Filter);
         all.swap_remove(0)
+    }
+
+    /// [`Request::filter`] of a filter core has callbacks on: before the
+    /// callbacks of each priority, `core( Some( $priority ), $value )` runs
+    /// core's up to it, then `core( None, $value )` the rest. A callback
+    /// that does not answer a string leaves the value as it was.
+    pub fn filtering(
+        &self,
+        hook: &str,
+        mut value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        let at = |entry: &(usize, usize)| self.0.extensions.hook(*entry).map(|h| h.priority);
+        for entries in self.0.chain(hook).chunk_by(|a, b| at(a) == at(b)) {
+            let priority = entries.first().and_then(at).unwrap_or_default();
+            value = core(Some(priority), value);
+            let mut all = vec![value.clone()];
+            all.extend_from_slice(args);
+            self.0.fire(hook, entries, &mut all, Fired::Filter);
+            if let Some(answer @ Value::String(_)) = all.into_iter().next() {
+                value = answer;
+            }
+        }
+        core(None, value)
     }
 
     /// `do_action( $hook, ...$args )` over the extensions' callbacks.
@@ -376,6 +404,20 @@ impl hyscribe_model::hooks::Dispatch for Request {
         Request::action(self, hook, args);
     }
 
+    fn filtering(
+        &self,
+        hook: &str,
+        value: Value,
+        args: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        Request::filtering(self, hook, value, args, core)
+    }
+
+    fn core_removed(&self, hook: &str, function: &str, priority: i32) -> bool {
+        lock(&self.0.core_removed).contains(&(hook.to_string(), function.to_string(), priority))
+    }
+
     fn printing(
         &self,
         hook: &str,
@@ -454,6 +496,16 @@ impl Shared {
         }
         *slot = Some(answer);
         true
+    }
+
+    /// Takes core's callback off or puts it back; whether that changed it.
+    pub(crate) fn set_core_removed(&self, callback: (String, String, i32), removed: bool) -> bool {
+        let mut all = lock(&self.core_removed);
+        if removed {
+            all.insert(callback)
+        } else {
+            all.remove(&callback)
+        }
     }
 
     /// The hook the request is running, innermost first.

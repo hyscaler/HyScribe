@@ -796,5 +796,113 @@ pub(crate) fn render_layout(
     (tags.get_updated_html().to_vec(), rules)
 }
 
+/// `wp_restore_group_inner_container()` of a group block whose
+/// `attributes` are given, for a theme without `theme.json`: its content
+/// in an inner container that takes the layout classes, unless it has one
+/// or a flex or grid layout.
+pub(crate) fn restore_group_inner_container(html: Vec<u8>, attributes: &Value) -> Vec<u8> {
+    let tag = attributes
+        .get_str("tagName")
+        .map_or(b"div".to_vec(), Value::to_php_string);
+    let kind = attributes
+        .get_path(&["layout", "type"])
+        .map(Value::to_php_string);
+    if matches!(kind.as_deref(), Some(b"flex" | b"grid")) || has_inner_container(&html, &tag) {
+        return html;
+    }
+    let mut tags = TagProcessor::new(&html);
+    let mut moved = Vec::new();
+    if tags.next_tag(None, Some(b"wp-block-group")) {
+        for class in tags.class_list() {
+            if contains(&class, b"is-layout-") {
+                tags.remove_class(&class);
+                moved.push(class);
+            }
+        }
+    }
+    let html = tags.get_updated_html().to_vec();
+    let Some((open, close)) = group_wrapper(&html, &tag) else {
+        return html;
+    };
+    let inner = b"<div class=\"wp-block-group__inner-container\">";
+    let (before, rest) = html.split_at(open);
+    let (content, after) = rest.split_at(close - open);
+    let html = [before, inner, content, b"</div>", after].concat();
+    if moved.is_empty() {
+        return html;
+    }
+    // The container just added is the first.
+    let mut tags = TagProcessor::new(&html);
+    let found = tags.next_tag(None, Some(b"wp-block-group__inner-container"));
+    for class in moved.iter().filter(|_| found) {
+        tags.add_class(class);
+    }
+    tags.get_updated_html().to_vec()
+}
+
+/// PCRE's `\s`.
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c')
+}
+
+/// The opening tag `<{tag}` at `at` after spaces, as `\s*<tag\b[^>]*>`:
+/// its text before `>` and where it ends.
+fn opening_tag<'a>(html: &'a [u8], at: usize, tag: &[u8]) -> Option<(&'a [u8], usize)> {
+    let rest = html.get(at..).unwrap_or_default();
+    let spaces = rest.iter().take_while(|b| is_space(**b)).count();
+    let rest = rest.get(spaces..).unwrap_or_default();
+    let after = rest.strip_prefix(b"<").and_then(|r| r.strip_prefix(tag));
+    // `\b`: no word character after the name.
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let bounded = after.is_some_and(|after| !after.first().is_some_and(word));
+    let text = rest.iter().position(|&b| b == b'>').filter(|_| bounded)?;
+    let start = at + spaces;
+    Some((rest.get(..text).unwrap_or_default(), start + text + 1))
+}
+
+/// Whether `text` has `class` followed by a space or a quote.
+fn has_class_text(text: &[u8], class: &[u8]) -> bool {
+    text.windows(class.len() + 1).any(|window| {
+        let last = window.last().copied().unwrap_or_default();
+        window.starts_with(class) && (is_space(last) || last == b'"')
+    })
+}
+
+/// Whether the group's wrapper already holds an inner container, as
+/// `$group_with_inner_container_regex` finds.
+fn has_inner_container(html: &[u8], tag: &[u8]) -> bool {
+    let Some((outer, end)) = opening_tag(html, 0, tag) else {
+        return false;
+    };
+    let inner = opening_tag(html, end, b"div");
+    has_class_text(outer, b"wp-block-group")
+        && inner.is_some_and(|(text, _)| has_class_text(text, b"wp-block-group__inner-container"))
+}
+
+/// Where `$replace_regex` puts the inner container: after the first line's
+/// group wrapper opening tag, and before the last `</tag>` that only
+/// spaces follow to a line's end.
+fn group_wrapper(html: &[u8], tag: &[u8]) -> Option<(usize, usize)> {
+    // A line's start, or the new line before it, which counts as a space.
+    let lines = html.iter().enumerate();
+    let starts = std::iter::once(0).chain(lines.filter_map(|(at, b)| (*b == b'\n').then_some(at)));
+    let open = starts
+        .filter_map(|at| opening_tag(html, at, tag))
+        .find(|(text, _)| contains(text, b"wp-block-group"))?
+        .1;
+    let closer = [b"</", tag, b">"].concat();
+    let ends_line = |after: &[u8]| {
+        let spaces = after.iter().take_while(|b| is_space(**b)).count();
+        spaces == after.len() || after.iter().take(spaces).any(|b| *b == b'\n')
+    };
+    (open..html.len())
+        .rev()
+        .find(|&at| {
+            let rest = html.get(at..).unwrap_or_default();
+            rest.strip_prefix(&closer[..]).is_some_and(ends_line)
+        })
+        .map(|close| (open, close))
+}
+
 #[cfg(test)]
 mod tests;

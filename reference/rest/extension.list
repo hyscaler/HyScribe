@@ -6,8 +6,9 @@
 # arguments of each validation kind, URL parameters, permission callbacks
 # that allow, refuse and answer an error, an error answer, a save through
 # the options API with its own status and headers, a fatal error, the
-# methods, OPTIONS and the global parameters, and the core namespace index
-# asked for the extension's namespace and the extension's for core's.
+# methods, OPTIONS and the global parameters, the core namespace index
+# asked for the extension's namespace and the extension's for core's, and
+# its queries (over extension.sql's posts), get_post() and wp_mail().
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
 OPTIONS	/?rest_route=/ext/v1
@@ -48,3 +49,22 @@ GET	/wp-json/ext/v1	pretty
 GET	/?rest_route=/wp/v2&namespace=ext/v1
 GET	/?rest_route=/ext/v1&namespace=wp/v2
 GET	/?rest_route=/ext/v1/items	origin
+GET	/?rest_route=/ext/v1/query/empty
+GET	/?rest_route=/ext/v1/query/default
+GET	/?rest_route=/ext/v1/query/any-page
+GET	/?rest_route=/ext/v1/query/paged
+GET	/?rest_route=/ext/v1/query/all
+GET	/?rest_route=/ext/v1/query/title
+GET	/?rest_route=/ext/v1/query/regexp
+GET	/?rest_route=/ext/v1/query/meta-or
+GET	/?rest_route=/ext/v1/query/meta-not
+GET	/?rest_route=/ext/v1/query/meta-exists
+GET	/?rest_route=/ext/v1/query/meta-like
+GET	/?rest_route=/ext/v1/query/trash
+GET	/?rest_route=/ext/v1/query/bogus
+GET	/?rest_route=/ext/v1/query/nopaging
+GET	/?rest_route=/ext/v1/post/1
+GET	/?rest_route=/ext/v1/post/3
+GET	/?rest_route=/ext/v1/post/9802
+GET	/?rest_route=/ext/v1/post/9999
+POST	/?rest_route=/ext/v1/mail

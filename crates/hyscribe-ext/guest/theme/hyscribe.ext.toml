@@ -7,10 +7,10 @@
 kind = "theme"
 id = "hyscribe-theme"
 version = "0.1.0"
-sdk = "0.5"
+sdk = "0.6"
 compatibility = "full"
 license = "Apache-2.0 OR MIT"
 
 [hooks]
 filters = ["ext_theme", "ext_theme_head"]
-actions = ["wp_enqueue_scripts", "wp_head", "wp_footer", "after_setup_theme"]
+actions = ["wp_enqueue_scripts", "wp_head", "wp_footer", "after_setup_theme", "widgets_init"]

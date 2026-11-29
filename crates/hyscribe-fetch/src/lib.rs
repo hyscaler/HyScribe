@@ -83,11 +83,11 @@ impl Args {
 /// A response: its status, its headers and its body, cut at the limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetched {
-    /// The status code.
+    /// The HTTP status of the final response, `wp_remote_retrieve_response_code()`.
     pub status: u16,
     /// The headers, names in lower case, in the order sent.
     pub headers: Vec<(String, Vec<u8>)>,
-    /// The body.
+    /// The response body, `wp_remote_retrieve_body()`, cut at `limit_response_size`.
     pub body: Vec<u8>,
 }
 

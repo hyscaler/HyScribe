@@ -9,9 +9,9 @@ use hyscribe_phpser::{Key, Value, add_query_arg, add_query_values, urlencode_dee
 /// A `WP_Error` with one code, its message and data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestError {
-    /// The error code.
+    /// `WP_Error::get_error_code()`, such as `rest_forbidden`.
     pub code: &'static str,
-    /// The message.
+    /// `WP_Error::get_error_message()`, the text the client sees.
     pub message: String,
     /// The data, `Null` for none.
     pub data: Value,
@@ -79,11 +79,11 @@ impl RestError {
 /// A response: its status, headers, data and links.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Response {
-    /// The status code.
+    /// The HTTP status, `WP_REST_Response::get_status()`.
     pub status: u16,
     /// The headers, each name once.
     pub headers: Vec<(String, String)>,
-    /// The data.
+    /// `WP_REST_Response::get_data()`, the body before it is JSON encoded.
     pub data: Value,
     /// The links and their relations.
     links: Vec<(String, Value)>,

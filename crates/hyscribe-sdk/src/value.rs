@@ -9,20 +9,20 @@ use alloc::string::String;
 pub enum Value {
     /// `null`.
     Null,
-    /// A boolean.
+    /// `true` or `false`, a PHP `bool`.
     Bool(bool),
-    /// An integer.
+    /// A PHP `int`, 64-bit signed.
     Int(i64),
-    /// A float.
+    /// A PHP `float`, an IEEE 754 double.
     Float(f64),
-    /// A string.
+    /// A PHP `string`, held as UTF-8 text.
     Text(String),
     /// An array or object, as JSON.
     Json(String),
 }
 
 impl Value {
-    /// The string, for a string.
+    /// The text of a `Text` value; `None` for every other variant.
     pub fn text(&self) -> Option<&str> {
         match self {
             Value::Text(text) => Some(text),
@@ -30,7 +30,7 @@ impl Value {
         }
     }
 
-    /// The integer, for an integer.
+    /// The number of an `Int` value; `None` for every other variant.
     pub fn int(&self) -> Option<i64> {
         match self {
             Value::Int(n) => Some(*n),

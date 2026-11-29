@@ -19,7 +19,7 @@ pub struct Target {
     pub https: bool,
     /// The host, as the URL gives it.
     pub host: String,
-    /// The port connected to.
+    /// The TCP port; 80 or 443 when the URL names none.
     pub(crate) port: u16,
     /// The `Host` header: the host, and the port the URL gives.
     pub(crate) authority: String,

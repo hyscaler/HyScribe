@@ -64,7 +64,7 @@ pub struct NewComment {
     pub date_gmt: Option<String>,
     /// `comment_content`.
     pub content: Vec<u8>,
-    /// `comment_karma`.
+    /// `comment_karma`, a legacy integer column, 0 by default.
     pub karma: i64,
     /// `comment_approved`, `1` when unset; `wp_new_comment()` sets its own.
     pub approved: Option<String>,
@@ -98,7 +98,7 @@ pub struct CommentEdit {
     pub date: Option<String>,
     /// `comment_content`.
     pub content: Option<Vec<u8>>,
-    /// `comment_karma`.
+    /// `comment_karma`, a legacy integer column, 0 by default.
     pub karma: Option<i64>,
     /// `comment_approved`, with `hold` and `approve` for `0` and `1`.
     pub approved: Option<String>,

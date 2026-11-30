@@ -26,3 +26,4 @@ Mutants that no input tells apart from the code, each searched for one that does
 | `crates/hyscribe-image/src/pixels.rs` | `window` | The triangle filter weighs the samples at the window's edges 0: moving either edge outwards by the half pixel adds weights of 0, and inwards by it drops them, so no image resizes otherwise |
 | `crates/hyscribe-render/src/text_diff.rs` | `up` | Only its first row's count is ever reached: 800,000 random pairs gave no other table |
 | `crates/hyscribe-render/src/site.rs` | `Site::viewer` | The default, a site without users, is a visitor, which is what `Viewer::default()` gives: the mutant returns the same value |
+| `crates/hyscribe-render/src/site.rs` | `Site::extension_scripts` | The default, a site without extensions, prints no script, which is what `vec![]` gives: the mutant returns the same value |

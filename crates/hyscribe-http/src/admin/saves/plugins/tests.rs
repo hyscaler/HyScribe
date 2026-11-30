@@ -719,6 +719,30 @@ fn head_of(page: &str) -> String {
     page[start..end].to_string()
 }
 
+/// The script tags of `page` and its `</head>`, in order, a line each.
+fn script_tags(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let script = rest.find("<script").filter(|at| {
+            let after = rest.as_bytes().get(at + 7).copied().unwrap_or_default();
+            !after.is_ascii_alphanumeric() && after != b'_'
+        });
+        let head = rest.find("</head>");
+        let (at, end) = match (script, head) {
+            (Some(at), head) if head.is_none_or(|head| at < head) => {
+                let close = rest.get(at..).unwrap().find("</script>").unwrap();
+                (at, at + close + "</script>".len())
+            }
+            (_, Some(head)) => (head, head + "</head>".len()),
+            _ => break,
+        };
+        found.push(rest.get(at..end).unwrap());
+        rest = rest.get(end..).unwrap();
+    }
+    found.join("\n")
+}
+
 /// `reference/plugins/golden.sh`'s front end heads in `variant`, by path,
 /// as HyScribe names itself.
 fn php_heads(variant: &str) -> Vec<(String, String)> {
@@ -957,6 +981,12 @@ async fn the_extension_runs_as_its_hooks_say() {
             let page = page_of(live(&site, &path, "").await).await;
             assert_eq!(head_of(&page), php, "{variant} {path}");
         }
+    }
+    // Its scripts, in the head and the footer (SDK 0.6).
+    hooks("scripts").await;
+    for (path, php) in php_heads("x25scripts") {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(script_tags(&page), php, "{path}");
     }
     // What its page context and escaping answer (SDK 0.6), page by page.
     hooks("context").await;

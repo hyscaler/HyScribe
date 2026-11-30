@@ -1449,6 +1449,7 @@ async fn heads_print_as_php(
         let (calls, global) = (calls.clone(), global.clone());
         let ours = tokio::task::spawn_blocking(move || {
             let theme = Arc::new(Theme::default());
+            theme.for_site(&site);
             for call in &calls {
                 theme.answer(call).unwrap();
             }
@@ -1508,16 +1509,13 @@ async fn styles_are_served_as_far_as_ported() {
         assert_eq!(theme.answer(&head), Err(NO_PAGE.into()));
         let refused = [
             Asset {
-                kind: AssetKind::Script,
-                ..style("s")
-            },
-            Asset {
                 deps: vec!["d".into()],
                 ..style("d")
             },
             Asset {
-                placement: "print".into(),
-                ..style("p")
+                kind: AssetKind::Script,
+                placement: "maybe".into(),
+                ..style("s")
             },
         ];
         for asset in refused {
@@ -1572,7 +1570,7 @@ const INLINE: &str = include_str!("../../../tests/golden/inline-styles.tsv");
 /// An extension's style prints the inline code added to it as
 /// `wp_print_styles()` prints it, its `<style>` tags taken out, empty code
 /// and `0` left out, code added before it was enqueued or after; inline
-/// scripts and styles no extension registered are not served.
+/// styles no extension registered are not served.
 #[tokio::test(flavor = "multi_thread")]
 async fn inline_styles_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
@@ -1603,11 +1601,15 @@ async fn inline_styles_print_as_php_prints_them() {
             theme.register_asset("hyscribe-test", &style).unwrap();
             let mut codes = codes.split('\u{1f}');
             let first = codes.next().unwrap();
-            theme.add_inline(AssetKind::Style, &handle, first).unwrap();
+            theme
+                .add_inline(AssetKind::Style, &handle, (first, false))
+                .unwrap();
             theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
             theme.enqueue(AssetKind::Style, &handle).unwrap();
             for code in codes {
-                theme.add_inline(AssetKind::Style, &handle, code).unwrap();
+                theme
+                    .add_inline(AssetKind::Style, &handle, (code, false))
+                    .unwrap();
             }
             let head = ThemeCall::Print("wp_head".into(), Vec::new());
             let Ok(Value::String(printed)) = theme.answer(&head) else {
@@ -1623,19 +1625,151 @@ async fn inline_styles_print_as_php_prints_them() {
         let theme = Theme::default();
         let unserved = Err(UNSERVED.to_string());
         assert_eq!(
-            theme.add_inline(AssetKind::Style, "nobody", "a{}"),
+            theme.add_inline(AssetKind::Style, "nobody", ("a{}", false)),
             unserved
         );
-        let script = Asset {
-            kind: AssetKind::Style,
-            handle: "s".into(),
-            src: "s.css".into(),
-            deps: Vec::new(),
+    })
+    .await
+    .unwrap();
+}
+
+/// PHP's stylesheets for a medium, and with `rtl` and `suffix` data on a
+/// left to right site, `reference/inline-styles/media-golden.php`.
+const MEDIA: &str = include_str!("../../../tests/golden/style-media.tsv");
+
+/// An extension's stylesheet prints for the medium it names, and its `rtl`
+/// and `suffix` data change nothing on a left to right site, as in PHP.
+#[tokio::test(flavor = "multi_thread")]
+async fn style_media_and_rtl_print_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            Some(HELLO_THEME_JSON),
+            None,
+            &no_supports,
+        ));
+        let rows = MEDIA
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        let mut cases = 0;
+        for row in rows {
+            let &[name, media, rtl, php] = row.as_slice() else {
+                panic!("{row:?}");
+            };
+            let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+            let handle = format!("ext-{name}");
+            let theme = Theme::default();
+            let style = Asset {
+                kind: AssetKind::Style,
+                handle: handle.clone(),
+                src: "a.css".into(),
+                deps: Vec::new(),
+                version: Some("1.0".into()),
+                placement: unhex(media),
+            };
+            theme.register_asset("hyscribe-test", &style).unwrap();
+            if !rtl.is_empty() {
+                let rtl = theme.add_data(AssetKind::Style, &handle, ("rtl", rtl));
+                let suffix = theme.add_data(AssetKind::Style, &handle, ("suffix", ".min"));
+                assert_eq!((rtl, suffix), (Ok(true), Ok(true)));
+            }
+            theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+            theme.enqueue(AssetKind::Style, &handle).unwrap();
+            let head = ThemeCall::Print("wp_head".into(), Vec::new());
+            let Ok(Value::String(printed)) = theme.answer(&head) else {
+                panic!("no head");
+            };
+            let printed = String::from_utf8(printed).unwrap();
+            assert!(printed.contains(&unhex(php)), "{name}: {printed}");
+            cases += 1;
+        }
+        assert_eq!(cases, 4);
+        let theme = Theme::default();
+        let data = theme.add_data(AssetKind::Style, "nobody", ("rtl", "replace"));
+        assert_eq!(data, Ok(false));
+        let data = theme.add_data(AssetKind::Style, "nobody", ("alt", "1"));
+        assert_eq!(data, Err(UNSERVED.into()));
+    })
+    .await
+    .unwrap();
+}
+
+/// The extensions' scripts print from the theme's or the plugins' folder,
+/// after the core scripts the page printed itself, with what is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn scripts_are_taken_as_wp_scripts_takes_them() {
+    let (site, request) = hello_page("/").await;
+    let german = site_on(
+        &hyscribe_testkit::fixture_database(),
+        "template=hello-elementor&stylesheet=hello-elementor&WPLANG=de_DE",
+    )
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.for_site(&site);
+        let script = |handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
+            kind: AssetKind::Script,
+            handle: handle.into(),
+            src: src.into(),
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
             version: None,
-            placement: String::new(),
+            placement: placement.into(),
         };
-        theme.register_asset("x", &script).unwrap();
-        assert_eq!(theme.add_inline(AssetKind::Script, "s", "var a;"), unserved);
+        let registered = [
+            ("hello-elementor", script("hello", "a.js", &[], "true")),
+            ("a-plugin", script("lib", "lib.js", &["jquery"], "false")),
+            ("a-plugin", script("reply", "", &["comment-reply"], "true")),
+            ("a-plugin", script("c1", "c.js", &["c2"], "")),
+        ];
+        for (slug, asset) in &registered {
+            assert_eq!(theme.register_asset(slug, asset), Ok(()));
+        }
+        let cycle = script("c2", "c.js", &["c1"], "");
+        let refused = theme.register_asset("a-plugin", &cycle);
+        assert_eq!(refused, Err("c2 would need itself".into()));
+        assert_eq!(theme.enqueue(AssetKind::Script, "lib"), Err(NO_PAGE.into()));
+        let data = |handle: &str, key: &str, value: &str| {
+            theme.add_data(AssetKind::Script, handle, (key, value))
+        };
+        assert_eq!(data("hello", "strategy", "defer"), Ok(true));
+        assert_eq!(data("hello", "strategy", "later"), Ok(false));
+        assert_eq!(data("hello", "group", "0"), Err(UNSERVED.into()));
+        assert_eq!(theme.set_script_translations("hello"), Ok(true));
+        assert_eq!(theme.set_script_translations("nope"), Ok(false));
+        assert_eq!(theme.set_script_translations("jquery"), Err(UNSERVED.into()));
+        theme.add_inline(AssetKind::Script, "lib", ("var a;", true)).unwrap();
+        let style = Asset {
+            kind: AssetKind::Style,
+            ..script("s", "s.css", &[], "")
+        };
+        theme.register_asset("a-plugin", &style).unwrap();
+        theme.begin_blocks((&site, &request), &untitled());
+        assert_eq!(theme.enqueue(AssetKind::Style, "s"), Err(UNSERVED.into()));
+        for handle in ["lib", "hello", "reply"] {
+            theme.enqueue(AssetKind::Script, handle).unwrap();
+        }
+        let printed = |footer: bool, by_page: &[String]| {
+            String::from_utf8(theme.print_scripts(footer, by_page)).unwrap()
+        };
+        let head = printed(false, &[]);
+        let site = "http://127.0.0.1:8081";
+        let lib = format!(
+            "<script id=\"lib-js-before\">\nvar a;\n//# sourceURL=lib-js-before\n</script>\n<script id=\"lib-js\" src=\"{site}/wp-content/plugins/a-plugin/lib.js?ver=7.1.3\"></script>\n"
+        );
+        assert!(head.starts_with("<script id=\"jquery-core-js\""), "{head}");
+        assert!(head.contains("jquery-migrate-js") && head.ends_with(&lib), "{head}");
+        let footer = printed(true, &["comment-reply".into()]);
+        let hello = format!(
+            "<script data-wp-strategy=\"defer\" defer id=\"hello-js\" src=\"{site}/wp-content/themes/hello-elementor/a.js?ver=7.1.3\"></script>\n"
+        );
+        assert!(footer.contains("wp-i18n-js") && footer.ends_with(&hello), "{footer}");
+        assert!(!footer.contains("comment-reply"), "{footer}");
+        assert!(theme.finish().is_ok());
+        assert_eq!(printed(true, &[]), "");
+        let theme = Theme::default();
+        theme.for_site(&german);
+        theme.register_asset("a-plugin", &registered[0].1).unwrap();
+        assert_eq!(theme.set_script_translations("hello"), Err(UNSERVED.into()));
     })
     .await
     .unwrap();

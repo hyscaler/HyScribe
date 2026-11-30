@@ -5,7 +5,7 @@
 //! `load-styles` and `load-scripts`, the rest as their own tags.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
 use hyscribe_phpser::{Key, Value, json_decode, rawurlencode};
@@ -79,8 +79,8 @@ struct Item {
     textdomain: bool,
 }
 
-fn registry() -> &'static HashMap<(bool, String), Item> {
-    static ITEMS: OnceLock<HashMap<(bool, String), Item>> = OnceLock::new();
+fn registry() -> &'static HashMap<(bool, String), Arc<Item>> {
+    static ITEMS: OnceLock<HashMap<(bool, String), Arc<Item>>> = OnceLock::new();
     ITEMS.get_or_init(|| {
         let data = json_decode(REGISTRY).unwrap_or(Value::Null);
         let text = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
@@ -114,12 +114,58 @@ fn registry() -> &'static HashMap<(bool, String), Item> {
                         scripts,
                         String::from_utf8_lossy(&handle.to_php_string()).into_owned(),
                     ),
-                    item,
+                    Arc::new(item),
                 );
             }
         }
         items
     })
+}
+
+/// A registration of one request, an empty `src` an alias.
+fn made(src: &str, deps: &[String], ver: &str) -> Arc<Item> {
+    Arc::new(Item {
+        src: Some(src.to_string()).filter(|src| !src.is_empty()),
+        color_scheme: false,
+        deps: deps.to_vec(),
+        ver: ver.to_string(),
+        footer: false,
+        extra: Value::Null,
+        textdomain: false,
+    })
+}
+
+/// `WP_Scripts::is_delayed_strategy()`.
+fn delayed(strategy: &str) -> bool {
+    matches!(strategy, "defer" | "async")
+}
+
+/// The fetch priorities, lowest first.
+const PRIORITIES: [&str; 3] = ["low", "auto", "high"];
+
+/// `trim( preg_replace( "#<{$name}[^>]*>(.*)</{$name}>#is", '$1', $data ) )`,
+/// which `wp_add_inline_script()` and `wp_add_inline_style()` run on code
+/// given with its tags.
+pub fn without_tags(data: &str, name: &str) -> String {
+    let lower = data.to_ascii_lowercase();
+    let closer = format!("</{name}>");
+    let Some(close) = lower.rfind(&closer) else {
+        return data.to_string();
+    };
+    let tag = |open: usize| Some((open, lower.get(open..close)?.find('>')? + open));
+    let opener = format!("<{name}");
+    let opens = lower.match_indices(&opener).map(|(at, _)| at);
+    let bytes = data.as_bytes();
+    let stripped = match opens.filter_map(tag).next() {
+        Some((open, gt)) => [
+            bytes.get(..open).unwrap_or_default(),
+            bytes.get(gt + 1..close).unwrap_or_default(),
+            bytes.get(close + closer.len()..).unwrap_or_default(),
+        ]
+        .concat(),
+        None => bytes.to_vec(),
+    };
+    String::from_utf8_lossy(hyscribe_phpser::php_trim(&stripped)).into_owned()
 }
 
 /// `wp_get_inline_script_tag()`'s trim of its text.
@@ -136,30 +182,19 @@ pub(crate) fn registered_script_data(handle: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What a request registers with no source, as `wp_register_style( $handle,
-/// false )` does before adding inline styles.
-static ALIAS: Item = Item {
-    src: None,
-    color_scheme: false,
-    deps: Vec::new(),
-    ver: String::new(),
-    footer: false,
-    extra: Value::Null,
-    textdomain: false,
-};
-
-/// `wp-block-styles`, the script alias `enqueue_editor_block_styles_assets()`
-/// registers for its inline script, in the footer; `wp-blocks`, which it
-/// needs, is printed before by the editor's scripts.
-static BLOCK_STYLES: Item = Item {
-    src: None,
-    color_scheme: false,
-    deps: Vec::new(),
-    ver: String::new(),
-    footer: true,
-    extra: Value::Null,
-    textdomain: false,
-};
+/// A style registered with no source for its inline styles, or, in the
+/// `footer`, `wp-block-styles`, whose `wp-blocks` the editor prints before.
+fn alias(footer: bool) -> Arc<Item> {
+    Arc::new(Item {
+        src: None,
+        color_scheme: false,
+        deps: Vec::new(),
+        ver: String::new(),
+        footer,
+        extra: Value::Null,
+        textdomain: false,
+    })
+}
 
 /// The queue and printing state of `WP_Styles` or `WP_Scripts`.
 #[derive(Default)]
@@ -170,9 +205,9 @@ struct Dependencies {
     /// The admin color scheme's stylesheet, `wp_style_loader_src()`'s.
     color_scheme: Option<String>,
     queue: Vec<String>,
-    /// The styles this request registers, a theme's own.
-    added: HashMap<String, &'static Item>,
-    to_do: Vec<(String, &'static Item)>,
+    /// The styles and scripts this request registers.
+    added: HashMap<String, Arc<Item>>,
+    to_do: Vec<(String, Arc<Item>)>,
     done: Vec<String>,
     groups: HashMap<String, i64>,
     concat: String,
@@ -186,6 +221,13 @@ pub struct Assets {
     styles: Dependencies,
     scripts: Dependencies,
     concatenate: bool,
+}
+
+/// A front end page's, never concatenated.
+impl Default for Assets {
+    fn default() -> Assets {
+        Assets::new(false)
+    }
 }
 
 impl Assets {
@@ -208,26 +250,73 @@ impl Assets {
     }
 
     /// `wp_register_style( $handle, $src, array(), $ver )` of a file of the
-    /// theme, `$src` a path under the site's address; its registration is
-    /// kept once, as those of the registry are.
+    /// theme, `$src` a path under the site's address.
     pub fn register_style(&mut self, handle: &str, src: &str, ver: &str) {
-        type Known = HashMap<(String, String, String), &'static Item>;
-        static KNOWN: OnceLock<std::sync::Mutex<Known>> = OnceLock::new();
-        let key = (handle.to_string(), src.to_string(), ver.to_string());
-        let known = KNOWN.get_or_init(Default::default).lock();
-        let mut known = known.unwrap_or_else(std::sync::PoisonError::into_inner);
-        let item = *known.entry(key).or_insert_with(|| {
-            Box::leak(Box::new(Item {
-                src: Some(src.to_string()),
-                color_scheme: false,
-                deps: Vec::new(),
-                ver: ver.to_string(),
-                footer: false,
-                extra: Value::Null,
-                textdomain: false,
-            }))
-        });
+        let item = made(src, &[], ver);
         self.styles.added.insert(handle.to_string(), item);
+    }
+
+    /// `wp_register_script( $handle, $src, $deps, $ver )` of a theme's or
+    /// extension's script, an empty `src` an alias: none for a handle
+    /// registered already, as in PHP, or one that [`Assets::needs_itself`].
+    pub fn register_script(&mut self, handle: &str, src: &str, deps: &[String], ver: &str) {
+        if self.scripts.item(handle).is_none() && !self.needs_itself(handle, deps) {
+            let item = made(src, deps, ver);
+            self.scripts.added.insert(handle.to_string(), item);
+        }
+    }
+
+    /// Whether the script `handle` would need itself through `deps`, where
+    /// PHP would recurse until it runs out of memory.
+    pub fn needs_itself(&self, handle: &str, deps: &[String]) -> bool {
+        self.scripts.needs(deps, handle)
+    }
+
+    /// `WP_Scripts::add_data()` of a `strategy` or `fetchpriority`, as PHP
+    /// checks them, or of any other key; false for an unregistered handle.
+    pub fn add_script_data(&mut self, handle: &str, key: &str, value: &str) -> bool {
+        let Some(item) = self.scripts.item(handle) else {
+            return false;
+        };
+        let value = match key {
+            "strategy" if !value.is_empty() && !delayed(value) => return false,
+            "strategy" if item.src.is_none() && delayed(value) => return false,
+            "fetchpriority" if value.is_empty() => "auto",
+            _ => value,
+        };
+        let refused =
+            key == "fetchpriority" && (!PRIORITIES.contains(&value) || item.src.is_none());
+        if refused {
+            return false;
+        }
+        self.set_script_data(handle, key, Value::String(value.as_bytes().to_vec()));
+        true
+    }
+
+    /// `WP_Scripts::set_translations()` on an English site: the script needs
+    /// `wp-i18n` and loads no file. `None` for a script core registers.
+    pub fn set_script_translations(&mut self, handle: &str) -> Option<bool> {
+        let Some(item) = self.scripts.added.get(handle).cloned() else {
+            return self.scripts.item(handle).is_none().then_some(false);
+        };
+        if !item.deps.iter().any(|dep| dep == "wp-i18n") {
+            let deps = [&item.deps[..], &["wp-i18n".to_string()]].concat();
+            let src = item.src.as_deref().unwrap_or_default();
+            self.scripts
+                .added
+                .insert(handle.to_string(), made(src, &deps, &item.ver));
+        }
+        Some(true)
+    }
+
+    /// The scripts `handles` and what they need, printed already by the
+    /// page's own printer.
+    pub fn scripts_done(&mut self, handles: &[String]) {
+        self.scripts.all_deps(handles, false, None);
+        let printed = std::mem::take(&mut self.scripts.to_do);
+        self.scripts
+            .done
+            .extend(printed.into_iter().map(|(handle, _)| handle));
     }
 
     /// `wp_enqueue_style()` of a registered handle, queued right after
@@ -244,8 +333,12 @@ impl Assets {
     }
 
     /// `wp_add_inline_script( $handle, $script, $position )`, after what is
-    /// registered and added before.
+    /// registered and added before; nothing for no code or no such handle.
     pub fn add_inline_script(&mut self, handle: &str, position: &str, script: &str) {
+        let script = &without_tags(script, "script");
+        if matches!(script.as_str(), "" | "0") || self.scripts.item(handle).is_none() {
+            return;
+        }
         let mut list = self
             .scripts
             .data(handle, position)
@@ -342,22 +435,26 @@ impl Assets {
 }
 
 impl Dependencies {
-    fn item(&self, handle: &str) -> Option<&'static Item> {
+    /// What core or this request registered as `handle`.
+    fn registered(&self, handle: &str) -> Option<&Arc<Item>> {
         registry()
             .get(&(self.scripts, handle.to_string()))
-            .or_else(|| self.added.get(handle).copied())
-            .or_else(|| {
-                let added = !self.scripts && self.extra.keys().any(|(h, _)| h == handle);
-                added.then_some(&ALIAS)
-            })
-            .or_else(|| (self.scripts && handle == "wp-block-styles").then_some(&BLOCK_STYLES))
+            .or_else(|| self.added.get(handle))
+    }
+
+    fn item(&self, handle: &str) -> Option<Arc<Item>> {
+        self.registered(handle).cloned().or_else(|| {
+            let added = !self.scripts && self.extra.keys().any(|(h, _)| h == handle);
+            let block_styles = self.scripts && handle == "wp-block-styles";
+            (added || block_styles).then(|| alias(block_styles))
+        })
     }
 
     /// `get_data( $handle, $key )`.
     fn data(&self, handle: &str, key: &str) -> Option<&Value> {
         match self.extra.get(&(handle.to_string(), key.to_string())) {
             Some(value) => Some(value),
-            None => self.item(handle)?.extra.get_str(key),
+            None => self.registered(handle)?.extra.get_str(key),
         }
     }
 
@@ -392,9 +489,9 @@ impl Dependencies {
         true
     }
 
-    /// `all_deps()`: the handles and their dependencies in order, skipping
-    /// an unregistered handle (core registers every dependency).
-    fn all_deps(&mut self, handles: &[String], recursion: bool, group: Option<i64>) {
+    /// `all_deps()`: the handles and their dependencies in order; false when
+    /// one is left out, not registered or needing one that is not.
+    fn all_deps(&mut self, handles: &[String], recursion: bool, group: Option<i64>) -> bool {
         for handle in handles {
             let handle = handle.split('?').next().unwrap_or_default().to_string();
             let queued = self.to_do.iter().any(|(h, _)| *h == handle);
@@ -402,15 +499,38 @@ impl Dependencies {
                 continue;
             }
             let moved = self.set_group(&handle, if recursion { group } else { None });
-            let Some(item) = self.item(&handle).filter(|_| !queued || moved) else {
+            if queued && !moved {
                 continue;
-            };
+            }
             let new_group = self.groups.get(&handle).copied();
-            self.all_deps(&item.deps, true, new_group);
-            if !queued {
-                self.to_do.push((handle, item));
+            let item = self.item(&handle);
+            let kept = item.filter(|item| {
+                let missing = item.deps.iter().any(|dep| self.item(dep).is_none());
+                !missing && self.all_deps(&item.deps, true, new_group)
+            });
+            match kept {
+                None if recursion => return false,
+                Some(item) if !queued => self.to_do.push((handle, item)),
+                _ => {}
             }
         }
+        true
+    }
+
+    /// Whether `deps` or what they need, as registered, include `handle`.
+    fn needs(&self, deps: &[String], handle: &str) -> bool {
+        let mut seen: Vec<String> = Vec::new();
+        let mut next = deps.to_vec();
+        while let Some(dep) = next.pop() {
+            if dep == handle {
+                return true;
+            }
+            if let Some(item) = self.item(&dep).filter(|_| !seen.contains(&dep)) {
+                next.extend(item.deps.iter().cloned());
+            }
+            seen.push(dep);
+        }
+        false
     }
 
     /// `do_items( false, $group )`.
@@ -419,9 +539,9 @@ impl Dependencies {
         self.all_deps(&queue, false, None);
         for (handle, item) in std::mem::take(&mut self.to_do) {
             let done = if self.scripts {
-                self.do_script(urls, &handle, item, group, out)
+                self.do_script(urls, &handle, &item, group, out)
             } else {
-                self.do_style(urls, &handle, item, out)
+                self.do_style(urls, &handle, &item, out)
             };
             if done {
                 self.done.push(handle);
@@ -592,9 +712,7 @@ impl Dependencies {
     }
 
     /// `WP_Scripts::do_item()`. In English only hs-admin's own wording gives
-    /// scripts translations, and no core script with a strategy has
-    /// dependents or inline scripts, so each keeps its intended strategy and
-    /// fetch priority.
+    /// scripts translations.
     fn do_script(
         &mut self,
         urls: &dyn Urls,
@@ -611,8 +729,15 @@ impl Dependencies {
         if self.data(handle, "conditional").is_some() {
             return false;
         }
-        let strategy = self.text(handle, "strategy");
-        let fetchpriority = self.text(handle, "fetchpriority");
+        let strategy = self.eligible_strategy(handle);
+        let intended = Some(self.text(handle, "strategy")).filter(|s| delayed(s));
+        let intended = intended.unwrap_or_default();
+        // A delayed script of the head that has to block moves to the
+        // footer, unless a dependent stays in the head.
+        let blocks = !intended.is_empty() && strategy.is_empty();
+        if group == Some(0) && blocks && self.dependents_in_footer(handle) {
+            return false;
+        }
         let before = self.inline_script_tag(urls, handle, "before");
         let after = self.inline_script_tag(urls, handle, "after");
         if self.do_concat {
@@ -660,10 +785,20 @@ impl Dependencies {
             vec![(b"src", Some(&src)), (b"id", Some(id.as_bytes()))];
         if !strategy.is_empty() {
             attributes.push((strategy.as_bytes(), None));
-            attributes.push((b"data-wp-strategy", Some(strategy.as_bytes())));
         }
-        if !fetchpriority.is_empty() {
-            attributes.push((b"fetchpriority", Some(fetchpriority.as_bytes())));
+        if !intended.is_empty() {
+            attributes.push((b"data-wp-strategy", Some(intended.as_bytes())));
+        }
+        let own = self.text(handle, "fetchpriority");
+        let original = PRIORITIES.iter().position(|p| *p == own).unwrap_or(1);
+        let actual = self.fetchpriority(handle, &mut HashMap::new());
+        let actual = actual.unwrap_or(original);
+        let name = |at: usize| PRIORITIES.get(at).map(|p| p.as_bytes());
+        if actual != 1 {
+            attributes.push((b"fetchpriority", name(actual)));
+        }
+        if actual != original {
+            attributes.push((b"data-wp-fetchpriority", name(original)));
         }
         let script = tag(b"script", &attributes, None);
         let translations = if item.textdomain {
@@ -674,6 +809,118 @@ impl Dependencies {
         let markup = [translations, before, script, after].concat();
         self.emit(out, &markup);
         true
+    }
+
+    /// `get_dependents()`: the registered scripts that need `handle`.
+    fn dependents(&self, handle: &str) -> Vec<String> {
+        let registered = registry().iter().filter(|((scripts, _), _)| *scripts);
+        let registered = registered.map(|((_, h), item)| (h, item));
+        let added = self.added.iter();
+        let mut found: Vec<String> = registered
+            .chain(added)
+            .filter(|(_, item)| item.deps.iter().any(|dep| dep == handle))
+            .map(|(h, _)| h.clone())
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// `query( $handle, 'enqueued' )`: queued, or what a queued one needs.
+    fn enqueued(&self, handle: &str) -> bool {
+        let mut seen: Vec<String> = Vec::new();
+        let mut next = self.queue.clone();
+        while let Some(queued) = next.pop() {
+            if queued == handle {
+                return true;
+            }
+            if let Some(item) = self.item(&queued).filter(|_| !seen.contains(&queued)) {
+                next.extend(item.deps.iter().cloned());
+            }
+            seen.push(queued);
+        }
+        false
+    }
+
+    /// `are_all_dependents_in_footer()`.
+    fn dependents_in_footer(&self, handle: &str) -> bool {
+        let dependents = self.dependents(handle);
+        dependents
+            .iter()
+            .all(|dep| self.groups.get(dep) != Some(&0))
+    }
+
+    /// `get_eligible_loading_strategy()`.
+    fn eligible_strategy(&self, handle: &str) -> &'static str {
+        let intended = self.text(handle, "strategy");
+        if intended.is_empty() {
+            return "";
+        }
+        let initial = (intended == "defer").then(|| vec!["defer"]);
+        let eligible = self.eligible(handle, initial, &mut HashMap::new());
+        if eligible.is_empty() {
+            ""
+        } else if eligible.contains(&"async") {
+            "async"
+        } else {
+            "defer"
+        }
+    }
+
+    /// `filter_eligible_strategies()`: what `handle` and its queued
+    /// dependents allow of `eligible`, all delayed strategies for none.
+    fn eligible(
+        &self,
+        handle: &str,
+        eligible: Option<Vec<&'static str>>,
+        stored: &mut HashMap<String, Vec<&'static str>>,
+    ) -> Vec<&'static str> {
+        if let Some(found) = stored.get(handle) {
+            return found.clone();
+        }
+        let mut eligible = eligible.unwrap_or_else(|| vec!["defer", "async"]);
+        let Some(item) = self.item(handle).filter(|_| self.enqueued(handle)) else {
+            return eligible;
+        };
+        let intended = self.text(handle, "strategy");
+        let after = self
+            .data(handle, "after")
+            .is_some_and(|after| !after.is_empty());
+        if item.src.is_some() && intended.is_empty() || after {
+            return Vec::new();
+        }
+        if intended == "defer" {
+            eligible = vec!["defer"];
+        }
+        for dependent in self.dependents(handle) {
+            if eligible.is_empty() {
+                return eligible;
+            }
+            eligible = self.eligible(&dependent, Some(eligible), stored);
+        }
+        stored.insert(handle.to_string(), eligible.clone());
+        eligible
+    }
+
+    /// `get_highest_fetchpriority_with_dependents()`, as an index into
+    /// [`PRIORITIES`]; `None` for a script not enqueued.
+    fn fetchpriority(&self, handle: &str, stored: &mut HashMap<String, usize>) -> Option<usize> {
+        if let Some(found) = stored.get(handle) {
+            return Some(*found);
+        }
+        if !self.enqueued(handle) {
+            return None;
+        }
+        let own = self.text(handle, "fetchpriority");
+        let mut highest = PRIORITIES.iter().position(|p| *p == own).unwrap_or(1);
+        for dependent in self.dependents(handle) {
+            if highest == 2 {
+                break;
+            }
+            let found = self.fetchpriority(&dependent, stored);
+            highest = highest.max(found.unwrap_or_default());
+        }
+        stored.insert(handle.to_string(), highest);
+        Some(highest)
     }
 
     /// `_print_styles()` and `_print_scripts()`: the concatenated tag, in

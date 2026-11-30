@@ -530,10 +530,15 @@ fn what_is_not_served_yet() {
         version: None,
         placement: String::new(),
     };
-    assert_eq!(live.register_asset("ext", &asset), unserved.clone());
+    assert_eq!(live.register_asset("ext", &asset), Ok(()));
     let no_page = Err("no page is being rendered".to_string());
     assert_eq!(live.enqueue(AssetKind::Style, "h"), no_page);
-    assert_eq!(live.add_inline(AssetKind::Script, "h", "", false), unserved);
+    assert_eq!(live.add_inline(AssetKind::Script, "h", "", false), Ok(()));
+    let data = live.add_asset_data(AssetKind::Style, "h", ("alt", "1"));
+    assert_eq!(data, unserved.clone().map(|()| true));
+    // The request's site was never read, so its language is not English.
+    let translated = live.set_script_translations("h", "ext", None);
+    assert_eq!(translated, unserved.clone().map(|()| true));
     let call = hyscribe_ext::ThemeCall::ThumbnailSize(1, 1, Value::Null);
     assert_eq!(live.theme("t", &call), Err(UNSERVED.to_string()));
     let call = hyscribe_ext::ThemeCall::HavePosts;

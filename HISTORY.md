@@ -3,6 +3,16 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-30: Scripts for extensions and themes
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): `assets.add-data` and `assets.set-script-translations` added at the end of `assets` in the one 0.6.0 package, linked under 0.6 only; no new grant, a script's file being the package's own `public/` as before
+- One script queue a page: an extension's scripts go through hs-admin's port of `WP_Scripts`, which gains WordPress 7.1's loading strategy rules (`get_eligible_loading_strategy()`, the move to the footer of a delayed script that has to block), the fetch priority taken from dependents, missing dependencies leaving a script out, and the script text escaping of `WP_HTML_Tag_Processor`; the core scripts a block theme's blocks enqueue keep their own printer and print first, once
+- A registration that would make a script need itself is refused, where PHP recurses until it runs out of memory, so printing stays bounded
+- `wp_enqueue_scripts` fires for extensions on a block theme's page too; an extension's style there answers `failed` until the block head prints them
+- Translations: `wp_set_script_translations()` adds `wp-i18n` and loads nothing on an English site, as PHP finds no file there; on a site in another language it answers `failed`
+- A request's registrations are freed with it: the queue keeps none for the life of the process, as it did for a theme's styles, so an extension choosing a new version on every request cannot grow the host's memory
+- Matched against PHP: 25 cases of `reference/scripts/golden.php`, the style media and `rtl` cases of `reference/inline-styles/media-golden.php`, and the test extension's scripts on two default install pages against the plugin it stands in for (`x25scripts`)
+
 ## 2026-11-30: A classic theme's search form, edit links and head without theme.json
 
 - Decision ([ADR 0023](docs/adr/0023-classic-themes.md) amendment): `get_search_form()` with the theme's own `searchform.php` needs no call back into the component. The host fires the hooks before the file and answers the arguments it sees; the theme renders the file in the instance that asked, and the SDK's new `template::get_search_form` runs the `get_search_form` filter. No WIT change

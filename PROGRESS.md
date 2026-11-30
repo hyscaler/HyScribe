@@ -265,6 +265,8 @@ Done 2026-11-28 (ADR 0022 amendment): SDK 0.6, `hyscribe:sdk@0.6.0`, the `contex
 
 Done 2026-11-28: extensions write posts and read the clock (SDK 0.6, docs/EXTENSIONS.md): `wp_insert_post()` of a new post of the extension's own registered and granted type through HyScribe's post write path, its `wp_insert_post_data`, status and `save_post` hooks reaching the extensions, served in the Plugins screen's actions; `time()` and `current_time()`. Matched against PHP by the activation `admin-plugins-activate-posts`.
 
+Done 2026-11-30 (ADR 0022 amendment): scripts for extensions and themes (SDK 0.6, docs/EXTENSIONS.md): `wp_register_script()`, `wp_enqueue_script()`, `wp_add_inline_script()` before and after, `wp_script_add_data()` of `strategy` and `fetchpriority`, `wp_set_script_translations()` on an English site, printed in the head or the footer of block and classic themes' pages through hs-admin's `WP_Scripts` port, now with WordPress 7.1's loading strategy and fetch priority rules and missing dependencies; stylesheets for a medium and `wp_style_add_data()`'s `rtl` and `suffix`. Matched against `reference/scripts/golden.php`, `reference/inline-styles/media-golden.php` and the test plugin's scripts (`x25scripts`). Left: an extension's styles on a block theme's page, scripts on hs-admin's extension pages, translation files
+
 Next, in the acceptance report's order (the first three rows of its gap table are the ones a user meets):
 
 1. Mail for the personal data requests (the confirmation request, export ready and erasure done notices) with the screens' actions that send them, still 501, and the wizard asking for `SMTP_HOST`

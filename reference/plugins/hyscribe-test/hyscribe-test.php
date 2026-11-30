@@ -25,6 +25,9 @@
  *   `body_class` a class for what `parse_request` read and one showing a
  *   form posted to the page; while it is `context`, `body_class` gains
  *   what the page context and the escaping functions answer instead (SDK 0.6)
+ * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
+ *   scripts, with inline code, data and translations, and core's
+ *   `comment-reply` (SDK 0.6)
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
  * - while it is `values`, hooks whose values are arrays or objects (a block,
@@ -243,6 +246,28 @@ add_filter(
 			$classes[] = 'ext-form-' . hyscribe_test_form();
 		}
 		return $classes;
+	}
+);
+
+// While `ext_hooks` is `scripts`: its scripts, as the extension registers
+// them, Elementor's way of a config printed before its script among them.
+add_action(
+	'wp_enqueue_scripts',
+	function () {
+		if ( 'scripts' !== get_option( 'ext_hooks' ) ) {
+			return;
+		}
+		$js = plugins_url( 'js/', __FILE__ );
+		wp_register_script( 'ext-lib', $js . 'lib.js', array( 'jquery' ), '1.0' );
+		wp_add_inline_script( 'ext-lib', 'var extConfig = {"a":1};', 'before' );
+		wp_register_script( 'ext-app', $js . 'app.js', array( 'ext-lib' ), '2.0', array( 'in_footer' => true, 'strategy' => 'defer' ) );
+		wp_add_inline_script( 'ext-app', 'extApp();' );
+		wp_set_script_translations( 'ext-app', 'hyscribe-test' );
+		wp_register_script( 'ext-async', $js . 'async.js', array(), false, array( 'strategy' => 'async', 'fetchpriority' => 'high' ) );
+		wp_register_script( 'ext-all', false, array( 'ext-async' ), false, true );
+		foreach ( array( 'ext-app', 'ext-all', 'comment-reply' ) as $handle ) {
+			wp_enqueue_script( $handle );
+		}
 	}
 );
 

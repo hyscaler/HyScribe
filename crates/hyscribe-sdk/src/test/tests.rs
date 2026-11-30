@@ -391,6 +391,14 @@ fn queries_routes_assets_cron_and_mail() {
         assets::add_inline(AssetKind::Script, "demo", "x()", true),
         Ok(())
     );
+    assert_eq!(
+        assets::add_data(AssetKind::Script, "demo", "strategy", "defer"),
+        Ok(true)
+    );
+    assert_eq!(
+        assets::set_script_translations("demo", "demo", None),
+        Ok(true)
+    );
     host.state(|state| {
         assert_eq!(state.assets, std::slice::from_ref(&asset));
         assert_eq!(state.enqueued, [(AssetKind::Style, "demo".into())]);
@@ -398,6 +406,14 @@ fn queries_routes_assets_cron_and_mail() {
             state.inline,
             [(AssetKind::Script, "demo".into(), "x()".into(), true)]
         );
+        let data = (
+            AssetKind::Script,
+            "demo".into(),
+            "strategy".into(),
+            "defer".into(),
+        );
+        assert_eq!(state.data, [data]);
+        assert_eq!(state.translations, [("demo".into(), "demo".into(), None)]);
     });
     let args = [Value::Int(1)];
     assert_eq!(cron::schedule(20, Some("daily"), "demo_job", &args), Ok(()));

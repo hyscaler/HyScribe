@@ -147,6 +147,13 @@ impl RenderSite for Reads<'_> {
         &*self.site.hooks
     }
 
+    fn extension_scripts(&self, footer: bool, printed: &[String]) -> Vec<u8> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| {
+            running.theme.print_scripts(footer, printed)
+        })
+    }
+
     fn insert_navigation_fallback(&self, title: &[u8], name: &[u8], content: &[u8]) {
         write(self.site, self, Write::Navigation(title, name, content));
     }

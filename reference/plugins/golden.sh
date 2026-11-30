@@ -34,6 +34,7 @@
 #   as the container's are random, so wp_hash() answers alike)
 # - the front end's head in x22head, x22title and x22remove (the plugin's
 #   ext_hooks), and a feed's first title, as extension-head.tsv: variant<TAB>path<TAB>hex(head)
+#   and in x25scripts the page's script tags and its </head>, in order
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -97,6 +98,7 @@ state() {
     x22title) active="a:1:{i:0;s:31:\"$file\";}" hooks=title ;;
     x22remove) active="a:1:{i:0;s:31:\"$file\";}" hooks=remove ;;
     x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context ;;
+    x25scripts) active="a:1:{i:0;s:31:\"$file\";}" hooks=scripts ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
     x13other) active="a:1:{i:0;s:23:\"wordfence/wordfence.php\";}" ;;
@@ -238,6 +240,16 @@ for variant in x22head x22title x22remove; do
     printf '%s\t%s\t%s\n' "$variant" "$path" "$head" >> "$HEAD"
     sql < "$OPTIONS"
   done
+done
+# The plugin's scripts (SDK 0.6): each page's script tags and </head>.
+for path in / '/?p=1'; do
+  state x25scripts
+  : > "$TMP"
+  curl -s -o "$TMP" "$BASE$path"
+  tags=$(php -r 'preg_match_all( "#<script\b.*?</script>|</head>#s", file_get_contents( $argv[1] ), $m );
+    echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
+  printf '%s\t%s\t%s\n' x25scripts "$path" "$tags" >> "$HEAD"
+  sql < "$OPTIONS"
 done
 printf '%s\n' "<?php add_filter( 'salt', function ( \$salt, \$scheme ) { return 'auth' === \$scheme ? 'AUTH_KEYAUTH_SALT' : \$salt; }, 10, 2 );" |
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-salt.php"

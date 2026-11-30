@@ -109,6 +109,7 @@ hyscribe_sdk::callbacks! {
         Parsed => parsed,
         Superglobals => superglobals_round,
         Form => form_route,
+        Scripts => scripts,
         Block => block,
         SiteTitle => site_title,
         PasswordForm => password_form,
@@ -317,6 +318,43 @@ fn body_class(args: Vec<Value>) -> Answer {
         }
         (_, classes) => Ok(classes),
     }
+}
+
+/// `wp_enqueue_scripts` while `ext_hooks` is `scripts`: the PHP plugin's
+/// scripts, a config printed before one as Elementor prints its own.
+fn scripts(_: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("scripts") {
+        return Ok(Value::Null);
+    }
+    let register = |handle: &str, src: &str, deps: &[&str], version: Option<&str>, footer: bool| {
+        assets::register(&Asset {
+            kind: AssetKind::Script,
+            handle: handle.into(),
+            src: src.into(),
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
+            version: version.map(Into::into),
+            placement: if footer { "true" } else { "" }.into(),
+        })
+    };
+    let script = AssetKind::Script;
+    let run = || -> Result<(), SdkError> {
+        register("ext-lib", "js/lib.js", &["jquery"], Some("1.0"), false)?;
+        assets::add_inline(script, "ext-lib", "var extConfig = {\"a\":1};", true)?;
+        register("ext-app", "js/app.js", &["ext-lib"], Some("2.0"), true)?;
+        assets::add_data(script, "ext-app", "strategy", "defer")?;
+        assets::add_inline(script, "ext-app", "extApp();", false)?;
+        assets::set_script_translations("ext-app", "hyscribe-test", None)?;
+        register("ext-async", "js/async.js", &[], None, false)?;
+        assets::add_data(script, "ext-async", "strategy", "async")?;
+        assets::add_data(script, "ext-async", "fetchpriority", "high")?;
+        register("ext-all", "", &["ext-async"], None, true)?;
+        for handle in ["ext-app", "ext-all", "comment-reply"] {
+            assets::enqueue(script, handle)?;
+        }
+        Ok(())
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
 }
 
 /// The head hooks are on while `ext_hooks` is `head`, `title` or `remove`.
@@ -1525,6 +1563,10 @@ fn assets_round(_: Vec<Value>) -> Answer {
         &assets::enqueue(AssetKind::Style, "fail"),
         &assets::add_inline(AssetKind::Script, "ext-app", "var x = 1;", true),
         &assets::add_inline(AssetKind::Style, "fail", "", false),
+        &assets::add_data(AssetKind::Script, "ext-app", "strategy", "defer"),
+        &assets::add_data(AssetKind::Style, "fail", "rtl", "replace"),
+        &assets::set_script_translations("ext-app", "hyscribe-test", Some("languages")),
+        &assets::set_script_translations("fail", "hyscribe-test", None),
     ])
 }
 
@@ -1907,6 +1949,7 @@ impl Plugin for Guest {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
         }
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
+        hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;

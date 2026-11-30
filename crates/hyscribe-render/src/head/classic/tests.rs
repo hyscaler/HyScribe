@@ -11,6 +11,7 @@ fn link(handle: &str) -> Link {
         handle: handle.into(),
         href: format!("http://x/{handle}.css"),
         version: None,
+        media: "all".into(),
         after: Vec::new(),
     }
 }
@@ -62,10 +63,7 @@ fn a_handle_is_enqueued_once() {
     let mut enqueued = Enqueued::default();
     enqueued.enqueue_style(link("a"));
     enqueued.enqueue_style(link("a"));
-    enqueued.enqueue_script("comment-reply");
-    enqueued.enqueue_script("comment-reply");
     assert_eq!(enqueued.styles, [Queued::Link(link("a"))]);
-    assert_eq!(enqueued.assets().scripts, ["comment-reply"]);
 }
 
 /// An inline style joins its handle's queued stylesheet, not another's or

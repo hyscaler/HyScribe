@@ -541,6 +541,34 @@ pub mod assets {
                 .push((kind, handle.into(), data.into(), before));
         })
     }
+
+    pub fn add_data(
+        kind: AssetKind,
+        handle: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<bool, SdkError> {
+        live("assets.add-data", |state| {
+            state
+                .data
+                .push((kind, handle.into(), key.into(), value.into()));
+            true
+        })
+    }
+
+    pub fn set_script_translations(
+        handle: &str,
+        domain: &str,
+        path: Option<&str>,
+    ) -> Result<bool, SdkError> {
+        live("assets.set-script-translations", |state| {
+            let path = path.map(Into::into);
+            state
+                .translations
+                .push((handle.into(), domain.into(), path));
+            true
+        })
+    }
 }
 
 pub mod cron {

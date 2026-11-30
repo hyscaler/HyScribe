@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use hyscribe_model::hooks::{Core, do_action_printing};
 use hyscribe_theme_json::GlobalStyles;
 
-use super::footer::{footer_actions, footer_scripts, head_scripts, siteurl};
+use super::footer::{footer_actions, footer_scripts, siteurl};
 use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
     normalize_relative_css_links, style_text,
@@ -28,7 +28,7 @@ const CLASSIC_SRC: &str = "/wp-includes/css/classic-themes.min.css";
 const CLASSIC_CSS: &str =
     include_str!("../../../../wordpress/wp-includes/css/classic-themes.min.css");
 
-/// A stylesheet of an extension's package, enqueued for every medium.
+/// A stylesheet of an extension's package.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     /// `$handle`.
@@ -37,6 +37,8 @@ pub struct Link {
     pub href: String,
     /// `$ver`, `None` for WordPress's version.
     pub version: Option<String>,
+    /// `$media`.
+    pub media: String,
     /// `wp_add_inline_style()`'s code, printed after it.
     pub after: Vec<String>,
 }
@@ -57,12 +59,11 @@ impl Queued {
     }
 }
 
-/// What a classic page has enqueued, core and the extensions alike, how
-/// far its head printed the styles, and what its footer kept to hoist.
+/// The styles a classic page has enqueued, core's and the extensions'
+/// alike, how far its head printed them, and what its footer kept to hoist.
 #[derive(Debug, Default)]
 pub struct Enqueued {
     styles: Vec<Queued>,
-    scripts: Vec<String>,
     printed: usize,
     global: Vec<u8>,
     late: Vec<u8>,
@@ -86,21 +87,9 @@ impl Enqueued {
         }
     }
 
-    /// `wp_enqueue_script()` of a script core registers.
-    pub fn enqueue_script(&mut self, handle: &str) {
-        super::enqueue(&mut self.scripts, handle);
-    }
-
     fn style(&mut self, queued: Queued) {
         if !self.styles.iter().any(|q| q.handle() == queued.handle()) {
             self.styles.push(queued);
-        }
-    }
-
-    fn assets(&self) -> Assets {
-        Assets {
-            scripts: self.scripts.clone(),
-            ..Assets::default()
         }
     }
 }
@@ -161,8 +150,7 @@ impl ClassicPage<'_> {
         }
         core.push(Core::at(4, || head.oembed_links()));
         core.push(Core::at(8, || self.print_styles()));
-        let scripts = || head_scripts(&siteurl(self.site), &held(self.enqueued).scripts);
-        core.push(Core::at(9, scripts));
+        core.push(Core::at(9, || self.site.extension_scripts(false, &[])));
         core.push(Core::at(10, || head.rest_links()));
         core.push(Core::at(10, super::generator));
         core.push(Core::at(10, || head.canonical(true, None)));
@@ -246,6 +234,7 @@ impl ClassicPage<'_> {
             Queued::Core(_) => [self.hole.as_bytes(), b"\n"].concat(),
             Queued::Link(link) => Style {
                 after: link.after.clone(),
+                media: link.media.clone(),
                 ..Style::link(&link.handle, &link.href, link.version.as_deref())
             }
             .print(""),
@@ -256,12 +245,12 @@ impl ClassicPage<'_> {
     /// enqueued after the head for [`hoist`].
     pub fn wp_footer(&self) -> Vec<u8> {
         let siteurl = siteurl(self.site);
-        let assets = held(self.enqueued).assets();
+        let assets = Assets::default();
         let core = vec![
             Core::at(10, || footer_actions(self.site, &siteurl, &assets)),
             Core::at(20, || {
                 self.capture();
-                footer_scripts(&siteurl, &held(self.enqueued).assets())
+                footer_scripts(self.site, &assets)
             }),
         ];
         do_action_printing("wp_footer", &[], core)

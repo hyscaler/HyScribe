@@ -425,6 +425,27 @@ pub mod assets {
     ) -> Result<(), SdkError> {
         wit::add_inline(kind, handle, data, before)
     }
+
+    /// `wp_script_add_data( $handle, $key, $value )` or
+    /// `wp_style_add_data()` (SDK 0.6): a script's `strategy` (`defer` or
+    /// `async`) or `fetchpriority`, a style's `rtl` or `suffix`.
+    pub fn add_data(
+        kind: AssetKind,
+        handle: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<bool, SdkError> {
+        wit::add_data(kind, handle, key, value)
+    }
+
+    /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
+    pub fn set_script_translations(
+        handle: &str,
+        domain: &str,
+        path: Option<&str>,
+    ) -> Result<bool, SdkError> {
+        wit::set_script_translations(handle, domain, path)
+    }
 }
 
 /// `wp_schedule_event()` and friends, for hooks the manifest declares.

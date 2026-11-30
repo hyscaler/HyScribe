@@ -228,6 +228,13 @@ pub trait Site {
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
+    /// `wp_print_head_scripts()`, or `wp_print_footer_scripts()` in the
+    /// `footer`, of the scripts the extensions enqueued, after the core
+    /// scripts the page `printed` itself; none by default.
+    fn extension_scripts(&self, _footer: bool, _printed: &[String]) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// The filters the embeds and the RSS block run, under WordPress's
     /// names; none attached by default.
     fn hooks(&self) -> &dyn Hooks {

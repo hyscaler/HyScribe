@@ -21,9 +21,8 @@ const COMMENT_REPLY: &str = "/wp-includes/js/comment-reply.min.js";
 
 /// What `wp_footer()` prints after the template.
 pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
-    let siteurl = siteurl(site);
-    let mut out = footer_actions(site, &siteurl, assets);
-    out.extend(footer_scripts(&siteurl, assets));
+    let mut out = footer_actions(site, &siteurl(site), assets);
+    out.extend(footer_scripts(site, assets));
     out
 }
 
@@ -47,9 +46,10 @@ pub(crate) fn footer_actions(site: &dyn Site, siteurl: &str, assets: &Assets) ->
 }
 
 /// `wp_print_footer_scripts()`, at priority 20: the scripts in the order
-/// they were enqueued, then the emoji detection script.
-pub(crate) fn footer_scripts(siteurl: &str, assets: &Assets) -> Vec<u8> {
-    let siteurl = siteurl.to_owned();
+/// they were enqueued, the extensions' after the blocks', then the emoji
+/// detection script.
+pub(crate) fn footer_scripts(site: &dyn Site, assets: &Assets) -> Vec<u8> {
+    let siteurl = siteurl(site);
     let mut out = Vec::new();
     let at = |handles: &[&str]| {
         let wanted = |h: &String| handles.contains(&h.as_str());
@@ -61,6 +61,7 @@ pub(crate) fn footer_scripts(siteurl: &str, assets: &Assets) -> Vec<u8> {
     let mut printed: Vec<(usize, Vec<u8>)> = reply.into_iter().chain(media).collect();
     printed.sort_by_key(|(at, _)| *at);
     out.extend(printed.into_iter().flat_map(|(_, script)| script));
+    out.extend(site.extension_scripts(true, &assets.scripts));
     out.extend(emoji_detection_script(&siteurl));
     out
 }

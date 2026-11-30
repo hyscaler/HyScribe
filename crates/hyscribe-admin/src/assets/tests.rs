@@ -62,11 +62,6 @@ fn the_registry_needs_no_more_than_the_printer_ports() {
             );
         }
         if *scripts {
-            let delayed = extra(item, "strategy") || extra(item, "fetchpriority");
-            let dependents = registry()
-                .iter()
-                .any(|((s, _), i)| *s && i.deps.contains(handle));
-            assert!(!delayed || !dependents && !extra(item, "after"), "{handle}");
             assert!(
                 item.src.is_some() || !extra(item, "before") && !extra(item, "after"),
                 "{handle}"
@@ -120,4 +115,141 @@ fn runtime_aliases_are_styles() {
     assert!(assets.styles.item("added").is_some());
     assert!(assets.styles.item("other").is_none());
     assert!(assets.scripts.item("script").is_none());
+}
+
+/// Every case of `reference/scripts/golden.php`, registered and enqueued
+/// as `hyscribe-http` does for an extension.
+#[test]
+fn registered_scripts_print_as_php_prints_them() {
+    let golden = include_str!("../../tests/golden/scripts.tsv");
+    let text = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let scripts = json_decode(f[1].as_bytes()).unwrap();
+        let scripts: Vec<Vec<Value>> = scripts
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|(_, script)| {
+                script
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|(_, v)| v.clone())
+                    .collect()
+            })
+            .collect();
+        let mut assets = Assets::new(false);
+        for script in &scripts {
+            let [
+                handle,
+                src,
+                deps,
+                ver,
+                footer,
+                strategy,
+                priority,
+                before,
+                after,
+                translated,
+                _,
+            ] = &script[..]
+            else {
+                panic!("{line}");
+            };
+            let handle = &text(handle);
+            let deps: Vec<String> = deps
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|(_, d)| text(d))
+                .collect();
+            assets.register_script(handle, &text(src), &deps, &text(ver));
+            if *footer == Value::Bool(true) {
+                assets.add_script_data(handle, "group", "1");
+            }
+            for (key, value) in [("strategy", strategy), ("fetchpriority", priority)] {
+                if !text(value).is_empty() {
+                    assets.add_script_data(handle, key, &text(value));
+                }
+            }
+            assets.add_inline_script(handle, "before", &text(before));
+            assets.add_inline_script(handle, "after", &text(after));
+            if *translated == Value::Bool(true) {
+                assert_eq!(assets.set_script_translations(handle), Some(true));
+            }
+        }
+        for script in scripts.iter().filter(|s| s[10] == Value::Bool(true)) {
+            assets.enqueue_script(&text(&script[0]));
+        }
+        let head = String::from_utf8(assets.print_head_scripts(&Oracle::default())).unwrap();
+        let footer = String::from_utf8(assets.print_footer_scripts(&Oracle::default())).unwrap();
+        let php = |hex: &str| String::from_utf8(unhex(hex)).unwrap();
+        for (ours, php) in [(head, php(f[2])), (footer, php(f[3]))] {
+            if ours != php {
+                failures.push(format!("{}{}", f[0], first_difference(&php, &ours)));
+            }
+        }
+    }
+    assert_eq!(golden.lines().count(), 25);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A registration that would need itself is refused; translations are an
+/// own script's only, and inline code loses its tags as in PHP.
+#[test]
+fn scripts_never_need_themselves() {
+    let mut assets = Assets::default();
+    let deps = |list: &[&str]| list.iter().map(|d| (*d).to_string()).collect::<Vec<_>>();
+    assets.register_script("a", "/a.js", &deps(&["b"]), "");
+    assert!(assets.needs_itself("b", &deps(&["a"])));
+    assets.register_script("b", "/b.js", &deps(&["a"]), "");
+    assets.register_script("c", "/c.js", &deps(&["c"]), "");
+    assets.register_script("jquery", "/j.js", &[], "");
+    assert!(assets.scripts.item("a").is_some());
+    assert!(assets.scripts.item("b").is_none() && assets.scripts.item("c").is_none());
+    assert!(
+        assets
+            .scripts
+            .item("jquery")
+            .is_some_and(|item| item.src.is_none())
+    );
+    assert!(!assets.needs_itself("d", &deps(&["a", "jquery", "jquery-core"])));
+    assert_eq!(assets.set_script_translations("jquery"), None);
+    assert_eq!(assets.set_script_translations("b"), Some(false));
+    assert_eq!(assets.set_script_translations("a"), Some(true));
+    assert_eq!(assets.set_script_translations("a"), Some(true));
+    assets.add_inline_script("b", "after", "x();");
+    assert!(assets.scripts.data("b", "after").is_none());
+    assert!(!assets.add_script_data("b", "strategy", "defer"));
+    // `wp_script_add_data()`'s empty strategy is taken, an alias's too, and
+    // its empty priority is `auto`.
+    assets.register_script("alias", "", &[], "");
+    assert!(assets.add_script_data("alias", "strategy", ""));
+    assert!(!assets.add_script_data("alias", "strategy", "defer"));
+    // Translations add `wp-i18n` beside what a script needs.
+    assets.register_script("t", "/t.js", &deps(&["jquery"]), "");
+    assert_eq!(assets.set_script_translations("t"), Some(true));
+    let needs = assets.scripts.item("t").map(|item| item.deps.clone());
+    assert_eq!(needs, Some(deps(&["jquery", "wp-i18n"])));
+    // What the page printed itself, and what it needs, print no more.
+    assets.enqueue_script("wp-mediaelement");
+    assets.scripts_done(&deps(&["wp-mediaelement"]));
+    assert_eq!(assets.print_footer_scripts(&Oracle::default()), b"");
+    assert!(assets.add_script_data("a", "strategy", ""));
+    assert!(assets.add_script_data("a", "fetchpriority", ""));
+    assert_eq!(assets.scripts.text("a", "fetchpriority"), "auto");
+    for (given, kept) in [
+        ("x()", "x()"),
+        (" <script>a</script> ", "a"),
+        (" <script>a</script>b ", "ab"),
+        ("<Script\ntype=x>a</SCRIPT>b</script>", "a</SCRIPT>b"),
+        ("</script><script x>", "</script><script x>"),
+        ("x</script> <script", "x</script> <script"),
+        (" <script </script> ", "<script </script>"),
+        ("<script x</script> <script>y</script>", "<script>y"),
+    ] {
+        assert_eq!(without_tags(given, "script"), kept, "{given:?}");
+    }
 }

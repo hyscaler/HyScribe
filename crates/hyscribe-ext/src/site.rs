@@ -391,6 +391,21 @@ pub trait Site: Send + Sync {
         data: &str,
         before: bool,
     ) -> Result<(), String>;
+    /// `wp_script_add_data()` or `wp_style_add_data()` (SDK 0.6) of a key
+    /// and its value.
+    fn add_asset_data(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        data: (&str, &str),
+    ) -> Result<bool, String>;
+    /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
+    fn set_script_translations(
+        &self,
+        handle: &str,
+        domain: &str,
+        path: Option<&str>,
+    ) -> Result<bool, String>;
     /// A call of the theme `stylesheet` (SDK 0.3), answered as a PHP value.
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String>;
     /// A `context` call (SDK 0.6), answered as a PHP value; a post it reads

@@ -789,10 +789,36 @@ impl hyscribe_ext::Site for Live {
         self.2.enqueue(kind, handle)
     }
 
-    /// `wp_add_inline_style()`; a style has no position, so `before` is
-    /// a script's only.
-    fn add_inline(&self, kind: AssetKind, handle: &str, data: &str, _: bool) -> Result<(), String> {
-        self.2.add_inline(kind, handle, data)
+    /// `wp_add_inline_script()` or `wp_add_inline_style()`; a style has no
+    /// position, so `before` is a script's only.
+    fn add_inline(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        data: &str,
+        before: bool,
+    ) -> Result<(), String> {
+        self.2.add_inline(kind, handle, (data, before))
+    }
+
+    fn add_asset_data(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        data: (&str, &str),
+    ) -> Result<bool, String> {
+        self.2.add_data(kind, handle, data)
+    }
+
+    /// The `domain` and `path` choose the file PHP would load, and none is
+    /// loaded on an English site.
+    fn set_script_translations(
+        &self,
+        handle: &str,
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<bool, String> {
+        self.2.set_script_translations(handle)
     }
 
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
@@ -920,6 +946,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
     runtime.and_then(|runtime| {
         let outbound = Outbound(site.fetch.clone(), site.home.clone(), Handle::current());
         let theme = Arc::new(Theme::new(admin));
+        theme.for_site(site);
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::default());
         let superglobals = Arc::new(Held::default());

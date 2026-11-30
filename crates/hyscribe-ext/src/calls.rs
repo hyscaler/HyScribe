@@ -1673,6 +1673,16 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(site.and_then(|site| site.add_inline(kind, &handle, &data, before).map_err(failed)))
             },
         }),
+        interface!(linker, "assets", 5, {
+            func_wrap "add-data" => |cx: Cx<'_>, (kind, handle, key, value): (AssetKind, String, String, String)| {
+                let site = cx.data().site();
+                answer(site.and_then(|site| site.add_asset_data(kind, &handle, (&key, &value)).map_err(failed)))
+            },
+            func_wrap "set-script-translations" => |cx: Cx<'_>, (handle, domain, path): (String, String, Option<String>)| {
+                let site = cx.data().site();
+                answer(site.and_then(|site| site.set_script_translations(&handle, &domain, path.as_deref()).map_err(failed)))
+            },
+        }),
         interface!(linker, "cron", 0, {
             func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),
             func_wrap "unschedule" => |cx: Cx<'_>, args| answer(unschedule(cx.data(), args)),

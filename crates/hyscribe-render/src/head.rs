@@ -153,6 +153,9 @@ pub fn wp_head(
         Core::late(0, || {
             b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n".to_vec()
         }),
+        Core::at(1, || {
+            do_action_printing("wp_enqueue_scripts", &[], Vec::new())
+        }),
         Core::at(1, || head.robots()),
     ];
     if let Some(post) = request.posts.first().filter(|_| request.preview) {
@@ -173,7 +176,11 @@ pub fn wp_head(
         Core::at(3, || head.feed_links_extra()),
         Core::at(4, || head.oembed_links()),
         Core::at(8, styles),
-        Core::at(9, move || footer::head_scripts(siteurl, &assets.scripts)),
+        Core::at(9, move || {
+            let scripts = &assets.scripts;
+            let own = footer::head_scripts(siteurl, scripts);
+            [own, site.extension_scripts(false, scripts)].concat()
+        }),
         Core::at(10, || head.rest_links()),
         Core::at(10, generator),
         Core::at(10, || head.canonical(true, assets.cpage)),
@@ -904,6 +911,8 @@ struct Style {
     after: Vec<String>,
     /// `inlined_src`.
     inlined_src: Option<String>,
+    /// `$media`.
+    media: String,
 }
 
 impl Style {
@@ -915,6 +924,7 @@ impl Style {
             version: version.map(str::to_owned),
             after: Vec::new(),
             inlined_src: None,
+            media: "all".into(),
         }
     }
 
@@ -927,6 +937,7 @@ impl Style {
             version: version.map(str::to_owned),
             after: Vec::new(),
             inlined_src: None,
+            media: "all".into(),
         }
     }
 
@@ -943,6 +954,7 @@ impl Style {
                 .into_iter()
                 .collect(),
             inlined_src: None,
+            media: "all".into(),
         }
     }
 
@@ -962,9 +974,10 @@ impl Style {
             );
             out.extend(
                 format!(
-                    "<link rel='stylesheet' id='{}-css' href='{}' media='all' />\n",
+                    "<link rel='stylesheet' id='{}-css' href='{}' media='{}' />\n",
                     esc_attr(self.handle.as_bytes()),
-                    String::from_utf8_lossy(&esc_url(href.as_bytes()))
+                    String::from_utf8_lossy(&esc_url(href.as_bytes())),
+                    esc_attr(self.media.as_bytes())
                 )
                 .into_bytes(),
             );
@@ -1103,6 +1116,38 @@ fn make_link_relative(link: &str) -> String {
         }
         _ => link.to_owned(),
     }
+}
+
+/// `escape_javascript_script_contents()`: the `s` of each `<script` and
+/// `</script` that a space, `/` or `>` ends written `\u0073`, so the text
+/// never opens or closes a script.
+fn script_text(js: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(js.len());
+    let mut at = 0;
+    while let Some(&b) = js.get(at) {
+        let name = at + 1 + usize::from(js.get(at + 1) == Some(&b'/'));
+        let named = js
+            .get(name..name + 6)
+            .is_some_and(|w| w.eq_ignore_ascii_case(b"script"));
+        let ended = js
+            .get(name + 6)
+            .is_some_and(|c| b" \t\x0c\r\n/>".contains(c));
+        if b == b'<' && named && ended {
+            out.extend_from_slice(js.get(at..name).unwrap_or_default());
+            let s = if js.get(name) == Some(&b's') {
+                "\\u0073"
+            } else {
+                "\\u0053"
+            };
+            out.extend_from_slice(s.as_bytes());
+            out.extend_from_slice(js.get(name + 1..name + 6).unwrap_or_default());
+            at = name + 6;
+        } else {
+            out.push(b);
+            at += 1;
+        }
+    }
+    out
 }
 
 /// `set_modifiable_text()` on a `<style>`: `</style` escaped.
@@ -1474,14 +1519,18 @@ fn inline_script(data: &[u8]) -> Vec<u8> {
 }
 
 /// A tag as `WP_HTML_Tag_Processor` builds it from `<name></name>`, with
-/// `attributes` set (`None` for a boolean one) and, given, its text; and a
-/// newline after it.
+/// `attributes` set (`None` for a boolean one) and, given, its text, a
+/// script's escaped; and a newline after it.
 pub fn tag(name: &[u8], attributes: &[(&[u8], Option<&[u8]>)], text: Option<&[u8]>) -> Vec<u8> {
+    let text = text.map(|text| match name {
+        b"script" => script_text(text),
+        _ => text.to_vec(),
+    });
     let markup = [
         &b"<"[..],
         name,
         b">",
-        text.unwrap_or_default(),
+        &text.unwrap_or_default(),
         b"</",
         name,
         b">",

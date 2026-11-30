@@ -163,6 +163,10 @@ pub struct State {
     pub enqueued: Vec<(AssetKind, String)>,
     /// Inline scripts and styles: handle, data and whether before.
     pub inline: Vec<(AssetKind, String, String, bool)>,
+    /// `wp_script_add_data()` and `wp_style_add_data()`: handle, key and value.
+    pub data: Vec<(AssetKind, String, String, String)>,
+    /// `wp_set_script_translations()`: handle, domain and path.
+    pub translations: Vec<(String, String, Option<String>)>,
     /// Scheduled events.
     pub events: Vec<Event>,
     /// Mail sent.

@@ -10,6 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{Asset, AssetKind, ContextCall, Part, TemplateFile, ThemeCall, locate};
 use hyscribe_model::hooks::do_action;
@@ -27,8 +28,19 @@ use tokio::runtime::Handle;
 
 use super::{UNSERVED, lock};
 use crate::Site;
+use crate::login::LoginReads;
 use crate::reads::Reads;
 use crate::viewer::Viewer;
+
+/// Where the package of the extension `slug` is served: `themes/` for the
+/// active theme, `plugins/` for the rest.
+fn folder(themes: &[String; 2], slug: &str) -> &'static str {
+    if themes.iter().any(|theme| theme == slug) {
+        "themes"
+    } else {
+        "plugins"
+    }
+}
 
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
@@ -75,10 +87,17 @@ struct State {
     admin: bool,
     /// `add_theme_support()`'s features, in the order added.
     supports: Vec<String>,
+    /// The active theme's stylesheet and template, whose packages are
+    /// served under `themes/`.
+    themes: [String; 2],
+    /// Whether the site's language is English, `WPLANG` empty or `en_US`.
+    english: bool,
     /// The arguments of each `add_theme_support()`, in the order added.
     support_args: Vec<(String, Vec<Value>)>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
+    /// `wp_scripts()`: the scripts registered and enqueued.
+    scripts: Assets,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
     inline: Vec<(String, String)>,
     /// `register_nav_menus()`' locations, in the order first registered.
@@ -107,6 +126,8 @@ struct Page {
     hole: String,
     /// Whether a block theme's template is rendering.
     blocks: Mutex<bool>,
+    /// A block theme's page, whose head prints no extension's styles yet.
+    block_theme: bool,
     viewer: Option<Arc<Viewer>>,
 }
 
@@ -141,6 +162,13 @@ impl Theme {
             admin,
             ..State::default()
         }))
+    }
+
+    /// What the request's calls read of `site`: its theme and language.
+    pub(crate) fn for_site(&self, site: &Site) {
+        let mut state = lock(&self.0);
+        state.themes = [site.option("stylesheet"), site.option("template")];
+        state.english = ["", "en_US"].contains(&site.option("WPLANG").as_str());
     }
 
     /// Whether the request is the admin's, where `is_admin()` is true.
@@ -372,51 +400,121 @@ impl Theme {
         Ok(Value::String(printed))
     }
 
-    /// `wp_register_style()` of the extension `slug`: a stylesheet for every
-    /// medium that depends on nothing, as far as this host serves them.
+    /// `wp_register_style()` of the extension `slug`, a stylesheet that
+    /// depends on nothing, or `wp_register_script()` with `in_footer`.
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
-        let served = asset.kind == AssetKind::Style
-            && asset.deps.is_empty()
-            && ["", "all"].contains(&asset.placement.as_str());
-        if !served {
+        let mut state = lock(&self.0);
+        if asset.kind == AssetKind::Style && asset.deps.is_empty() {
+            state.assets.push((slug.into(), asset.clone()));
+            return Ok(());
+        }
+        let footer = match asset.placement.as_str() {
+            "true" => true,
+            "" | "false" => false,
+            _ => return Err(UNSERVED.into()),
+        };
+        if asset.kind == AssetKind::Style {
             return Err(UNSERVED.into());
         }
-        lock(&self.0).assets.push((slug.into(), asset.clone()));
+        if state.scripts.needs_itself(&asset.handle, &asset.deps) {
+            return Err(format!("{} would need itself", asset.handle));
+        }
+        let src = Some(asset.src.as_str()).filter(|src| !src.is_empty());
+        let folder = folder(&state.themes, slug);
+        let src = src.map_or(String::new(), |src| {
+            format!("/wp-content/{folder}/{slug}/{src}")
+        });
+        let version = asset.version.as_deref().unwrap_or_default();
+        let scripts = &mut state.scripts;
+        scripts.register_script(&asset.handle, &src, &asset.deps, version);
+        // `_wp_scripts_add_args_data()`, for a handle registered before too.
+        if footer {
+            scripts.add_script_data(&asset.handle, "group", "1");
+        }
         Ok(())
     }
 
-    /// `wp_enqueue_style()` of a style an extension registered, or
-    /// `wp_enqueue_script()` of a script core registers, on the page; as
-    /// in PHP, a handle no one registered prints nothing.
+    /// `wp_enqueue_style()` of a style an extension registered, on a
+    /// classic theme's page, or `wp_enqueue_script()`, on any page; as in
+    /// PHP, a handle no one registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
-        let (page, registered, after) = {
-            let state = lock(&self.0);
-            let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
-            let after = state.inline.iter().filter(|(h, _)| h == handle);
-            let after = after.map(|(_, css)| css.clone()).collect();
-            (state.page.clone().ok_or(NO_PAGE)?, found.cloned(), after)
-        };
-        let mut enqueued = lock(&page.enqueued);
-        match (kind, registered) {
-            (AssetKind::Script, _) => enqueued.enqueue_script(handle),
-            (AssetKind::Style, Some((slug, asset))) => {
-                let siteurl = page.site.option("siteurl");
-                let theme = [page.site.option("stylesheet"), page.site.option("template")];
-                let folder = if theme.contains(&slug) {
-                    "themes"
-                } else {
-                    "plugins"
-                };
-                enqueued.enqueue_style(Link {
-                    handle: handle.into(),
-                    href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
-                    version: asset.version,
-                    after,
-                });
-            }
-            (AssetKind::Style, None) => {}
+        let mut state = lock(&self.0);
+        let page = state.page.clone().ok_or(NO_PAGE)?;
+        if kind == AssetKind::Script {
+            state.scripts.enqueue_script(handle);
+            return Ok(());
         }
+        if page.block_theme {
+            return Err(UNSERVED.into());
+        }
+        let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
+        let Some((slug, asset)) = found.cloned() else {
+            return Ok(());
+        };
+        let after = state.inline.iter().filter(|(h, _)| h == handle);
+        let after = after.map(|(_, css)| css.clone()).collect();
+        let siteurl = page.site.option("siteurl");
+        let folder = folder(&state.themes, &slug);
+        drop(state);
+        lock(&page.enqueued).enqueue_style(Link {
+            handle: handle.into(),
+            href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
+            version: asset.version,
+            // `wp_register_style()`'s default.
+            media: Some(asset.placement)
+                .filter(|m| !m.is_empty())
+                .unwrap_or("all".into()),
+            after,
+        });
         Ok(())
+    }
+
+    /// `wp_script_add_data()` of an extension's `strategy` or
+    /// `fetchpriority`, or `wp_style_add_data()` of a style's `rtl` or
+    /// `suffix`, which change nothing on a left to right site.
+    pub(crate) fn add_data(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        (key, value): (&str, &str),
+    ) -> Result<bool, String> {
+        let mut state = lock(&self.0);
+        match (kind, key) {
+            (AssetKind::Script, "strategy" | "fetchpriority") => {
+                Ok(state.scripts.add_script_data(handle, key, value))
+            }
+            (AssetKind::Style, "rtl" | "suffix") => {
+                Ok(state.assets.iter().any(|(_, a)| a.handle == handle))
+            }
+            _ => Err(UNSERVED.into()),
+        }
+    }
+
+    /// `wp_set_script_translations()` of a script an extension registered,
+    /// on an English site, where PHP loads no translation file either.
+    pub(crate) fn set_script_translations(&self, handle: &str) -> Result<bool, String> {
+        let mut state = lock(&self.0);
+        let translated = state
+            .english
+            .then(|| state.scripts.set_script_translations(handle));
+        translated.flatten().ok_or(UNSERVED.into())
+    }
+
+    /// `wp_print_head_scripts()` or `wp_print_footer_scripts()` of the
+    /// extensions' scripts, after the core scripts the page printed.
+    pub(crate) fn print_scripts(&self, footer: bool, printed: &[String]) -> Vec<u8> {
+        let Some(page) = lock(&self.0).page.clone() else {
+            return Vec::new();
+        };
+        let urls = LoginReads::new(&page.site, page.handle.clone(), crate::now());
+        let mut state = lock(&self.0);
+        let scripts = &mut state.scripts;
+        scripts.scripts_done(printed);
+        if footer {
+            scripts.print_footer_scripts(&urls)
+        } else {
+            scripts.print_head_scripts(&urls)
+        }
     }
 
     /// An extension's `context` call (SDK 0.6) on the page being rendered,
@@ -503,22 +601,27 @@ impl Theme {
         })
     }
 
+    /// `wp_add_inline_script()` `before` or after a script, or
     /// `wp_add_inline_style()` of a style an extension registered: printed
-    /// after it, from the next time it prints. Inline scripts, and styles
-    /// core registers, are not served.
+    /// after it, from the next time it prints. Inline styles on core's
+    /// handles are not served.
     pub(crate) fn add_inline(
         &self,
         kind: AssetKind,
         handle: &str,
-        data: &str,
+        (data, before): (&str, bool),
     ) -> Result<(), String> {
         let page = {
             let mut state = lock(&self.0);
-            let registered = state.assets.iter().any(|(_, a)| a.handle == handle);
-            if kind == AssetKind::Script || !registered {
+            if kind == AssetKind::Script {
+                let position = if before { "before" } else { "after" };
+                state.scripts.add_inline_script(handle, position, data);
+                return Ok(());
+            }
+            if !state.assets.iter().any(|(_, a)| a.handle == handle) {
                 return Err(UNSERVED.into());
             }
-            let css = inline_css(data);
+            let css = without_tags(data, "style");
             // `WP_Styles::add_inline_style()` takes no empty code.
             if css.is_empty() || css == "0" {
                 return Ok(());
@@ -537,9 +640,19 @@ impl Theme {
     /// it until [`Theme::end`].
     pub(crate) fn begin(
         &self,
+        page: (&Arc<Site>, &Request),
+        files: &[TemplateFile],
+        styles: (&DocumentTitle, Option<Arc<GlobalStyles>>),
+    ) {
+        self.start(page, files, styles, false);
+    }
+
+    fn start(
+        &self,
         (site, request): (&Arc<Site>, &Request),
         files: &[TemplateFile],
         (title, global): (&DocumentTitle, Option<Arc<GlobalStyles>>),
+        block_theme: bool,
     ) {
         let theme = (site.option("template"), site.option("stylesheet"));
         let progress = Progress {
@@ -559,6 +672,7 @@ impl Theme {
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
             blocks: Mutex::new(false),
+            block_theme,
             viewer,
         }));
     }
@@ -567,7 +681,7 @@ impl Theme {
     /// rendering until [`Theme::rendered`]: the extensions' `context` calls
     /// answer over it until [`Theme::finish`].
     pub(crate) fn begin_blocks(&self, page: (&Arc<Site>, &Request), title: &DocumentTitle) {
-        self.begin(page, &[], (title, None));
+        self.start(page, &[], (title, None), true);
         self.set_blocks(true);
     }
 
@@ -616,25 +730,6 @@ fn avatar_size(entries: &[(Key, Value)]) -> Result<i64, Unserved> {
         [(Key::String(key), size)] if key == b"size" => Ok(size.to_int()),
         _ => Err(Unserved),
     }
-}
-
-/// `wp_add_inline_style()`'s `$data`: with `</style>` in it, what is inside
-/// `#<style[^>]*>(.*)</style>#is` taken out of its tags, and trimmed.
-fn inline_css(data: &str) -> String {
-    let lower = data.to_ascii_lowercase();
-    if !lower.contains("</style>") {
-        return data.into();
-    }
-    let inner = |open: usize| {
-        let end = open + lower.get(open..).unwrap_or_default().find('>')? + 1;
-        let close = end + lower.get(end..).unwrap_or_default().rfind("</style>")?;
-        let part = |range: std::ops::Range<usize>| data.get(range).unwrap_or_default();
-        let rest = data.get(close + 8..).unwrap_or_default();
-        Some([part(0..open), part(end..close), rest].concat())
-    };
-    let replaced = lower.find("<style").and_then(inner);
-    let replaced = replaced.unwrap_or_else(|| data.into());
-    String::from_utf8_lossy(hyscribe_phpser::php_trim(replaced.as_bytes())).into_owned()
 }
 
 /// `get_header()`, `get_footer()`, `get_sidebar()` and `get_template_part()`:

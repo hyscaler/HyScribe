@@ -400,6 +400,28 @@ impl Site for TestSite {
         Ok(())
     }
 
+    fn add_asset_data(
+        &self,
+        kind: AssetKind,
+        handle: &str,
+        (key, value): (&str, &str),
+    ) -> Result<bool, String> {
+        fails(handle)?;
+        self.note(format!("data {kind:?} {handle} {key} {value}"));
+        Ok(true)
+    }
+
+    fn set_script_translations(
+        &self,
+        handle: &str,
+        domain: &str,
+        path: Option<&str>,
+    ) -> Result<bool, String> {
+        fails(handle)?;
+        self.note(format!("translations {handle} {domain} {path:?}"));
+        Ok(true)
+    }
+
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String> {
         self.note(format!("theme {stylesheet} {call:?}"));
         let bytes = Value::String(vec![0xff]);
@@ -624,7 +646,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], UNTIMED)?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 71);
+    assert_eq!(extension.hooks().len(), 72);
     assert_eq!(
         extension.hooks().get(61),
         Some(&Hook {
@@ -900,6 +922,10 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
         failed,
         "Ok(())",
         failed,
+        "Ok(true)",
+        failed,
+        "Ok(true)",
+        failed,
     ];
     assert_eq!(round(&request, "ext_assets"), assets.join(" "));
     let logged = site.logged();
@@ -916,6 +942,9 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
     }
     assert!(logged.contains(&"enqueue Script ext-app".to_string()));
     assert!(logged.contains(&"inline Script ext-app var x = 1; true".to_string()));
+    assert!(logged.contains(&"data Script ext-app strategy defer".to_string()));
+    let translations = r#"translations ext-app hyscribe-test Some("languages")"#;
+    assert!(logged.contains(&translations.to_string()));
     Ok(())
 }
 

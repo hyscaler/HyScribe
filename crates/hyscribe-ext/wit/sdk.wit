@@ -8,8 +8,8 @@
 /// and outbound requests, 0.3 the `theme` world (ADR 0023), 0.4 admin
 /// pages and the settings API, 0.5 the REST routes served, 0.6 the page
 /// context and escaping for every extension, front end URLs an extension
-/// routes and answers (`rewrite`), writing posts, the clock and the
-/// request's superglobals.
+/// routes and answers (`rewrite`), writing posts, the clock, the
+/// request's superglobals and script data and translations.
 package hyscribe:sdk@0.6.0;
 
 interface types {
@@ -223,6 +223,11 @@ interface assets {
     enqueue: func(kind: asset-kind, handle: string) -> result<_, sdk-error>;
     /// `wp_add_inline_script()` and `wp_add_inline_style()`.
     add-inline: func(kind: asset-kind, handle: string, data: string, before: bool) -> result<_, sdk-error>;
+    /// `wp_script_add_data()` or `wp_style_add_data()` (0.6): a script's
+    /// `strategy` or `fetchpriority`, a style's `rtl` or `suffix`.
+    add-data: func(kind: asset-kind, handle: string, key: string, value: string) -> result<bool, sdk-error>;
+    /// `wp_set_script_translations()` (0.6).
+    set-script-translations: func(handle: string, domain: string, path: option<string>) -> result<bool, sdk-error>;
 }
 
 /// `wp_schedule_event()` and friends, for the hooks the manifest declares.

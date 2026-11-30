@@ -24,7 +24,7 @@ mail = true
 filesystem = ["uploads/ext"]
 
 [hooks]
-actions = ["ext_action", "ext_event", "parse_request", "template_redirect", "wp_head", "save_post_ext_item"]
+actions = ["ext_action", "ext_event", "parse_request", "template_redirect", "wp_head", "save_post_ext_item", "wp_enqueue_scripts"]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
   "ext_options", "ext_cron", "ext_echo", "ext_meta", "ext_query", "ext_mail",

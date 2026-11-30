@@ -181,6 +181,12 @@ impl Site for Quiet {
     fn add_inline(&self, _: AssetKind, _: &str, _: &str, _: bool) -> Result<(), String> {
         Ok(())
     }
+    fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
+        Ok(true)
+    }
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -228,7 +234,7 @@ pub fn grants() -> Grants {
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item",
+            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),

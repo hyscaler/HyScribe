@@ -854,15 +854,18 @@ async fn the_extension_runs_as_its_hooks_say() {
         posted += 1;
     }
     assert_eq!(posted, 2);
-    // A form posted where no page is served is not handled yet.
-    let request = axum::http::Request::builder()
-        .method("POST")
-        .uri("/?feed=rss2")
-        .header(axum::http::header::HOST, "127.0.0.1:8081")
-        .body(axum::body::Body::empty())
-        .unwrap();
-    let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
-    assert_eq!(response.unwrap().status(), 405);
+    // A form posted where no page is served, or to a PHP file of WordPress's
+    // other than `index.php`, which fires no `parse_request`, is not handled yet.
+    for uri in ["/?feed=rss2", "/wp-mail.php"] {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
+        assert_eq!(response.unwrap().status(), 405, "{uri}");
+    }
     let page = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
     same(
         &compared(&screen("x13hooks", "")),

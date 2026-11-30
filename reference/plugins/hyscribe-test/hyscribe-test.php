@@ -27,6 +27,8 @@
  *   what the page context and the escaping functions answer instead (SDK 0.6)
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
+ * - while it is `values`, hooks whose values are arrays or objects (a block,
+ *   a post, image attributes, a menu's arguments and items) mark the page
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
@@ -324,6 +326,147 @@ add_filter(
 		return $robots;
 	},
 	20
+);
+
+// While `ext_hooks` is `values`: hooks whose values are arrays or objects,
+// each marking the page with what it was handed as JSON.
+$hyscribe_test_values = function () {
+	return 'values' === get_option( 'ext_hooks' );
+};
+
+add_filter(
+	'render_block',
+	function ( $content, $block ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() && 'core/post-title' === $block['blockName'] ) {
+			$content .= '<!--ext-block:' . wp_json_encode( $block ) . '-->';
+		}
+		return $content;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'render_block_core/site-title',
+	function ( $content ) use ( $hyscribe_test_values ) {
+		return $hyscribe_test_values() ? $content . '<!--ext-site-title-->' : $content;
+	}
+);
+
+add_filter(
+	'the_password_form',
+	function ( $output, $post, $invalid ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$output .= '<!--ext-password:' . $post->ID . wp_json_encode( $post->post_title ) . wp_json_encode( $invalid ) . '-->';
+		}
+		return $output;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'wp_get_attachment_image_attributes',
+	function ( $attr, $attachment, $size ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$attr['class']   .= ' ext';
+			$attr['data-ext'] = wp_json_encode( $size ) . wp_json_encode( $attachment->post_mime_type );
+			$attr['width']    = '640';
+		}
+		return $attr;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'wp_nav_menu_args',
+	function ( $args ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$args['menu_class'] .= ' ext-menu';
+		}
+		return $args;
+	}
+);
+
+add_filter(
+	'nav_menu_css_class',
+	function ( $classes, $menu_item, $args, $depth ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			return array( "ext-$depth", $menu_item->type, $args->menu_class );
+		}
+		return $classes;
+	},
+	10,
+	4
+);
+
+add_filter(
+	'nav_menu_item_id',
+	function ( $id ) use ( $hyscribe_test_values ) {
+		return $hyscribe_test_values() ? "ext-$id" : $id;
+	}
+);
+
+add_filter(
+	'nav_menu_item_title',
+	function ( $title, $menu_item ) use ( $hyscribe_test_values ) {
+		return $hyscribe_test_values() ? $title . wp_json_encode( $menu_item->type_label ) : $title;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'nav_menu_link_attributes',
+	function ( $atts, $menu_item ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$atts['data-ext'] = wp_json_encode( $menu_item->object_id ) . wp_json_encode( $menu_item->url ) . wp_json_encode( $menu_item->current );
+		}
+		return $atts;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'walker_nav_menu_start_el',
+	function ( $output, $menu_item, $depth, $args ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$output .= "<!--ext-start:$depth" . wp_json_encode( $menu_item->menu_order ) . wp_json_encode( $args->menu ) . '-->';
+		}
+		return $output;
+	},
+	10,
+	4
+);
+
+add_filter(
+	'nav_menu_submenu_css_class',
+	function ( $classes, $args, $depth ) use ( $hyscribe_test_values ) {
+		if ( $hyscribe_test_values() ) {
+			$classes[] = "ext-sub-$depth";
+		}
+		return $classes;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'wp_nav_menu_items',
+	function ( $items, $args ) use ( $hyscribe_test_values ) {
+		return $hyscribe_test_values() ? $items . '<li>' . wp_json_encode( $args->depth ) . '</li>' : $items;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'wp_nav_menu',
+	function ( $nav_menu ) use ( $hyscribe_test_values ) {
+		return $hyscribe_test_values() ? $nav_menu . '<!--ext-menu-->' : $nav_menu;
+	}
 );
 
 // The admin pages and the settings page the extension adds (SDK 0.4): a

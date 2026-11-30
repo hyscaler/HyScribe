@@ -11,9 +11,7 @@
 /// 4 RGBA) and its samples, row by row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pixels {
-    /// The width in pixels.
     pub width: u32,
-    /// The height in pixels.
     pub height: u32,
     /// Samples per pixel, from 1 to 4.
     pub channels: usize,

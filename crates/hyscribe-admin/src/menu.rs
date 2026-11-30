@@ -376,7 +376,6 @@ impl Registry {
         );
     }
 
-    /// The Media menu.
     fn media(&mut self) {
         self.items.push((
             10,
@@ -397,7 +396,6 @@ impl Registry {
         );
     }
 
-    /// The Links menu.
     fn links(&mut self) {
         self.items.push((
             15,
@@ -556,7 +554,6 @@ impl Registry {
         }
     }
 
-    /// The Plugins menu.
     fn plugins(&mut self) {
         self.items.push((
             65,
@@ -624,7 +621,6 @@ impl Registry {
         }
     }
 
-    /// The Tools menu.
     fn tools(&mut self, user: &dyn MenuUser) {
         self.items.push((
             75,
@@ -668,7 +664,6 @@ impl Registry {
         );
     }
 
-    /// The Settings menu.
     fn settings(&mut self) {
         self.items.push((
             80,

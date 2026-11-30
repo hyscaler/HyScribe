@@ -684,13 +684,16 @@ fn upload_limit(site: &Site) -> usize {
 }
 
 fn layered(router: Router, upload_limit: usize, time_limit: Duration) -> Router {
-    let bodies = (upload_limit, Arc::new(Semaphore::new(UPLOADS_AT_ONCE)));
+    let uploading = Arc::new(Semaphore::new(UPLOADS_AT_ONCE));
     router
-        .layer(axum::middleware::from_fn_with_state(bodies, body_limit))
         .layer(axum::extract::DefaultBodyLimit::disable())
         .layer(axum::middleware::from_fn_with_state(
             time_limit,
             time_limited,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            (upload_limit, uploading, time_limit),
+            body_limit,
         ))
         .layer(axum::middleware::from_fn(request_line_limit))
         .layer(axum::middleware::map_response(security_headers))
@@ -706,12 +709,13 @@ const BODY_LIMIT: usize = 2 << 20;
 /// take stays bounded.
 const UPLOADS_AT_ONCE: usize = 16;
 
-/// The body read before the route sees it: an upload's, or any
-/// `multipart/form-data` body's, up to `upload_limit`, one at a time of
-/// [`UPLOADS_AT_ONCE`], any other's up to [`BODY_LIMIT`]. A longer body is
+/// The body read before the route sees it, before its time limit starts:
+/// an upload's, or any `multipart/form-data` body's, up to `upload_limit`,
+/// one at a time of [`UPLOADS_AT_ONCE`] (waiting at most `time_limit` for
+/// its turn, else 503), any other's up to [`BODY_LIMIT`]. A longer body is
 /// refused with 413 as soon as it passes the limit, never buffered whole.
 async fn body_limit(
-    State((upload_limit, uploading)): State<(usize, Arc<Semaphore>)>,
+    State((upload_limit, uploading, time_limit)): State<(usize, Arc<Semaphore>, Duration)>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
@@ -719,7 +723,10 @@ async fn body_limit(
     let multipart = kind.is_some_and(|kind| multipart::boundary(kind.as_bytes()).is_some());
     let upload = uploads::takes_upload(request.uri()) || multipart;
     let _permit = match upload {
-        true => uploading.acquire_owned().await.ok(),
+        true => match tokio::time::timeout(time_limit, uploading.acquire_owned()).await {
+            Ok(permit) => permit.ok(),
+            Err(_) => return unavailable(),
+        },
         false => None,
     };
     let limit = if upload { upload_limit } else { BODY_LIMIT };
@@ -836,10 +843,6 @@ const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// also answers 408.
 const BODY_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The largest body read: above every route's own limit (axum's 2 MB, the
-/// setup form's 3 MiB), which still applies.
-const MAX_BODY: usize = 4 << 20;
-
 /// How long a request may run unless `REQUEST_TIME_LIMIT` says otherwise.
 const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(30);
 
@@ -852,27 +855,63 @@ async fn time_limited(
 ) -> Response {
     match tokio::time::timeout(limit, next.run(request)).await {
         Ok(response) => response,
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [(header::CONNECTION, "close")],
-            "Service Unavailable",
-        )
-            .into_response(),
+        Err(_) => unavailable(),
     }
 }
 
-/// Reads a request's whole body within [`BODY_READ_TIMEOUT`] before it is
-/// served.
+/// The answer of a request that ran out of time.
+fn unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::CONNECTION, "close")],
+        "Service Unavailable",
+    )
+        .into_response()
+}
+
+/// Gives a request's body [`BODY_READ_TIMEOUT`] from its first read to
+/// arrive, else answers 408. Its size is the route's to bound, as it reads.
 async fn body_deadline(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    let (parts, body) = request.into_parts();
-    let read = tokio::time::timeout(BODY_READ_TIMEOUT, axum::body::to_bytes(body, MAX_BODY));
-    match read.await {
-        Ok(Ok(body)) => {
-            next.run(axum::extract::Request::from_parts(parts, body.into()))
-                .await
+    let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let request = request.map(|body| {
+        axum::body::Body::new(Deadline {
+            body,
+            sleep: None,
+            expired: Arc::clone(&expired),
+        })
+    });
+    let response = next.run(request).await;
+    match expired.load(std::sync::atomic::Ordering::Relaxed) {
+        true => (StatusCode::REQUEST_TIMEOUT, [(header::CONNECTION, "close")]).into_response(),
+        false => response,
+    }
+}
+
+/// A body that fails once [`BODY_READ_TIMEOUT`] has passed since it was
+/// first read, and says so in `expired`.
+struct Deadline {
+    body: axum::body::Body,
+    sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    expired: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl hyper::body::Body for Deadline {
+    type Data = axum::body::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let sleep = self
+            .sleep
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(BODY_READ_TIMEOUT)));
+        if sleep.as_mut().poll(cx).is_ready() {
+            self.expired
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return std::task::Poll::Ready(Some(Err(axum::Error::new("the body took too long"))));
         }
-        Ok(Err(_)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-        Err(_) => (StatusCode::REQUEST_TIMEOUT, [(header::CONNECTION, "close")]).into_response(),
+        std::pin::Pin::new(&mut self.body).poll_frame(cx)
     }
 }
 

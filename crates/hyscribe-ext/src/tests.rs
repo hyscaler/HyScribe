@@ -538,6 +538,15 @@ impl Loaded {
     }
 }
 
+/// The default memory with a call and request budget of the host's 30
+/// second wall: budgets are wall time, which a loaded machine stretches, so
+/// tests whose subject is not time run under these.
+pub(crate) const UNTIMED: Limits = Limits {
+    call_ms: 30_000,
+    request_ms: 30_000,
+    ..crate::DEFAULT
+};
+
 pub(crate) fn load(slugs: &[&str], limits: Limits) -> Result<Loaded, Fault> {
     let host = Host::new()?;
     let mut list = Vec::new();
@@ -572,7 +581,7 @@ fn round(request: &Request, hook: &str) -> String {
 
 #[test]
 fn filters_by_priority_in_a_fresh_instance() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     assert!(request.attached("the_content"));
     assert!(!request.attached("the_title"));
@@ -593,7 +602,7 @@ fn filters_by_priority_in_a_fresh_instance() -> Result<(), Fault> {
 
 #[test]
 fn every_kind_of_value_crosses_both_ways() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let values = [
         Value::Null,
@@ -612,7 +621,7 @@ fn every_kind_of_value_crosses_both_ways() -> Result<(), Fault> {
 
 #[test]
 fn registers_in_init_only() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
     assert_eq!(extension.hooks().len(), 58);
@@ -702,7 +711,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
 
 #[test]
 fn options_are_checked_against_their_grant() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     site.set_option("blogname", "Site");
     site.set_option("admin_email", "a@example.test");
@@ -739,7 +748,7 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
 /// extension may read, and `strip_shortcodes()` with every extension's tags.
 #[test]
 fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     let expected = [
@@ -769,7 +778,7 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
 
 #[test]
 fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let invalid = |name: &str, priority: i32, hook: &str| {
         format!(
@@ -793,7 +802,7 @@ fn core_callbacks_are_taken_off_by_the_listed_few() -> Result<(), Fault> {
 
 #[test]
 fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let denied = r#"Err(SdkError::Denied("meta key _wp_secret is not in the manifest"))"#;
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
@@ -820,7 +829,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
 
 #[test]
 fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let invalid = r#"Err(SdkError::Invalid("post_type names the post types read"))"#;
     let expected = [
@@ -848,7 +857,7 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
 
 #[test]
 fn cron_hooks_are_checked_against_their_grant() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let denied = r#"Err(SdkError::Denied("wp_version_check is not in the manifest"))"#;
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
@@ -870,7 +879,7 @@ fn cron_hooks_are_checked_against_their_grant() -> Result<(), Fault> {
 
 #[test]
 fn mail_assets_users_and_translations() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     let mail = [
@@ -912,7 +921,7 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
 
 #[test]
 fn chains_interleave_extensions_by_priority() -> Result<(), Fault> {
-    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let loaded = load(&["ext", "ext-b"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     assert_eq!(
@@ -953,7 +962,7 @@ fn chains_interleave_extensions_by_priority() -> Result<(), Fault> {
 
 #[test]
 fn a_run_of_other_extensions_is_one_step() -> Result<(), Fault> {
-    let loaded = load(&["ext", "ext-b", "ext-c"], Limits::default())?;
+    let loaded = load(&["ext", "ext-b", "ext-c"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         request.filter("ext_chain", text("y"), &[]),
@@ -972,7 +981,7 @@ fn a_run_of_other_extensions_is_one_step() -> Result<(), Fault> {
 
 #[test]
 fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         round(&request, "ext_remove"),
@@ -990,7 +999,7 @@ fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
 
 #[test]
 fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let atts = Value::Array(vec![(Key::String("id".into()), Value::Int(5))]);
     assert_eq!(
@@ -1067,7 +1076,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
 
 #[test]
 fn an_answer_that_fails_keeps_the_value() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         request.filter("the_content", Value::Int(7), &[]),
@@ -1119,7 +1128,7 @@ fn an_answer_that_fails_keeps_the_value() -> Result<(), Fault> {
 
 #[test]
 fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     for (at, hook) in [
         (1_000, "ext_trap"),
@@ -1163,7 +1172,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder,
     };
     assert_eq!(loaded.host.load(again).err(), Some(Fault::Disabled));
@@ -1174,7 +1183,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder,
     };
     assert!(!loaded.host.load(cleared)?.disabled());
@@ -1185,7 +1194,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
 /// on, and none is taken off `parse_request` and `template_redirect`.
 #[test]
 fn answers_front_end_requests() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.rules().len(), 6);
     let bottom = Rule {
@@ -1285,7 +1294,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
 
 #[test]
 fn faults_further_apart_do_not_disable() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     for at in [1_000, 1_300, 1_601] {
         site.now.store(at, std::sync::atomic::Ordering::Relaxed);
@@ -1337,7 +1346,7 @@ fn a_loop_is_stopped_at_its_deadline() -> Result<(), Fault> {
 
 #[test]
 fn memory_stops_at_its_limit() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         request.filter("ext_grow", Value::Int(4), &[]),
@@ -1355,19 +1364,23 @@ fn memory_stops_at_its_limit() -> Result<(), Fault> {
             .collect::<Vec<_>>(),
         [&Fault::Memory]
     );
-    let roomy = Limits::asked(&[("memory_mib", 64)]).map_err(Fault::Refused)?;
+    let roomy = Limits {
+        memory_mib: 64,
+        ..UNTIMED
+    };
     let loaded = load(&["ext"], roomy)?;
     let request = loaded.request(&TestSite::new());
     assert_eq!(
         request.filter("ext_grow", Value::Int(32), &[]),
         Value::Int(32 << 20)
     );
+    assert_eq!(request.reports(), Vec::new());
     Ok(())
 }
 
 #[test]
 fn activates_and_deactivates_in_instances_of_their_own() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     assert_eq!(
@@ -1411,7 +1424,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder: &gone,
     };
     let extensions = Arc::new(Extensions::new(vec![Arc::new(host.load(package)?)]));
@@ -1450,7 +1463,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
         slug: "ext",
         wasm: guest::component(),
         grants,
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder: folder.path(),
     };
     assert_eq!(
@@ -1516,8 +1529,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     std::fs::write(folder.path().join(faults::FILE), "unreadable\n")
         .map_err(|e| Fault::Refused(e.to_string()))?;
     assert_eq!(
-        host.load(package(guest::component(), Limits::default()))
-            .err(),
+        host.load(package(guest::component(), UNTIMED)).err(),
         Some(Fault::Disabled)
     );
     Ok(())
@@ -1533,7 +1545,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder: folder.path(),
     };
     let Err(Fault::Refused(why)) = host.load(package) else {
@@ -1553,7 +1565,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
 
 #[test]
 fn transients_are_checked_against_their_grant() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
@@ -1581,7 +1593,7 @@ fn transients_are_checked_against_their_grant() -> Result<(), Fault> {
 
 #[test]
 fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     site.now
         .store(1_795_252_511, std::sync::atomic::Ordering::Relaxed);
@@ -1614,7 +1626,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
 
 #[test]
 fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
     let expected = [
@@ -1636,7 +1648,7 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
 
 #[test]
 fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     let ok = "Ok((200, [(\"content-type\", [116, 101, 120, 116, 47, 112, 108, 97, 105, 110])], [97, 61, 98]))";
@@ -1670,7 +1682,7 @@ fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
 /// and a REST route read them.
 #[test]
 fn superglobals_are_the_request_s() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let request = loaded.request(&site);
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
@@ -1761,7 +1773,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
             client: false,
             ..grants()
         },
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder: folder.path(),
     })?;
     let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));

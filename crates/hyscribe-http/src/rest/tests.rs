@@ -80,14 +80,47 @@ async fn body(response: Response) -> String {
 
 /// The REST nonce of `user` with the session `token`.
 async fn nonce(site: &Arc<Site>, user: u64, token: Vec<u8>) -> String {
+    nonce_at(site, user, token, now()).await
+}
+
+/// [`nonce`] in the tick of `at`.
+async fn nonce_at(site: &Arc<Site>, user: u64, token: Vec<u8>, at: i64) -> String {
     let (site, handle) = (Arc::clone(site), Handle::current());
     tokio::task::spawn_blocking(move || {
-        let mut reads = LoginReads::new(&site, handle, now());
+        let mut reads = LoginReads::new(&site, handle, at);
         reads.act_as(user, token);
         reads.nonce("wp_rest")
     })
     .await
     .unwrap()
+}
+
+/// The REST nonces a response may carry for the user `user` logged in with
+/// `cookie` (a visitor with none), who sent `sent`: it, and the next tick's,
+/// which a response sends once that tick begins while the one sent still
+/// verifies.
+async fn sent_nonces(site: &Arc<Site>, user: u64, cookie: &str, sent: &str) -> Vec<String> {
+    let token = match cookie.split_once('=') {
+        Some((_, value)) => parse_auth_cookie(&urldecode(value.as_bytes()))
+            .unwrap()
+            .token
+            .to_vec(),
+        None => Vec::new(),
+    };
+    let at = now();
+    let mut nonces = vec![sent.to_string()];
+    for at in [at, at + 43_200] {
+        nonces.push(nonce_at(site, user, token.clone(), at).await);
+    }
+    nonces.dedup();
+    nonces
+}
+
+/// `text` with each of `nonces` as `%nonce%`.
+fn unnonced(text: &str, nonces: &[String]) -> String {
+    nonces.iter().fold(text.to_string(), |text, nonce| {
+        text.replace(nonce.as_str(), "%nonce%")
+    })
 }
 
 /// The administrator's logged in cookie, from logging in at `/hs-login`,
@@ -124,8 +157,9 @@ async fn log_in_as(site: &Arc<Site>, login: &str, id: u64) -> (String, String) {
     (cookie, nonce(site, id, token).await)
 }
 
-/// The headers the golden keeps, sorted; no header holds a control byte.
-fn kept(headers: &HeaderMap, nonce: &str) -> Vec<String> {
+/// The headers the golden keeps, sorted, `nonces` masked; no header holds
+/// a control byte.
+fn kept(headers: &HeaderMap, nonces: &[String]) -> Vec<String> {
     let control = |value: &HeaderValue| value.as_bytes().iter().any(|&b| b < 0x20 || b == 0x7f);
     assert!(!headers.values().any(control));
     let kept = |name: &str| {
@@ -146,9 +180,7 @@ fn kept(headers: &HeaderMap, nonce: &str) -> Vec<String> {
     let mut headers: Vec<String> = headers
         .iter()
         .filter(|(name, _)| kept(name.as_str()))
-        .map(|(name, value)| {
-            format!("{name}: {}", value.to_str().unwrap()).replace(nonce, "%nonce%")
-        })
+        .map(|(name, value)| unnonced(&format!("{name}: {}", value.to_str().unwrap()), nonces))
         .collect();
     headers.sort();
     headers
@@ -345,6 +377,10 @@ async fn replay(sites: &(Arc<Site>, Arc<Site>), golden: &str, hashed: bool) -> (
     let (plain, pretty) = sites;
     let (cookie, nonce) = log_in(plain).await;
     let visitor = self::nonce(plain, 0, Vec::new()).await;
+    let masks = (
+        sent_nonces(plain, 0, "", &visitor).await,
+        sent_nonces(plain, 1, &cookie, &nonce).await,
+    );
     let (mut served, mut unported) = (0, 0);
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -355,7 +391,10 @@ async fn replay(sites: &(Arc<Site>, Arc<Site>), golden: &str, hashed: bool) -> (
         }
         let flag = |name: &str| flags.split(',').any(|flag| flag == name);
         let site = if flag("pretty") { pretty } else { plain };
-        let nonce = if who == "visitor" { &visitor } else { &nonce };
+        let (nonce, masks) = match who {
+            "visitor" => (&visitor, &masks.0),
+            _ => (&nonce, &masks.1),
+        };
         let mut request = axum::http::Request::builder()
             .method(method)
             .uri(target.replace("%nonce%", nonce).replace("[]", "%5B%5D"))
@@ -391,8 +430,8 @@ async fn replay(sites: &(Arc<Site>, Arc<Site>), golden: &str, hashed: bool) -> (
         assert_eq!(response.status().as_u16().to_string(), fields[4], "{what}");
         let mut php: Vec<String> = text(5).lines().map(String::from).collect();
         php.sort();
-        assert_eq!(kept(response.headers(), nonce), php, "{what}");
-        let mut ours = body(response).await.replace(nonce, "%nonce%");
+        assert_eq!(kept(response.headers(), masks), php, "{what}");
+        let mut ours = unnonced(&body(response).await, masks);
         if hashed || flag("hash") {
             let digest = sha2::Sha256::digest(ours.as_bytes());
             ours = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -401,6 +440,36 @@ async fn replay(sites: &(Arc<Site>, Arc<Site>), golden: &str, hashed: bool) -> (
         served += 1;
     }
     (served, unported)
+}
+
+/// A response in the tick after the login's sends that tick's nonce, which
+/// the replays mask as they mask the one sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nonce_sent_back_in_the_next_tick_is_masked() {
+    use crate::tests::PINNED_NOW;
+    let dir = tempfile::tempdir().unwrap();
+    let plain = site(false, dir.path()).await;
+    let at = now();
+    let (cookie, nonce) = PINNED_NOW.scope(at, log_in(&plain)).await;
+    let masks = PINNED_NOW
+        .scope(at, sent_nonces(&plain, 1, &cookie, &nonce))
+        .await;
+    let request = axum::http::Request::builder()
+        .uri("/?rest_route=/wp/v2/users/me")
+        .header(header::HOST, "127.0.0.1:8081")
+        .header(header::COOKIE, &cookie)
+        .header("x-wp-nonce", &nonce);
+    let response = PINNED_NOW
+        .scope(at + 43_200, send(&plain, request, ""))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let sent = response.headers().get("x-wp-nonce").unwrap();
+    assert_ne!(sent.to_str().unwrap(), nonce);
+    let kept = kept(response.headers(), &masks);
+    assert!(
+        kept.contains(&"x-wp-nonce: %nonce%".to_string()),
+        "{kept:?}"
+    );
 }
 
 /// What WordPress serves as a page stays a page, and a `rest_route` that is
@@ -464,14 +533,14 @@ async fn a_header_http_cannot_carry_is_left_out() {
     let normal = send(&plain, get(format!("{search}&v=1")), "").await;
     let next = "<http://127.0.0.1:8081/index.php?rest_route=%2Fwp%2Fv2%2Fsearch&per_page=1&v=1&page=2>; rel=\"next\"";
     assert_eq!(link(&normal).unwrap(), next);
-    let normal = (kept(normal.headers(), "no nonce"), body(normal).await);
+    let normal = (kept(normal.headers(), &[]), body(normal).await);
     let others = (1..0x20).filter(|b| !(9..=13).contains(b)).chain([0x7f]);
     for byte in others {
         for query in [format!("&a%{byte:02X}=1"), format!("&v%5B%{byte:02X}%5D=1")] {
             let response = send(&plain, get(format!("{search}{query}")), "").await;
             assert_eq!(response.status(), StatusCode::OK, "{query}");
             assert_eq!(link(&response), None, "{query}");
-            let headers = kept(response.headers(), "no nonce");
+            let headers = kept(response.headers(), &[]);
             let without: Vec<_> = normal
                 .0
                 .iter()

@@ -137,18 +137,24 @@ async fn previews_match_php_and_are_cached() {
     let site = previews(dir.path(), Arc::clone(&pages), true).await;
     let mut users = vec![(
         "visitor",
+        0,
         (String::new(), nonce(&site, 0, Vec::new()).await),
     )];
-    users.push(("administrator", log_in(&site).await));
+    users.push(("administrator", 1, log_in(&site).await));
     for (id, role) in (701..).zip(["editor", "author", "contributor", "subscriber"]) {
-        users.push((role, log_in_as(&site, role, id).await));
+        users.push((role, id, log_in_as(&site, role, id).await));
+    }
+    let mut masks = Vec::new();
+    for (_, id, (cookie, nonce)) in &users {
+        masks.push(sent_nonces(&site, *id, cookie, nonce).await);
     }
     let seeded = option_id(EXPIRED).await;
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/url-details.tsv");
     let cases = rest_cases(golden);
     assert_eq!(cases.len(), 6 * 31 - 2);
     for case in &cases {
-        let (_, (cookie, nonce)) = users.iter().find(|(who, _)| *who == case.who).unwrap();
+        let at = users.iter().position(|(who, ..)| *who == case.who).unwrap();
+        let ((_, _, (cookie, nonce)), masks) = (&users[at], &masks[at]);
         let mut request = axum::http::Request::builder()
             .method(case.method.as_str())
             .uri(case.target.replace("[]", "%5B%5D"))
@@ -163,8 +169,8 @@ async fn previews_match_php_and_are_cached() {
         assert_eq!(response.status().as_u16(), case.status, "{what}");
         let mut php = case.headers.clone();
         php.sort();
-        assert_eq!(kept(response.headers(), nonce), php, "{what}");
-        let body = body(response).await.replace(nonce.as_str(), "%nonce%");
+        assert_eq!(kept(response.headers(), masks), php, "{what}");
+        let body = unnonced(&body(response).await, masks);
         assert_eq!(body, String::from_utf8_lossy(&case.body), "{what}");
     }
     // Each page was fetched once, then read from the cache.
@@ -181,7 +187,7 @@ async fn previews_match_php_and_are_cached() {
     );
     let fetched = pages.dialed.load(Ordering::SeqCst);
     let again = format!("/?rest_route=/wp-block-editor/v1/url-details&url={page}");
-    let (cookie, nonce) = &users[1].1;
+    let (cookie, nonce) = &users[1].2;
     let request = axum::http::Request::builder()
         .uri(again)
         .header(header::COOKIE, cookie)

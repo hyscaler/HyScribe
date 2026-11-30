@@ -31,7 +31,7 @@ fn package<'a>(kind: Of, wasm: &'a [u8], grants: Grants, folder: &'a Path) -> Pa
         slug: "hyscribe-theme",
         wasm,
         grants,
-        limits: Limits::default(),
+        limits: UNTIMED,
         folder,
     }
 }
@@ -68,7 +68,7 @@ true false Err(SdkError::Denied(\"registered in init only\"))";
 
 #[test]
 fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
-    let loaded = theme(Limits::default())?;
+    let loaded = theme(UNTIMED)?;
     let extension = loaded.extensions.list().first().cloned();
     let templates = extension.as_deref().map(Extension::templates);
     let file = |file: &str, name: Option<&str>, post_types: &[&str]| TemplateFile {
@@ -166,7 +166,7 @@ fn dispatching(loaded: &Loaded, site: &Arc<TestSite>) -> (Arc<Request>, Arc<dyn 
 
 #[test]
 fn renders_in_an_instance_of_its_own() -> Result<(), Fault> {
-    let loaded = theme(Limits::default())?;
+    let loaded = theme(UNTIMED)?;
     let site = TestSite::new();
     let (request, dispatch) = dispatching(&loaded, &site);
     assert_eq!(request.templates().map(<[_]>::len), Some(5));
@@ -199,7 +199,7 @@ fn renders_in_an_instance_of_its_own() -> Result<(), Fault> {
 /// callbacks running before those of the same priority and after the rest.
 #[test]
 fn callbacks_print_what_they_answer_on_an_action_that_prints() -> Result<(), Fault> {
-    let loaded = theme(Limits::default())?;
+    let loaded = theme(UNTIMED)?;
     let request = loaded.request(&TestSite::new());
     let mut asked = Vec::new();
     let mut core = |upto: Option<i32>| {
@@ -215,7 +215,7 @@ fn callbacks_print_what_they_answer_on_an_action_that_prints() -> Result<(), Fau
     assert_eq!(printed, b"core");
     assert_eq!(request.0.did_action("wp_body_open"), 1);
     // An answer that is no string, or none, prints nothing.
-    let plugins = load(&["ext"], Limits::default())?;
+    let plugins = load(&["ext"], UNTIMED)?;
     let request = plugins.request(&TestSite::new());
     for hook in ["ext_count", "ext_error"] {
         assert_eq!(request.printing(hook, &[], &mut |_| Vec::new()), b"");
@@ -285,7 +285,7 @@ impl Dispatch for Nested {
 
 #[test]
 fn a_theme_renders_once_at_a_time_and_a_plugin_never() -> Result<(), Fault> {
-    let loaded = theme(Limits::default())?;
+    let loaded = theme(UNTIMED)?;
     let request = Arc::new(loaded.request(&TestSite::new()));
     let nested = Arc::new(Nested(request.clone(), Mutex::new(None)));
     let dispatch: Arc<dyn Dispatch> = nested.clone();
@@ -295,7 +295,7 @@ fn a_theme_renders_once_at_a_time_and_a_plugin_never() -> Result<(), Fault> {
         inner,
         Some(Err(Fault::Refused("the theme is rendering".into())))
     );
-    let plugins = load(&["ext"], Limits::default())?;
+    let plugins = load(&["ext"], UNTIMED)?;
     let request = plugins.request(&TestSite::new());
     assert_eq!(request.templates(), None);
     assert_eq!(

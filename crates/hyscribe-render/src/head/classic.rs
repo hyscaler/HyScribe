@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A classic theme's `wp_head()` and `wp_footer()` (ADR 0023), for a theme
-//! with a `theme.json`: core's callbacks at their priorities among the
-//! extensions', which print what they answer, and WordPress 6.9's template
+//! A classic theme's `wp_head()` and `wp_footer()` (ADR 0023): core's
+//! callbacks at their priorities among the extensions', which print what
+//! they answer, and WordPress 6.9's template
 //! output buffer, which loads block assets on demand and moves the global
 //! styles and the styles enqueued after the head into it once the page is
 //! done (`wp_hoist_late_printed_styles()`). Not ported yet: the late core
@@ -22,6 +22,11 @@ use super::{
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
+
+/// Where `classic-theme-styles` is served from, and its CSS, inlined.
+const CLASSIC_SRC: &str = "/wp-includes/css/classic-themes.min.css";
+const CLASSIC_CSS: &str =
+    include_str!("../../../../wordpress/wp-includes/css/classic-themes.min.css");
 
 /// A stylesheet of an extension's package, enqueued for every medium.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,9 +195,19 @@ impl ClassicPage<'_> {
                 Vec::new()
             })
         };
+        // `wp_enqueue_classic_theme_styles()`, for a theme without a `theme.json`.
+        let library: &[&str] = if self.global.base_layout() {
+            &[
+                "wp-block-library",
+                "classic-theme-styles",
+                "wp-block-styles-placeholder",
+            ]
+        } else {
+            &["wp-block-library", "wp-block-styles-placeholder"]
+        };
         let core = vec![
             enqueue(&["wp-emoji-styles"]),
-            enqueue(&["wp-block-library", "wp-block-styles-placeholder"]),
+            enqueue(library),
             enqueue(&["wp-global-styles-placeholder"]),
         ];
         do_action_printing("wp_enqueue_scripts", &[], core)
@@ -220,6 +235,11 @@ impl ClassicPage<'_> {
                 Style::inline("wp-emoji-styles", EMOJI_CSS).print("")
             }
             Queued::Core("wp-block-library") => block_library(),
+            Queued::Core("classic-theme-styles") => Style {
+                inlined_src: Some(CLASSIC_SRC.into()),
+                ..Style::inline("classic-theme-styles", CLASSIC_CSS)
+            }
+            .print(""),
             // Taken out by the buffer, its line left.
             Queued::Core("wp-block-styles-placeholder") => b"\n".to_vec(),
             // `wp-global-styles-placeholder`, which the buffer replaces.

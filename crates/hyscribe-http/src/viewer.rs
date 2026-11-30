@@ -42,11 +42,26 @@ pub(crate) async fn current(
     if jar.is_empty() {
         return None;
     }
+    load(site, move |reads| Some(reads.current_user(&jar, post)?.0)).await
+}
+
+/// The user `id` as the front end sees them.
+#[cfg(test)]
+pub(crate) async fn of_user(site: &Arc<Site>, id: u64) -> Option<Arc<Viewer>> {
+    load(site, move |_| Some(id)).await
+}
+
+/// The user `user` finds, with their capabilities; `None` when it finds
+/// none or a read fails.
+async fn load(
+    site: &Arc<Site>,
+    user: impl FnOnce(&LoginReads<'_>) -> Option<u64> + Send + 'static,
+) -> Option<Arc<Viewer>> {
     let site = Arc::clone(site);
     let (now, handle) = (now(), Handle::current());
     let found = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         let reads = LoginReads::new(&site, handle, now);
-        let (id, _) = reads.current_user(&jar, post)?;
+        let id = user(&reads)?;
         let caps = Capabilities::load(&reads, site.db.prefix(), id);
         let read_private = LISTED
             .iter()

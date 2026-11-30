@@ -199,6 +199,16 @@ impl RenderSite for Reads<'_> {
         self.viewer.as_deref().is_some_and(can)
     }
 
+    fn edit_post_link(&self, id: u64) -> Option<Vec<u8>> {
+        let viewer = self.viewer.as_deref()?;
+        if !viewer.can_now(self.site, self.handle.clone(), "edit_post", id) {
+            return None;
+        }
+        let screen = hyscribe_admin::menu::link(&format!("post.php?post={id}&amp;action=edit"));
+        let siteurl = self.site.option("siteurl");
+        Some(format!("{siteurl}/hs-admin/{screen}").into_bytes())
+    }
+
     fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
         self.memo(&self.terms, (post_id, taxonomy.to_string()), || {
             self.wait(self.site.db.post_terms(post_id, taxonomy))

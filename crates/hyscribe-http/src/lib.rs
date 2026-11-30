@@ -178,9 +178,14 @@ fn mail_off() -> hyscribe_mail::Mailer {
 /// built with them.
 type Styled = (String, Option<Vec<u8>>, Arc<Theme>);
 
-/// A classic theme's `theme.json` and the site's global styles, and the
-/// global styles built from them.
-type ClassicStyled = (Vec<u8>, Option<Vec<u8>>, Arc<theme::GlobalStyles>);
+/// A classic theme's `theme.json` if it has one, the site's global styles
+/// and its theme supports, and the global styles built from them.
+type ClassicStyled = (
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Vec<hyscribe_phpser::Value>,
+    Arc<theme::GlobalStyles>,
+);
 
 /// The address a connection comes from.
 #[derive(Clone, Copy, Debug)]
@@ -1837,9 +1842,11 @@ fn render_page(
         // theme has `index.php`, the last of every request's candidates.
         let candidates = with_page_template(&reads, request, candidates);
         let file = hyscribe_ext::locate(&candidates, files).unwrap_or("index.php");
-        let global = classic_global_styles(site, &reads, &running.themes);
+        let global = classic_global_styles(site, &reads, running);
         running.theme.view_as(viewer);
-        running.theme.begin((site, request), files, (title, global));
+        running
+            .theme
+            .begin((site, request), files, (title, Some(global)));
         lossy(&running.theme.end(running.request.render(file))?)
     } else {
         let candidates = with_page_template(&reads, request, candidates);
@@ -1877,28 +1884,32 @@ fn render_page(
     Ok(document)
 }
 
-/// The global styles of the active classic theme's `theme.json`, read from
-/// its package's `public/`, with the site's own for it; none without one.
+/// The global styles of the active classic theme: its `theme.json`, if its
+/// package's `public/` has one, the site's own for it and its supports.
 fn classic_global_styles(
     site: &Site,
     reads: &Reads<'_>,
-    themes: &std::path::Path,
-) -> Option<Arc<theme::GlobalStyles>> {
+    running: &extensions::Running,
+) -> Arc<theme::GlobalStyles> {
     let stylesheet = site.option("stylesheet");
-    let path = themes.join(&stylesheet).join("public/theme.json");
-    let json = std::fs::read(path).ok()?;
+    let path = running.themes.join(&stylesheet).join("public/theme.json");
+    let json = std::fs::read(path).ok();
     let posts = reads.wait(site.db.theme_posts("wp_global_styles", &stylesheet));
     let user = posts.into_iter().next().map(|post| post.content);
+    let supports = theme::THEME_SUPPORTS.map(|feature| running.theme.theme_support(feature));
     let mut built = site
         .classic_styled
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, _, global)) = built.as_ref().filter(|(j, u, _)| (j, u) == (&json, &user)) {
-        return Some(global.clone());
+    let same = |(j, u, s, _): &&ClassicStyled| (j, u, &s[..]) == (&json, &user, &supports[..]);
+    if let Some((_, _, _, global)) = built.as_ref().filter(same) {
+        return global.clone();
     }
-    let global = Arc::new(theme::classic_global_styles(&json, user.as_deref()));
-    *built = Some((json, user, global.clone()));
-    Some(global)
+    let support = |feature: &str| running.theme.theme_support(feature);
+    let global = theme::classic_global_styles(json.as_deref(), user.as_deref(), &support);
+    let global = Arc::new(global);
+    *built = Some((json, user, supports.to_vec(), global.clone()));
+    global
 }
 
 /// The embed sharing dialog's secret and ID suffix, as large as

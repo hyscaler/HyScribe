@@ -12,9 +12,10 @@ use crate::template::replace;
 
 const REQUIRED: &str = " <span class=\"required\">*</span>";
 
-/// How a comment form looks: the reply title's wrapper and the submit
-/// field's classes, which a block theme's filters change.
+/// How a comment form looks: the reply title and its wrapper, and the
+/// submit field's classes, which a block theme's filters change.
 pub(crate) struct Look<'a> {
+    pub(crate) title: &'a str,
     pub(crate) title_before: &'a str,
     pub(crate) title_after: &'a str,
     pub(crate) submit_field: &'a str,
@@ -27,8 +28,12 @@ pub(crate) const TITLE: (&str, &str) = (
     "</h3>",
 );
 
+/// `comment_form()`'s default reply title.
+pub(crate) const REPLY: &str = "Leave a Reply";
+
 /// The block's form.
 const BLOCK: Look<'static> = Look {
+    title: REPLY,
     title_before: TITLE.0,
     title_after: TITLE.1,
     submit_field: "form-submit wp-block-button",
@@ -94,7 +99,7 @@ fn comment_form(context: &Context<'_>, post: &Post, look: &Look<'_>) -> Vec<u8> 
             comment.id,
             String::from_utf8_lossy(&comment_author(context, comment))
         )),
-        None => form.push_str("Leave a Reply"),
+        None => form.push_str(look.title),
     }
     if truthy("thread_comments") {
         // get_cancel_comment_reply_link()

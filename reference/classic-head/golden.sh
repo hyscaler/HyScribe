@@ -12,7 +12,10 @@
 # excerpt; option _head=content, which is no option) for / and /?p=971,
 # which it deletes after; then PHP's critical error page for a theme's fatal
 # error (option _fatal=1).
-#   reference/classic-head/golden.sh [slug]   (default hello-elementor)
+#   reference/classic-head/golden.sh [slug] [core]   (default hello-elementor)
+# With core, every request carries _core=1 and the theme's own callbacks are
+# taken off (reference/themes/own-callbacks.php), for a theme whose port the
+# host's tests do not stand in for.
 # The theme is active through the options of each request
 # (reference/pages/options.php); the plugins are must-use plugins for the
 # run, removed after. Needs reference/themes/pin.sh <slug> before php.sh up;
@@ -33,12 +36,13 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 cleanup() {
   rm -f "$HEADERS" "$BODY"
   echo "DELETE FROM wp_posts WHERE ID = 971;" | sql
-  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-options.php" "$MU/hyscribe-head.php" "$MU/hyscribe-head"
+  "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-options.php" "$MU/hyscribe-head.php" "$MU/hyscribe-own.php" "$MU/hyscribe-head"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU/hyscribe-head"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-options.php" < "$ROOT/reference/pages/options.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-head.php" < "$ROOT/reference/classic-head/head.php"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" < "$ROOT/reference/themes/own-callbacks.php"
 for page in page fatal; do
   "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-head/$page.php" < "$ROOT/reference/classic-head/$page.php"
 done
@@ -50,7 +54,7 @@ record() {
   printf 'page\t%s\t%s\t%s\t%s\n' "$options" "$(printf '%s' "$path" | xxd -p | tr -d '\n')" "$status" \
     "$(xxd -p < "$BODY" | tr -d '\n')" >> "$OUT"
 }
-THEME="template=$SLUG&stylesheet=$SLUG"
+THEME="${2:+_core=1&}template=$SLUG&stylesheet=$SLUG"
 while IFS= read -r line; do
   # Not by `read`, which drops a leading tab, and so empty options.
   options=${line%%$'\t'*}

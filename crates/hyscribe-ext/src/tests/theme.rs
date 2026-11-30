@@ -85,6 +85,8 @@ fn a_theme_calls_its_world_in_a_request() -> Result<(), Fault> {
                 file("page-wide.php", Some("Wide"), &["page", "post"]),
                 file("template-parts/header.php", None, &[]),
                 file("front-page.php", None, &[]),
+                file("search.php", None, &[]),
+                file("searchform.php", None, &[]),
             ][..]
         )
     );
@@ -169,7 +171,7 @@ fn renders_in_an_instance_of_its_own() -> Result<(), Fault> {
     let loaded = theme(UNTIMED)?;
     let site = TestSite::new();
     let (request, dispatch) = dispatching(&loaded, &site);
-    assert_eq!(request.templates().map(<[_]>::len), Some(5));
+    assert_eq!(request.templates().map(<[_]>::len), Some(7));
     // `wp_head` fires a hook the theme answers while it renders.
     let page =
         b"<head>\n<head><!-- theme hook --></head>\n<main>index</main>\n<wp_footer>".to_vec();

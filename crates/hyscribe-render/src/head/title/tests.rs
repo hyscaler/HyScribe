@@ -79,8 +79,12 @@ fn answered_parts_are_joined_and_escaped() {
     ];
     let (title, _) = recorded(&answers, || single().get());
     assert_eq!(title, b"A &lt;i&gt; | 7 | 1 | Array");
+    // Parts that are not an array are not taken.
     let answers = [("document_title_parts", text("not parts"))];
-    assert_eq!(recorded(&answers, || single().get()).0, b"");
+    assert_eq!(
+        recorded(&answers, || single().get()).0,
+        b"Wordpress &#038; Co"
+    );
     let answers = [("document_title", text("Wordpress \"x\""))];
     let (title, _) = recorded(&answers, || single().get());
     assert_eq!(title, b"Wordpress &#8220;x&#8221;");

@@ -3,6 +3,13 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-30: A classic theme's search form, edit links and head without theme.json
+
+- Decision ([ADR 0023](docs/adr/0023-classic-themes.md) amendment): `get_search_form()` with the theme's own `searchform.php` needs no call back into the component. The host fires the hooks before the file and answers the arguments it sees; the theme renders the file in the instance that asked, and the SDK's new `template::get_search_form` runs the `get_search_form` filter. No WIT change
+- `comments_template()` answers its file through `get`, as the Twenty Twenty-One port asks, and nothing away from a post shown on its own
+- `edit_post_link()` for a logged in user who may edit the post, linking to hs-admin's post screen; `wp_head()` for a classic theme without `theme.json`, with `classic-theme-styles` and global styles from its theme supports (base layout styles only); `comment_form()`'s `title_reply`; `wp_print_inline_script_tag()` for JavaScript and JSON
+- Recorded against PHP: `reference/theme-tags/golden.sh` for both themes, edit links as two users, and `reference/classic-head/golden.sh twentytwentyone core`, a new `core` argument that takes the theme's own callbacks off (`reference/themes/own-callbacks.php`, shared with the tags script)
+
 ## 2026-11-30: Upload bodies past 4 MiB, and three tests that failed under load
 
 - The 60 second body read no longer buffers every body up to 4 MiB before the routes see it: it bounds the time from a body's first read, and each route bounds its size as it reads (2 MB for most, `UPLOAD_MAX_SIZE` and its form's 1 MiB for uploads and any multipart form, 3 MiB for the setup form). Bodies are read before `REQUEST_TIME_LIMIT` starts, and an upload waiting for one of the 16 turns gets 503 after that limit. PHP has no 413 of its own (Apache's `LimitRequestBody` gives it); its size answer, `upload_max_filesize`'s error, stays checked by the uploads golden

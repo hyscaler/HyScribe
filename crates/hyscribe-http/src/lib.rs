@@ -1143,11 +1143,11 @@ async fn page(
     if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
         return answered;
     }
-    let handled = index
-        && site
-            .running
-            .as_ref()
-            .is_some_and(|r| r.request.attached("parse_request"));
+    // A PHP file of WordPress's other than `index.php` serves no page to post to.
+    let handled = site
+        .running
+        .as_ref()
+        .is_some_and(|r| r.request.attached("parse_request"));
     // `WP::send_headers()` sends the status `error` asks for; these end the
     // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;

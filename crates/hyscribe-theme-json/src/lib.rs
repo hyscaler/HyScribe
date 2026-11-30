@@ -35,6 +35,7 @@ use hyscribe_phpser::Value;
 
 pub use blocks::BlockType;
 pub use kebab::kebab_case;
+pub use resolver::{THEME_SUPPORTS, ThemeSupport};
 pub use variations::instance_class;
 
 use stylesheet::{Options, Tree, Types};
@@ -68,6 +69,9 @@ pub struct Sources<'a> {
 pub struct GlobalStyles {
     data: Value,
     blocks: blocks::Blocks,
+    /// A classic theme without a `theme.json`, whose stylesheet has only the
+    /// base layout styles.
+    base_layout: bool,
 }
 
 /// `WP_Duotone::get_slug_from_attribute( $duotone_attr )`: the slug of
@@ -118,8 +122,29 @@ const STYLESHEET_ORIGINS: [&str; 3] = ["default", "theme", "custom"];
 impl GlobalStyles {
     /// Resolves and merges every layer (`WP_Theme_JSON_Resolver::get_merged_data()`).
     pub fn resolve(sources: &Sources<'_>) -> GlobalStyles {
-        let (data, blocks) = resolver::merged(sources);
-        GlobalStyles { data, blocks }
+        let (data, blocks) = resolver::merged(sources, &|_| Value::Bool(false));
+        GlobalStyles {
+            data,
+            blocks,
+            base_layout: false,
+        }
+    }
+
+    /// [`GlobalStyles::resolve`] for a classic theme, whose theme supports
+    /// give it settings (ADR 0023).
+    pub fn resolve_classic(sources: &Sources<'_>, support: ThemeSupport<'_>) -> GlobalStyles {
+        let (data, blocks) = resolver::merged(sources, support);
+        GlobalStyles {
+            data,
+            blocks,
+            base_layout: sources.theme.is_none(),
+        }
+    }
+
+    /// Whether these are a classic theme's without a `theme.json`, whose
+    /// stylesheet has only the base layout styles.
+    pub fn base_layout(&self) -> bool {
+        self.base_layout
     }
 
     fn tree(&self) -> Tree<'_> {
@@ -293,6 +318,7 @@ impl GlobalStyles {
         };
         let options = Options {
             blocks,
+            base_layout: self.base_layout,
             ..Options::default()
         };
         let mut css = tree.stylesheet(variables, &STYLESHEET_ORIGINS, options);

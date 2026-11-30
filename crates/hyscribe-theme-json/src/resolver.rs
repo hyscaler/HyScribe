@@ -3,7 +3,7 @@
 //! `WP_Theme_JSON_Resolver`: the core, blocks, theme and user layers, each
 //! a `WP_Theme_JSON`, merged in that order.
 
-use hyscribe_phpser::{Value, json_decode};
+use hyscribe_phpser::{Key, Value, json_decode};
 
 use crate::blocks::Blocks;
 use crate::kebab::kebab_case;
@@ -133,38 +133,161 @@ fn inject(mut data: Value, variations: &[Value]) -> Value {
     data
 }
 
-/// `get_classic_theme_supports_block_editor_settings()` for a theme that
-/// declares no theme supports, through `get_from_editor_settings()`.
-fn theme_supports(has_theme_json: bool) -> Value {
+/// The features `get_theme_support()` is asked for a classic theme's
+/// settings (`get_classic_theme_supports_block_editor_settings()` and
+/// `get_theme_data()`).
+pub const THEME_SUPPORTS: [&str; 17] = [
+    "disable-custom-colors",
+    "disable-custom-font-sizes",
+    "disable-custom-gradients",
+    "custom-line-height",
+    "custom-spacing",
+    "custom-units",
+    "editor-color-palette",
+    "editor-font-sizes",
+    "editor-gradient-presets",
+    "editor-spacing-sizes",
+    "default-color-palette",
+    "default-gradient-presets",
+    "default-font-sizes",
+    "default-spacing-sizes",
+    "link-color",
+    "border",
+    "appearance-tools",
+];
+
+/// `get_theme_support( $feature )`: false for a feature not supported, true
+/// for one added without arguments, else the list of its arguments.
+pub type ThemeSupport<'a> = &'a dyn Fn(&str) -> Value;
+
+/// `get_from_editor_settings( get_classic_theme_supports_block_editor_settings() )`,
+/// with what `get_theme_data()` adds to it for a theme without a `theme.json`.
+fn theme_supports(has_theme_json: bool, support: ThemeSupport<'_>) -> Value {
     let mut config = latest();
-    let settings: &[(&[&str], bool)] = &[
-        (&["color", "custom"], true),
-        (&["color", "customGradient"], true),
-        (&["typography", "customFontSize"], true),
-        (&["typography", "lineHeight"], false),
-        (&["spacing", "units"], false),
-        (&["spacing", "padding"], false),
-    ];
-    let classic: &[(&[&str], bool)] = &[
-        (&["color", "defaultPalette"], true),
-        (&["color", "defaultGradients"], true),
-        (&["typography", "defaultFontSizes"], true),
-        (&["spacing", "defaultSpacingSizes"], true),
-        (&["shadow", "defaultPresets"], false),
-    ];
-    let extra = if has_theme_json { &[][..] } else { classic };
-    for (path, value) in settings.iter().chain(extra) {
+    let mut put = |path: &[&str], value: Value| {
         let full: Vec<&str> = std::iter::once("settings")
             .chain(path.iter().copied())
             .collect();
-        php::set(&mut config, &full, Value::Bool(*value));
+        php::set(&mut config, &full, value);
+    };
+    let not = |feature: &str| Value::Bool(php::empty(Some(&support(feature))));
+    // `current( (array) get_theme_support( $feature ) )`, where false or
+    // null is no preset.
+    let first = |feature: &str| {
+        let first = match support(feature) {
+            Value::Array(entries) => entries.into_iter().next().map(|(_, first)| first),
+            other => Some(other),
+        };
+        first.filter(|first| !matches!(first, Value::Null | Value::Bool(false)))
+    };
+    put(&["color", "custom"], not("disable-custom-colors"));
+    put(
+        &["color", "customGradient"],
+        not("disable-custom-gradients"),
+    );
+    put(
+        &["typography", "customFontSize"],
+        not("disable-custom-font-sizes"),
+    );
+    put(&["typography", "lineHeight"], support("custom-line-height"));
+    let units = match support("custom-units") {
+        Value::Bool(true) => list(&["px", "em", "rem", "vh", "vw", "%"]),
+        units => units,
+    };
+    put(&["spacing", "units"], units);
+    let palette = first("editor-color-palette");
+    let gradients = first("editor-gradient-presets");
+    let font_sizes = first("editor-font-sizes").map(with_px);
+    let spacing_sizes = first("editor-spacing-sizes");
+    let presets = [
+        (
+            &["color", "palette"],
+            &palette,
+            "default-color-palette",
+            "defaultPalette",
+        ),
+        (
+            &["color", "gradients"],
+            &gradients,
+            "default-gradient-presets",
+            "defaultGradients",
+        ),
+    ];
+    for (path, value, _, _) in &presets {
+        if let Some(value) = value {
+            put(*path, value.clone());
+        }
+    }
+    if let Some(sizes) = &font_sizes {
+        put(&["typography", "fontSizes"], sizes.clone());
+    }
+    put(&["spacing", "padding"], support("custom-spacing"));
+    if let Some(sizes) = &spacing_sizes {
+        put(&["spacing", "spacingSizes"], sizes.clone());
+    }
+    if has_theme_json {
+        return config;
+    }
+    // Presets of the theme's own turn off the defaults unless it asks for them.
+    let default = |given: &Option<Value>, feature: &str| {
+        Value::Bool(given.is_none() || support(feature) != Value::Bool(false))
+    };
+    for (_, value, feature, key) in &presets {
+        put(&["color", key], default(value, feature));
+    }
+    put(
+        &["typography", "defaultFontSizes"],
+        default(&font_sizes, "default-font-sizes"),
+    );
+    put(
+        &["spacing", "defaultSpacingSizes"],
+        default(&spacing_sizes, "default-spacing-sizes"),
+    );
+    put(&["shadow", "defaultPresets"], Value::Bool(false));
+    if support("link-color") != Value::Bool(false) {
+        put(&["color", "link"], Value::Bool(true));
+    }
+    if support("border") != Value::Bool(false) {
+        for side in ["color", "radius", "style", "width"] {
+            put(&["border", side], Value::Bool(true));
+        }
+    }
+    if support("appearance-tools") != Value::Bool(false) {
+        put(&["appearanceTools"], Value::Bool(true));
     }
     config
 }
 
+/// A list of strings.
+fn list(items: &[&str]) -> Value {
+    let entries = items.iter().enumerate();
+    Value::Array(
+        entries
+            .map(|(at, item)| (Key::Int(at as i64), string(item)))
+            .collect(),
+    )
+}
+
+/// `get_from_editor_settings()`'s font sizes: a numeric `size` in pixels.
+fn with_px(mut sizes: Value) -> Value {
+    if let Value::Array(entries) = &mut sizes {
+        for (_, size) in entries {
+            let numeric = php::get(size, &["size"]).filter(|size| size.is_numeric());
+            if let Some(px) = numeric.map(|size| format!("{}px", php::php_string(size))) {
+                php::set(size, &["size"], string(&px));
+            }
+        }
+    }
+    sizes
+}
+
 /// `get_theme_data()`. Registers the theme's partial variations in
 /// `blocks` first, as PHP does.
-pub(crate) fn theme_data(sources: &Sources<'_>, blocks: &mut Blocks) -> Value {
+pub(crate) fn theme_data(
+    sources: &Sources<'_>,
+    support: ThemeSupport<'_>,
+    blocks: &mut Blocks,
+) -> Value {
     let variations = partials(sources.theme_styles, blocks);
     let styles: Vec<(String, String)> = applicable(&variations)
         .flat_map(|(name, _, types)| types.into_iter().map(move |t| (t, name.clone())))
@@ -179,7 +302,7 @@ pub(crate) fn theme_data(sources: &Sources<'_>, blocks: &mut Blocks) -> Value {
         theme = merged;
     }
     let mut with_supports = theme_json::new(
-        theme_supports(sources.theme.is_some()),
+        theme_supports(sources.theme.is_some(), support),
         Origin::Theme,
         blocks,
     );
@@ -202,12 +325,12 @@ pub(crate) fn user_data(content: Option<&[u8]>, blocks: &Blocks) -> Value {
 }
 
 /// `get_merged_data()`, and the block metadata it ends with.
-pub(crate) fn merged(sources: &Sources<'_>) -> (Value, Blocks) {
+pub(crate) fn merged(sources: &Sources<'_>, support: ThemeSupport<'_>) -> (Value, Blocks) {
     let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
     let mut result = theme_json::new(latest(), Origin::Theme, &blocks);
     theme_json::merge(&mut result, &core_data(sources.core, &blocks));
     theme_json::merge(&mut result, &block_data(sources.blocks, &blocks));
-    let theme = theme_data(sources, &mut blocks);
+    let theme = theme_data(sources, support, &mut blocks);
     theme_json::merge(&mut result, &theme);
     theme_json::merge(&mut result, &user_data(sources.user, &blocks));
     (result, blocks)

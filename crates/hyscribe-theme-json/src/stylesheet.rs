@@ -514,6 +514,9 @@ pub(crate) struct Options<'s> {
     /// A scoped stylesheet is a style variation's, so it also sets
     /// `include_block_style_variations` and `skip_root_layout_styles`.
     pub(crate) scope: Option<&'s str>,
+    /// `base_layout_styles`, for a classic theme without a `theme.json`:
+    /// no alignment rules, nor the flow and constrained base styles.
+    pub(crate) base_layout: bool,
 }
 
 /// Which parts of `get_stylesheet()` to build.
@@ -803,7 +806,7 @@ impl Tree<'_> {
             rules.push_str(&ruleset(duotone_selector, &duotone));
         }
         if !is_root && meta.name.as_deref().is_some_and(|n| !n.is_empty()) {
-            rules.push_str(&self.layout_styles(meta, None));
+            rules.push_str(&self.layout_styles(meta, None, false));
         }
         for (feature_selector, declarations) in &groups {
             rules.push_str(&ruleset(
@@ -978,7 +981,7 @@ impl Tree<'_> {
             )),
             ..StyleNode::default()
         };
-        self.layout_styles(&layout, Some(node))
+        self.layout_styles(&layout, Some(node), false)
     }
 
     /// `process_pseudo_selectors()` for the node of a style variation.
@@ -1009,7 +1012,7 @@ impl Tree<'_> {
 
     /// `get_layout_styles( $block_metadata, $options )`; `node` stands in
     /// for the node at the metadata's path.
-    fn layout_styles(&self, meta: &StyleNode, node: Option<&Value>) -> String {
+    fn layout_styles(&self, meta: &StyleNode, node: Option<&Value>, base_layout: bool) -> String {
         let mut rules = String::new();
         let block = meta.name.as_deref().map(|name| self.blocks.get(name));
         if let Some(block) = block {
@@ -1089,13 +1092,14 @@ impl Tree<'_> {
                 .any(|k| php::isset(php::get(self.data, &["settings", "layout", k])));
             for layout in &LAYOUTS {
                 let class = layout.class;
+                let skipped = base_layout && ["default", "constrained"].contains(&layout.key);
                 if let Some(display) = layout.display {
                     rules.push_str(&ruleset(
                         &format!("{selector} .{class}"),
                         &[Declaration::text("display", display)],
                     ));
                 }
-                for (rule_selector, properties) in layout.base {
+                for (rule_selector, properties) in layout.base.iter().filter(|_| !skipped) {
                     let declarations: Vec<Declaration> = properties
                         .iter()
                         .filter_map(|(property, value)| value.map(|v| (property, v)))
@@ -1114,8 +1118,8 @@ impl Tree<'_> {
         rules
     }
 
-    /// `get_root_layout_rules( $selector, $block_metadata )`.
-    fn root_layout_rules(&self, meta: &StyleNode) -> String {
+    /// `get_root_layout_rules( $selector, $block_metadata, $options )`.
+    fn root_layout_rules(&self, meta: &StyleNode, base_layout: bool) -> String {
         let mut css = String::new();
         let layout = |key: &str| {
             php::get(self.data, &["settings", "layout", key]).filter(|v| php::isset(Some(v)))
@@ -1147,9 +1151,11 @@ impl Tree<'_> {
             css.push_str(".has-global-padding :where(:not(.alignfull.is-layout-flow) > .has-global-padding:not(.wp-block-block, .alignfull)) { padding-right: 0; padding-left: 0; }");
             css.push_str(".has-global-padding :where(:not(.alignfull.is-layout-flow) > .has-global-padding:not(.wp-block-block, .alignfull)) > .alignfull { margin-left: 0; margin-right: 0; }");
         }
-        css.push_str(".wp-site-blocks > .alignleft { float: left; margin-right: 2em; }");
-        css.push_str(".wp-site-blocks > .alignright { float: right; margin-left: 2em; }");
-        css.push_str(".wp-site-blocks > .aligncenter { justify-content: center; margin-left: auto; margin-right: auto; }");
+        if !base_layout {
+            css.push_str(".wp-site-blocks > .alignleft { float: left; margin-right: 2em; }");
+            css.push_str(".wp-site-blocks > .alignright { float: right; margin-left: 2em; }");
+            css.push_str(".wp-site-blocks > .aligncenter { justify-content: center; margin-left: auto; margin-right: auto; }");
+        }
         if php::isset(php::get(self.data, &["settings", "spacing", "blockGap"])) {
             let gap = php_string(&self.property_value(
                 self.data,
@@ -1163,7 +1169,7 @@ impl Tree<'_> {
             css.push_str(":where(.wp-site-blocks) > :last-child { margin-block-end: 0; }");
             css.push_str(&format!(":root {{ --wp--style--block-gap: {gap}; }}"));
         }
-        css.push_str(&self.layout_styles(meta, None));
+        css.push_str(&self.layout_styles(meta, None, base_layout));
         css
     }
 
@@ -1298,7 +1304,7 @@ impl Tree<'_> {
                 .filter(|_| options.scope.is_none())
                 .and_then(|r| nodes.get(r));
             if let Some(root) = root {
-                css.push_str(&self.root_layout_rules(root));
+                css.push_str(&self.root_layout_rules(root, options.base_layout));
             }
             for node in nodes.iter().filter(|n| n.selector.is_some()) {
                 css.push_str(&self.styles_for_block(node));

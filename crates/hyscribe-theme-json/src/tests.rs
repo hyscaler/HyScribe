@@ -180,6 +180,25 @@ const ON_PAGE: [&str; 13] = [
     "core/navigation-link",
 ];
 
+/// A classic theme without a `theme.json` has only the base layout styles:
+/// no alignment rules, the flex layout kept.
+#[test]
+fn a_theme_without_theme_json_has_base_layout_styles() {
+    let fixture = fixture();
+    let sources = Sources {
+        theme: None,
+        theme_styles: &[],
+        ..fixture.sources()
+    };
+    let none = |_: &str| Value::Bool(false);
+    let css = GlobalStyles::resolve_classic(&sources, &none).stylesheet();
+    assert!(!css.contains(".is-layout-flow > .alignleft"));
+    assert!(!css.contains(".is-layout-constrained > .alignleft"));
+    assert!(css.contains("body .is-layout-flex{display: flex;}"));
+    let with_json = GlobalStyles::resolve_classic(&fixture.sources(), &none).stylesheet();
+    assert!(with_json.contains(".is-layout-flow > .alignleft"));
+}
+
 #[test]
 fn default_install_matches_php() {
     let fixture = fixture();
@@ -254,6 +273,7 @@ fn lookups() {
         data: json_decode(br#"{"settings": {"color": {"palette": {"theme": "x", "custom": []}}}}"#)
             .unwrap(),
         blocks: blocks::Blocks::default(),
+        base_layout: false,
     };
     assert_eq!(odd.presets(&["color", "palette"]), [("custom", &[][..])]);
 }
@@ -282,6 +302,7 @@ fn empty_sources() {
     let empty = GlobalStyles {
         data: php::array(),
         blocks: blocks::Blocks::default(),
+        base_layout: false,
     };
     assert_eq!(empty.settings(), &Value::Null);
 }

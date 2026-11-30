@@ -87,6 +87,15 @@ pub struct NavMenuItem {
     pub xfn: Vec<u8>,
     /// `current`: whether the request's context made it the current item.
     pub current: bool,
+    /// `current_item_ancestor`.
+    pub current_item_ancestor: bool,
+    /// `current_item_parent`.
+    pub current_item_parent: bool,
+    /// `type_label`.
+    pub type_label: Vec<u8>,
+    /// The `nav_menu_item` post, its `menu_order` counted from 1 as
+    /// `wp_get_nav_menu_items()` counts it.
+    pub post: Post,
 }
 
 /// Where embeds may fetch from (`EMBED_ALLOWED_HOSTS`): the

@@ -323,10 +323,12 @@ impl Context<'_> {
             Queried::None => None,
         };
         classes.extend(ancestral.map(String::into_bytes));
-        if active.ancestor_items.contains(&item.id) {
+        item.current_item_ancestor = active.ancestor_items.contains(&item.id);
+        if item.current_item_ancestor {
             classes.push(b"current-menu-ancestor".to_vec());
         }
-        if active.parent_items.contains(&item.id) {
+        item.current_item_parent = active.parent_items.contains(&item.id);
+        if item.current_item_parent {
             classes.push(b"current-menu-parent".to_vec());
         }
         if active.parent_objects.contains(&id) {

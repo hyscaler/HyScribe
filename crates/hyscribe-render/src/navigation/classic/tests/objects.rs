@@ -409,7 +409,7 @@ fn invalid_items_are_left_out() {
 }
 
 /// What is not ported makes no post: a registered taxonomy with no link
-/// here, and an archive of a type whose labels are unknown.
+/// here, and an archive or a post of a type whose labels are unknown.
 #[test]
 fn what_is_not_ported_is_not_written() {
     let not_ported = |kind: &str, object: &str| {
@@ -423,6 +423,7 @@ fn what_is_not_ported_is_not_written() {
     };
     assert!(not_ported("taxonomy", "nav_menu"));
     assert!(not_ported("post_type_archive", "revision"));
+    assert!(not_ported("post_type", "revision"));
     assert!(!not_ported("taxonomy", "category"));
 }
 

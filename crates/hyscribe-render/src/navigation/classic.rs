@@ -171,7 +171,10 @@ pub(crate) fn menu_items(
     let mut items = Vec::new();
     for post in site.query(&query) {
         match item::setup(site, &post) {
-            Ok(item) => items.push(item),
+            Ok(mut item) => {
+                item.post.menu_order = i64::try_from(items.len()).unwrap_or(i64::MAX) + 1;
+                items.push(item);
+            }
             Err(Skip::Invalid) => {}
             Err(Skip::NotPorted) => return Err(NotPorted),
         }

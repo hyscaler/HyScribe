@@ -238,3 +238,221 @@ fn ids_count_on_up_to_the_largest_integer() {
     assert!(matches!(once(), NavMenu::Printed(_)));
     assert_eq!(once(), NavMenu::NotPorted);
 }
+
+/// The hooks of one `wp_nav_menu()` of `args` over the golden's menus, with
+/// `answers`: the markup and what each hook was handed.
+fn hooked(
+    site: &Menus,
+    args: &str,
+    answers: &[(&str, Value)],
+) -> (NavMenu, Vec<hyscribe_testkit::hooks::Fired>) {
+    hyscribe_testkit::hooks::recorded(answers, || {
+        wp_nav_menu(site, &home(), &args_of(args), &mut Printed::default())
+    })
+}
+
+fn printed(menu: NavMenu) -> String {
+    match menu {
+        NavMenu::Printed(markup) => String::from_utf8(markup).unwrap(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// The walker's filters take the item, the arguments and the depth in
+/// WordPress's order, a menu found by its location as `WP_Term`.
+#[test]
+fn the_walker_s_filters_are_handed_the_item_and_the_arguments() {
+    let mut site = golden_site();
+    site.entries[0].set("_menu_item_type", "post_type_archive");
+    site.entries[0].set("_menu_item_object", "post");
+    let (_, fired) = hooked(
+        &site,
+        r#"{"theme_location":"menu-1","depth":2,"ext_extra":"kept"}"#,
+        &[],
+    );
+    let named = |name: &str| {
+        fired
+            .iter()
+            .filter(|(hook, ..)| hook == name)
+            .collect::<Vec<_>>()
+    };
+    let [(_, args, _)] = &named("wp_nav_menu_args")[..] else {
+        panic!("{fired:?}");
+    };
+    assert_eq!(args.get_str("depth"), Some(&Value::Int(2)));
+    let (_, classes, given) = named("nav_menu_css_class")[0];
+    let [item, object, Value::Int(0)] = &given[..] else {
+        panic!("{given:?}");
+    };
+    // `array_filter()` keeps the keys: the stored empty class is gone.
+    assert_eq!(classes.as_array().unwrap()[0].0, Key::Int(1));
+    let field = |value: &Value, name: &str| match value {
+        Value::Object { properties, .. } => {
+            let found = properties
+                .iter()
+                .find(|(key, _)| key.to_php_string() == name.as_bytes());
+            found.map_or(Value::Null, |(_, value)| value.clone())
+        }
+        _ => Value::Null,
+    };
+    // An argument `wp_nav_menu()` does not know stays among them.
+    assert_eq!(field(object, "ext_extra"), Value::String(b"kept".to_vec()));
+    let menu = field(object, "menu");
+    assert_eq!(field(&menu, "slug"), Value::String(b"main".to_vec()));
+    assert_eq!(
+        field(&menu, "taxonomy"),
+        Value::String(b"nav_menu".to_vec())
+    );
+    assert_eq!(
+        field(item, "type_label"),
+        Value::String(b"Post Type Archive".to_vec())
+    );
+    let Value::Object { properties, .. } = item else {
+        panic!("{item:?}");
+    };
+    let names: Vec<Vec<u8>> = properties
+        .iter()
+        .map(|(name, _)| name.to_php_string())
+        .collect();
+    let at = |name: &[u8]| names.iter().position(|known| known == name);
+    assert!(at(b"title") < at(b"type_label") && at(b"type_label") < at(b"url"));
+    assert_eq!(field(item, "menu_order"), Value::Int(1));
+    let (_, _, start) = named("walker_nav_menu_start_el")[0];
+    assert_eq!(
+        (&start[1], field(&start[2], "menu_class")),
+        (&Value::Int(0), Value::String(b"menu".to_vec()))
+    );
+    for hook in [
+        "nav_menu_item_id",
+        "nav_menu_item_attributes",
+        "nav_menu_item_title",
+        "nav_menu_link_attributes",
+    ] {
+        assert_eq!(named(hook)[0].2.len(), 3, "{hook}");
+    }
+    let (_, sub, given) = named("nav_menu_submenu_css_class")[0];
+    assert_eq!(
+        (sub, given.len()),
+        (
+            &Value::Array(vec![(Key::Int(0), Value::String(b"sub-menu".to_vec()))]),
+            2
+        )
+    );
+    assert_eq!(
+        named("wp_nav_menu_items")[0].2,
+        std::slice::from_ref(object)
+    );
+    assert_eq!(named("wp_nav_menu_main_items").len(), 1);
+    assert_eq!(named("wp_nav_menu").len(), 1);
+}
+
+/// Answers of the wrong type keep what they were handed; attributes print
+/// when they are scalars other than false and empty text.
+#[test]
+fn the_walker_s_answers_are_taken_as_php_takes_them() {
+    let site = golden_site();
+    let args = r#"{"menu":"Footer links","fallback_cb":false}"#;
+    let (plain, _) = hooked(&site, args, &[]);
+    let plain = printed(plain);
+    let wrong = [
+        ("wp_nav_menu_args", Value::Int(1)),
+        ("nav_menu_css_class", Value::String(b"x".to_vec())),
+        ("nav_menu_item_id", Value::Int(1)),
+        ("wp_nav_menu_container_allowedtags", Value::Bool(true)),
+    ];
+    assert_eq!(printed(hooked(&site, args, &wrong).0), plain);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let atts = Value::Array(vec![
+        (key("data-int"), Value::Int(0)),
+        (key("data-true"), Value::Bool(true)),
+        (key("data-false"), Value::Bool(false)),
+        (key("data-null"), Value::Null),
+        (key("data-list"), Value::Array(Vec::new())),
+        (key("href"), Value::String(b"https://a.test/ x".to_vec())),
+    ]);
+    let answers = [
+        ("nav_menu_link_attributes", atts),
+        (
+            "wp_nav_menu_container_allowedtags",
+            Value::Array(Vec::new()),
+        ),
+    ];
+    let menu = printed(hooked(&site, args, &answers).0);
+    assert!(menu.starts_with("<ul id=\"menu-footer-links\""), "{menu}");
+    assert!(
+        menu.contains("<a data-int=\"0\" data-true=\"1\" href=\"https://a.test/%20x\">"),
+        "{menu}"
+    );
+}
+
+/// Each kind of item has its type's label and its fields in
+/// `wp_setup_nav_menu_item()`'s order; a menu given by name stays as given.
+#[test]
+fn items_are_handed_over_as_their_kind_sets_them_up() {
+    let mut site = golden_site();
+    let taxonomy = site
+        .entries
+        .iter()
+        .position(|entry| {
+            entry
+                .meta
+                .iter()
+                .any(|(key, value)| *key == "_menu_item_type" && value == "taxonomy")
+        })
+        .unwrap();
+    let mut formats = site.entries[taxonomy].clone();
+    formats.post.id = 9001;
+    formats.set("_menu_item_object", "post_format");
+    site.entries.insert(taxonomy + 1, formats);
+    let (_, fired) = hooked(
+        &site,
+        r#"{"menu":"Main","container_class":"","fallback_cb":false}"#,
+        &[],
+    );
+    let items: Vec<&Value> = fired
+        .iter()
+        .filter(|(hook, ..)| hook == "nav_menu_css_class")
+        .map(|(_, _, args)| &args[0])
+        .collect();
+    let properties = |value: &Value| match value {
+        Value::Object { properties, .. } => properties.clone(),
+        _ => Vec::new(),
+    };
+    let field = |value: &Value, name: &str| {
+        let found = properties(value)
+            .into_iter()
+            .find(|(key, _)| key.to_php_string() == name.as_bytes());
+        found.map_or(Value::Null, |(_, value)| value)
+    };
+    let labels: Vec<Vec<u8>> = items
+        .iter()
+        .map(|item| field(item, "type_label").to_php_string())
+        .collect();
+    for label in ["Page", "Category", "Format", "Custom Link"] {
+        assert!(
+            labels.contains(&label.as_bytes().to_vec()),
+            "{label} in {labels:?}"
+        );
+    }
+    let ids: Vec<Value> = items.iter().map(|item| field(item, "ID")).collect();
+    assert!(ids.contains(&Value::Int(9001)), "{ids:?}");
+    for item in items {
+        let names: Vec<Vec<u8>> = properties(item)
+            .into_iter()
+            .map(|(name, _)| name.to_php_string())
+            .collect();
+        let at = |name: &[u8]| names.iter().position(|known| known == name);
+        let order = match field(item, "type").to_php_string().as_slice() {
+            b"custom" => [at(b"type_label"), at(b"title"), at(b"url")],
+            _ => [at(b"type_label"), at(b"url"), at(b"title")],
+        };
+        assert!(order[0] < order[1] && order[1] < order[2], "{names:?}");
+    }
+    let (.., args) = fired
+        .iter()
+        .find(|(hook, ..)| hook == "wp_nav_menu")
+        .unwrap();
+    let handed = &args[0];
+    assert_eq!(field(handed, "menu"), Value::String(b"Main".to_vec()));
+    assert_eq!(field(handed, "container_class"), Value::String(Vec::new()));
+}

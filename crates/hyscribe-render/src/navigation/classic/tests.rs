@@ -13,6 +13,7 @@ use crate::template::Renderer;
 use crate::theme::twentytwentyfive;
 
 /// One menu item as the database holds it: its menu, its post and its meta.
+#[derive(Clone)]
 struct Entry {
     menu: u64,
     post: Post,

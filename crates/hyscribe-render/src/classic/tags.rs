@@ -11,11 +11,12 @@ use hyscribe_model::hooks::{apply_filters, do_action};
 use hyscribe_model::{Post, Term, User};
 use hyscribe_phpser::{Key, Value, is_empty_string, remove_query_arg};
 
+use super::inline_script::inline_script_tag;
 use super::navigation::navigation_markup;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
-use crate::core_blocks::{Look, Style, TITLE, Thread, comments_open_at, open_comment_form};
+use crate::core_blocks::{Look, REPLY, Style, TITLE, Thread, comments_open_at, open_comment_form};
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
 use crate::media::Loading;
@@ -26,6 +27,9 @@ use crate::site::{Archive, Request, Site};
 use crate::template::Renderer;
 use crate::title::archive_title;
 
+/// The post types whose edit screen is `post.php`.
+const EDITED: [&str; 3] = ["post", "page", "attachment"];
+
 impl Classic {
     /// The global post.
     pub(super) fn post<'r>(&self, request: &'r Request) -> Option<&'r Post> {
@@ -34,7 +38,7 @@ impl Classic {
 
     /// The global post, for a tag that needs one: PHP's answer without
     /// one is not ported.
-    fn needs_post<'r>(&self, request: &'r Request) -> Result<&'r Post, Unserved> {
+    pub(super) fn needs_post<'r>(&self, request: &'r Request) -> Result<&'r Post, Unserved> {
         self.post(request).ok_or(Unserved)
     }
 
@@ -206,8 +210,7 @@ impl Classic {
                 let after = text(2).unwrap_or_default();
                 tag_list(site, post, (&before, &separator, &after)).unwrap_or_default()
             }
-            // As a visitor, who may edit no post; a user's link is not ported.
-            ("edit_post_link", 0..=5) if site.viewer().user == 0 => Vec::new(),
+            ("edit_post_link", 0..=5) => self.edit_post_link(scope, args)?,
             ("the_posts_pagination", 0 | 1) => self.posts_pagination(scope, args.first())?,
             ("the_post_navigation", 0 | 1) => self.post_navigation(scope, args.first())?,
             ("the_post_thumbnail", 0..=2) => {
@@ -218,17 +221,16 @@ impl Classic {
                 self.post_thumbnail(scope, &String::from_utf8_lossy(&size), &attr)?
             }
             ("comments_template", 0) => {
-                let post = self.needs_post(request)?;
-                // Comments behind a password are not ported.
-                if !post.password.is_empty() {
-                    return Err(Unserved);
-                }
-                if request.singular {
-                    let thread = Thread::of(&self.renderer(scope, post).context, post);
-                    self.comments = Some(thread);
-                }
+                self.comments_template(scope)?;
                 Vec::new()
             }
+            ("get_search_form", 0 | 1) => match self.search_form(scope, args.first())? {
+                (Value::String(form), true) => form,
+                (Value::String(_), false) => Vec::new(),
+                // The theme renders its `searchform.php` through `get`.
+                _ => return Err(Unserved),
+            },
+            ("wp_print_inline_script_tag", 1 | 2) => inline_script_tag(&first, args.get(1))?,
             ("wp_list_comments", 0 | 1) => {
                 let mut style = Style {
                     avatar: 32,
@@ -270,15 +272,18 @@ impl Classic {
             }
             ("comment_form", 0 | 1) => {
                 let (mut before, mut after) = (TITLE.0.to_string(), TITLE.1.to_string());
+                let mut title = REPLY.to_string();
                 for (key, value) in args.first().and_then(Value::as_array).unwrap_or_default() {
                     let value = String::from_utf8_lossy(&value.to_php_string()).into_owned();
                     match key_name(key) {
+                        b"title_reply" => title = value,
                         b"title_reply_before" => before = value,
                         b"title_reply_after" => after = value,
                         _ => return Err(Unserved),
                     }
                 }
                 let look = Look {
+                    title: &title,
                     title_before: &before,
                     title_after: &after,
                     submit_field: "form-submit",
@@ -374,6 +379,9 @@ impl Classic {
                 .post(request)
                 .map_or(Value::Bool(false), |post| Value::Int(post.id as i64)),
             ("get_the_title", []) => string(the_title(self.needs_post(request)?)),
+            ("comments_template", []) => self.comments_template(scope)?,
+            ("get_search_form", [] | [_]) => self.search_form(scope, args.first())?.0,
+            ("get_edit_post_link", []) => self.edit_link(scope)?.map_or(Value::Null, string),
             ("get_permalink", []) => string(permalink(site, self.needs_post(request)?)),
             ("get_post_type", []) => string(self.needs_post(request)?.post_type.clone().into()),
             ("get_the_post_thumbnail", [] | [Value::Null] | [Value::Null, _]) => {
@@ -440,6 +448,72 @@ impl Classic {
             }
             _ => return Err(Unserved),
         })
+    }
+
+    /// `comments_template()` on a post shown on its own: the theme's
+    /// `comments.php`. Core's compat template and passwords are not ported.
+    fn comments_template(&mut self, scope: &Scope<'_>) -> Result<Value, Unserved> {
+        let request = scope.request;
+        let Some(post) = self.post(request).filter(|_| request.singular) else {
+            return Ok(Value::Null);
+        };
+        if !(scope.has_template)("comments.php") || !post.password.is_empty() {
+            return Err(Unserved);
+        }
+        let thread = Thread::of(&self.renderer(scope, post).context, post);
+        self.comments = Some(thread);
+        Ok(Value::String(b"comments.php".to_vec()))
+    }
+
+    /// `get_edit_post_link()` of the global post, none for a user who may
+    /// not edit it; another post type's is not ported.
+    fn edit_link(&self, scope: &Scope<'_>) -> Result<Option<Vec<u8>>, Unserved> {
+        let post = self.needs_post(scope.request)?;
+        if !EDITED.contains(&post.post_type.as_str()) {
+            return Err(Unserved);
+        }
+        let Some(link) = scope.site.edit_post_link(post.id) else {
+            return Ok(None);
+        };
+        let args: [&dyn std::any::Any; 2] = [&(post.id as i64), &"display".to_string()];
+        Ok(Some(apply_filters("get_edit_post_link", link, &args)))
+    }
+
+    /// `edit_post_link( $text, $before, $after, $post, $css_class )` of the
+    /// global post.
+    fn edit_post_link(&self, scope: &Scope<'_>, args: &[Value]) -> Result<Vec<u8>, Unserved> {
+        let id = self.needs_post(scope.request)?.id as i64;
+        // `$post` names the global post, or none.
+        if args
+            .get(3)
+            .is_some_and(|post| ![0, id].contains(&post.to_int()))
+        {
+            return Err(Unserved);
+        }
+        let Some(url) = self.edit_link(scope)? else {
+            return Ok(Vec::new());
+        };
+        let text = |at: usize| args.get(at).map(Value::to_php_string).unwrap_or_default();
+        let label = match args.first() {
+            None | Some(Value::Null) => b"Edit This".to_vec(),
+            Some(label) => label.to_php_string(),
+        };
+        let class = args
+            .get(4)
+            .map_or(b"post-edit-link".to_vec(), Value::to_php_string);
+        let link = [
+            &b"<a class=\""[..],
+            esc_attr(&class).as_bytes(),
+            b"\" href=\"",
+            &esc_url(&url),
+            b"\">",
+            &label,
+            b"</a>",
+        ]
+        .concat();
+        let filters: [&dyn std::any::Any; 2] = [&id, &label];
+        let link = apply_filters("edit_post_link", link, &filters);
+        Ok([text(1), link, text(2)].concat())
     }
 
     /// `$authordata` as the template tags read it: the queried author's on
@@ -841,7 +915,7 @@ fn get_bloginfo(site: &dyn Site, show: &Value, display: bool) -> Result<Vec<u8>,
 }
 
 /// `home_url( $path )`: a `path` that is `empty()` adds nothing.
-fn home_url(site: &dyn Site, path: &[u8]) -> Vec<u8> {
+pub(super) fn home_url(site: &dyn Site, path: &[u8]) -> Vec<u8> {
     let mut url = site.home_url();
     if !is_empty_string(path) {
         url.push(b'/');

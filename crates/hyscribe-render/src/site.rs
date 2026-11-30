@@ -32,6 +32,12 @@ pub trait Site {
         false
     }
 
+    /// `get_edit_post_link( $id )` of a post whose screen is `post.php`,
+    /// before its filter: none for a user who may not edit it.
+    fn edit_post_link(&self, _id: u64) -> Option<Vec<u8>> {
+        None
+    }
+
     /// `get_the_terms( $post_id, $taxonomy )`, in WordPress's order.
     fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term>;
 

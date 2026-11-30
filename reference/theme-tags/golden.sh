@@ -17,8 +17,8 @@
 # requests carry _tags=authors.
 #   reference/theme-tags/golden.sh [slug]   (default hello-elementor)
 # The theme is active through the options of each request
-# (reference/pages/options.php); both plugins are must-use plugins for the
-# run, removed after. Needs reference/themes/pin.sh <slug> before php.sh up;
+# (reference/pages/options.php); the plugins, reference/themes/own-callbacks.php
+# among them, are must-use plugins for the run, removed after. Needs reference/themes/pin.sh <slug> before php.sh up;
 # start from a fresh db.sh up (page views write) and reset it after.
 set -euo pipefail
 
@@ -43,12 +43,13 @@ remove() {
 cleanup() {
   rm -f "$HEADERS" "$BODY"
   remove
-  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php" "$MU/hyscribe-tags.php"
+  "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-options.php" "$MU/hyscribe-tags.php" "$MU/hyscribe-own.php"
 }
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$MU"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-options.php" < "$ROOT/reference/pages/options.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-tags.php" < "$ROOT/reference/theme-tags/tags.php"
+"$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-own.php" < "$ROOT/reference/themes/own-callbacks.php"
 : > "$OUT"
 record() {
   local theme="$1" list="$2" line options path status

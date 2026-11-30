@@ -76,6 +76,7 @@ impl GlobalStyles {
             Options {
                 blocks: true,
                 scope: Some(&format!(".is-style-{instance}")),
+                base_layout: false,
             },
         )
     }

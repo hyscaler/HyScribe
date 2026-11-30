@@ -9,6 +9,7 @@ use crate::theme_json::{ORIGINS, Origin, new};
 const BLOCKS: Options = Options {
     blocks: true,
     scope: None,
+    base_layout: false,
 };
 
 const ALL: Types = Types {

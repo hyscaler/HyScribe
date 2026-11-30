@@ -3,6 +3,13 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-30: A classic theme's search form, edit links and head without theme.json
+
+- Decision ([ADR 0023](docs/adr/0023-classic-themes.md) amendment): `get_search_form()` with the theme's own `searchform.php` needs no call back into the component. The host fires the hooks before the file and answers the arguments it sees; the theme renders the file in the instance that asked, and the SDK's new `template::get_search_form` runs the `get_search_form` filter. No WIT change
+- `comments_template()` answers its file through `get`, as the Twenty Twenty-One port asks, and nothing away from a post shown on its own
+- `edit_post_link()` for a logged in user who may edit the post, linking to hs-admin's post screen; `wp_head()` for a classic theme without `theme.json`, with `classic-theme-styles` and global styles from its theme supports (base layout styles only); `comment_form()`'s `title_reply`; `wp_print_inline_script_tag()` for JavaScript and JSON
+- Recorded against PHP: `reference/theme-tags/golden.sh` for both themes, edit links as two users, and `reference/classic-head/golden.sh twentytwentyone core`, a new `core` argument that takes the theme's own callbacks off (`reference/themes/own-callbacks.php`, shared with the tags script)
+
 ## 2026-11-30: Hook values that are arrays or objects reach extensions
 
 - Built for Twenty Twenty-One's port: `render_block` and `render_block_{$name}` (the HTML and the parsed block), `the_password_form`, `wp_get_attachment_image_attributes`, `sidebars_widgets`, and `wp_nav_menu()`'s and `Walker_Nav_Menu`'s filters (`nav_menu_css_class`, `nav_menu_item_id`, `nav_menu_link_attributes`, `walker_nav_menu_start_el` and nine more) reach extensions with WordPress's arguments, among core's callbacks by priority (docs/EXTENSIONS.md lists them and what is left)

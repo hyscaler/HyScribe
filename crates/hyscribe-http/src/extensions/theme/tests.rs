@@ -31,6 +31,15 @@ struct Setup {
     locations: &'static [&'static str],
     sidebars: &'static [&'static str],
     own: &'static [&'static str],
+    /// Whether the theme has its own `searchform.php`.
+    searchform: bool,
+}
+
+/// `add_theme_support( 'html5', $types )`.
+fn html5(types: &[&str]) -> ThemeCall {
+    let list = types.iter().enumerate();
+    let list = list.map(|(at, kind)| (Key::Int(at as i64), text(kind)));
+    ThemeCall::AddSupport("html5".into(), vec![Value::Array(list.collect())])
 }
 
 /// Hello's menu locations; it registers no sidebar.
@@ -39,11 +48,22 @@ fn hello_setup() -> Setup {
         ("menu-1".into(), "Header".into()),
         ("menu-2".into(), "Footer".into()),
     ];
+    let html5 = html5(&[
+        "search-form",
+        "comment-form",
+        "comment-list",
+        "gallery",
+        "caption",
+        "script",
+        "style",
+        "navigation-widgets",
+    ]);
     Setup {
-        calls: vec![ThemeCall::NavMenus(menus)],
+        calls: vec![ThemeCall::NavMenus(menus), html5],
         locations: &["menu-1", "menu-2"],
         sidebars: &[],
         own: &[],
+        searchform: false,
     }
 }
 
@@ -79,11 +99,26 @@ fn tt1_setup() -> Setup {
             ThemeCall::NavMenus(menus),
             ThemeCall::Sidebar(sidebar),
             ThemeCall::AddSupport("custom-logo".into(), vec![logo]),
+            html5(&[
+                "comment-form",
+                "comment-list",
+                "gallery",
+                "caption",
+                "style",
+                "script",
+                "navigation-widgets",
+            ]),
         ],
         locations: &["primary", "footer"],
         sidebars: &["sidebar-1"],
         own: &["comments_template"],
+        searchform: true,
     }
+}
+
+/// `get_theme_support()` of a theme that adds none of the settings' features.
+fn no_supports(_: &str) -> Value {
+    Value::Bool(false)
 }
 
 fn text(s: &str) -> Value {
@@ -624,6 +659,131 @@ fn interface_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>
     let ends = array(&[("end_size", Value::Int(0)), ("mid_size", Value::Int(-1))]);
     let ends = call("the_posts_pagination", vec![ends]);
     put!("the_posts_pagination:ends".into(), ends);
+    leftover_tags(theme, setup, out);
+}
+
+/// The tags `tags.php` records last: the search form, inline scripts and
+/// the comment form with Twenty Twenty-One's arguments.
+fn leftover_tags(theme: &Theme, setup: &Setup, out: &mut Vec<(String, Vec<u8>)>) {
+    let unprinted = array(&[("echo", Value::Bool(false))]);
+    out.push((
+        "get_search_form".into(),
+        search_form(theme, setup, unprinted),
+    ));
+    let label = array(&[
+        ("echo", Value::Bool(false)),
+        ("aria_label", text("Site \"search\"")),
+    ]);
+    out.push((
+        "get_search_form:label".into(),
+        search_form(theme, setup, label),
+    ));
+    let xhtml = [("search_form_format", text("xhtml"))];
+    let (form, _) = hyscribe_testkit::hooks::recorded(&xhtml, || {
+        let old = array(&[("aria_label", text("Old"))]);
+        match setup.searchform {
+            true => search_form(theme, setup, old),
+            false => told(theme, ThemeCall::Print("get_search_form".into(), vec![old])),
+        }
+    });
+    out.push(("get_search_form:xhtml".into(), form));
+    let js = "\n  document.body.className += ' js'; // </script> <Script>\n ";
+    let script = print("wp_print_inline_script_tag", &[js]);
+    out.push(("wp_print_inline_script_tag".into(), told(theme, script)));
+    let attributes = array(&[
+        ("id", text("x-js")),
+        ("async", Value::Bool(true)),
+        ("ID", text("y")),
+        ("defer", Value::Bool(false)),
+        ("data-q", text("\"q\" & <q>")),
+    ]);
+    let script = ThemeCall::Print(
+        "wp_print_inline_script_tag".into(),
+        vec![text("a < b && c"), attributes],
+    );
+    out.push((
+        "wp_print_inline_script_tag:attributes".into(),
+        told(theme, script),
+    ));
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let args = array(&[
+            ("title_reply", text("Leave a comment")),
+            (
+                "title_reply_before",
+                text("<h2 id=\"reply-title\" class=\"comment-reply-title\">"),
+            ),
+            ("title_reply_after", text("</h2>")),
+        ]);
+        let form = ThemeCall::Print("comment_form".into(), vec![args]);
+        out.push((format!("post:{id}:comment_form:tt1"), told(theme, form)));
+    }
+}
+
+/// `get_search_form( $args )`, a theme's own `searchform.php` rendered as
+/// Twenty Twenty-One's with the arguments the host answers.
+fn search_form(theme: &Theme, setup: &Setup, args: Value) -> Vec<u8> {
+    let answer = theme.answer(&ThemeCall::Get("get_search_form".into(), vec![args]));
+    let args = match answer {
+        Ok(Value::Array(args)) if setup.searchform => Value::Array(args),
+        other => return told_answer_text(other),
+    };
+    let label = args.get_str("aria_label").filter(|label| !label.is_empty());
+    let label = label.map_or(String::new(), |label| {
+        let label = told(
+            theme,
+            ThemeCall::Print("esc_attr".into(), vec![label.clone()]),
+        );
+        format!("aria-label=\"{}\"", String::from_utf8(label).unwrap())
+    });
+    let id = String::from_utf8(told(theme, get("wp_unique_id", &["search-form-"]))).unwrap();
+    let home = told(theme, get("home_url", &["/"]));
+    let action = told(
+        theme,
+        ThemeCall::Print("esc_url".into(), vec![Value::String(home)]),
+    );
+    let query = String::from_utf8(told(theme, get("get_search_query", &[]))).unwrap();
+    format!(
+        "<form role=\"search\" {label} method=\"get\" class=\"search-form\" action=\"{}\">\n\
+         \t<label for=\"{id}\">Search&hellip;</label>\n\
+         \t<input type=\"search\" id=\"{id}\" class=\"search-field\" value=\"{query}\" name=\"s\" />\n\
+         \t<input type=\"submit\" class=\"search-submit\" value=\"Search\" />\n\
+         </form>\n",
+        String::from_utf8(action).unwrap()
+    )
+    .into_bytes()
+}
+
+fn told_answer_text(answer: Result<Value, String>) -> Vec<u8> {
+    match answer {
+        Ok(Value::String(text)) => text,
+        other => format!("{other:?}").into_bytes(),
+    }
+}
+
+/// The edit links `tags.php` records as a user, for each post.
+fn edit_links(theme: &Theme, out: &mut Vec<(String, Vec<u8>)>) {
+    while theme.answer(&ThemeCall::HavePosts) == Ok(Value::Bool(true)) {
+        theme.answer(&ThemeCall::ThePost).unwrap();
+        let id = String::from_utf8(told(theme, get("get_the_ID", &[]))).unwrap();
+        let link = match theme.answer(&get("get_edit_post_link", &[])) {
+            Ok(Value::Null) => Vec::new(),
+            other => told_answer_text(other),
+        };
+        out.push((format!("post:{id}:get_edit_post_link"), link));
+        let title = String::from_utf8(told(theme, get("get_the_title", &[]))).unwrap();
+        let edit = format!("Edit <span class=\"screen-reader-text\">{title}</span>");
+        let edit = print(
+            "edit_post_link",
+            &[edit.as_str(), "<span class=\"edit-link\">", "</span>"],
+        );
+        out.push((format!("post:{id}:edit_post_link"), told(theme, edit)));
+        out.push((
+            format!("post:{id}:edit_post_link:default"),
+            told(theme, print("edit_post_link", &[])),
+        ));
+    }
 }
 
 fn told_answer(answer: Result<Value, String>) -> Vec<u8> {
@@ -695,6 +855,10 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             calls: Vec::new(),
             ..*setup
         };
+        let mut viewers = Vec::new();
+        for user in [1, 750] {
+            viewers.push(crate::viewer::of_user(&site, user).await);
+        }
         let got = tokio::task::spawn_blocking(move || {
             let theme = Theme::default();
             let support = ThemeCall::AddSupport("responsive-embeds".into(), Vec::new());
@@ -705,15 +869,35 @@ async fn tags_answer_as_php(golden: &str, setup: &Setup) {
             for call in &calls {
                 assert!(theme.answer(call).is_ok());
             }
-            theme.begin((&site, &request), &hello_files(), (&untitled(), None));
-            let got = tags(&theme, &request, &replay);
+            let mut files = hello_files();
+            if replay.searchform {
+                files.push(TemplateFile {
+                    file: "searchform.php".into(),
+                    name: None,
+                    post_types: Vec::new(),
+                });
+            }
+            theme.begin((&site, &request), &files, (&untitled(), None));
+            let mut got = tags(&theme, &request, &replay);
             assert!(theme.end(Ok(Vec::new())).is_ok());
+            // The edit links, as each user.
+            for viewer in viewers {
+                theme.view_as(viewer);
+                theme.begin((&site, &request), &files, (&untitled(), None));
+                edit_links(&theme, &mut got);
+                assert!(theme.end(Ok(Vec::new())).is_ok());
+            }
             got
         })
         .await
         .unwrap();
         for ((name, php), (_, ours)) in expected.iter().zip(&got) {
             let own = setup.own.iter().any(|own| name.ends_with(own));
+            // hs-admin's screens (ADR 0008).
+            let php = &match name.contains("edit_post_link") {
+                true => hyscribe_testkit::hs_admin_page(&String::from_utf8_lossy(php)).into_bytes(),
+                false => php.clone(),
+            };
             // The comment pages the latest comments block links to after
             // `comments_template()` over paged comments are not ported.
             let paged =
@@ -855,7 +1039,11 @@ async fn a_page_fails_with_its_first_database_error() {
     let broken = Arc::new(broken);
     let (printed, unserved, ended) = tokio::task::spawn_blocking(move || {
         let theme = Theme::default();
-        let global = hyscribe_render::theme::classic_global_styles(HELLO_THEME_JSON, None);
+        let global = hyscribe_render::theme::classic_global_styles(
+            Some(HELLO_THEME_JSON),
+            None,
+            &no_supports,
+        );
         theme.begin(
             (&broken, &request),
             &[],
@@ -1005,9 +1193,6 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
     let response = served(&site, "/?p=1").await;
     assert_eq!(response.status(), 500);
     assert_eq!(crate::admin::tests::page_of(response).await, fatal);
-    // `index.php`'s head needs the theme's `theme.json`.
-    let response = served(&site, "/?page_id=2").await;
-    assert_eq!(response.status(), 500);
     let public = folder.join("public");
     std::fs::create_dir_all(&public).unwrap();
     std::fs::write(public.join("theme.json"), HELLO_THEME_JSON).unwrap();
@@ -1051,6 +1236,20 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
     conn.execute(styled).await.unwrap();
     let page = crate::admin::tests::page_of(served(&site, "/?page_id=2").await).await;
     assert!(page.contains("#123456"), "{page}");
+    // Without a `theme.json`, the classic theme styles.
+    std::fs::remove_file(public.join("theme.json")).unwrap();
+    let page = crate::admin::tests::page_of(served(&site, "/?page_id=2").await).await;
+    assert!(
+        page.contains("<style id=\"classic-theme-styles-inline-css\">"),
+        "{page}"
+    );
+    // The theme's own `searchform.php`, rendered with the host's arguments.
+    let page = crate::admin::tests::page_of(served(&site, "/?s=HELLO").await).await;
+    let args = r#"Json("{\"echo\":true,\"aria_label\":\"\"}")"#;
+    assert_eq!(
+        page,
+        format!("<main><form id=\"search-form-1\" data-args='{args}'></main>")
+    );
 }
 
 /// PHP's heads and footers, `reference/classic-head/golden.sh`.
@@ -1144,18 +1343,88 @@ const HELLO_SUPPORTS: [&str; 9] = [
 /// template loader is reached, and with a post that has an excerpt.
 #[tokio::test(flavor = "multi_thread")]
 async fn hello_s_head_and_footer_print_as_php() {
+    let supports = HELLO_SUPPORTS.map(|feature| (feature, ""));
+    let port = |theme: Arc<Theme>| -> Arc<dyn hyscribe_model::hooks::Dispatch> {
+        Arc::new(HelloPort(theme))
+    };
+    heads_print_as_php(
+        GOLDEN_HEAD,
+        (Some(HELLO_THEME_JSON), &supports),
+        Some(port),
+        68,
+    )
+    .await;
+}
+
+/// Core's head and footer for a classic theme without a `theme.json`:
+/// Twenty Twenty-One's without its own callbacks, with its supports.
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_twenty_one_s_head_and_footer_print_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone.tsv");
+    heads_print_as_php(golden, (None, &TT1_SUPPORTS), None, 68).await;
+}
+
+/// The features Twenty Twenty-One adds in `after_setup_theme` that its
+/// head reads, with their arguments as JSON.
+const TT1_SUPPORTS: [(&str, &str); 11] = [
+    ("automatic-feed-links", ""),
+    ("title-tag", ""),
+    ("post-thumbnails", ""),
+    ("wp-block-styles", ""),
+    (
+        "editor-font-sizes",
+        r#"[{"name":"Extra small","shortName":"XS","size":16,"slug":"extra-small"},{"name":"Small","shortName":"S","size":18,"slug":"small"},{"name":"Normal","shortName":"M","size":20,"slug":"normal"},{"name":"Large","shortName":"L","size":24,"slug":"large"},{"name":"Extra large","shortName":"XL","size":40,"slug":"extra-large"},{"name":"Huge","shortName":"XXL","size":96,"slug":"huge"},{"name":"Gigantic","shortName":"XXXL","size":144,"slug":"gigantic"}]"#,
+    ),
+    (
+        "editor-color-palette",
+        r##"[{"name":"Black","slug":"black","color":"#000000"},{"name":"Dark gray","slug":"dark-gray","color":"#28303D"},{"name":"Gray","slug":"gray","color":"#39414D"},{"name":"Green","slug":"green","color":"#D1E4DD"},{"name":"Blue","slug":"blue","color":"#D1DFE4"},{"name":"Purple","slug":"purple","color":"#D1D1E4"},{"name":"Red","slug":"red","color":"#E4D1D1"},{"name":"Orange","slug":"orange","color":"#E4DAD1"},{"name":"Yellow","slug":"yellow","color":"#EEEADD"},{"name":"White","slug":"white","color":"#FFFFFF"}]"##,
+    ),
+    (
+        "editor-gradient-presets",
+        r##"[{"gradient":"linear-gradient(160deg, #D1D1E4 0%, #EEEADD 100%)","slug":"purple-to-yellow"},{"gradient":"linear-gradient(160deg, #EEEADD 0%, #D1D1E4 100%)","slug":"yellow-to-purple"},{"gradient":"linear-gradient(160deg, #D1E4DD 0%, #EEEADD 100%)","slug":"green-to-yellow"},{"gradient":"linear-gradient(160deg, #EEEADD 0%, #D1E4DD 100%)","slug":"yellow-to-green"},{"gradient":"linear-gradient(160deg, #E4D1D1 0%, #EEEADD 100%)","slug":"red-to-yellow"},{"gradient":"linear-gradient(160deg, #EEEADD 0%, #E4D1D1 100%)","slug":"yellow-to-red"},{"gradient":"linear-gradient(160deg, #D1D1E4 0%, #E4D1D1 100%)","slug":"purple-to-red"},{"gradient":"linear-gradient(160deg, #E4D1D1 0%, #D1D1E4 100%)","slug":"red-to-purple"}]"##,
+    ),
+    ("custom-line-height", ""),
+    ("link-color", ""),
+    ("custom-spacing", ""),
+    ("custom-units", ""),
+];
+
+/// A port standing in for a theme's callbacks over its page.
+type Port = fn(Arc<Theme>) -> Arc<dyn hyscribe_model::hooks::Dispatch>;
+
+/// A theme's head and footer print as `golden` has PHP print them on each
+/// of its `pages`; `supports` carry their arguments as JSON.
+async fn heads_print_as_php(
+    golden: &str,
+    (json, supports): (Option<&'static [u8]>, &[(&'static str, &'static str)]),
+    port: Option<Port>,
+    pages_reached: usize,
+) {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let content = content_db(include_str!(
         "../../../../../reference/classic-head/content.sql"
     ))
     .await;
+    let calls: Vec<ThemeCall> = supports
+        .iter()
+        .map(|(feature, json)| {
+            let args = hyscribe_phpser::json_decode(json.as_bytes())
+                .into_iter()
+                .collect();
+            ThemeCall::AddSupport((*feature).into(), args)
+        })
+        .collect();
+    let probe = Theme::default();
+    for call in &calls {
+        probe.answer(call).unwrap();
+    }
+    let support = |feature: &str| probe.theme_support(feature);
     let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-        HELLO_THEME_JSON,
-        None,
+        json, None, &support,
     ));
     let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
     let (mut failures, mut pages) = (Vec::new(), 0);
-    for line in GOLDEN_HEAD.lines() {
+    for line in golden.lines() {
         let fields: Vec<&str> = line.strip_prefix("page\t").unwrap().split('\t').collect();
         let path = String::from_utf8(hyscribe_testkit::unhex(fields[1])).unwrap();
         if !["200", "404"].contains(&fields[2]) || path.contains("author=") {
@@ -1177,17 +1446,14 @@ async fn hello_s_head_and_footer_print_as_php() {
         let Some((request, _, title)) = page_of(&site, &path).await else {
             continue;
         };
-        let global = global.clone();
+        let (calls, global) = (calls.clone(), global.clone());
         let ours = tokio::task::spawn_blocking(move || {
             let theme = Arc::new(Theme::default());
-            for feature in HELLO_SUPPORTS {
-                theme
-                    .answer(&ThemeCall::AddSupport(feature.into(), Vec::new()))
-                    .unwrap();
+            for call in &calls {
+                theme.answer(call).unwrap();
             }
             theme.begin((&site, &request), &hello_files(), (&title, Some(global)));
-            let port: Arc<dyn hyscribe_model::hooks::Dispatch> = Arc::new(HelloPort(theme.clone()));
-            let page = hyscribe_model::hooks::scoped(&port, || {
+            let page = || {
                 let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
                 [
                     &b"<head>\n"[..],
@@ -1197,7 +1463,11 @@ async fn hello_s_head_and_footer_print_as_php() {
                     b"</body>\n",
                 ]
                 .concat()
-            });
+            };
+            let page = match port {
+                Some(port) => hyscribe_model::hooks::scoped(&port(theme.clone()), page),
+                None => page(),
+            };
             String::from_utf8(theme.end(Ok(page)).unwrap()).unwrap()
         })
         .await
@@ -1213,7 +1483,7 @@ async fn hello_s_head_and_footer_print_as_php() {
         }
         pages += 1;
     }
-    assert_eq!(pages, 68);
+    assert_eq!(pages, pages_reached);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1257,7 +1527,11 @@ async fn styles_are_served_as_far_as_ported() {
         theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.
         assert_eq!(theme.answer(&head), Err(UNSERVED.into()));
-        let global = hyscribe_render::theme::classic_global_styles(HELLO_THEME_JSON, None);
+        let global = hyscribe_render::theme::classic_global_styles(
+            Some(HELLO_THEME_JSON),
+            None,
+            &no_supports,
+        );
         theme.begin(
             (&site, &request),
             &[],
@@ -1304,8 +1578,9 @@ async fn inline_styles_print_as_php_prints_them() {
     let (site, request) = hello_page("/").await;
     tokio::task::spawn_blocking(move || {
         let global = Arc::new(hyscribe_render::theme::classic_global_styles(
-            HELLO_THEME_JSON,
+            Some(HELLO_THEME_JSON),
             None,
+            &no_supports,
         ));
         let mut cases = 0;
         for line in INLINE.lines() {
@@ -1389,6 +1664,14 @@ fn setup_calls_are_taken_as_php_takes_them() {
     assert_eq!(Theme::new(true).answer(&admin), Ok(Value::Bool(true)));
     let given = ThemeCall::Conditional("is_admin".into(), vec![Value::Int(1)]);
     assert_eq!(Theme::new(true).answer(&given), Err(NO_PAGE.into()));
+    // `get_theme_support()`: true without arguments, else the last ones.
+    let units = |args: Vec<Value>| ThemeCall::AddSupport("custom-units".into(), args);
+    assert_eq!(theme.theme_support("custom-units"), Value::Bool(false));
+    theme.answer(&units(Vec::new())).unwrap();
+    assert_eq!(theme.theme_support("custom-units"), Value::Bool(true));
+    theme.answer(&units(vec![text("rem")])).unwrap();
+    let rem = Value::Array(vec![(Key::Int(0), text("rem"))]);
+    assert_eq!(theme.theme_support("custom-units"), rem);
 }
 
 /// The tags Hello's description meta tag reads: the queried post's ID and
@@ -1425,6 +1708,52 @@ async fn the_description_s_tags_answer() {
             print("get_post_field", field("post_excerpt", first)),
             unserved
         );
+    })
+    .await
+    .unwrap();
+}
+
+/// The search form, edit links, comments file and inline scripts answer
+/// not served where they are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_search_form_and_edit_links_refuse_what_is_not_ported() {
+    let (site, request) = hello_page("/?p=1").await;
+    let (lost_site, lost) = hello_page("/?p=3").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let get = |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Get(name.into(), args));
+        let print =
+            |name: &str, args: Vec<Value>| theme.answer(&ThemeCall::Print(name.into(), args));
+        let unserved = Err(UNSERVED.to_string());
+        let mut files = hello_files();
+        files.retain(|file| file.file != "comments.php");
+        files.push(TemplateFile {
+            file: "searchform.php".into(),
+            name: None,
+            post_types: Vec::new(),
+        });
+        theme.begin((&site, &request), &files, (&untitled(), None));
+        assert_eq!(print("get_search_form", Vec::new()), unserved);
+        assert_eq!(get("comments_template", Vec::new()), unserved);
+        let css = array(&[("type", text("text/css"))]);
+        let script = print("wp_print_inline_script_tag", vec![text("1"), css]);
+        assert_eq!(script, unserved);
+        let args = [("search_form_args", text("x"))];
+        let (forms, _) = hyscribe_testkit::hooks::recorded(&args, || {
+            (
+                print("get_search_form", Vec::new()),
+                get("get_search_form", Vec::new()),
+            )
+        });
+        assert_eq!(forms, (unserved.clone(), unserved.clone()));
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+        // Without the theme's file or a global post.
+        theme.begin((&lost_site, &lost), &hello_files(), (&untitled(), None));
+        let unprinted = array(&[("echo", Value::Bool(false))]);
+        assert_eq!(print("get_search_form", vec![unprinted]), Ok(text("")));
+        assert_eq!(get("comments_template", Vec::new()), Ok(Value::Null));
+        assert_eq!(print("edit_post_link", Vec::new()), unserved);
+        assert_eq!(get("get_edit_post_link", Vec::new()), unserved);
     })
     .await
     .unwrap();
@@ -1577,7 +1906,8 @@ async fn tags_refuse_what_is_not_ported() {
         &unserved,
         &unserved,
         b"",
-        &unserved,
+        // Away from a post shown on its own, PHP sets no comments up.
+        b"",
     ];
     for (at, (ours, wanted)) in answers.iter().zip(expected).enumerate() {
         assert_eq!(
@@ -1629,7 +1959,6 @@ async fn tags_refuse_what_is_not_ported() {
         "the_excerpt",
         "wp_link_pages",
         "the_tags",
-        "comments_template",
         "comment_form",
     ]
     .iter()
@@ -1921,8 +2250,8 @@ async fn sidebars_and_meta_follow_their_arguments() {
     assert_eq!(answers, unserved.into_bytes());
 }
 
-/// The page's tags check who views it: a logged in user's edit link is not
-/// ported, a visitor's is nothing.
+/// The page's tags check who views it: a logged in user who may edit the
+/// post has its edit link, a visitor nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn tags_check_who_views_the_page() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -1947,8 +2276,9 @@ async fn tags_check_who_views_the_page() {
     })
     .await
     .unwrap();
-    let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into())).into_bytes();
-    assert_eq!(answers, [Vec::new(), unserved]);
+    let link = "<a class=\"post-edit-link\" \
+        href=\"http://127.0.0.1:8081/hs-admin/post?post=1&#038;action=edit\">Edit This</a>";
+    assert_eq!(answers, [Vec::new(), link.as_bytes().to_vec()]);
 }
 
 /// `get_pagenum_link()` under pretty permalinks keeps the query and drops

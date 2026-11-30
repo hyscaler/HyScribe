@@ -7,38 +7,11 @@
 // line each, hyscribe-tag<TAB>name<TAB>hex(value), and nothing is rendered.
 // The theme's own callbacks are taken off first: its port adds them through
 // the same hooks, so the tags are recorded as core answers them. It only
-// reads.
+// reads; the edit links come last, as users wp_set_current_user() sets.
 add_filter(
 	'template_include',
 	function () {
-		global $wp_filter;
-		$roots = array( get_template_directory() . '/', get_stylesheet_directory() . '/' );
-		$own   = array();
-		foreach ( $wp_filter as $hook => $chain ) {
-			foreach ( $chain->callbacks as $priority => $callbacks ) {
-				foreach ( $callbacks as $callback ) {
-					$function = $callback['function'];
-					if ( is_array( $function ) ) {
-						$reflection = new ReflectionMethod( $function[0], $function[1] );
-					} elseif ( is_object( $function ) && ! $function instanceof Closure ) {
-						$reflection = new ReflectionMethod( $function, '__invoke' );
-					} elseif ( is_string( $function ) && str_contains( $function, '::' ) ) {
-						$reflection = new ReflectionMethod( $function );
-					} elseif ( is_string( $function ) && ! function_exists( $function ) ) {
-						continue;
-					} else {
-						$reflection = new ReflectionFunction( $function );
-					}
-					$file = (string) $reflection->getFileName();
-					if ( str_starts_with( $file, $roots[0] ) || str_starts_with( $file, $roots[1] ) ) {
-						$own[] = array( $hook, $function, $priority );
-					}
-				}
-			}
-		}
-		foreach ( $own as $callback ) {
-			remove_filter( $callback[0], $callback[1], $callback[2] );
-		}
+		hyscribe_remove_theme_callbacks();
 		$out  = array();
 		$bool = fn( $value ) => $value ? 'true' : 'false';
 		$put  = function ( $name, $value ) use ( &$out ) {
@@ -196,6 +169,32 @@ add_filter(
 		$print( 'the_posts_pagination:tt1', fn() => the_posts_pagination( array( 'before_page_number' => 'Page ', 'mid_size' => 0, 'prev_text' => '<span class="nav-prev-text">Newer <span class="nav-short">posts</span></span>', 'next_text' => '<span class="nav-next-text">Older <span class="nav-short">posts</span></span>' ) ) );
 		$print( 'the_posts_pagination:all', fn() => the_posts_pagination( array( 'show_all' => true, 'prev_next' => false, 'add_fragment' => '#x', 'aria_current' => 'step', 'screen_reader_text' => 'Pages', 'type' => 'array', 'after_page_number' => '.' ) ) );
 		$print( 'the_posts_pagination:ends', fn() => the_posts_pagination( array( 'end_size' => 0, 'mid_size' => -1 ) ) );
+		// The search form, inline scripts, the comment form with Twenty
+		// Twenty-One's arguments, and the edit links as two users.
+		$put( 'get_search_form', get_search_form( array( 'echo' => false ) ) );
+		$put( 'get_search_form:label', get_search_form( array( 'echo' => false, 'aria_label' => 'Site "search"' ) ) );
+		$xhtml = fn() => 'xhtml';
+		add_filter( 'search_form_format', $xhtml );
+		$print( 'get_search_form:xhtml', fn() => get_search_form( array( 'aria_label' => 'Old' ) ) );
+		remove_filter( 'search_form_format', $xhtml );
+		$print( 'wp_print_inline_script_tag', fn() => wp_print_inline_script_tag( "\n  document.body.className += ' js'; // </script> <Script>\n " ) );
+		$print( 'wp_print_inline_script_tag:attributes', fn() => wp_print_inline_script_tag( 'a < b && c', array( 'id' => 'x-js', 'async' => true, 'ID' => 'y', 'defer' => false, 'data-q' => '"q" & <q>' ) ) );
+		while ( have_posts() ) {
+			the_post();
+			$at = 'post:' . get_the_ID() . ':';
+			$print( $at . 'comment_form:tt1', fn() => comment_form( array( 'title_reply' => 'Leave a comment', 'title_reply_before' => '<h2 id="reply-title" class="comment-reply-title">', 'title_reply_after' => '</h2>' ) ) );
+		}
+		foreach ( array( 1, 750 ) as $user ) {
+			wp_set_current_user( $user );
+			while ( have_posts() ) {
+				the_post();
+				$at = "user:$user:post:" . get_the_ID() . ':';
+				$put( $at . 'get_edit_post_link', (string) get_edit_post_link() );
+				$print( $at . 'edit_post_link', fn() => edit_post_link( 'Edit <span class="screen-reader-text">' . get_the_title() . '</span>', '<span class="edit-link">', '</span>' ) );
+				$print( $at . 'edit_post_link:default', fn() => edit_post_link() );
+			}
+		}
+		wp_set_current_user( 0 );
 		echo implode( "\n", $out ), "\n";
 		exit;
 	},

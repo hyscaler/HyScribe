@@ -205,6 +205,8 @@ impl Plugin for TestTheme {
             file("page-wide.php", Some("Wide"), &["page", "post"]),
             file("template-parts/header.php", None, &[]),
             file("front-page.php", None, &[]),
+            file("search.php", None, &[]),
+            file("searchform.php", None, &[]),
         ])
         .map_err(why)?;
         let answered = rounds(&[
@@ -271,6 +273,17 @@ impl Theme for TestTheme {
                 }
                 page.extend_from_slice(b"</body>");
                 Ok(page)
+            }
+            // `get_search_form()` with the theme's own `searchform.php`,
+            // rendered here with the arguments the host answers.
+            "search.php" => {
+                let form = template::get_search_form::<TestTheme>(&[], |args| {
+                    let prefix = [Value::Text("search-form-".into())];
+                    let id = template::get("wp_unique_id", &prefix).map_err(|e| format!("{e:?}"))?;
+                    let id = id.text().unwrap_or_default();
+                    Ok(format!("<form id=\"{id}\" data-args='{args:?}'>").into_bytes())
+                })?;
+                Ok([&b"<main>"[..], &form, b"</main>"].concat())
             }
             "slow.php" => template::print("slow", &[]).map_err(|e| format!("{e:?}")),
             "trap.php" => core::arch::wasm32::unreachable(),

@@ -25,6 +25,7 @@
 #   wordpress/wp-includes/blocks/<name>/*.min.css   core block styles (LTR)
 #   wordpress/wp-includes/css/dist/block-library/*.min.css
 #   wordpress/wp-includes/css/wp-block-template-skip-link.min.css
+#   wordpress/wp-includes/css/classic-themes.min.css  a classic theme's styles without a theme.json
 #   wordpress/wp-includes/js/wp-emoji-loader.min.js the emoji detection script
 #   wordpress/wp-includes/css/wp-embed-template.min.css, js/wp-embed-template.min.js
 #     and js/wp-embed.min.js                         the embed template's style and scripts
@@ -46,6 +47,7 @@ mkdir -p "$OUT"
   $(find wp-includes/blocks -name "*.min.css" ! -name "*-rtl.min.css") \
   $(find wp-includes/css/dist/block-library -name "*.min.css" ! -name "*-rtl.min.css") \
   wp-includes/css/wp-block-template-skip-link.min.css \
+  wp-includes/css/classic-themes.min.css \
   wp-includes/css/wp-embed-template.min.css \
   wp-includes/js/wp-embed-template.min.js \
   wp-includes/js/wp-embed.min.js \

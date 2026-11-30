@@ -13,9 +13,12 @@ fn layers_match_the_resolver() {
     let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
     assert!(encode(&core_data(sources.core, &blocks)) == golden("raw-core.ser"));
     assert!(encode(&block_data(sources.blocks, &blocks)) == golden("raw-blocks.ser"));
-    assert!(encode(&theme_data(&sources, &mut blocks)) == golden("raw-theme.ser"));
+    assert!(
+        encode(&theme_data(&sources, &|_| Value::Bool(false), &mut blocks))
+            == golden("raw-theme.ser")
+    );
     assert!(encode(&user_data(None, &blocks)) == golden("raw-user.ser"));
-    assert!(encode(&merged(&sources).0) == golden("raw-merged.ser"));
+    assert!(encode(&merged(&sources, &|_| Value::Bool(false)).0) == golden("raw-merged.ser"));
 }
 
 #[test]
@@ -98,7 +101,7 @@ fn block_style_partials() {
     .unwrap();
     assert_eq!(variations, &expected);
     // Unregistered blocks keep nothing.
-    let raw = theme_data(&sources, &mut blocks);
+    let raw = theme_data(&sources, &|_| Value::Bool(false), &mut blocks);
     assert_eq!(php::get(&raw, &["styles"]), None);
 }
 
@@ -136,4 +139,93 @@ fn a_child_theme_s_theme_json_is_merged_over_its_parent_s() {
         ..sources
     };
     assert_eq!(GlobalStyles::resolve(&alone).list("templateParts").len(), 1);
+}
+
+/// A classic theme's settings without a `theme.json`, from the theme
+/// supports of each case of `reference/theme-json/supports-golden.php`.
+#[test]
+fn classic_theme_supports_give_settings() {
+    let fixture = fixture();
+    let json = |text: &str| json_decode(text.as_bytes()).unwrap();
+    let list = |items: &[Value]| {
+        let entries = items.iter().enumerate();
+        Value::Array(
+            entries
+                .map(|(at, item)| (Key::Int(at as i64), item.clone()))
+                .collect(),
+        )
+    };
+    let palette = json(r##"[{"name":"Ink","slug":"ink","color":"#111111"}]"##);
+    let gradient =
+        json(r#"[{"name":"Dusk","slug":"dusk","gradient":"linear-gradient(#000,#fff)"}]"#);
+    let sizes = json(
+        r#"[{"name":"S","slug":"s","size":12},{"name":"M","slug":"m","size":"1.5rem"},{"name":"L","slug":"l","size":"20"}]"#,
+    );
+    let spacing = json(r#"[{"name":"One","slug":"1","size":"1rem"}]"#);
+    let on = Value::Bool(true);
+    let cases: [(&str, Vec<(&str, Value)>); 4] = [
+        ("none", Vec::new()),
+        (
+            "presets",
+            vec![
+                ("editor-color-palette", list(std::slice::from_ref(&palette))),
+                ("editor-gradient-presets", list(&[gradient])),
+                ("editor-font-sizes", list(std::slice::from_ref(&sizes))),
+                ("custom-line-height", on.clone()),
+                ("custom-spacing", on.clone()),
+                ("custom-units", on.clone()),
+                ("link-color", on.clone()),
+            ],
+        ),
+        (
+            "defaults",
+            vec![
+                ("disable-custom-colors", on.clone()),
+                ("disable-custom-font-sizes", on.clone()),
+                ("disable-custom-gradients", on.clone()),
+                ("custom-units", list(&[string("rem"), string("em")])),
+                ("editor-color-palette", list(&[palette])),
+                ("editor-font-sizes", list(&[sizes])),
+                ("editor-spacing-sizes", list(&[spacing])),
+                ("default-color-palette", on.clone()),
+                ("default-gradient-presets", on.clone()),
+                ("default-font-sizes", on.clone()),
+                ("default-spacing-sizes", on.clone()),
+                ("border", on.clone()),
+                ("appearance-tools", on.clone()),
+            ],
+        ),
+        (
+            "null",
+            vec![
+                ("editor-color-palette", list(&[Value::Null])),
+                ("editor-font-sizes", list(&[Value::Bool(false)])),
+            ],
+        ),
+    ];
+    let golden = String::from_utf8(golden("classic-supports.tsv")).unwrap();
+    for ((case, supports), line) in cases.iter().zip(golden.lines()) {
+        let (name, settings) = line.split_once('\t').unwrap();
+        assert_eq!(name, *case);
+        let support = |feature: &str| {
+            let found = supports.iter().find(|(known, _)| *known == feature);
+            found.map_or(Value::Bool(false), |(_, value)| value.clone())
+        };
+        let sources = Sources {
+            theme: None,
+            theme_styles: &[],
+            ..fixture.sources()
+        };
+        let mut blocks = Blocks::new(sources.blocks, sources.block_styles);
+        let raw = theme_data(&sources, &support, &mut blocks);
+        let ours = encode(php::get(&raw, &["settings"]).unwrap());
+        assert!(ours == hyscribe_testkit::unhex(settings), "{case}");
+    }
+    assert_eq!(golden.lines().count(), cases.len());
+}
+
+/// PHP's `foreach` over font sizes that are no array changes nothing.
+#[test]
+fn font_sizes_that_are_no_list_stay() {
+    assert_eq!(with_px(Value::Bool(true)), Value::Bool(true));
 }

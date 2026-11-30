@@ -19,7 +19,9 @@ use crate::post::{body_classes, page_template_slug};
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
+mod inline_script;
 mod navigation;
+mod search_form;
 mod sidebars;
 mod tags;
 
@@ -47,6 +49,8 @@ pub struct Scope<'a> {
     pub sidebars: &'a [Sidebar],
     /// Whether the theme has a `theme.json`, `wp_theme_has_theme_json()`.
     pub theme_json: bool,
+    /// Whether `locate_template( $file )` finds the theme's file.
+    pub has_template: &'a dyn Fn(&str) -> bool,
 }
 
 /// A classic theme's page: the main loop's place and what the page has

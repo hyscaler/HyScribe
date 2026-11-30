@@ -525,6 +525,42 @@ fn the_request_s_superglobals() {
     );
 }
 
+/// The host's form as it answers it; the theme's own rendered with the
+/// arguments the host answers, through the `get_search_form` filter.
+#[test]
+fn a_search_form_is_the_host_s_or_the_theme_s_own() {
+    let host = host();
+    // One closure, as each closure is an instance of its own.
+    let own = |args: &Value| match args {
+        Value::Json(json) if json.contains("echo") => Ok(format!("<form {json}>").into_bytes()),
+        _ => Err("failed".to_string()),
+    };
+    let form = || template::get_search_form::<Demo>(&[], own);
+    assert_eq!(
+        form(),
+        Err("SdkError::Invalid(\"get_search_form is not served by the test host\")".into())
+    );
+    host.state(|state| {
+        state
+            .values
+            .insert("get_search_form".into(), text("<form>"))
+    });
+    assert_eq!(form(), Ok(b"<form>".to_vec()));
+    let other = Value::Json(r#"{"aria_label":""}"#.into());
+    host.state(|state| state.values.insert("get_search_form".into(), other));
+    assert_eq!(form(), Err("failed".into()));
+    let args = Value::Json(r#"{"echo":true}"#.into());
+    host.state(|state| state.values.insert("get_search_form".into(), args.clone()));
+    assert_eq!(form(), Ok(br#"<form {"echo":true}>"#.to_vec()));
+    host.add("get_search_form", 10, |args| match args.as_slice() {
+        [Value::Text(form), Value::Json(_)] => text(&format!("{form}!")),
+        _ => Value::Null,
+    });
+    assert_eq!(form(), Ok(br#"<form {"echo":true}>!"#.to_vec()));
+    host.add("get_search_form", 20, |_| Value::Null);
+    assert_eq!(form(), Ok(br#"<form {"echo":true}>"#.to_vec()));
+}
+
 #[test]
 fn a_theme_renders_over_the_loop_and_its_tags() {
     let host = host();

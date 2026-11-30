@@ -714,6 +714,24 @@ pub mod template {
         wit::get(name, &to_wit(args)).map(Value::__from_wit)
     }
 
+    /// `get_search_form( $args )` (0.6): the host's form, or the theme's own
+    /// `searchform.php` rendered by `searchform` through `get_search_form`.
+    pub fn get_search_form<P: crate::Plugin>(
+        args: &[Value],
+        searchform: impl FnOnce(&Value) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<u8>, String> {
+        let answer = get("get_search_form", args).map_err(|err| alloc::format!("{err:?}"))?;
+        let Value::Json(_) = answer else {
+            return Ok(answer.text().unwrap_or_default().into());
+        };
+        let form = searchform(&answer)?;
+        let text = Value::Text(String::from_utf8_lossy(&form).into_owned());
+        match crate::hooks::filter::<P>("get_search_form", text, &[answer]) {
+            Value::Text(filtered) => Ok(filtered.into_bytes()),
+            _ => Ok(form),
+        }
+    }
+
     /// `get_header( $name, $args )`: the file to render, if any.
     pub fn get_header(name: Option<&str>, args: &[Value]) -> Option<String> {
         wit::part(PartKind::Header, "header", name, &to_wit(args))

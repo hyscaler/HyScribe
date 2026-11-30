@@ -10,11 +10,12 @@ use hyscribe_phpser::{Key, parse_str};
 
 use super::*;
 
-/// Options and the template of post 2.
+/// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
 struct Fixture {
     options: HashMap<&'static str, &'static [u8]>,
     template: Option<&'static [u8]>,
+    edit: Option<&'static [u8]>,
 }
 
 impl Site for Fixture {
@@ -41,6 +42,10 @@ impl Site for Fixture {
 
     fn query(&self, _: &PostQuery) -> Vec<Post> {
         Vec::new()
+    }
+
+    fn edit_post_link(&self, _: u64) -> Option<Vec<u8>> {
+        self.edit.map(<[u8]>::to_vec)
     }
 }
 
@@ -192,6 +197,7 @@ fn conditional(
         menus: &[],
         sidebars: &[],
         theme_json: true,
+        has_template: &|_| true,
     };
     classic().is(&scope, name, args)
 }
@@ -217,6 +223,7 @@ fn language_attributes_follow_the_document_type() {
             menus: &[],
             sidebars: &[],
             theme_json: true,
+            has_template: &|_| true,
         };
         let printed = classic().print(&scope, ("language_attributes", &args));
         String::from_utf8(printed.unwrap()).unwrap()
@@ -252,6 +259,7 @@ fn unported_arguments_are_unserved() {
         menus: &[],
         sidebars: &[],
         theme_json: true,
+        has_template: &|_| true,
     };
     let mut page = classic();
     let print = |page: &mut Classic, name: &str, args: &[Value]| page.print(&scope, (name, args));
@@ -292,6 +300,7 @@ fn the_page_context_answers_its_values() {
             menus: &[],
             sidebars: &[],
             theme_json: true,
+            has_template: &|_| true,
         };
         classic().get(&scope, name, args)
     };
@@ -428,9 +437,232 @@ fn a_post_without_categories_is_uncategorized() {
         menus: &[],
         sidebars: &[],
         theme_json: true,
+        has_template: &|_| true,
     };
     let mut page = classic();
     page.the_post();
     let list = page.get(&scope, "get_the_category_list", &[text(", ")]);
     assert_eq!(list, Ok(text("Uncategorized")));
+}
+
+/// `tag` over one page of `posts` shown on its own, the theme's
+/// `searchform.php` and `comments.php` found when `files`.
+fn on_page<R>(
+    site: &Fixture,
+    posts: Vec<Post>,
+    (supports, files): (&dyn Fn(&str) -> bool, bool),
+    tag: impl FnOnce(&mut Classic, &Scope<'_>) -> R,
+) -> R {
+    let request = Request {
+        posts,
+        singular: true,
+        ..Request::default()
+    };
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let scope = Scope {
+        theme: &theme,
+        site,
+        request: &request,
+        supports,
+        menus: &[],
+        sidebars: &[],
+        theme_json: false,
+        has_template: &|_| files,
+    };
+    let mut page = classic();
+    page.the_post();
+    tag(&mut page, &scope)
+}
+
+/// `get_search_form()` with the `$echo` of before 5.2 and odd filter
+/// answers; with the theme's `searchform.php`, only `get` answers.
+#[test]
+fn the_search_form_takes_its_arguments_as_php() {
+    let site = Fixture::default();
+    let html5 = |feature: &str| feature == "html5/search-form";
+    let form = |given: Vec<Value>, files| {
+        on_page(&site, Vec::new(), (&html5, files), |page, scope| {
+            (
+                page.print(scope, ("get_search_form", &given)),
+                page.get(scope, "get_search_form", &given),
+            )
+        })
+    };
+    let (printed, got) = form(vec![Value::Bool(false)], false);
+    assert_eq!(printed, Ok(Vec::new()));
+    let got = got.unwrap().to_php_string();
+    assert!(got.starts_with(b"<form role=\"search\" method=\"get\" class=\"search-form\""));
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let listed = Value::Array(vec![
+        (Key::Int(4), text("x")),
+        (key("class"), text("z")),
+        (Key::Int(9), text("y")),
+    ]);
+    let (printed, got) = form(vec![listed], true);
+    assert_eq!(printed, Err(Unserved));
+    let args = |entries: &[(Key, Value)]| Value::Array(entries.to_vec());
+    let expected = args(&[
+        (key("echo"), Value::Bool(true)),
+        (key("aria_label"), text("")),
+        (Key::Int(0), text("x")),
+        (key("class"), text("z")),
+        (Key::Int(1), text("y")),
+    ]);
+    assert_eq!(got, Ok(expected));
+    let filtered = |answers: &[(&str, Value)]| {
+        hyscribe_testkit::hooks::recorded(answers, || form(vec![Value::Int(1)], false)).0
+    };
+    let (printed, _) = filtered(&[("search_form_args", text("x"))]);
+    assert_eq!(printed, Err(Unserved));
+    let (printed, _) = filtered(&[("get_search_form", Value::Null)]);
+    assert!(printed.unwrap().ends_with(b"</form>"));
+    let (printed, _) = filtered(&[("get_search_form", Value::Int(7))]);
+    assert_eq!(printed, Ok(b"7".to_vec()));
+    let xhtml = on_page(&site, Vec::new(), (&|_| false, false), |page, scope| {
+        page.print(scope, ("get_search_form", &[]))
+    });
+    let start = b"<form role=\"search\" method=\"get\" id=\"searchform\" class=\"searchform\"";
+    assert!(xhtml.unwrap().starts_with(start));
+}
+
+/// `edit_post_link()` for a user who may edit the post: its arguments
+/// taken as PHP takes them, another post or post type not ported.
+#[test]
+fn edit_links_take_their_arguments() {
+    let site = Fixture {
+        edit: Some(b"http://x.test/hs-admin/post?post=1&amp;action=edit"),
+        ..Fixture::default()
+    };
+    let edit = |post_type: &str, args: &[Value]| {
+        on_page(
+            &site,
+            vec![post(1, post_type)],
+            (&|_| false, true),
+            |page, scope| {
+                let printed = page.print(scope, ("edit_post_link", args));
+                (printed, page.get(scope, "get_edit_post_link", &[]))
+            },
+        )
+    };
+    let (printed, link) = edit("page", &[]);
+    let href = "http://x.test/hs-admin/post?post=1&#038;action=edit";
+    let expected = format!("<a class=\"post-edit-link\" href=\"{href}\">Edit This</a>");
+    assert_eq!(printed, Ok(expected.into_bytes()));
+    assert_eq!(
+        link,
+        Ok(text("http://x.test/hs-admin/post?post=1&amp;action=edit"))
+    );
+    let args = [
+        Value::Null,
+        text("<b>"),
+        text("</b>"),
+        Value::Int(1),
+        text("a\"b"),
+    ];
+    let expected = format!("<b><a class=\"a&quot;b\" href=\"{href}\">Edit This</a></b>");
+    assert_eq!(edit("post", &args).0, Ok(expected.into_bytes()));
+    let expected = format!("<a class=\"post-edit-link\" href=\"{href}\">Change</a>");
+    assert_eq!(edit("post", &[text("Change")]).0, Ok(expected.into_bytes()));
+    let other = [text("x"), text(""), text(""), Value::Int(2)];
+    assert_eq!(edit("post", &other).0, Err(Unserved));
+    assert_eq!(edit("wp_block", &[]), (Err(Unserved), Err(Unserved)));
+    let visitor = Fixture::default();
+    let answers = on_page(
+        &visitor,
+        vec![post(1, "post")],
+        (&|_| false, true),
+        |page, scope| {
+            let printed = page.print(scope, ("edit_post_link", &[]));
+            (printed, page.get(scope, "get_edit_post_link", &[]))
+        },
+    );
+    assert_eq!(answers, (Ok(Vec::new()), Ok(Value::Null)));
+    let no_post = on_page(&site, Vec::new(), (&|_| false, true), |page, scope| {
+        let printed = page.print(scope, ("edit_post_link", &[]));
+        (printed, page.get(scope, "get_edit_post_link", &[]))
+    });
+    assert_eq!(no_post, (Err(Unserved), Err(Unserved)));
+    assert_eq!(crate::fixture::NoData.edit_post_link(1), None);
+}
+
+/// `comments_template()` answers no file away from a post shown on its
+/// own, and core's compat template and a password are not ported.
+#[test]
+fn comments_template_needs_the_theme_s_file() {
+    let site = Fixture::default();
+    let comments = |posts: Vec<Post>, files: bool| {
+        on_page(&site, posts, (&|_| false, files), |page, scope| {
+            page.get(scope, "comments_template", &[])
+        })
+    };
+    assert_eq!(comments(Vec::new(), true), Ok(Value::Null));
+    assert_eq!(comments(vec![post(1, "post")], false), Err(Unserved));
+    let locked = Post {
+        password: "x".into(),
+        ..post(1, "post")
+    };
+    assert_eq!(comments(vec![locked], true), Err(Unserved));
+}
+
+/// `wp_print_inline_script_tag()`: the script types served, each kind of
+/// attribute, and `<script` escaped only where it would open or close a tag.
+#[test]
+fn inline_script_tags_print_as_the_html_api_builds_them() {
+    let tag = |data: &str, attributes: &[(&str, Value)]| {
+        let entries = attributes
+            .iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value.clone()));
+        let attributes = Value::Array(entries.collect());
+        let printed = inline_script::inline_script_tag(data.as_bytes(), Some(&attributes));
+        printed.map(|printed| String::from_utf8(printed).unwrap())
+    };
+    let script =
+        |attributes: &str, text: &str| format!("<script{attributes}>\n{text}\n</script>\n");
+    let code = "a<script b</script <scripts </x <SCRIPT/";
+    let escaped = "a<\\u0073cript b</\\u0073cript <scripts </x <\\u0053CRIPT/";
+    assert_eq!(tag(code, &[]), Ok(script("", escaped)));
+    assert_eq!(tag("x <script", &[]), Ok(script("", "x <\\u0073cript")));
+    for kind in ["module", " Text/JavaScript\n", "importmap", "text/json"] {
+        let printed = tag("1", &[("type", text(kind))]);
+        assert!(printed.is_ok(), "{kind}");
+    }
+    assert_eq!(
+        tag("1", &[("type", Value::Bool(true))]),
+        Ok(script(" type", "1"))
+    );
+    assert_eq!(
+        tag("1", &[("type", text(""))]),
+        Ok(script(" type=\"\"", "1"))
+    );
+    let language = tag("1", &[("language", text("javascript"))]);
+    assert_eq!(language, Ok(script(" language=\"javascript\"", "1")));
+    assert_eq!(
+        tag("1", &[("language", text(""))]),
+        Ok(script(" language=\"\"", "1"))
+    );
+    assert_eq!(tag("1", &[("language", text("vbscript"))]), Err(Unserved));
+    assert_eq!(tag("1", &[("type", text("text/plain"))]), Err(Unserved));
+    let kinds = [("data-n", Value::Int(3)), ("defer", Value::Null)];
+    assert_eq!(tag("1", &kinds), Ok(script(" data-n=\"3\" defer", "1")));
+    let again = [
+        ("id", text("a")),
+        ("ID", text("b")),
+        ("async", Value::Bool(false)),
+    ];
+    assert_eq!(tag("1", &again), Ok(script(" id=\"a\"", "1")));
+    assert_eq!(
+        tag("1", &[("data-a", Value::Array(Vec::new()))]),
+        Err(Unserved)
+    );
+    let (answered, _) =
+        hyscribe_testkit::hooks::recorded(&[("wp_inline_script_attributes", text("x"))], || {
+            inline_script::inline_script_tag(b"1", None)
+        });
+    assert_eq!(answered, Err(Unserved));
+    let css = Value::Array(vec![(Key::String(b"type".to_vec()), text("text/css"))]);
+    let site = Fixture::default();
+    let printed = on_page(&site, Vec::new(), (&|_| false, false), |page, scope| {
+        page.print(scope, ("wp_print_inline_script_tag", &[text("1"), css]))
+    });
+    assert_eq!(printed, Err(Unserved));
 }

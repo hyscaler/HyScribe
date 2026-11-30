@@ -75,6 +75,8 @@ struct State {
     admin: bool,
     /// `add_theme_support()`'s features, in the order added.
     supports: Vec<String>,
+    /// The arguments of each `add_theme_support()`, in the order added.
+    support_args: Vec<(String, Vec<Value>)>,
     /// The styles registered, and by which extension.
     assets: Vec<(String, Asset)>,
     /// `wp_add_inline_style()`'s code, by handle, in the order added.
@@ -192,15 +194,46 @@ impl Theme {
     }
 
     /// `add_theme_support( $feature, $args )`: each key of `$args` that is
-    /// set is supported too, as `feature/key`, for `get_theme_support()`.
+    /// set is supported too, as `feature/key`, and each value of a list, as
+    /// `current_theme_supports( $feature, $value )` answers.
     fn support_with(&self, feature: &str, args: &[Value]) -> Result<Value, String> {
         self.support(feature);
         let given = args.first().and_then(Value::as_array).unwrap_or_default();
-        for (key, _) in given.iter().filter(|(_, value)| !value.is_empty()) {
-            let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
-            self.support(&format!("{feature}/{key}"));
+        for (key, value) in given.iter().filter(|(_, value)| !value.is_empty()) {
+            let key = match key {
+                Key::Int(_) => value.to_php_string(),
+                Key::String(key) => key.clone(),
+            };
+            self.support(&format!("{feature}/{}", String::from_utf8_lossy(&key)));
         }
+        lock(&self.0)
+            .support_args
+            .push((feature.into(), args.to_vec()));
         Ok(Value::Null)
+    }
+
+    /// `get_theme_support( $feature )`: false for a feature not supported,
+    /// true for one added without arguments, else its last arguments.
+    pub(crate) fn theme_support(&self, feature: &str) -> Value {
+        let state = lock(&self.0);
+        if !state.supports.iter().any(|known| known == feature) {
+            return Value::Bool(false);
+        }
+        let added = state
+            .support_args
+            .iter()
+            .rev()
+            .find(|(known, _)| known == feature);
+        match added {
+            Some((_, args)) if !args.is_empty() => {
+                let list = args.iter().enumerate();
+                Value::Array(
+                    list.map(|(at, arg)| (Key::Int(at as i64), arg.clone()))
+                        .collect(),
+                )
+            }
+            _ => Value::Bool(true),
+        }
     }
 
     /// The active theme's `call`, answered from the request's state. The
@@ -247,13 +280,6 @@ impl Theme {
             ThemeCall::Print(name, args) if args.is_empty() && name == "wp_footer" => {
                 self.printed(false)
             }
-            // A theme without its own `comments.php` gets core's compat
-            // template, which is not ported for a classic theme.
-            ThemeCall::Print(name, _)
-                if name == "comments_template" && !self.has("comments.php") =>
-            {
-                Err(UNSERVED.into())
-            }
             ThemeCall::Print(name, args) => {
                 self.tag(&|classic, scope| classic.print(scope, (name, args)).map(Value::String))
             }
@@ -287,12 +313,6 @@ impl Theme {
         answer.map_err(|Unserved| UNSERVED.to_string())
     }
 
-    /// Whether the page's theme has the template file `file`.
-    fn has(&self, file: &str) -> bool {
-        let page = lock(&self.0).page.clone();
-        page.is_some_and(|page| page.files.iter().any(|known| known.file == file))
-    }
-
     /// A tag that prints or answers a value, over the page being rendered.
     fn tag(
         &self,
@@ -305,6 +325,7 @@ impl Theme {
         };
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         self.on_page(&|classic, reads, shared| {
+            let has_template = |file: &str| shared.files.iter().any(|known| known.file == file);
             let scope = Scope {
                 theme: &shared.site.theme,
                 site: reads,
@@ -312,7 +333,8 @@ impl Theme {
                 supports: &supported,
                 menus: &menus,
                 sidebars: &sidebars,
-                theme_json: shared.global.is_some(),
+                theme_json: shared.global.as_ref().is_some_and(|g| !g.base_layout()),
+                has_template: &has_template,
             };
             tag(classic, &scope)
         })

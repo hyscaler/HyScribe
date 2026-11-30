@@ -910,3 +910,28 @@ fn core_widgets_are_registered_in_order() {
     assert_eq!(widgets.first(), Some(&"pages"));
     assert_eq!(widgets.last(), Some(&"block"));
 }
+
+/// `sidebars_widgets` is handed the stored widgets without `array_version`;
+/// its answer is taken when it is an array.
+#[test]
+fn sidebars_widgets_are_filtered() {
+    use hyscribe_phpser::{Key, Value};
+    let stored = br#"a:2:{s:9:"sidebar-1";a:1:{i:0;s:7:"block-2";}s:13:"array_version";i:3;}"#;
+    let site = Widgets {
+        install: crate::fixture::DefaultInstall {
+            home: b"http://127.0.0.1:8081".to_vec(),
+        },
+        options: vec![("sidebars_widgets".into(), stored.to_vec())],
+    };
+    let own = Value::Array(vec![(Key::Int(0), Value::Null)]);
+    let answered = [("sidebars_widgets", own.clone())];
+    let (widgets, fired) =
+        hyscribe_testkit::hooks::recorded(&answered, || super::sidebars_widgets(&site));
+    assert_eq!(Value::Array(widgets), own);
+    let handed = fired[0].1.as_array().unwrap();
+    assert_eq!(handed.len(), 1);
+    assert_eq!(handed[0].0, Key::String(b"sidebar-1".to_vec()));
+    let wrong = [("sidebars_widgets", Value::Int(1))];
+    let (widgets, _) = hyscribe_testkit::hooks::recorded(&wrong, || super::sidebars_widgets(&site));
+    assert_eq!(Value::Array(widgets), fired[0].1);
+}

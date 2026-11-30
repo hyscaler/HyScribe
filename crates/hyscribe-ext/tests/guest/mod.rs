@@ -221,7 +221,11 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_superglobals",
+             document_title_parts document_title wp_robots ext_posts ext_superglobals \
+             render_block render_block_core/site-title the_password_form \
+             wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
+             nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item",

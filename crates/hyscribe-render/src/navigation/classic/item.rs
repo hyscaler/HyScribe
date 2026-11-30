@@ -44,9 +44,9 @@ pub(super) enum Skip {
     NotPorted,
 }
 
-/// What an item links to: the title of its object, and its URL, `None`
-/// for the `false` of an archive without one.
-type Target = (Vec<u8>, Option<Vec<u8>>);
+/// What an item links to: the title of its object, its URL (`None` for the
+/// `false` of an archive without one) and its `type_label`.
+type Target = (Vec<u8>, Option<Vec<u8>>, Vec<u8>);
 
 /// `wp_setup_nav_menu_item()` of `post`.
 pub(super) fn setup(site: &dyn Site, post: &Post) -> Result<NavMenuItem, Skip> {
@@ -61,9 +61,13 @@ pub(super) fn setup(site: &dyn Site, post: &Post) -> Result<NavMenuItem, Skip> {
         b"post_type" => post_type(site, &name, id),
         b"post_type_archive" => archive(site, &name),
         b"taxonomy" => taxonomy(site, &name, id),
-        _ => Ok((Vec::new(), Some(meta("_menu_item_url")))),
+        _ => Ok((
+            Vec::new(),
+            Some(meta("_menu_item_url")),
+            b"Custom Link".to_vec(),
+        )),
     };
-    let (original, url) = linked?;
+    let (original, url, type_label) = linked?;
     // A custom link has no object to take a title from.
     let title = if own.is_empty() { original } else { own };
     let hooks = site.hooks();
@@ -82,7 +86,9 @@ pub(super) fn setup(site: &dyn Site, post: &Post) -> Result<NavMenuItem, Skip> {
         description: hooks.nav_menu_description(title_format(&description)),
         classes: stored_classes(site, post),
         xfn: meta("_menu_item_xfn"),
-        current: false,
+        type_label,
+        post: post.clone(),
+        ..NavMenuItem::default()
     })
 }
 
@@ -104,12 +110,20 @@ fn titled(title: Vec<u8>, id: i64) -> Vec<u8> {
 /// is gone or trashed.
 fn post_type(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
     static TYPES: OnceLock<Value> = OnceLock::new();
-    registered(&TYPES, POST_TYPES, name).ok_or(Skip::Invalid)?;
+    let fields = registered(&TYPES, POST_TYPES, name).ok_or(Skip::Invalid)?;
+    let label = singular_name(fields).ok_or(Skip::NotPorted)?;
     let found = u64::try_from(id).ok().and_then(|id| site.post(id));
     let found = found.filter(|post| post.status != "trash");
     let found = found.ok_or(Skip::Invalid)?;
     let title = titled(title_filters(&found.title), id);
-    Ok((title, Some(permalink(site, &found))))
+    Ok((title, Some(permalink(site, &found)), label))
+}
+
+/// The `singular_name` label of a registered type, which only the types
+/// shown in REST list.
+fn singular_name(fields: &Value) -> Option<Vec<u8>> {
+    let label = fields.get_path(&["labels", "singular_name"]);
+    label.map(Value::to_php_string)
 }
 
 /// An item of a post type's archive: the posts page or the home page for
@@ -120,8 +134,9 @@ fn archive(site: &dyn Site, name: &str) -> Result<Target, Skip> {
     let label = fields.get_path(&["labels", "archives"]);
     let label = label.ok_or(Skip::NotPorted)?.to_php_string();
     // The others have no archive: `get_post_type_archive_link()` is `false`.
+    let type_label = b"Post Type Archive".to_vec();
     if name != "post" {
-        return Ok((label, None));
+        return Ok((label, None, type_label));
     }
     let option = |name: &str| Value::String(site.option(name).unwrap_or_default());
     let page_for_posts = option("page_for_posts");
@@ -134,21 +149,24 @@ fn archive(site: &dyn Site, name: &str) -> Result<Target, Skip> {
     } else {
         Some(site.home_url())
     };
-    Ok((label, url))
+    Ok((label, url, type_label))
 }
 
 /// An item of a term: invalid when its taxonomy is not registered or its
 /// term is gone; only the taxonomies visitors query have links ported.
 fn taxonomy(site: &dyn Site, name: &str, id: i64) -> Result<Target, Skip> {
     static TAXONOMIES_REGISTRY: OnceLock<Value> = OnceLock::new();
-    registered(&TAXONOMIES_REGISTRY, TAXONOMIES, name).ok_or(Skip::Invalid)?;
-    if !["category", "post_tag", "post_format"].contains(&name) {
-        return Err(Skip::NotPorted);
-    }
+    let fields = registered(&TAXONOMIES_REGISTRY, TAXONOMIES, name).ok_or(Skip::Invalid)?;
+    let label = match name {
+        "category" | "post_tag" => singular_name(fields).unwrap_or_default(),
+        // Not shown in REST, so not in the registry's labels.
+        "post_format" => b"Format".to_vec(),
+        _ => return Err(Skip::NotPorted),
+    };
     let term = u64::try_from(id).ok().and_then(|id| site.term(id, name));
     let term = term.ok_or(Skip::Invalid)?;
     let link = term_link(site, name, &term);
-    Ok((titled(term.name, id), Some(link)))
+    Ok((titled(term.name, id), Some(link), label))
 }
 
 /// `(array) get_post_meta( $id, '_menu_item_classes', true )`.

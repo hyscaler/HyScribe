@@ -59,7 +59,7 @@ impl DocumentTitle {
             return pre;
         }
         let sep = apply_filters("document_title_separator", b"-".to_vec(), &[]);
-        let parts = apply_filters("document_title_parts", self.parts(), &[]);
+        let parts = apply_filters_among("document_title_parts", self.parts(), &[], Vec::new());
         // implode( " $sep ", array_filter( $title ) ).
         let glue = [&b" "[..], &sep, b" "].concat();
         let kept = parts.as_array().unwrap_or_default().iter();
@@ -74,7 +74,7 @@ impl DocumentTitle {
             core(11, capital_p_dangit),
         ];
         let title = Value::String(kept.join(&glue[..]));
-        apply_filters_among("document_title", title, core).to_php_string()
+        apply_filters_among("document_title", title, &[], core).to_php_string()
     }
 }
 

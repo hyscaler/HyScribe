@@ -171,6 +171,13 @@ fn meta(_: Vec<Value>) -> Answer {
     Ok(Value::Text("<meta name=\"theme\">\n".into()))
 }
 
+/// The arguments of the three menus `front-page.php` prints.
+const MENUS: [&str; 3] = [
+    r#"{"menu":"Ext Values","theme_location":"ext-none","container":"nav","container_aria_label":"Main","fallback_cb":false}"#,
+    r#"{"menu":"Ext Values","theme_location":"ext-none","items_wrap":"%3$s","container":false,"depth":1,"link_before":"<span>","link_after":"</span>","fallback_cb":false}"#,
+    r#"{"menu":"Ext Values","theme_location":"ext-none","item_spacing":"discard","menu_id":"third","fallback_cb":false,"ext_extra":"kept"}"#,
+];
+
 /// What the calls answer in `init`, which has no request.
 const IN_INIT: &str = r#"false Err(SdkError::Failed("runs in a request, not in init")) Err(SdkError::Failed("runs in a request, not in init")) Err(SdkError::Failed("runs in a request, not in init")) Err(SdkError::Failed("runs in a request, not in init")) None Err(SdkError::Invalid("../x.php is not a PHP file inside the theme")) Err(SdkError::Invalid("x.html is not a PHP file inside the theme"))"#;
 
@@ -255,6 +262,12 @@ impl Theme for TestTheme {
                 let sidebar = [Value::Text("sidebar-1".into())];
                 if template::is("is_active_sidebar", &sidebar).map_err(why)? {
                     page.extend(template::print("dynamic_sidebar", &sidebar).map_err(why)?);
+                }
+                // The menu `Ext Values` where there is one, as
+                // `reference/plugins/menus.php` prints it.
+                for args in MENUS {
+                    let args = [Value::Json(args.into())];
+                    page.extend(template::print("wp_nav_menu", &args).map_err(why)?);
                 }
                 page.extend_from_slice(b"</body>");
                 Ok(page)

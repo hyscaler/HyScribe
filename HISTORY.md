@@ -3,6 +3,14 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-30: Hook values that are arrays or objects reach extensions
+
+- Built for Twenty Twenty-One's port: `render_block` and `render_block_{$name}` (the HTML and the parsed block), `the_password_form`, `wp_get_attachment_image_attributes`, `sidebars_widgets`, and `wp_nav_menu()`'s and `Walker_Nav_Menu`'s filters (`nav_menu_css_class`, `nav_menu_item_id`, `nav_menu_link_attributes`, `walker_nav_menu_start_el` and nine more) reach extensions with WordPress's arguments, among core's callbacks by priority (docs/EXTENSIONS.md lists them and what is left)
+- Values cross as `types.value` JSON, arrays in PHP's key order and objects as their public fields (`WP_Post` without the three columns the host does not read); no WIT change. An answer of another type than the value leaves it as it was, now also for `wp_robots` and `document_title_parts`
+- A menu item of a post type whose labels the registry does not hold (one not shown in REST) now answers as not ported, since its `type_label` is unknown
+- `comment_form_defaults` is left for the work that builds `comment_form()` from its arguments' array, where the filter belongs
+- Matched against PHP end to end: the test extension and the plugin it stands in for, in its `values` state over `reference/plugins/values.sql`, mark three block theme pages and the test theme's three menus alike (`reference/plugins/values-golden.sh`)
+
 ## 2026-11-30: Upload bodies past 4 MiB, and three tests that failed under load
 
 - The 60 second body read no longer buffers every body up to 4 MiB before the routes see it: it bounds the time from a body's first read, and each route bounds its size as it reads (2 MB for most, `UPLOAD_MAX_SIZE` and its form's 1 MiB for uploads and any multipart form, 3 MiB for the setup form). Bodies are read before `REQUEST_TIME_LIMIT` starts, and an upload waiting for one of the 16 turns gets 503 after that limit. PHP has no 413 of its own (Apache's `LimitRequestBody` gives it); its size answer, `upload_max_filesize`'s error, stays checked by the uploads golden

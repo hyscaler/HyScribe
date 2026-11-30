@@ -3,6 +3,7 @@
 //! The legacy widget block and the classic core widgets it renders.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url};
+use hyscribe_model::hooks::apply_filters_among;
 use hyscribe_model::{PostQuery, Term};
 use hyscribe_phpser::{
     Key, Maybe, Value, base64_decode, hash_equals, is_empty_string, isset, maybe_unserialize,
@@ -168,13 +169,14 @@ pub(crate) enum Placed {
 }
 
 /// `wp_get_sidebars_widgets()`: each sidebar's widget IDs, without
-/// `array_version`. Its filter passes an array and crosses to no
-/// extension yet.
+/// `array_version`, then `sidebars_widgets`.
 pub(crate) fn sidebars_widgets(site: &dyn crate::site::Site) -> Vec<(Key, Value)> {
     let stored = option_value(site, "sidebars_widgets");
     let all = stored.as_array().unwrap_or_default().iter().cloned();
     let version = Key::String(b"array_version".to_vec());
-    all.filter(|(name, _)| *name != version).collect()
+    let all = Value::Array(all.filter(|(name, _)| *name != version).collect());
+    let filtered = apply_filters_among("sidebars_widgets", all, &[], Vec::new());
+    filtered.as_array().unwrap_or_default().to_vec()
 }
 
 impl Renderer<'_> {

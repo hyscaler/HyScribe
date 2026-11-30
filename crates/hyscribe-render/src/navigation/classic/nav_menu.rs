@@ -2,18 +2,23 @@
 
 //! `wp_nav_menu()` with `Walker_Nav_Menu`: a classic menu printed for a
 //! theme location or by name, over the items `wp_get_nav_menu_items()` sets
-//! up and the classes of the page asked for. Its filters pass objects and
-//! cross to no extension yet; `fallback_cb` is `false` or `wp_page_menu`,
-//! which is not ported.
+//! up and the classes of the page asked for. Its filters are handed the
+//! arguments as an object and each item as its `WP_Post`, a menu term in
+//! the arguments as `WP_Term` without `term_group` and `term_taxonomy_id`;
+//! `wp_nav_menu_objects` and `nav_menu_item_args` cross to no extension
+//! yet. `fallback_cb` is `false` or `wp_page_menu`, which is not ported.
+
+use std::any::Any;
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::Term;
-use hyscribe_phpser::{Value, is_empty_string, php_trim};
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among, apply_filters_among_with};
+use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::{NotPorted, context, located_menu, menu_items, menu_object};
 use crate::formatting::sprintf;
 use crate::permalinks::permalink;
-use crate::post::title_filters;
+use crate::post::{title_filters, wp_post_fields};
 use crate::site::{NavMenuItem, Request, Site};
 
 /// `wp_nav_menu( $args )`'s arguments, as `wp_parse_args()` leaves them.
@@ -51,37 +56,93 @@ pub struct NavMenuArgs {
     pub depth: i64,
     /// `theme_location`.
     pub theme_location: Vec<u8>,
+    /// All of them as the array `wp_nav_menu_args` gave, which the hooks
+    /// are handed as an object.
+    pub array: Vec<(Key, Value)>,
+}
+
+/// `wp_nav_menu()`'s `$defaults`.
+fn defaults() -> Vec<(Key, Value)> {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let defaults = [
+        ("menu", text("")),
+        ("container", text("div")),
+        ("container_class", text("")),
+        ("container_id", text("")),
+        ("container_aria_label", text("")),
+        ("menu_class", text("menu")),
+        ("menu_id", text("")),
+        ("echo", Value::Bool(true)),
+        ("fallback_cb", text("wp_page_menu")),
+        ("before", text("")),
+        ("after", text("")),
+        ("link_before", text("")),
+        ("link_after", text("")),
+        (
+            "items_wrap",
+            text("<ul id=\"%1$s\" class=\"%2$s\">%3$s</ul>"),
+        ),
+        ("item_spacing", text("preserve")),
+        ("depth", Value::Int(0)),
+        ("walker", text("")),
+        ("theme_location", text("")),
+    ];
+    let defaults = defaults.map(|(name, value)| (Key::String(name.into()), value));
+    defaults.into()
 }
 
 impl Default for NavMenuArgs {
     fn default() -> NavMenuArgs {
-        NavMenuArgs {
-            menu: Value::String(Vec::new()),
-            container: b"div".to_vec(),
-            container_class: Vec::new(),
-            container_id: Vec::new(),
-            container_aria_label: Vec::new(),
-            menu_class: b"menu".to_vec(),
-            menu_id: Vec::new(),
-            fallback: true,
-            before: Vec::new(),
-            after: Vec::new(),
-            link_before: Vec::new(),
-            link_after: Vec::new(),
-            items_wrap: b"<ul id=\"%1$s\" class=\"%2$s\">%3$s</ul>".to_vec(),
-            item_spacing: b"preserve".to_vec(),
-            depth: 0,
-            theme_location: Vec::new(),
-        }
+        NavMenuArgs::read(defaults())
     }
 }
 
 impl NavMenuArgs {
-    /// `wp_parse_args( $args, $defaults )` of a theme's arguments; `echo`
-    /// and keys `wp_nav_menu()` does not read are left out.
+    /// `wp_parse_args( $args, $defaults )`, an unknown `item_spacing` set
+    /// back to its default, then `wp_nav_menu_args`.
     pub fn parse(given: &Value) -> NavMenuArgs {
-        let mut args = NavMenuArgs::default();
+        let mut array = defaults();
         for (key, value) in given.as_array().unwrap_or_default() {
+            match array.iter_mut().find(|(known, _)| known == key) {
+                Some((_, known)) => *known = value.clone(),
+                None => array.push((key.clone(), value.clone())),
+            }
+        }
+        let spacing = Key::String(b"item_spacing".to_vec());
+        let known = |value: &Value| matches!(value, Value::String(s) if s == b"preserve" || s == b"discard");
+        for (_, value) in array
+            .iter_mut()
+            .filter(|(key, value)| *key == spacing && !known(value))
+        {
+            *value = Value::String(b"preserve".to_vec());
+        }
+        let filtered =
+            apply_filters_among("wp_nav_menu_args", Value::Array(array), &[], Vec::new());
+        NavMenuArgs::read(filtered.as_array().unwrap_or_default().to_vec())
+    }
+
+    /// The arguments `array` holds.
+    fn read(array: Vec<(Key, Value)>) -> NavMenuArgs {
+        let mut args = NavMenuArgs {
+            menu: Value::Null,
+            container: Vec::new(),
+            container_class: Vec::new(),
+            container_id: Vec::new(),
+            container_aria_label: Vec::new(),
+            menu_class: Vec::new(),
+            menu_id: Vec::new(),
+            fallback: false,
+            before: Vec::new(),
+            after: Vec::new(),
+            link_before: Vec::new(),
+            link_after: Vec::new(),
+            items_wrap: Vec::new(),
+            item_spacing: Vec::new(),
+            depth: 0,
+            theme_location: Vec::new(),
+            array: Vec::new(),
+        };
+        for (key, value) in &array {
             let bytes = value.to_php_string();
             match &key.to_php_string()[..] {
                 b"menu" => args.menu = value.clone(),
@@ -103,7 +164,43 @@ impl NavMenuArgs {
                 _ => {}
             }
         }
+        args.array = array;
         args
+    }
+
+    /// `(object) $args`, with `menu` the menu found when it was empty.
+    fn object(&self, menu: &Term) -> Value {
+        let mut properties = self.array.clone();
+        for (key, value) in &mut properties {
+            if key.to_php_string() == b"menu" && value.is_empty() {
+                *value = wp_term(menu);
+            }
+        }
+        Value::Object {
+            class: b"stdClass".to_vec(),
+            properties,
+        }
+    }
+}
+
+/// A menu as `WP_Term`, but `term_group` and `term_taxonomy_id`, not read.
+fn wp_term(menu: &Term) -> Value {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let properties = [
+        ("term_id", Value::Int(menu.id.cast_signed())),
+        ("name", text(&menu.name)),
+        ("slug", text(&menu.slug)),
+        ("taxonomy", text(b"nav_menu")),
+        ("description", text(&menu.description)),
+        ("parent", Value::Int(menu.parent.cast_signed())),
+        ("count", Value::Int(menu.count.cast_signed())),
+        ("filter", text(b"raw")),
+    ];
+    Value::Object {
+        class: b"WP_Term".to_vec(),
+        properties: properties
+            .map(|(name, value)| (Key::String(name.into()), value))
+            .into(),
     }
 }
 
@@ -179,11 +276,12 @@ fn menu(
     };
     let mut items = items.unwrap_or_default();
     let spacing = Spacing::of(args);
-    let container =
-        (args.container == b"div" || args.container == b"nav").then(|| container_tag(args, &menu));
+    let container = shows_container(args).then(|| container_tag(args, &menu));
     context::apply(site, request, &mut items);
+    let object = args.object(&menu);
     let mut walker = Walker {
         args,
+        object: &object,
         spacing,
         privacy_policy: privacy_policy_url(site),
         used: std::mem::take(&mut printed.items),
@@ -192,6 +290,9 @@ fn menu(
     printed.items = walker.used;
     let wrap_id = wrap_id(args, &menu, &printed.menus).ok_or(NotPorted)?;
     printed.menus.push(wrap_id.clone());
+    let walked = text_filter("wp_nav_menu_items", walked, &object);
+    let slugged = format!("wp_nav_menu_{}_items", String::from_utf8_lossy(&menu.slug));
+    let walked = text_filter(&slugged, walked, &object);
     if is_empty_string(&walked) {
         return Ok(None);
     }
@@ -209,10 +310,30 @@ fn menu(
         ],
     )
     .ok_or(NotPorted)?;
-    Ok(Some(match container {
+    let markup = match container {
         Some(open) => [open, wrapped, [b"</", &args.container[..], b">"].concat()].concat(),
         None => wrapped,
-    }))
+    };
+    Ok(Some(text_filter("wp_nav_menu", markup, &object)))
+}
+
+/// `apply_filters( $hook, $text, $args )` of the menu's markup.
+fn text_filter(hook: &str, text: Vec<u8>, args: &Value) -> Vec<u8> {
+    let filtered = apply_filters_among(hook, Value::String(text), &[args], Vec::new());
+    filtered.to_php_string()
+}
+
+/// Whether `container` is among `wp_nav_menu_container_allowedtags`.
+fn shows_container(args: &NavMenuArgs) -> bool {
+    if is_empty_string(&args.container) {
+        return false;
+    }
+    let tags = ["div", "nav"].map(|tag| Value::String(tag.as_bytes().to_vec()));
+    let tags = Value::Array((0..).zip(tags).map(|(n, tag)| (Key::Int(n), tag)).collect());
+    let allowed = apply_filters_among("wp_nav_menu_container_allowedtags", tags, &[], Vec::new());
+    let container = Value::String(args.container.clone());
+    let allowed = allowed.as_array().unwrap_or_default();
+    allowed.iter().any(|(_, tag)| *tag == container)
 }
 
 /// `wp_get_nav_menus()`: every menu, by name.
@@ -335,6 +456,8 @@ impl Spacing {
 /// `Walker_Nav_Menu` over one menu.
 struct Walker<'a> {
     args: &'a NavMenuArgs,
+    /// The arguments as its hooks are handed them.
+    object: &'a Value,
     spacing: Spacing,
     privacy_policy: Vec<u8>,
     /// The items whose `id` was printed.
@@ -415,7 +538,8 @@ impl Walker<'_> {
             let (_, under) = children.remove(at);
             let indent = self.spacing.indent(depth);
             let line = self.spacing.line;
-            out.extend([line, &indent, b"<ul class=\"sub-menu\">", line].concat());
+            let ul = self.start_lvl(depth);
+            out.extend([line, &indent, b"<ul", &ul, b">", line].concat());
             for child in &under {
                 self.element(child, children, max_depth, depth + 1, out);
             }
@@ -424,29 +548,73 @@ impl Walker<'_> {
         out.extend([&b"</li>"[..], self.spacing.line].concat());
     }
 
+    /// `Walker_Nav_Menu::start_lvl()`'s attributes.
+    fn start_lvl(&self, depth: usize) -> Vec<u8> {
+        let depth = Value::Int(i64::try_from(depth).unwrap_or(i64::MAX));
+        let args: [&dyn Any; 2] = [self.object, &depth];
+        let classes = apply_filters_among(
+            "nav_menu_submenu_css_class",
+            list(&[b"sub-menu"]),
+            &args,
+            Vec::new(),
+        );
+        let atts = attributes(&[("class", Value::String(implode(&classes)))]);
+        let atts = apply_filters_among("nav_menu_submenu_attributes", atts, &args, Vec::new());
+        build_atts(&atts)
+    }
+
     /// `Walker_Nav_Menu::start_el()`.
     fn start_el(&mut self, item: &NavMenuItem, depth: usize, out: &mut Vec<u8>) {
         let args = self.args;
-        let mut classes: Vec<&[u8]> = item.classes.iter().map(Vec::as_slice).collect();
+        let object = self.object;
+        let at = Value::Int(i64::try_from(depth).unwrap_or(i64::MAX));
+        // The item, the arguments and the depth, as most of its filters take them.
+        let given = || vec![item_object(item), object.clone(), at.clone()];
         let own = format!("menu-item-{}", item.id).into_bytes();
-        classes.push(&own);
-        classes.retain(|class| !is_empty_string(class));
+        let mut classes = Vec::new();
+        for (class, n) in item.classes.iter().chain([&own]).zip(0..) {
+            classes.push((Key::Int(n), Value::String(class.clone())));
+        }
+        classes.retain(|(_, class)| !class.is_empty());
         // `wp_nav_menu_remove_menu_item_has_children_class()`: none at the
         // depth printed last, which is every depth for -1.
         let last = i64::try_from(depth).is_ok_and(|depth| depth + 1 >= args.depth);
-        if args.depth != 0 && last {
-            classes.retain(|class| *class != b"menu-item-has-children");
-        }
-        // `_nav_menu_item_id_use_once()`.
-        let id = match self.used.contains(&item.id) {
-            true => Vec::new(),
-            false => own.clone(),
+        let remove = move |classes: Value| {
+            let mut all = classes.as_array().unwrap_or_default().to_vec();
+            if args.depth != 0 && last {
+                all.retain(|(_, class)| class.to_php_string() != b"menu-item-has-children");
+            }
+            Value::Array(all)
         };
-        self.used.push(item.id);
-        let li = [("id", id), ("class", classes.join(&b' '))];
+        let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(remove))];
+        let classes =
+            apply_filters_among_with("nav_menu_css_class", Value::Array(classes), given, core);
+        // `_nav_menu_item_id_use_once()`.
+        let used = &mut self.used;
+        let once = |id: Value| {
+            let first = !used.contains(&item.id);
+            used.push(item.id);
+            if first { id } else { Value::String(Vec::new()) }
+        };
+        let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(once))];
+        let id =
+            apply_filters_among_with("nav_menu_item_id", Value::String(own.clone()), given, core);
+        let not_empty = |value: Value| {
+            if value.is_empty() {
+                Value::String(Vec::new())
+            } else {
+                value
+            }
+        };
+        let li = attributes(&[
+            ("id", not_empty(id)),
+            ("class", not_empty(Value::String(implode(&classes)))),
+        ]);
+        let li = apply_filters_among_with("nav_menu_item_attributes", li, given, Vec::new());
         out.extend(self.spacing.indent(depth));
         out.extend([&b"<li"[..], &build_atts(&li), b">"].concat());
-        let title = title_filters(&item.title);
+        let filtered = title_filters(&item.title);
+        let title = text_with("nav_menu_item_title", filtered.clone(), given);
         let not_empty = |value: &[u8]| (!is_empty_string(value)).then(|| value.to_vec());
         let mut rel = not_empty(&item.xfn).unwrap_or_default();
         let url = item.url.as_deref().and_then(not_empty);
@@ -458,53 +626,138 @@ impl Walker<'_> {
         }
         let lower = |text: &[u8]| php_trim(&text.to_ascii_lowercase()).to_vec();
         let attr_title = lower(&item.attr_title);
-        let distinct = attr_title != lower(&item.title) && attr_title != lower(&title);
-        let a = [
-            ("target", not_empty(&item.target).unwrap_or_default()),
-            ("rel", rel),
-            ("href", url.unwrap_or_default()),
+        let distinct = [&item.title, &filtered, &title]
+            .iter()
+            .all(|title| attr_title != lower(title));
+        let text = |text: Vec<u8>| Value::String(text);
+        let a = attributes(&[
+            ("target", text(not_empty(&item.target).unwrap_or_default())),
+            ("rel", text(rel)),
+            ("href", text(url.unwrap_or_default())),
             (
                 "aria-current",
-                if item.current {
+                text(if item.current {
                     b"page".to_vec()
                 } else {
                     Vec::new()
-                },
+                }),
             ),
             (
                 "title",
-                not_empty(&item.attr_title)
-                    .filter(|_| distinct)
-                    .unwrap_or_default(),
+                text(
+                    not_empty(&item.attr_title)
+                        .filter(|_| distinct)
+                        .unwrap_or_default(),
+                ),
             ),
-        ];
-        out.extend(
-            [
-                &args.before[..],
-                b"<a",
-                &build_atts(&a),
-                b">",
-                &args.link_before,
-                &title,
-                &args.link_after,
-                b"</a>",
-                &args.after,
-            ]
-            .concat(),
-        );
+        ]);
+        let a = apply_filters_among_with("nav_menu_link_attributes", a, given, Vec::new());
+        let output = [
+            &args.before[..],
+            b"<a",
+            &build_atts(&a),
+            b">",
+            &args.link_before,
+            &title,
+            &args.link_after,
+            b"</a>",
+            &args.after,
+        ]
+        .concat();
+        let start = || vec![item_object(item), at.clone(), object.clone()];
+        out.extend(text_with("walker_nav_menu_start_el", output, start));
     }
 }
 
-/// `Walker_Nav_Menu::build_atts()`: the attributes that are not empty,
-/// `href` through `esc_url()` and the rest through `esc_attr()`.
-fn build_atts(atts: &[(&str, Vec<u8>)]) -> Vec<u8> {
+/// A string filter of the walker's, with `args`.
+fn text_with(hook: &str, text: Vec<u8>, args: impl FnOnce() -> Vec<Value>) -> Vec<u8> {
+    apply_filters_among_with(hook, Value::String(text), args, Vec::new()).to_php_string()
+}
+
+/// A list of strings, keyed from 0.
+fn list(items: &[&[u8]]) -> Value {
+    Value::Array(
+        (0..)
+            .zip(items)
+            .map(|(n, item)| (Key::Int(n), Value::String(item.to_vec())))
+            .collect(),
+    )
+}
+
+/// An array of attributes by name.
+fn attributes(atts: &[(&str, Value)]) -> Value {
+    Value::Array(
+        atts.iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value.clone()))
+            .collect(),
+    )
+}
+
+/// `implode( ' ', $classes )`.
+fn implode(classes: &Value) -> Vec<u8> {
+    let classes = classes.as_array().unwrap_or_default().iter();
+    let classes: Vec<Vec<u8>> = classes.map(|(_, class)| class.to_php_string()).collect();
+    classes.join(&b' ')
+}
+
+/// The item as `Walker_Nav_Menu`'s filters are handed it: its post, then
+/// the fields `wp_setup_nav_menu_item()` and the context set, in order.
+fn item_object(item: &NavMenuItem) -> Value {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let url = item.url.as_deref().map_or(Value::Bool(false), text);
+    let mut properties = wp_post_fields(&item.post);
+    let mut add = |name: &str, value: Value| properties.push((Key::String(name.into()), value));
+    add("db_id", Value::Int(item.id.cast_signed()));
+    add("menu_item_parent", text(&item.menu_item_parent));
+    add("object_id", text(&item.object_id));
+    add("object", text(&item.object));
+    add("type", text(&item.kind));
+    let (label, title) = (text(&item.type_label), text(&item.title));
+    let set = match item.kind.as_slice() {
+        b"post_type_archive" => [("title", title), ("type_label", label), ("url", url)],
+        b"custom" => [("type_label", label), ("title", title), ("url", url)],
+        _ => [("type_label", label), ("url", url), ("title", title)],
+    };
+    for (name, value) in set {
+        add(name, value);
+    }
+    add("target", text(&item.target));
+    add("attr_title", text(&item.attr_title));
+    add("description", text(&item.description));
+    let classes: Vec<&[u8]> = item.classes.iter().map(Vec::as_slice).collect();
+    add("classes", list(&classes));
+    add("xfn", text(&item.xfn));
+    add("current", Value::Bool(item.current));
+    add(
+        "current_item_ancestor",
+        Value::Bool(item.current_item_ancestor),
+    );
+    add("current_item_parent", Value::Bool(item.current_item_parent));
+    Value::Object {
+        class: b"WP_Post".to_vec(),
+        properties,
+    }
+}
+
+/// `Walker_Nav_Menu::build_atts()`: the scalar attributes that are neither
+/// false nor empty, `href` through `esc_url()` and the rest `esc_attr()`.
+fn build_atts(atts: &Value) -> Vec<u8> {
     let mut out = Vec::new();
-    for (name, value) in atts.iter().filter(|(_, value)| !value.is_empty()) {
-        let value = match *name {
-            "href" => esc_url(value),
-            _ => esc_attr(value).into_bytes(),
+    for (name, value) in atts.as_array().unwrap_or_default() {
+        let scalar = matches!(
+            value,
+            Value::Bool(true) | Value::Int(_) | Value::Float(_) | Value::String(_)
+        );
+        let value = value.to_php_string();
+        if !scalar || value.is_empty() {
+            continue;
+        }
+        let name = name.to_php_string();
+        let value = match &name[..] {
+            b"href" => esc_url(&value),
+            _ => esc_attr(&value).into_bytes(),
         };
-        out.extend([b" ", name.as_bytes(), b"=\"", &value, b"\""].concat());
+        out.extend([b" ", &name[..], b"=\"", &value, b"\""].concat());
     }
     out
 }

@@ -9,6 +9,32 @@ fn text(value: Option<&Value>) -> String {
     String::from_utf8_lossy(&value.map(Value::to_php_string).unwrap_or_default()).into_owned()
 }
 
+/// An extension whose `wp_robots` callback, after core's, empties the directives.
+struct Emptied;
+
+impl hyscribe_model::hooks::Dispatch for Emptied {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "wp_robots"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn filtering(
+        &self,
+        _: &str,
+        value: Value,
+        _: &[Value],
+        core: &mut dyn FnMut(Option<i32>, Value) -> Value,
+    ) -> Value {
+        core(None, value);
+        Value::Array(Vec::new())
+    }
+}
+
 /// Every scenario of `reference/head/modules.php`: the import map, the
 /// modules printed in the head and the preloads.
 #[test]
@@ -284,10 +310,18 @@ fn head_links_match_php() {
         )
     );
 
-    // Directives an extension answers that are not an array print no tag.
+    // Directives an extension answers that are not an array are not taken.
     let answers = [("wp_robots", Value::Int(1))];
     let (head, _) =
         hyscribe_testkit::hooks::recorded(&answers, || head_for(&private, &Request::default()));
+    assert!(
+        head.contains("<meta name='robots' content='noindex, nofollow' />\n"),
+        "{head}"
+    );
+
+    // An extension after core's callbacks that leaves no directive: no tag.
+    let emptied: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = std::sync::Arc::new(Emptied);
+    let head = hyscribe_model::hooks::scoped(&emptied, || head_for(&private, &Request::default()));
     assert!(!head.contains("name='robots'"), "{head}");
 
     let closed = site(Vec::new(), true);

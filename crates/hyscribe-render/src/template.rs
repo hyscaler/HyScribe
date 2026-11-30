@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use hyscribe_html::{Attribute, TagProcessor};
 use hyscribe_kses::{esc_html, esc_url};
-use hyscribe_phpser::{Value, is_empty_string, lookup, php_trim};
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
+use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
 
 use crate::bindings::{computed_attributes, replace_html};
 use crate::blocks::{Block, parse_blocks};
@@ -505,15 +506,46 @@ impl Renderer<'_> {
         for id in types.map_or(&[][..], |t| &t.view_script_modules) {
             self.assets.enqueue_module(id);
         }
+        // The parsed block the filters are handed, with `parentLayout` as
+        // `wp_add_parent_layout_to_parsed_block()` adds it.
+        let parent_layout = self.parent_layout.clone();
+        let parsed = || {
+            let mut parsed = block.to_php();
+            if let (Value::Array(fields), Some(layout)) = (&mut parsed, &parent_layout) {
+                fields.push((Key::String(b"parentLayout".to_vec()), layout.clone()));
+            }
+            vec![parsed]
+        };
+        let supports = |html: Value| Value::String(self.supports(block, html.to_php_string()));
+        let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(supports))];
+        let html = apply_filters_among_with("render_block", Value::String(html), parsed, core);
+        let named = format!("render_block_{}", block.name.as_deref().unwrap_or_default());
+        let own = |html: Value| Value::String(self.own_filters(block, html.to_php_string()));
+        let core: Vec<CoreFilter<'_>> = vec![(10, Box::new(own))];
+        let html = apply_filters_among_with(&named, html, parsed, core).to_php_string();
+        if root_interactive {
+            self.in_interactive = false;
+            return process_directives(&html);
+        }
+        html
+    }
+
+    /// Core's `render_block` callbacks: the block supports'.
+    fn supports(&mut self, block: &Block, html: Vec<u8>) -> Vec<u8> {
         let html = elements_class(html, block);
         let html = self.layout(block, html);
         let html = crate::dimensions::dimensions(html, block);
         let html = self.duotone(block, html);
         // The block visibility support hides a block set not to show.
+        let types = block.name.as_deref().and_then(block_type);
         let hidden = types.is_some() && !visible(block);
         let html = if hidden { Vec::new() } else { html };
-        let html = variation_class(html, block);
-        let html = match block.name.as_deref() {
+        variation_class(html, block)
+    }
+
+    /// Core's `render_block_{$name}` callbacks.
+    fn own_filters(&self, block: &Block, html: Vec<u8>) -> Vec<u8> {
+        match block.name.as_deref() {
             Some("core/paragraph") => paragraph_class(&html),
             Some("core/group") if self.without_theme_json => {
                 let attributes = Value::Array(block.attrs.clone().unwrap_or_default());
@@ -521,12 +553,7 @@ impl Renderer<'_> {
             }
             Some("core/details") => details_images(&html, block),
             _ => html,
-        };
-        if root_interactive {
-            self.in_interactive = false;
-            return process_directives(&html);
         }
-        html
     }
 
     /// Renders without a synced pattern's overrides in context.

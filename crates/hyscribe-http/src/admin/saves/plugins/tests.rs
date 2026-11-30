@@ -745,6 +745,73 @@ fn content_cut(page: &str) -> String {
     page.get(start..end).unwrap_or_default().to_string()
 }
 
+/// What `reference/plugins/values-golden.sh` deletes of `values.sql`.
+const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; \
+    DELETE FROM wp_postmeta WHERE meta_id BETWEEN 7301 AND 7335; \
+    DELETE FROM wp_terms WHERE term_id = 7301; DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id = 7301; \
+    DELETE FROM wp_term_relationships WHERE object_id BETWEEN 7301 AND 7306; \
+    UPDATE wp_term_taxonomy SET count = count - 1 WHERE term_taxonomy_id = 1";
+
+/// Runs `sql` on the database `config` names.
+async fn raw_sql(config: &hyscribe_config::Database, sql: &str) {
+    use sqlx::{Connection as _, Executor as _};
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())))
+        .await
+        .unwrap();
+}
+
+/// What `reference/plugins/values-golden.sh` keeps of a page: the plugin's
+/// `<!--ext-...-->` comments, the images and the password forms, in order.
+#[allow(clippy::string_slice)]
+fn marks(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut at = 0;
+    loop {
+        let rest = &page[at..];
+        let starts = [("<!--ext-", "-->"), ("<img ", ">"), ("<form ", "</form>")];
+        let next = starts
+            .iter()
+            .filter_map(|(start, end)| Some((rest.find(start)?, *end)))
+            .min();
+        let Some((start, end)) = next else {
+            break;
+        };
+        let tag = &rest[start..];
+        let len = tag.find(end).map_or(tag.len(), |len| len + end.len());
+        let opening = &tag[..tag.find('>').unwrap_or(tag.len())];
+        if !tag.starts_with("<form ") || opening.contains("post-password-form") {
+            found.push(&tag[..len]);
+            at += start + len;
+        } else {
+            at += start + 1;
+        }
+    }
+    found.join("\n")
+}
+
+/// `reference/plugins/values-golden.sh`'s marks of each page, by path.
+fn php_values() -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-values.tsv");
+    let rows = golden
+        .lines()
+        .filter_map(|line| line.strip_prefix("page\t"));
+    rows.map(|row| {
+        let (path, hex) = row.split_once('\t').unwrap();
+        (
+            path.to_string(),
+            String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap(),
+        )
+    })
+    .collect()
+}
+
 /// The test extension installed and activated changes the front end and
 /// hs-admin as its hooks say, as the plugin it stands in for changes PHP's
 /// (the head hooks over the default install's pages and a feed too),
@@ -907,6 +974,18 @@ async fn the_extension_runs_as_its_hooks_say() {
     for path in pages {
         assert_eq!(front(path).await, php_body("x16context", path), "{path}");
     }
+    // Hooks whose values are arrays or objects, over more content.
+    let values = include_str!("../../../../../../reference/plugins/values.sql");
+    raw_sql(&config, values).await;
+    hooks("values").await;
+    let mut marked = 0;
+    for (path, php) in php_values() {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(marks(&page), php, "{path}");
+        marked += 1;
+    }
+    assert_eq!(marked, 3);
+    raw_sql(&config, VALUES_GONE).await;
     hooks("trap").await;
     for _ in 0..3 {
         assert_eq!(front("/").await, php_body("x13fail", "/"));

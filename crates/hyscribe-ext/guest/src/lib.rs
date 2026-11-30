@@ -109,6 +109,19 @@ hyscribe_sdk::callbacks! {
         Parsed => parsed,
         Superglobals => superglobals_round,
         Form => form_route,
+        Block => block,
+        SiteTitle => site_title,
+        PasswordForm => password_form,
+        ImageAttributes => image_attributes,
+        MenuArgs => menu_args,
+        MenuClasses => menu_classes,
+        MenuItemId => menu_item_id,
+        MenuTitle => menu_title,
+        LinkAttributes => link_attributes,
+        StartEl => start_el,
+        SubmenuClasses => submenu_classes,
+        MenuItems => menu_items,
+        Menu => menu,
     }
 }
 
@@ -402,6 +415,222 @@ fn robots_last(args: Vec<Value>) -> Answer {
     head_answer(args, |_, robots| {
         with_members(robots, "\"ext-last\":\"yes\",\"ext-off\":false")
     })
+}
+
+/// Whether `ext_hooks` is `values`: the hooks whose values are arrays or
+/// objects mark the page with what they were handed, as JSON.
+fn values_on() -> bool {
+    switched().as_deref() == Some("values")
+}
+
+/// The JSON of the first member named `name` in `json`, at any depth.
+fn member<'a>(json: &'a str, name: &str) -> &'a str {
+    let key = format!("{}:", json::string(name));
+    let rest = json.find(&key).map_or("", |at| &json[at + key.len()..]);
+    let (mut depth, mut quoted, mut escaped) = (0u32, false, false);
+    for (at, c) in rest.char_indices() {
+        let end = match c {
+            _ if escaped => {
+                escaped = false;
+                continue;
+            }
+            '\\' if quoted => {
+                escaped = true;
+                continue;
+            }
+            '"' => {
+                quoted = !quoted;
+                !quoted && depth == 0
+            }
+            _ if quoted => continue,
+            '{' | '[' => {
+                depth += 1;
+                continue;
+            }
+            '}' | ']' if depth > 0 => {
+                depth -= 1;
+                depth == 0
+            }
+            '}' | ']' | ',' if depth == 0 => return &rest[..at],
+            _ => continue,
+        };
+        if end {
+            return &rest[..=at];
+        }
+    }
+    rest
+}
+
+/// The hook's value, or `on` with it and its arguments while `values` is on.
+fn valued(args: Vec<Value>, on: impl FnOnce(Value, &[Value]) -> Answer) -> Answer {
+    let mut args = args.into_iter();
+    let value = args.next().unwrap_or(Value::Null);
+    let rest: Vec<Value> = args.collect();
+    if values_on() {
+        on(value, &rest)
+    } else {
+        Ok(value)
+    }
+}
+
+fn json_of(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Json(json)) => json.clone(),
+        Some(Value::Text(text)) => json::string(text).replace('/', "\\/"),
+        Some(Value::Int(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => "null".into(),
+    }
+}
+
+fn appended(value: Value, more: &str) -> Answer {
+    match value {
+        Value::Text(text) => Ok(Value::Text(text + more)),
+        value => Ok(value),
+    }
+}
+
+/// `json` with `more` added to the text of its member `name`.
+fn with_more(json: &str, name: &str, more: &str) -> String {
+    let member = format!("{}:{}", json::string(name), self::member(json, name));
+    let added = member
+        .strip_suffix('"')
+        .map(|text| format!("{text}{more}\""));
+    json.replacen(&member, &added.unwrap_or(member.clone()), 1)
+}
+
+/// `render_block`: a post title's block, as JSON, after it.
+fn block(args: Vec<Value>) -> Answer {
+    valued(args, |content, args| {
+        let block = json_of(args.first());
+        if member(&block, "blockName") == "\"core\\/post-title\"" {
+            appended(content, &format!("<!--ext-block:{block}-->"))
+        } else {
+            Ok(content)
+        }
+    })
+}
+
+fn site_title(args: Vec<Value>) -> Answer {
+    valued(args, |content, _| {
+        appended(content, "<!--ext-site-title-->")
+    })
+}
+
+/// `the_password_form`: the post's ID and title, and the message.
+fn password_form(args: Vec<Value>) -> Answer {
+    valued(args, |output, args| {
+        let post = json_of(args.first());
+        let marked = format!(
+            "<!--ext-password:{}{}{}-->",
+            member(&post, "ID"),
+            member(&post, "post_title"),
+            json_of(args.get(1))
+        );
+        appended(output, &marked)
+    })
+}
+
+/// `wp_get_attachment_image_attributes`: a class, the size and the
+/// attachment's type, and a width of its own.
+fn image_attributes(args: Vec<Value>) -> Answer {
+    valued(args, |attr, args| {
+        let Value::Json(attr) = attr else {
+            return Ok(attr);
+        };
+        let attr = with_more(&attr, "class", " ext");
+        let attachment = json_of(args.first());
+        let ext = json_of(args.get(1)) + member(&attachment, "post_mime_type");
+        let added = format!("\"data-ext\":{},\"width\":\"640\"", json::string(&ext));
+        with_members(Value::Json(attr), &added)
+    })
+}
+
+/// `wp_nav_menu_args`: a class of its own on the menu.
+fn menu_args(args: Vec<Value>) -> Answer {
+    valued(args, |args, _| {
+        let Value::Json(args) = args else {
+            return Ok(args);
+        };
+        Ok(Value::Json(with_more(&args, "menu_class", " ext-menu")))
+    })
+}
+
+/// `nav_menu_css_class`: the depth, the item's type and the menu's class.
+fn menu_classes(args: Vec<Value>) -> Answer {
+    valued(args, |_, args| {
+        let (item, menu) = (json_of(args.first()), json_of(args.get(1)));
+        let depth = json_of(args.get(2));
+        let classes = format!(
+            "[\"ext-{depth}\",{},{}]",
+            member(&item, "type"),
+            member(&menu, "menu_class")
+        );
+        Ok(Value::Json(classes))
+    })
+}
+
+fn menu_item_id(args: Vec<Value>) -> Answer {
+    valued(args, |id, _| match id {
+        Value::Text(id) => text(format!("ext-{id}")),
+        id => Ok(id),
+    })
+}
+
+/// `nav_menu_item_title`: the item's type label after it.
+fn menu_title(args: Vec<Value>) -> Answer {
+    valued(args, |title, args| {
+        appended(title, member(&json_of(args.first()), "type_label"))
+    })
+}
+
+/// `nav_menu_link_attributes`: what the item links to and whether it is current.
+fn link_attributes(args: Vec<Value>) -> Answer {
+    valued(args, |atts, args| {
+        let item = json_of(args.first());
+        let ext = ["object_id", "url", "current"].map(|name| member(&item, name));
+        let added = format!("\"data-ext\":{}", json::string(&ext.concat()));
+        with_members(atts, &added)
+    })
+}
+
+/// `walker_nav_menu_start_el`: the depth, the item's order and the menu.
+fn start_el(args: Vec<Value>) -> Answer {
+    valued(args, |output, args| {
+        let item = json_of(args.first());
+        let marked = format!(
+            "<!--ext-start:{}{}{}-->",
+            json_of(args.get(1)),
+            member(&item, "menu_order"),
+            member(&json_of(args.get(2)), "menu")
+        );
+        appended(output, &marked)
+    })
+}
+
+/// `nav_menu_submenu_css_class`: a class naming the depth.
+fn submenu_classes(args: Vec<Value>) -> Answer {
+    valued(args, |classes, args| match classes {
+        Value::Json(classes) => {
+            let open = classes.strip_suffix(']').unwrap_or("[");
+            let comma = if open == "[" { "" } else { "," };
+            let depth = json_of(args.get(1));
+            Ok(Value::Json(format!("{open}{comma}\"ext-sub-{depth}\"]")))
+        }
+        classes => Ok(classes),
+    })
+}
+
+/// `wp_nav_menu_items`: an item showing the menu's depth.
+fn menu_items(args: Vec<Value>) -> Answer {
+    valued(args, |items, args| {
+        let depth = member(&json_of(args.first()), "depth").to_string();
+        appended(items, &format!("<li>{depth}</li>"))
+    })
+}
+
+fn menu(args: Vec<Value>) -> Answer {
+    valued(args, |menu, _| appended(menu, "<!--ext-menu-->"))
 }
 
 /// What the page context and the host's escaping answer on this page
@@ -1535,7 +1764,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 48] = [
+const FILTERS: [(&str, Cb, i32, u32); 61] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -1584,6 +1813,24 @@ const FILTERS: [(&str, Cb, i32, u32); 48] = [
     ("ext_posts", Cb::Posts, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
+    ("render_block", Cb::Block, 10, 2),
+    ("render_block_core/site-title", Cb::SiteTitle, 10, 1),
+    ("the_password_form", Cb::PasswordForm, 10, 3),
+    (
+        "wp_get_attachment_image_attributes",
+        Cb::ImageAttributes,
+        10,
+        3,
+    ),
+    ("wp_nav_menu_args", Cb::MenuArgs, 10, 1),
+    ("nav_menu_css_class", Cb::MenuClasses, 10, 4),
+    ("nav_menu_item_id", Cb::MenuItemId, 10, 1),
+    ("nav_menu_item_title", Cb::MenuTitle, 10, 2),
+    ("nav_menu_link_attributes", Cb::LinkAttributes, 10, 2),
+    ("walker_nav_menu_start_el", Cb::StartEl, 10, 4),
+    ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
+    ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
+    ("wp_nav_menu", Cb::Menu, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

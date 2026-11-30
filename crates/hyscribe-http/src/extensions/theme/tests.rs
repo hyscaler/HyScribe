@@ -880,6 +880,61 @@ async fn a_page_fails_with_its_first_database_error() {
     assert_eq!(fault.to_string(), "the theme failed: Timeout");
 }
 
+/// The site over `db` with the test theme installed in `dir` and approved,
+/// and the plugins folder `dir` has: the site and the theme's folder.
+async fn with_test_theme(db: &Database, dir: &std::path::Path) -> (Arc<Site>, std::path::PathBuf) {
+    let (plugins, themes) = (dir.join("plugins"), dir.join("themes"));
+    let folder = themes.join("hyscribe-theme");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&plugins).unwrap();
+    let manifest = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
+    let component = crate::extensions::tests::guest::theme();
+    std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
+    let found = hyscribe_ext::installed::theme(&themes, "hyscribe-theme", "hyscribe-theme");
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let site = site_on(db, "").await;
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let writer = hyscribe_db::Writer::open(db, hyscribe_config::Mode::Primary).await;
+    let site = site.with_writer(writer.unwrap());
+    (Arc::new(site.with_extensions(&plugins, &themes)), folder)
+}
+
+/// Over `reference/plugins/values.sql`, the theme's front page prints the
+/// menus as `reference/plugins/values-golden.sh` recorded them from PHP.
+#[tokio::test(flavor = "multi_thread")]
+async fn menus_reach_the_extensions_as_php_hands_them() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = content_db(include_str!("../../../../../reference/plugins/values.sql")).await;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'values', 'auto')";
+    conn.execute(sqlx::raw_sql(active)).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let page = crate::admin::tests::page_of(served(&site, "/").await).await;
+    let golden = include_str!("../../../tests/golden/extension-values.tsv");
+    let menus = golden
+        .lines()
+        .find_map(|line| line.strip_prefix("menus\t/\t"))
+        .unwrap();
+    let menus = String::from_utf8(hyscribe_testkit::unhex(menus)).unwrap();
+    assert!(page.ends_with(&format!("{menus}</body>")), "{page}");
+}
+
 /// The front end's answer to `uri`, over the site as the database has it.
 async fn served(site: &Arc<Site>, uri: &str) -> axum::response::Response {
     use tower::ServiceExt;
@@ -922,21 +977,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
         INSERT INTO wp_term_relationships (object_id, term_taxonomy_id) VALUES (9701, 9701)";
     conn.execute(sqlx::raw_sql(user)).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
-    let folder = themes.join("hyscribe-theme");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::create_dir_all(&plugins).unwrap();
-    let manifest = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
-    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
-    let component = crate::extensions::tests::guest::theme();
-    std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
-    let found = hyscribe_ext::installed::theme(&themes, "hyscribe-theme", "hyscribe-theme");
-    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
-    let site = site_on(&db, "").await;
-    let site = Arc::try_unwrap(site).ok().unwrap();
-    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
-    let site = site.with_writer(writer.unwrap());
-    let site = Arc::new(site.with_extensions(&plugins, &themes));
+    let (site, folder) = with_test_theme(&db, dir.path()).await;
     let running = crate::extensions::request(&site, false).unwrap();
     assert_eq!(format!("{running:?}"), "Running");
     let response = served(&site, "/").await;

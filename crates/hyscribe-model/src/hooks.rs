@@ -13,7 +13,8 @@
 //! blocking thread. An action that prints runs core's callbacks among the
 //! extensions' by priority, and an extension's callback prints the string
 //! it answers there (ADR 0023's 2026-11-23 amendment); a filter core has
-//! callbacks on runs them among the extensions' the same way.
+//! callbacks on runs them among the extensions' the same way, and keeps a
+//! value whose answer is of another type, an array's that is not an array.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -384,9 +385,38 @@ pub fn do_action_printing(hook: &str, args: &[&dyn Any], mut core: Vec<Core<'_>>
     }
 }
 
-/// `apply_filters( $hook, $value )` over core's callbacks `core` and the
-/// extensions', by priority, core's first at the same priority.
-pub fn apply_filters_among(hook: &str, value: Value, mut core: Vec<CoreFilter<'_>>) -> Value {
+/// `apply_filters( $hook, $value, ...$args )` over `core` and the extensions'
+/// callbacks, core's first at a priority; an answer of another type is not taken.
+pub fn apply_filters_among(
+    hook: &str,
+    value: Value,
+    args: &[&dyn Any],
+    core: Vec<CoreFilter<'_>>,
+) -> Value {
+    let given = args
+        .iter()
+        .map(|arg| to_php(*arg))
+        .collect::<Option<Vec<_>>>();
+    filters_among(hook, value, || given, core)
+}
+
+/// [`apply_filters_among`] with arguments that are made only when an
+/// extension has a callback on `hook`.
+pub fn apply_filters_among_with(
+    hook: &str,
+    value: Value,
+    args: impl FnOnce() -> Vec<Value>,
+    core: Vec<CoreFilter<'_>>,
+) -> Value {
+    filters_among(hook, value, || Some(args()), core)
+}
+
+fn filters_among(
+    hook: &str,
+    value: Value,
+    args: impl FnOnce() -> Option<Vec<Value>>,
+    mut core: Vec<CoreFilter<'_>>,
+) -> Value {
     core.sort_by_key(|(priority, _)| *priority);
     let mut core = core.into_iter().peekable();
     let mut run = |upto: Option<i32>, mut value: Value| {
@@ -395,10 +425,19 @@ pub fn apply_filters_among(hook: &str, value: Value, mut core: Vec<CoreFilter<'_
         }
         value
     };
-    match attached(hook) {
-        Some(dispatch) => dispatch.filtering(hook, value, &[], &mut run),
-        None => run(None, value),
-    }
+    let crossing = attached(hook).and_then(|dispatch| Some((dispatch, args()?)));
+    let Some((dispatch, given)) = crossing else {
+        return run(None, value);
+    };
+    let mut kept = value.clone();
+    let mut step = |upto: Option<i32>, answer: Value| {
+        if std::mem::discriminant(&answer) == std::mem::discriminant(&kept) {
+            kept = answer;
+        }
+        kept = run(upto, std::mem::take(&mut kept));
+        kept.clone()
+    };
+    dispatch.filtering(hook, value, &given, &mut step)
 }
 
 #[cfg(test)]

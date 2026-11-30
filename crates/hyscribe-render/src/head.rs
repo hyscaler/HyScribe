@@ -266,7 +266,7 @@ impl Head<'_> {
             )
         })
         .collect();
-        let robots = apply_filters_among("wp_robots", Value::Array(Vec::new()), core);
+        let robots = apply_filters_among("wp_robots", Value::Array(Vec::new()), &[], core);
         let content: Vec<Vec<u8>> = robots
             .as_array()
             .unwrap_or_default()

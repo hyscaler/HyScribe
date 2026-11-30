@@ -359,25 +359,88 @@ impl Dispatch for Appending {
 
 #[test]
 fn filters_run_core_among_the_extensions_by_priority() {
-    let filtered = apply_filters_among("wp_robots", text(""), core_filters());
+    let filtered = apply_filters_among("wp_robots", text(""), &[], core_filters());
     assert_eq!(filtered, text("c1c10ac10bc99"));
     let dispatch: Arc<dyn Dispatch> = Arc::new(Appending);
     let filtered = scoped(&dispatch, || {
-        apply_filters_among("wp_robots", text(""), core_filters())
+        apply_filters_among("wp_robots", text(""), &[], core_filters())
     });
     assert_eq!(filtered, text("c1c10ac10b[ext10][ext20]c99"));
     let unattached = scoped(&dispatch, || {
-        apply_filters_among("unattached", text(""), core_filters())
+        apply_filters_among("unattached", text(""), &[], core_filters())
     });
     assert_eq!(unattached, text("c1c10ac10bc99"));
     // A dispatcher that runs no core filters of its own: core's after.
     let (fixed, dispatch) = fixed(text("ext"));
     let filtered = scoped(&dispatch, || {
-        apply_filters_among("document_title", text("t"), core_filters())
+        apply_filters_among("document_title", text("t"), &[], core_filters())
     });
     assert_eq!(filtered, text("extc1c10ac10bc99"));
     let fired = ("document_title".to_string(), text("t"), Vec::new());
     assert_eq!(seen(&fixed), [fired]);
+}
+
+#[test]
+fn filters_among_core_keep_a_value_whose_answer_is_of_another_type() {
+    let classes = texts(&["a"]);
+    // An array answered for an array, with the arguments it is handed.
+    let (answering, dispatch) = fixed(texts(&["b"]));
+    let filtered = scoped(&dispatch, || {
+        apply_filters_among("nav_menu_css_class", classes.clone(), &[&3_i64], Vec::new())
+    });
+    assert_eq!(filtered, texts(&["b"]));
+    let fired = (
+        "nav_menu_css_class".into(),
+        classes.clone(),
+        vec![Value::Int(3)],
+    );
+    assert_eq!(seen(&answering), [fired]);
+    // Text for an array, before core's filter and after it.
+    let core = || -> Vec<CoreFilter<'static>> {
+        let add = |value: Value| {
+            let mut all = value.as_array().unwrap_or_default().to_vec();
+            all.push((Key::Int(1), text("c")));
+            Value::Array(all)
+        };
+        vec![(10, Box::new(add))]
+    };
+    let added = texts(&["a", "c"]);
+    let (_, dispatch) = fixed(text("b"));
+    let filtered = scoped(&dispatch, || {
+        apply_filters_among("nav_menu_css_class", classes.clone(), &[], core())
+    });
+    assert_eq!(filtered, added);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Appending);
+    let filtered = scoped(&dispatch, || {
+        apply_filters_among("nav_menu_css_class", classes.clone(), &[], core())
+    });
+    assert_eq!(filtered, added);
+    // An argument that does not cross runs core's alone.
+    let filtered = scoped(&dispatch, || {
+        apply_filters_among("document_title", text("t"), &[&1_u8], core_filters())
+    });
+    assert_eq!(filtered, text("tc1c10ac10bc99"));
+    // Arguments made only for a hook an extension is on.
+    let (answering, dispatch) = fixed(text("b"));
+    let made = std::cell::Cell::new(0);
+    let args = || {
+        made.set(made.get() + 1);
+        vec![Value::Int(7)]
+    };
+    let filtered = scoped(&dispatch, || {
+        [
+            apply_filters_among_with("unattached", text("a"), args, Vec::new()),
+            apply_filters_among_with("render_block", text("a"), args, Vec::new()),
+        ]
+    });
+    assert_eq!(filtered, [text("a"), text("b")]);
+    assert_eq!(
+        apply_filters_among_with("render_block", text("a"), args, Vec::new()),
+        text("a")
+    );
+    assert_eq!(made.get(), 1);
+    let fired = ("render_block".to_string(), text("a"), vec![Value::Int(7)]);
+    assert_eq!(seen(&answering), [fired]);
 }
 
 #[test]

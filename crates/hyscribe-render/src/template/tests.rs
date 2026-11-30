@@ -325,6 +325,65 @@ fn layout_classes_go_on_the_inner_wrapper() {
     assert!(html.starts_with(r#"<div class="wp-block-group"><div class="wp-block-group__inner-container is-layout-flex "#), "{html}");
 }
 
+/// Both block filters run after core's support callbacks, `parentLayout` in
+/// the parsed block below a layout; an answer that is not text is not taken.
+#[test]
+fn blocks_are_filtered_with_their_parsed_block() {
+    let theme = twentytwentyfive();
+    let markup = r#"<!-- wp:group {"layout":{"type":"flex"}} --><div class="wp-block-group"><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph --></div><!-- /wp:group -->freeform"#;
+    let answers = [(
+        "render_block_core/paragraph",
+        Value::String(b"<p>y</p>".to_vec()),
+    )];
+    let (html, fired) = hyscribe_testkit::hooks::recorded(&answers, || render(&theme, markup));
+    // Core's paragraph class comes after an extension at 10 here, as the
+    // recorder runs core's callbacks last.
+    assert!(
+        html.contains("<p class=\"wp-block-paragraph\">y</p></div>freeform"),
+        "{html}"
+    );
+    let hooks: Vec<&str> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
+    let expected = [
+        "render_block",
+        "render_block_core/paragraph",
+        "render_block",
+        "render_block_core/group",
+        "render_block",
+        "render_block_",
+    ];
+    assert_eq!(
+        hooks
+            .iter()
+            .filter(|hook| hook.starts_with("render_block"))
+            .copied()
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let (_, value, args) = fired
+        .iter()
+        .find(|(hook, ..)| hook == "render_block")
+        .unwrap();
+    assert_eq!(value, &Value::String(b"<p>x</p>".to_vec()));
+    let layout = args[0]
+        .get_str("parentLayout")
+        .and_then(|layout| layout.get_str("type"));
+    assert_eq!(layout, Some(&Value::String(b"flex".to_vec())));
+    let group = fired
+        .iter()
+        .find(|(hook, ..)| hook == "render_block_core/group")
+        .unwrap();
+    assert_eq!(group.2[0].get_str("parentLayout"), None);
+    assert!(
+        group
+            .1
+            .to_php_string()
+            .starts_with(b"<div class=\"wp-block-group is-layout-flex")
+    );
+    let answers = [("render_block", Value::Int(1))];
+    let (kept, _) = hyscribe_testkit::hooks::recorded(&answers, || render(&theme, markup));
+    assert_eq!(kept, render(&theme, markup));
+}
+
 /// HTTP requests render on 2 MiB worker stacks.
 #[test]
 fn the_deepest_blocks_fit_a_worker_stack() {

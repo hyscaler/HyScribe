@@ -208,19 +208,18 @@ fn prepare(
     let mut entries: Vec<(u64, Vec<(&str, Value)>)> = Vec::new();
     let mut current_id: Option<u64> = None;
     for revision in &revisions {
-        author = match authors.iter().find(|(id, _)| *id == revision.author) {
-            Some((_, known)) => known.clone(),
-            None => {
-                let user = site.userdata(revision.author)?;
-                let avatar = user_avatar(&|name| site.option(name), &user, 32);
-                let known = object(vec![
-                    ("id", Value::Int(revision.author.cast_signed())),
-                    ("avatar", string(avatar)),
-                    ("name", string(user.display_name)),
-                ]);
-                authors.push((revision.author, known.clone()));
-                known
-            }
+        author = if let Some((_, known)) = authors.iter().find(|(id, _)| *id == revision.author) {
+            known.clone()
+        } else {
+            let user = site.userdata(revision.author)?;
+            let avatar = user_avatar(&|name| site.option(name), &user, 32);
+            let known = object(vec![
+                ("id", Value::Int(revision.author.cast_signed())),
+                ("avatar", string(avatar)),
+                ("name", string(user.display_name)),
+            ]);
+            authors.push((revision.author, known.clone()));
+            known
         };
         let autosave = is_autosave(revision);
         let mut current = !autosave && revision.modified_gmt == post.modified_gmt;

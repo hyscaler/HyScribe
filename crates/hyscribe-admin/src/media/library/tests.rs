@@ -72,8 +72,8 @@ fn messages() {
     ] {
         assert!(notice(&format!("message={message}")).contains(&format!("<p>{text}</p>")));
     }
-    assert!(notice("message=6").is_empty());
-    assert!(notice("attached=abc").is_empty());
+    assert_eq!(notice("message=6"), "");
+    assert_eq!(notice("attached=abc"), "");
 }
 
 /// `wp_post_mime_type_where()`'s patterns.
@@ -85,7 +85,7 @@ fn mime_type_patterns() {
     );
     assert_eq!(mime_patterns("im**ge, v<i>deo"), ["im%ge", "video/%"]);
     assert_eq!(mime_patterns("text/c+s v"), ["text/c+sv"]);
-    assert!(mime_patterns("image,%").is_empty());
+    assert_eq!(mime_patterns("image,%"), Vec::<String>::new());
 }
 
 /// The attachments of interrupted updates' cleanups are left out.
@@ -94,8 +94,8 @@ fn cleanups_are_left_out() {
     let cron = b"a:3:{i:1;a:1:{s:26:\"upgrader_scheduled_cleanup\";a:1:{s:3:\"key\";a:1:{s:4:\"args\";a:1:{i:0;i:42;}}}}i:2;a:1:{s:4:\"hook\";a:0:{}}s:7:\"version\";i:2;}";
     assert_eq!(scheduled_cleanups(cron), [42]);
     let odd = b"a:3:{i:1;a:1:{s:26:\"upgrader_scheduled_cleanup\";s:1:\"x\";}i:2;a:1:{s:26:\"upgrader_scheduled_cleanup\";a:1:{i:0;a:0:{}}}i:3;a:1:{s:26:\"upgrader_scheduled_cleanup\";a:0:{}}}";
-    assert!(scheduled_cleanups(odd).is_empty());
-    assert!(scheduled_cleanups(b"x").is_empty());
+    assert_eq!(scheduled_cleanups(odd), Vec::<u64>::new());
+    assert_eq!(scheduled_cleanups(b"x"), Vec::<u64>::new());
 }
 
 /// The cells PHP fills for posts the fixtures do not hold: no author, no
@@ -161,7 +161,7 @@ fn searches() {
     answer("m4ttd:administrator", &format!("mode=list&s={long}")).unwrap();
     let queries = MEDIA_QUERIES.take();
     assert_eq!(queries[0].order[0], (OrderBy::Relevance, false));
-    assert!(queries[1].search.is_empty());
+    assert_eq!(queries[1].search, Vec::<String>::new());
     let shown = |length: usize| {
         let query = format!("mode=list&s={}", "x".repeat(length));
         let Some(Answer::Page(page)) = answer("administrator", &query) else {

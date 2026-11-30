@@ -664,9 +664,10 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         b"delete" if asked.request("tag_ID").is_some() => {
             let id = asked.int("tag_ID");
             referer(site, asked, &format!("delete-tag_{id}")).and_then(|()| {
-                match can_for(site, "delete_term", id) {
-                    true => Ok(()),
-                    false => Err(higher("Sorry, you are not allowed to delete this item.")),
+                if can_for(site, "delete_term", id) {
+                    Ok(())
+                } else {
+                    Err(higher("Sorry, you are not allowed to delete this item."))
                 }
             })
         }
@@ -674,9 +675,10 @@ fn terms_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
         b"editedtag" => {
             let id = asked.post("tag_ID").map_or(0, Value::to_int);
             referer(site, asked, &format!("update-tag_{id}")).and_then(|()| {
-                match can_for(site, "edit_term", id) {
-                    true => Ok(()),
-                    false => Err(higher("Sorry, you are not allowed to edit this item.")),
+                if can_for(site, "edit_term", id) {
+                    Ok(())
+                } else {
+                    Err(higher("Sorry, you are not allowed to edit this item."))
                 }
             })
         }
@@ -736,15 +738,16 @@ fn comment_action(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
                 asked,
                 &format!("update-comment_{}", id.unsigned_abs()),
             );
-            return Some(
-                checked.and_then(|()| match can_for(site, "edit_comment", id) {
-                    true => Ok(()),
-                    false => Err(died(
+            return Some(checked.and_then(|()| {
+                if can_for(site, "edit_comment", id) {
+                    Ok(())
+                } else {
+                    Err(died(
                         500,
                         "Sorry, you are not allowed to edit comments on this post.",
-                    )),
-                }),
-            );
+                    ))
+                }
+            }));
         }
         _ => return None,
     };
@@ -817,18 +820,20 @@ fn users_list(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
                 return Ok(());
             }
             // Each user's `delete_user` maps to this on a single site.
-            match site.current_user_can("delete_users", &[]) {
-                true => Ok(()),
-                false => Err(died(403, "Sorry, you are not allowed to delete users.")),
+            if site.current_user_can("delete_users", &[]) {
+                Ok(())
+            } else {
+                Err(died(403, "Sorry, you are not allowed to delete users."))
             }
         }),
         b"resetpassword" => referer(site, asked, "bulk-users").and_then(|()| {
             // `edit_user` maps to nothing for oneself and to `edit_users` for
             // another, whom PHP checks before it writes.
             let others = user_ids(asked).into_iter().any(|id| id != me);
-            match others && !site.current_user_can("edit_users", &[]) {
-                true => Err(died(500, "Sorry, you are not allowed to edit this user.")),
-                false => Ok(()),
+            if others && !site.current_user_can("edit_users", &[]) {
+                Err(died(500, "Sorry, you are not allowed to edit this user."))
+            } else {
+                Ok(())
             }
         }),
         b"remove" => {
@@ -923,9 +928,10 @@ fn user_edit(site: &dyn ActionSite, asked: &Asked, profile: bool) -> Option<Chec
     let id = i64::try_from(id).unwrap_or_default();
     Some(
         referer(site, asked, &format!("update-user_{id}")).and_then(|()| {
-            match can_for(site, "edit_user", id) {
-                true => Ok(()),
-                false => Err(died(500, "Sorry, you are not allowed to edit this user.")),
+            if can_for(site, "edit_user", id) {
+                Ok(())
+            } else {
+                Err(died(500, "Sorry, you are not allowed to edit this user."))
             }
         }),
     )
@@ -1241,9 +1247,10 @@ pub fn post_int(asked: &Asked, name: &str) -> i64 {
 /// `sanitize_key()` keeps it.
 fn screen_page(asked: &Asked) -> Checked {
     let page = asked.post("page").map_or(Some(&b""[..]), Value::as_bytes);
-    match page.is_some_and(|page| sanitize_key(page).as_bytes() == page) {
-        true => Ok(()),
-        false => Err(ajax(200, "0")),
+    if page.is_some_and(|page| sanitize_key(page).as_bytes() == page) {
+        Ok(())
+    } else {
+        Err(ajax(200, "0"))
     }
 }
 
@@ -1326,12 +1333,13 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             ajax_referer(site, asked, "closedpostboxes", Some("closedpostboxesnonce"))?;
             // A list given as an array is a fatal error in PHP.
             let lists = ["closed", "hidden"].map(|name| asked.post(name));
-            match lists
+            if lists
                 .iter()
                 .any(|list| matches!(list, Some(Value::Array(_))))
             {
-                true => Ok(()),
-                false => screen_page(asked),
+                Ok(())
+            } else {
+                screen_page(asked)
             }
         }
         "hidden-columns" => {
@@ -1362,12 +1370,13 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 .post("color_scheme")
                 .and_then(Value::as_bytes)
                 .map(sanitize_key);
-            match COLOR_SCHEMES.contains(&scheme.unwrap_or_default().as_str()) {
-                true => Ok(()),
-                false => Err(Refusal {
+            if COLOR_SCHEMES.contains(&scheme.unwrap_or_default().as_str()) {
+                Ok(())
+            } else {
+                Err(Refusal {
                     status: 200,
                     body: Body::Json("{\"success\":false}"),
-                }),
+                })
             }
         }
         "send-password-reset" => {
@@ -1378,30 +1387,32 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                 &format!("reset-password-for-{id}"),
                 Some("nonce"),
             )?;
-            match can_for(site, "edit_user", id) {
-                true => Ok(()),
-                false => Err(Refusal {
+            if can_for(site, "edit_user", id) {
+                Ok(())
+            } else {
+                Err(Refusal {
                     status: 200,
                     body: Body::Json(
                         "{\"success\":false,\"data\":\"Cannot send password reset, permission denied.\"}",
                     ),
-                }),
+                })
             }
         }
         "destroy-sessions" => {
             let id = post_int(asked, "user_id");
             let user = u64::try_from(id).is_ok_and(|id| site.user_exists(id));
-            match user
+            if user
                 && can_for(site, "edit_user", id)
                 && verified(site, asked.post("nonce"), &format!("update-user_{id}"))
             {
-                true => Ok(()),
-                false => Err(Refusal {
+                Ok(())
+            } else {
+                Err(Refusal {
                     status: 200,
                     body: Body::Json(
                         "{\"success\":false,\"data\":{\"message\":\"Could not log out user sessions. Please try again.\"}}",
                     ),
-                }),
+                })
             }
         }
         _ => Ok(()),

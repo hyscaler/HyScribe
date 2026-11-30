@@ -266,11 +266,12 @@ fn channels(color: &[u8]) -> Option<[String; 4]> {
     };
     // A short color doubles each digit.
     let short = hex.len() < 6;
-    let values: Vec<u32> = match short {
-        true => (0..hex.len()).map(|i| digit(i) * 17).collect(),
-        false => (0..hex.len() / 2)
+    let values: Vec<u32> = if short {
+        (0..hex.len()).map(|i| digit(i) * 17).collect()
+    } else {
+        (0..hex.len() / 2)
             .map(|i| digit(2 * i) * 16 + digit(2 * i + 1))
-            .collect(),
+            .collect()
     };
     let value = |i: usize| values.get(i).copied().unwrap_or(0);
     // An integer divided by 255 is an integer only at 0 and 255.

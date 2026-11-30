@@ -24,7 +24,7 @@ use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, size_format};
 use crate::admin_bar::{BarSite, Browser};
 use crate::assets::cookie_path;
 use crate::comments::{CommentsSite, comment_reply, editor_css, editor_footer};
-use crate::dashboard::{Widget, listed, postbox, sorted};
+use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
 use crate::list_table::{fill, wp_referer_field};
 use crate::menu::Screen;
 use crate::page::query_strings;
@@ -899,22 +899,21 @@ fn page(
     post: &Post,
     state: &State,
 ) -> Option<Answer> {
-    let (id, meta, size) = (post.id, &state.meta, state.size);
+    let form = Form {
+        site,
+        request,
+        post,
+        state,
+    };
     // Without the right to publish, a pending attachment's slug is not shown.
     let slug_shown = state.status != "pending" || site.can("publish_posts");
-    let image = state.kind == Kind::Image;
-    // Songs and videos have featured images, for a user who may upload.
-    let featured = state.kind.plays() && site.can("upload_files");
-    let featured = match featured {
-        true => Some(featured_box(site, post)?),
-        false => None,
-    };
-    let permalink_box = match slug_shown {
-        true => format!(
+    let permalink_box = if slug_shown {
+        format!(
             "\t\t<div id=\"edit-slug-box\" class=\"hide-if-no-js\">\n\t\t\t{}\t</div>\n\t\t",
             sample_permalink(site, post, (&state.view, &state.sample))?
-        ),
-        false => String::new(),
+        )
+    } else {
+        String::new()
     };
     let referer = wp_get_referer(site, args.referer.as_deref(), request.uri);
     let columns = site.user_option("screen_layout_attachment");
@@ -926,213 +925,57 @@ fn page(
     let stored = site.user_option("metaboxhidden_attachment");
     let hidden: Vec<String> = match stored {
         Some(_) => listed(site, "metaboxhidden_attachment"),
-        None => HIDDEN.iter().map(|id| id.to_string()).collect(),
+        None => HIDDEN
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect(),
     };
     let closed = listed(site, "closedpostboxes_attachment");
     let reply = comment_reply(site, Some(2), (false, "single"), 1, false);
     let (reply, trash_notice) = reply.split_once("\t</form>\n\t").unwrap_or_default();
-    let mut boxes = vec![Widget {
-        id: "submitdiv",
-        title: "Save",
-        context: "side".into(),
-        inside: submit_box(site, post, meta, size),
-    }];
-    if let Some(inside) = featured {
-        boxes.push(Widget {
-            id: "postimagediv",
-            title: "Featured image",
-            context: "side".into(),
-            inside,
-        });
-    }
-    let mut add = |id, title, inside| {
-        boxes.push(Widget {
-            id,
-            title,
-            context: "normal".into(),
-            inside,
-        })
-    };
-    if state.kind == Kind::Audio {
-        add("attachment-id3", "Metadata", id3_box(meta));
-    }
-    add("commentstatusdiv", "Discussion", discussion_box(post));
-    // Only a published or private attachment's comments are listed.
-    let commented = ["publish", "private"].contains(&state.status.as_str());
-    if commented {
-        let shown = !hidden.iter().any(|h| h == "commentsdiv");
-        add(
-            "commentsdiv",
-            "Comments",
-            comments_box(site, post, request, shown, trash_notice),
-        );
-    }
-    let slug = format!(
-        "<label class=\"screen-reader-text\" for=\"post_name\">\n\tSlug</label><input name=\"post_name\" type=\"text\" class=\"large-text\" id=\"post_name\" value=\"{}\" />\n\t",
-        esc_attr(&urldecode(&post.name))
-    );
-    if slug_shown {
-        add("slugdiv", "Slug", slug);
-    }
-    if site.can("edit_others_posts") {
-        add("authordiv", "Author", author_box(site, post));
-    }
-    let labels: String = boxes
-        .iter()
-        .filter(|b| b.id != "submitdiv")
-        .map(|b| {
-            let checked = if hidden.iter().any(|h| h == b.id) { "" } else { " checked='checked'" };
-            format!(
-                "<label for=\"{0}-hide\"><input class=\"hide-postbox-tog\" name=\"{0}-hide\" type=\"checkbox\" id=\"{0}-hide\" value=\"{0}\" {checked} />{1}</label>",
-                b.id, b.title
-            )
-        })
-        .collect();
+    let boxes = form.meta_boxes(&hidden, trash_notice, slug_shown)?;
+    let labels = postbox_labels(boxes.iter().filter(|b| b.id != "submitdiv"), &hidden);
     let boxes = sorted(site, "meta-box-order_attachment", boxes);
     // `edit-form-advanced.php` sets `$_GET['message']` to its `absint()`.
     let message = args.message.as_deref().map_or(0, |m| {
         Value::String(m.as_bytes().to_vec()).to_int().unsigned_abs()
     });
-    let mut containers = String::new();
-    for (number, context) in [(1, "side"), (2, "normal")] {
-        containers.push_str(&format!(
-            "<div id=\"postbox-container-{number}\" class=\"postbox-container\">\n<div id=\"{context}-sortables\" class=\"meta-box-sortables\">"
-        ));
-        for b in boxes.iter().filter(|b| b.context == context) {
-            let id = b.id.to_string();
-            containers.push_str(&postbox(
-                b.id,
-                b.title,
-                closed.contains(&id),
-                hidden.contains(&id),
-                &b.inside,
-            ));
-        }
-        containers.push_str("</div>");
-        if context == "normal" {
-            // `WP_Embed::maybe_run_ajax_cache()`, after a save.
-            if message != 0 {
-                let ajax = cookie_path(&BarSite::admin_url(site, "admin-ajax.php"));
-                containers.push_str(&format!(
-                    "<script>\n\tjQuery( function($) {{\n\t\t$.get(\"{}?action=oembed-cache&post={}\");\n\t}} );\n</script>\n\t\t",
-                    String::from_utf8_lossy(&esc_url(ajax.strip_suffix('/').unwrap_or(&ajax).as_bytes())),
-                    post.id
-                ));
-            }
-            containers
-                .push_str("<div id=\"advanced-sortables\" class=\"meta-box-sortables\"></div>");
-        }
-        containers.push_str("</div>\n");
-    }
-    containers.push_str(&format!(
-        "</div><!-- /post-body -->\n<br class=\"clear\" />\n</div><!-- /poststuff -->\n</form>\n</div>\n\n{reply}\t</form>\n\t\n"
-    ));
-    if is_empty_string(&post.title) && !request.browser.is_mobile() {
-        containers.push_str("<script>\ntry{document.post.title.focus();}catch(e){}\n</script>\n");
-    }
-    let message = Some(message)
-        .filter(|m| (1..=10).contains(m))
-        .map_or(String::new(), |_| {
-            wp_admin_notice(
-                "Media file updated.",
-                "message",
-                "notice-success is-dismissible updated",
-                true,
-                "",
-            )
-        });
-    let new = if site.can("upload_files") {
-        format!(
-            " <a href=\"{}\" class=\"page-title-action\">Add Media File</a>",
-            String::from_utf8_lossy(&esc_url(
-                BarSite::admin_url(site, "media-new.php").as_bytes()
-            ))
-        )
-    } else {
-        String::new()
-    };
-    let raw_title = esc_textarea(&post.title);
-    let description = esc_textarea(&post.content);
-    let description = if rich_editing(site, request.browser) {
-        description
-    } else {
-        esc_textarea(&description)
-    };
-    let referer_url = referer.as_deref().unwrap_or_default();
-    // `wp_original_referer_field()`, which a draft's form goes without.
-    let original = if state.status == "draft" {
-        String::new()
-    } else {
-        format!(
-            "<input type=\"hidden\" name=\"_wp_original_http_referer\" value=\"{}\" />",
-            esc_attr(&hyscribe_phpser::stripslashes(referer_url.as_bytes()))
-        )
-    };
-    let alt = if post.mime_type.starts_with("image") {
-        let alt = site
-            .meta(post, "_wp_attachment_image_alt")
-            .unwrap_or_default();
-        ALT.replace("%alt%", &esc_attr(&alt))
-    } else {
-        "\t\n".into()
-    };
-    let (preview, played) = preview(site, post, state.kind, meta);
-    let content = fill(
-        FORM,
-        &[
-            ("new", new),
-            ("message", message),
-            ("nonce", site.nonce(&format!("update-post_{id}"))),
-            ("referer", wp_referer_field(request.uri)),
-            ("user", site.user_id().to_string()),
-            ("author", post.author.to_string()),
-            ("status", esc_attr(post.status.as_bytes())),
-            (
-                "referredby",
-                String::from_utf8_lossy(&esc_url(referer_url.as_bytes())).into_owned(),
-            ),
-            ("original", original),
-            ("id", id.to_string()),
-            ("order_nonce", site.nonce("meta-box-order")),
-            ("closed_nonce", site.nonce("closedpostboxes")),
-            ("columns", columns.to_string()),
-            ("title", esc_attr(&raw_title)),
-            ("permalink", permalink_box),
-            ("permalink_nonce", site.nonce("samplepermalink")),
-            ("preview", preview),
-            ("alt", alt),
-            (
-                "caption_label",
-                if image {
-                    "Image Caption"
-                } else {
-                    "Short Description"
-                }
-                .into(),
-            ),
-            (
-                "caption",
-                String::from_utf8_lossy(&esc_textarea(&post.excerpt)).into_owned(),
-            ),
-            ("editor_css", editor_css(site)),
-            (
-                "displayed",
-                if plays_by_type(post) {
-                    ": Displayed on attachment pages."
-                } else {
-                    ""
-                }
-                .into(),
-            ),
-            (
-                "description",
-                String::from_utf8_lossy(&description).into_owned(),
-            ),
-            ("boxes", containers),
-        ],
+    let containers = form.containers(&boxes, (&closed, &hidden), message, reply);
+    let (content, played) = form.content(
+        message,
+        referer.as_deref(),
+        columns,
+        permalink_box,
+        containers,
     );
-    let screen_options = format!(
-        "<div id=\"screen-options-wrap\" class=\"hidden\" tabindex=\"-1\" aria-label=\"Screen Options Tab\">\n<form id='adv-settings' method='post'>\n\t\t<fieldset class=\"metabox-prefs\">\n\t\t<legend>Screen elements</legend>\n\t\t<p>\n\t\t\tSome screen elements can be shown or hidden by using the checkboxes.\t\t\tExpand or collapse the elements by clicking on their headings, and arrange them by dragging their headings or by clicking on the up and down arrows.\t\t</p>\n\t\t<div class=\"metabox-prefs-container\">\n\t\t{labels}\t\t</div>\n\t\t</fieldset>\n\t\t\t\t<fieldset class='columns-prefs'>\n\t\t<legend class=\"screen-layout\">Layout</legend>\n\t\t\t\t\t<label class=\"columns-prefs-1\">\n\t\t\t<input type='radio' name='screen_columns' value='1' {} />\n\t\t\t1 column\t\t\t</label>\n\t\t\t\t\t<label class=\"columns-prefs-2\">\n\t\t\t<input type='radio' name='screen_columns' value='2' {} />\n\t\t\t2 columns\t\t\t</label>\n\t\t\t\t</fieldset>\n\t\t<fieldset class=\"editor-expand hidden\"><legend>Additional settings</legend><label for=\"editor-expand-toggle\"><input type=\"checkbox\" id=\"editor-expand-toggle\" checked='checked' />Enable full-height editor and distraction-free functionality.</label></fieldset>\n<input type=\"hidden\" id=\"screenoptionnonce\" name=\"screenoptionnonce\" value=\"{}\" />\n</form>\n</div>",
+    let screen_options = screen_options(&labels, columns, &site.nonce("screen-options-nonce"));
+    let (footer, library) = form.footer(referer.as_deref());
+    let assets = form.assets(library, played);
+    let page = form.page(&content, &screen_options, &footer, &assets);
+    Some(Answer::from_page(page))
+}
+
+/// The edit screen of one attachment.
+struct Form<'a> {
+    site: &'a dyn AttachmentSite,
+    request: &'a Request<'a>,
+    post: &'a Post,
+    state: &'a State,
+}
+
+/// The scripts, styles and script data a screen enqueues.
+struct Assets {
+    scripts: Vec<&'static str>,
+    styles: Vec<&'static str>,
+    script_data: Vec<(&'static str, String)>,
+    late_scripts: Vec<&'static str>,
+}
+
+/// The Screen Options tab: the meta boxes' `labels` and the layout of
+/// `columns`.
+fn screen_options(labels: &str, columns: u8, nonce: &str) -> String {
+    format!(
+        "<div id=\"screen-options-wrap\" class=\"hidden\" tabindex=\"-1\" aria-label=\"Screen Options Tab\">\n<form id='adv-settings' method='post'>\n\t\t<fieldset class=\"metabox-prefs\">\n\t\t<legend>Screen elements</legend>\n\t\t<p>\n\t\t\tSome screen elements can be shown or hidden by using the checkboxes.\t\t\tExpand or collapse the elements by clicking on their headings, and arrange them by dragging their headings or by clicking on the up and down arrows.\t\t</p>\n\t\t<div class=\"metabox-prefs-container\">\n\t\t{labels}\t\t</div>\n\t\t</fieldset>\n\t\t\t\t<fieldset class='columns-prefs'>\n\t\t<legend class=\"screen-layout\">Layout</legend>\n\t\t\t\t\t<label class=\"columns-prefs-1\">\n\t\t\t<input type='radio' name='screen_columns' value='1' {} />\n\t\t\t1 column\t\t\t</label>\n\t\t\t\t\t<label class=\"columns-prefs-2\">\n\t\t\t<input type='radio' name='screen_columns' value='2' {} />\n\t\t\t2 columns\t\t\t</label>\n\t\t\t\t</fieldset>\n\t\t<fieldset class=\"editor-expand hidden\"><legend>Additional settings</legend><label for=\"editor-expand-toggle\"><input type=\"checkbox\" id=\"editor-expand-toggle\" checked='checked' />Enable full-height editor and distraction-free functionality.</label></fieldset>\n<input type=\"hidden\" id=\"screenoptionnonce\" name=\"screenoptionnonce\" value=\"{nonce}\" />\n</form>\n</div>",
         if columns == 1 {
             " checked='checked'"
         } else {
@@ -1143,100 +986,369 @@ fn page(
         } else {
             ""
         },
-        site.nonce("screen-options-nonce")
-    );
-    let users = Value::String(site.option("user_count").unwrap_or(b"-1".to_vec())).to_int();
-    let mut footer = if users > 1 {
-        lock_dialog(site, post, (&state.holder, &state.view), referer.as_deref())
-    } else {
-        String::new()
-    };
-    // `wp_enqueue_media()` for songs and videos, with their featured image.
-    let library = state.kind.plays().then(|| {
-        let featured = thumbnail_id(site, post).map_or(Value::Int(-1), Value::String);
-        enqueue_media(site, request.browser, Some((id, featured)))
-    });
-    if let Some((templates, _)) = &library {
-        footer.push_str(templates);
+    )
+}
+
+impl Form<'_> {
+    /// Only a published or private attachment's comments are listed.
+    fn commented(&self) -> bool {
+        ["publish", "private"].contains(&self.state.status.as_str())
     }
-    footer.push_str("<div id=\"local-storage-notice\" class=\"notice is-dismissible hidden\"><p class=\"local-restore\">The backup of this post in your browser is different from the version below.<button type=\"button\" class=\"button restore-backup\">Restore the backup</button></p><p class=\"help\">This will replace the current editor content with the last backup version. You can use undo and redo in the editor to get the old content back or to return to the restored version.</p></div>");
-    // `_js_vars()` of the comments box's list table and the reply form's.
-    footer.push_str(&"<script>list_args = {\"class\":\"WP_Post_Comments_List_Table\",\"screen\":{\"id\":\"attachment\",\"base\":\"post\"}};</script>\n".repeat(1 + usize::from(commented)));
-    let editor = editor_footer(site).replacen(
-        "qtInit: {",
-        "qtInit: {'attachment_content':{id:\"attachment_content\",buttons:\"strong,em,link,block,del,ins,img,ul,ol,li,code,close\"},",
-        1,
-    );
-    let shown_title = admin_title(post);
-    let title = if is_empty_string(&shown_title) {
-        "Edit Media".to_string()
-    } else {
-        format!(
-            "Edit Media &#8220;{}&#8221;",
-            String::from_utf8_lossy(&hyscribe_kses::strip_tags(&shown_title))
-        )
-    };
-    let mut scripts = vec!["admin-comments", "post"];
-    if request.browser.is_mobile() {
-        scripts.push("jquery-touch-punch");
-    }
-    let mut styles = vec!["imgareaselect"];
-    let mut script_data = vec![("word-count", WORD_COUNT.to_string())];
-    // The media library's scripts end with the image editor's.
-    match library {
-        Some((_, data)) => {
-            scripts.push("thickbox");
-            scripts.extend(MEDIA_SCRIPTS);
-            styles = [&["thickbox"][..], &MEDIA_STYLES].concat();
-            script_data.extend(data);
+
+    /// The meta boxes in registration order; `None` where the featured
+    /// image's box is.
+    fn meta_boxes(
+        &self,
+        hidden: &[String],
+        trash_notice: &str,
+        slug_shown: bool,
+    ) -> Option<Vec<Widget>> {
+        let (site, post, state) = (self.site, self.post, self.state);
+        // Songs and videos have featured images, for a user who may upload.
+        let featured = state.kind.plays() && site.can("upload_files");
+        let featured = if featured {
+            Some(featured_box(site, post)?)
+        } else {
+            None
+        };
+        let mut boxes = vec![Widget {
+            id: "submitdiv",
+            title: "Save",
+            context: "side".into(),
+            inside: submit_box(site, post, &state.meta, state.size),
+        }];
+        if let Some(inside) = featured {
+            boxes.push(Widget {
+                id: "postimagediv",
+                title: "Featured image",
+                context: "side".into(),
+                inside,
+            });
         }
-        None => scripts.push("image-edit"),
+        let mut add = |id, title, inside| {
+            boxes.push(Widget {
+                id,
+                title,
+                context: "normal".into(),
+                inside,
+            })
+        };
+        if state.kind == Kind::Audio {
+            add("attachment-id3", "Metadata", id3_box(&state.meta));
+        }
+        add("commentstatusdiv", "Discussion", discussion_box(post));
+        if self.commented() {
+            let shown = !hidden.iter().any(|h| h == "commentsdiv");
+            add(
+                "commentsdiv",
+                "Comments",
+                comments_box(site, post, self.request, shown, trash_notice),
+            );
+        }
+        let slug = format!(
+            "<label class=\"screen-reader-text\" for=\"post_name\">\n\tSlug</label><input name=\"post_name\" type=\"text\" class=\"large-text\" id=\"post_name\" value=\"{}\" />\n\t",
+            esc_attr(&urldecode(&post.name))
+        );
+        if slug_shown {
+            add("slugdiv", "Slug", slug);
+        }
+        if site.can("edit_others_posts") {
+            add("authordiv", "Author", author_box(site, post));
+        }
+        Some(boxes)
     }
-    // The video player's script, enqueued as the preview prints; the media
-    // library has the players' others.
-    let mut late_scripts = Vec::new();
-    if played && state.kind == Kind::Video {
-        late_scripts.push("mediaelement-vimeo");
+
+    /// The side and normal containers of `boxes`, `(closed, hidden)` as the
+    /// user left them, and the end of the form with the comment reply form.
+    fn containers(
+        &self,
+        boxes: &[Widget],
+        (closed, hidden): (&[String], &[String]),
+        message: u64,
+        reply: &str,
+    ) -> String {
+        let (site, post) = (self.site, self.post);
+        let mut containers = String::new();
+        for (number, context) in [(1, "side"), (2, "normal")] {
+            containers.push_str(&format!(
+                "<div id=\"postbox-container-{number}\" class=\"postbox-container\">\n<div id=\"{context}-sortables\" class=\"meta-box-sortables\">"
+            ));
+            for b in boxes.iter().filter(|b| b.context == context) {
+                let id = b.id.to_string();
+                containers.push_str(&postbox(
+                    b.id,
+                    b.title,
+                    closed.contains(&id),
+                    hidden.contains(&id),
+                    &b.inside,
+                ));
+            }
+            containers.push_str("</div>");
+            if context == "normal" {
+                // `WP_Embed::maybe_run_ajax_cache()`, after a save.
+                if message != 0 {
+                    let ajax = cookie_path(&BarSite::admin_url(site, "admin-ajax.php"));
+                    containers.push_str(&format!(
+                        "<script>\n\tjQuery( function($) {{\n\t\t$.get(\"{}?action=oembed-cache&post={}\");\n\t}} );\n</script>\n\t\t",
+                        String::from_utf8_lossy(&esc_url(ajax.strip_suffix('/').unwrap_or(&ajax).as_bytes())),
+                        post.id
+                    ));
+                }
+                containers
+                    .push_str("<div id=\"advanced-sortables\" class=\"meta-box-sortables\"></div>");
+            }
+            containers.push_str("</div>\n");
+        }
+        containers.push_str(&format!(
+            "</div><!-- /post-body -->\n<br class=\"clear\" />\n</div><!-- /poststuff -->\n</form>\n</div>\n\n{reply}\t</form>\n\t\n"
+        ));
+        if is_empty_string(&post.title) && !self.request.browser.is_mobile() {
+            containers
+                .push_str("<script>\ntry{document.post.title.focus();}catch(e){}\n</script>\n");
+        }
+        containers
     }
-    late_scripts.extend(["quicktags", "wplink", "jquery-ui-autocomplete"]);
-    // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.
-    let heartbeat = format!(
-        "var heartbeatSettings = {{\"nonce\":\"{}\",\"suspension\":\"disable\"}};",
-        site.nonce("heartbeat-nonce")
-    );
-    script_data.push(("heartbeat", heartbeat));
-    let page = Page {
-        screen: Screen {
-            pagenow: "post.php",
-            typenow: "attachment",
-            taxonomy: "",
-            parent_file: Some("upload.php"),
-            submenu_file: Some("upload.php"),
-            plugin_page: None,
-        },
-        id: "attachment",
-        title: &title,
-        help: &HELP,
-        sidebar: SIDEBAR,
-        screen_options: &screen_options,
-        styles: &styles,
-        scripts: &scripts,
-        late_scripts: &late_scripts,
-        script_data: &script_data,
-        script_after: &[],
-        late_styles: &[],
-        admin_head: "",
-        admin_footer: &footer,
-        footer_scripts: &editor,
-        content: &content,
-        canonical: request.canonical,
-        origin: request.origin,
-        // `wp_admin_bar_edit_menu()`, for a user who may read it.
-        view: site
-            .can_post("read_post", post)
-            .then_some(("View Media File", state.view.as_str())),
-    };
-    Some(Answer::from_page(admin_page(site, &page, request.browser)))
+
+    /// The form with its fields and the meta box `containers`, and whether
+    /// its preview plays the file.
+    fn content(
+        &self,
+        message: u64,
+        referer: Option<&str>,
+        columns: u8,
+        permalink_box: String,
+        containers: String,
+    ) -> (String, bool) {
+        let (site, post, state) = (self.site, self.post, self.state);
+        let browser = self.request.browser;
+        let message = Some(message)
+            .filter(|m| (1..=10).contains(m))
+            .map_or(String::new(), |_| {
+                wp_admin_notice(
+                    "Media file updated.",
+                    "message",
+                    "notice-success is-dismissible updated",
+                    true,
+                    "",
+                )
+            });
+        let new = if site.can("upload_files") {
+            format!(
+                " <a href=\"{}\" class=\"page-title-action\">Add Media File</a>",
+                String::from_utf8_lossy(&esc_url(
+                    BarSite::admin_url(site, "media-new.php").as_bytes()
+                ))
+            )
+        } else {
+            String::new()
+        };
+        let raw_title = esc_textarea(&post.title);
+        let description = esc_textarea(&post.content);
+        let description = if rich_editing(site, browser) {
+            description
+        } else {
+            esc_textarea(&description)
+        };
+        let referer_url = referer.unwrap_or_default();
+        // `wp_original_referer_field()`, which a draft's form goes without.
+        let original = if state.status == "draft" {
+            String::new()
+        } else {
+            format!(
+                "<input type=\"hidden\" name=\"_wp_original_http_referer\" value=\"{}\" />",
+                esc_attr(&hyscribe_phpser::stripslashes(referer_url.as_bytes()))
+            )
+        };
+        let alt = if post.mime_type.starts_with("image") {
+            let alt = site
+                .meta(post, "_wp_attachment_image_alt")
+                .unwrap_or_default();
+            ALT.replace("%alt%", &esc_attr(&alt))
+        } else {
+            "\t\n".into()
+        };
+        let (preview, played) = preview(site, post, state.kind, &state.meta);
+        let id = post.id;
+        let content = fill(
+            FORM,
+            &[
+                ("new", new),
+                ("message", message),
+                ("nonce", site.nonce(&format!("update-post_{id}"))),
+                ("referer", wp_referer_field(self.request.uri)),
+                ("user", site.user_id().to_string()),
+                ("author", post.author.to_string()),
+                ("status", esc_attr(post.status.as_bytes())),
+                (
+                    "referredby",
+                    String::from_utf8_lossy(&esc_url(referer_url.as_bytes())).into_owned(),
+                ),
+                ("original", original),
+                ("id", id.to_string()),
+                ("order_nonce", site.nonce("meta-box-order")),
+                ("closed_nonce", site.nonce("closedpostboxes")),
+                ("columns", columns.to_string()),
+                ("title", esc_attr(&raw_title)),
+                ("permalink", permalink_box),
+                ("permalink_nonce", site.nonce("samplepermalink")),
+                ("preview", preview),
+                ("alt", alt),
+                (
+                    "caption_label",
+                    if state.kind == Kind::Image {
+                        "Image Caption"
+                    } else {
+                        "Short Description"
+                    }
+                    .into(),
+                ),
+                (
+                    "caption",
+                    String::from_utf8_lossy(&esc_textarea(&post.excerpt)).into_owned(),
+                ),
+                ("editor_css", editor_css(site)),
+                (
+                    "displayed",
+                    if plays_by_type(post) {
+                        ": Displayed on attachment pages."
+                    } else {
+                        ""
+                    }
+                    .into(),
+                ),
+                (
+                    "description",
+                    String::from_utf8_lossy(&description).into_owned(),
+                ),
+                ("boxes", containers),
+            ],
+        );
+        (content, played)
+    }
+
+    /// The footer: the lock dialog, the media library's templates for songs
+    /// and videos, the backup notice and the list tables' variables; and the
+    /// library's script data.
+    fn footer(&self, referer: Option<&str>) -> (String, Option<[(&'static str, String); 3]>) {
+        let (site, post, state) = (self.site, self.post, self.state);
+        let users = Value::String(site.option("user_count").unwrap_or(b"-1".to_vec())).to_int();
+        let mut footer = if users > 1 {
+            lock_dialog(site, post, (&state.holder, &state.view), referer)
+        } else {
+            String::new()
+        };
+        // `wp_enqueue_media()` for songs and videos, with their featured image.
+        let library = state.kind.plays().then(|| {
+            let featured = thumbnail_id(site, post).map_or(Value::Int(-1), Value::String);
+            enqueue_media(site, self.request.browser, Some((post.id, featured)))
+        });
+        let data = library.map(|(templates, data)| {
+            footer.push_str(&templates);
+            data
+        });
+        footer.push_str("<div id=\"local-storage-notice\" class=\"notice is-dismissible hidden\"><p class=\"local-restore\">The backup of this post in your browser is different from the version below.<button type=\"button\" class=\"button restore-backup\">Restore the backup</button></p><p class=\"help\">This will replace the current editor content with the last backup version. You can use undo and redo in the editor to get the old content back or to return to the restored version.</p></div>");
+        // `_js_vars()` of the comments box's list table and the reply form's.
+        footer.push_str(&"<script>list_args = {\"class\":\"WP_Post_Comments_List_Table\",\"screen\":{\"id\":\"attachment\",\"base\":\"post\"}};</script>\n".repeat(1 + usize::from(self.commented())));
+        (footer, data)
+    }
+
+    /// The scripts and styles: the media library's with its `library` data
+    /// for songs and videos, the image editor's otherwise, and the video
+    /// player's when the preview `played` a video.
+    fn assets(&self, library: Option<[(&'static str, String); 3]>, played: bool) -> Assets {
+        let mut scripts = vec!["admin-comments", "post"];
+        if self.request.browser.is_mobile() {
+            scripts.push("jquery-touch-punch");
+        }
+        let mut styles = vec!["imgareaselect"];
+        let mut script_data = vec![("word-count", WORD_COUNT.to_string())];
+        // The media library's scripts end with the image editor's.
+        match library {
+            Some(data) => {
+                scripts.push("thickbox");
+                scripts.extend(MEDIA_SCRIPTS);
+                styles = [&["thickbox"][..], &MEDIA_STYLES].concat();
+                script_data.extend(data);
+            }
+            None => scripts.push("image-edit"),
+        }
+        // The video player's script, enqueued as the preview prints; the media
+        // library has the players' others.
+        let mut late_scripts = Vec::new();
+        if played && self.state.kind == Kind::Video {
+            late_scripts.push("mediaelement-vimeo");
+        }
+        late_scripts.extend(["quicktags", "wplink", "jquery-ui-autocomplete"]);
+        // `wp_heartbeat_set_suspension()`: the editors keep the heartbeat.
+        let heartbeat = format!(
+            "var heartbeatSettings = {{\"nonce\":\"{}\",\"suspension\":\"disable\"}};",
+            self.site.nonce("heartbeat-nonce")
+        );
+        script_data.push(("heartbeat", heartbeat));
+        Assets {
+            scripts,
+            styles,
+            script_data,
+            late_scripts,
+        }
+    }
+
+    /// The admin page around `content`.
+    fn page(
+        &self,
+        content: &str,
+        screen_options: &str,
+        footer: &str,
+        assets: &Assets,
+    ) -> Option<String> {
+        let (site, post, request) = (self.site, self.post, self.request);
+        let editor = editor_footer(site).replacen(
+            "qtInit: {",
+            "qtInit: {'attachment_content':{id:\"attachment_content\",buttons:\"strong,em,link,block,del,ins,img,ul,ol,li,code,close\"},",
+            1,
+        );
+        let shown_title = admin_title(post);
+        let title = if is_empty_string(&shown_title) {
+            "Edit Media".to_string()
+        } else {
+            format!(
+                "Edit Media &#8220;{}&#8221;",
+                String::from_utf8_lossy(&hyscribe_kses::strip_tags(&shown_title))
+            )
+        };
+        let page = Page {
+            screen: Screen {
+                pagenow: "post.php",
+                typenow: "attachment",
+                taxonomy: "",
+                parent_file: Some("upload.php"),
+                submenu_file: Some("upload.php"),
+                plugin_page: None,
+            },
+            id: "attachment",
+            title: &title,
+            help: &HELP,
+            sidebar: SIDEBAR,
+            screen_options,
+            styles: &assets.styles,
+            scripts: &assets.scripts,
+            late_scripts: &assets.late_scripts,
+            script_data: &assets.script_data,
+            script_after: &[],
+            late_styles: &[],
+            admin_head: "",
+            admin_footer: footer,
+            footer_scripts: &editor,
+            content,
+            canonical: request.canonical,
+            origin: request.origin,
+            // `wp_admin_bar_edit_menu()`, for a user who may read it.
+            view: site
+                .can_post("read_post", post)
+                .then_some(("View Media File", self.state.view.as_str())),
+        };
+        admin_page(site, &page, request.browser)
+    }
 }
 
 #[cfg(test)]

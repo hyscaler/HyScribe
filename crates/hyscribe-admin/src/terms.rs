@@ -4,10 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hyscribe_kses::{esc_attr, esc_html, esc_textarea, esc_url};
+use hyscribe_kses::{esc_attr, esc_textarea, esc_url};
 use hyscribe_model::{Term, TermOrder, TermQuery};
 use hyscribe_phpser::{
-    Key, Maybe, Value, add_query_arg, addslashes, is_empty_string, maybe_unserialize, php_trim,
+    Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, php_trim,
     remove_query_arg, urldecode, urlencode,
 };
 use hyscribe_render::autop::wpautop;
@@ -19,8 +19,8 @@ use hyscribe_render::term_template::parse_orderby;
 use crate::actions::{ajax_response, wp_ajax};
 use crate::admin_bar::BarSite;
 use crate::list_table::{
-    Column, Order, Sort, bulk_actions, column_headers, fill, pagination, row_actions,
-    screen_options, search_box, table_description, wp_nonce_field,
+    Column, Order, Paging, Sort, bulk_actions, column_headers, fill, ordered_search_box,
+    row_actions, screen_options, search_subtitle, table_description, wp_nonce_field,
 };
 use crate::menu::{Screen, esc_link, link};
 use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
@@ -645,15 +645,121 @@ fn notes(site: &dyn TermsSite, taxonomy: Taxonomy, terms: &[Term]) -> String {
     out
 }
 
+/// A request argument trimmed, `None` when it is missing or empty.
+fn given(value: Option<&str>) -> Option<String> {
+    value
+        .filter(|value| !is_empty_string(value.as_bytes()))
+        .map(|value| String::from_utf8_lossy(php_trim(value.as_bytes())).into_owned())
+}
+
+/// `parse_order()`: what reads ASC ascends, anything else descends.
+fn descending(args: &TermArgs) -> bool {
+    given(args.order.as_deref()).is_some_and(|order| !order.eq_ignore_ascii_case("asc"))
+}
+
+/// `prepare_items()`: the terms of the page starting at `start`, a whole
+/// `tree` for a hierarchical taxonomy in no other order.
+fn page_terms(
+    site: &dyn TermsSite,
+    args: &TermArgs,
+    search: Option<String>,
+    tree: bool,
+    start: u64,
+    per_page: u64,
+) -> Vec<Term> {
+    let taxonomy = args.taxonomy;
+    let descending = descending(args);
+    let base = TermQuery {
+        taxonomy: taxonomy.name.into(),
+        search,
+        ..TermQuery::default()
+    };
+    // A hierarchical taxonomy is sorted whole and sliced, as PHP does.
+    let page_of = |terms: Vec<Term>| {
+        let skip = usize::try_from(start).unwrap_or(usize::MAX);
+        let take = usize::try_from(per_page).unwrap_or(usize::MAX);
+        terms.into_iter().skip(skip).take(take).collect()
+    };
+    if tree {
+        return site.list_terms(&TermQuery {
+            order: Some((TermOrder::Name, descending)),
+            ..base
+        });
+    }
+    let orderby = given(args.orderby.as_deref());
+    match parse_orderby(orderby.as_deref().unwrap_or("name").as_bytes(), false) {
+        Some(order) if taxonomy.hierarchical() => page_of(site.list_terms(&TermQuery {
+            order: order.map(|order| (order, descending)),
+            ..base
+        })),
+        Some(order) => site.list_terms(&TermQuery {
+            order: order.map(|order| (order, descending)),
+            limit: Some(per_page),
+            offset: start,
+            ..base
+        }),
+        // The query fails, as PHP's does.
+        None => Vec::new(),
+    }
+}
+
+/// `WP_Terms_List_Table::display()` of `rows`: the nonce, the navigation
+/// and the table.
+fn list_table(
+    listing: &Listing<'_>,
+    args: &TermArgs,
+    request: &Request<'_>,
+    rows: &str,
+    empty: bool,
+    paging: Paging,
+) -> String {
+    let (site, taxonomy, columns) = (listing.site, listing.taxonomy, listing.columns);
+    let order = Order {
+        orderby: args.orderby.as_deref(),
+        desc: args.order.as_deref() == Some("desc"),
+    };
+    // Deleting these terms takes the capability that managing them does.
+    let actions = [("delete", "Delete")];
+    let heading = format!("{} list navigation", taxonomy.plural);
+    let tablenav = |which| {
+        format!(
+            "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{}\">\n\t\t\t{}\t\t</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
+            if empty { " hidden" } else { "" },
+            bulk_actions(which, &actions),
+            paging.nav(which, &heading, request.canonical)
+        )
+    };
+    let unpaged = crate::list_table::columns_url(request.origin, listing.request_uri);
+    let mut list = format!(
+        "{}{}<h2 class='screen-reader-text'>{} list</h2><table class=\"wp-list-table widefat fixed striped table-view-list tags\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t data-wp-lists='list:tag'\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
+        wp_nonce_field(site, "bulk-tags", "_wpnonce", listing.request_uri),
+        tablenav("top"),
+        taxonomy.plural,
+        table_description(columns, &order),
+        column_headers(columns, listing.hidden, &order, &unpaged, 1, true),
+        column_headers(columns, listing.hidden, &order, &unpaged, 2, false)
+    );
+    if !empty {
+        list.push_str(&tablenav("bottom"));
+    }
+    list
+}
+
+/// The add form's parent field of a hierarchical taxonomy, over `terms`.
+fn parent_field(taxonomy: Taxonomy, terms: &[Term]) -> String {
+    if !taxonomy.hierarchical() {
+        return String::new();
+    }
+    format!(
+        "\t<div class=\"form-field term-parent-wrap\">\n\t<label for=\"parent\">Parent {}</label>\n\t\t<select  name='parent' id='parent' class='postform' aria-describedby=\"parent-description\">\n\t<option value='-1'>None</option>\n{}</select>\n\t\t\t\t<p id=\"parent-description\">Categories, unlike tags, can have a hierarchy. You might have a Jazz category, and under that have children categories for Bebop and Big Band. Totally optional.</p>\n\t</div>\n",
+        taxonomy.singular,
+        term_options(terms, "")
+    )
+}
+
 /// `edit-tags.php` for `args`: the terms of a taxonomy and the form to add
 /// one, refused to a user who may not manage them.
 pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> Answer {
-    let &Request {
-        canonical,
-        origin,
-        uri: request_uri,
-        browser,
-    } = request;
     let taxonomy = args.taxonomy;
     if !site.can(taxonomy.manage_cap()) {
         return Answer::Denied(
@@ -663,18 +769,11 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     let option = format!("edit_{}_per_page", taxonomy.name);
     let per_page = per_page(site, &option, 20);
     let hierarchical = taxonomy.hierarchical();
-    let given = |value: &Option<String>| {
-        value
-            .as_deref()
-            .filter(|value| !is_empty_string(value.as_bytes()))
-            .map(|value| String::from_utf8_lossy(php_trim(value.as_bytes())).into_owned())
-    };
-    let searching = given(&args.search);
+    let searching = given(args.search.as_deref());
     // `WP_Term_Query` searches only for what is left once trimmed.
     let search = searching.clone().filter(|s| !is_empty_string(s.as_bytes()));
-    let orderby = given(&args.orderby);
     // `prepare_items()` lists a whole tree unless another order is asked.
-    let tree = hierarchical && orderby.is_none();
+    let tree = hierarchical && given(args.orderby.as_deref()).is_none();
     let columns = columns(hierarchical && args.orderby.is_none());
     let screen_id = format!("edit-{}", taxonomy.name);
     let hidden = hidden_columns(site, &screen_id);
@@ -690,7 +789,7 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     let page = crate::list_table::pagenum(args.paged.as_deref());
     if pages > 0 && page > pages {
         let last = pages.to_string();
-        let to = add_query_arg(&[(b"paged", Some(last.as_bytes()))], request_uri.as_bytes());
+        let to = add_query_arg(&[(b"paged", Some(last.as_bytes()))], request.uri.as_bytes());
         return Answer::Redirect(String::from_utf8_lossy(&to).into_owned());
     }
     // The request without the notice's arguments once it is shown.
@@ -698,51 +797,17 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
     let request_uri = match notice {
         Some(_) => String::from_utf8_lossy(&remove_query_arg(
             &[b"message", b"error"],
-            request_uri.as_bytes(),
+            request.uri.as_bytes(),
         ))
         .into_owned(),
-        None => request_uri.to_string(),
+        None => request.uri.to_string(),
     };
     let request_uri = request_uri.as_str();
     let start = (page - 1).saturating_mul(per_page);
-    let end = start.saturating_add(per_page);
-    // `parse_order()`: what reads ASC ascends, anything else descends.
-    let descending = given(&args.order).is_some_and(|order| !order.eq_ignore_ascii_case("asc"));
-    let base = TermQuery {
-        taxonomy: taxonomy.name.into(),
-        search: search.clone(),
-        ..TermQuery::default()
-    };
-    // A hierarchical taxonomy is sorted whole and sliced, as PHP does.
-    let page_of = |terms: Vec<Term>| {
-        let skip = usize::try_from(start).unwrap_or(usize::MAX);
-        let take = usize::try_from(per_page).unwrap_or(usize::MAX);
-        terms.into_iter().skip(skip).take(take).collect()
-    };
-    let items = if tree {
-        site.list_terms(&TermQuery {
-            order: Some((TermOrder::Name, descending)),
-            ..base
-        })
-    } else {
-        match parse_orderby(orderby.as_deref().unwrap_or("name").as_bytes(), false) {
-            Some(order) if hierarchical => page_of(site.list_terms(&TermQuery {
-                order: order.map(|order| (order, descending)),
-                ..base
-            })),
-            Some(order) => site.list_terms(&TermQuery {
-                order: order.map(|order| (order, descending)),
-                limit: Some(per_page),
-                offset: start,
-                ..base
-            }),
-            // The query fails, as PHP's does.
-            None => Vec::new(),
-        }
-    };
+    let items = page_terms(site, args, search, tree, start, per_page);
     // Every term by name, for ancestors and the add form, as a whole tree
     // lists them; tags are read only when one listed has a parent.
-    let terms = if tree && searching.is_none() && !descending {
+    let terms = if tree && searching.is_none() && !descending(args) {
         items.clone()
     } else if hierarchical || items.iter().any(|term| term.parent > 0) {
         site.terms(taxonomy.name)
@@ -771,93 +836,41 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
             taxonomy.plural.to_ascii_lowercase()
         )
     } else if tree {
-        listing.tree(start, end, searching.is_some())
+        listing.tree(start, start.saturating_add(per_page), searching.is_some())
     } else {
         items.iter().map(|term| listing.row(term, 0)).collect()
     };
-    let order = Order {
-        orderby: args.orderby.as_deref(),
-        desc: args.order.as_deref() == Some("desc"),
-    };
-    // Deleting these terms takes the capability that managing them does.
-    let actions = [("delete", "Delete")];
-    let heading = format!("{} list navigation", taxonomy.plural);
-    let tablenav = |which| {
-        format!(
-            "\t<div class=\"tablenav {which}\">\n\n\t\t\t\t<div class=\"alignleft actions bulkactions{}\">\n\t\t\t{}\t\t</div>\n\t\t{}\n\t\t<br class=\"clear\" />\n\t</div>\n\t\t",
-            if empty { " hidden" } else { "" },
-            bulk_actions(which, &actions),
-            pagination(which, &heading, total, pages, page, canonical)
-        )
-    };
-    let unpaged = crate::list_table::columns_url(origin, request_uri);
-    let mut list = format!(
-        "{}{}<h2 class='screen-reader-text'>{} list</h2><table class=\"wp-list-table widefat fixed striped table-view-list tags\">\n\t\t{}\t<thead>\n\t<tr>\n\t\t{}\t</tr>\n\t</thead>\n\n\t<tbody id=\"the-list\"\n\t\t data-wp-lists='list:tag'\t\t>\n\t\t{rows}\t</tbody>\n\n\t<tfoot>\n\t<tr>\n\t\t{}\t</tr>\n\t</tfoot>\n\n</table>\n\t\t",
-        wp_nonce_field(site, "bulk-tags", "_wpnonce", request_uri),
-        tablenav("top"),
-        taxonomy.plural,
-        table_description(&columns, &order),
-        column_headers(&columns, &hidden_keys, &order, &unpaged, 1, true),
-        column_headers(&columns, &hidden_keys, &order, &unpaged, 2, false)
-    );
-    if !empty {
-        list.push_str(&tablenav("bottom"));
-    }
-    let parent = if hierarchical {
-        format!(
-            "\t<div class=\"form-field term-parent-wrap\">\n\t<label for=\"parent\">Parent {}</label>\n\t\t<select  name='parent' id='parent' class='postform' aria-describedby=\"parent-description\">\n\t<option value='-1'>None</option>\n{}</select>\n\t\t\t\t<p id=\"parent-description\">Categories, unlike tags, can have a hierarchy. You might have a Jazz category, and under that have children categories for Bebop and Big Band. Totally optional.</p>\n\t</div>\n",
-            taxonomy.singular,
-            term_options(&terms, "")
-        )
-    } else {
-        String::new()
-    };
+    let paging = Paging { total, pages, page };
+    let list = list_table(&listing, args, request, &rows, empty, paging);
     let requested = args.search.as_deref().unwrap_or_default();
-    let search_field = if empty && is_empty_string(requested.as_bytes()) {
-        String::new()
-    } else {
-        // The order fields are printed as requested, slashed.
-        let slashed = |value: &Option<String>| {
-            String::from_utf8_lossy(&addslashes(value.as_deref().unwrap_or_default().as_bytes()))
-                .into_owned()
-        };
-        let (orderby, order) = (slashed(&args.orderby), slashed(&args.order));
-        let fields = [("orderby", orderby.as_str()), ("order", order.as_str())];
-        search_box(
-            &format!("Search {}", taxonomy.plural),
-            "tag",
-            requested,
-            &fields,
-        )
-    };
-    let subtitle = if requested.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<span class=\"subtitle\">Search results for: <strong>{}</strong></span>",
-            esc_html(requested.as_bytes())
-        )
-    };
     let content = fill(
         PAGE,
         &[
             ("title", taxonomy.plural.into()),
-            ("subtitle", subtitle),
+            ("subtitle", search_subtitle(requested)),
             ("notice", notice.unwrap_or_default()),
             ("taxonomy", taxonomy.name.into()),
             ("screen", screen_id.clone()),
-            ("search", search_field),
+            (
+                "search",
+                ordered_search_box(
+                    (&format!("Search {}", taxonomy.plural), "tag"),
+                    requested,
+                    (args.orderby.as_deref(), args.order.as_deref()),
+                    empty,
+                ),
+            ),
             ("add", format!("Add {}", taxonomy.singular)),
             (
                 "nonce_field",
                 wp_nonce_field(site, "add-tag", "_wpnonce_add-tag", request_uri),
             ),
-            ("parent", parent),
+            ("parent", parent_field(taxonomy, &terms)),
             ("list", list),
             ("notes", notes(site, taxonomy, &terms)),
             (
                 "focus",
-                if browser.is_mobile() {
+                if request.browser.is_mobile() {
                     String::new()
                 } else {
                     "<script>\ntry{document.forms.addtag['tag-name'].focus();}catch(e){}\n</script>\n\t".into()
@@ -876,6 +889,26 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
         "",
         site.nonce("screen-options-nonce"),
     );
+    // The menu lets in whoever may manage terms.
+    Answer::from_page(tags_page(
+        site,
+        taxonomy,
+        request,
+        &screen_id,
+        &content,
+        &screen_options,
+    ))
+}
+
+/// The admin page of the terms list around `content`.
+fn tags_page(
+    site: &dyn TermsSite,
+    taxonomy: Taxonomy,
+    request: &Request<'_>,
+    screen_id: &str,
+    content: &str,
+    screen_options: &str,
+) -> Option<String> {
     let ([overview, adding], sidebar) = help(taxonomy);
     let help = [
         HelpTab {
@@ -899,11 +932,11 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
             submenu_file: Some(&submenu),
             plugin_page: None,
         },
-        id: &screen_id,
+        id: screen_id,
         title: taxonomy.plural,
         help: &help,
         sidebar: &sidebar,
-        screen_options: &screen_options,
+        screen_options,
         styles: &[],
         scripts: &["admin-tags", "inline-edit-tax"],
         late_scripts: &[],
@@ -913,13 +946,12 @@ pub fn edit_tags(site: &dyn TermsSite, args: &TermArgs, request: &Request) -> An
         admin_head: "",
         admin_footer: "",
         footer_scripts: "",
-        content: &content,
-        canonical,
-        origin,
+        content,
+        canonical: request.canonical,
+        origin: request.origin,
         view: None,
     };
-    // The menu lets in whoever may manage terms.
-    Answer::from_page(admin_page(site, &page, browser))
+    admin_page(site, &page, request.browser)
 }
 
 mod edit;

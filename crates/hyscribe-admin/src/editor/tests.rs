@@ -11,15 +11,14 @@ use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 fn answer(variant: &str, role: &str, screen: &str) -> Option<String> {
     let site = Role(Box::leak(format!("{variant}:{role}").into_boxed_str()));
     let (file, query) = screen.split_once('?').unwrap_or((screen, ""));
-    let answer = match file {
-        "post-new.php" => post_new(&site, query)?,
-        _ => {
-            let uri = format!("/hs-admin/post?{query}");
-            let canonical = format!("{SITE}{uri}");
-            let browser: &Browser = &BROWSER;
-            let args = AttachmentArgs::parse(query, None)?;
-            attachment_edit(&site, &args, &request(&canonical, &uri, browser))?
-        }
+    let answer = if file == "post-new.php" {
+        post_new(&site, query)?
+    } else {
+        let uri = format!("/hs-admin/post?{query}");
+        let canonical = format!("{SITE}{uri}");
+        let browser: &Browser = &BROWSER;
+        let args = AttachmentArgs::parse(query, None)?;
+        attachment_edit(&site, &args, &request(&canonical, &uri, browser))?
     };
     let die = |status: u16, message: &str| {
         let page = crate::die::page(true, "HyScribe &rsaquo; Error", message);
@@ -44,9 +43,10 @@ fn refusals_are_php_s() {
         let f: Vec<&str> = line.split('\t').collect();
         let php = String::from_utf8(unhex(f[3])).unwrap();
         // A redirect leads to hs-admin's screen.
-        let php = match php.starts_with("302") {
-            true => hs_admin_page(&php),
-            false => php,
+        let php = if php.starts_with("302") {
+            hs_admin_page(&php)
+        } else {
+            php
         };
         let ours = answer(f[0], f[2], f[1]).unwrap_or_default();
         if ours != php {

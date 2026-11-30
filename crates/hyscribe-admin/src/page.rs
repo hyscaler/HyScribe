@@ -366,15 +366,12 @@ fn apostrophes(text: &str) -> String {
         };
         let digits = digits.trim_start_matches('0');
         let code = if hex { "27" } else { "39" };
-        match digits.strip_prefix(code) {
-            Some(end) => {
-                out.push('\'');
-                rest = end.strip_prefix(';').unwrap_or(end);
-            }
-            None => {
-                out.push_str("&#");
-                rest = after;
-            }
+        if let Some(end) = digits.strip_prefix(code) {
+            out.push('\'');
+            rest = end.strip_prefix(';').unwrap_or(end);
+        } else {
+            out.push_str("&#");
+            rest = after;
         }
     }
     out.push_str(rest);

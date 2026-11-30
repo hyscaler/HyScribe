@@ -63,7 +63,10 @@ fn duotone_presets_by_filter() {
     let styles = duotone_styles(&settings);
     let svgs = styles[0].get_str("assets").unwrap().to_php_string();
     assert!(String::from_utf8_lossy(&svgs).contains("tableValues=\"1\""));
-    assert!(duotone_styles(&Value::Null).is_empty());
+    assert_eq!(
+        duotone_styles(&Value::Null),
+        Vec::<hyscribe_phpser::Value>::new()
+    );
 }
 
 /// A feature path through what is not an array takes nothing.

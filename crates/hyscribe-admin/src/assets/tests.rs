@@ -88,7 +88,7 @@ fn the_registry_needs_no_more_than_the_printer_ports() {
         .get_str("styles")
         .and_then(Value::as_array)
         .unwrap_or_default();
-    assert!(!styles.is_empty());
+    assert_ne!(styles, []);
     for (handle, item) in styles {
         assert_eq!(item.get_str("args"), Some(&Value::Null), "{handle:?}");
     }

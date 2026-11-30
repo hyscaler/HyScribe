@@ -216,9 +216,10 @@ impl Request<'_> {
             "entered_recovery_mode",
         ];
         let action = String::from_utf8_lossy(action);
-        match known.contains(&action.as_ref()) {
-            true => action.into_owned(),
-            false => "login".into(),
+        if known.contains(&action.as_ref()) {
+            action.into_owned()
+        } else {
+            "login".into()
         }
     }
 }

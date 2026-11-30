@@ -102,9 +102,12 @@ fn filters_as_wp_query_reads_them() {
     assert_eq!(one("post_mime_type", list(&[text("a,b")])), None);
     assert_eq!(one("post_mime_type", list(&[list(&[])])), None);
     let any = one("post_mime_type", text(""));
-    assert!(any.unwrap().0.mime_types.is_empty());
+    assert_eq!(any.unwrap().0.mime_types, Vec::<String>::new());
     assert_eq!(one("post_parent", text("3")).unwrap().0.parents, [3]);
-    assert!(one("post_parent", text("x")).unwrap().0.parents.is_empty());
+    assert_eq!(
+        one("post_parent", text("x")).unwrap().0.parents,
+        Vec::<u64>::new()
+    );
     assert_eq!(one("post_parent", text("-2")), None);
     assert_eq!(one("author", list(&[text("1")])), None);
     let authors = one("author", text("2,-3")).unwrap().0;
@@ -153,7 +156,7 @@ fn searches_as_wp_query_reads_them() {
     let excluded = asked("administrator", &[("s", text("-sea"))]).unwrap().0;
     assert_eq!(excluded.order, [(OrderBy::Date, false)]);
     let long = asked("administrator", &[("s", text(&"a".repeat(1601)))]);
-    assert!(long.unwrap().0.search.is_empty());
+    assert_eq!(long.unwrap().0.search, Vec::<String>::new());
     let listed = asked("administrator", &[("s", list(&[text("sea")]))]);
-    assert!(listed.unwrap().0.search.is_empty());
+    assert_eq!(listed.unwrap().0.search, Vec::<String>::new());
 }

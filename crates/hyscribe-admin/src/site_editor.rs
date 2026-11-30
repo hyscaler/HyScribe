@@ -212,9 +212,10 @@ pub fn preload_paths(
     match post {
         Some(post) if post.post_type == "page" => {
             paths.push(get(&format!("/wp/v2/pages/{}?context=edit", post.id)));
-            let slug = match post.name.is_empty() {
-                true => "page".into(),
-                false => format!("page-{}", String::from_utf8_lossy(&post.name)),
+            let slug = if post.name.is_empty() {
+                "page".into()
+            } else {
+                format!("page-{}", String::from_utf8_lossy(&post.name))
             };
             paths.push(get(&format!("/wp/v2/templates/lookup?slug={slug}")));
         }

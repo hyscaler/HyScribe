@@ -702,8 +702,11 @@ async fn writes_match_php(
         ("contributor", "contributor", 703),
         ("subscriber", "subscriber", 704),
     ] {
-        logins.push((who, log_in_as(&site, login, id).await));
+        let (cookie, nonce) = log_in_as(&site, login, id).await;
+        let masks = sent_nonces(&site, id, &cookie, &nonce).await;
+        logins.push((who, (cookie, nonce), masks));
     }
+    let visitor = Vec::new();
     let cases = rest_cases(golden);
     let mut refused = 0;
     for case in &cases {
@@ -714,15 +717,15 @@ async fn writes_match_php(
             .header(header::HOST, "127.0.0.1:8081")
             // PHP's requests come from 127.0.0.1, as the oracle's plugin says.
             .extension(crate::Peer([127, 0, 0, 1].into()));
-        let login = logins.iter().find(|(who, _)| *who == case.who);
-        let nonce = match login {
-            Some((_, (cookie, nonce))) => {
+        let login = logins.iter().find(|(who, ..)| *who == case.who);
+        let masks = match login {
+            Some((_, (cookie, nonce), masks)) => {
                 request = request
                     .header(header::COOKIE, cookie)
                     .header("x-wp-nonce", nonce);
-                nonce.clone()
+                masks
             }
-            None => String::from("%nonce%"),
+            None => &visitor,
         };
         for (flag, kind) in [
             ("json", "application/json"),
@@ -755,8 +758,8 @@ async fn writes_match_php(
         assert_eq!(status.as_u16(), case.status, "{what}");
         let mut php = case.headers.clone();
         php.sort();
-        assert_eq!(kept(response.headers(), &nonce), php, "{what}");
-        let ours = body(response).await.replace(&nonce, "%nonce%");
+        assert_eq!(kept(response.headers(), masks), php, "{what}");
+        let ours = unnonced(&body(response).await, masks);
         let ours = preview_masked(&now_masked(&ours, (start, now())));
         let php = String::from_utf8_lossy(&case.body).replace(CREDIT[0], CREDIT[1]);
         let at = ours

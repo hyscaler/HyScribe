@@ -4,7 +4,7 @@ use super::*;
 use std::time::Instant;
 
 use crate::Limits;
-use crate::tests::{TestSite, load};
+use crate::tests::{TestSite, UNTIMED, load};
 
 fn spend(request: &Request, spent: Duration) {
     if let Some(ledger) = request.0.ledgers.first() {
@@ -69,7 +69,7 @@ fn a_spent_budget_ends_the_extension_s_request() -> Result<(), Fault> {
 #[test]
 fn filters_run_among_core_s_callbacks_by_priority() -> Result<(), Fault> {
     use hyscribe_model::hooks::{Dispatch, apply_filters_core, core_removed, scoped};
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let dispatch: Arc<dyn Dispatch> = Arc::new(loaded.request(&site));
     let core = |upto: Option<i32>, mut value: Vec<u8>| {
@@ -117,7 +117,7 @@ fn filters_run_among_core_s_callbacks_by_priority() -> Result<(), Fault> {
 #[test]
 fn the_subsystems_hook_points_reach_the_extensions() -> Result<(), Fault> {
     use hyscribe_model::hooks::{Dispatch, apply_filters, do_action, scoped};
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load(&["ext"], UNTIMED)?;
     let site = TestSite::new();
     let dispatch: Arc<dyn Dispatch> = Arc::new(loaded.request(&site));
     assert!(dispatch.attached("the_content"));

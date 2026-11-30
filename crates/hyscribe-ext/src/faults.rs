@@ -35,7 +35,7 @@ const MAX_HOOK: usize = 255;
 pub enum Kind {
     /// The guest's own trap: `unreachable`, a panic, a bad memory access.
     Trap,
-    /// A call ran past its deadline or the extension's request budget.
+    /// A call ran past its budget or the extension's for the request.
     Timeout,
     /// The instance asked for more memory than its limit.
     Memory,

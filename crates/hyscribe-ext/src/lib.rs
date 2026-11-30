@@ -9,8 +9,9 @@
 //! - One [`Extension`] per package: compiled once into an `InstancePre`,
 //!   its `init` run once to register its hooks, routes, shortcodes and blocks
 //! - One [`Request`] per request: a fresh instance per extension, made the
-//!   first time a hook reaches it, each call bounded by its deadline, the
-//!   extension's budget for the request and its memory limit
+//!   first time a hook reaches it, each call bounded by the time it may run,
+//!   the extension's budget for the request, a wall time ceiling on both
+//!   and its memory limit
 //!
 //! Every host call checks its grant before it touches anything. A callback
 //! that traps or overruns keeps the value as it was and ends the extension's
@@ -18,6 +19,7 @@
 //! recorded in its folder's `faults.txt`.
 
 mod calls;
+mod clock;
 mod extension;
 pub mod faults;
 mod grants;
@@ -41,7 +43,7 @@ pub use extension::{
 pub use grants::Grants;
 pub use hierarchy::locate;
 pub use host::{Host, TICK};
-pub use limits::{CEILING, DEFAULT, Limits};
+pub use limits::{BACKSTOP, CEILING, DEFAULT, Limits};
 pub use manifest::Manifest;
 pub use request::{Answer, Report, Request};
 pub use runtime::{Active, Runtime};
@@ -57,8 +59,11 @@ pub enum Fault {
     Refused(String),
     /// A trap other than the two below. Counted.
     Trap(String),
-    /// A call ran past its deadline or the extension's request budget. Counted.
+    /// A call ran past its budget or the extension's for the request. Counted.
     Timeout,
+    /// A call the machine kept waiting reached its wall time ceiling with
+    /// time of its own left: stopped for the request, not counted.
+    Stalled,
     /// The instance asked for more memory than its limit. Counted.
     Memory,
     /// The callback answered an error; the instance carries on.

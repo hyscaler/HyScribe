@@ -9,15 +9,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
 
 use hyscribe_phpser::Value;
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
+use crate::clock::Times;
 use crate::extension::{Answered, Args, Done, Rendered};
 use crate::faults::{Counted, Kind};
 use crate::host::{Phase, State, begin, classify};
+use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
     AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Rule, Setting, Site, TemplateFile,
@@ -61,12 +62,12 @@ type Instance = Option<(Store<State>, Func)>;
 /// fault stopped it, across its instances.
 #[derive(Clone, Copy, Default)]
 struct Ledger {
-    spent: Duration,
+    spent: Times,
     stopped: bool,
 }
 
-/// A call's answer, or what stopped it.
-type Outcome<R> = Result<R, (Kind, Fault)>;
+/// A call's answer, or what stopped it, with its kind when it counts.
+type Outcome<R> = Result<R, (Option<Kind>, Fault)>;
 
 /// What a callback was registered as, to honour its removal.
 #[derive(Clone, Copy)]
@@ -531,9 +532,9 @@ impl Shared {
     }
 
     /// What is left for a call of `extension`, as its ledger stands.
-    fn budget(extension: &Extension, ledger: Ledger) -> Duration {
-        let left = extension.limits.request().saturating_sub(ledger.spent);
-        left.min(extension.limits.call())
+    fn budget(extension: &Extension, ledger: Ledger) -> Times {
+        let left = bounded(extension.limits.request()).less(ledger.spent);
+        left.min(bounded(extension.limits.call()))
     }
 
     /// Calls one callback of an extension. None when it was not called (it
@@ -609,13 +610,13 @@ impl Shared {
         self.settle((extension, ext), file, None, ran.map(|(a,)| a))
     }
 
-    /// The call itself, in `slot`'s instance, made first if need be, its
-    /// time outside host calls added to the extension's ledger.
+    /// The call itself, in `slot`'s instance, made first if need be, what
+    /// it used outside host calls added to the extension's ledger.
     fn run<P, R>(
         &self,
         (extension, ext): (&Extension, usize),
         slot: &mut Instance,
-        (budget, export): (Duration, &ComponentExportIndex),
+        (budget, export): (Times, &ComponentExportIndex),
         args: P,
     ) -> Outcome<R>
     where
@@ -643,7 +644,7 @@ impl Shared {
             answer.map(|answer| (func, answer))
         });
         store.data_mut().chains.clear();
-        let used = store.data().used();
+        let used = store.data_mut().meter.finish();
         let ledger = self.ledgers.get(ext).into_iter();
         ledger.for_each(|ledger| lock(ledger).spent += used);
         match answer {
@@ -656,7 +657,8 @@ impl Shared {
     }
 
     /// A call's outcome: a trap, timeout or memory fault stops the
-    /// extension for the request and counts; its own error is reported.
+    /// extension for the request and counts, a stall stops it and counts
+    /// nothing; its own error is reported.
     fn settle<R>(
         &self,
         (extension, ext): (&Extension, usize),
@@ -670,12 +672,12 @@ impl Shared {
             Err((kind, fault)) => {
                 let ledger = self.ledgers.get(ext).into_iter();
                 ledger.for_each(|ledger| lock(ledger).stopped = true);
-                let counted = Counted {
+                let counted = kind.map(|kind| Counted {
                     at: self.site.now(),
                     kind,
                     hook: hook.to_string(),
-                };
-                if let Some(unrecorded) = extension.count(counted) {
+                });
+                if let Some(unrecorded) = counted.and_then(|counted| extension.count(counted)) {
                     self.report(extension, hook, callback, unrecorded);
                 }
                 fault
@@ -703,7 +705,7 @@ impl Shared {
         if extension.disabled() {
             return Err(Fault::Disabled);
         }
-        let budget = extension.limits.call();
+        let budget = bounded(extension.limits.call());
         let (mut store, instance) = extension.instantiate(&self.engine, self.live(ext), budget);
         let answer = instance
             .and_then(|instance| {
@@ -716,12 +718,12 @@ impl Shared {
             Ok((Err(why),)) => Fault::Guest(why),
             Err(e) => {
                 let (kind, fault) = classify(&e, store.data());
-                let at = self.site.now();
-                if let Some(unrecorded) = extension.count(Counted {
-                    at,
+                let counted = kind.map(|kind| Counted {
+                    at: self.site.now(),
                     kind,
                     hook: name.into(),
-                }) {
+                });
+                if let Some(unrecorded) = counted.and_then(|counted| extension.count(counted)) {
                     self.report(extension, name, None, unrecorded);
                 }
                 fault

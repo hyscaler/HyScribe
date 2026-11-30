@@ -170,7 +170,8 @@ impl Runtime {
         });
         let fault = loaded.clone().and_then(Result::err);
         let extension = loaded.clone().and_then(Result::ok);
-        match now {
+        // A stalled `init` says nothing of the files: the next request loads again.
+        match now.filter(|_| fault != Some(Fault::Stalled)) {
             Some(now) => cache.loaded.insert(key.to_string(), (now, loaded)),
             None => cache.loaded.remove(key),
         };

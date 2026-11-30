@@ -5,8 +5,10 @@
 
 use std::time::Duration;
 
-/// A call's time, an extension's time in one request and an instance's
-/// linear memory. Made only by [`Limits::default`] or [`Limits::asked`], so
+use crate::clock::Times;
+
+/// The time a call runs, the time an extension runs in one request and an
+/// instance's linear memory. Made only by [`Limits::default`] or [`Limits::asked`], so
 /// no extension runs past the ceiling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -28,6 +30,18 @@ pub const CEILING: Limits = Limits {
     request_ms: 2_000,
     memory_mib: 64,
 };
+
+/// Wall time bounds a budget at this many times it, so a call a busy
+/// machine keeps waiting ends too: a constant of the host, not a setting.
+pub const BACKSTOP: u32 = 10;
+
+/// A budget of `ran` with its wall time ceiling.
+pub(crate) fn bounded(ran: Duration) -> Times {
+    Times {
+        ran,
+        wall: ran * BACKSTOP,
+    }
+}
 
 impl Default for Limits {
     fn default() -> Self {
@@ -67,12 +81,12 @@ impl Limits {
             })
     }
 
-    /// The time one call into an extension may take (`call_ms`).
+    /// The time one call into an extension may run (`call_ms`).
     pub fn call(&self) -> Duration {
         Duration::from_millis(self.call_ms)
     }
 
-    /// The time all of an extension's calls in one request may take.
+    /// The time all of an extension's calls in one request may run (`request_ms`).
     pub fn request(&self) -> Duration {
         Duration::from_millis(self.request_ms)
     }

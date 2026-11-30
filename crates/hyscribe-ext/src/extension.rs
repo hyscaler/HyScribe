@@ -7,14 +7,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use hyscribe_phpser::Value;
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
 
+use crate::clock::{Clock, Times};
 use crate::faults::{self, Counted, Record};
-use crate::host::{Phase, State, classify, refused};
+use crate::host::{Phase, State, begin, classify, refused};
+use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
 use crate::value::{Lifted, Lowered};
@@ -249,6 +250,7 @@ pub struct Extension {
     pub(crate) slug: Arc<str>,
     pub(crate) grants: Arc<Grants>,
     pub(crate) limits: Limits,
+    clock: Arc<dyn Clock>,
     folder: PathBuf,
     pre: InstancePre<State>,
     exports: Exports,
@@ -327,8 +329,9 @@ impl Host {
             (&grants, &slug),
             Phase::Init,
             package.limits.memory(),
-            package.limits.call(),
+            &self.clock,
         );
+        begin(&mut store, bounded(package.limits.call()));
         let answer = pre
             .instantiate(&mut store)
             .and_then(|instance| {
@@ -360,6 +363,7 @@ impl Host {
             slug,
             grants,
             limits: package.limits,
+            clock: self.clock.clone(),
             folder: package.folder.to_path_buf(),
             pre,
             exports,
@@ -473,15 +477,16 @@ impl Extension {
         &self,
         engine: &Engine,
         phase: Phase,
-        budget: Duration,
+        budget: Times,
     ) -> (wasmtime::Store<State>, wasmtime::Result<Instance>) {
         let mut store = State::store(
             engine,
             (&self.grants, &self.slug),
             phase,
             self.limits.memory(),
-            budget,
+            &self.clock,
         );
+        begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)
     }

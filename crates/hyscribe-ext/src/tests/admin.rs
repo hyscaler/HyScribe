@@ -27,7 +27,7 @@ fn page(
 
 #[test]
 fn pages_and_settings_are_registered_in_init() -> Result<(), Fault> {
-    let loaded = load(&["ext"], UNTIMED)?;
+    let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let top = "hyscribe-test-top";
     let pages = [
@@ -68,7 +68,7 @@ fn pages_and_settings_are_registered_in_init() -> Result<(), Fault> {
 
 #[test]
 fn a_page_prints_what_its_callback_answers() -> Result<(), Fault> {
-    let loaded = load(&["ext"], UNTIMED)?;
+    let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
     site.set_option("ext_title", "Hello");
     let request = loaded.request(&site);

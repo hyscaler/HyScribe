@@ -6,7 +6,7 @@ use hyscribe_phpser::Value;
 
 use super::*;
 use crate::faults;
-use crate::tests::{TestSite, component};
+use crate::tests::{TestSite, Waiting, component};
 
 const MANIFEST: &[u8] = include_bytes!("../../guest/hyscribe.ext.toml");
 const FILE: &str = "hyscribe-test/hyscribe-test.php";
@@ -97,6 +97,37 @@ fn loads_each_version_once() {
     ));
     std::fs::remove_dir_all(&folder).unwrap();
     assert_eq!(runtime.request(&files(&[FILE]), None, site()).1, Vec::new());
+}
+
+/// An `init` the machine stalls says nothing of the files: it is reported,
+/// and the next request loads them again.
+#[test]
+fn a_stalled_load_is_tried_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let mut host = Host::new().unwrap();
+    let on = Arc::new(AtomicBool::new(true));
+    host.clock = Arc::new(Waiting {
+        engine: host.engine.clone(),
+        on: on.clone(),
+        at: Mutex::default(),
+    });
+    assert!(runtime.host.set(Ok(host)).is_ok());
+    let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+    assert!(request.is_none());
+    assert!(
+        matches!(
+            reports.as_slice(),
+            [Report { extension, hook, callback: None, fault: Fault::Stalled }]
+                if extension == "hyscribe-test" && hook == "load"
+        ),
+        "{reports:?}"
+    );
+    on.store(false, Ordering::Relaxed);
+    let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+    assert!(request.is_some());
+    assert_eq!(reports, Vec::new());
 }
 
 #[test]

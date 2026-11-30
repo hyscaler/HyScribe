@@ -92,12 +92,14 @@ shortcodes = ["contact-form-7", "contact-form"]
 sensitive = ["map_meta_cap"]           # security sensitive hooks: a grant of their own, shown apart (ADR 0022)
 
 [limits]                                # optional: more than the defaults, up to the ceiling (ADR 0022)
-call_ms = 100                           # 50 to 500
-request_ms = 500                        # 250 to 2000
+call_ms = 100                           # 50 to 500: the time one call runs
+request_ms = 500                        # 250 to 2000: the time its calls run in one request
 memory_mib = 32                         # 16 to 64
 ```
 
 The host only grants what the manifest declares, and the admin shows the capability list before activation. The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `db_tables` for plugin owned tables, refuses the package until the SDK brings it. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), and 0.6 `[request]`; a component's imports must be of the SDK its manifest names.
+
+The time limits count the time the extension itself runs, read from its thread's CPU clock (ADR 0022's 2026-11-30 amendment): time in host calls is the host's, and time its thread waits for a busy machine is nobody's. Wall time bounds a call and a request's calls at ten times the budget (500 ms and 2.5 seconds by default), host calls left out, and `REQUEST_TIME_LIMIT` bounds everything. A call that runs past its budget is a timeout, which counts towards disabling the extension; a call stopped at the wall time ceiling with time of its own left is a stall, which ends the extension's part of the request, is logged, and counts nothing. An `init` that stalls is tried again at the next request. On Windows the budgets count wall time.
 
 A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the stylesheet slug, with `version`, `sdk` (0.3 or later, the first with the `theme` world), `replaces_versions`, `compatibility`, `license` and the same grant tables; it has no `replaces`, and no `name`, `description`, `author`, `author_uri` or `plugin_uri`, as the Themes screen reads those from the package's `public/style.css` as PHP reads a theme's headers. A component loads as the kind its manifest says: a plugin importing the theme world's interfaces is refused, and a theme without the `theme-guest` export is.
 

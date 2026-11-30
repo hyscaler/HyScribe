@@ -3,6 +3,16 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-30: Extension budgets count the time an extension runs
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `call_ms` and `request_ms` count the time the extension's thread ran, from the thread's CPU clock, where they counted wall time. On a busy machine a healthy extension that did little work ran past 50 ms of wall time in `init` and while growing its memory, and was reported as a timeout
+- Epoch interruption still stops a call; at a deadline the host looks at what the call ran and lets it carry on while it has time of its own left. Fuel was weighed and refused: bulk memory operations cost one unit whatever their size, and its unit is not the milliseconds an administrator approves
+- Wall time is the backstop: a call's own wall time is bounded at ten times its budget and an extension's in a request at ten times its request budget, a constant of the host; `REQUEST_TIME_LIMIT` bounds a call with its host calls as before
+- A call stopped at a wall time ceiling with time of its own left is a stall (`Fault::Stalled`): logged, the extension stopped for the request, never counted towards disabling; a stalled `init` is tried again at the next request. `faults.txt` is unchanged
+- The CPU clock costs a system call, which measured dearer than a whole call into a component, so it is read only for a span or a host call longer than 50 µs; shorter spans are counted as run in full. A call costs about 0.2 µs more than before
+- Linux and macOS read the thread's CPU clock through `rustix`, already a dependency: no new crate, no `unsafe`. Windows has no thread clock fine enough without `unsafe` and counts wall time, as before
+- The extension host's tests run under the real budgets again, and the budget tests run on clocks the tests move, so none waits on real time for its outcome
+
 ## 2026-11-30: Scripts for extensions and themes
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): `assets.add-data` and `assets.set-script-translations` added at the end of `assets` in the one 0.6.0 package, linked under 0.6 only; no new grant, a script's file being the package's own `public/` as before

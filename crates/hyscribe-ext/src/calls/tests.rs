@@ -100,7 +100,7 @@ fn in_init() -> wasmtime::Store<State> {
         (&grants, &slug),
         Phase::Init,
         1 << 20,
-        std::time::Duration::from_millis(50),
+        &crate::clock::machine(),
     )
 }
 
@@ -183,8 +183,8 @@ fn routes_are_checked_when_registered() {
         ..crate::Grants::default()
     };
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
-    let limit = std::time::Duration::from_millis(50);
-    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, limit);
+    let clock = crate::clock::machine();
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
     let state = store.data_mut();
     let route = |namespace: &str, path: &str, args: &str| RouteIn {
         namespace: namespace.into(),

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use hyscribe_ext::{
     Asset, AssetKind, Caps, ContextCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing,
-    Post, Site, ThemeCall,
+    Post, Site, Superglobals, ThemeCall,
 };
 use hyscribe_phpser::Value;
 
@@ -196,6 +196,12 @@ impl Site for Quiet {
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
     }
+    fn superglobals(&self) -> std::sync::Arc<Superglobals> {
+        std::sync::Arc::default()
+    }
+    fn uploaded(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -215,7 +221,7 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts",
+             document_title_parts document_title wp_robots ext_posts ext_superglobals",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item",
@@ -235,5 +241,6 @@ pub fn grants() -> Grants {
         roles: names("ext_manager ext_fail"),
         capabilities: names("ext_cap read"),
         hosts: names("api.test redirect.test"),
+        client: true,
     }
 }

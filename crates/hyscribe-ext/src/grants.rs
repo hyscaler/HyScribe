@@ -48,6 +48,9 @@ pub struct Grants {
     pub capabilities: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
+    /// `[request] client`: the client's address, user agent and referer,
+    /// which are personal data (SDK 0.6).
+    pub client: bool,
 }
 
 /// The options an extension reads without a grant: what a visitor can read
@@ -149,6 +152,9 @@ impl Grants {
     /// apart.
     pub fn listed(&self) -> Vec<(&'static str, Vec<String>)> {
         let mail = self.mail.then(|| "wp_mail()".to_string());
+        let client = self
+            .client
+            .then(|| "the client's address, user agent and referer".to_string());
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
             ("Post types", self.post_types.iter().cloned().collect()),
@@ -181,6 +187,7 @@ impl Grants {
                 self.capabilities.iter().cloned().collect(),
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
+            ("Reads of the request", client.into_iter().collect()),
         ];
         lists
             .into_iter()
@@ -324,6 +331,13 @@ impl Grants {
     pub(crate) fn shortcode(&self, tag: &str) -> Result<(), String> {
         allow(self.shortcodes.contains(tag), || {
             format!("shortcode {tag} is not in the manifest")
+        })
+    }
+
+    /// `$_SERVER`'s client address, user agent and referer.
+    pub(crate) fn client(&self) -> Result<(), String> {
+        allow(self.client, || {
+            "[request] client is not in the manifest".into()
         })
     }
 

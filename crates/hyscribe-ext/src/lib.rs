@@ -47,7 +47,7 @@ pub use request::{Answer, Report, Request};
 pub use runtime::{Active, Runtime};
 pub use site::{
     Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message, ObjectKind,
-    Outgoing, Part, Post, Site, ThemeCall,
+    Outgoing, Part, Post, Site, Superglobals, ThemeCall,
 };
 
 /// What went wrong in an extension.

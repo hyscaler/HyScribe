@@ -2,8 +2,9 @@
 
 //! The upload routes' readers never panic: any `Content-Type` gives a
 //! boundary or none, any body a form or none, whose files are slices of
-//! the body named without a path, and any `Content-Disposition` a file
-//! name or none.
+//! the body named without a path, at most 20 of them sent with a name, and
+//! any `Content-Disposition` a file name or none; a form's `$_FILES` holds
+//! only the files that arrived, none over the size it is given.
 
 #![no_main]
 
@@ -16,11 +17,15 @@ fuzz_target!(|data: &[u8]| {
     let _ = disposition_filename(data);
     let boundary = multipart_boundary(kind).unwrap_or(b"fuzz");
     if let Some(form) = multipart_form(body, boundary) {
-        assert!(form.files.len() <= 20);
+        assert!(form.files.iter().filter(|file| !file.path.is_empty()).count() <= 20);
         for file in &form.files {
             assert!(!file.name.contains(&b'/') && !file.name.contains(&b'\\'));
             assert!(file.bytes.len() <= body.len());
         }
         let _ = form.post();
+        let max = u64::from(data.last().copied().unwrap_or(0));
+        let (_, arrived) = form.files(max);
+        assert!(arrived.len() <= form.files.len());
+        assert!(arrived.iter().all(|bytes| bytes.len() as u64 <= max));
     }
 });

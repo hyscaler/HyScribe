@@ -180,6 +180,11 @@ fn refuses_what_the_format_does_not_allow() {
         ("[roles]\ncaps = []\n", "[roles] has no key caps"),
         ("[http]\nurls = []\n", "[http] has no key urls"),
         (
+            "[request]\nclient = 1\n",
+            "[request] client must be true or false",
+        ),
+        ("[request]\nserver = true\n", "[request] has no key server"),
+        (
             "[limits]\ncall_ms = '200'\n",
             "[limits] call_ms must be an integer",
         ),

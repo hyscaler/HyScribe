@@ -7,3 +7,5 @@
 // without sending, as the tests' transport does.
 require __DIR__ . '/hyscribe-test/hyscribe-test.php';
 add_filter( 'pre_wp_mail', '__return_true' );
+// The client the tests serve, where Docker's gateway connects.
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';

@@ -10,10 +10,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use axum::body::Bytes;
+use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::Constants;
 use hyscribe_db::{DbError, PostFields, Write, Writer};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
+    Superglobals,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -153,10 +156,77 @@ impl Posting {
 /// sends through it.
 struct Mailing(Arc<Mailer>, Handle);
 
+/// The superglobals and files of the page view or REST request being
+/// served; empty elsewhere.
+#[derive(Default)]
+pub(crate) struct Held(std::sync::Mutex<(Arc<Superglobals>, Uploads)>);
+
+/// The files of a request that arrived, by their `tmp_name`: slices of its
+/// body, as no file is written.
+pub(crate) type Uploads = Vec<(String, Bytes)>;
+
+impl Held {
+    /// The request's superglobals and files, once it is read.
+    pub(crate) fn set(&self, (superglobals, uploads): (Superglobals, Uploads)) {
+        *lock(&self.0) = (Arc::new(superglobals), uploads);
+    }
+}
+
+/// A request's superglobals and files, a POST's form read as PHP reads it
+/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`.
+pub(crate) fn superglobals(
+    site: &Site,
+    (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
+    post: bool,
+) -> (Superglobals, Uploads) {
+    let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
+    let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
+    let form = boundary.and_then(|boundary| crate::multipart::read(body, boundary));
+    let empty = || Value::Array(Vec::new());
+    let (post, files, uploads) = match form {
+        Some(form) => {
+            let (files, arrived) = form.files(site.upload_max());
+            let named = arrived.iter().enumerate();
+            let uploads =
+                named.map(|(n, bytes)| (crate::multipart::tmp_name(n + 1), body.slice_ref(bytes)));
+            (form.post(), files, uploads.collect())
+        }
+        None if post => (crate::trackback::form(headers, body), empty(), Vec::new()),
+        None => (empty(), empty(), Vec::new()),
+    };
+    let remote = crate::comment_post::client_addr(site, headers, peer);
+    let sent = [
+        (
+            "REMOTE_ADDR",
+            Some(remote).filter(|remote| !remote.is_empty()),
+        ),
+        (
+            "HTTP_USER_AGENT",
+            headers
+                .get(header::USER_AGENT)
+                .map(|v| v.as_bytes().to_vec()),
+        ),
+        (
+            "HTTP_REFERER",
+            headers.get(header::REFERER).map(|v| v.as_bytes().to_vec()),
+        ),
+    ];
+    let server = sent
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value?)));
+    let superglobals = Superglobals {
+        server: server.collect(),
+        post,
+        files,
+    };
+    (superglobals, uploads)
+}
+
 /// The site an extension's host calls reach, once their grants are
 /// checked: where their database calls run, how they fetch, what the
 /// active theme's calls answer from, the admin page's settings fields,
-/// who asks, how they mail and who an action's posts are written as.
+/// who asks, how they mail, who an action's posts are written as and the
+/// request's superglobals.
 struct Live(
     Through,
     Option<Outbound>,
@@ -165,6 +235,7 @@ struct Live(
     Arc<Viewer>,
     Option<Mailing>,
     Option<Posting>,
+    Arc<Held>,
 );
 
 /// `$postarr`'s fields as `wp_insert_post()` writes them, unslashed, and its
@@ -782,6 +853,16 @@ impl hyscribe_ext::Site for Live {
             format => Value::String(format_unix(format, now, zone).into_bytes()),
         })
     }
+
+    fn superglobals(&self) -> Arc<Superglobals> {
+        lock(&self.7.0).0.clone()
+    }
+
+    fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>> {
+        let held = lock(&self.7.0);
+        let found = held.1.iter().find(|(name, _)| name == tmp_name);
+        found.map(|(_, bytes)| bytes.to_vec())
+    }
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -820,6 +901,8 @@ pub(crate) struct Running {
     pub(crate) fields: Arc<Fields>,
     /// Who a REST request to an extension's route runs as.
     pub(crate) viewer: Arc<Viewer>,
+    /// The request's superglobals.
+    pub(crate) superglobals: Arc<Held>,
     /// The themes folder, where the active theme's files are.
     pub(crate) themes: std::path::PathBuf,
 }
@@ -839,6 +922,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let theme = Arc::new(Theme::new(admin));
         let fields = Arc::new(Fields::default());
         let viewer = Arc::new(Viewer::default());
+        let superglobals = Arc::new(Held::default());
         let live = Live(
             Through::Own(site.writer.clone(), Handle::current()),
             Some(outbound),
@@ -847,6 +931,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             viewer.clone(),
             Some(Mailing(site.mailer.clone(), Handle::current())),
             None,
+            superglobals.clone(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -862,6 +947,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             theme,
             fields,
             viewer,
+            superglobals,
             themes: runtime.themes().to_path_buf(),
         })
     })
@@ -921,6 +1007,7 @@ impl Acted {
             Arc::default(),
             None,
             Some(posting),
+            Arc::default(),
         );
         let request = make(Arc::new(live))?;
         Ok(Acted {

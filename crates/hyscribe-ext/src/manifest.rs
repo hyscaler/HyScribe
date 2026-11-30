@@ -100,6 +100,7 @@ impl Manifest {
         let mut transients = taken("transients");
         let mut roles = taken("roles");
         let mut http = taken("http");
+        let mut request = taken("request");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -147,6 +148,7 @@ impl Manifest {
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
                 hosts: http.names("hosts"),
+                client: request.flag("client"),
             },
             limits: limits.limits()?,
         };
@@ -171,6 +173,7 @@ impl Manifest {
             transients,
             roles,
             http,
+            request,
         ] {
             keys.done()?;
         }

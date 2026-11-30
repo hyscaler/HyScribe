@@ -8,7 +8,9 @@
 # the options API with its own status and headers, a fatal error, the
 # methods, OPTIONS and the global parameters, the core namespace index
 # asked for the extension's namespace and the extension's for core's, and
-# its queries (over extension.sql's posts), get_post() and wp_mail().
+# its queries (over extension.sql's posts), get_post() and wp_mail(), and
+# forms posted to its routes, multipart and URL-encoded, read as
+# parameters and as the request's superglobals.
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
 OPTIONS	/?rest_route=/ext/v1
@@ -68,3 +70,8 @@ GET	/?rest_route=/ext/v1/post/3
 GET	/?rest_route=/ext/v1/post/9802
 GET	/?rest_route=/ext/v1/post/9999
 POST	/?rest_route=/ext/v1/mail
+POST	/?rest_route=/ext/v1/form	multipart,agent,referer	--B\r\nContent-Disposition: form-data; name="your-name"\r\n\r\nAnn O'Neil\r\n--B\r\nContent-Disposition: form-data; name="tags[]"\r\n\r\na\r\n--B\r\nContent-Disposition: form-data; name="tags[]"\r\n\r\nb\r\n--B\r\nContent-Disposition: form-data; name="file-1"; filename="notes.txt"\r\nContent-Type: text/plain\r\n\r\nPlain notes.\r\n--B\r\nContent-Disposition: form-data; name="more[]"; filename="dir/a.txt"\r\nContent-Type: text/plain\r\n\r\nfirst\r\n--B\r\nContent-Disposition: form-data; name="none"; filename=""\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--B--\r\n
+POST	/?rest_route=/ext/v1/form	multipart,agent	--B\r\nContent-Disposition: form-data; name="count"\r\n\r\n4\r\n--B--\r\n
+POST	/?rest_route=/ext/v1/items	multipart,agent	--B\r\nContent-Disposition: form-data; name="count"\r\n\r\n4\r\n--B\r\nContent-Disposition: form-data; name="kind"\r\n\r\nb\r\n--B--\r\n
+POST	/?rest_route=/ext/v1/form	form,agent,referer	a=1&b[]=it%27s
+POST	/?rest_route=/ext/v1/form	agent

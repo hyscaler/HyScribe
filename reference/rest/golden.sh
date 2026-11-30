@@ -24,7 +24,9 @@
 #   who<TAB>method<TAB>hex(target)<TAB>flags<TAB>status<TAB>hex(headers)<TAB>hex(body)[<TAB>hex(sent)]
 # A list's line is method<TAB>target<TAB>flags, and a body to send as a
 # fourth column, recorded as sent: JSON with the flag json, a URL-encoded
-# form with form.
+# form with form, a multipart/form-data body with the boundary B, as printf
+# '%b' reads the column, with multipart. The flag agent sends the user agent
+# HyScribe-Test/1.0 and referer the Referer http://127.0.0.1:8081/?p=1.
 # A logged in user sends the nonce admin-ajax.php's rest-nonce action gives
 # them as X-WP-Nonce, unless flags has nononce; %nonce% in a target, the
 # headers and the body stands for the user's nonce (a visitor's for a
@@ -191,7 +193,11 @@ curl_args() {
   [[ ",$flags," == *,localhost,* ]] && args+=(-H "Host: localhost:8081")
   [[ ",$flags," == *,json,* ]] && args+=(-H "Content-Type: application/json")
   [[ ",$flags," == *,form,* ]] && args+=(-H "Content-Type: application/x-www-form-urlencoded")
-  [ -z "$4" ] || args+=(--data-binary "$4")
+  [[ ",$flags," == *,multipart,* ]] && args+=(-H "Content-Type: multipart/form-data; boundary=B")
+  [[ ",$flags," == *,agent,* ]] && args+=(-H "User-Agent: HyScribe-Test/1.0")
+  [[ ",$flags," == *,referer,* ]] && args+=(-H "Referer: http://127.0.0.1:8081/?p=1")
+  if [[ ",$flags," == *,multipart,* ]]; then printf '%b' "$4" > "$TMP/sent"; else printf '%s' "$4" > "$TMP/sent"; fi
+  [ -z "$4" ] || args+=(--data-binary "@$TMP/sent")
   return 0
 }
 
@@ -263,7 +269,7 @@ open(sys.argv[1], "wb").write(s.replace(m.group(1), b"0123456789") if m else s)'
       body=$(sed "s/$nonce/%nonce%/g; s/preview_nonce=[0-9a-f]\{10\}/preview_nonce=%preview_nonce%/g" "$TMP/body" | xxd -p | tr -d '\n')
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "$who" "$method" "$(printf '%s' "$target" | xxd -p | tr -d '\n')" "$flags" "$status" \
-      "$(printf '%s' "$headers" | xxd -p | tr -d '\n')" "$body" "${sent:+$'\t'$(printf '%s' "$sent" | xxd -p | tr -d '\n')}" >> "$OUT"
+      "$(printf '%s' "$headers" | xxd -p | tr -d '\n')" "$body" "${sent:+$'\t'$(xxd -p < "$TMP/sent" | tr -d '\n')}" >> "$OUT"
   done <<< "$REQUESTS"
 done
 if [ $# -gt 0 ]; then

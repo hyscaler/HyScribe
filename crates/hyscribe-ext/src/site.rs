@@ -134,6 +134,19 @@ pub struct Outgoing {
 /// An answer: its status, its headers (names in lower case) and its body.
 pub type Incoming = (u16, Vec<(String, Vec<u8>)>, Vec<u8>);
 
+/// The request being served as PHP's superglobals hold it
+/// (`superglobals`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Superglobals {
+    /// `$_SERVER`'s `REMOTE_ADDR`, `HTTP_USER_AGENT` and `HTTP_REFERER`,
+    /// those that are set.
+    pub server: Vec<(String, Vec<u8>)>,
+    /// `wp_unslash( $_POST )`.
+    pub post: Value,
+    /// `$_FILES`.
+    pub files: Value,
+}
+
 /// The template part functions (`template.part-kind`, SDK 0.3).
 #[derive(ComponentType, Lift, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(enum)]
@@ -396,4 +409,9 @@ pub trait Site: Send + Sync {
     fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
+    /// The superglobals of the request being served.
+    fn superglobals(&self) -> std::sync::Arc<Superglobals>;
+    /// The bytes of the request's file that arrived as `tmp_name`: no file
+    /// is written.
+    fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>>;
 }

@@ -21,9 +21,10 @@
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
- *   and `admin_footer_text` a span, each counting the request's calls; while
- *   it is `context`, `body_class` gains what the page context and the
- *   escaping functions answer instead (SDK 0.6)
+ *   and `admin_footer_text` a span, each counting the request's calls, and
+ *   `body_class` a class for what `parse_request` read and one showing a
+ *   form posted to the page; while it is `context`, `body_class` gains
+ *   what the page context and the escaping functions answer instead (SDK 0.6)
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
@@ -92,6 +93,47 @@ $hyscribe_test_calls = function () {
 	$on = get_option( 'ext_hooks' );
 	return is_string( $on ) && 'trap' !== $on ? ++$calls : 0;
 };
+
+// What the request's superglobals hold, as the extension reads them:
+// $_POST, $_FILES with the tmp_name of each file that arrived as "TMP:"
+// and its bytes, and the client's address, user agent and referer.
+function hyscribe_test_tmp( $tmp ) {
+	if ( is_array( $tmp ) ) {
+		return array_map( 'hyscribe_test_tmp', $tmp );
+	}
+	return '' === $tmp ? '' : 'TMP:' . file_get_contents( $tmp );
+}
+
+function hyscribe_test_form() {
+	$files = $_FILES;
+	foreach ( $files as &$file ) {
+		$file['tmp_name'] = hyscribe_test_tmp( $file['tmp_name'] );
+	}
+	unset( $file );
+	$server = array();
+	foreach ( array( 'REMOTE_ADDR', 'HTTP_USER_AGENT', 'HTTP_REFERER' ) as $name ) {
+		$server[ $name ] = isset( $_SERVER[ $name ] ) ? wp_unslash( $_SERVER[ $name ] ) : null;
+	}
+	return json_encode(
+		array(
+			'post'   => wp_unslash( $_POST ),
+			'files'  => $files,
+			'server' => $server,
+		)
+	);
+}
+
+// Where a plugin handles a form posted to the front end: the length of
+// $_POST's JSON and one is what it read.
+$hyscribe_test_parsed = 0;
+add_action(
+	'parse_request',
+	function () use ( &$hyscribe_test_parsed ) {
+		$hyscribe_test_parsed = strlen( json_encode( wp_unslash( $_POST ) ) ) + 1;
+	},
+	20,
+	0
+);
 
 // What the page context and the escaping functions answer on this page, as
 // the extension adds them: `ext-<tag>` for each conditional tag that is
@@ -183,12 +225,22 @@ add_filter(
 
 add_filter(
 	'body_class',
-	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context ) {
+	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context, &$hyscribe_test_parsed ) {
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
 		}
 		$calls = $hyscribe_test_calls();
-		return $calls ? array_merge( $classes, array( 'ext-body', "ext-n$calls" ) ) : $classes;
+		if ( ! $calls ) {
+			return $classes;
+		}
+		$classes = array_merge( $classes, array( 'ext-body', "ext-n$calls" ) );
+		if ( $hyscribe_test_parsed ) {
+			$classes[] = "ext-parsed-$hyscribe_test_parsed";
+		}
+		if ( $_POST || $_FILES ) {
+			$classes[] = 'ext-form-' . hyscribe_test_form();
+		}
+		return $classes;
 	}
 );
 
@@ -602,6 +654,20 @@ add_action(
 					$to      = array( 'a@example.test', 'Bee <b@example.test>' );
 					$headers = array( 'Cc: c@example.test', 'Reply-To: r@example.test' );
 					return array( 'sent' => wp_mail( $to, 'Hello', 'Hi there', $headers ) );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		// A form's route: the request, and its superglobals.
+		register_rest_route(
+			'ext/v1',
+			'/form',
+			array(
+				'methods'             => 'POST',
+				'callback'            => function ( WP_REST_Request $request ) use ( $hyscribe_test_echo ) {
+					$answer         = $hyscribe_test_echo( $request );
+					$answer['form'] = json_decode( hyscribe_test_form() );
+					return $answer;
 				},
 				'permission_callback' => '__return_true',
 			)

@@ -8,7 +8,8 @@
 /// and outbound requests, 0.3 the `theme` world (ADR 0023), 0.4 admin
 /// pages and the settings API, 0.5 the REST routes served, 0.6 the page
 /// context and escaping for every extension, front end URLs an extension
-/// routes and answers (`rewrite`), writing posts and the clock.
+/// routes and answers (`rewrite`), writing posts, the clock and the
+/// request's superglobals.
 package hyscribe:sdk@0.6.0;
 
 interface types {
@@ -559,6 +560,24 @@ interface rewrite {
     set-404: func() -> result<_, sdk-error>;
 }
 
+/// The request being served as PHP's superglobals hold it, read only; no
+/// file is written, so a file's `tmp_name` names it for `uploaded` only.
+interface superglobals {
+    use types.{sdk-error};
+
+    /// `$_SERVER[ $name ]` for `REMOTE_ADDR`, `HTTP_USER_AGENT` and
+    /// `HTTP_REFERER`, personal data: `denied` without `[request] client`.
+    server: func(name: string) -> result<option<list<u8>>, sdk-error>;
+    /// `$_POST` as JSON.
+    post: func() -> result<string, sdk-error>;
+    /// `$_FILES` as JSON, each file's `name`, `full_path`, `type`,
+    /// `tmp_name`, `error` and `size` under its field's name, as PHP's.
+    files: func() -> result<string, sdk-error>;
+    /// `file_get_contents( $tmp_name )` of a file of `files` that arrived;
+    /// none for any other name, as `is_uploaded_file()` refuses it.
+    uploaded: func(tmp-name: string) -> option<list<u8>>;
+}
+
 /// A plugin. Nothing else is imported: no WASI, so no files, clocks,
 /// sockets or environment but through these interfaces.
 world plugin {
@@ -583,6 +602,7 @@ world plugin {
     import posts;
     import clock;
     import context;
+    import superglobals;
     export guest;
 }
 

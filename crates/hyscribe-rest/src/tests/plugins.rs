@@ -23,6 +23,7 @@ const MADE: u32 = 51;
 const QUERIED: u32 = 52;
 const GOT_POST: u32 = 53;
 const MAILED: u32 = 54;
+const FORM: u32 = 77;
 const TRAP: u32 = 1;
 
 /// An endpoint of `namespace`'s route `route`.
@@ -90,6 +91,7 @@ fn registered() -> Vec<PluginRoute> {
             "{}".into(),
         ),
         (at("/mail"), &["POST"], (OPEN, MAILED), "{}".into()),
+        (at("/form"), &["POST"], (OPEN, FORM), "{}".into()),
     ];
     let routes = each
         .into_iter()
@@ -169,15 +171,22 @@ fn with(plugins: &'static dyn Plugins, pretty: bool) -> Oracle {
 }
 
 /// Every answer of `extension.tsv` is PHP's, the fatal error's page aside,
-/// which `hyscribe-http` adds to the status and headers given here.
+/// which `hyscribe-http` adds to the status and headers given here; the
+/// forms, whose multipart bodies and superglobals `hyscribe-http` reads,
+/// are replayed there.
 #[test]
 fn the_test_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/extension.tsv"));
-    assert_eq!(cases.len(), 6 * 59);
+    assert_eq!(cases.len(), 6 * 64);
     let mut fatal = 0;
-    let site_s = ["/ext/v1/query/", "/ext/v1/post/", "/ext/v1/mail"];
+    let site_s = [
+        "/ext/v1/query/",
+        "/ext/v1/post/",
+        "/ext/v1/mail",
+        "/ext/v1/form",
+    ];
     for case in &cases {
-        if site_s.iter().any(|route| case.target.contains(route)) {
+        if case.flag("multipart") || site_s.iter().any(|route| case.target.contains(route)) {
             continue;
         }
         let served = serve_with(&with(guest(), case.flag("pretty")), case);

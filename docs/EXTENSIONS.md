@@ -82,6 +82,9 @@ capabilities = []                       # capabilities it gives or takes from an
 [http]                                  # SDK 0.2
 hosts = ["www.google.com"]              # hosts its requests and their redirects may reach
 
+[request]                               # SDK 0.6
+client = true                           # the client's address, user agent and referer: personal data
+
 [hooks]
 actions = ["init", "wp_enqueue_scripts"]
 filters = ["the_content"]
@@ -94,7 +97,7 @@ request_ms = 500                        # 250 to 2000
 memory_mib = 32                         # 16 to 64
 ```
 
-The host only grants what the manifest declares, and the admin shows the capability list before activation. The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `db_tables` for plugin owned tables, refuses the package until the SDK brings it. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment); a component's imports must be of the SDK its manifest names.
+The host only grants what the manifest declares, and the admin shows the capability list before activation. The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `db_tables` for plugin owned tables, refuses the package until the SDK brings it. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), and 0.6 `[request]`; a component's imports must be of the SDK its manifest names.
 
 A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the stylesheet slug, with `version`, `sdk` (0.3 or later, the first with the `theme` world), `replaces_versions`, `compatibility`, `license` and the same grant tables; it has no `replaces`, and no `name`, `description`, `author`, `author_uri` or `plugin_uri`, as the Themes screen reads those from the package's `public/style.css` as PHP reads a theme's headers. A component loads as the kind its manifest says: a plugin importing the theme world's interfaces is refused, and a theme without the `theme-guest` export is.
 
@@ -127,6 +130,7 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 | `get_current_user_id`, `current_user_can`, `wp_create_nonce`, `wp_verify_nonce` | `auth::current_user`, `auth::can`, `auth::create_nonce`, `auth::verify_nonce` |
 | `get_role`, `add_role`, `remove_role`, `WP_Role::add_cap`, `WP_Role::remove_cap` | `roles::get`, `roles::add`, `roles::remove`, `roles::add_cap`, `roles::remove_cap` (SDK 0.2) |
 | `wp_safe_remote_request` | `http::send` to granted hosts, through the client of ADR 0019 (SDK 0.2) |
+| `$_SERVER['REMOTE_ADDR']`, `HTTP_USER_AGENT`, `HTTP_REFERER`, `$_POST`, `$_FILES`, `file_get_contents( $tmp_name )` of an upload | `superglobals::server`, `superglobals::post`, `superglobals::files`, `superglobals::uploaded` (unslashed, read only) |
 | `wp_json_encode` of query variables and arguments | `json::string`, `json::object` |
 | `is_front_page`, `is_home`, `is_singular`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `get_queried_object`, `get_queried_object_id`, `get_the_ID`, `$_SERVER['REQUEST_URI']`, `home_url`, `get_rest_url`, `get_locale` | `context::is_front_page` and the rest by WordPress's names, `context::request_uri` (SDK 0.6, on a page view) |
 | `esc_html`, `esc_attr`, `esc_url`, `wp_strip_all_tags`, `strip_shortcodes`, `get_the_excerpt`, `wp_hash`, `get_avatar_url` | `format::esc_html` and the rest (SDK 0.6) |
@@ -173,7 +177,16 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - A callback answers any value, sent as data with 200, or `rest::response( , ,  )` or `rest::error( , ,  )`. Headers an answer may set are `Location`, `Link`, `Cache-Control`, `Expires`, `Last-Modified`, `ETag`, `Vary`, `Content-Disposition`, `Content-Language`, `Retry-After`, `WWW-Authenticate` and `X-` headers but the nonce, the security ones and those asking the server in front to serve a file; the rest are dropped, and every header goes through the REST API's own sending (whitespace collapsed, one HTTP cannot carry dropped alone)
 - A callback that traps or runs out of its time or memory, or answers an error of its own (`Err`), is PHP's fatal error: the critical error page, or its JSON for a JSON request, after the headers the REST API sent; a fault is counted as any other's, an error of its own only logged
 - Writes go through the host's calls with their grants, each in a transaction of its own as in a page view, and fail in shadow mode
-- Not yet: batches of an extension's route (501), `override`, a route's own `validate_callback`, `show_in_index`, `allow_batch`, a route's schema, `_embed` of an extension's links, headers of the request beyond its content type, and nonces through `auth` in a route
+- Not yet: batches of an extension's route (501), `override`, a route's own `validate_callback`, `show_in_index`, `allow_batch`, a route's schema, `_embed` of an extension's links, headers of the request beyond its content type and those `superglobals` serves, and nonces through `auth` in a route
+
+### Forms and the request's superglobals
+
+- A POST's form reaches a REST route and a page view as PHP reads it: a URL-encoded body, or a `multipart/form-data` one read as PHP's RFC 1867 reader reads it into `$_POST` and `$_FILES` (each file's `name`, its base name, `full_path`, `type`, `tmp_name`, `error` and `size` under its field's name, `[...]` names nested as PHP nests them; at most 20 files sent with a name, files under a name PHP does not register dropped with every file after them, a nameless file named `0`, `1` and so on, a part with neither name ending the form). A file over `UPLOAD_MAX_SIZE` has PHP's `upload_max_filesize` error (1), one sent with no file name error 4, both with an empty `type` and `tmp_name` and a `size` of 0; a multipart body may be as long as an upload's, one of 16 read at once, and a longer one is refused with 413. Checked against PHP's own reader (`reference/multipart/golden.sh`); the reader is fuzzed (`multipart_form`)
+- In a REST route the form's fields are body parameters, as `get_body_params()` gives them, and the body is empty, as `php://input` is for a multipart POST; `superglobals::files` is `get_file_params()`
+- No file is written: a file's `tmp_name` names it for `superglobals::uploaded` only, which answers its bytes for this request's files and nothing for any other name, as `is_uploaded_file()` refuses one. An extension that keeps a file writes it through the host's calls
+- `superglobals::server` answers `REMOTE_ADDR`, the client's address as HyScribe takes it (`X-Forwarded-For` from `TRUSTED_PROXIES` only, through the same reading as comments), `HTTP_USER_AGENT` and `HTTP_REFERER`, unslashed, none when unset, and `invalid` for any other name. They are personal data, so they need the manifest's `[request] client`, which the Plugins screen lists before activation as it lists every grant; without it the call answers `denied`. `superglobals::post` is `wp_unslash( $_POST )`; it, `files` and `uploaded` need no grant, as they are the request the extension is answering. Read only, in a page view or a REST request (empty in hs-admin and in actions); `superglobals` is SDK 0.6's
+- A form posted to the front end is a plugin's to handle on `parse_request`, as Contact Form 7 handles its forms without JavaScript: with an extension on that action, a POST to a page is served as its GET is, after the action ran, as PHP serves it; a POST to anything else, or with no extension on `parse_request`, still answers 405. `parse_request` fires on every page view, after the REST API's routes, so a callback before `rest_api_loaded`'s priority 10 does not run for a REST request, and with no argument, as `$wp` does not cross
+- The test extension's `parse_request` and `body_class` callbacks and its `/ext/v1/form` route read them as the plugin it stands in for does (`reference/plugins/golden.sh`, `reference/rest/extension.list`)
 
 ### Front end URLs (the `rewrite` interface)
 

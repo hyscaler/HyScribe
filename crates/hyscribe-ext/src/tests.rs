@@ -27,6 +27,7 @@ pub(crate) struct TestSite {
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) now: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
+    pub(crate) superglobals: Mutex<Arc<Superglobals>>,
 }
 
 fn text(s: &str) -> Value {
@@ -65,6 +66,12 @@ impl TestSite {
             vec![("manage_options".into(), true)],
         );
         held(&site.roles).push(administrator);
+        // A request with no form, as a page view's.
+        *held(&site.superglobals) = Arc::new(Superglobals {
+            post: Value::Array(Vec::new()),
+            files: Value::Array(Vec::new()),
+            ..Superglobals::default()
+        });
         Arc::new(site)
     }
 
@@ -504,6 +511,14 @@ impl Site for TestSite {
         }
         Ok(text(&format!("{kind} {gmt}")))
     }
+
+    fn superglobals(&self) -> Arc<Superglobals> {
+        held(&self.superglobals).clone()
+    }
+
+    fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>> {
+        (tmp_name == "hyscribe-upload-1").then(|| b"hello".to_vec())
+    }
 }
 
 pub(crate) struct Loaded {
@@ -600,9 +615,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 56);
+    assert_eq!(extension.hooks().len(), 58);
     assert_eq!(
-        extension.hooks().get(47),
+        extension.hooks().get(48),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -648,6 +663,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/query/(?P<case>[a-z-]+)",
             "/ext/v1/post/(?P<id>\\d+)",
             "/ext/v1/mail",
+            "/ext/v1/form",
         ]
     );
     assert_eq!(
@@ -1002,7 +1018,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 12);
+    assert_eq!(routes.len(), 13);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
@@ -1035,7 +1051,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Another route's callback, a route or an extension it does not have.
     assert_eq!(request.route((0, 0), 49, &named), None);
-    assert_eq!(request.route((0, 9), 20, ask), None);
+    assert_eq!(request.route((0, 10), 20, ask), None);
     assert_eq!(request.route((1, 0), 20, ask), None);
     assert_eq!(request.reports(), []);
     // A trap stops the extension for the request.
@@ -1647,6 +1663,124 @@ fn requests_go_to_granted_hosts_only() -> Result<(), Fault> {
     let logged = site.logged();
     let sent = r#"fetch Outgoing { method: "POST", url: "https://api.test/verify", headers: [("X-Key", "k")], body: [97, 61, 98], timeout: 5 } [true, false]"#;
     assert_eq!(logged.first().map(String::as_str), Some(sent));
+    Ok(())
+}
+
+/// The request's superglobals as `parse_request`, a page's `body_class`
+/// and a REST route read them.
+#[test]
+fn superglobals_are_the_request_s() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let file = Value::Array(vec![
+        (key("name"), text("a.txt")),
+        (key("tmp_name"), text("hyscribe-upload-1")),
+    ]);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        server: vec![
+            ("REMOTE_ADDR".into(), b"127.0.0.1".to_vec()),
+            ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
+        ],
+        post: Value::Array(vec![(key("a"), text("it's"))]),
+        files: Value::Array(vec![(key("f"), file)]),
+    });
+    let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
+    let expected = [
+        bytes("127.0.0.1"),
+        "Ok(None)".into(),
+        bytes("http://a.test/x"),
+        r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#.into(),
+        r#"Ok("{\"a\":\"it's\"}")"#.into(),
+        r#"Ok("{\"f\":{\"name\":\"a.txt\",\"tmp_name\":\"hyscribe-upload-1\"}}")"#.into(),
+        format!("Some({:?})", b"hello"),
+        "None".into(),
+    ];
+    assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
+    let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
+    let asking = Value::Array(vec![(key("ask"), text("x"))]);
+    let answered = request.route((0, 12), 77, std::slice::from_ref(&asking));
+    let got = Value::Array(vec![(key("got"), asking.clone())]);
+    let form_value = hyscribe_phpser::json_decode(form.as_bytes()).unwrap();
+    let mut both = got.as_array().unwrap().to_vec();
+    both.push((key("form"), form_value));
+    assert_eq!(answered, Some(Value::Array(both)));
+    // `parse_request` reads `$_POST` before `body_class` shows it.
+    site.set_option("ext_hooks", "on");
+    request.action("parse_request", &[]);
+    let classes = request.filter("body_class", Value::Array(Vec::new()), &[]);
+    let class = |n: i64, class: &str| (Key::Int(n), text(class));
+    let shown = [
+        class(0, "ext-body"),
+        class(1, "ext-n1"),
+        class(2, "ext-parsed-13"),
+        class(3, &format!("ext-form-{form}")),
+    ];
+    assert_eq!(classes, Value::Array(shown.to_vec()));
+    // `$_POST` that is not UTF-8 does not cross; no page view has a form.
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        post: Value::Array(vec![(key("a"), Value::String(vec![0xff]))]),
+        files: Value::Array(Vec::new()),
+        ..Superglobals::default()
+    });
+    let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
+    let expected = format!(
+        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None",
+        expected[3], expected[6]
+    );
+    assert_eq!(round(&request, "ext_superglobals"), expected);
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        post: Value::Array(Vec::new()),
+        files: Value::Array(Vec::new()),
+        ..Superglobals::default()
+    });
+    let classes = request.filter("body_class", Value::Array(Vec::new()), &[]);
+    let shown = [
+        class(0, "ext-body"),
+        class(1, "ext-n2"),
+        class(2, "ext-parsed-13"),
+    ];
+    assert_eq!(classes, Value::Array(shown.to_vec()));
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// The client's address, user agent and referer, personal data, need the
+/// manifest's `[request] client`; the form the request sends does not.
+#[test]
+fn the_client_needs_its_grant() -> Result<(), Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.6",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: Grants {
+            client: false,
+            ..grants()
+        },
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site: Arc<dyn Site> = TestSite::new();
+    let request = Request::new(&host, &extensions, site);
+    let denied = r#"Err(SdkError::Denied("[request] client is not in the manifest"))"#;
+    let invalid = r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#;
+    let hello = format!("Some({:?})", b"hello");
+    let expected = [
+        denied,
+        denied,
+        denied,
+        invalid,
+        r#"Ok("[]")"#,
+        r#"Ok("[]")"#,
+        &hello,
+        "None",
+    ];
+    assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     Ok(())
 }
 

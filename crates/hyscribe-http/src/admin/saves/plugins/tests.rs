@@ -474,11 +474,14 @@ async fn served(
     let (plugins, _) = plugins();
     let (site, cookies) = crate::admin::tests::logged_in(database, dir).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    // The oracle's `upload_max_filesize`, for the forms posted.
+    let limits = hyscribe_config::ImageLimits::default();
     let site = site
         .with_extensions(plugins.path(), plugins.path())
         // As PHP serves them, for the page context of an author archive.
         .with_author_archives(true)
-        .with_writer(writer);
+        .with_writer(writer)
+        .with_uploads(crate::Uploads::new(dir.join("uploads"), 2 << 20, limits));
     (std::sync::Arc::new(site), cookies, plugins)
 }
 
@@ -685,7 +688,22 @@ fn php_body(variant: &str, path: &str) -> String {
         .lines()
         .find(|line| line.starts_with(&start))
         .unwrap();
-    String::from_utf8(hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap())).unwrap()
+    String::from_utf8(hyscribe_testkit::unhex(row.split('\t').nth(2).unwrap())).unwrap()
+}
+
+/// `reference/plugins/golden.sh`'s forms posted to the front end with the
+/// page hooks on: the path, PHP's body tag, the content type and the body.
+fn posts() -> Vec<[String; 4]> {
+    let golden = include_str!("../../../../tests/golden/extension-pages.tsv");
+    let rows = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>());
+    let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    let posted = rows.filter_map(|row| match row[..] {
+        [_, path, tag, kind, body] => Some([path.into(), unhex(tag), unhex(kind), unhex(body)]),
+        _ => None,
+    });
+    posted.collect()
 }
 
 /// The head of `page`, or a feed's first title.
@@ -817,6 +835,36 @@ async fn the_extension_runs_as_its_hooks_say() {
         let kept = php_body("x13hooks-content", path);
         assert!(kept.contains("&#8220;ext9&#8221; &#8212; raw"), "{kept}");
         assert_eq!(content_cut(&page), kept, "{path}");
+    }
+    // Forms posted to the front end, read on `parse_request`.
+    let mut posted = 0;
+    for [path, tag, kind, body] in posts() {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(&path)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .header(axum::http::header::CONTENT_TYPE, kind)
+            .header(axum::http::header::USER_AGENT, "HyScribe-Test/1.0")
+            .header(axum::http::header::REFERER, "http://127.0.0.1:8081/?p=1")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()))
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
+        assert_eq!(body_tag(&page_of(response.unwrap()).await), tag, "{path}");
+        posted += 1;
+    }
+    assert_eq!(posted, 2);
+    // A form posted where no page is served, or to a PHP file of WordPress's
+    // other than `index.php`, which fires no `parse_request`, is not handled yet.
+    for uri in ["/?feed=rss2", "/wp-mail.php"] {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
+        assert_eq!(response.unwrap().status(), 405, "{uri}");
     }
     let page = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
     same(
@@ -1091,11 +1139,13 @@ async fn the_extension_s_admin_pages_are_php_s() {
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it
 /// stands in for answers them (`reference/rest/extension.list`), user 1
 /// taking each role in turn: the routes, their arguments, permissions, an
-/// option saved through them, a fatal error's page, and its queries over
+/// option saved through them, a fatal error's page, its queries over
 /// `extension.sql`'s posts, `get_post()` and `wp_mail()`, whose message
-/// reaches the transport. PHP's JSON for the fatal error carries the PHP
-/// error too, which an extension has none of; the requests under pretty
-/// permalinks are replayed by `hyscribe-rest`.
+/// reaches the transport, and forms posted to them (multipart ones read
+/// as PHP reads them, files kept in memory, the client 127.0.0.1). PHP's
+/// JSON for the fatal error carries the PHP error too, which an extension
+/// has none of; the requests under pretty permalinks are replayed by
+/// `hyscribe-rest`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_extension_s_rest_routes_are_php_s() {
     use crate::admin::tests::{SAVES, page_of, session_nonce};
@@ -1146,7 +1196,8 @@ async fn the_extension_s_rest_routes_are_php_s() {
         let mut request = axum::http::Request::builder()
             .method(case.method.as_str())
             .uri(&case.target)
-            .header(axum::http::header::HOST, "127.0.0.1:8081");
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
         if !visitor {
             request = request
                 .header(axum::http::header::COOKIE, &cookies)
@@ -1155,13 +1206,20 @@ async fn the_extension_s_rest_routes_are_php_s() {
         if case.flag("origin") {
             request = request.header("origin", "http://example.test");
         }
-        let kinds = [
-            ("json", "application/json"),
-            ("form", "application/x-www-form-urlencoded"),
+        let headers = [
+            ("json", "content-type", "application/json"),
+            ("form", "content-type", "application/x-www-form-urlencoded"),
+            (
+                "multipart",
+                "content-type",
+                "multipart/form-data; boundary=B",
+            ),
+            ("agent", "user-agent", "HyScribe-Test/1.0"),
+            ("referer", "referer", "http://127.0.0.1:8081/?p=1"),
         ];
-        for (flag, kind) in kinds {
+        for (flag, name, value) in headers {
             if case.flag(flag) {
-                request = request.header(axum::http::header::CONTENT_TYPE, kind);
+                request = request.header(name, value);
             }
         }
         let body = axum::body::Body::from(case.sent.clone());
@@ -1213,7 +1271,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 57);
+    assert_eq!(seen, 6 * 62);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));

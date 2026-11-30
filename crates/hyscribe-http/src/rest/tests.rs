@@ -566,8 +566,8 @@ async fn posts_are_read_for_the_routes() {
     .unwrap();
 }
 
-/// A write's body is read as a form or JSON, and a multipart form, which
-/// only PHP reads, leaves the request unanswered.
+/// A write's body is read as a form, JSON or a multipart form, as PHP
+/// reads it into `$_POST`.
 #[tokio::test(flavor = "multi_thread")]
 async fn write_bodies_are_read() {
     let dir = tempfile::tempdir().unwrap();
@@ -588,8 +588,11 @@ async fn write_bodies_are_read() {
     let response = send(&site, post("application/json"), "{}").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let multipart = "multipart/form-data; boundary=x";
-    let response = send(&site, post(multipart), "--x--").await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let titled = "--x\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nx\r\n--x--";
+    for body in ["--x--", titled] {
+        let response = send(&site, post(multipart), body).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 }
 
 /// The block editor's preloads for a post and a page as the administrator

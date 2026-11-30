@@ -630,6 +630,39 @@ pub mod http {
     }
 }
 
+/// The request being served as PHP's superglobals hold it, read only, as
+/// a plugin reads a form on `parse_request` or in a REST route.
+pub mod superglobals {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::superglobals as wit;
+
+    /// `wp_unslash( $_SERVER[ $name ] )` for `REMOTE_ADDR`, `HTTP_USER_AGENT`
+    /// and `HTTP_REFERER`, which need the manifest's `[request] client`.
+    pub fn server(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::server(name)
+    }
+
+    /// `wp_unslash( $_POST )` as JSON.
+    pub fn post() -> Result<String, SdkError> {
+        wit::post()
+    }
+
+    /// `$_FILES` as JSON: each file's `name`, `full_path`, `type`,
+    /// `tmp_name`, `error` and `size` under its field's name.
+    pub fn files() -> Result<String, SdkError> {
+        wit::files()
+    }
+
+    /// `file_get_contents( $tmp_name )` of a file of [`files`] that arrived;
+    /// none for any other name, as `is_uploaded_file()` refuses it.
+    pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
+        wit::uploaded(tmp_name)
+    }
+}
+
 /// The loop and the template tags a classic theme's templates call (SDK
 /// 0.3, ADR 0023), by WordPress's names.
 #[cfg(any(feature = "theme", not(target_arch = "wasm32")))]

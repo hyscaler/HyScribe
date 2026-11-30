@@ -1545,6 +1545,36 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
     pieces
 }
 
+/// The names of `$_SERVER` the host serves.
+const SERVER: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
+
+/// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
+/// agent and referer are personal data: `[request] client` grants them.
+fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+    let site = state.site()?;
+    if !SERVER.contains(&name) {
+        return Err(SdkError::Invalid(format!(
+            "$_SERVER['{name}'] is not served"
+        )));
+    }
+    state.grants.client().map_err(denied)?;
+    let superglobals = site.superglobals();
+    let set = superglobals.server.iter().find(|(key, _)| key == name);
+    Ok(set.map(|(_, value)| value.clone()))
+}
+
+/// `$_POST` or `$_FILES` as JSON.
+fn superglobal(state: &State, files: bool) -> Result<String, SdkError> {
+    let superglobals = state.site()?.superglobals();
+    let value = if files {
+        &superglobals.files
+    } else {
+        &superglobals.post
+    };
+    let json = json_encode(value).map(|json| String::from_utf8_lossy(&json).into_owned());
+    json.ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
 /// A host function timed as the host's: `dynamic` times its own.
 macro_rules! timed {
     (func_wrap, $body:expr) => {
@@ -1794,6 +1824,14 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add" => |cx: Cx<'_>, args| answer(customize(cx.data(), args)),
             func_wrap "remove" => |cx: Cx<'_>, (kind, id): (CustomizeKind, String)| {
                 Ok((yes(theme_call(cx.data(), ThemeCall::Uncustomize(kind, id))),))
+            },
+        }),
+        interface!(linker, "superglobals", 5, {
+            func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),
+            func_wrap "post" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), false)),
+            func_wrap "files" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), true)),
+            func_wrap "uploaded" => |cx: Cx<'_>, (name,): (String,)| {
+                Ok((cx.data().site().ok().and_then(|site| site.uploaded(&name)),))
             },
         }),
     ];

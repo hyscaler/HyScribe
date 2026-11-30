@@ -366,6 +366,61 @@ async fn bodies_are_refused_past_their_limits() {
     assert_ne!(status("/", 2 << 20).await, large);
 }
 
+/// Served, an upload's body and any multipart body may pass 4 MiB, up to
+/// `UPLOAD_MAX_SIZE` and its form's allowance.
+#[tokio::test(flavor = "multi_thread")]
+async fn served_bodies_take_their_route_s_limit() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = Uploads::new(dir.path().into(), 8 << 20, ImageLimits::default());
+    let site = Arc::new(site_with(&[]).await.with_uploads(uploads));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::router(site);
+    tokio::spawn(crate::serve_connections(
+        listener,
+        app,
+        4,
+        std::future::pending(),
+    ));
+    for (path, kind) in [
+        ("/hs-admin/async-upload", "application/octet-stream"),
+        ("/", "multipart/form-data; boundary=B"),
+    ] {
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let len = 9 << 20;
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {kind}\r\nContent-Length: {len}\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(&vec![b'x'; len]).await.unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).await.unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 "), "{path}");
+        assert!(!answer.starts_with(b"HTTP/1.1 413"), "{path}");
+    }
+}
+
+/// An upload waits its turn among those read at once for at most the
+/// request's time limit, then answers 503.
+#[tokio::test]
+async fn an_upload_waits_for_its_turn_within_the_time_limit() {
+    use tower::ServiceExt;
+    let full = Arc::new(tokio::sync::Semaphore::new(0));
+    let state = (1 << 20, full, std::time::Duration::from_millis(10));
+    let app = axum::Router::new().fallback(|| async { "served" }).layer(
+        axum::middleware::from_fn_with_state(state, crate::body_limit),
+    );
+    let request = axum::http::Request::post("/hs-admin/async-upload")
+        .body(axum::body::Body::from("x"))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+}
+
 /// An attachment's files are read and deleted only inside the uploads
 /// folder, each below its own folder, as `wp_delete_file_from_directory()`
 /// resolves them; a link is deleted, not what it points to.

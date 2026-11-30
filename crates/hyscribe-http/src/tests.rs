@@ -402,7 +402,7 @@ async fn unfinished_headers_time_out() {
 
 /// A client that leaves a request's body unfinished gets a 408 after
 /// [`BODY_READ_TIMEOUT`] and its connection closes, as Apache's
-/// `RequestReadTimeout` answers; a body over [`MAX_BODY`] gets a 413.
+/// `RequestReadTimeout` answers; its size is left to the route.
 #[tokio::test]
 async fn unfinished_bodies_time_out() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -432,12 +432,17 @@ async fn unfinished_bodies_time_out() {
     let mut answer = Vec::new();
     stream.read_to_end(&mut answer).await.unwrap();
     assert!(answer.starts_with(b"HTTP/1.1 200 OK") && answer.ends_with(b"\r\n\r\nok"));
+    // The route bounds the body: axum's 2 MB, or none.
     let app = Router::new()
         .route("/", axum::routing::post(echo))
         .layer(axum::middleware::from_fn(body_deadline));
-    let large = axum::http::Request::post("/").body(Body::from(vec![b'x'; MAX_BODY + 1]));
-    let response = app.oneshot(large.unwrap()).await.unwrap();
+    let large = || axum::http::Request::post("/").body(Body::from(vec![b'x'; 5 << 20]));
+    let response = app.clone().oneshot(large().unwrap()).await.unwrap();
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let unbounded = app.layer(axum::extract::DefaultBodyLimit::disable());
+    let response = unbounded.oneshot(large().unwrap()).await.unwrap();
+    let echoed = axum::body::to_bytes(response.into_body(), usize::MAX);
+    assert_eq!(echoed.await.unwrap().len(), 5 << 20);
 }
 
 /// Past the connection limit a client waits until a connection closes.

@@ -16,7 +16,7 @@ use crate::blocks::Block;
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::prepared;
 use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit, contains, wptexturize};
-use crate::post::the_title;
+use crate::post::{the_title, wp_post};
 use crate::shortcode::shortcode_unautop;
 use crate::site::{Request, Site};
 use crate::supports::get_block_wrapper_attributes;
@@ -419,7 +419,7 @@ fn more_tag(content: &[u8]) -> Option<(usize, usize)> {
 }
 
 /// `get_the_password_form()` in a block theme, for a visitor without the
-/// password cookie.
+/// password cookie: `the_password_form` is handed the post and no message.
 pub(crate) fn password_form(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
     let site = renderer.context.site;
     let action = esc_url(
@@ -431,14 +431,21 @@ pub(crate) fn password_form(renderer: &Renderer<'_>, post: &Post) -> Vec<u8> {
     );
     let redirect = esc_attr(&renderer_permalink(renderer, post));
     let id = post.id;
-    format!(
+    let form = format!(
         "<form action=\"{}\" class=\"post-password-form\" method=\"post\"><input type=\"hidden\" name=\"redirect_to\" value=\"{redirect}\" />\n\
          \t<p>This content is password-protected. To view it, please enter the password below.</p>\n\
          \t<p><label for=\"pwbox-{id}\">Password: <input name=\"post_password\" id=\"pwbox-{id}\" type=\"password\" spellcheck=\"false\" required size=\"20\" /></label> \
          <span class=\"wp-block-button\"><input type=\"submit\" name=\"Submit\" class=\"wp-block-button__link wp-element-button\" value=\"Enter\" /></span></p></form>\n\t",
         String::from_utf8_lossy(&action)
-    )
-    .into_bytes()
+    );
+    let args = || vec![wp_post(post), Value::String(Vec::new())];
+    let form = hooks::apply_filters_among_with(
+        "the_password_form",
+        Value::String(form.into_bytes()),
+        args,
+        Vec::new(),
+    );
+    form.to_php_string()
 }
 
 /// `wp_replace_insecure_home_url()`: links to the site's HTTP address

@@ -6,7 +6,7 @@
 use hyscribe_kses::esc_attr;
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{Post, PostQuery};
-use hyscribe_phpser::{Value, decode, is_empty_string, php_trim};
+use hyscribe_phpser::{Key, Value, decode, is_empty_string, php_trim};
 
 use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit_title, convert_chars, wptexturize};
 use crate::site::{Archive, Request, Site, Taxonomy};
@@ -26,6 +26,48 @@ pub const POST_FORMATS: [(&str, &str); 10] = [
     ("video", "Video"),
     ("audio", "Audio"),
 ];
+
+/// A post as a hook is handed it: `WP_Post`'s public fields in their
+/// order, but `to_ping`, `pinged` and `post_content_filtered`, not read.
+pub fn wp_post_fields(post: &Post) -> Vec<(Key, Value)> {
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    let fields = [
+        ("ID", Value::Int(post.id.cast_signed())),
+        ("post_author", text(post.author.to_string().as_bytes())),
+        ("post_date", text(post.date.as_bytes())),
+        ("post_date_gmt", text(post.date_gmt.as_bytes())),
+        ("post_content", text(&post.content)),
+        ("post_title", text(&post.title)),
+        ("post_excerpt", text(&post.excerpt)),
+        ("post_status", text(post.status.as_bytes())),
+        ("comment_status", text(post.comment_status.as_bytes())),
+        ("ping_status", text(post.ping_status.as_bytes())),
+        ("post_password", text(&post.password)),
+        ("post_name", text(&post.name)),
+        ("post_modified", text(post.modified.as_bytes())),
+        ("post_modified_gmt", text(post.modified_gmt.as_bytes())),
+        ("post_parent", Value::Int(post.parent.cast_signed())),
+        ("guid", text(&post.guid)),
+        ("menu_order", Value::Int(post.menu_order)),
+        ("post_type", text(post.post_type.as_bytes())),
+        ("post_mime_type", text(post.mime_type.as_bytes())),
+        (
+            "comment_count",
+            text(post.comment_count.to_string().as_bytes()),
+        ),
+        ("filter", text(b"raw")),
+    ];
+    let fields = fields.map(|(name, value)| (Key::String(name.into()), value));
+    fields.into()
+}
+
+/// `get_post( $id )` as a hook is handed it, [`wp_post_fields`].
+pub fn wp_post(post: &Post) -> Value {
+    Value::Object {
+        class: b"WP_Post".to_vec(),
+        properties: wp_post_fields(post),
+    }
+}
 
 /// `get_post_format_string()` of a format term's slug without
 /// `post-format-`: the name `_post_format_get_term()` gives the term,

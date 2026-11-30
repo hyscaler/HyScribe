@@ -309,6 +309,73 @@ fn given_attributes() {
     );
 }
 
+/// The filter runs before a post thumbnail's class with the sides as
+/// integers; an answer holding an array, or that is no array, is not taken.
+#[test]
+fn image_attributes_are_filtered() {
+    let mut site = site(vec![]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    site.meta = vec![(20, "_wp_attached_file", b"a.jpg".to_vec())];
+    let options = ImageOptions {
+        post_thumbnail: true,
+        ..ImageOptions::default()
+    };
+    let image = |answers: &[(&str, Value)], size: Size<'_>| {
+        hyscribe_testkit::hooks::recorded(answers, || {
+            let html = attachment_image(&site, &Loading::default(), 20, size, &[], &options);
+            String::from_utf8(html).unwrap()
+        })
+    };
+    let size = Size::from_sides(&Value::Int(40), &Value::Int(30));
+    let (html, fired) = image(&[], size);
+    let src = "http://s.test/wp-content/uploads/a.jpg";
+    let plain = format!(
+        "<img width=\"1\" height=\"1\" src=\"{src}\" class=\"attachment-40x30 size-40x30 wp-post-image\" alt=\"\" decoding=\"async\" loading=\"lazy\" />"
+    );
+    assert_eq!(html, plain);
+    let (_, attr, args) = &fired[0];
+    assert_eq!(attr.get_str("width"), Some(&Value::Int(1)));
+    let Value::Object { properties, .. } = &args[0] else {
+        panic!("{args:?}");
+    };
+    assert_eq!(properties[0], (Key::String(b"ID".to_vec()), Value::Int(20)));
+    let sides = Value::Array(vec![
+        (Key::Int(0), Value::Int(40)),
+        (Key::Int(1), Value::Int(30)),
+    ]);
+    assert_eq!(args[1], sides);
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let answered = Value::Array(vec![
+        (key("width"), Value::String(b"-7".to_vec())),
+        (key("height"), Value::String(b"9".to_vec())),
+        (key("data-x"), Value::Int(5)),
+    ]);
+    let (html, _) = image(
+        &[("wp_get_attachment_image_attributes", answered)],
+        Size::Named("full"),
+    );
+    assert_eq!(
+        html,
+        "<img width=\"7\" height=\"9\" data-x=\"5\" class=\" wp-post-image\" />"
+    );
+    let answered = Value::Array(vec![
+        (key("width"), Value::String(b"x".to_vec())),
+        (key("height"), Value::String(b"tall".to_vec())),
+    ]);
+    let (html, _) = image(&[("wp_get_attachment_image_attributes", answered)], size);
+    assert_eq!(
+        html,
+        "<img width=\"1\" height=\"1\" class=\" wp-post-image\" />"
+    );
+    for wrong in [
+        Value::Int(1),
+        Value::Array(vec![(key("data-x"), Value::Array(Vec::new()))]),
+    ] {
+        let (html, _) = image(&[("wp_get_attachment_image_attributes", wrong)], size);
+        assert_eq!(html, plain);
+    }
+}
+
 /// The site logo's size filter leaves an image with a side of 0 alone, as
 /// a stored size with no height and no size limits gives.
 #[test]

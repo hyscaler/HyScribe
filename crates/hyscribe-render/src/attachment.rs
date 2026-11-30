@@ -5,12 +5,15 @@
 //! dimensions, and `srcset` and `sizes` from the sizes stored.
 
 use hyscribe_kses::{esc_attr, strip_tags};
+use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{
-    Maybe, Value, float_to_string, is_empty_string, isset, maybe_unserialize, php_trim, wp_basename,
+    Key, Maybe, Value, float_to_string, is_empty_string, isset, maybe_unserialize, php_trim,
+    wp_basename,
 };
 
 use crate::formatting::{contains, dirname, find, untrailingslashit};
 use crate::media::{Filter, Given, Loading};
+use crate::post::wp_post;
 use crate::site::Site;
 use crate::template::replace;
 use hyscribe_model::Post;
@@ -105,6 +108,9 @@ pub(crate) fn attachment_image(
     for (name, value) in attr {
         set(&mut attrs, name, value.clone());
     }
+    for (name, side) in [("width", width), ("height", height)] {
+        attrs.push((name.into(), side.to_string().into_bytes()));
+    }
     let given = Given {
         width: Some(width),
         height: Some(height),
@@ -152,23 +158,101 @@ pub(crate) fn attachment_image(
             set(&mut attrs, "sizes", sizes);
         }
     }
-    if options.post_thumbnail {
-        let class = [get(&attrs, "class").unwrap_or_default(), b" wp-post-image"].concat();
-        set(&mut attrs, "class", class);
-    }
-    // `absint()`, as `image_hwstring()` gets them.
-    let (width, height) = (width.unsigned_abs(), height.unsigned_abs());
+    let (width, height, attrs) = image_attributes(
+        site,
+        id,
+        size,
+        &attrs,
+        options.post_thumbnail,
+        (width, height),
+    );
     let mut html = String::from("<img");
     for (name, value) in [("width", width), ("height", height)] {
         if value != 0 {
             html.push_str(&format!(" {name}=\"{value}\""));
         }
     }
-    for (name, value) in attrs.iter().filter(|(n, _)| n != "width" && n != "height") {
-        html.push_str(&format!(" {name}=\"{}\"", esc_attr(value)));
+    for (name, value) in attrs {
+        html.push_str(&format!(" {name}=\"{}\"", esc_attr(&value)));
     }
     html.push_str(" />");
     html.into_bytes()
+}
+
+/// `wp_get_attachment_image_attributes`: the sides (`absint()` of a numeric
+/// one) and the other attributes. An answer holding a non scalar is not taken.
+fn image_attributes(
+    site: &dyn Site,
+    id: u64,
+    size: Size<'_>,
+    attrs: &[(String, Vec<u8>)],
+    post_thumbnail: bool,
+    sides: (i64, i64),
+) -> (u64, u64, Vec<(String, Vec<u8>)>) {
+    let side = |value: &[u8]| Value::Int(Value::String(value.to_vec()).to_int());
+    let array = attrs.iter().map(|(name, value)| {
+        let value = match name.as_str() {
+            "width" | "height" => side(value),
+            _ => Value::String(value.clone()),
+        };
+        (Key::String(name.as_bytes().to_vec()), value)
+    });
+    let array = Value::Array(array.collect());
+    let thumbnail = move |attr: Value| match attr {
+        Value::Array(mut attr) if post_thumbnail => {
+            let class = Key::String(b"class".to_vec());
+            match attr.iter_mut().find(|(key, _)| *key == class) {
+                Some((_, value)) => {
+                    *value = Value::String([&value.to_php_string()[..], b" wp-post-image"].concat())
+                }
+                None => attr.push((class, Value::String(b" wp-post-image".to_vec()))),
+            }
+            Value::Array(attr)
+        }
+        attr => attr,
+    };
+    // Added at 10 as the thumbnail is fetched, after the extensions' at 10.
+    let core: Vec<CoreFilter<'_>> = vec![(11, Box::new(thumbnail))];
+    let args = || {
+        let size = match size {
+            Size::Named(name) => Value::String(name.as_bytes().to_vec()),
+            Size::Dimensions { width, height, .. } => Value::Array(vec![
+                (Key::Int(0), Value::Int(width)),
+                (Key::Int(1), Value::Int(height)),
+            ]),
+        };
+        vec![site.post(id).as_ref().map_or(Value::Null, wp_post), size]
+    };
+    let filtered = apply_filters_among_with(
+        "wp_get_attachment_image_attributes",
+        array.clone(),
+        args,
+        core,
+    );
+    let scalar =
+        |(_, value): &(Key, Value)| !matches!(value, Value::Array(_) | Value::Object { .. });
+    let all_scalar = filtered
+        .as_array()
+        .is_some_and(|all| all.iter().all(scalar));
+    let filtered = if all_scalar {
+        filtered
+    } else {
+        thumbnail(array)
+    };
+    let mut out = Vec::new();
+    let (mut width, mut height) = sides;
+    for (name, value) in filtered.as_array().unwrap_or_default() {
+        match &name.to_php_string()[..] {
+            b"width" if value.is_numeric() => width = value.to_int(),
+            b"height" if value.is_numeric() => height = value.to_int(),
+            b"width" | b"height" => {}
+            name => out.push((
+                String::from_utf8_lossy(name).into_owned(),
+                value.to_php_string(),
+            )),
+        }
+    }
+    (width.unsigned_abs(), height.unsigned_abs(), out)
 }
 
 fn get<'a>(attrs: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {

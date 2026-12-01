@@ -35,7 +35,8 @@
 #   as the container's are random, so wp_hash() answers alike)
 # - the front end's head in x22head, x22title and x22remove (the plugin's
 #   ext_hooks), and a feed's first title, as extension-head.tsv: variant<TAB>path<TAB>hex(head)
-#   and in x25scripts the page's script tags and its </head>, in order
+#   and in x25scripts the page's script tags and its </head>, in order, and
+#   in x26vars the query vars its wp_head prints (its ext-vars meta tag)
 # Nonces are masked as %nonce:action%, as reference/appearance/golden.sh
 # masks them. The states are written with SQL and the options table is put
 # back after every request, as viewing the screen writes; start from a
@@ -100,6 +101,7 @@ state() {
     x22remove) active="a:1:{i:0;s:31:\"$file\";}" hooks=remove ;;
     x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context key=1 ;;
     x25scripts) active="a:1:{i:0;s:31:\"$file\";}" hooks=scripts ;;
+    x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
     x13other) active="a:1:{i:0;s:23:\"wordfence/wordfence.php\";}" ;;
@@ -254,6 +256,14 @@ for path in / '/?p=1'; do
   tags=$(php -r 'preg_match_all( "#<script\b.*?</script>|</head>#s", file_get_contents( $argv[1] ), $m );
     echo implode( "\n", $m[0] );' "$TMP" | xxd -p | tr -d '\n')
   printf '%s\t%s\t%s\n' x25scripts "$path" "$tags" >> "$HEAD"
+  sql < "$OPTIONS"
+done
+# The query vars its head reads, as the ext-vars meta tag.
+for path in / '/?s=a+%3Cb%3E%26' '/?cat=1' '/?ext_n=7&s=x' '/?p=1&ext_n=2'; do
+  state x26vars
+  : > "$TMP"
+  curl -s -o "$TMP" "$BASE$path"
+  printf '%s\t%s\t%s\n' x26vars "$path" "$(grep -o '<meta name="ext-vars"[^>]*>' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$HEAD"
   sql < "$OPTIONS"
 done
 printf '%s\n' "<?php add_filter( 'salt', function ( \$salt, \$scheme ) { return 'auth' === \$scheme ? 'AUTH_KEYAUTH_SALT' : \$salt; }, 10, 2 );" |

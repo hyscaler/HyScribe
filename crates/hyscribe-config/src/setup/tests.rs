@@ -44,6 +44,8 @@ fn literals_are_copied() {
         define('DB_CHARSET', 'utf8');
         define('AUTH_KEY', 'k1');
         define('NONCE_SALT', 's8');
+        define('SECRET_KEY', 'sk');
+        define('SECRET_SALT', 'put your unique phrase here');
         define('WP_HOME', 'https://example.com');
         define('WP_SITEURL', 'https://example.com/wp');
         define('DISALLOW_UNFILTERED_HTML', true);
@@ -68,6 +70,7 @@ fn literals_are_copied() {
                 ("DB_PREFIX", "site_"),
                 ("AUTH_KEY", "k1"),
                 ("NONCE_SALT", "s8"),
+                ("SECRET_KEY", "sk"),
                 ("WP_HOME", "https://example.com"),
                 ("WP_SITEURL", "https://example.com/wp"),
                 ("DISALLOW_UNFILTERED_HTML", "true"),

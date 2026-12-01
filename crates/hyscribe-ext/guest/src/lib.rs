@@ -395,8 +395,18 @@ fn head_one(_: Vec<Value>) -> Answer {
     head_meta(1)
 }
 
+/// `wp_head` at 10; while `ext_hooks` is `vars`, the query vars a plugin's
+/// head reads, as Yoast SEO's search and term heads read them.
 fn head_ten(_: Vec<Value>) -> Answer {
-    head_meta(10)
+    if switched().as_deref() != Some("vars") {
+        return head_meta(10);
+    }
+    let vars: Vec<String> = ["s", "cat", "ext_n"]
+        .iter()
+        .map(|name| format!("{name}={}", var(name)))
+        .collect();
+    let vars = format::esc_attr(&vars.join(";"));
+    text(format!("<meta name=\"ext-vars\" content=\"{vars}\" />\n"))
 }
 
 /// The hook's value, or `on` in its place while the head hooks are on.
@@ -1425,6 +1435,16 @@ fn front_routes() -> Result<(), SdkError> {
     Ok(())
 }
 
+/// Its callbacks on `parse_request` and `template_redirect`, which a
+/// manifest without those hooks leaves out.
+fn front_hooks() -> Result<(), SdkError> {
+    hooks::on_action("parse_request", Cb::ParseRequest, 10, 1)?;
+    hooks::on_action("parse_request", Cb::Parsed, 20, 0)?;
+    hooks::on_action("template_redirect", Cb::Front, 1, 0)?;
+    hooks::on_action("template_redirect", Cb::LateFront, 20, 0)?;
+    hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)
+}
+
 fn rounds(steps: &[&dyn Debug]) -> Answer {
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     text(all.join(" "))
@@ -2239,7 +2259,6 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
-        hooks::on_action("parse_request", Cb::Parsed, 20, 0).map_err(why)?;
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
         }
@@ -2251,10 +2270,10 @@ impl Plugin for Guest {
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;
-        hooks::on_action("parse_request", Cb::ParseRequest, 10, 1).map_err(why)?;
-        hooks::on_action("template_redirect", Cb::Front, 1, 0).map_err(why)?;
-        hooks::on_action("template_redirect", Cb::LateFront, 20, 0).map_err(why)?;
-        hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0).map_err(why)?;
+        match front_hooks() {
+            Err(SdkError::Denied(_)) | Ok(()) => {}
+            Err(e) => return Err(why(e)),
+        }
         hooks::on_filter("ext_reads", Cb::Reads, 10, 1).map_err(why)?;
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;

@@ -19,15 +19,12 @@ pub(crate) fn query_vars(site: &Site) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Fires the extensions' callbacks on `hook` in `priorities`, with the
-/// request's query vars for `get_query_var()`; what they answered.
-pub(crate) fn fire(
-    site: &Site,
-    hook: &str,
-    query: &HashMap<String, String>,
-    priorities: (i32, i32),
-) -> Option<Answer> {
-    let running = site.running.as_ref().filter(|r| r.request.attached(hook))?;
+/// Gives `get_query_var()` the request's query vars, as `WP::parse_request()`
+/// fills the main query's before any hook of the page fires.
+pub(crate) fn set_query_vars(site: &Site, query: &HashMap<String, String>) {
+    let Some(running) = site.running.as_ref() else {
+        return;
+    };
     let added = running.request.query_vars();
     let vars: BTreeMap<String, String> = query
         .iter()
@@ -35,6 +32,12 @@ pub(crate) fn fire(
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
     running.request.set_query_vars(vars);
+}
+
+/// Fires the extensions' callbacks on `hook` in `priorities`; what they
+/// answered.
+pub(crate) fn fire(site: &Site, hook: &str, priorities: (i32, i32)) -> Option<Answer> {
+    let running = site.running.as_ref().filter(|r| r.request.attached(hook))?;
     tokio::task::block_in_place(|| running.request.action_between(hook, &[], priorities));
     running.request.answer()
 }

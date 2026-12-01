@@ -487,12 +487,21 @@ impl Site {
 
     /// `wp_salt( $scheme )`: the configured keys and salts, else `option`'s.
     fn salt(&self, scheme: &str, option: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
-        let constants: Vec<(&str, &[u8])> = self
-            .salts
-            .iter()
+        hyscribe_auth::wp_salt(scheme, &self.salt_constants(), option)
+    }
+
+    /// The configured keys and salts, as `wp_salt()` reads the constants.
+    fn salt_constants(&self) -> Vec<(&str, &[u8])> {
+        let salts = self.salts.iter();
+        salts
             .map(|(name, secret)| (*name, secret.expose().as_bytes()))
-            .collect();
-        hyscribe_auth::wp_salt(scheme, &constants, option)
+            .collect()
+    }
+
+    /// The configured `SECRET_KEY` where `wp_salt()` takes it.
+    fn secret_key(&self) -> Option<hyscribe_config::Secret> {
+        let key = hyscribe_auth::secret_key(&self.salt_constants())?;
+        Some(hyscribe_config::Secret::new(String::from_utf8_lossy(key)))
     }
 
     /// The permalink options.
@@ -1186,11 +1195,12 @@ async fn page(
             .superglobals
             .set(extensions::superglobals(&site, read, post));
     }
+    front::set_query_vars(&site, &query);
     let local = original.path();
     let local = local.strip_prefix(home_path(&site.home)).unwrap_or(local);
     let index = !PHP_FILES.contains(&local);
     let parsed = index
-        .then(|| front::fire(&site, "parse_request", &query, (i32::MIN, i32::MAX)))
+        .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
         .flatten();
     if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
         return answered;
@@ -1403,7 +1413,7 @@ async fn outcome(
     // `template_redirect`, the extensions' callbacks before 10 running
     // before `redirect_canonical()`, the rest after it.
     let sent = || viewer.map_or_else(Vec::new, |_| login::nocache());
-    let outcome = match redirected(site, query, outcome, (i32::MIN, 9), sent()) {
+    let outcome = match redirected(site, outcome, (i32::MIN, 9), sent()) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
         ControlFlow::Continue(outcome) => outcome,
     };
@@ -1434,7 +1444,7 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, query, outcome, (10, i32::MAX), sent()) {
+        match redirected(site, outcome, (10, i32::MAX), sent()) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
             ControlFlow::Continue(outcome) => outcome,
         }
@@ -1452,12 +1462,11 @@ async fn outcome(
 /// that ends the request, or `outcome`, the 404 page for `set-404`.
 fn redirected(
     site: &Site,
-    query: &HashMap<String, String>,
     outcome: Outcome,
     priorities: (i32, i32),
     sent: Vec<(HeaderName, String)>,
 ) -> ControlFlow<Outcome, Outcome> {
-    let Some(answer) = front::fire(site, "template_redirect", query, priorities) else {
+    let Some(answer) = front::fire(site, "template_redirect", priorities) else {
         return ControlFlow::Continue(outcome);
     };
     match front::response(site, answer, sent) {

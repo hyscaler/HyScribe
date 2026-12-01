@@ -118,7 +118,7 @@ Limits (HyScribe's own; PHP WordPress has none): at most 3 password reset mails 
 
 ### Keys and salts
 
-The eight keys and salts of `wp-config.php`. Copy them from the existing site so its users' logins keep working; the wizard copies them, and generates any it cannot copy. A key that is not set falls back to the one stored in the database options (`auth_key` and so on), as WordPress does; with neither, logins fail.
+The eight keys and salts of `wp-config.php`, and `SECRET_KEY` and `SECRET_SALT` where it defines them. Copy them from the existing site so its users' logins keep working; the wizard copies them, and generates any of the eight it cannot copy. A key that is not set falls back to the one stored in the database options (`auth_key` and so on), as WordPress does; with neither, logins fail.
 
 | Key | Default | What it does |
 | --- | --- | --- |
@@ -130,6 +130,8 @@ The eight keys and salts of `wp-config.php`. Copy them from the existing site so
 | `SECURE_AUTH_SALT` | not set | As in `wp-config.php` |
 | `LOGGED_IN_SALT` | not set | As in `wp-config.php` |
 | `NONCE_SALT` | not set | As in `wp-config.php` |
+| `SECRET_KEY` | not set | As in `wp-config.php`, only where it defines it: the fallback for each `_KEY` above that is unusable, and the key plugins sign their own hashes with (a Contact Form 7 submission, for instance) before the `secret_key` option |
+| `SECRET_SALT` | not set | As in `wp-config.php`, only where it defines it: the fallback for `AUTH_SALT` |
 
 ## Not configurable yet
 

@@ -10,6 +10,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `session_tokens`, `_application_passwords` and keys ending in `capabilities` or `user_level` are never served: a manifest listing one under `[users] meta` is refused, and the `meta` interface now denies them on a user whatever `[meta]` names
 - Matched against PHP through the test extension (`reference/reads/golden.sh`, its new `profiles` group)
 
+## 2026-12-01: Query vars on every page view, and `SECRET_KEY` for plugins' salts
+
+- An extension's `get_query_var()` was filled only when `parse_request` or `template_redirect` fired for some extension, so a head reading query vars on `wp_head` (Yoast SEO's search and term heads) printed nothing on a site where it was the only extension. The vars are now set once per page view before `parse_request`, whatever hooks the extensions registered, as PHP fills the main query's before any template hook; no hook fires that no extension registered. Proved through the test extension installed with a manifest that grants neither hook, against the plugin it stands in for (`x26vars` in `reference/plugins/golden.sh`)
+- `SECRET_KEY` and `SECRET_SALT` are configuration keys, read from `.env` and copied from `wp-config.php` by the wizard as the eight keys and salts are, never generated. `wp_salt()` for a plugin's own scheme takes `SECRET_KEY` where it is set, not `0`, not the placeholder and not the value of another key or salt, else the `secret_key` option, which is then neither read nor stored. For core's schemes `SECRET_KEY` stands in for an unusable `_KEY` and `SECRET_SALT` for an unusable `AUTH_SALT` before their options, and both count when PHP looks for shared values. Matched against PHP's `wp_salt()` in 23 new cases of `reference/auth/salt-golden.php`. The key is a secret: never logged, and tests use fixed values
+
 ## 2026-12-01: Tests that assumed the current month
 
 - Three `hyscribe-http` tests failed on the first day of December: they took an upload folder or a date filter for the month the golden was recorded in (November 2026) rather than the month of the test clock; HyScribe was right in each case, and the tests now read the month from the clock

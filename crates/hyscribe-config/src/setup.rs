@@ -9,7 +9,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::wpconfig::{Value, WpConfig, parse_db_host};
-use crate::{ENV_FILE, SALT_KEYS};
+use crate::{ENV_FILE, SALT_KEYS, SECRET_KEYS};
 
 /// The placeholder `wp-config-sample.php` gives every key and salt, which
 /// `wp_salt()` treats as unset.
@@ -115,7 +115,7 @@ pub fn import(config: &WpConfig) -> Import {
         Some(Value::String(prefix)) => import.values.push(("DB_PREFIX", prefix.clone())),
         _ => import.unread.push("DB_PREFIX"),
     }
-    for key in SALT_KEYS {
+    for key in SALT_KEYS.into_iter().chain(SECRET_KEYS) {
         match string(key) {
             Ok(Some(salt)) if salt != UNSET_SALT && !salt.is_empty() => {
                 import.values.push((key, salt));

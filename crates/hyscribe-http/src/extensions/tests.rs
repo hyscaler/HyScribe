@@ -76,6 +76,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             None,
             None,
             Arc::default(),
+            None,
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -196,6 +197,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             None,
             Some(posting()),
             Arc::default(),
+            None,
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
@@ -263,6 +265,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -352,6 +355,7 @@ async fn requests_go_through_the_site_s_client() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -373,6 +377,7 @@ async fn requests_go_through_the_site_s_client() {
             None,
             None,
             Arc::default(),
+            None,
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
         (page, lost, off)
@@ -400,6 +405,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         None,
         None,
         Arc::default(),
+        None,
     );
     assert_eq!(
         (live.current_user(), live.user_can("read", &[])),
@@ -427,6 +433,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -444,6 +451,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
@@ -462,6 +470,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -476,6 +485,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
@@ -496,6 +506,7 @@ fn what_is_not_served_yet() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let unserved = Err(UNSERVED.to_string());
     let missing = Err("settings group g is not on this page".to_string());
@@ -601,6 +612,7 @@ fn posting() -> Posting {
         home: "http://127.0.0.1:8081".into(),
         admin: "http://127.0.0.1:8081/hs-admin/".into(),
         constants: hyscribe_config::Constants::default(),
+        secret: None,
     }
 }
 
@@ -749,6 +761,7 @@ async fn a_query_fails_with_its_statement() {
             None,
             None,
             Arc::default(),
+            None,
         );
         let answer = tokio::task::spawn_blocking(move || live.query(&asked));
         let mut write = writer.begin().await.unwrap();
@@ -828,6 +841,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         None,
         posting,
         Arc::default(),
+        None,
     );
     (writer, Arc::new(live))
 }
@@ -901,10 +915,29 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
     assert_eq!(read_only.context(&call, &|_| false), no_writer);
+    // A configured `SECRET_KEY` signs, the option neither read nor stored.
+    let configured = Live(
+        Through::Own(None, Handle::current()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        Some(Secret::new("sk")),
+    );
+    assert_eq!(
+        configured.context(&call, &|_| false),
+        Ok(php(b"other", b"sk"))
+    );
+    let core = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "nonce".into());
+    assert_eq!(configured.context(&core, &|_| false), Err(UNSERVED.into()));
     let locale = context_get(&read_only, "determine_locale", &[]);
     assert_eq!(locale, no_writer);
     // A key that cannot be drawn fails the call, and nothing is stored.
@@ -923,6 +956,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         None,
         Arc::default(),
+        None,
     );
     let acting = Arc::new(acting);
     let reads_only = async {
@@ -1008,6 +1042,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
         None,
         Some(posting()),
         Arc::default(),
+        None,
     );
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));

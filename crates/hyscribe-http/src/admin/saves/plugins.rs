@@ -43,6 +43,7 @@ fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
         home: asked.home.into(),
         admin: site.admin_url(""),
         constants: site.constants(),
+        secret: site.secret_key(),
     }
 }
 

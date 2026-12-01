@@ -88,6 +88,9 @@ impl Acting for Unread {
     fn constants(&self) -> Constants {
         self.0
     }
+    fn secret_key(&self) -> Option<hyscribe_config::Secret> {
+        None
+    }
     fn nonce_state(&self, _: &[u8], _: &str) -> u8 {
         unreachable!()
     }

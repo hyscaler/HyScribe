@@ -134,10 +134,15 @@ fn salts_and_nonces_match_php() {
             continue;
         }
         if f[0] == "plugin" {
+            let owned = constants(f[2]);
             let options = json_decode(&unhex(f[3])).unwrap();
-            // The host stores a new key where the option is not set or falsy.
-            let key = options.get_str("secret_key").filter(|key| !key.is_empty());
-            let ours = key.and_then(|key| plugin_salt(&unhex(f[1]), &key.to_php_string()));
+            // The host stores a new key where neither the constant nor the
+            // option is usable.
+            let stored = options.get_str("secret_key").filter(|key| !key.is_empty());
+            let key = secret_key(&borrowed(&owned))
+                .map(<[u8]>::to_vec)
+                .or_else(|| stored.map(hyscribe_phpser::Value::to_php_string));
+            let ours = key.and_then(|key| plugin_salt(&unhex(f[1]), &key));
             let php = (f[4] != "~").then(|| unhex(f[4]));
             assert_eq!(ours, php, "{line}");
             continue;
@@ -171,7 +176,7 @@ fn salts_and_nonces_match_php() {
         assert_eq!(verify(b"", tick), 0);
         assert_eq!(verify(b"0", tick), 0);
     }
-    assert_eq!(golden.lines().count(), 125);
+    assert_eq!(golden.lines().count(), 148);
 }
 
 /// A plugin's scheme never gives a salt of the login cookies or the nonces.

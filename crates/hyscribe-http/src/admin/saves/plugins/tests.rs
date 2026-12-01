@@ -1632,3 +1632,112 @@ async fn the_extension_s_front_end_urls_are_php_s() {
     }
     assert_eq!(seen, golden.lines().count());
 }
+
+/// The query vars reach `get_query_var()` in its head with no callback of
+/// its on `parse_request` or `template_redirect`, its manifest granting
+/// neither, as PHP fills the main query's before any template hook
+/// (`reference/plugins/golden.sh`'s `x26vars`).
+#[tokio::test(flavor = "multi_thread")]
+async fn query_vars_reach_a_head_without_front_hooks() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let manifest = MANIFEST.replace("\"parse_request\", \"template_redirect\", ", "");
+    assert_ne!(manifest, MANIFEST);
+    let installed = plugins.path().join("hyscribe-test/hyscribe.ext.toml");
+    std::fs::write(installed, manifest).unwrap();
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let mut write = writer.begin().await.unwrap();
+    let vars = Value::String(b"vars".to_vec());
+    update_option(&mut write, "ext_hooks", &vars, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let mut seen = 0;
+    for (path, php) in php_heads("x26vars") {
+        let page = page_of(live(&site, &path, "").await).await;
+        // Its `parse_request` callback would add this class.
+        assert!(!body_tag(&page).contains("ext-parsed"), "{path}");
+        let meta = page.find("<meta name=\"ext-vars\"").map_or("", |at| {
+            let meta = page.get(at..).unwrap_or_default();
+            meta.get(..=meta.find('>').unwrap()).unwrap()
+        });
+        assert_eq!(meta, php, "{path}");
+        seen += 1;
+    }
+    assert_eq!(seen, 5);
+}
+
+/// A configured `SECRET_KEY` is the key plugins sign with, on a page and
+/// in an activation, and the `secret_key` option is never stored: the
+/// pages are PHP's signed under the option of the same value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_configured_secret_key_signs_for_plugins() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let mut salts = site.salts.clone();
+    let key = hyscribe_config::Secret::new("A key the oracle stores.");
+    salts.push(("SECRET_KEY", key));
+    let site = std::sync::Arc::new(site.with_salts(salts));
+    let hooks = async |value: &str| {
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(value.as_bytes().to_vec());
+        update_option(&mut write, "ext_hooks", &value, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    };
+    let option = async |name: &str| {
+        let mut write = writer.begin().await.unwrap();
+        write.option_value(name).await.unwrap()
+    };
+    // Its activation signs with its own scheme.
+    hooks("hash").await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    assert_eq!(option("ext_active").await.as_deref(), Some(&b"1"[..]));
+    assert_eq!(option("secret_key").await, None);
+    hooks("context").await;
+    for path in ["/", "/?p=1"] {
+        let page = page_of(live(&site, path, "").await).await;
+        assert_eq!(body_tag(&page), php_body("x16context", path), "{path}");
+    }
+    assert_eq!(option("secret_key").await, None);
+}

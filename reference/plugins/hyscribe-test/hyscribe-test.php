@@ -33,7 +33,8 @@
  *   scripts, with inline code, data and translations, and core's
  *   `comment-reply` (SDK 0.6)
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
- *   `remove` takes core's canonical link and title tags off, as Yoast SEO does
+ *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
+ *   while it is `vars`, `wp_head` prints the query vars `s`, `cat` and `ext_n`
  * - while it is `values`, hooks whose values are arrays or objects (a block,
  *   a post, image attributes, a menu's arguments and items) mark the page
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
@@ -340,6 +341,14 @@ foreach ( array( 0, 1, 10 ) as $hyscribe_test_priority ) {
 			}
 			if ( $on ) {
 				echo "<meta name=\"ext-head\" content=\"$hyscribe_test_priority\" />\n";
+			}
+			// While `ext_hooks` is `vars`: the query vars a head reads.
+			if ( 10 === $hyscribe_test_priority && 'vars' === get_option( 'ext_hooks' ) ) {
+				$vars = array();
+				foreach ( array( 's', 'cat', 'ext_n' ) as $name ) {
+					$vars[] = $name . '=' . get_query_var( $name );
+				}
+				echo '<meta name="ext-vars" content="' . esc_attr( implode( ';', $vars ) ) . "\" />\n";
 			}
 		},
 		$hyscribe_test_priority

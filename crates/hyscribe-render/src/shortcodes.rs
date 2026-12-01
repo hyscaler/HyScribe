@@ -6,7 +6,8 @@
 //! and galleries, so only their HTML5 markup is made. `[playlist]` and
 //! `[embed]` (`WP_Embed::run_shortcode()`) are not ported: they stay as
 //! written, as a shortcode without a callback does. A shortcode inside an
-//! HTML attribute stays as written too.
+//! HTML attribute stays as written too. The tags extensions add are
+//! registered after core's, and their callbacks answer them.
 
 mod gallery;
 mod media;
@@ -14,6 +15,7 @@ mod media;
 pub(crate) use gallery::wp_parse_id_list;
 
 use hyscribe_kses::{esc_attr, sanitize_html_class};
+use hyscribe_model::hooks;
 use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::formatting::{CORE_SHORTCODE_TAGS, find};
@@ -44,13 +46,48 @@ pub(crate) fn validate_boolean(value: &Value) -> bool {
     !text.eq_ignore_ascii_case(b"false") && !is_empty_string(&text)
 }
 
+/// `array_keys( $shortcode_tags )`: core's tags, then those extensions
+/// added.
+pub(crate) struct Tags(Vec<String>);
+
+impl Tags {
+    /// The tags as the request's extensions have them now.
+    pub(crate) fn now() -> Tags {
+        Tags(hooks::shortcode_tags())
+    }
+
+    /// Every tag, in the order registered.
+    pub(crate) fn all(&self) -> Vec<&[u8]> {
+        let own = self.0.iter().map(String::as_bytes);
+        CORE_SHORTCODE_TAGS.iter().copied().chain(own).collect()
+    }
+
+    /// Whether an extension added `tag`, whose callback answers it.
+    fn extension(&self, tag: &[u8]) -> bool {
+        self.0.iter().any(|own| own.as_bytes() == tag)
+    }
+}
+
+/// `call_user_func( $shortcode_tags[ $tag ], $attr, $content, $tag )` for
+/// an extension's tag, its answer cast to a string; `None` when it did not
+/// answer, which leaves the shortcode as written.
+fn extension_shortcode(m: &Shortcode<'_>, attr: &[(Key, Value)]) -> Option<Vec<u8>> {
+    let tag = String::from_utf8_lossy(m.tag);
+    // `$m[5]` is set, empty, for a tag without a closing one.
+    let content = Value::String(m.content.unwrap_or_default().to_vec());
+    let answer = hooks::shortcode(&tag, Value::Array(attr.to_vec()), content);
+    answer.map(|answer| answer.to_php_string())
+}
+
 impl Renderer<'_> {
     /// `do_shortcode( $content )`.
     pub(crate) fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
         if self.shortcode_depth >= MAX_DEPTH {
             return content.to_vec();
         }
-        let tags = tags_in(&CORE_SHORTCODE_TAGS, content);
+        let registered = Tags::now();
+        let all = registered.all();
+        let tags = tags_in(&all, content);
         if tags.is_empty() {
             return content.to_vec();
         }
@@ -59,14 +96,14 @@ impl Renderer<'_> {
         let content = escape_brackets_in_elements(content);
         self.shortcode_depth += 1;
         let content = replace_shortcodes(&content, &tags, &mut |shortcode| {
-            self.do_shortcode_tag(shortcode)
+            self.do_shortcode_tag(shortcode, &registered)
         });
         self.shortcode_depth -= 1;
         unescape_invalid_shortcodes(&content)
     }
 
     /// `do_shortcode_tag( $m )`.
-    fn do_shortcode_tag(&mut self, m: &Shortcode<'_>) -> Vec<u8> {
+    fn do_shortcode_tag(&mut self, m: &Shortcode<'_>, registered: &Tags) -> Vec<u8> {
         if m.escaped() {
             return m.unwrapped().to_vec();
         }
@@ -75,8 +112,14 @@ impl Renderer<'_> {
         if let Some(output) = hooks.pre_do_shortcode_tag(m.tag, &attr, m) {
             return output;
         }
-        // A tag with no callback: `[playlist]` and `[embed]`.
-        let Some(output) = self.shortcode_output(m.tag, &attr, m.content) else {
+        let output = if registered.extension(m.tag) {
+            extension_shortcode(m, &attr)
+        } else {
+            self.shortcode_output(m.tag, &attr, m.content)
+        };
+        // A tag with no callback (`[playlist]` and `[embed]`), or an
+        // extension's that did not answer.
+        let Some(output) = output else {
             return m.whole.to_vec();
         };
         let open: &[u8] = if m.open { b"[" } else { b"" };

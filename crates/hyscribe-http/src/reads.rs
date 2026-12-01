@@ -154,6 +154,11 @@ impl RenderSite for Reads<'_> {
         })
     }
 
+    fn extension_styles(&self) -> Vec<hyscribe_render::head::classic::Link> {
+        let running = self.site.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.theme.styles())
+    }
+
     fn insert_navigation_fallback(&self, title: &[u8], name: &[u8], content: &[u8]) {
         write(self.site, self, Write::Navigation(title, name, content));
     }

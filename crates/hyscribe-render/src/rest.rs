@@ -9,7 +9,7 @@ use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value};
 
 use crate::blocks::Block;
-use crate::formatting::contains;
+use crate::content::THE_CONTENT_PRIORITIES;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
@@ -32,15 +32,7 @@ impl<'a> Rendering<'a> {
         let renderer = &mut self.renderer;
         renderer.context.post_id = Some(post.id);
         renderer.attachment = attachment(post);
-        renderer.context.loading.in_the_content = true;
-        let rendered = renderer.render_top_level(&post.content);
-        renderer.context.loading.in_the_content = false;
-        // do_blocks() takes wpautop() off for content with blocks, and
-        // puts it back last for the content after.
-        let blocks = contains(&post.content, b"<!-- wp:");
-        let rendered = renderer.content_filters(&rendered, !blocks, true);
-        renderer.autop_restored |= blocks;
-        rendered
+        renderer.apply_the_content(&post.content, &THE_CONTENT_PRIORITIES)
     }
 
     /// `render_block()` of the block `name` with `attributes` and nothing

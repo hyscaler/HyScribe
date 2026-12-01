@@ -16,4 +16,6 @@ exclude_re = [
     "hyscribe-render/src/site\\.rs:.*replace Site::viewer -> Viewer with Default::default",
     # render Site: a site without extensions prints no script, an empty list.
     "hyscribe-render/src/site\\.rs:.*replace Site::extension_scripts -> Vec<u8> with vec!\\[\\]",
+    # model Dispatch: a dispatcher whose extensions add no shortcode lists none.
+    "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::shortcode_tags -> Vec<String> with vec!\\[\\]",
 ]

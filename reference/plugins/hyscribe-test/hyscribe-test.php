@@ -31,7 +31,8 @@
  *   what the page context and the escaping functions answer instead (SDK 0.6)
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
- *   `comment-reply` (SDK 0.6)
+ *   `comment-reply` (SDK 0.6), and its stylesheets
+ * - the shortcode `[ext]` prints its attributes, content and tag as JSON
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
  *   while it is `vars`, `wp_head` prints the query vars `s`, `cat` and `ext_n`
@@ -356,6 +357,22 @@ add_action(
 		foreach ( array( 'ext-app', 'ext-all', 'comment-reply' ) as $handle ) {
 			wp_enqueue_script( $handle );
 		}
+		// Contact Form 7's way: a stylesheet with an RTL one that needs it,
+		// registered, and the first enqueued.
+		$css = plugins_url( 'css/', __FILE__ );
+		wp_register_style( 'ext-style', $css . 'style.css', array(), '3.0' );
+		wp_register_style( 'ext-style-rtl', $css . 'style-rtl.css', array( 'ext-style' ), '3.0' );
+		wp_register_style( 'ext-print', $css . 'print.css', array(), false, 'print' );
+		wp_enqueue_style( 'ext-style' );
+		wp_enqueue_style( 'ext-print' );
+	}
+);
+
+// `[ext]`: its attributes, content and tag as JSON.
+add_shortcode(
+	'ext',
+	function ( $atts, $content, $tag ) {
+		return '<b class="ext-code">' . wp_json_encode( $atts ) . '|' . wp_json_encode( $content ) . '|' . wp_json_encode( $tag ) . '</b>';
 	}
 );
 

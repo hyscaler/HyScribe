@@ -1488,9 +1488,10 @@ async fn heads_print_as_php(
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// A stylesheet for every medium with no dependencies is served, from the
-/// folder of the extension that registered it; a handle no one registered
-/// prints nothing, as in PHP; only a page enqueues.
+/// A stylesheet for every medium is registered, and one with no
+/// dependencies served, from the folder of the extension that registered
+/// it; a handle no one registered prints nothing, as in PHP; only a page
+/// enqueues.
 #[tokio::test(flavor = "multi_thread")]
 async fn styles_are_served_as_far_as_ported() {
     let (site, request) = hello_page("/").await;
@@ -1507,21 +1508,19 @@ async fn styles_are_served_as_far_as_ported() {
         let head = ThemeCall::Print("wp_head".into(), Vec::new());
         assert_eq!(theme.enqueue(AssetKind::Style, "a"), Err(NO_PAGE.into()));
         assert_eq!(theme.answer(&head), Err(NO_PAGE.into()));
-        let refused = [
-            Asset {
-                deps: vec!["d".into()],
-                ..style("d")
-            },
-            Asset {
-                kind: AssetKind::Script,
-                placement: "maybe".into(),
-                ..style("s")
-            },
-        ];
-        for asset in refused {
-            assert_eq!(theme.register_asset("x", &asset), Err(UNSERVED.into()));
-        }
+        let script = Asset {
+            kind: AssetKind::Script,
+            placement: "maybe".into(),
+            ..style("s")
+        };
+        assert_eq!(theme.register_asset("x", &script), Err(UNSERVED.into()));
+        let needs = Asset {
+            deps: vec!["a".into()],
+            ..style("d")
+        };
+        theme.register_asset("x", &needs).unwrap();
         theme.register_asset("a-plugin", &style("a")).unwrap();
+        assert!(theme.styles().is_empty());
         theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.
         assert_eq!(theme.answer(&head), Err(UNSERVED.into()));
@@ -1537,6 +1536,8 @@ async fn styles_are_served_as_far_as_ported() {
         );
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
+        // One that needs another is not served yet.
+        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Err(UNSERVED.into()));
         let Ok(Value::String(printed)) = theme.answer(&head) else {
             panic!("no head");
         };
@@ -1544,6 +1545,9 @@ async fn styles_are_served_as_far_as_ported() {
         let href = "href='http://127.0.0.1:8081/wp-content/plugins/a-plugin/a.css?ver=7.1.3'";
         assert!(printed.contains(href), "{printed}");
         assert!(!printed.contains("unknown"));
+        // Core's styles the head enqueued are not the extensions'.
+        let handles: Vec<String> = theme.styles().into_iter().map(|link| link.handle).collect();
+        assert_eq!(handles, ["a"]);
         // The title tag as the theme supports it, and no feed links.
         assert!(!printed.contains("<title>"));
         let support = ThemeCall::AddSupport("title-tag".into(), Vec::new());
@@ -1744,7 +1748,7 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
         };
         theme.register_asset("a-plugin", &style).unwrap();
         theme.begin_blocks((&site, &request), &untitled());
-        assert_eq!(theme.enqueue(AssetKind::Style, "s"), Err(UNSERVED.into()));
+        theme.enqueue(AssetKind::Style, "s").unwrap();
         for handle in ["lib", "hello", "reply"] {
             theme.enqueue(AssetKind::Script, handle).unwrap();
         }

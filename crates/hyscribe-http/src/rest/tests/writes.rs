@@ -279,8 +279,9 @@ async fn media_writes_match_php() {
     );
 }
 
-/// `serialize()` of the metadata the oracle's attachment has.
-const ORACLE_METADATA: &[u8] = br#"a:6:{s:5:"width";i:1200;s:6:"height";i:800;s:4:"file";s:18:"2026/11/oracle.jpg";s:8:"filesize";i:345678;s:5:"sizes";a:2:{s:6:"medium";a:5:{s:4:"file";s:18:"oracle-300x200.jpg";s:5:"width";i:300;s:6:"height";i:200;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:12345;}s:9:"thumbnail";a:5:{s:4:"file";s:18:"oracle-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:5432;}}s:10:"image_meta";a:12:{s:8:"aperture";s:1:"0";s:6:"credit";s:0:"";s:6:"camera";s:0:"";s:7:"caption";s:0:"";s:17:"created_timestamp";s:1:"0";s:9:"copyright";s:0:"";s:12:"focal_length";s:1:"0";s:3:"iso";s:1:"0";s:13:"shutter_speed";s:1:"0";s:5:"title";s:0:"";s:11:"orientation";s:1:"0";s:8:"keywords";a:0:{}}}"#;
+/// `serialize()` of the metadata the oracle's attachment has, its folder as
+/// `%ym%`.
+const ORACLE_METADATA: &str = r#"a:6:{s:5:"width";i:1200;s:6:"height";i:800;s:4:"file";s:18:"%ym%/oracle.jpg";s:8:"filesize";i:345678;s:5:"sizes";a:2:{s:6:"medium";a:5:{s:4:"file";s:18:"oracle-300x200.jpg";s:5:"width";i:300;s:6:"height";i:200;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:12345;}s:9:"thumbnail";a:5:{s:4:"file";s:18:"oracle-150x150.jpg";s:5:"width";i:150;s:6:"height";i:150;s:9:"mime-type";s:10:"image/jpeg";s:8:"filesize";i:5432;}}s:10:"image_meta";a:12:{s:8:"aperture";s:1:"0";s:6:"credit";s:0:"";s:6:"camera";s:0:"";s:7:"caption";s:0:"";s:17:"created_timestamp";s:1:"0";s:9:"copyright";s:0:"";s:12:"focal_length";s:1:"0";s:3:"iso";s:1:"0";s:13:"shutter_speed";s:1:"0";s:5:"title";s:0:"";s:11:"orientation";s:1:"0";s:8:"keywords";a:0:{}}}"#;
 
 /// What an oracle attachment is made with, besides the rows of its own.
 #[derive(Clone, Copy, PartialEq)]
@@ -315,10 +316,12 @@ async fn oracle_attachment(
         name: name.map(|name| name.as_bytes().to_vec()),
         ..hyscribe_write::posts::PostArgs::default()
     };
-    let id =
-        hyscribe_write::posts::wp_insert_attachment(write, ctx, args, "2026/11/oracle.jpg").await?;
+    let month = hyscribe_render::date::format_unix("Y/m", ctx.now, Zone::Utc);
+    let file = format!("{month}/oracle.jpg");
+    let id = hyscribe_write::posts::wp_insert_attachment(write, ctx, args, &file).await?;
     let any = Value::String(Vec::new());
-    let metadata = hyscribe_phpser::unserialize(ORACLE_METADATA).unwrap();
+    let metadata =
+        hyscribe_phpser::unserialize(ORACLE_METADATA.replace("%ym%", &month).as_bytes()).unwrap();
     let backups = hyscribe_phpser::unserialize(
         br#"a:1:{s:9:"full-orig";a:3:{s:5:"width";i:1200;s:6:"height";i:800;s:4:"file";s:15:"oracle-orig.jpg";}}"#,
     )
@@ -513,11 +516,12 @@ async fn media_writes_are_php_s() {
                 Outcome::Deleted(deleted, files) => {
                     assert_eq!(deleted, id, "{golden}");
                     let own = |path: &str, within: &str| (path.into(), within.into());
+                    let month = hyscribe_render::date::format_unix("Y/m", now(), Zone::Utc);
                     let names: Vec<(Vec<u8>, Vec<u8>)> = vec![
-                        own("2026/11/oracle-300x200.jpg", "2026/11"),
-                        own("2026/11/oracle-150x150.jpg", "2026/11"),
-                        own("2026/11/oracle-orig.jpg", "2026/11"),
-                        own("2026/11/oracle.jpg", ""),
+                        own(&format!("{month}/oracle-300x200.jpg"), &month),
+                        own(&format!("{month}/oracle-150x150.jpg"), &month),
+                        own(&format!("{month}/oracle-orig.jpg"), &month),
+                        own(&format!("{month}/oracle.jpg"), ""),
                     ];
                     assert_eq!(files, names, "{golden}");
                 }

@@ -471,7 +471,13 @@ async fn upload_routes_match_php() {
         ours.sort();
         assert_eq!(ours, php_headers, "{what}");
         let ours = masked(&body(response).await, (start, end), nonces);
-        let php = hs_paths(&String::from_utf8(unhex(f[4])).unwrap());
+        // PHP's failure message names the folder of the month the golden was
+        // recorded in (November 2026), without the slash `%ym%` needs.
+        let mut php = hs_paths(&String::from_utf8(unhex(f[4])).unwrap());
+        for slash in ["\\/", "/"] {
+            let folder = |ym: &str| format!("uploads{slash}{}.", ym.replace('/', slash));
+            php = php.replace(&folder("2026/11"), &folder(month.trim_end_matches('/')));
+        }
         let page = php.starts_with("<!DOCTYPE");
         let settled = |text: String| match page {
             true => hyscribe_testkit::settled_page(&text),

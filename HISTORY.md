@@ -3,6 +3,10 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-12-01: Tests that assumed the current month
+
+- Three `hyscribe-http` tests failed on the first day of December: they took an upload folder or a date filter for the month the golden was recorded in (November 2026) rather than the month of the test clock; HyScribe was right in each case, and the tests now read the month from the clock
+
 ## 2026-11-30: Scripts for extensions and themes
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): `assets.add-data` and `assets.set-script-translations` added at the end of `assets` in the one 0.6.0 package, linked under 0.6 only; no new grant, a script's file being the package's own `public/` as before

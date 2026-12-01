@@ -1533,7 +1533,7 @@ async fn the_extension_s_links_and_reads_are_php_s() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 10);
 }
 
 /// The test extension answers its front end URLs as the plugin it stands

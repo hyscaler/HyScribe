@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Current phase
 
@@ -272,6 +272,8 @@ Done 2026-11-30 (ADR 0022 amendment): an extension's call and request budgets co
 Done 2026-11-30 (ADR 0022 amendment): links and reads for extensions (SDK 0.6, docs/EXTENSIONS.md): `get_permalink()`, `get_term_link()`, `get_author_posts_url()` and `get_search_link()` under plain and pretty permalinks, a post's `comment_status` and `comment_count`, `get_the_terms()`, `get_term()` and a bounded `get_terms()` under `[taxonomies] read`, a user's public profile, `count_user_posts()` and a bounded `get_users()` of authors under the new `[users] profiles` grant (`[users] logins` for sign in names), and `has_password` among the served `WP_Query` variables; by name through `context.get`, with no WIT change, anywhere in a request. An extension shows no more users than the site shows visitors (`AUTHOR_ARCHIVES`, `REST_PUBLIC_USERS`). Matched against PHP through the test extension (`reference/reads/golden.sh`). Left: links of other post types, `get_terms()` of other taxonomies and arguments, other user and post fields, these calls in the Plugins screen's actions and cron
 
 Done 2026-11-30 (ADR 0022 amendment): context reads for extensions (SDK 0.6, docs/EXTENSIONS.md): `wp_hash()` with a plugin's own scheme under the new `[capabilities] hash_schemes` grant, in any request, storing the site's `secret_key` as PHP does where it is missing (core's schemes can never be named); `is_feed()` on pages and in feeds; `current_theme_supports()`; `$_SERVER`'s `SERVER_NAME`, `HTTP_HOST` and `HTTPS` from the site's own address; `determine_locale()`, `switch_to_locale()` and `restore_previous_locale()` for a site with one language, in actions too. Matched against PHP through the test extension (pages, a feed, a REST route, three activations) and `reference/theme-supports/golden.sh`. Left: the locale in hs-admin's pages and `_locale=user` requests, a switch that loads a language, the locale and theme support filters, `current_theme_supports()` in actions and for `block-templates` or a custom header's arguments under a classic theme, a `SECRET_KEY` constant
+
+Done 2026-12-01 (ADR 0022 amendment): read only meta grants (`[meta] read`, refused on every write path) and public user meta for extensions: `get_the_author_meta()` and `get_user_meta()` of `description` and the contact methods under `[users] profiles` and of a plugin's own keys under `[users] meta`, of the users visitors see; sessions, application passwords and roles never served. Matched against PHP through the test extension (`reference/reads/golden.sh`). Left: `get_user_meta()` of every value, `first_name`, `last_name` and `nickname`, the `get_the_author_{$field}` filters, the visitor rule on the `meta` interface's user reads
 
 Next, in the acceptance report's order (the first three rows of its gap table are the ones a user meets):
 

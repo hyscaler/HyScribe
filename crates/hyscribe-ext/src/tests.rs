@@ -908,6 +908,8 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let denied = r#"Err(SdkError::Denied("meta key _wp_secret is not in the manifest"))"#;
+    let read_only =
+        r#"Err(SdkError::Denied("meta key _thumbnail_id is read only in the manifest"))"#;
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
     let invalid = r#"Err(SdkError::Invalid("a value that does not decode"))"#;
     let expected = [
@@ -925,6 +927,13 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         invalid,
         invalid,
         r#"Err(SdkError::Failed("a value that does not cross"))"#,
+        "Ok([])",
+        read_only,
+        read_only,
+        read_only,
+        r#"Err(SdkError::Denied("_ext_capabilities is user meta no extension reads"))"#,
+        r#"Err(SdkError::Denied("_ext_user_level is user meta no extension reads"))"#,
+        "Ok([])",
     ];
     assert_eq!(round(&request, "ext_meta"), expected.join(" "));
     Ok(())
@@ -948,6 +957,7 @@ fn queries_read_public_and_granted_post_types_and_meta_keys() -> Result<(), Faul
         r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
         r#"Err(SdkError::Denied("meta key _secret is not in the manifest"))"#,
         r#"Err(SdkError::Invalid("a meta key is a string"))"#,
+        "Ok(([1, 2], 3, 1))",
         "Ok(([1, 2], 3, 1))",
         r#"Ok(Some((1, "post", "Post 1")))"#,
         r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#,
@@ -2026,8 +2036,9 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
 
 /// The links and reads (SDK 0.6) reach the site once their grant is
 /// checked: terms of a taxonomy the manifest reads or registers, users
-/// under `[users] profiles`, and any field of a user beyond the profile
-/// under `[users] logins` too.
+/// under `[users] profiles`, any column of a user beyond the profile under
+/// `[users] logins` too, the extension's own user meta under `[users] meta`
+/// and a session, a password or a role under none.
 #[test]
 fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
@@ -2057,29 +2068,77 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok(Text("get_users(Array)"))"#,
     ];
     let beyond = [
-        r#"Ok("get_the_author_meta(user_login,1)")"#.to_string(),
-        r#"Ok("get_the_author_meta(user_pass,1)")"#.into(),
-        r#"Ok(Text("get_the_author_meta()"))"#.into(),
+        r#"Ok("get_the_author_meta(user_login,1)")"#,
+        r#"Ok("get_the_author_meta(user_pass,1)")"#,
+    ];
+    let unlisted = |key: &str| {
+        denied(&format!(
+            "user meta {key} is not in the manifest's [users] meta"
+        ))
+    };
+    let secret = |key: &str| denied(&format!("{key} is user meta no extension reads"));
+    let profile_meta = [
+        r#"Ok("get_the_author_meta(description,1)")"#,
+        r#"Ok(Text("get_user_meta(1,twitter,1)"))"#,
+    ];
+    let own_meta = [
+        r#"Ok("get_the_author_meta(ext_title,1)")"#.to_string(),
+        r#"Ok(Text("get_user_meta(1,ext_note_a,1)"))"#.into(),
+        unlisted("ext_other"),
+    ];
+    let never = [
+        secret("session_tokens"),
+        secret("wp_capabilities"),
+        unlisted(""),
     ];
     let owned =
         |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_string()).collect() };
     let joined = |users: Vec<Vec<String>>| [terms.to_vec(), users.concat()].concat().join(" ");
-    let all = joined(vec![owned(&lists), owned(&profile), beyond.to_vec()]);
+    let all = joined(vec![
+        owned(&lists),
+        owned(&profile),
+        owned(&beyond),
+        vec![unlisted("")],
+        owned(&profile_meta),
+        own_meta.to_vec(),
+        never.to_vec(),
+    ]);
     assert_eq!(reads_with(grants())?, all);
     let no_logins = denied("[users] logins is not in the manifest");
     let profiles_only = Grants {
         logins: false,
+        user_meta: Default::default(),
         ..grants()
     };
-    let expected = joined(vec![owned(&lists), owned(&profile), vec![no_logins; 3]]);
+    let expected = joined(vec![
+        owned(&lists),
+        owned(&profile),
+        vec![no_logins; 2],
+        vec![unlisted("")],
+        owned(&profile_meta),
+        vec![
+            unlisted("ext_title"),
+            unlisted("ext_note_a"),
+            unlisted("ext_other"),
+        ],
+        never.to_vec(),
+    ]);
     assert_eq!(reads_with(profiles_only)?, expected);
-    // The sign in names alone grant nothing.
+    // The sign in names alone grant nothing; the extension's own meta
+    // needs no profiles.
     let no_profiles = denied("[users] profiles is not in the manifest");
-    let logins_only = Grants {
+    let without_profiles = Grants {
         profiles: false,
         ..grants()
     };
-    assert_eq!(reads_with(logins_only)?, joined(vec![vec![no_profiles; 9]]));
+    let expected = joined(vec![
+        vec![no_profiles.clone(); 8],
+        vec![unlisted("")],
+        vec![no_profiles; 2],
+        own_meta.to_vec(),
+        never.to_vec(),
+    ]);
+    assert_eq!(reads_with(without_profiles)?, expected);
     Ok(())
 }
 

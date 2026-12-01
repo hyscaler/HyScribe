@@ -21,8 +21,11 @@ pub struct Grants {
     pub sensitive: BTreeSet<String>,
     /// Option names it reads and writes.
     pub options: BTreeSet<String>,
-    /// Meta keys it reads and writes: a name, or a prefix ending in `*`.
+    /// `[meta] keys`: meta keys it reads and writes, a name or a prefix
+    /// ending in `*`.
     pub meta: BTreeSet<String>,
+    /// `[meta] read`: meta keys it only reads, the same way.
+    pub read_meta: BTreeSet<String>,
     /// Post types it registers or reads beyond the public ones.
     pub post_types: BTreeSet<String>,
     /// `[taxonomies] write`: the taxonomies it registers.
@@ -56,6 +59,9 @@ pub struct Grants {
     pub profiles: bool,
     /// `[users] logins`: the names users sign in with, beside `profiles`.
     pub logins: bool,
+    /// `[users] meta`: the user meta keys of its own it reads, a name or a
+    /// prefix ending in `*`, of the users `profiles` would show.
+    pub user_meta: BTreeSet<String>,
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
@@ -157,6 +163,30 @@ const SECRET_OPTIONS: [&str; 9] = [
     "nonce_salt",
 ];
 
+/// The user meta of a public profile, which `[users] profiles` grants: the
+/// biography and the contact methods Yoast SEO 28.9 adds (core adds none).
+const PROFILE_META: [&str; 11] = [
+    "description",
+    "facebook",
+    "instagram",
+    "linkedin",
+    "myspace",
+    "pinterest",
+    "soundcloud",
+    "tumblr",
+    "twitter",
+    "wikipedia",
+    "youtube",
+];
+
+/// User meta no grant serves: a user's sessions, application passwords and
+/// roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix.
+pub(crate) fn secret_user_meta(key: &str) -> bool {
+    matches!(key, "session_tokens" | "_application_passwords")
+        || key.ends_with("capabilities")
+        || key.ends_with("user_level")
+}
+
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
 const REFUSED: [&str; 1] = ["phpmailer_init"];
@@ -179,14 +209,17 @@ impl Grants {
         let client = self
             .client
             .then(|| "the client's address, user agent and referer".to_string());
-        let profiles = self
-            .profiles
-            .then(|| "display names, nicenames, URLs and published posts".to_string());
+        let profiles = self.profiles.then(|| {
+            "display names, nicenames, URLs, biographies, contact methods and published posts"
+                .to_string()
+        });
         let logins = self.logins.then(|| "sign in names".to_string());
+        let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
             ("Post types", self.post_types.iter().cloned().collect()),
             ("Meta keys", self.meta.iter().cloned().collect()),
+            ("Meta keys it only reads", only_read),
             (
                 "Taxonomies it registers",
                 self.taxonomies.iter().cloned().collect(),
@@ -221,6 +254,10 @@ impl Grants {
                 profiles.into_iter().chain(logins).collect(),
             ),
             (
+                "User meta it reads",
+                self.user_meta.iter().cloned().collect(),
+            ),
+            (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
             ),
@@ -234,8 +271,8 @@ impl Grants {
     /// The checks the manifest passes before anything loads: a sensitive
     /// hook named only as an action or filter, a meta or transient grant of
     /// every name, a role grant of WordPress's own roles, a hash scheme of
-    /// WordPress's own, an option holding a key or salt, or a hook no
-    /// extension may have refuses the package.
+    /// WordPress's own, an option holding a key or salt, user meta no grant
+    /// serves, or a hook no extension may have refuses the package.
     pub fn check(&self) -> Result<(), String> {
         let named = self.actions.iter().chain(&self.filters);
         if let Some(hook) = named.clone().find(|hook| self.is_sensitive(hook)) {
@@ -249,8 +286,14 @@ impl Grants {
         {
             return Err(format!("{hook} is not a hook extensions attach to"));
         }
-        if self.meta.contains("*") {
+        if [&self.meta, &self.read_meta, &self.user_meta]
+            .iter()
+            .any(|keys| keys.contains("*"))
+        {
             return Err("a meta grant names its keys or their prefix".into());
+        }
+        if let Some(key) = self.user_meta.iter().find(|key| secret_user_meta(key)) {
+            return Err(format!("{key} is user meta no extension reads"));
         }
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
@@ -321,11 +364,22 @@ impl Grants {
         })
     }
 
-    /// The meta key `key`, by name or by a prefix ending in `*`.
+    /// Writing the meta key `key`, by name or by a prefix ending in `*`.
     pub(crate) fn meta(&self, key: &str) -> Result<(), String> {
         allow(named(&self.meta, key), || {
-            format!("meta key {key} is not in the manifest")
+            match named(&self.read_meta, key) {
+                true => format!("meta key {key} is read only in the manifest"),
+                false => format!("meta key {key} is not in the manifest"),
+            }
         })
+    }
+
+    /// Reading the meta key `key`: `[meta] keys` or `read`.
+    pub(crate) fn meta_read(&self, key: &str) -> Result<(), String> {
+        allow(
+            named(&self.meta, key) || named(&self.read_meta, key),
+            || format!("meta key {key} is not in the manifest"),
+        )
     }
 
     /// The transient `name`, or the site transient, by name or prefix.
@@ -390,6 +444,20 @@ impl Grants {
         })?;
         allow(!login || self.logins, || {
             "[users] logins is not in the manifest".into()
+        })
+    }
+
+    /// The user meta `key`: a profile's under `profiles`, its own under
+    /// `[users] meta`, never a session, a password or a role.
+    pub(crate) fn user_meta(&self, key: &str) -> Result<(), String> {
+        allow(!secret_user_meta(key), || {
+            format!("{key} is user meta no extension reads")
+        })?;
+        if PROFILE_META.contains(&key) {
+            return self.users(false);
+        }
+        allow(named(&self.user_meta, key), || {
+            format!("user meta {key} is not in the manifest's [users] meta")
         })
     }
 

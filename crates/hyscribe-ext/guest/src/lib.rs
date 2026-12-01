@@ -1277,6 +1277,20 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
                 ),
             ]
         }
+        "profiles" => vec![
+            ("bio", meta("description", 801)),
+            ("facebook", meta("facebook", 801)),
+            ("twitter", reads::get_user_meta(801, "twitter")),
+            ("none", meta("instagram", 801)),
+            ("title", meta("ext_title", 801)),
+            ("list", reads::get_user_meta(801, "ext_note_list")),
+            ("broken", reads::get_user_meta(801, "ext_note_broken")),
+            ("admin_bio", meta("description", 1)),
+            ("reader_bio", meta("description", 802)),
+            ("reader_note", reads::get_user_meta(802, "ext_note_a")),
+            ("no_user", reads::get_user_meta(999, "description")),
+            ("no_author", meta("ext_title", 999)),
+        ],
         "terms" => vec![
             ("of_post", reads::get_the_terms(1, "category")),
             ("of_written", reads::get_the_terms(831, "category")),
@@ -1335,7 +1349,8 @@ fn reads_front(_: Vec<Value>) -> Answer {
 }
 
 /// The links and reads against their grants: a taxonomy read or its own, a
-/// taxonomy not granted or not named, the users' profiles and sign in names.
+/// taxonomy not granted or not named, the users' profiles, sign in names
+/// and meta.
 fn reads_round(_: Vec<Value>) -> Answer {
     rounds(&[
         &reads::get_permalink(1),
@@ -1359,6 +1374,14 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_the_author_meta("user_login", 1),
         &reads::get_the_author_meta("user_pass", 1),
         &context::get("get_the_author_meta", &[]),
+        &reads::get_the_author_meta("description", 1),
+        &reads::get_user_meta(1, "twitter"),
+        &reads::get_the_author_meta("ext_title", 1),
+        &reads::get_user_meta(1, "ext_note_a"),
+        &reads::get_user_meta(1, "ext_other"),
+        &reads::get_user_meta(1, "session_tokens"),
+        &reads::get_the_author_meta("wp_capabilities", 1),
+        &context::get("get_user_meta", &[]),
     ])
 }
 
@@ -1541,6 +1564,13 @@ fn meta_round(_: Vec<Value>) -> Answer {
         &meta::update(post, 1, "_ext", &"a".into(), Some(&bad)),
         &meta::delete(post, 1, "_ext", Some(&bad)),
         &meta::get(post, 2, "_ext_bytes"),
+        &meta::get(post, 1, "_thumbnail_id"),
+        &meta::add(post, 1, "_thumbnail_id", &"a".into(), false),
+        &meta::update(post, 1, "_thumbnail_id", &"a".into(), None),
+        &meta::delete(post, 1, "_thumbnail_id", None),
+        &meta::get(ObjectKind::User, 1, "_ext_capabilities"),
+        &meta::update(ObjectKind::User, 1, "_ext_user_level", &"a".into(), None),
+        &meta::get(post, 1, "_ext_capabilities"),
     ])
 }
 
@@ -1734,6 +1764,7 @@ fn query_round(_: Vec<Value>) -> Answer {
         &ids(raw_query::posts(r#"{"meta_key":["_ext","_secret"]}"#)),
         &ids(raw_query::posts(r#"{"meta_query":[{"key":5}]}"#)),
         &ids(raw_query::posts(r#"{"meta_query":"x"}"#)),
+        &ids(raw_query::posts(r#"{"meta_key":"_thumbnail_id"}"#)),
         &post(1),
         &post(3),
         &post(9),

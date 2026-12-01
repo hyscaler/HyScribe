@@ -66,6 +66,14 @@ async fn arguments_not_ported_are_not_served() {
         ("get_search_link", "[1]"),
         ("get_the_author_meta", "[\"user_pass\", 1]"),
         ("get_the_author_meta", "[\"display_name\", 0]"),
+        ("get_the_author_meta", "[\"user_email\", 1]"),
+        ("get_the_author_meta", "[\"email\", 1]"),
+        ("get_the_author_meta", "[\"user_description\", 1]"),
+        ("get_the_author_meta", "[\"description\", 0]"),
+        ("get_user_meta", "[1, \"description\"]"),
+        ("get_user_meta", "[1, \"description\", false]"),
+        ("get_user_meta", "[0, \"description\", true]"),
+        ("get_user_meta", "[1, 1, true]"),
         ("count_user_posts", "[1, [\"post\"]]"),
         ("count_user_posts", "[1, [\"post\"], false]"),
         ("count_user_posts", "[0, [\"post\"], true]"),
@@ -225,6 +233,19 @@ async fn users_are_read_when_public_on_the_site() {
     };
     assert_eq!(name(&private, 801), "\"Wren Writer\"");
     assert_eq!(name(&private, 802), "\"\"");
+    // Their meta likewise, as empty as a user's that is missing.
+    let bio = |theme: &Theme, user: u64| {
+        let args = format!("[\"description\", {user}]");
+        told(theme, "get_the_author_meta", &args).unwrap()
+    };
+    let note = |theme: &Theme, user: u64| {
+        let args = format!("[{user}, \"ext_note_a\", true]");
+        told(theme, "get_user_meta", &args).unwrap()
+    };
+    assert_eq!(bio(&private, 801), "\"Writes <em>words<\\/em>\"");
+    assert_eq!(bio(&private, 802), "\"\"");
+    assert_eq!(note(&private, 802), "\"\"");
+    assert_eq!(note(&private, 999), "\"\"");
     let login = told(&private, "get_the_author_meta", "[\"user_login\", 802]");
     assert_eq!(login, Ok("\"\"".into()));
     let home = "http:\\/\\/127.0.0.1:8081\\/";
@@ -233,6 +254,8 @@ async fn users_are_read_when_public_on_the_site() {
     assert_eq!(url(&private, -5), format!("\"{home}?author=0\""));
     let (public, _site) = reading(true).await;
     assert_eq!(name(&public, 802), "\"Rae Reader\"");
+    assert_eq!(bio(&public, 802), "\"Reads\"");
+    assert_eq!(note(&public, 802), "\"seen\"");
     assert_eq!(url(&public, 802), format!("\"{home}?author=802\""));
     // As PHP links a user that is missing, or no user's ID.
     assert_eq!(url(&public, 999), format!("\"{home}?author=999\""));
@@ -248,6 +271,7 @@ async fn users_are_read_when_public_on_the_site() {
     let (hidden, _site) = reading_users(false, false).await;
     assert_eq!(listed(&hidden), "[]");
     assert_eq!(name(&hidden, 801), "\"\"");
+    assert_eq!(bio(&hidden, 801), "\"\"");
     assert_eq!(url(&hidden, 801), format!("\"{home}?author=0\""));
     let (archived, _site) = reading_users(true, false).await;
     assert!(listed(&archived).starts_with("[{\"ID\":1,"));

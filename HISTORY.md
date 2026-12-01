@@ -3,6 +3,13 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-12-01: Read only meta grants and public user meta for extensions
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `[meta] read` names meta keys an extension reads and never writes, beside `[meta] keys`, which reads and writes; every write path (`meta.add`, `update`, `delete`, `register` and `posts.insert`'s `meta_input`) takes `keys` only, and the Plugins screen lists the read only keys in a row of their own
+- `get_the_author_meta()` and `get_user_meta( $id, $key, true )` read user meta by name through `context.get`, no WIT change: `description` and the contact methods Yoast SEO 28.9 adds under `[users] profiles`, a plugin's own keys under the new `[users] meta`, of the users the site shows its visitors only; a hidden user reads as one with no meta
+- `session_tokens`, `_application_passwords` and keys ending in `capabilities` or `user_level` are never served: a manifest listing one under `[users] meta` is refused, and the `meta` interface now denies them on a user whatever `[meta]` names
+- Matched against PHP through the test extension (`reference/reads/golden.sh`, its new `profiles` group)
+
 ## 2026-12-01: Tests that assumed the current month
 
 - Three `hyscribe-http` tests failed on the first day of December: they took an upload folder or a date filter for the month the golden was recorded in (November 2026) rather than the month of the test clock; HyScribe was right in each case, and the tests now read the month from the clock

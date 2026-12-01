@@ -7,7 +7,7 @@
 //! when public on the site, and a list up to its `number`.
 
 use hyscribe_model::{Post, PostQuery, Term, User, UserOrder, UserQuery};
-use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_phpser::{Key, Maybe, Value, lookup, maybe_unserialize};
 use hyscribe_render::permalinks::{author_posts_url, permalink, search_link, term_link};
 use hyscribe_render::site::Site as _;
 use hyscribe_render::term_template::{TermArgs, keyed_terms};
@@ -18,13 +18,14 @@ use crate::admin::object;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
-pub(super) const NAMES: [&str; 11] = [
+pub(super) const NAMES: [&str; 12] = [
     "get_permalink",
     "get_post_field",
     "get_term_link",
     "get_author_posts_url",
     "get_search_link",
     "get_the_author_meta",
+    "get_user_meta",
     "count_user_posts",
     "get_users",
     "get_the_terms",
@@ -90,14 +91,22 @@ pub(super) fn answer(
             Value::String(search_link(reads, search))
         }
         ("get_the_author_meta", [Value::String(field), id]) => {
-            let user = public_user((site, reads), positive(id)?).unwrap_or_default();
-            Value::String(match &field[..] {
-                b"display_name" => user.display_name,
-                b"user_nicename" => user.nicename,
-                b"user_url" => user.url,
-                b"user_login" => user.login,
-                _ => return Err(UNSERVED),
-            })
+            let user = public_user((site, reads), positive(id)?);
+            let column = |value: fn(User) -> Vec<u8>| {
+                Value::String(user.clone().map(value).unwrap_or_default())
+            };
+            match &field[..] {
+                b"display_name" => column(|user| user.display_name),
+                b"user_nicename" => column(|user| user.nicename),
+                b"user_url" => column(|user| user.url),
+                b"user_login" => column(|user| user.login),
+                field if NOT_META.contains(&field) => return Err(UNSERVED),
+                key => user_meta((site, reads), user.as_ref(), key),
+            }
+        }
+        ("get_user_meta", [id, Value::String(key), Value::Bool(true)]) => {
+            let user = public_user((site, reads), positive(id)?);
+            user_meta((site, reads), user.as_ref(), key)
         }
         // Published posts only, a query's default, as `$public_only` counts.
         ("count_user_posts", [id, types, Value::Bool(true)]) => {
@@ -150,6 +159,42 @@ pub(super) fn answer(
         }
         _ => return Err(UNSERVED),
     })
+}
+
+/// Fields `get_the_author_meta()` reads other than as the meta key of their
+/// name: `wp_users` columns, their short names and `WP_User`'s renamed keys.
+const NOT_META: [&[u8]; 18] = [
+    b"ID",
+    b"id",
+    b"user_firstname",
+    b"user_lastname",
+    b"user_description",
+    b"user_pass",
+    b"user_email",
+    b"user_registered",
+    b"user_activation_key",
+    b"user_status",
+    b"login",
+    b"pass",
+    b"nicename",
+    b"email",
+    b"url",
+    b"registered",
+    b"activation_key",
+    b"status",
+];
+
+/// `get_user_meta( $id, $key, true )` of a public user: the first value
+/// unserialized, `''` for none and for a hidden user alike.
+fn user_meta((site, reads): (&Site, &Reads<'_>), user: Option<&User>, key: &[u8]) -> Value {
+    let key = String::from_utf8_lossy(key);
+    let stored = user.and_then(|user| reads.wait(site.db.user_meta(user.id, &key)));
+    match stored.as_deref().map(maybe_unserialize) {
+        None => Value::String(Vec::new()),
+        Some(Maybe::Plain(value)) => Value::String(value.to_vec()),
+        Some(Maybe::Value(value)) => value,
+        Some(Maybe::Invalid(_)) => Value::Bool(false),
+    }
 }
 
 /// An ID above zero; the global post, term or user of none is not served.

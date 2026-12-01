@@ -1159,6 +1159,21 @@ function hyscribe_test_reads( $group ) {
 					)
 				),
 			);
+		case 'profiles':
+			return array(
+				'bio'         => get_the_author_meta( 'description', 801 ),
+				'facebook'    => get_the_author_meta( 'facebook', 801 ),
+				'twitter'     => get_user_meta( 801, 'twitter', true ),
+				'none'        => get_the_author_meta( 'instagram', 801 ),
+				'title'       => get_the_author_meta( 'ext_title', 801 ),
+				'list'        => get_user_meta( 801, 'ext_note_list', true ),
+				'broken'      => get_user_meta( 801, 'ext_note_broken', true ),
+				'admin_bio'   => get_the_author_meta( 'description', 1 ),
+				'reader_bio'  => get_the_author_meta( 'description', 802 ),
+				'reader_note' => get_user_meta( 802, 'ext_note_a', true ),
+				'no_user'     => get_user_meta( 999, 'description', true ),
+				'no_author'   => get_the_author_meta( 'ext_title', 999 ),
+			);
 		case 'terms':
 			return array(
 				'of_post'    => hyscribe_test_terms( get_the_terms( 1, 'category' ) ),

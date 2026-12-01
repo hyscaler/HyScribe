@@ -16,7 +16,7 @@ use wasmtime::{AsContextMut, StoreContextMut};
 use crate::extension::{
     Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
 };
-use crate::grants::relative;
+use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Phase, State};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
@@ -604,11 +604,24 @@ fn request(
     state.site()?.fetch(&request, &allowed).map_err(failed)
 }
 
+/// The meta key `key` of `kind`, to read or to write: never a user's
+/// sessions, application passwords or roles, whatever the manifest names.
+fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result<(), SdkError> {
+    if kind == ObjectKind::User && secret_user_meta(key) {
+        return Err(denied(format!("{key} is user meta no extension reads")));
+    }
+    match write {
+        true => state.grants.meta(key),
+        false => state.grants.meta_read(key),
+    }
+    .map_err(denied)
+}
+
 fn get_meta(
     state: &State,
     (kind, id, key): (ObjectKind, u64, String),
 ) -> Result<Vec<Lifted>, SdkError> {
-    state.grants.meta(&key).map_err(denied)?;
+    meta_grant(state, kind, &key, false)?;
     let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
     values.iter().map(crossed).collect()
 }
@@ -617,7 +630,7 @@ fn add_meta(
     state: &State,
     (kind, id, key, value, unique): (ObjectKind, u64, String, Lifted, bool),
 ) -> Result<Option<u64>, SdkError> {
-    state.grants.meta(&key).map_err(denied)?;
+    meta_grant(state, kind, &key, true)?;
     let site = state.site()?;
     site.add_meta(kind, id, &key, lifted(value)?, unique)
         .map_err(failed)
@@ -627,7 +640,7 @@ fn update_meta(
     state: &State,
     (kind, id, key, value, previous): (ObjectKind, u64, String, Lifted, Option<Lifted>),
 ) -> Result<bool, SdkError> {
-    state.grants.meta(&key).map_err(denied)?;
+    meta_grant(state, kind, &key, true)?;
     let site = state.site()?;
     let previous = previous.map(lifted).transpose()?;
     site.update_meta(kind, id, &key, lifted(value)?, previous)
@@ -638,7 +651,7 @@ fn delete_meta(
     state: &State,
     (kind, id, key, value): (ObjectKind, u64, String, Option<Lifted>),
 ) -> Result<bool, SdkError> {
-    state.grants.meta(&key).map_err(denied)?;
+    meta_grant(state, kind, &key, true)?;
     let site = state.site()?;
     let value = value.map(lifted).transpose()?;
     site.delete_meta(kind, id, &key, value).map_err(failed)
@@ -648,7 +661,7 @@ fn register_meta(
     state: &mut State,
     (kind, subtype, key, args): (ObjectKind, String, String, String),
 ) -> Result<(), SdkError> {
-    state.grants.meta(&key).map_err(denied)?;
+    meta_grant(state, kind, &key, true)?;
     let args = json(&args)?;
     state.registering()?.meta.push(MetaKey {
         kind,
@@ -754,7 +767,7 @@ fn meta_key(state: &State, key: &Value) -> Result<(), SdkError> {
         };
         state
             .grants
-            .meta(&String::from_utf8_lossy(key))
+            .meta_read(&String::from_utf8_lossy(key))
             .map_err(denied)?;
     }
     Ok(())
@@ -1274,9 +1287,28 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
     }
 }
 
-/// What an author archive shows of a user, which `[users] profiles` grants;
-/// any other field of `get_the_author_meta()` needs `[users] logins` too.
+/// What an author archive shows of a user, which `[users] profiles` grants.
 const PROFILE: [&[u8]; 3] = [b"display_name", b"user_nicename", b"user_url"];
+
+/// The other columns of `wp_users` and their short names, which need
+/// `[users] logins`; the site serves only the sign in name of them.
+const COLUMNS: [&[u8]; 15] = [
+    b"ID",
+    b"user_login",
+    b"user_pass",
+    b"user_email",
+    b"user_registered",
+    b"user_activation_key",
+    b"user_status",
+    b"login",
+    b"pass",
+    b"nicename",
+    b"email",
+    b"url",
+    b"registered",
+    b"activation_key",
+    b"status",
+];
 
 /// The grant a link or a read by `name` needs beside its posts' types: its
 /// taxonomy's for terms, `[users]` for users (ADR 0022).
@@ -1307,8 +1339,19 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
         }
         "get_the_author_meta" => {
             let field = args.first().map(Value::to_php_string).unwrap_or_default();
-            let login = !PROFILE.contains(&field.as_slice());
-            state.grants.users(login).map_err(denied)
+            if PROFILE.contains(&field.as_slice()) {
+                state.grants.users(false)
+            } else if COLUMNS.contains(&field.as_slice()) {
+                state.grants.users(true)
+            } else {
+                state.grants.user_meta(&String::from_utf8_lossy(&field))
+            }
+            .map_err(denied)
+        }
+        "get_user_meta" => {
+            let key = args.get(1).map(Value::to_php_string).unwrap_or_default();
+            let key = String::from_utf8_lossy(&key);
+            state.grants.user_meta(&key).map_err(denied)
         }
         _ => Ok(()),
     }

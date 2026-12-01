@@ -973,8 +973,10 @@ async fn the_extension_runs_as_its_hooks_say() {
     assert_eq!(act("activate").await, done("activate"));
     assert_eq!(option("ext_active").await.as_deref(), Some(&b"1"[..]));
     // Its callbacks on `rest_pre_dispatch` and `rest_pre_insert_post`, which
-    // its sensitive grant lets it add, change neither an answer nor a save.
-    assert_eq!(rest("GET", "").await, before);
+    // its sensitive grant lets it add, change neither an answer nor a save;
+    // its `the_content` filter marks the rendered content.
+    let (status, after) = rest("GET", "").await;
+    assert_eq!((status, after.replace("<!-- ext -->", "")), before);
     let (status, saved) = rest("POST", "title=Kept").await;
     assert_eq!(status, 200);
     assert!(saved.contains("\"title\":{\"raw\":\"Kept\""), "{saved}");
@@ -1905,4 +1907,128 @@ async fn a_configured_secret_key_signs_for_plugins() {
         assert_eq!(body_tag(&page), php_body("x16context", path), "{path}");
     }
     assert_eq!(option("secret_key").await, None);
+}
+
+/// `reference/plugins/content-golden.sh`'s rows of `kind`: path and text.
+fn php_content(kind: &str) -> Vec<(String, String)> {
+    let golden = include_str!("../../../../tests/golden/extension-content.tsv");
+    let rows = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>());
+    let rows = rows.filter(|row| row[0] == kind);
+    let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    rows.map(|row| (row[1].to_string(), unhex(row[2])))
+        .collect()
+}
+
+/// A post's content in `page`, as `content-golden.sh` cuts it: from inside
+/// its `entry-content` element to the extension's `<!-- ext -->`.
+fn entry_content(page: &str) -> String {
+    let start = page.find("<div class=\"entry-content").unwrap();
+    let inner = page.get(start..).unwrap();
+    let inner = inner.get(inner.find('>').unwrap() + 1..).unwrap();
+    let end = inner.find("<!-- ext -->").unwrap() + "<!-- ext -->".len();
+    inner.get(..end).unwrap().to_string()
+}
+
+/// The stylesheet links and style tags of `page` and its `</head>`, in
+/// order, a line each, as `content-golden.sh` keeps them.
+fn style_tags(page: &str) -> String {
+    let mut found = Vec::new();
+    let mut rest = page;
+    loop {
+        let starts = ["<link rel='stylesheet'", "<style ", "<style>", "</head>"];
+        let next = starts.iter().filter_map(|start| rest.find(start)).min();
+        let Some(at) = next else { break };
+        let end = at + rest.get(at..).unwrap().find('>').unwrap() + 1;
+        let tag = rest.get(at..end).unwrap();
+        found.push(tag);
+        rest = rest.get(end..).unwrap();
+        if tag == "</head>" {
+            break;
+        }
+    }
+    found.join("\n")
+}
+
+/// The test extension's shortcode, `the_content` filter and stylesheets on
+/// real page views, as PHP's with the plugin it stands in for: its `[ext]`
+/// in classic text and in blocks, escaped and among tags of no one's, in
+/// the REST API's rendered content, excerpt and attachment description,
+/// and the stylesheets it enqueues on `wp_enqueue_scripts`, a block theme's
+/// page among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_shortcode_and_styles_reach_page_views() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let content = include_str!("../../../../../../reference/plugins/content.sql");
+    raw_sql(&config, content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let pages = php_content("content");
+    assert_eq!(pages.len(), 2);
+    for (path, php) in pages {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(entry_content(&page), php, "{path}");
+    }
+    let rendered = |json: &str, field: &str| {
+        let value = hyscribe_phpser::json_decode(json.as_bytes());
+        let value = value.unwrap_or_else(|| panic!("{json}"));
+        let field = value
+            .get_str(field)
+            .and_then(|field| field.get_str("rendered"));
+        let field = field.unwrap_or_else(|| panic!("{json}"));
+        String::from_utf8(field.to_php_string()).unwrap()
+    };
+    let mut fields = 0;
+    for (kind, field) in [
+        ("rest-content", "content"),
+        ("rest-excerpt", "excerpt"),
+        ("rest-description", "description"),
+    ] {
+        for (route, php) in php_content(kind) {
+            let request = axum::http::Request::builder()
+                .uri(format!("/?rest_route={route}"))
+                .header(axum::http::header::HOST, "127.0.0.1:8081")
+                .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()))
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request).await;
+            let response = response.unwrap();
+            let status = response.status();
+            let json = page_of(response).await;
+            assert_eq!(status, 200, "{route} {json}");
+            assert_eq!(rendered(&json, field), php, "{kind} {route}");
+            fields += 1;
+        }
+    }
+    assert_eq!(fields, 5);
+    let mut write = writer.begin().await.unwrap();
+    let scripts = Value::String(b"scripts".to_vec());
+    update_option(&mut write, "ext_hooks", &scripts, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    for (path, php) in php_content("styles") {
+        let page = page_of(live(&site, &path, "").await).await;
+        assert_eq!(style_tags(&page), php, "{path}");
+    }
 }

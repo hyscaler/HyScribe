@@ -330,7 +330,8 @@ fn body_class(args: Vec<Value>) -> Answer {
 }
 
 /// `wp_enqueue_scripts` while `ext_hooks` is `scripts`: the PHP plugin's
-/// scripts, a config printed before one as Elementor prints its own.
+/// scripts, a config printed before one as Elementor prints its own, and
+/// its stylesheets, an RTL one that needs another among them.
 fn scripts(_: Vec<Value>) -> Answer {
     if switched().as_deref() != Some("scripts") {
         return Ok(Value::Null);
@@ -360,7 +361,21 @@ fn scripts(_: Vec<Value>) -> Answer {
         for handle in ["ext-app", "ext-all", "comment-reply"] {
             assets::enqueue(script, handle)?;
         }
-        Ok(())
+        let style = |handle: &str, src: &str, deps: &[&str], version, media: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: src.into(),
+            deps: deps.iter().map(|dep| (*dep).into()).collect(),
+            version,
+            placement: media.into(),
+        };
+        let version = || Some("3.0".into());
+        assets::register(&style("ext-style", "css/style.css", &[], version(), "all"))?;
+        let rtl = style("ext-style-rtl", "css/style-rtl.css", &["ext-style"], version(), "all");
+        assets::register(&rtl)?;
+        assets::register(&style("ext-print", "css/print.css", &[], None, "print"))?;
+        assets::enqueue(AssetKind::Style, "ext-style")?;
+        assets::enqueue(AssetKind::Style, "ext-print")
     };
     run().map_err(why)?;
     Ok(Value::Null)
@@ -957,8 +972,15 @@ fn current(_: Vec<Value>) -> Answer {
     ))
 }
 
+/// `[ext]`: its attributes, content and tag as JSON, as the PHP plugin prints them.
 fn shortcode(args: Vec<Value>) -> Answer {
-    text(format!("[{args:?}]"))
+    let json = |value: Option<&Value>| match value {
+        Some(Value::Json(json)) => json.clone(),
+        Some(Value::Text(text)) => json::string(text),
+        _ => "null".into(),
+    };
+    let [atts, content, tag] = [0, 1, 2].map(|n| json(args.get(n)));
+    text(format!("<b class=\"ext-code\">{atts}|{content}|{tag}</b>"))
 }
 
 fn route(args: Vec<Value>) -> Answer {

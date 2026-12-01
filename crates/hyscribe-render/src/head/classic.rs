@@ -87,6 +87,15 @@ impl Enqueued {
         }
     }
 
+    /// The extensions' stylesheets enqueued, in order.
+    pub fn links(&self) -> Vec<Link> {
+        let links = self.styles.iter().filter_map(|queued| match queued {
+            Queued::Link(link) => Some(link.clone()),
+            Queued::Core(_) => None,
+        });
+        links.collect()
+    }
+
     fn style(&mut self, queued: Queued) {
         if !self.styles.iter().any(|q| q.handle() == queued.handle()) {
             self.styles.push(queued);
@@ -232,12 +241,7 @@ impl ClassicPage<'_> {
             Queued::Core("wp-block-styles-placeholder") => b"\n".to_vec(),
             // `wp-global-styles-placeholder`, which the buffer replaces.
             Queued::Core(_) => [self.hole.as_bytes(), b"\n"].concat(),
-            Queued::Link(link) => Style {
-                after: link.after.clone(),
-                media: link.media.clone(),
-                ..Style::link(&link.handle, &link.href, link.version.as_deref())
-            }
-            .print(""),
+            Queued::Link(link) => Style::extension(link).print(""),
         }
     }
 

@@ -22,6 +22,7 @@ use crate::post::the_title;
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::template::Renderer;
 use crate::theme::{OwnStyle, Theme};
+use classic::Link;
 
 mod block_styles;
 pub mod classic;
@@ -449,6 +450,10 @@ impl Head<'_> {
                 None,
             ));
         }
+        // The extensions' callbacks on `wp_enqueue_scripts` run before the
+        // theme's.
+        let extensions = self.site.extension_styles();
+        queue.extend(extensions.iter().map(Style::extension));
         for own in self.theme.styles.iter().filter(|own| own.block.is_none()) {
             queue.push(self.own_style(own, &siteurl));
         }
@@ -938,6 +943,15 @@ impl Style {
             after: Vec::new(),
             inlined_src: None,
             media: "all".into(),
+        }
+    }
+
+    /// An extension's stylesheet, with the code added after it.
+    fn extension(link: &Link) -> Style {
+        Style {
+            after: link.after.clone(),
+            media: link.media.clone(),
+            ..Style::link(&link.handle, &link.href, link.version.as_deref())
         }
     }
 

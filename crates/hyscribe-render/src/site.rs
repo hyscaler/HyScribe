@@ -8,6 +8,7 @@ use hyscribe_model::{
 };
 use hyscribe_phpser::Value;
 
+use crate::head::classic::Link;
 pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, Response};
 
 /// The site's data, as blocks read it while rendering.
@@ -232,6 +233,12 @@ pub trait Site {
     /// `footer`, of the scripts the extensions enqueued, after the core
     /// scripts the page `printed` itself; none by default.
     fn extension_scripts(&self, _footer: bool, _printed: &[String]) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// The stylesheets the extensions enqueued on a block theme's page, in
+    /// order; none by default.
+    fn extension_styles(&self) -> Vec<Link> {
         Vec::new()
     }
 

@@ -27,3 +27,4 @@ Mutants that no input tells apart from the code, each searched for one that does
 | `crates/hyscribe-render/src/text_diff.rs` | `up` | Only its first row's count is ever reached: 800,000 random pairs gave no other table |
 | `crates/hyscribe-render/src/site.rs` | `Site::viewer` | The default, a site without users, is a visitor, which is what `Viewer::default()` gives: the mutant returns the same value |
 | `crates/hyscribe-render/src/site.rs` | `Site::extension_scripts` | The default, a site without extensions, prints no script, which is what `vec![]` gives: the mutant returns the same value |
+| `crates/hyscribe-model/src/hooks.rs` | `Dispatch::shortcode_tags` | The default, a dispatcher whose extensions add no shortcode, lists none, which is what `vec![]` gives: the mutant returns the same value |

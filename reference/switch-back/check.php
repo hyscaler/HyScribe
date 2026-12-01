@@ -15,6 +15,15 @@ set_error_handler(
 		return true;
 	}
 );
+// HyScribe gave its REST answers and wrote its rewrite rules before it
+// activated the test extension, whose plugin flushes no rules on activation:
+// these checks run without that plugin, run.sh's pages with it.
+$GLOBALS['wp_filter']['option_active_plugins'][10][] = array(
+	'function'      => function ( $plugins ) {
+		return array_values( array_diff( (array) $plugins, array( 'hyscribe-test/hyscribe-test.php' ) ) );
+	},
+	'accepted_args' => 1,
+);
 require '/var/www/html/wp-load.php';
 global $wpdb, $wp_rewrite;
 
@@ -257,6 +266,8 @@ if ( $styles ) {
 // The plugins: the site's own, which HyScribe does not have, still active, and
 // the one the extension HyScribe activated stands in for, as PHP loads them.
 if ( $default_install ) {
+	// As stored, without the filter that left the test plugin unloaded.
+	remove_all_filters( 'option_active_plugins' );
 	$active = array( 'hello.php', 'hyscribe-test/hyscribe-test.php' );
 	if ( get_option( 'active_plugins' ) !== $active ) {
 		$failures[] = 'active_plugins is not ' . implode( ', ', $active );

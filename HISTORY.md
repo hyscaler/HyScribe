@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: The switch-back suite after the test plugin's new hooks and the month's turn
+
+- The suite failed on `development` for three reasons in the suite itself; HyScribe wrote what PHP writes in each case
+- `check.php` compared HyScribe's REST answers and stored rewrite rules with PHP running the test plugin, which since rc.2 adds `<!-- ext -->` on `the_content` and its own rewrite rules on `init`. HyScribe answered those requests and saved its rules before it activated the test extension, and the plugin flushes no rules on activation, so PHP keeps the stored rules too. The data checks now run with the plugin unloaded (the active plugins check still reads the stored list); the pages still load it
+- `wide.jpg` is attached to the REST post, dated 2026-11-01, and PHP's REST API files an upload in its parent post's month since 6.6, so its paths in `pages.list` and `pages-ttd.list` name `2026/11` instead of the current month, which matched only in November
+
 ## 2026-12-01: v0.2.0-rc.3
 
 - The third release candidate, tagged from `main` with the work since rc.2: scripts and styles for extensions and themes, array and object hook values, a classic theme's search form, edit links, inline script tags and head without `theme.json`, extension budgets on thread CPU time, links and reads of posts, terms and users, context reads (plugin hash schemes, `is_feed`, theme supports, the site's address, the locale), query vars on every page view, `SECRET_KEY` for plugin salts, read only meta grants, public user meta behind the visitor rule, uploads up to `UPLOAD_MAX_SIZE`, and tests made independent of load and of the month

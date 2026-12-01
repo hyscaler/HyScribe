@@ -253,6 +253,8 @@ Done 2026-11-24 (ADR 0008 amendment): the post editor's publish panel shows the 
 
 Done 2026-11-24 (ADR 0008 amendment): hs-admin's footer credits HyScaler with a link, as the attribution `NOTICE` asks (admin footer only); the admin goldens that hold a footer are re-recorded.
 
+Done 2026-12-01: the switch-back suite passes again on both fixtures: its data checks run without the test plugin, whose `the_content` filter and rewrite rules came after HyScribe's REST answers and stored rules, and the REST image attached to the post dated 2026-11-01 is looked for in that month's folder, as PHP files it.
+
 Done 2026-11-30: uploads and multipart forms over 4 MiB are served up to `UPLOAD_MAX_SIZE` (the outer body read no longer caps every body at 4 MiB; each route bounds its body as it reads, an upload waits at most `REQUEST_TIME_LIMIT` for its turn); the extension host's tests whose subject is not time run with budgets a loaded machine cannot exhaust, and the REST replays mask the next tick's nonce a response sends.
 
 Done 2026-11-28 (ADR 0022 amendment): extensions read ten site options without a grant (`admin_email` and `disallowed_keys` keep it), and `the_content` runs the extensions' callbacks among core's by priority with `hooks.remove-core` and `restore-core` for `wpautop`, `wptexturize` and the rest of core's list (a page builder at priority 9); matched against PHP by `reference/plugins/golden.sh`. Left: the extensions' `the_content` callbacks on the excerpt and the REST `content.rendered`.

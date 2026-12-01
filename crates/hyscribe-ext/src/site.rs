@@ -340,6 +340,9 @@ pub trait Site: Send + Sync {
         key: &str,
         value: Option<Value>,
     ) -> Result<bool, String>;
+    /// Whether the `meta` interface reads user `id`'s meta for who asks: a
+    /// user hidden from them reads as one with no meta (ADR 0022).
+    fn shows_user_meta(&self, id: u64) -> Result<bool, String>;
     /// Whether a post type is public, so any extension may read it.
     fn public_post_type(&self, post_type: &str) -> bool;
     /// `new WP_Query( $args )`; its post types are checked already.

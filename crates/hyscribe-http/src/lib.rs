@@ -334,6 +334,14 @@ impl Site {
         }
     }
 
+    /// Which users the site shows its visitors.
+    pub(crate) fn shown(&self) -> extensions::Shown {
+        extensions::Shown {
+            public_users: self.public_users,
+            author_archives: self.author_archives,
+        }
+    }
+
     /// The site with author archives on or off.
     pub fn with_author_archives(self, author_archives: bool) -> Site {
         Site {
@@ -1213,6 +1221,10 @@ async fn page(
     // `WP::send_headers()` sends the status `error` asks for; these end the
     // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;
+    // The front end lists no users to anyone, but a user reads their own meta.
+    if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
+        running.viewer.log_in(viewer.seen.user, false);
+    }
     let status = error_status(&query);
     if let Some(status) = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503)) {
         let response = (status, [(header::CONTENT_TYPE, "text/html; charset=UTF-8")]);

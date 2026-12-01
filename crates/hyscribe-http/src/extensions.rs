@@ -104,25 +104,65 @@ impl Fields {
 /// A user's capabilities, `user_can( $user, $cap, ...$args )`.
 pub(crate) type Can = Arc<dyn Fn(&str, &[Value]) -> bool + Send + Sync>;
 
-/// Who a REST request to an extension's route runs as (SDK 0.5): the user
-/// the REST API authenticated and their capabilities, which the
-/// extension's `auth` calls answer; no one elsewhere.
+/// Which users the site shows its visitors: the authors of published posts
+/// where the users endpoint lists them (`REST_PUBLIC_USERS`), any user where
+/// author archives are served (`AUTHOR_ARCHIVES`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Shown {
+    pub(crate) public_users: bool,
+    pub(crate) author_archives: bool,
+}
+
+/// Who the extensions' calls answer for. A REST request to an extension's
+/// route (SDK 0.5) runs as the user the REST API authenticated, whose
+/// capabilities the `auth` calls answer; no one elsewhere. The `meta`
+/// interface's user reads also know the logged in user of an hs-admin
+/// screen or a page, and which users the site shows (ADR 0022).
 #[derive(Default)]
-pub(crate) struct Viewer(std::sync::Mutex<Option<(u64, Can)>>);
+pub(crate) struct Viewer {
+    rest: std::sync::Mutex<Option<(u64, Can)>>,
+    /// The screen's or the page's user, and whether they may list users there.
+    logged_in: std::sync::Mutex<Option<(u64, bool)>>,
+    shown: Shown,
+}
 
 impl Viewer {
+    /// No one yet, on a site that shows its visitors `shown`.
+    pub(crate) fn showing(shown: Shown) -> Viewer {
+        Viewer {
+            shown,
+            ..Viewer::default()
+        }
+    }
+
     /// The REST request's user and their capabilities.
     pub(crate) fn set(&self, user: u64, can: Can) {
-        *lock(&self.0) = Some((user, can));
+        *lock(&self.rest) = Some((user, can));
+    }
+
+    /// The logged in user of an hs-admin screen or a front end page, and
+    /// whether they may list users there.
+    pub(crate) fn log_in(&self, user: u64, lists_users: bool) {
+        *lock(&self.logged_in) = Some((user, lists_users));
     }
 
     fn user(&self) -> u64 {
-        lock(&self.0).as_ref().map_or(0, |(user, _)| *user)
+        lock(&self.rest).as_ref().map_or(0, |(user, _)| *user)
     }
 
     fn can(&self, capability: &str, args: &[Value]) -> bool {
-        let can = lock(&self.0).as_ref().map(|(_, can)| can.clone());
+        let can = lock(&self.rest).as_ref().map(|(_, can)| can.clone());
         can.is_some_and(|can| can(capability, args))
+    }
+
+    /// The REST request's user and whether they may list users, once set.
+    fn rest_reader(&self) -> Option<(u64, bool)> {
+        let user = lock(&self.rest).as_ref().map(|(user, _)| *user)?;
+        Some((user, self.can("list_users", &[])))
+    }
+
+    fn logged_in(&self) -> (u64, bool) {
+        lock(&self.logged_in).unwrap_or_default()
     }
 }
 
@@ -136,6 +176,8 @@ pub(crate) struct Posting {
     pub(crate) constants: Constants,
     /// The configured `SECRET_KEY` where `wp_salt()` takes it.
     pub(crate) secret: Option<Secret>,
+    /// Which users the site shows its visitors.
+    pub(crate) shown: Shown,
 }
 
 impl Posting {
@@ -565,6 +607,25 @@ impl Live {
         Ok(locale.map_or(b"en_US".to_vec(), |locale| locale.to_php_string()))
     }
 
+    /// Who reads user meta through the `meta` interface, and whether they
+    /// may list users where they read it: the REST route's user, an action's
+    /// acting user, else the hs-admin screen's or the page's logged in user.
+    fn reader(&self) -> Result<(u64, bool), String> {
+        if let Some(reader) = self.4.rest_reader() {
+            return Ok(reader);
+        }
+        let Some(posting) = &self.6 else {
+            return Ok(self.4.logged_in());
+        };
+        let (user, constants) = (posting.user, posting.constants);
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let caps = UserCaps::load(write, user, None, constants).await;
+                caps.map(|caps| (user, caps.can("list_users", &[])))
+            })
+        }))
+    }
+
     /// `switch_to_locale( $locale )` with `en_US` alone installed: false for
     /// the locale in use and for any other. A switch to `en_US` is not served.
     fn switch_to_locale(&self, locale: &[u8]) -> Result<Value, String> {
@@ -763,6 +824,28 @@ impl hyscribe_ext::Site for Live {
             Box::pin(
                 async move { delete_metadata(write, meta(kind), id, &key, &value, false).await },
             )
+        }))
+    }
+
+    /// A user's own meta reads; any user's for one who may list users, on an
+    /// hs-admin screen or in a REST route; else only a user the site shows
+    /// its visitors, as the `[users]` reads answer (ADR 0022).
+    fn shows_user_meta(&self, id: u64) -> Result<bool, String> {
+        let (user, lists_users) = self.reader()?;
+        if lists_users || (user != 0 && user == id) {
+            return Ok(true);
+        }
+        let shown = self.4.shown;
+        if shown.author_archives || !shown.public_users {
+            return Ok(shown.author_archives);
+        }
+        let query = PostQuery {
+            post_types: reads::LINKED.map(String::from).to_vec(),
+            authors: vec![id],
+            ..PostQuery::default()
+        };
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.count_query_posts(&query).await.map(|n| n > 0) })
         }))
     }
 
@@ -1051,7 +1134,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let theme = Arc::new(Theme::new(admin));
         theme.for_site(site);
         let fields = Arc::new(Fields::default());
-        let viewer = Arc::new(Viewer::default());
+        let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
         let live = Live(
             Through::Own(site.writer.clone(), Handle::current()),
@@ -1142,7 +1225,7 @@ impl Acted {
             None,
             Arc::new(Theme::new(true)),
             Arc::default(),
-            Arc::default(),
+            Arc::new(Viewer::showing(posting.shown)),
             None,
             Some(posting),
             Arc::default(),

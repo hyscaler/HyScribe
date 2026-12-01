@@ -126,6 +126,7 @@ hyscribe_sdk::callbacks! {
         Reads => reads_round,
         ReadsFront => reads_front,
         ContextRoute => context_route,
+        UserMetaRoute => user_meta_route,
     }
 }
 
@@ -304,6 +305,8 @@ fn body_class(args: Vec<Value>) -> Answer {
         (Some(on), Value::Json(list)) => {
             let added = if on == "context" {
                 context_classes()
+            } else if on == "usermeta" {
+                vec![format!("ext-bios-{}", bios())]
             } else {
                 let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
                 let mut added = vec!["ext-body".into(), format!("ext-n{calls}")];
@@ -807,6 +810,30 @@ fn context_route(_: Vec<Value>) -> Answer {
     Ok(Value::Json(json::object(&fields)))
 }
 
+/// `GET /user-meta/<id>`: the user's `_ext_bio` values as the `meta`
+/// interface reads them.
+fn user_meta_route(args: Vec<Value>) -> Answer {
+    let id = param(request(&args), "id").parse().unwrap_or_default();
+    match meta::get(ObjectKind::User, id, "_ext_bio") {
+        Ok(values) => {
+            let quoted = |value: &Value| match value {
+                Value::Text(text) => json::string(text),
+                _ => "null".into(),
+            };
+            let values: Vec<String> = values.iter().map(quoted).collect();
+            Ok(Value::Json(format!("{{\"values\":[{}]}}", values.join(","))))
+        }
+        Err(e) => Ok(rest::error("ext_meta", &why(e), 500)),
+    }
+}
+
+/// While `ext_hooks` is `usermeta`: how many `_ext_bio` values the `meta`
+/// interface reads of users 1, 701 and 704.
+fn bios() -> String {
+    let count = |id| meta::get(ObjectKind::User, id, "_ext_bio").map_or(0, |values| values.len());
+    format!("1-{}-701-{}-704-{}", count(1), count(701), count(704))
+}
+
 /// The page context and the host's escaping and text functions (SDK 0.6),
 /// each answer, with arguments the host refuses.
 fn context_round(_: Vec<Value>) -> Answer {
@@ -889,6 +916,9 @@ fn footer(args: Vec<Value>) -> Answer {
     let footer = args.into_iter().next().unwrap_or(Value::Null);
     match (switched().as_deref(), footer) {
         (Some("trap"), _) => trap(Vec::new()),
+        (Some("usermeta"), Value::Text(footer)) => {
+            text(format!("{footer}<span id=\"ext-bios\">{}</span>", bios()))
+        }
         (Some(_), Value::Text(footer)) => {
             let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
             text(format!(
@@ -1591,6 +1621,13 @@ fn meta_round(_: Vec<Value>) -> Answer {
         &meta::get(ObjectKind::User, 1, "_ext_capabilities"),
         &meta::update(ObjectKind::User, 1, "_ext_user_level", &"a".into(), None),
         &meta::get(post, 1, "_ext_capabilities"),
+        &meta::update(ObjectKind::User, 1, "_ext_title", &"u".into(), None),
+        &meta::get(ObjectKind::User, 1, "_ext_title"),
+        &meta::update(ObjectKind::User, 2, "_ext_title", &"u".into(), None),
+        &meta::get(ObjectKind::User, 2, "_ext_title"),
+        &meta::get(ObjectKind::User, 3, "_ext_title"),
+        &meta::update(post, 2, "_ext_title", &"p".into(), None),
+        &meta::get(post, 2, "_ext_title"),
     ])
 }
 
@@ -2201,7 +2238,7 @@ fn routes() -> Result<(), SdkError> {
     );
     let value = r#"{"value":{"type":"string"}}"#;
     let (open, echo) = (Cb::Permission, Cb::Route);
-    let each: [(&str, &[&str], Cb, Cb, &str); 14] = [
+    let each: [(&str, &[&str], Cb, Cb, &str); 15] = [
         ("/items", &["GET", "POST"], open, echo, items),
         ("/items/(?P<id>\\d+)", &["GET"], open, echo, id),
         ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, echo, id),
@@ -2216,6 +2253,7 @@ fn routes() -> Result<(), SdkError> {
         ("/mail", &["POST"], open, Cb::Mailed, "{}"),
         ("/form", &["POST"], open, Cb::Form, "{}"),
         ("/context", &["GET"], open, Cb::ContextRoute, "{}"),
+        ("/user-meta/(?P<id>\\d+)", &["GET"], open, Cb::UserMetaRoute, "{}"),
     ];
     for (path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;

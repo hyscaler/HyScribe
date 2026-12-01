@@ -92,6 +92,9 @@ impl Acting for Unfiltered {
     fn secret_key(&self) -> Option<hyscribe_config::Secret> {
         None
     }
+    fn shown(&self) -> crate::extensions::Shown {
+        crate::extensions::Shown::default()
+    }
     fn nonce_state(&self, _: &[u8], _: &str) -> u8 {
         unreachable!()
     }

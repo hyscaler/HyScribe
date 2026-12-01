@@ -1458,7 +1458,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 63);
+    assert_eq!(seen, 6 * 66);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));
@@ -1482,6 +1482,171 @@ async fn the_extension_s_rest_routes_are_php_s() {
             .status(),
         200
     );
+}
+
+/// What the user-meta route answers for a user hidden from the reader.
+const NO_VALUES: &str = r#"{"values":[]}"#;
+
+/// `target` of the REST API as the user `cookies` and `nonce` log in, or a
+/// visitor without them: the body.
+async fn rest_body(
+    site: &std::sync::Arc<crate::Site>,
+    target: &str,
+    (cookies, nonce): (&str, &str),
+) -> String {
+    let mut request = axum::http::Request::builder()
+        .uri(target)
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+    if !cookies.is_empty() {
+        request = request
+            .header(axum::http::header::COOKIE, cookies)
+            .header("x-wp-nonce", nonce);
+    }
+    let request = request.body(axum::body::Body::empty()).unwrap();
+    let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+    let response = response.await.unwrap();
+    assert_eq!(response.status(), 200, "{target}");
+    crate::admin::tests::page_of(response).await
+}
+
+/// The `meta` interface reads users' meta as the `[users]` reads show users
+/// (ADR 0022, 2026-12-01), each role logged in as its own user of
+/// `reference/rest/users.sql`: PHP's answer (`reference/rest/extension.list`)
+/// where the reader may see the user (an author of published posts, their
+/// own meta, any user's for an administrator, who may list users) and no
+/// values where the site hides the user, which PHP, with no such rule, never
+/// does. Then the same on hs-admin screens and on the front end, where no
+/// one may list users, while `ext_hooks` is `usermeta`, and with author
+/// archives on or the public users list off.
+#[tokio::test(flavor = "multi_thread")]
+async fn user_meta_follows_the_visitor_rule() {
+    use crate::admin::tests::{SAVES, logged_in, nonce_of, page_of, session_nonce};
+    use crate::tests::private_views;
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let state = include_str!("../../../../../../reference/rest/extension.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap();
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    for sql in [users, state] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, admin, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &admin).await.status(), 302);
+    let variant = async |author_archives: bool, public_users: bool| {
+        let (site, _) = logged_in("wordpress_saves", dir.path()).await;
+        let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+        let site = site
+            .with_extensions(plugins.path(), plugins.path())
+            .with_writer(open().await)
+            .with_author_archives(author_archives)
+            .with_public_users(public_users);
+        std::sync::Arc::new(site)
+    };
+    let site = variant(false, true).await;
+    let mut who = std::collections::BTreeMap::new();
+    who.insert("visitor", (0, String::new(), String::new()));
+    let roles = [
+        ("administrator", "admin", 1),
+        ("editor", "editor", 701),
+        ("author", "author", 702),
+        ("contributor", "contributor", 703),
+        ("subscriber", "subscriber", 704),
+    ];
+    for (role, login, user) in roles {
+        let cookies = match user {
+            1 => admin.clone(),
+            _ => private_views::logged_in(&site, login).await,
+        };
+        let nonce = nonce_of(&site, &cookies, user, "wp_rest").await;
+        who.insert(role, (user, cookies, nonce));
+    }
+    let golden = include_str!("../../../../../hyscribe-rest/tests/golden/extension.tsv");
+    let cases = hyscribe_testkit::rest_cases(golden);
+    let cases: Vec<_> = cases
+        .iter()
+        .filter(|case| case.target.contains("/ext/v1/user-meta/"))
+        .collect();
+    assert_eq!(cases.len(), 6 * 3);
+    let php = |id: u64| {
+        let found = cases
+            .iter()
+            .find(|case| case.target.ends_with(&format!("/{id}")));
+        String::from_utf8(found.unwrap().body.clone()).unwrap()
+    };
+    for case in &cases {
+        let id: u64 = case.target.rsplit('/').next().unwrap().parse().unwrap();
+        let (user, cookies, nonce) = &who[case.who.as_str()];
+        let shown = id == 1 || case.who == "administrator" || *user == id;
+        let answer = String::from_utf8(case.body.clone()).unwrap();
+        // PHP has no visitor rule: it answers every user's values.
+        assert_ne!(answer, NO_VALUES);
+        let expected = if shown { answer } else { NO_VALUES.into() };
+        let ours = rest_body(&site, &case.target, (cookies, nonce)).await;
+        assert_eq!(ours, expected, "{} {}", case.who, case.target);
+    }
+    let ask = async |site: &std::sync::Arc<crate::Site>, id: u64, role: &str| {
+        let (_, cookies, nonce) = &who[role];
+        let target = format!("/?rest_route=/ext/v1/user-meta/{id}");
+        rest_body(site, &target, (cookies, nonce)).await
+    };
+    // Author archives show every user; with the users list off too, a
+    // visitor sees none, an administrator still every one.
+    let archives = variant(true, true).await;
+    assert_eq!(ask(&archives, 701, "visitor").await, php(701));
+    let closed = variant(false, false).await;
+    assert_eq!(ask(&closed, 1, "visitor").await, NO_VALUES);
+    assert_eq!(ask(&closed, 701, "administrator").await, php(701));
+    assert_eq!(ask(&closed, 704, "subscriber").await, php(704));
+    let mut write = writer.begin().await.unwrap();
+    let usermeta = Value::String(b"usermeta".to_vec());
+    update_option(&mut write, "ext_hooks", &usermeta, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let screens = [
+        ("administrator", "1-1-701-1-704-2"),
+        ("editor", "1-1-701-1-704-0"),
+        ("subscriber", "1-1-701-0-704-2"),
+    ];
+    for (role, bios) in screens {
+        let page = page_of(live(&site, "/hs-admin/", &who[role].1).await).await;
+        let span = format!("<span id=\"ext-bios\">{bios}</span>");
+        assert!(page.contains(&span), "{role}");
+    }
+    let pages = [
+        ("visitor", "1-1-701-0-704-0"),
+        ("administrator", "1-1-701-0-704-0"),
+        ("subscriber", "1-1-701-0-704-2"),
+    ];
+    for (role, bios) in pages {
+        let page = page_of(live(&site, "/", &who[role].1).await).await;
+        assert!(
+            body_tag(&page).contains(&format!("ext-bios-{bios}")),
+            "{role}"
+        );
+    }
 }
 
 /// The test extension's links and reads of posts, terms and users are

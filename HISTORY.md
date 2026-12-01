@@ -3,6 +3,13 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-12-01: User meta through the `meta` interface follows the visitor rule
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `meta.get` of a user answers only for the users the `[users]` reads show (the authors of published posts, every user with author archives on, none with the public users list off too), for visitors and logged in users alike, so a `[meta]` grant no longer reads the meta of users the site keeps unlisted
+- A user always reads their own meta; on hs-admin screens and in an extension's REST routes a user with `list_users` reads any user's; the front end grants no one more. A hidden user reads as one with no meta, as a missing one
+- Writes are unchanged: PHP's user meta functions check no capability, so nothing allowed today is refused by PHP; the user secrets stay refused
+- Matched against PHP through the test extension's new route `ext/v1/user-meta/<id>` (`reference/rest/extension.list`) where the user is shown; the hidden cases are HyScribe's own rule, tested directly
+
 ## 2026-12-01: Read only meta grants and public user meta for extensions
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `[meta] read` names meta keys an extension reads and never writes, beside `[meta] keys`, which reads and writes; every write path (`meta.add`, `update`, `delete`, `register` and `posts.insert`'s `meta_input`) takes `keys` only, and the Plugins screen lists the read only keys in a row of their own

@@ -223,6 +223,14 @@ impl Site for TestSite {
             .unwrap_or_default())
     }
 
+    /// User 2 is hidden; reading user 3 fails.
+    fn shows_user_meta(&self, id: u64) -> Result<bool, String> {
+        match id {
+            3 => Err(FAIL.into()),
+            id => Ok(id != 2),
+        }
+    }
+
     fn add_meta(
         &self,
         kind: ObjectKind,
@@ -763,6 +771,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/mail",
             "/ext/v1/form",
             "/ext/v1/context",
+            "/ext/v1/user-meta/(?P<id>\\d+)",
         ]
     );
     assert_eq!(
@@ -934,6 +943,9 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Denied("_ext_capabilities is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("_ext_user_level is user meta no extension reads"))"#,
         "Ok([])",
+        r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
+        failed,
+        r#"Ok(true) Ok([Text("p")])"#,
     ];
     assert_eq!(round(&request, "ext_meta"), expected.join(" "));
     Ok(())
@@ -1147,7 +1159,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 14);
+    assert_eq!(routes.len(), 15);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);

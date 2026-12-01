@@ -127,6 +127,9 @@ impl Site for Quiet {
     ) -> Result<bool, String> {
         Ok(false)
     }
+    fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
+        Ok(false)
+    }
     fn public_post_type(&self, _: &str) -> bool {
         false
     }

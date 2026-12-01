@@ -613,6 +613,7 @@ fn posting() -> Posting {
         admin: "http://127.0.0.1:8081/hs-admin/".into(),
         constants: hyscribe_config::Constants::default(),
         secret: None,
+        shown: Shown::default(),
     }
 }
 
@@ -1060,4 +1061,105 @@ async fn the_locale_is_the_user_s_in_an_action() {
         });
         assert_eq!(switched.await, Err(UNSERVED.into()), "{admin}");
     }
+}
+
+/// The site as [`a_users_meta_shows_as_the_site_shows_its_users`] reads it.
+fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Writer>>) -> Live {
+    Live(
+        Through::Own(writer, Handle::current()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::new(viewer),
+        None,
+        posting,
+        Arc::default(),
+        None,
+    )
+}
+
+/// Whose meta the `meta` interface reads (ADR 0022, 2026-12-01): the REST
+/// route's user, else an action's acting user, else the screen's or the
+/// page's logged in user reads their own, one who may list users any
+/// user's; anyone else only the users the site shows its visitors, over
+/// `reference/rest/users.sql`'s users, who have no posts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_users_meta_shows_as_the_site_shows_its_users() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    theme::tests::content_db(include_str!("../../../../reference/rest/users.sql")).await;
+    let writer = Some(Arc::new(
+        Writer::open(&saves(), Mode::Primary)
+            .await
+            .unwrap()
+            .unwrap(),
+    ));
+    let authors = Shown {
+        public_users: true,
+        author_archives: false,
+    };
+    let shows = |live: Live, ids: &'static [u64]| {
+        tokio::task::spawn_blocking(move || {
+            let shown = ids.iter().map(|id| live.shows_user_meta(*id));
+            shown.collect::<Vec<_>>()
+        })
+    };
+    let visitor = reading(Viewer::showing(authors), None, writer.clone());
+    let answers = shows(visitor, &[1, 701, 0]).await.unwrap();
+    assert_eq!(answers, [Ok(true), Ok(false), Ok(false)]);
+    let archives = Shown {
+        public_users: false,
+        author_archives: true,
+    };
+    let every = reading(Viewer::showing(archives), None, writer.clone());
+    assert_eq!(shows(every, &[701]).await.unwrap(), [Ok(true)]);
+    let none = reading(Viewer::showing(Shown::default()), None, writer.clone());
+    assert_eq!(shows(none, &[1]).await.unwrap(), [Ok(false)]);
+    // The screen's or the page's user.
+    let own = Viewer::showing(authors);
+    own.log_in(704, false);
+    let own = reading(own, None, writer.clone());
+    assert_eq!(
+        shows(own, &[704, 701]).await.unwrap(),
+        [Ok(true), Ok(false)]
+    );
+    let lister = Viewer::showing(authors);
+    lister.log_in(704, true);
+    let lister = reading(lister, None, writer.clone());
+    assert_eq!(shows(lister, &[701]).await.unwrap(), [Ok(true)]);
+    // The REST route's user, over the screen's.
+    let rest = Viewer::showing(authors);
+    rest.log_in(701, true);
+    rest.set(704, Arc::new(|_: &str, _: &[Value]| false));
+    let rest = reading(rest, None, writer.clone());
+    assert_eq!(
+        shows(rest, &[704, 701]).await.unwrap(),
+        [Ok(true), Ok(false)]
+    );
+    let listing = Viewer::showing(authors);
+    listing.set(704, Arc::new(|cap: &str, _: &[Value]| cap == "list_users"));
+    let listing = reading(listing, None, writer.clone());
+    assert_eq!(shows(listing, &[701]).await.unwrap(), [Ok(true)]);
+    // An action's acting user: the administrator lists users, the editor not.
+    let administrator = reading(Viewer::showing(authors), Some(posting()), writer.clone());
+    assert_eq!(shows(administrator, &[701]).await.unwrap(), [Ok(true)]);
+    let editor = Posting {
+        user: 701,
+        ..posting()
+    };
+    let editor = reading(Viewer::showing(authors), Some(editor), writer.clone());
+    assert_eq!(
+        shows(editor, &[701, 704]).await.unwrap(),
+        [Ok(true), Ok(false)]
+    );
+    // Without a writer, the reads fail.
+    let failed = reading(Viewer::showing(authors), Some(posting()), None);
+    assert_eq!(
+        shows(failed, &[701]).await.unwrap(),
+        [Err(READ_ONLY.into())]
+    );
+    let failed = reading(Viewer::showing(authors), None, None);
+    assert_eq!(
+        shows(failed, &[701]).await.unwrap(),
+        [Err(READ_ONLY.into())]
+    );
 }

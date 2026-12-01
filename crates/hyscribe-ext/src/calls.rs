@@ -622,7 +622,11 @@ fn get_meta(
     (kind, id, key): (ObjectKind, u64, String),
 ) -> Result<Vec<Lifted>, SdkError> {
     meta_grant(state, kind, &key, false)?;
-    let values = state.site()?.get_meta(kind, id, &key).map_err(failed)?;
+    let site = state.site()?;
+    if kind == ObjectKind::User && !site.shows_user_meta(id).map_err(failed)? {
+        return Ok(Vec::new());
+    }
+    let values = site.get_meta(kind, id, &key).map_err(failed)?;
     values.iter().map(crossed).collect()
 }
 

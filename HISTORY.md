@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: `show_avatars` is readable by extensions without a grant
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `options.get` of `show_avatars` joins the open list; `get_avatar()` and the comment lists show its effect to every visitor, so the grant protected nothing
+
 ## 2026-12-01: The switch-back suite after the test plugin's new hooks and the month's turn
 
 - The suite failed on `development` for three reasons in the suite itself; HyScribe wrote what PHP writes in each case

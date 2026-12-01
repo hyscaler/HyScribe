@@ -814,6 +814,7 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
     let site = TestSite::new();
     site.set_option("blogname", "Site");
     site.set_option("admin_email", "a@example.test");
+    site.set_option("show_avatars", "1");
     let request = loaded.request(&site);
     let denied = r#"Err(SdkError::Denied("option siteurl is not in the manifest"))"#;
     let mail = r#"Err(SdkError::Denied("option admin_email is not in the manifest"))"#;
@@ -833,7 +834,7 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a value that does not decode"))"#,
         r#"Err(SdkError::Failed("a value that does not cross"))"#,
         r#"Ok(true) Ok(Some(Json("[1,{\"a\":1.5}]")))"#,
-        r#"Ok(Some(Text("Site"))) Ok(None)"#,
+        r#"Ok(Some(Text("Site"))) Ok(None) Ok(Some(Text("1")))"#,
         keys,
         users,
     ];

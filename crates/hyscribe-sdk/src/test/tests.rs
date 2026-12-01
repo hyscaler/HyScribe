@@ -90,6 +90,14 @@ impl Plugin for Demo {
         Err("kept".into())
     }
 
+    fn upgrade(previous: &str) -> Result<(), String> {
+        Err(format!("from {previous}"))
+    }
+
+    fn uninstall() -> Result<(), String> {
+        Err("kept".into())
+    }
+
     fn invoke(callback: u32, args: Vec<Value>) -> Result<Value, String> {
         Cb::invoke(callback, args)
     }
@@ -362,8 +370,32 @@ fn own_tables_and_the_lifecycle() {
         state.fails.insert("db.prefix");
     });
     assert_eq!(db::table("log"), Err(failed("db.prefix")));
-    assert_eq!(host.upgrade("0.1.0"), Ok(()));
-    assert_eq!(host.uninstall(), Ok(()));
+    assert_eq!(host.upgrade("0.1.0"), Err("from 0.1.0".into()));
+    assert_eq!(host.uninstall(), Err("kept".into()));
+    let plain = Host::<Plain>::new();
+    assert_eq!(plain.upgrade("0.1.0"), Ok(()));
+    assert_eq!(plain.uninstall(), Ok(()));
+}
+
+/// A plugin that leaves `upgrade` and `uninstall` as the SDK gives them.
+struct Plain;
+
+impl Plugin for Plain {
+    fn init() -> Result<(), String> {
+        Ok(())
+    }
+
+    fn activate() -> Result<(), String> {
+        Ok(())
+    }
+
+    fn deactivate() -> Result<(), String> {
+        Ok(())
+    }
+
+    fn invoke(_: u32, _: Vec<Value>) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
 }
 
 #[test]

@@ -1989,10 +1989,17 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert_eq!(location(&act("deactivate").await), done("deactivate"));
     assert_eq!(location(&act("activate").await), done("activate"));
     assert_eq!(log_table(&config).await, php);
-    // A new version: its upgrade runs before the page, then never again.
+    // A new version: its upgrade runs before the page, then never again; it
+    // empties the table as a plugin's cache.
+    raw_sql(
+        &config,
+        "INSERT INTO wp_ext_log (message) VALUES ('kept until the upgrade')",
+    )
+    .await;
     set_upgraded("0.0.1\n");
     assert_eq!(live(&site, "/", "").await.status(), 200);
     assert_eq!(upgraded(), "0.1.0\n");
+    assert!(!log_table(&config).await.contains("AUTO_INCREMENT=2"));
     assert_eq!(option("ext").await.as_deref(), Some(&b"0.0.1"[..]));
     raw_sql(
         &config,

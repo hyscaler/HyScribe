@@ -14,6 +14,7 @@ use hyscribe_render::term_template::{TermArgs, keyed_terms};
 
 use super::UNSERVED;
 use crate::Site;
+use crate::admin::object;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
@@ -168,12 +169,6 @@ fn list(values: impl Iterator<Item = Value>) -> Value {
     Value::Array(entries.map(|(n, value)| (Key::Int(n), value)).collect())
 }
 
-fn object(fields: &[(&str, Value)]) -> Value {
-    let field =
-        |(name, value): &(&str, Value)| (Key::String(name.as_bytes().to_vec()), value.clone());
-    Value::Array(fields.iter().map(field).collect())
-}
-
 /// Whether the site shows visitors the authors of its published posts:
 /// through the users endpoint (`REST_PUBLIC_USERS`) or author archives.
 fn shows_authors(site: &Site) -> bool {
@@ -224,7 +219,7 @@ fn post_types(asked: &Value, readable: Readable<'_>) -> Result<Vec<String>, &'st
 
 /// A term as `WP_Term` holds the fields the host reads.
 fn wp_term(taxonomy: &str, term: &Term) -> Value {
-    object(&[
+    object(vec![
         ("term_id", int(term.id)),
         ("name", Value::String(term.name.clone())),
         ("slug", Value::String(term.slug.clone())),
@@ -238,7 +233,7 @@ fn wp_term(taxonomy: &str, term: &Term) -> Value {
 /// What an author archive shows of a user: never the address, the
 /// password hash, the keys or the sign in name.
 fn public_profile(user: &User) -> Value {
-    object(&[
+    object(vec![
         ("ID", int(user.id)),
         ("display_name", Value::String(user.display_name.clone())),
         ("user_nicename", Value::String(user.nicename.clone())),

@@ -32,9 +32,9 @@ fn selects_print_with_names_backticked_and_values_bound() {
         &["x", "y"],
     );
     accepts(
-        "select SQL_CALC_FOUND_ROWS DISTINCT p.* FROM wp_posts AS p USE INDEX (type_status_date) INNER JOIN wp_log l ON p.ID = l.post_id LEFT JOIN (SELECT 1 AS x) d ON 1 LEFT OUTER JOIN wp_terms USING (term_id) RIGHT JOIN wp_other o ON o.a = 1 RIGHT OUTER JOIN wp_shared s ON s.a = 1 CROSS JOIN wp_log_meta STRAIGHT_JOIN wp_links k ON k.a = p.b JOIN wp_log l2 WHERE 1 GROUP BY p.ID HAVING COUNT(*) > 1 ORDER BY 2 DESC, p.post_date ASC LIMIT 5, 10",
+        "select SQL_CALC_FOUND_ROWS DISTINCT l.* FROM wp_posts AS p USE INDEX (type_status_date) INNER JOIN wp_log l ON p.ID = l.post_id LEFT JOIN (SELECT 1 AS x) d ON 1 LEFT OUTER JOIN wp_terms USING (term_id) RIGHT JOIN wp_other o ON o.a = 1 RIGHT OUTER JOIN wp_shared s ON s.a = 1 CROSS JOIN wp_log_meta STRAIGHT_JOIN wp_links k ON k.a = p.b JOIN wp_log l2 WHERE 1 GROUP BY p.ID HAVING COUNT(*) > 1 ORDER BY 2 DESC, p.post_date ASC LIMIT 5, 10",
         Select,
-        "SELECT DISTINCT SQL_CALC_FOUND_ROWS `p`.* FROM `wp_posts` AS `p` USE INDEX (`type_status_date`) INNER JOIN `wp_log` AS `l` ON (`p`.`ID` = `l`.`post_id`) LEFT JOIN (SELECT 1 AS `x`) AS `d` ON 1 LEFT OUTER JOIN `wp_terms` USING (`term_id`) RIGHT JOIN `wp_other` AS `o` ON (`o`.`a` = 1) RIGHT OUTER JOIN `wp_shared` AS `s` ON (`s`.`a` = 1) CROSS JOIN `wp_log_meta` STRAIGHT_JOIN `wp_links` AS `k` ON (`k`.`a` = `p`.`b`) JOIN `wp_log` AS `l2` WHERE 1 GROUP BY `p`.`ID` HAVING (COUNT(*) > 1) ORDER BY 2 DESC, `p`.`post_date` ASC LIMIT 5, 10",
+        "SELECT DISTINCT SQL_CALC_FOUND_ROWS `l`.* FROM `wp_posts` AS `p` USE INDEX (`type_status_date`) INNER JOIN `wp_log` AS `l` ON (`p`.`ID` = `l`.`post_id`) LEFT JOIN (SELECT 1 AS `x`) AS `d` ON 1 LEFT OUTER JOIN `wp_terms` USING (`term_id`) RIGHT JOIN `wp_other` AS `o` ON (`o`.`a` = 1) RIGHT OUTER JOIN `wp_shared` AS `s` ON (`s`.`a` = 1) CROSS JOIN `wp_log_meta` STRAIGHT_JOIN `wp_links` AS `k` ON (`k`.`a` = `p`.`b`) JOIN `wp_log` AS `l2` WHERE 1 GROUP BY `p`.`ID` HAVING (COUNT(*) > 1) ORDER BY 2 DESC, `p`.`post_date` ASC LIMIT 5, 10",
         &[],
     );
     accepts(
@@ -376,21 +376,46 @@ fn grants_decide_reads_writes_and_truncates() {
 }
 
 #[test]
-fn comments_hide_personal_columns_without_the_grant() {
+fn personal_columns_hide_without_the_grant() {
     let personal = |name: &str| Refused::Personal(name.to_owned());
     accepts(
         "SELECT * FROM wp_comments",
         Kind::Select,
-        "SELECT `comment_ID`, `comment_post_ID`, `comment_author`, `comment_author_url`, `comment_date`, `comment_date_gmt`, `comment_content`, `comment_karma`, `comment_approved`, `comment_type`, `comment_parent`, `user_id` FROM `wp_comments`",
+        "SELECT `wp_comments`.`comment_ID`, `wp_comments`.`comment_post_ID`, `wp_comments`.`comment_author`, `wp_comments`.`comment_author_url`, `wp_comments`.`comment_date`, `wp_comments`.`comment_date_gmt`, `wp_comments`.`comment_content`, `wp_comments`.`comment_karma`, `wp_comments`.`comment_approved`, `wp_comments`.`comment_type`, `wp_comments`.`comment_parent`, `wp_comments`.`user_id` FROM `wp_comments`",
         &[],
     );
     accepts(
         "SELECT c.*, p.ID, p.* FROM wp_comments c JOIN wp_posts p ON c.comment_post_ID = p.ID",
         Kind::Select,
-        "SELECT `c`.`comment_ID`, `c`.`comment_post_ID`, `c`.`comment_author`, `c`.`comment_author_url`, `c`.`comment_date`, `c`.`comment_date_gmt`, `c`.`comment_content`, `c`.`comment_karma`, `c`.`comment_approved`, `c`.`comment_type`, `c`.`comment_parent`, `c`.`user_id`, `p`.`ID`, `p`.* FROM `wp_comments` AS `c` JOIN `wp_posts` AS `p` ON (`c`.`comment_post_ID` = `p`.`ID`)",
+        "SELECT `c`.`comment_ID`, `c`.`comment_post_ID`, `c`.`comment_author`, `c`.`comment_author_url`, `c`.`comment_date`, `c`.`comment_date_gmt`, `c`.`comment_content`, `c`.`comment_karma`, `c`.`comment_approved`, `c`.`comment_type`, `c`.`comment_parent`, `c`.`user_id`, `p`.`ID`, `p`.`ID`, `p`.`post_author`, `p`.`post_date`, `p`.`post_date_gmt`, `p`.`post_content`, `p`.`post_title`, `p`.`post_excerpt`, `p`.`post_status`, `p`.`comment_status`, `p`.`ping_status`, `p`.`post_name`, `p`.`to_ping`, `p`.`pinged`, `p`.`post_modified`, `p`.`post_modified_gmt`, `p`.`post_content_filtered`, `p`.`post_parent`, `p`.`guid`, `p`.`menu_order`, `p`.`post_type`, `p`.`post_mime_type`, `p`.`comment_count` FROM `wp_comments` AS `c` JOIN `wp_posts` AS `p` ON (`c`.`comment_post_ID` = `p`.`ID`)",
         &[],
     );
-    refuses("SELECT * FROM wp_comments, wp_posts", personal("*"));
+    accepts(
+        "SELECT * FROM wp_comments, wp_log l",
+        Kind::Select,
+        "SELECT `wp_comments`.`comment_ID`, `wp_comments`.`comment_post_ID`, `wp_comments`.`comment_author`, `wp_comments`.`comment_author_url`, `wp_comments`.`comment_date`, `wp_comments`.`comment_date_gmt`, `wp_comments`.`comment_content`, `wp_comments`.`comment_karma`, `wp_comments`.`comment_approved`, `wp_comments`.`comment_type`, `wp_comments`.`comment_parent`, `wp_comments`.`user_id`, `l`.* FROM `wp_comments`, `wp_log` AS `l`",
+        &[],
+    );
+    refuses(
+        "SELECT * FROM wp_log l JOIN wp_comments USING (comment_ID)",
+        personal("*"),
+    );
+    refuses(
+        "SELECT post_password FROM wp_posts",
+        personal("post_password"),
+    );
+    refuses(
+        "SELECT ID FROM wp_posts WHERE POST_PASSWORD <> ''",
+        personal("POST_PASSWORD"),
+    );
+    // Each table's own: a commenter's address column read from posts is
+    // the server's error, not a leak.
+    accepts(
+        "SELECT ID FROM wp_posts WHERE comment_author_email = 'x'",
+        Kind::Select,
+        "SELECT `ID` FROM `wp_posts` WHERE (`comment_author_email` = ?)",
+        &["x"],
+    );
     refuses(
         "SELECT comment_author_email FROM wp_comments",
         personal("comment_author_email"),

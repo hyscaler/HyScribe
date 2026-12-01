@@ -52,8 +52,14 @@ pub const SCOPED_CORE: [&str; 13] = [
     "blog_versions",
 ];
 
-/// Columns of the whole core tables readable only with `[database] personal`.
-pub const PERSONAL: [&str; 3] = ["comment_author_email", "comment_author_IP", "comment_agent"];
+/// Columns of the whole core tables readable only with `[database] personal`,
+/// with their tables: commenters' addresses and browsers, posts' passwords.
+pub const PERSONAL: [(&str, &str); 4] = [
+    ("comments", "comment_author_email"),
+    ("comments", "comment_author_IP"),
+    ("comments", "comment_agent"),
+    ("posts", "post_password"),
+];
 
 /// An extension's `[database]` grant: table names without the prefix.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

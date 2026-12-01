@@ -20,9 +20,10 @@ const RECURSION_LIMIT: usize = 50;
 /// let through, `4 * (MAX_OPERATORS + RECURSION_LIMIT)`.
 const PRINTED_RECURSION_LIMIT: usize = 4200;
 
-/// Operators the parser chains without recursion, each one a level of the
-/// tree every walk and drop then recurses through: capped so the depth fits
-/// a small thread stack.
+/// Operators the parser chains without its recursion counter, each one a
+/// level of the tree every walk and drop then recurses through, and joins,
+/// which MySQL's dialect parses by unguarded recursion: capped so the depth
+/// fits the checker's stack.
 pub(crate) const MAX_OPERATORS: usize = 1000;
 
 fn not_allowed(what: &str) -> Refused {
@@ -45,21 +46,33 @@ pub(crate) fn parse(query: &Prepared, printed: bool) -> Result<Statement, Refuse
     let mut fills = query.fills.iter();
     let mut out = Vec::with_capacity(tokens.len());
     let mut operators = 0;
+    let (mut depth, mut deepest) = (0_usize, 0);
     for token in tokens {
         operators += usize::from(operator(&token.token));
+        depth += usize::from(token.token == Token::LParen);
+        depth = depth.saturating_sub(usize::from(token.token == Token::RParen));
+        deepest = deepest.max(depth);
         fill(token, &mut fills, printed, &mut out)?;
     }
     if fills.next().is_some() {
         return Err(invalid("a value has no place in the query".into()));
     }
     if operators > MAX_OPERATORS {
-        return Err(not_allowed("more than 1000 operators"));
+        return Err(not_allowed("more than 1000 operators and joins"));
+    }
+    let limit = match printed {
+        true => PRINTED_RECURSION_LIMIT,
+        false => RECURSION_LIMIT,
+    };
+    // Some of the parser's paths through parentheses recurse without its
+    // counter (key and value options, JSON_TABLE's NESTED columns).
+    if deepest > limit {
+        return Err(invalid(format!(
+            "parentheses nested more than {limit} deep"
+        )));
     }
     let mut statements = Parser::new(&dialect)
-        .with_recursion_limit(match printed {
-            true => PRINTED_RECURSION_LIMIT,
-            false => RECURSION_LIMIT,
-        })
+        .with_recursion_limit(limit)
         .with_tokens_with_locations(out)
         .parse_statements()
         .map_err(|error| invalid(error.to_string()))?;
@@ -100,7 +113,7 @@ fn comments(text: &str) -> Result<(), Refused> {
     Ok(())
 }
 
-/// Tokens that make one more level of a chained expression.
+/// Tokens that make one more level of a chained expression or join.
 fn operator(token: &Token) -> bool {
     match token {
         Token::Word(word) => matches!(
@@ -121,6 +134,19 @@ fn operator(token: &Token) -> bool {
                 | Keyword::UNION
                 | Keyword::INTERSECT
                 | Keyword::EXCEPT
+                | Keyword::JOIN
+                | Keyword::STRAIGHT_JOIN
+                | Keyword::PIVOT
+                | Keyword::UNPIVOT
+                | Keyword::AT
+                | Keyword::MEMBER
+                | Keyword::GLOB
+                | Keyword::ILIKE
+                | Keyword::MATCH
+                | Keyword::NOTNULL
+                | Keyword::OPERATOR
+                | Keyword::OVERLAPS
+                | Keyword::SIMILAR
         ),
         _ => matches!(
             token,

@@ -261,8 +261,11 @@ fn personal_columns_are_hidden_in_every_position() {
         "INSERT INTO wp_log (a) SELECT comment_author_email FROM wp_comments",
         "SELECT a FROM wp_log WHERE a IN (SELECT comment_author_IP FROM wp_comments)",
         "SELECT (SELECT comment_author_email FROM wp_comments LIMIT 1)",
-        "SELECT * FROM wp_comments, wp_log",
-        "SELECT * FROM wp_comments JOIN wp_log",
+        "SELECT * FROM wp_comments JOIN wp_log USING (a)",
+        "SELECT post_password FROM wp_posts",
+        "SELECT ID FROM wp_posts WHERE post_password LIKE 'a%'",
+        "SELECT ID FROM wp_posts ORDER BY LENGTH(post_password)",
+        "SELECT c.comment_ID FROM wp_comments c JOIN wp_posts p ON p.post_password = ''",
     ] {
         assert!(
             matches!(
@@ -273,18 +276,21 @@ fn personal_columns_are_hidden_in_every_position() {
             refusal(sql)
         );
     }
-    // `*` over comments, however deep, lists only the other columns.
+    // `*` over comments or posts, however deep, lists only the other columns.
     for sql in [
         "SELECT * FROM (SELECT * FROM wp_comments) d",
         "WITH c AS (SELECT * FROM wp_comments) SELECT * FROM c",
         "INSERT INTO wp_log SELECT * FROM wp_comments",
         "SELECT a FROM wp_log WHERE EXISTS (SELECT wp_comments.* FROM wp_comments)",
+        "SELECT * FROM wp_comments, wp_posts",
+        "SELECT * FROM wp_comments c JOIN wp_posts p ON c.comment_post_ID = p.ID",
     ] {
         let (_, printed, _) = run(sql, false).unwrap();
         assert!(
             !printed.contains("email")
                 && !printed.contains("_IP")
                 && !printed.contains("agent")
+                && !printed.contains("password")
                 && printed.contains("`comment_author_url`"),
             "{printed}"
         );
@@ -442,9 +448,73 @@ fn size_and_complexity_are_capped() {
     let operators = format!("SELECT 1{}", " + 1".repeat(1000));
     assert!(run(&operators, false).is_ok());
     let operators = format!("SELECT 1{}", " + 1".repeat(1001));
-    assert_eq!(refused(&operators), not_allowed("more than 1000 operators"));
+    assert_eq!(
+        refused(&operators),
+        not_allowed("more than 1000 operators and joins")
+    );
     let operators = format!("SELECT a FROM wp_log WHERE a{}", " OR a".repeat(1001));
-    assert_eq!(refused(&operators), not_allowed("more than 1000 operators"));
+    assert_eq!(
+        refused(&operators),
+        not_allowed("more than 1000 operators and joins")
+    );
+    // MySQL's dialect parses joins without its parentheses by unguarded
+    // recursion: counted with the operators.
+    let joins = format!("SELECT 1 FROM wp_log{}", " JOIN wp_log".repeat(1001));
+    assert_eq!(
+        refused(&joins),
+        not_allowed("more than 1000 operators and joins")
+    );
+    let joins = format!(
+        "SELECT 1 FROM wp_log{}",
+        " STRAIGHT_JOIN wp_log".repeat(1001)
+    );
+    assert_eq!(
+        refused(&joins),
+        not_allowed("more than 1000 operators and joins")
+    );
+    // Paths through parentheses the parser's counter does not see.
+    let options = |depth: usize| {
+        format!(
+            "CREATE USER u {}1{}",
+            "a=(".repeat(depth),
+            ")".repeat(depth)
+        )
+    };
+    assert!(
+        !matches!(refused(&options(50)), Refused::Invalid(ref m) if m.starts_with("parentheses"))
+    );
+    assert_eq!(
+        refused(&options(51)),
+        Refused::Invalid("parentheses nested more than 50 deep".into())
+    );
+    let nested = |depth: usize| {
+        format!(
+            "SELECT * FROM JSON_TABLE(1, '$' COLUMNS({}a INT{}) AS t",
+            "NESTED '$' COLUMNS(".repeat(depth),
+            ")".repeat(depth + 1)
+        )
+    };
+    assert!(matches!(refused(&nested(60)), Refused::Invalid(_)));
+    for chain in [
+        " MEMBER OF ('[1]')",
+        " AT TIME ZONE 'UTC'",
+        " COLLATE utf8mb4_bin",
+    ] {
+        let chained = format!("SELECT a{} FROM wp_log", chain.repeat(1001));
+        assert_eq!(
+            refused(&chained),
+            not_allowed("more than 1000 operators and joins"),
+            "{chain}"
+        );
+    }
+    let pivots = format!(
+        "SELECT 1 FROM wp_log{}",
+        " PIVOT(a() FOR b IN (c))".repeat(1001)
+    );
+    assert_eq!(
+        refused(&pivots),
+        not_allowed("more than 1000 operators and joins")
+    );
     let deep = format!("SELECT {}1{}", "(".repeat(60), ")".repeat(60));
     assert!(matches!(refused(&deep), Refused::Invalid(_)));
     let subqueries = format!("SELECT {}1{}", "(SELECT ".repeat(30), ")".repeat(30));
@@ -463,6 +533,8 @@ fn the_worst_case_fits_a_small_stack() {
         " OR a".repeat(900)
     );
     let unions = format!("SELECT 1{}", " UNION SELECT 1".repeat(1000));
+    let divisions = format!("SELECT 1{}", " DIV 1".repeat(1000));
+    let joins = format!("SELECT 1 FROM wp_log{}", " JOIN wp_log".repeat(1000));
     let subqueries = format!(
         "SELECT a FROM wp_log WHERE {}a{}",
         "a IN (SELECT a FROM wp_log WHERE ".repeat(12),
@@ -472,9 +544,11 @@ fn the_worst_case_fits_a_small_stack() {
     let worker = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
-            for sql in [chained, nested, unions, subqueries] {
+            for sql in [chained, nested, unions, subqueries, divisions] {
                 assert!(run(&sql, false).is_ok());
             }
+            // Parsed 1,000 deep, then refused as a nested join.
+            assert!(matches!(run(&joins, false), Err(Refused::NotAllowed(_))));
         })
         .unwrap();
     worker.join().unwrap();

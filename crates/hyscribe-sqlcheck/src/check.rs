@@ -3,7 +3,7 @@
 //! The checker and printer: one walk over the parse tree that refuses every
 //! node outside the allowlist, checks every table against the grants,
 //! normalizes the tree (names backticked, numbers canonical, string literals
-//! turned into numbered placeholders, `*` over comments expanded) and prints
+//! turned into numbered placeholders, `*` over personal columns expanded) and prints
 //! it. The printed text is made of keywords, backticked ASCII names,
 //! digits, operators, parentheses, commas and placeholder marks, every
 //! compound expression in parentheses.
@@ -124,6 +124,37 @@ const UNITS: [&str; 9] = [
     "YEAR",
 ];
 
+/// The columns of `{prefix}posts`, in the table's order.
+const POST_COLUMNS: [&str; 23] = [
+    "ID",
+    "post_author",
+    "post_date",
+    "post_date_gmt",
+    "post_content",
+    "post_title",
+    "post_excerpt",
+    "post_status",
+    "comment_status",
+    "ping_status",
+    "post_password",
+    "post_name",
+    "to_ping",
+    "pinged",
+    "post_modified",
+    "post_modified_gmt",
+    "post_content_filtered",
+    "post_parent",
+    "guid",
+    "menu_order",
+    "post_type",
+    "post_mime_type",
+    "comment_count",
+];
+
+/// The core tables with [`PERSONAL`] columns, and all their columns.
+const WITH_PERSONAL: [(&str, &[&str]); 2] =
+    [("comments", &COMMENT_COLUMNS), ("posts", &POST_COLUMNS)];
+
 /// The columns of `{prefix}comments`, in the table's order.
 const COMMENT_COLUMNS: [&str; 15] = [
     "comment_ID",
@@ -158,6 +189,8 @@ enum Access {
 struct Rel {
     name: String,
     table: Option<String>,
+    /// Joined with `USING`, which moves its columns in `*`.
+    using: bool,
 }
 
 struct Walk<'a> {
@@ -168,10 +201,10 @@ struct Walk<'a> {
     count: usize,
     /// The `WITH` names in scope.
     ctes: Vec<String>,
-    /// Whether `{prefix}comments` is read.
-    comments: bool,
-    /// A personal column the statement names.
-    personal: Option<String>,
+    /// The tables read, without the prefix.
+    tables: Vec<String>,
+    /// The names of personal columns the statement names.
+    named: Vec<String>,
     /// Inside `ON DUPLICATE KEY UPDATE`, where `VALUES()` is allowed.
     odku: bool,
 }
@@ -223,8 +256,8 @@ pub(crate) fn statement(
         values,
         count: 0,
         ctes: Vec::new(),
-        comments: false,
-        personal: None,
+        tables: Vec::new(),
+        named: Vec::new(),
         odku: false,
     };
     let (kind, sql) = match statement {
@@ -235,8 +268,14 @@ pub(crate) fn statement(
         Statement::Truncate(truncate) => (Kind::Truncate, walk.truncate(truncate)?),
         other => return refuse(other),
     };
-    match walk.personal {
-        Some(column) if walk.comments && !policy.grants.personal => Err(Refused::Personal(column)),
+    // A personal column's name counts where its table is read.
+    let personal = walk.named.iter().find(|column| {
+        PERSONAL.iter().any(|(table, name)| {
+            name.eq_ignore_ascii_case(column) && walk.tables.iter().any(|read| read == table)
+        })
+    });
+    match personal {
+        Some(column) if !policy.grants.personal => Err(Refused::Personal(column.clone())),
         _ => Ok((kind, sql)),
     }
 }
@@ -359,11 +398,15 @@ fn wildcard(options: &WildcardAdditionalOptions) -> R<()> {
     )
 }
 
-/// The comment columns `*` shows without `[database] personal`.
-fn visible_columns() -> impl Iterator<Item = &'static str> {
-    COMMENT_COLUMNS
-        .into_iter()
-        .filter(|column| !PERSONAL.contains(column))
+/// The columns `*` shows of `table` without `[database] personal`.
+fn visible_columns(
+    table: &'static str,
+    columns: &'static [&'static str],
+) -> impl Iterator<Item = &'static str> {
+    columns
+        .iter()
+        .copied()
+        .filter(move |column| !PERSONAL.contains(&(table, column)))
 }
 
 fn not(negated: bool) -> &'static str {
@@ -385,9 +428,9 @@ impl Walk<'_> {
     fn column(&mut self, ident: &mut Ident) -> R {
         if PERSONAL
             .iter()
-            .any(|p| p.eq_ignore_ascii_case(&ident.value))
+            .any(|(_, name)| name.eq_ignore_ascii_case(&ident.value))
         {
-            self.personal.get_or_insert_with(|| ident.value.clone());
+            self.named.push(ident.value.clone());
         }
         self.name(ident)
     }
@@ -433,7 +476,7 @@ impl Walk<'_> {
         if reserved || !allowed {
             return Err(denied());
         }
-        self.comments |= name == "comments";
+        self.tables.push(name.to_owned());
         Ok(())
     }
 
@@ -638,8 +681,14 @@ impl Walk<'_> {
 
     fn projection(&mut self, items: &mut Vec<SelectItem>, rels: &[Rel]) -> R {
         let hide = !self.policy.grants.personal;
-        let comments = format!("{}comments", self.policy.prefix);
-        let is_comments = |rel: &Rel| rel.table.as_deref() == Some(comments.as_str());
+        let prefix = self.policy.prefix;
+        // The table with personal columns behind a relation, when they hide.
+        let hidden = |rel: &Rel| {
+            let table = rel.table.as_deref()?;
+            WITH_PERSONAL
+                .into_iter()
+                .find(|(name, _)| hide && table.strip_prefix(prefix) == Some(*name))
+        };
         let mut out = Vec::with_capacity(items.len());
         let mut sql = Vec::with_capacity(items.len());
         for mut item in std::mem::take(items) {
@@ -651,14 +700,27 @@ impl Walk<'_> {
                 }
                 SelectItem::Wildcard(options) => {
                     wildcard(options)?;
-                    if hide && rels.iter().any(is_comments) {
-                        if rels.len() != 1 {
+                    if rels.iter().any(|rel| hidden(rel).is_some()) {
+                        if rels.iter().any(|rel| rel.using) {
                             return Err(Refused::Personal("*".into()));
                         }
-                        for column in visible_columns() {
-                            let ident = Ident::with_quote('`', column);
-                            out.push(SelectItem::UnnamedExpr(Expr::Identifier(ident)));
-                            sql.push(format!("`{column}`"));
+                        // Each relation's columns in turn, as `*` lists them.
+                        for rel in rels {
+                            let qualifier = Ident::with_quote('`', rel.name.as_str());
+                            let Some((table, columns)) = hidden(rel) else {
+                                let name = ObjectName::from(vec![qualifier]);
+                                out.push(SelectItem::QualifiedWildcard(
+                                    SelectItemQualifiedWildcardKind::ObjectName(name),
+                                    WildcardAdditionalOptions::default(),
+                                ));
+                                sql.push(format!("`{}`.*", rel.name));
+                                continue;
+                            };
+                            for column in visible_columns(table, columns) {
+                                let parts = vec![qualifier.clone(), Ident::with_quote('`', column)];
+                                out.push(SelectItem::UnnamedExpr(Expr::CompoundIdentifier(parts)));
+                                sql.push(format!("`{}`.`{column}`", rel.name));
+                            }
                         }
                         continue;
                     }
@@ -671,11 +733,12 @@ impl Walk<'_> {
                     wildcard(options)?;
                     let ident = single(name)?;
                     let qualifier = self.name(ident)?;
-                    let hidden = rels
+                    let behind = rels
                         .iter()
-                        .any(|rel| rel.name == ident.value && is_comments(rel));
-                    if hide && hidden {
-                        for column in visible_columns() {
+                        .filter(|rel| rel.name == ident.value)
+                        .find_map(hidden);
+                    if let Some((table, columns)) = behind {
+                        for column in visible_columns(table, columns) {
                             let parts = vec![ident.clone(), Ident::with_quote('`', column)];
                             out.push(SelectItem::UnnamedExpr(Expr::CompoundIdentifier(parts)));
                             sql.push(format!("{qualifier}.`{column}`"));
@@ -695,7 +758,7 @@ impl Walk<'_> {
     /// A table and its joins, adding each relation to `rels`.
     fn joined(&mut self, table: &mut TableWithJoins, rels: &mut Vec<Rel>) -> R {
         let TableWithJoins { relation, joins } = table;
-        let mut sql = self.factor(relation, rels)?;
+        let mut sql = self.factor(relation, rels, false)?;
         for Join {
             relation,
             global,
@@ -714,7 +777,8 @@ impl Walk<'_> {
                 JoinOperator::StraightJoin(c) => ("STRAIGHT_JOIN", c),
                 _ => return Err(not_allowed("this join")),
             };
-            let table = self.factor(relation, rels)?;
+            let using = matches!(constraint, JoinConstraint::Using(_));
+            let table = self.factor(relation, rels, using)?;
             let on = match constraint {
                 JoinConstraint::None => String::new(),
                 JoinConstraint::On(expr) => format!(" ON {}", self.expr(expr)?),
@@ -732,7 +796,7 @@ impl Walk<'_> {
         Ok(sql)
     }
 
-    fn factor(&mut self, factor: &mut TableFactor, rels: &mut Vec<Rel>) -> R {
+    fn factor(&mut self, factor: &mut TableFactor, rels: &mut Vec<Rel>, using: bool) -> R {
         match factor {
             TableFactor::Table {
                 name,
@@ -782,6 +846,7 @@ impl Walk<'_> {
                 rels.push(Rel {
                     name: visible,
                     table: (!cte).then_some(table),
+                    using,
                 });
                 Ok(sql)
             }
@@ -800,6 +865,7 @@ impl Walk<'_> {
                 rels.push(Rel {
                     name: alias.name.value.clone(),
                     table: None,
+                    using,
                 });
                 Ok(format!("({body}) AS {name}"))
             }

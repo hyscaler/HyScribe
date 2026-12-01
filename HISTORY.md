@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-02: `sqlparser` read in full, post passwords personal
+
+- Decision (owner, ADR 0025 amendment): `post_password` needs `[database] personal`, as the commenters' columns do; `*` over posts lists the other columns
+- The audit of `sqlparser` 0.64.0 now rests on a reading of its tokenizer and parser in full. It found depth the parser's recursion counter does not bound (joins without parentheses under MySQL's dialect, key and value options, `JSON_TABLE`'s nested columns, chained pivots and infix operators) and no unguarded panic; the checker now counts joins, pivots and every infix keyword in its cap of 1,000 and refuses parentheses nested more than 50 deep, before parsing
+- The checker stays on a thread of its own per statement; the wiring round moves it to a long-lived worker
+
 ## 2026-12-01: The SQL checker of extension database access
 
 - `hyscribe-sqlcheck` (ADR 0025's round 1, pure part): `sqlparser` 0.64.0 pinned with default features off and audited; the checker, the printer and the round trip; `prepare` checked against PHP's `wpdb::prepare()` (`reference/db/prepare-golden.php`); fuzz targets `ext_sql_check` and `ext_sql_prepare`; the attack suite of the threat model's classes that need no row scopes

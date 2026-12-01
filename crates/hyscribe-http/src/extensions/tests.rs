@@ -621,12 +621,16 @@ fn posting() -> Posting {
 /// faults; the action's rollback leaves nothing behind.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_action_s_extensions_report_their_faults() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     install(dir.path());
     let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
     let found = installed::find(dir.path(), FILE).unwrap();
     let mut acted = Acted::new(|live| runtime.activating(&[], &found, live), posting()).unwrap();
-    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = Writer::open(&saves(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let mut write = writer.begin().await.unwrap();
     update_option(&mut write, "ext_hooks", &text("trap"), None)

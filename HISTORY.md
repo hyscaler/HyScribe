@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: A deadlock in an extension action test
+
+- `an_action_s_extensions_report_their_faults` wrote the `ext_hooks` option in a transaction on the shared fixture database while other tests of the module wrote options and rows there, and under load two transactions took row locks in opposite order. It now runs over `wordpress_saves` under the lock its sibling tests take, reloading the default install first; nothing it checks changed
+
 ## 2026-12-01: `show_avatars` is readable by extensions without a grant
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `options.get` of `show_avatars` joins the open list; `get_avatar()` and the comment lists show its effect to every visitor, so the grant protected nothing

@@ -1082,11 +1082,15 @@ fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Writer>>
 /// route's user, else an action's acting user, else the screen's or the
 /// page's logged in user reads their own, one who may list users any
 /// user's; anyone else only the users the site shows its visitors, over
-/// `reference/rest/users.sql`'s users, who have no posts.
+/// `reference/rest/users.sql`'s users, the author with a synced pattern
+/// only.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_users_meta_shows_as_the_site_shows_its_users() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    theme::tests::content_db(include_str!("../../../../reference/rest/users.sql")).await;
+    let users = include_str!("../../../../reference/rest/users.sql");
+    // A synced pattern, a type whose posts make no author public.
+    let pattern = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES (9901, 702, '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 'Pattern', '', 'publish', 'closed', 'closed', '', 'pattern', '', '', '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 0, '', 0, 'wp_block', '', 0);";
+    theme::tests::content_db(&format!("{users}\n{pattern}")).await;
     let writer = Some(Arc::new(
         Writer::open(&saves(), Mode::Primary)
             .await
@@ -1104,8 +1108,8 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
         })
     };
     let visitor = reading(Viewer::showing(authors), None, writer.clone());
-    let answers = shows(visitor, &[1, 701, 0]).await.unwrap();
-    assert_eq!(answers, [Ok(true), Ok(false), Ok(false)]);
+    let answers = shows(visitor, &[1, 701, 0, 702]).await.unwrap();
+    assert_eq!(answers, [Ok(true), Ok(false), Ok(false), Ok(false)]);
     let archives = Shown {
         public_users: false,
         author_archives: true,

@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: v0.2.0-rc.3
+
+- The third release candidate, tagged from `main` with the work since rc.2: scripts and styles for extensions and themes, array and object hook values, a classic theme's search form, edit links, inline script tags and head without `theme.json`, extension budgets on thread CPU time, links and reads of posts, terms and users, context reads (plugin hash schemes, `is_feed`, theme supports, the site's address, the locale), query vars on every page view, `SECRET_KEY` for plugin salts, read only meta grants, public user meta behind the visitor rule, uploads up to `UPLOAD_MAX_SIZE`, and tests made independent of load and of the month
+- The macOS archives are not signed yet
 
 ## 2026-12-01: User meta through the `meta` interface follows the visitor rule
 

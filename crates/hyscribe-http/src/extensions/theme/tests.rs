@@ -152,7 +152,7 @@ async fn with_content() -> Database {
 }
 
 /// The scratch database with `content` added.
-async fn content_db(content: &str) -> Database {
+pub(in crate::extensions) async fn content_db(content: &str) -> Database {
     let db = Database {
         name: "wordpress_saves".into(),
         ..hyscribe_testkit::fixture_database()

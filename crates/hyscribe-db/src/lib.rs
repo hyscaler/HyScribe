@@ -2129,6 +2129,11 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
         sql.push(" AND post_title = ?");
         sql.bind(Bind::Text(title.clone()));
     }
+    match query.has_password {
+        Some(true) => sql.push(" AND post_password != ''"),
+        Some(false) => sql.push(" AND post_password = ''"),
+        None => {}
+    }
     if let Some(meta) = &query.meta {
         meta_criteria(sql, meta);
     }

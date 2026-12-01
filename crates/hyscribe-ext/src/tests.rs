@@ -710,7 +710,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 72);
+    assert_eq!(extension.hooks().len(), 74);
     assert_eq!(
         extension.hooks().get(61),
         Some(&Hook {
@@ -1296,7 +1296,14 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         top: false,
     };
     assert_eq!(extension.rules().get(5), Some(&bottom));
-    let added = ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early"];
+    let added = [
+        "ext_map",
+        "ext_n",
+        "ext_style",
+        "ext_late",
+        "ext_early",
+        "ext_reads",
+    ];
     assert_eq!(extension.query_vars(), added);
     let site = TestSite::new();
     let request = loaded.request(&site);
@@ -1971,6 +1978,83 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         "None",
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
+    Ok(())
+}
+
+/// What the reads round answers with `grants`.
+fn reads_with(grants: Grants) -> Result<String, Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.6",
+        slug: "ext",
+        wasm: guest::component(),
+        grants,
+        limits: UNTIMED,
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site: Arc<dyn Site> = TestSite::new();
+    Ok(round(&Request::new(&host, &extensions, site), "ext_reads"))
+}
+
+/// The links and reads (SDK 0.6) reach the site once their grant is
+/// checked: terms of a taxonomy the manifest reads or registers, users
+/// under `[users] profiles`, and any field of a user beyond the profile
+/// under `[users] logins` too.
+#[test]
+fn links_and_reads_need_their_grants() -> Result<(), Fault> {
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let no_taxonomy = denied("taxonomy nav_menu is not in the manifest's [taxonomies] read");
+    let terms = [
+        r#"Ok(Some("get_permalink(1)")) Ok("get_search_link(a)")"#.to_string(),
+        r#"Ok("get_post_field(comment_status,1)")"#.into(),
+        r#"Ok(Some("get_term_link(1,category)")) Ok(Text("get_term(1,ext_kind)"))"#.into(),
+        no_taxonomy.clone(),
+        invalid("get_term names its taxonomy"),
+        invalid("a taxonomy is a string"),
+        r#"Ok(Text("get_terms(Array)"))"#.into(),
+        no_taxonomy,
+        invalid("get_terms names its taxonomy"),
+        invalid("get_terms names its taxonomy"),
+    ];
+    let not_a_count = r#"Err(SdkError::Failed("\"count_user_posts(1,Array,1)\" is not a count"))"#;
+    let profile = [
+        r#"Ok("get_the_author_meta(display_name,1)")"#,
+        r#"Ok("get_the_author_meta(user_nicename,1)")"#,
+        r#"Ok("get_the_author_meta(user_url,1)")"#,
+    ];
+    let lists = [
+        r#"Ok("get_author_posts_url(1)")"#,
+        not_a_count,
+        r#"Ok(Text("get_users(Array)"))"#,
+    ];
+    let beyond = [
+        r#"Ok("get_the_author_meta(user_login,1)")"#.to_string(),
+        r#"Ok("get_the_author_meta(user_pass,1)")"#.into(),
+        r#"Ok(Text("get_the_author_meta()"))"#.into(),
+    ];
+    let owned =
+        |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_string()).collect() };
+    let joined = |users: Vec<Vec<String>>| [terms.to_vec(), users.concat()].concat().join(" ");
+    let all = joined(vec![owned(&lists), owned(&profile), beyond.to_vec()]);
+    assert_eq!(reads_with(grants())?, all);
+    let no_logins = denied("[users] logins is not in the manifest");
+    let profiles_only = Grants {
+        logins: false,
+        ..grants()
+    };
+    let expected = joined(vec![owned(&lists), owned(&profile), vec![no_logins; 3]]);
+    assert_eq!(reads_with(profiles_only)?, expected);
+    // The sign in names alone grant nothing.
+    let no_profiles = denied("[users] profiles is not in the manifest");
+    let logins_only = Grants {
+        profiles: false,
+        ..grants()
+    };
+    assert_eq!(reads_with(logins_only)?, joined(vec![vec![no_profiles; 9]]));
     Ok(())
 }
 

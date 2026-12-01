@@ -71,7 +71,8 @@ pub struct Manifest {
     /// `plugin_uri`, its `Plugin URI` header.
     pub plugin_uri: String,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
-    /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]` and `[http]`.
+    /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
+    /// `[request]` and `[users]`.
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
@@ -101,6 +102,7 @@ impl Manifest {
         let mut roles = taken("roles");
         let mut http = taken("http");
         let mut request = taken("request");
+        let mut users = taken("users");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -149,6 +151,8 @@ impl Manifest {
                 capabilities: roles.names("capabilities"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
+                profiles: users.flag("profiles"),
+                logins: users.flag("logins"),
             },
             limits: limits.limits()?,
         };
@@ -174,6 +178,7 @@ impl Manifest {
             roles,
             http,
             request,
+            users,
         ] {
             keys.done()?;
         }

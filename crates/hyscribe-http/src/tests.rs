@@ -3937,6 +3937,7 @@ async fn term_template_matches_php() {
                 let args = TermArgs {
                     taxonomy: String::from_utf8(get("taxonomy").to_php_string()).unwrap(),
                     number: get("number").to_int().unsigned_abs(),
+                    offset: get("offset").to_int().unsigned_abs(),
                     order: get("order"),
                     orderby: get("orderby").to_php_string(),
                     hide_empty: !get("hide_empty").is_empty(),

@@ -227,7 +227,7 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_superglobals \
+             document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads \
              render_block render_block_core/site-title the_password_form \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
@@ -242,7 +242,7 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_*"),
         post_types: names("ext_item ext_item_named_too_long"),
         taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
-        read_taxonomies: names("category"),
+        read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
         mail: true,
         filesystem: names("uploads/ext"),
@@ -252,5 +252,7 @@ pub fn grants() -> Grants {
         capabilities: names("ext_cap read"),
         hosts: names("api.test redirect.test"),
         client: true,
+        profiles: true,
+        logins: true,
     }
 }

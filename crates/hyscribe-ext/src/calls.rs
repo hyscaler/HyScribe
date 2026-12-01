@@ -1257,10 +1257,51 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
         }
         _ => {
             let site = state.site()?;
+            read_grants(state, &name, &args)?;
             let readable = |post_type: &str| state.readable(site, post_type).is_ok();
             let call = ContextCall::Get(name, args);
             site.context(&call, &readable).map_err(failed)
         }
+    }
+}
+
+/// What an author archive shows of a user, which `[users] profiles` grants;
+/// any other field of `get_the_author_meta()` needs `[users] logins` too.
+const PROFILE: [&[u8]; 3] = [b"display_name", b"user_nicename", b"user_url"];
+
+/// The grant a link or a read by `name` needs beside its posts' types: its
+/// taxonomy's for terms, `[users]` for users (ADR 0022).
+fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError> {
+    let taxonomy = |named: Option<&Value>| {
+        let names = match named {
+            Some(Value::Array(names)) => names.iter().map(|(_, name)| name).collect(),
+            Some(name) => vec![name],
+            None => Vec::new(),
+        };
+        if names.is_empty() {
+            return Err(SdkError::Invalid(format!("{name} names its taxonomy")));
+        }
+        for taxonomy in names {
+            let Value::String(taxonomy) = taxonomy else {
+                return Err(SdkError::Invalid("a taxonomy is a string".into()));
+            };
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            state.grants.read_taxonomy(&taxonomy).map_err(denied)?;
+        }
+        Ok(())
+    };
+    match name {
+        "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
+        "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
+        "get_author_posts_url" | "count_user_posts" | "get_users" => {
+            state.grants.users(false).map_err(denied)
+        }
+        "get_the_author_meta" => {
+            let field = args.first().map(Value::to_php_string).unwrap_or_default();
+            let login = !PROFILE.contains(&field.as_slice());
+            state.grants.users(login).map_err(denied)
+        }
+        _ => Ok(()),
     }
 }
 

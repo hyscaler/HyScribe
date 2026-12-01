@@ -180,6 +180,18 @@ fn the_title_as_wp_query_reads_it() {
     assert_eq!(title("null"), None);
 }
 
+/// `has_password`: PHP's truth of a value that is set; null asks for neither.
+#[test]
+fn has_password_as_wp_query_reads_it() {
+    let has = |value: &str| query(&format!(r#"{{"has_password":{value}}}"#)).has_password;
+    assert_eq!(has("true"), Some(true));
+    assert_eq!(has("1"), Some(true));
+    assert_eq!(has("false"), Some(false));
+    assert_eq!(has(r#""0""#), Some(false));
+    assert_eq!(has("null"), None);
+    assert_eq!(query("{}").has_password, None);
+}
+
 /// The order: the date's by default, `order` ascending only for `ASC`;
 /// none at all is not served, nor a meta key among the keys.
 #[test]

@@ -937,3 +937,224 @@ add_action(
 	},
 	20
 );
+
+// The links and the reads of posts, terms and users the extension answers
+// (SDK 0.6), a line each, over reference/reads/content.sql: `ext_reads`
+// names the group. A WP_Error prints as false, as the host answers it; a
+// term or a user prints the fields the host reads.
+add_filter(
+	'query_vars',
+	function ( $vars ) {
+		$vars[] = 'ext_reads';
+		return $vars;
+	}
+);
+
+function hyscribe_test_terms( $terms ) {
+	if ( ! is_array( $terms ) ) {
+		return false;
+	}
+	return array_map(
+		function ( $term ) {
+			if ( ! $term instanceof WP_Term ) {
+				return $term;
+			}
+			return array(
+				'term_id'     => $term->term_id,
+				'name'        => $term->name,
+				'slug'        => $term->slug,
+				'taxonomy'    => $term->taxonomy,
+				'description' => $term->description,
+				'parent'      => $term->parent,
+				'count'       => $term->count,
+			);
+		},
+		$terms
+	);
+}
+
+function hyscribe_test_users( $args ) {
+	return array_map(
+		function ( $user ) {
+			return array(
+				'ID'            => $user->ID,
+				'display_name'  => $user->display_name,
+				'user_nicename' => $user->user_nicename,
+				'user_url'      => $user->user_url,
+			);
+		},
+		get_users( $args )
+	);
+}
+
+function hyscribe_test_ids( $args ) {
+	$query = new WP_Query( $args + array( 'fields' => 'ids' ) );
+	return $query->posts;
+}
+
+function hyscribe_test_reads( $group ) {
+	$term_link = function ( $id, $taxonomy ) {
+		$link = get_term_link( $id, $taxonomy );
+		return is_wp_error( $link ) ? false : $link;
+	};
+	$term      = function ( $id, $taxonomy ) {
+		$term = get_term( $id, $taxonomy );
+		return $term instanceof WP_Term ? hyscribe_test_terms( array( $term ) )[0] : null;
+	};
+	$listed    = function ( $args ) {
+		return hyscribe_test_terms( get_terms( $args ) );
+	};
+	switch ( $group ) {
+		case 'links':
+			return array(
+				'post'       => get_permalink( 1 ),
+				'page'       => get_permalink( 2 ),
+				'draft'      => get_permalink( 3 ),
+				'written'    => get_permalink( 831 ),
+				'protected'  => get_permalink( 832 ),
+				'private'    => get_permalink( 833 ),
+				'parent'     => get_permalink( 834 ),
+				'child'      => get_permalink( 835 ),
+				'no_post'    => get_permalink( 999 ),
+				'category'   => $term_link( 1, 'category' ),
+				'nested'     => $term_link( 812, 'category' ),
+				'tag'        => $term_link( 821, 'post_tag' ),
+				'other_kind' => $term_link( 821, 'category' ),
+				'no_term'    => $term_link( 999, 'category' ),
+				'author'     => get_author_posts_url( 1 ),
+				'writer'     => get_author_posts_url( 801 ),
+				'reader'     => get_author_posts_url( 802 ),
+				'search'     => get_search_link( 'hello world' ),
+				'search_raw' => get_search_link( 'a b/c & d' ),
+			);
+		case 'posts':
+			return array(
+				'status_post'  => get_post_field( 'comment_status', 1 ),
+				'count_post'   => get_post_field( 'comment_count', 1 ),
+				'status_page'  => get_post_field( 'comment_status', 2 ),
+				'count_page'   => get_post_field( 'comment_count', 2 ),
+				'count_more'   => get_post_field( 'comment_count', 831 ),
+				'status_none'  => get_post_field( 'comment_status', 999 ),
+				'count_none'   => get_post_field( 'comment_count', 999 ),
+				'protected'    => hyscribe_test_ids( array( 'has_password' => true ) ),
+				'open'         => hyscribe_test_ids( array( 'has_password' => false ) ),
+				'either'       => hyscribe_test_ids( array( 'has_password' => null ) ),
+				'pages_locked' => hyscribe_test_ids(
+					array(
+						'has_password' => 1,
+						'post_type'    => 'page',
+					)
+				),
+			);
+		case 'users':
+			return array(
+				'name'        => get_the_author_meta( 'display_name', 1 ),
+				'url'         => get_the_author_meta( 'user_url', 1 ),
+				'nicename'    => get_the_author_meta( 'user_nicename', 801 ),
+				'writer_name' => get_the_author_meta( 'display_name', 801 ),
+				'writer_url'  => get_the_author_meta( 'user_url', 801 ),
+				'login'       => get_the_author_meta( 'user_login', 801 ),
+				'reader_name' => get_the_author_meta( 'display_name', 802 ),
+				'no_user'     => get_the_author_meta( 'display_name', 999 ),
+				'posts'       => count_user_posts( 1, array( 'post' ), true ),
+				'both'        => count_user_posts( 801, array( 'post', 'page' ), true ),
+				'pages'       => count_user_posts( 801, 'page', true ),
+				'none'        => count_user_posts( 802, array( 'post', 'page' ), true ),
+				'authors'     => hyscribe_test_users(
+					array(
+						'has_published_posts' => true,
+						'number'              => 10,
+					)
+				),
+				'of_pages'    => hyscribe_test_users(
+					array(
+						'has_published_posts' => array( 'page' ),
+						'number'              => 10,
+					)
+				),
+				'by_id'       => hyscribe_test_users(
+					array(
+						'has_published_posts' => true,
+						'number'              => 1,
+						'orderby'             => 'ID',
+						'order'               => 'DESC',
+					)
+				),
+				'by_name'     => hyscribe_test_users(
+					array(
+						'has_published_posts' => true,
+						'number'              => 1,
+						'offset'              => 1,
+						'orderby'             => 'display_name',
+					)
+				),
+			);
+		case 'terms':
+			return array(
+				'of_post'    => hyscribe_test_terms( get_the_terms( 1, 'category' ) ),
+				'of_written' => hyscribe_test_terms( get_the_terms( 831, 'category' ) ),
+				'tags'       => hyscribe_test_terms( get_the_terms( 831, 'post_tag' ) ),
+				'no_tags'    => hyscribe_test_terms( get_the_terms( 1, 'post_tag' ) ),
+				'no_post'    => hyscribe_test_terms( get_the_terms( 999, 'category' ) ),
+				'term'       => $term( 812, 'category' ),
+				'other_kind' => $term( 812, 'post_tag' ),
+				'no_term'    => $term( 999, 'category' ),
+				'used'       => $listed(
+					array(
+						'taxonomy' => 'category',
+						'number'   => 10,
+					)
+				),
+				'all'        => $listed(
+					array(
+						'taxonomy'   => 'category',
+						'hide_empty' => false,
+						'number'     => 2,
+						'offset'     => 1,
+					)
+				),
+				'ids'        => $listed(
+					array(
+						'taxonomy'   => array( 'category' ),
+						'hide_empty' => false,
+						'number'     => 10,
+						'fields'     => 'ids',
+						'orderby'    => 'id',
+						'order'      => 'DESC',
+					)
+				),
+				'used_tags'  => $listed(
+					array(
+						'taxonomy' => 'post_tag',
+						'number'   => 10,
+					)
+				),
+				'all_tags'   => $listed(
+					array(
+						'taxonomy'   => 'post_tag',
+						'hide_empty' => 0,
+						'number'     => 1,
+						'offset'     => 1,
+						'fields'     => 'ids',
+					)
+				),
+			);
+	}
+	return array();
+}
+
+add_action(
+	'template_redirect',
+	function () {
+		$group = get_query_var( 'ext_reads' );
+		if ( '' === $group ) {
+			return;
+		}
+		header( 'Content-Type: text/plain; charset=UTF-8' );
+		foreach ( hyscribe_test_reads( $group ) as $name => $answer ) {
+			echo $name, '=', is_string( $answer ) ? $answer : wp_json_encode( $answer ), "\n";
+		}
+		exit;
+	},
+	1
+);

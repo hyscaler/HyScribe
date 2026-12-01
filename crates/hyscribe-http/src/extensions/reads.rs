@@ -39,8 +39,9 @@ const UNREADABLE: &str = "the post's type is not in the manifest";
 /// The most terms or users one call lists.
 const MOST: i64 = 1000;
 
-/// The post types whose links are built as PHP builds them.
-const LINKED: [&str; 3] = ["post", "page", "attachment"];
+/// The post types whose links are built as PHP builds them, and whose
+/// published posts make their authors public.
+pub(super) const LINKED: [&str; 3] = ["post", "page", "attachment"];
 
 /// The taxonomies `get_terms()` lists as PHP does: those whose hierarchy
 /// the host knows.

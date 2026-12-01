@@ -4,12 +4,16 @@
 -- default install and deletes after with the statements below `-- cleanup`, in mysqldump's
 -- form so the tests read them too: the test extension's queries read a published post, a
 -- private post by a user who is none of the roles', a child page and a post in the trash,
--- with meta under the keys it is granted; and the `secret_key` option, which wp_hash()
--- with a plugin's scheme signs under and would draw at random.
+-- with meta under the keys it is granted; the `secret_key` option, which wp_hash()
+-- with a plugin's scheme signs under and would draw at random; and user meta of the
+-- administrator, an author of published posts, and of users.sql's editor and subscriber
+-- (twice), who have no posts.
 INSERT INTO `wp_posts` VALUES (9801,1,'2026-10-01 09:00:00','2026-10-01 09:00:00','<!-- wp:paragraph -->\n<p>Alpha.</p>\n<!-- /wp:paragraph -->','Alpha','An excerpt.','publish','open','open','','alpha','','','2026-10-05 10:00:00','2026-10-05 10:00:00','',0,'http://127.0.0.1:8081/?p=9801',0,'post','',0),(9802,9,'2026-10-02 09:00:00','2026-10-02 09:00:00','<p>Hidden.</p>','Hidden','','private','open','open','','hidden','','','2026-10-02 09:00:00','2026-10-02 09:00:00','',0,'http://127.0.0.1:8081/?p=9802',0,'post','',0),(9803,1,'2026-10-03 09:00:00','2026-10-03 09:00:00','','Child','','publish','closed','closed','','child','','','2026-10-03 09:00:00','2026-10-03 09:00:00','',2,'http://127.0.0.1:8081/?page_id=9803',3,'page','',0),(9804,1,'2026-10-04 09:00:00','2026-10-04 09:00:00','','Binned','','trash','open','open','','binned__trashed','','','2026-10-04 09:00:00','2026-10-04 09:00:00','',0,'http://127.0.0.1:8081/?p=9804',0,'post','',0);
 INSERT INTO `wp_postmeta` VALUES (9801,9801,'_ext_hash','abc123def'),(9802,9802,'_ext_hash','ABD999'),(9803,9803,'_ext_hash','xyz'),(9804,9801,'_ext_note','a_b%c'),(9805,1,'_ext_note','hello world'),(9806,9804,'_wp_trash_meta_status','publish');
 INSERT INTO `wp_options` VALUES (9801,'secret_key','A key the oracle stores, in place of a random one.','auto');
+INSERT INTO `wp_usermeta` VALUES (9801,1,'_ext_bio','The administrator.'),(9802,701,'_ext_bio','An editor.'),(9803,704,'_ext_bio','A subscriber.'),(9804,704,'_ext_bio','Twice.');
 -- cleanup
 DELETE FROM wp_options WHERE option_id BETWEEN 9801 AND 9899;
 DELETE FROM wp_posts WHERE ID BETWEEN 9801 AND 9899;
 DELETE FROM wp_postmeta WHERE meta_id BETWEEN 9801 AND 9899;
+DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 9801 AND 9899;

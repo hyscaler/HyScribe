@@ -2081,6 +2081,11 @@ pub(crate) async fn send(
 
 /// The nonce of `action` for the session of the logged in cookie in `cookies`.
 pub(crate) async fn session_nonce(site: &Arc<Site>, cookies: &str, action: &str) -> String {
+    nonce_of(site, cookies, 1, action).await
+}
+
+/// [`session_nonce`] of the user `user` whom `cookies` log in.
+pub(crate) async fn nonce_of(site: &Arc<Site>, cookies: &str, user: u64, action: &str) -> String {
     let auth = cookies
         .split("; ")
         .find(|cookie| cookie.starts_with("hyscribe_logged_in_"))
@@ -2093,7 +2098,7 @@ pub(crate) async fn session_nonce(site: &Arc<Site>, cookies: &str, action: &str)
     let (site, handle, action) = (Arc::clone(site), Handle::current(), action.to_string());
     tokio::task::spawn_blocking(move || {
         let mut reads = LoginReads::new(&site, handle, now());
-        reads.act_as(1, token);
+        reads.act_as(user, token);
         LoginSite::nonce(&reads, &action)
     })
     .await

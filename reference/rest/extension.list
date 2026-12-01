@@ -12,7 +12,8 @@
 # forms posted to its routes, multipart and URL-encoded, read as
 # parameters and as the request's superglobals, and the context a REST
 # request reads: a hash under its own scheme, the locale, a theme feature
-# and the site's address.
+# and the site's address; and user meta through the `meta` interface, of
+# the administrator, the editor and the subscriber (extension.sql).
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
 OPTIONS	/?rest_route=/ext/v1
@@ -78,3 +79,6 @@ POST	/?rest_route=/ext/v1/items	multipart,agent	--B\r\nContent-Disposition: form
 POST	/?rest_route=/ext/v1/form	form,agent,referer	a=1&b[]=it%27s
 POST	/?rest_route=/ext/v1/form	agent
 GET	/?rest_route=/ext/v1/context
+GET	/?rest_route=/ext/v1/user-meta/1
+GET	/?rest_route=/ext/v1/user-meta/701
+GET	/?rest_route=/ext/v1/user-meta/704

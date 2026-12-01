@@ -249,3 +249,15 @@ async fn the_role_change_is_php_s() {
     let report = check_writes(&fixture_database(), "admin-users-promote", setup, action).await;
     report.unwrap();
 }
+
+/// An action's extensions read users as the site shows them to visitors.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_action_shows_the_site_s_users() {
+    let site = std::sync::Arc::try_unwrap(oracle_site().await)
+        .ok()
+        .unwrap();
+    let site = site.with_author_archives(true).with_public_users(false);
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let shown = Acting::shown(&admin(&site, &reads));
+    assert_eq!((shown.author_archives, shown.public_users), (true, false));
+}

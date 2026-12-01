@@ -223,8 +223,14 @@ struct Admin<'a> {
 
 impl<'a> Admin<'a> {
     fn new(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+        let caps = Capabilities::load(reads, site.db.prefix(), user.id);
+        if let Some(running) = &site.running {
+            running
+                .viewer
+                .log_in(user.id, caps.has_cap(reads, "list_users", &[]));
+        }
         Admin {
-            caps: Capabilities::load(reads, site.db.prefix(), user.id),
+            caps,
             reads,
             site,
             user,

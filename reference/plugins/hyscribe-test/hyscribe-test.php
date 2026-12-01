@@ -37,6 +37,8 @@
  *   while it is `vars`, `wp_head` prints the query vars `s`, `cat` and `ext_n`
  * - while it is `values`, hooks whose values are arrays or objects (a block,
  *   a post, image attributes, a menu's arguments and items) mark the page
+ * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
+ *   many `_ext_bio` values users 1, 701 and 704 have
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
@@ -279,11 +281,24 @@ add_filter(
 	9
 );
 
+// While `ext_hooks` is `usermeta`: how many `_ext_bio` values users 1, 701
+// and 704 have.
+function hyscribe_test_bios() {
+	$count = function ( $id ) {
+		return count( get_user_meta( $id, '_ext_bio' ) );
+	};
+	return sprintf( '1-%d-701-%d-704-%d', $count( 1 ), $count( 701 ), $count( 704 ) );
+}
+
 add_filter(
 	'body_class',
 	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context, &$hyscribe_test_parsed ) {
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
+		}
+		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
+			$classes[] = 'ext-bios-' . hyscribe_test_bios();
+			return $classes;
 		}
 		$calls = $hyscribe_test_calls();
 		if ( ! $calls ) {
@@ -661,6 +676,9 @@ add_action(
 add_filter(
 	'admin_footer_text',
 	function ( $text ) use ( $hyscribe_test_calls ) {
+		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
+			return $text . '<span id="ext-bios">' . hyscribe_test_bios() . '</span>';
+		}
 		$calls = $hyscribe_test_calls();
 		return $calls ? $text . "<span id=\"ext-footer\">ext-n$calls</span>" : $text;
 	}
@@ -915,6 +933,18 @@ add_action(
 						'http_host'   => hyscribe_test_server( 'HTTP_HOST' ),
 						'https'       => hyscribe_test_server( 'HTTPS' ),
 					);
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		// A user's `_ext_bio` values, as the `meta` interface reads them.
+		register_rest_route(
+			'ext/v1',
+			'/user-meta/(?P<id>\\d+)',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function ( WP_REST_Request $request ) {
+					return array( 'values' => get_user_meta( (int) $request['id'], '_ext_bio' ) );
 				},
 				'permission_callback' => '__return_true',
 			)

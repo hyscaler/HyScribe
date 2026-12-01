@@ -44,6 +44,7 @@ fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
         admin: site.admin_url(""),
         constants: site.constants(),
         secret: site.secret_key(),
+        shown: site.shown(),
     }
 }
 

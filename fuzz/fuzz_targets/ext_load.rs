@@ -9,11 +9,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hyscribe_ext::{
-    Asset, AssetKind, Caps, Extensions, Fault, Found, Grants, Host, Incoming, Limits, Message, ObjectKind,
-    Outgoing, Package, Post, Request, Site, ThemeCall,
-};
 use hyscribe_ext::manifest::Kind;
+use hyscribe_ext::{
+    Asset, AssetKind, Caps, ContextCall, Extensions, Fault, Found, Grants, Host, Incoming, Limits,
+    Message, ObjectKind, Outgoing, Package, Post, Request, Site, Superglobals, ThemeCall,
+};
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
 
@@ -39,13 +39,33 @@ impl Site for Empty {
     fn get_meta(&self, _: ObjectKind, _: u64, _: &str) -> Result<Vec<Value>, String> {
         Ok(Vec::new())
     }
-    fn add_meta(&self, _: ObjectKind, _: u64, _: &str, _: Value, _: bool) -> Result<Option<u64>, String> {
+    fn add_meta(
+        &self,
+        _: ObjectKind,
+        _: u64,
+        _: &str,
+        _: Value,
+        _: bool,
+    ) -> Result<Option<u64>, String> {
         Err("read only".into())
     }
-    fn update_meta(&self, _: ObjectKind, _: u64, _: &str, _: Value, _: Option<Value>) -> Result<bool, String> {
+    fn update_meta(
+        &self,
+        _: ObjectKind,
+        _: u64,
+        _: &str,
+        _: Value,
+        _: Option<Value>,
+    ) -> Result<bool, String> {
         Err("read only".into())
     }
-    fn delete_meta(&self, _: ObjectKind, _: u64, _: &str, _: Option<Value>) -> Result<bool, String> {
+    fn delete_meta(
+        &self,
+        _: ObjectKind,
+        _: u64,
+        _: &str,
+        _: Option<Value>,
+    ) -> Result<bool, String> {
         Err("read only".into())
     }
     fn public_post_type(&self, post_type: &str) -> bool {
@@ -84,7 +104,13 @@ impl Site for Empty {
     fn translate(&self, _: &str, text: &str, _: Option<&str>) -> String {
         text.into()
     }
-    fn translate_plural(&self, _: &str, (single, _): (&str, &str), _: u64, _: Option<&str>) -> String {
+    fn translate_plural(
+        &self,
+        _: &str,
+        (single, _): (&str, &str),
+        _: u64,
+        _: Option<&str>,
+    ) -> String {
         single.into()
     }
     fn register_asset(&self, _: &str, _: &Asset) -> Result<(), String> {
@@ -126,6 +152,30 @@ impl Site for Empty {
     fn role_cap(&self, _: &str, _: &str, _: Option<bool>) -> Result<bool, String> {
         Err("read only".into())
     }
+    fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn context(&self, _: &ContextCall, _: &(dyn Fn(&str) -> bool + Sync)) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+        Err("read only".into())
+    }
+    fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn superglobals(&self) -> Arc<Superglobals> {
+        Arc::default()
+    }
+    fn uploaded(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 thread_local! {
@@ -164,7 +214,10 @@ fuzz_target!(|wasm: &[u8]| {
                     let _ = request.activate(0);
                     let _ = request.render("index.php");
                 }
-                Err(fault) => assert!(!matches!(fault, Fault::Guest(_) | Fault::Disabled | Fault::Value(_))),
+                Err(fault) => assert!(!matches!(
+                    fault,
+                    Fault::Guest(_) | Fault::Disabled | Fault::Value(_)
+                )),
             }
         }
     });

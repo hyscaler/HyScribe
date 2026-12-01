@@ -567,6 +567,17 @@ pub fn term_feed_link(site: &dyn Site, taxonomy: &str, term: &Term, feed: &str) 
         .into_bytes()
 }
 
+/// `get_search_link( $search )` on `site`, pretty or plain.
+pub fn search_link(site: &dyn Site, search: &[u8]) -> Vec<u8> {
+    let home = site.home_url();
+    Permalinks::of(site)
+        .search_link(&String::from_utf8_lossy(&home), search)
+        .map_or_else(
+            || [&home[..], b"/?s=", &urlencode(search)].concat(),
+            String::into_bytes,
+        )
+}
+
 /// `get_search_feed_link( $search, $feed )` on `site`.
 pub fn search_feed_link(site: &dyn Site, search: &[u8], feed: &str) -> Vec<u8> {
     let home = site.home_url();

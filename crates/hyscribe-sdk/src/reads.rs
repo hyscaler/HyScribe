@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Links and reads of posts, terms and users (SDK 0.6), the host's, by
+//! WordPress's names: they answer in a request, on a page or before one.
+//! A post is read of a type the extension may read, a term of a taxonomy
+//! under `[taxonomies] read`, a user under `[users] profiles`. Arrays and
+//! objects come back as JSON.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::format::text;
+use crate::{SdkError, Value, context};
+
+/// An ID as the argument it crosses as; one past PHP's integers names
+/// nothing, as the largest of them does.
+fn id(id: u64) -> Value {
+    Value::Int(i64::try_from(id).unwrap_or(i64::MAX))
+}
+
+/// A link PHP answers `false` for: none.
+fn link(answer: Result<Value, SdkError>) -> Result<Option<String>, SdkError> {
+    match answer? {
+        Value::Bool(false) => Ok(None),
+        link => text(Ok(link)).map(Some),
+    }
+}
+
+/// A count PHP answers as a numeric string.
+fn count(answer: Result<Value, SdkError>) -> Result<u64, SdkError> {
+    let count = text(answer)?;
+    let not_a_count = |_| SdkError::Failed(format!("{count:?} is not a count"));
+    count.parse().map_err(not_a_count)
+}
+
+/// `get_permalink( $post )` of a post, a page or an attachment: none
+/// where PHP answers `false`, for no such post.
+pub fn get_permalink(post: u64) -> Result<Option<String>, SdkError> {
+    link(context::get("get_permalink", &[id(post)]))
+}
+
+/// `get_term_link( $term, $taxonomy )`: none where PHP answers a
+/// `WP_Error`, for no such term.
+pub fn get_term_link(term: u64, taxonomy: &str) -> Result<Option<String>, SdkError> {
+    link(context::get("get_term_link", &[id(term), taxonomy.into()]))
+}
+
+/// `get_author_posts_url( $author_id )`.
+pub fn get_author_posts_url(author: u64) -> Result<String, SdkError> {
+    text(context::get("get_author_posts_url", &[id(author)]))
+}
+
+/// `get_search_link( $query )` of a search that is not empty.
+pub fn get_search_link(query: &str) -> Result<String, SdkError> {
+    text(context::get("get_search_link", &[query.into()]))
+}
+
+/// `get_post_field( 'comment_status', $post )`: empty for no such post.
+pub fn comment_status(post: u64) -> Result<String, SdkError> {
+    let args = [Value::from("comment_status"), id(post)];
+    text(context::get("get_post_field", &args))
+}
+
+/// `get_post_field( 'comment_count', $post )`: none for no such post.
+pub fn comment_count(post: u64) -> Result<Option<u64>, SdkError> {
+    let args = [Value::from("comment_count"), id(post)];
+    let answer = context::get("get_post_field", &args);
+    match answer {
+        Ok(Value::Text(none)) if none.is_empty() => Ok(None),
+        answer => count(answer).map(Some),
+    }
+}
+
+/// `get_the_author_meta( $field, $user_id )` of `display_name`,
+/// `user_nicename` or `user_url`, and of `user_login` under
+/// `[users] logins`: empty for no such user.
+pub fn get_the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
+    text(context::get(
+        "get_the_author_meta",
+        &[field.into(), id(user)],
+    ))
+}
+
+/// `count_user_posts( $userid, $post_types, true )`: the user's published
+/// posts of those types.
+pub fn count_user_posts(user: u64, post_types: &[&str]) -> Result<u64, SdkError> {
+    let listed: Vec<String> = post_types.iter().map(|t| crate::json::string(t)).collect();
+    let types = Value::Json(format!("[{}]", listed.join(",")));
+    count(context::get(
+        "count_user_posts",
+        &[id(user), types, Value::Bool(true)],
+    ))
+}
+
+/// `get_users( $args )`, `$args` as JSON: the users with published posts
+/// (`has_published_posts` true or a list of post types), `number` of them
+/// from 1 to 1000 from `offset`, by `orderby` (`login`, `ID` or
+/// `display_name`) and `order`; each user's `ID`, `display_name`,
+/// `user_nicename` and `user_url`.
+pub fn get_users(args: &str) -> Result<Value, SdkError> {
+    context::get("get_users", &[Value::Json(args.into())])
+}
+
+/// `get_the_terms( $post, $taxonomy )`: the terms, each with its
+/// `term_id`, `name`, `slug`, `taxonomy`, `description`, `parent` and
+/// `count`, or `Value::Bool( false )` for none.
+pub fn get_the_terms(post: u64, taxonomy: &str) -> Result<Value, SdkError> {
+    context::get("get_the_terms", &[id(post), taxonomy.into()])
+}
+
+/// `get_term( $term, $taxonomy )`: the term, `Value::Null` for none.
+pub fn get_term(term: u64, taxonomy: &str) -> Result<Value, SdkError> {
+    context::get("get_term", &[id(term), taxonomy.into()])
+}
+
+/// `get_terms( $args )`, `$args` as JSON: `taxonomy` (`category`,
+/// `post_tag` or `post_format`), `hide_empty`, `number` from 1 to 1000,
+/// `offset`, `orderby`, `order` and `fields` (`all` or `ids`).
+pub fn get_terms(args: &str) -> Result<Value, SdkError> {
+    context::get("get_terms", &[Value::Json(args.into())])
+}

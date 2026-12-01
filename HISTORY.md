@@ -3,6 +3,15 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-11-30: Links and reads of posts, terms and users for extensions
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): Yoast SEO's head and sitemaps read links, terms and users through `context.get` by WordPress's names (`get_permalink`, `get_term_link`, `get_author_posts_url`, `get_search_link`, `get_post_field` of `comment_status` and `comment_count`, `get_the_author_meta`, `count_user_posts`, `get_users`, `get_the_terms`, `get_term`, `get_terms`); no WIT change, the SDK gains a `reads` module. They answer over the request's site, before a page is rendered too, from the link builders and typed queries HyScribe's own pages use
+- Decision: users are personal data and take a grant of their own, `[users] profiles = true` for what an author archive shows and `[users] logins = true` beside it for sign in names, both listed on the Plugins screen before activation; terms take the `[taxonomies] read` grant the manifest already had. No grant serves an email address, a password hash or a key
+- Decision: an extension shows no more users than the site shows its visitors. `get_users()` lists only authors of published posts, a user's fields answer for another user only with `AUTHOR_ARCHIVES=on`, and with `REST_PUBLIC_USERS=off` and no author archives every user reads as user 0 and the list is empty
+- Lists are bounded: `get_terms()` and `get_users()` name a `number` from 1 to 1000
+- The served `WP_Query` variables gain `has_password`; `get_terms()` gains `offset` and keeps PHP's array keys where a hierarchical list is thinned or cut
+- Matched against PHP end to end: the test extension and the plugin it stands in for print 59 answers a state over `reference/reads/content.sql`, with plain permalinks and with `/%postname%/` (`reference/reads/golden.sh`)
+
 ## 2026-11-30: Scripts for extensions and themes
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): `assets.add-data` and `assets.set-script-translations` added at the end of `assets` in the one 0.6.0 package, linked under 0.6 only; no new grant, a script's file being the package's own `public/` as before

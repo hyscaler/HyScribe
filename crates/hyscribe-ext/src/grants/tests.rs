@@ -26,6 +26,8 @@ fn grants() -> Grants {
         capabilities: set(&["wpseo_manage_options"]),
         hosts: set(&["www.google.com"]),
         client: true,
+        profiles: true,
+        logins: true,
     }
 }
 
@@ -293,6 +295,7 @@ fn lists_what_it_asks_for() {
             "Capabilities it gives roles",
             "Sends requests to",
             "Reads of the request",
+            "Reads of users",
         ]
     );
     assert_eq!(listed[1].1, ["wpcf7_contact_form"]);
@@ -301,5 +304,42 @@ fn lists_what_it_asks_for() {
         listed[16].1,
         ["the client's address, user agent and referer"]
     );
+    assert_eq!(
+        listed[17].1,
+        [
+            "display names, nicenames, URLs and published posts",
+            "sign in names"
+        ]
+    );
     assert_eq!(Grants::default().listed(), []);
+}
+
+/// Terms are read of a taxonomy the manifest reads or registers; users'
+/// profiles need `[users] profiles`, and their sign in names `logins` too.
+#[test]
+fn term_and_user_reads_need_their_grants() {
+    let grants = grants();
+    assert_eq!(grants.read_taxonomy("category"), Ok(()));
+    assert_eq!(grants.read_taxonomy("wpcf7_kind"), Ok(()));
+    assert_eq!(
+        grants.read_taxonomy("post_tag"),
+        Err("taxonomy post_tag is not in the manifest's [taxonomies] read".into())
+    );
+    assert_eq!(grants.users(false), Ok(()));
+    assert_eq!(grants.users(true), Ok(()));
+    let profiles = Grants {
+        logins: false,
+        ..grants.clone()
+    };
+    assert_eq!(profiles.users(false), Ok(()));
+    let no_logins = Err("[users] logins is not in the manifest".into());
+    assert_eq!(profiles.users(true), no_logins);
+    // The sign in names alone grant nothing.
+    let logins = Grants {
+        profiles: false,
+        ..grants
+    };
+    let no_profiles = Err("[users] profiles is not in the manifest".into());
+    assert_eq!(logins.users(false), no_profiles.clone());
+    assert_eq!(logins.users(true), no_profiles);
 }

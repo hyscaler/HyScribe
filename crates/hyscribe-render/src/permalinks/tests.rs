@@ -425,6 +425,26 @@ fn links_walk_up_their_parents() {
     );
 }
 
+/// `get_search_link()`: under `search/` with pretty permalinks, its
+/// slashes kept, and in the query with plain ones.
+#[test]
+fn search_links_pretty_and_plain() {
+    let site = |structure| Nested {
+        structure,
+        default_category: "",
+        categories: Vec::new(),
+        reads: Default::default(),
+    };
+    let link = |structure, search: &[u8]| {
+        String::from_utf8(search_link(&site(structure), search)).unwrap()
+    };
+    assert_eq!(
+        link("/%postname%/", b"a b/c"),
+        format!("{HOME}/search/a+b/c/")
+    );
+    assert_eq!(link("", b"a b/c"), format!("{HOME}/?s=a+b%2Fc"));
+}
+
 #[test]
 fn comment_pages_under_pretty_permalinks() {
     let site = Nested {

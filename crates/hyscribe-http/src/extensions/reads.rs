@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The links and the reads of posts, terms and users an extension's
+//! `context` answers anywhere in a request (SDK 0.6, ADR 0022), from the
+//! code that builds them for HyScribe's own pages. The host has checked the
+//! taxonomy and user grants; here a post is read of a readable type, a user
+//! when public on the site, and a list up to its `number`.
+
+use hyscribe_model::{Post, PostQuery, Term, User, UserOrder, UserQuery};
+use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_render::permalinks::{author_posts_url, permalink, search_link, term_link};
+use hyscribe_render::site::Site as _;
+use hyscribe_render::term_template::{TermArgs, keyed_terms};
+
+use super::UNSERVED;
+use crate::Site;
+use crate::reads::Reads;
+
+/// The `context.get` names answered over the request's site, off a page too.
+pub(super) const NAMES: [&str; 11] = [
+    "get_permalink",
+    "get_post_field",
+    "get_term_link",
+    "get_author_posts_url",
+    "get_search_link",
+    "get_the_author_meta",
+    "count_user_posts",
+    "get_users",
+    "get_the_terms",
+    "get_term",
+    "get_terms",
+];
+
+/// What a read of a post answers when the extension may not read its type.
+const UNREADABLE: &str = "the post's type is not in the manifest";
+
+/// The most terms or users one call lists.
+const MOST: i64 = 1000;
+
+/// The post types whose links are built as PHP builds them.
+const LINKED: [&str; 3] = ["post", "page", "attachment"];
+
+/// The taxonomies `get_terms()` lists as PHP does: those whose hierarchy
+/// the host knows.
+const LISTED: [&str; 3] = ["category", "post_tag", "post_format"];
+
+/// Which post types an extension may read.
+type Readable<'a> = &'a (dyn Fn(&str) -> bool + Sync);
+
+/// `name( ...$args )` of [`NAMES`] on `site`, read through `reads`.
+pub(super) fn answer(
+    (site, reads): (&Site, &Reads<'_>),
+    name: &str,
+    args: &[Value],
+    readable: Readable<'_>,
+) -> Result<Value, &'static str> {
+    Ok(match (name, args) {
+        ("get_permalink", [id]) => match post(reads, id, readable)? {
+            Some(post) if LINKED.contains(&post.post_type.as_str()) => {
+                Value::String(permalink(reads, &post))
+            }
+            Some(_) => return Err(UNSERVED),
+            None => Value::Bool(false),
+        },
+        ("get_post_field", [Value::String(field), id]) => {
+            let post = post(reads, id, readable)?;
+            let value = match &field[..] {
+                b"comment_status" => post.map(|post| post.comment_status),
+                b"comment_count" => post.map(|post| post.comment_count.to_string()),
+                _ => return Err(UNSERVED),
+            };
+            Value::String(value.unwrap_or_default().into_bytes())
+        }
+        ("get_term_link", [id, Value::String(taxonomy)]) => {
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            match reads.term(positive(id)?, &taxonomy) {
+                Some(term) => Value::String(term_link(reads, &taxonomy, &term)),
+                None => Value::Bool(false),
+            }
+        }
+        ("get_author_posts_url", [Value::Int(id)]) => {
+            let author = u64::try_from(*id).ok();
+            let public = || author.and_then(|id| public_user((site, reads), id));
+            // A user who is not public links as user 0, which no site has.
+            let shown = site.author_archives || public().is_some();
+            Value::String(author_posts_url(reads, if shown { *id } else { 0 }))
+        }
+        ("get_search_link", [Value::String(search)]) if !search.is_empty() => {
+            Value::String(search_link(reads, search))
+        }
+        ("get_the_author_meta", [Value::String(field), id]) => {
+            let user = public_user((site, reads), positive(id)?).unwrap_or_default();
+            Value::String(match &field[..] {
+                b"display_name" => user.display_name,
+                b"user_nicename" => user.nicename,
+                b"user_url" => user.url,
+                b"user_login" => user.login,
+                _ => return Err(UNSERVED),
+            })
+        }
+        // Published posts only, a query's default, as `$public_only` counts.
+        ("count_user_posts", [id, types, Value::Bool(true)]) => {
+            let query = PostQuery {
+                post_types: post_types(types, readable)?,
+                authors: vec![positive(id)?],
+                ..PostQuery::default()
+            };
+            let count = reads.wait(site.db.count_posts(&query));
+            Value::String(count.to_string().into_bytes())
+        }
+        ("get_users", [Value::Array(asked)]) => {
+            let query = user_query(asked, readable)?;
+            let users = match shows_authors(site) {
+                true => reads.wait(site.db.user_query(&query)),
+                false => Vec::new(),
+            };
+            list(users.iter().map(public_profile))
+        }
+        ("get_the_terms", [id, Value::String(taxonomy)]) => {
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            let terms = match post(reads, id, readable)? {
+                Some(post) => reads.post_terms(post.id, &taxonomy),
+                None => Vec::new(),
+            };
+            match terms.is_empty() {
+                true => Value::Bool(false),
+                false => list(terms.iter().map(|term| wp_term(&taxonomy, term))),
+            }
+        }
+        ("get_term", [id, Value::String(taxonomy)]) => {
+            let taxonomy = String::from_utf8_lossy(taxonomy);
+            let term = reads.term(positive(id)?, &taxonomy);
+            term.map_or(Value::Null, |term| wp_term(&taxonomy, &term))
+        }
+        ("get_terms", [Value::Array(asked)]) => {
+            let (args, ids) = term_args(asked)?;
+            let terms = keyed_terms(reads, &args);
+            match ids {
+                true => list(terms.iter().map(|(_, term)| int(term.id))),
+                // The keys of PHP's array, which a list cut or thinned keeps.
+                false => {
+                    let keyed = |(key, term): &(usize, Term)| {
+                        let key = i64::try_from(*key).unwrap_or(i64::MAX);
+                        (Key::Int(key), wp_term(&args.taxonomy, term))
+                    };
+                    Value::Array(terms.iter().map(keyed).collect())
+                }
+            }
+        }
+        _ => return Err(UNSERVED),
+    })
+}
+
+/// An ID above zero; the global post, term or user of none is not served.
+fn positive(id: &Value) -> Result<u64, &'static str> {
+    match id {
+        Value::Int(id) if *id > 0 => Ok(id.unsigned_abs()),
+        _ => Err(UNSERVED),
+    }
+}
+
+fn int(n: u64) -> Value {
+    Value::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+fn list(values: impl Iterator<Item = Value>) -> Value {
+    let entries = (0_i64..).zip(values);
+    Value::Array(entries.map(|(n, value)| (Key::Int(n), value)).collect())
+}
+
+fn object(fields: &[(&str, Value)]) -> Value {
+    let field =
+        |(name, value): &(&str, Value)| (Key::String(name.as_bytes().to_vec()), value.clone());
+    Value::Array(fields.iter().map(field).collect())
+}
+
+/// Whether the site shows visitors the authors of its published posts:
+/// through the users endpoint (`REST_PUBLIC_USERS`) or author archives.
+fn shows_authors(site: &Site) -> bool {
+    site.public_users || site.author_archives
+}
+
+/// The user `id` when public on the site: any user where author archives
+/// are served, else an author of a published post where it shows authors.
+fn public_user((site, reads): (&Site, &Reads<'_>), id: u64) -> Option<User> {
+    let types = LINKED.map(|name| (name.to_string(), false));
+    let author = || shows_authors(site) && reads.wait(site.db.has_posts(id, &types));
+    let public = site.author_archives || author();
+    reads.user(id).filter(|_| public)
+}
+
+/// The post `id`, none when there is none.
+fn post(
+    reads: &Reads<'_>,
+    id: &Value,
+    readable: Readable<'_>,
+) -> Result<Option<Post>, &'static str> {
+    match reads.post(positive(id)?) {
+        Some(post) if !readable(&post.post_type) => Err(UNREADABLE),
+        post => Ok(post),
+    }
+}
+
+/// A post type or a list of them, each one the extension may read.
+fn post_types(asked: &Value, readable: Readable<'_>) -> Result<Vec<String>, &'static str> {
+    let names: Vec<&Value> = match asked {
+        Value::Array(names) if !names.is_empty() => names.iter().map(|(_, name)| name).collect(),
+        Value::String(_) => vec![asked],
+        _ => return Err(UNSERVED),
+    };
+    let name = |name: &Value| match name {
+        Value::String(name) => Ok(String::from_utf8_lossy(name).into_owned()),
+        _ => Err(UNSERVED),
+    };
+    let types: Vec<String> = names
+        .into_iter()
+        .map(name)
+        .collect::<Result<_, &'static str>>()?;
+    match types.iter().all(|name| readable(name)) {
+        true => Ok(types),
+        false => Err(UNREADABLE),
+    }
+}
+
+/// A term as `WP_Term` holds the fields the host reads.
+fn wp_term(taxonomy: &str, term: &Term) -> Value {
+    object(&[
+        ("term_id", int(term.id)),
+        ("name", Value::String(term.name.clone())),
+        ("slug", Value::String(term.slug.clone())),
+        ("taxonomy", Value::String(taxonomy.as_bytes().to_vec())),
+        ("description", Value::String(term.description.clone())),
+        ("parent", int(term.parent)),
+        ("count", int(term.count)),
+    ])
+}
+
+/// What an author archive shows of a user: never the address, the
+/// password hash, the keys or the sign in name.
+fn public_profile(user: &User) -> Value {
+    object(&[
+        ("ID", int(user.id)),
+        ("display_name", Value::String(user.display_name.clone())),
+        ("user_nicename", Value::String(user.nicename.clone())),
+        ("user_url", Value::String(user.url.clone())),
+    ])
+}
+
+/// Whether a list's arguments are all among `served`.
+fn only(asked: &[(Key, Value)], served: &[&str]) -> Result<(), &'static str> {
+    let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if served.iter().any(|s| s.as_bytes() == key));
+    match asked.iter().all(known) {
+        true => Ok(()),
+        false => Err(UNSERVED),
+    }
+}
+
+/// `number` from 1 to [`MOST`], and `offset`.
+fn page(asked: &[(Key, Value)]) -> Result<(u64, u64), &'static str> {
+    let get = |name| lookup(asked, name);
+    let number = match get("number") {
+        Some(Value::Int(number)) if (1..=MOST).contains(number) => number.unsigned_abs(),
+        _ => return Err("a list names its number, from 1 to 1000"),
+    };
+    let offset = match get("offset") {
+        None | Some(Value::Null) => 0,
+        Some(Value::Int(offset)) if *offset >= 0 => offset.unsigned_abs(),
+        Some(_) => return Err(UNSERVED),
+    };
+    Ok((number, offset))
+}
+
+/// `WP_User_Query::parse_order()`: ascending by default, and for a string
+/// reading `ASC` only.
+fn ascending(order: Option<&Value>) -> bool {
+    match order {
+        None => true,
+        Some(Value::String(order)) => order.eq_ignore_ascii_case(b"asc"),
+        Some(_) => false,
+    }
+}
+
+/// `get_users( $args )` of the users with published posts, the only users
+/// listed, by `orderby` (`login`, `ID` or `display_name`) and `order`.
+fn user_query(asked: &[(Key, Value)], readable: Readable<'_>) -> Result<UserQuery, &'static str> {
+    let served = [
+        "has_published_posts",
+        "number",
+        "offset",
+        "orderby",
+        "order",
+    ];
+    only(asked, &served)?;
+    let get = |name| lookup(asked, name);
+    let published = match get("has_published_posts") {
+        Some(Value::Bool(true)) => LINKED.map(String::from).to_vec(),
+        Some(types @ Value::Array(_)) => post_types(types, readable)?,
+        _ => return Err("users are listed with has_published_posts"),
+    };
+    let order = match get("orderby").map(Value::to_php_string).as_deref() {
+        None | Some(b"login" | b"user_login") => UserOrder::Login,
+        Some(b"ID" | b"id") => UserOrder::Id,
+        Some(b"display_name" | b"name") => UserOrder::DisplayName,
+        Some(_) => return Err(UNSERVED),
+    };
+    let (number, offset) = page(asked)?;
+    Ok(UserQuery {
+        published: Some(published),
+        order: (order, !ascending(get("order"))),
+        limit: Some(number),
+        offset,
+        ..UserQuery::default()
+    })
+}
+
+/// `get_terms( $args )` of one taxonomy of [`LISTED`], and whether its
+/// `fields` asks for IDs.
+fn term_args(asked: &[(Key, Value)]) -> Result<(TermArgs, bool), &'static str> {
+    let served = [
+        "taxonomy",
+        "hide_empty",
+        "number",
+        "offset",
+        "orderby",
+        "order",
+        "fields",
+    ];
+    only(asked, &served)?;
+    let get = |name| lookup(asked, name);
+    let taxonomy = match get("taxonomy") {
+        Some(Value::String(name)) => name,
+        Some(Value::Array(names)) => match names.as_slice() {
+            [(_, Value::String(name))] => name,
+            _ => return Err(UNSERVED),
+        },
+        _ => return Err(UNSERVED),
+    };
+    let taxonomy = String::from_utf8_lossy(taxonomy).into_owned();
+    if !LISTED.contains(&taxonomy.as_str()) {
+        return Err(UNSERVED);
+    }
+    let ids = match get("fields").map(Value::to_php_string).as_deref() {
+        None | Some(b"all") => false,
+        Some(b"ids") => true,
+        Some(_) => return Err(UNSERVED),
+    };
+    let (number, offset) = page(asked)?;
+    let args = TermArgs {
+        taxonomy,
+        number,
+        offset,
+        order: get("order")
+            .cloned()
+            .unwrap_or(Value::String(b"ASC".to_vec())),
+        orderby: get("orderby").map_or(b"name".to_vec(), Value::to_php_string),
+        hide_empty: get("hide_empty").is_none_or(|hide| !hide.is_empty()),
+        ..TermArgs::default()
+    };
+    Ok((args, ids))
+}
+
+#[cfg(test)]
+mod tests;

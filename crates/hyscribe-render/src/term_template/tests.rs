@@ -7,7 +7,7 @@ use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery};
 use crate::fixture::DefaultInstall;
 use crate::site::{Archive, Request, Site, Taxonomy};
 use crate::template::render_content;
-use crate::term_template::{TermArgs, get_terms};
+use crate::term_template::{TermArgs, get_terms, keyed_terms};
 use crate::theme::twentytwentyfive;
 
 const TEMPLATE: &[u8] = b"<!-- wp:terms-query {\"termQuery\":{\"taxonomy\":\"category\",\"hideEmpty\":false}} --><div class=\"wp-block-terms-query\"><!-- wp:term-template --><!-- wp:term-name /--><!-- /wp:term-template --></div><!-- /wp:terms-query -->";
@@ -391,6 +391,57 @@ fn hierarchical_queries_are_cut_after_the_query() {
         (found, query.nonempty, query.limit),
         (vec![1, 2, 3, 4], true, Some(1))
     );
+}
+
+/// `offset` skips terms where `number` cuts them: in the query for a
+/// flat taxonomy, after it for a hierarchical one.
+#[test]
+fn the_offset_goes_where_the_number_does() {
+    let all = vec![term(1, 0, 1), term(2, 0, 1), term(3, 0, 1), term(4, 0, 1)];
+    let site = asked(all.clone(), all);
+    let paged = |taxonomy: &str, number, offset| TermArgs {
+        taxonomy: taxonomy.into(),
+        number,
+        offset,
+        ..TermArgs::default()
+    };
+    assert_eq!(list(&site, &paged("category", 2, 1)).0, [2, 3]);
+    assert_eq!(list(&site, &paged("category", 2, 3)).0, [4]);
+    assert_eq!(list(&site, &paged("category", 2, 4)).0, [0; 0]);
+    // Without a number nothing is skipped.
+    assert_eq!(list(&site, &paged("category", 0, 2)).0, [1, 2, 3, 4]);
+    let (found, query) = list(&site, &paged("post_tag", 2, 1));
+    assert_eq!(found, [1, 2, 3, 4]);
+    assert_eq!((query.limit, query.offset), (Some(2), 1));
+}
+
+/// A term keeps its key in the query's list when unused terms are dropped
+/// and the list is cut, as PHP's `unset()` and `array_slice()` keep it.
+#[test]
+fn terms_keep_their_keys() {
+    let all = vec![term(1, 0, 0), term(2, 0, 3), term(3, 0, 0), term(4, 3, 1)];
+    let site = asked(all.clone(), all);
+    let keys = |args: &TermArgs| -> Vec<(usize, u64)> {
+        let keyed = keyed_terms(&site, args).into_iter();
+        keyed.map(|(key, term)| (key, term.id)).collect()
+    };
+    let used = TermArgs {
+        taxonomy: "category".into(),
+        hide_empty: true,
+        ..TermArgs::default()
+    };
+    assert_eq!(keys(&used), [(1, 2), (2, 3), (3, 4)]);
+    let cut = TermArgs {
+        number: 1,
+        offset: 1,
+        ..used
+    };
+    assert_eq!(keys(&cut), [(2, 3)]);
+    let tags = TermArgs {
+        taxonomy: "post_tag".into(),
+        ..TermArgs::default()
+    };
+    assert_eq!(keys(&tags), [(0, 1), (1, 2), (2, 3), (3, 4)]);
 }
 
 /// The query's own limit and arguments: the limit only where nothing is

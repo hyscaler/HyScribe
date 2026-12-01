@@ -65,7 +65,7 @@ filesystem = ["uploads/wpcf7_uploads"]  # folders whose files mail may attach
 keys = ["_form", "_mail", "_messages"]  # a name, or a prefix ending in *
 
 [taxonomies]
-read = []                               # taxonomies it reads beyond its own
+read = []                               # taxonomies whose terms it reads beyond its own (SDK 0.6)
 write = []                              # taxonomies it registers
 
 [rest]
@@ -85,6 +85,10 @@ hosts = ["www.google.com"]              # hosts its requests and their redirects
 [request]                               # SDK 0.6
 client = true                           # the client's address, user agent and referer: personal data
 
+[users]                                 # SDK 0.6
+profiles = true                         # display names, nicenames, URLs and published posts: personal data
+logins = false                          # the names users sign in with, beside profiles
+
 [hooks]
 actions = ["init", "wp_enqueue_scripts"]
 filters = ["the_content"]
@@ -97,7 +101,7 @@ request_ms = 500                        # 250 to 2000
 memory_mib = 32                         # 16 to 64
 ```
 
-The host only grants what the manifest declares, and the admin shows the capability list before activation. The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `db_tables` for plugin owned tables, refuses the package until the SDK brings it. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), and 0.6 `[request]`; a component's imports must be of the SDK its manifest names.
+The host only grants what the manifest declares, and the admin shows the capability list before activation. The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `db_tables` for plugin owned tables, refuses the package until the SDK brings it. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), and 0.6 `[request]` and `[users]`; a component's imports must be of the SDK its manifest names.
 
 A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the stylesheet slug, with `version`, `sdk` (0.3 or later, the first with the `theme` world), `replaces_versions`, `compatibility`, `license` and the same grant tables; it has no `replaces`, and no `name`, `description`, `author`, `author_uri` or `plugin_uri`, as the Themes screen reads those from the package's `public/style.css` as PHP reads a theme's headers. A component loads as the kind its manifest says: a plugin importing the theme world's interfaces is refused, and a theme without the `theme-guest` export is.
 
@@ -134,6 +138,10 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 | `wp_json_encode` of query variables and arguments | `json::string`, `json::object` |
 | `is_front_page`, `is_home`, `is_singular`, `is_single`, `is_page`, `is_archive`, `is_category`, `is_tag`, `is_author`, `is_search`, `is_404`, `is_paged`, `is_rtl`, `in_the_loop`, `get_queried_object`, `get_queried_object_id`, `get_the_ID`, `$_SERVER['REQUEST_URI']`, `home_url`, `get_rest_url`, `get_locale` | `context::is_front_page` and the rest by WordPress's names, `context::request_uri` (SDK 0.6, on a page view) |
 | `esc_html`, `esc_attr`, `esc_url`, `wp_strip_all_tags`, `strip_shortcodes`, `get_the_excerpt`, `wp_hash`, `get_avatar_url` | `format::esc_html` and the rest (SDK 0.6) |
+| `get_permalink`, `get_term_link`, `get_author_posts_url`, `get_search_link` | `reads::get_permalink` and the rest (SDK 0.6) |
+| `get_post_field` of `comment_status` and `comment_count` | `reads::comment_status`, `reads::comment_count` (SDK 0.6) |
+| `get_the_author_meta`, `count_user_posts`, `get_users` | `reads::get_the_author_meta`, `reads::count_user_posts`, `reads::get_users` (SDK 0.6, `[users]`) |
+| `get_the_terms`, `get_term`, `get_terms` | `reads::get_the_terms`, `reads::get_term`, `reads::get_terms` (SDK 0.6, `[taxonomies] read`) |
 | `have_posts`, `the_post`, `rewind_posts`, `wp_reset_postdata`, `in_the_loop` | `template::have_posts` and the rest (SDK 0.3, themes) |
 | The conditional tags, the template tags that print and those that answer a value | `template::is`, `template::print`, `template::get`, by WordPress's name (`template::print("wp_head", &[])`) |
 | `get_header`, `get_footer`, `get_sidebar`, `get_template_part` | `template::get_header` and the rest: the template file the host found, which the theme renders itself |
@@ -168,6 +176,19 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - `format::esc_html` and `format::esc_attr` run in the component (the SDK's own `esc_html()`, as a theme's templates escape); `esc_url` with its protocol list, `wp_strip_all_tags` and `strip_shortcodes` (core's and every active extension's shortcodes) run the host's functions; `get_the_excerpt` of a post whose type the extension may read, `get_avatar_url` of a user id or an email with its `size`, and `wp_hash` with the `auth` scheme only (never the salts of the login cookies or nonces) read the site on a page view. Nothing writes; where PHP would write a missing salt, the call fails
 - Checked against PHP through the plugin the test extension stands in for, whose `body_class` filter adds every answer on nine pages of the default install (`reference/plugins/golden.sh`, `x16context`)
 - Not yet: the page context in REST routes, hs-admin and cron, `get_the_ID()` inside a block template's query loops, the conditional tags naming a post or term, a page for posts as the queried object, `wp_hash()`'s other schemes, the `clean_url`, `rest_url` and `locale` filters, and locale switching
+
+### Links and reads of posts, terms and users (SDK 0.6)
+
+- `context.get` answers these by WordPress's names, with no addition to the WIT; the SDK's `reads` module wraps them. They read the site through the code that builds the same links and lists for HyScribe's own pages, so an extension and the page around it never disagree. They answer anywhere in a request (a page, `parse_request`, `template_redirect`, a REST route), not on a page only, as a sitemap is answered before any page; in the Plugins screen's actions they answer `failed`
+- Links: `get_permalink( $id )` of a post, a page or an attachment (`false` for no post; a draft, a pending or a private post has its plain link, as a visitor's), `get_term_link( $term_id, $taxonomy )` (`false` where PHP answers a `WP_Error`), `get_author_posts_url( $id )` and `get_search_link( $query )` of a search that is not empty, under plain and pretty permalinks
+- Posts: `get_post_field( 'comment_status' | 'comment_count', $id )`, empty for no post. `query.post` keeps its fields, so these two are read by name; the served `WP_Query` variables gain `has_password` (true, false, or null for either)
+- Terms, of a taxonomy the manifest names under `[taxonomies] read` or registers, `denied` otherwise: `get_the_terms( $post, $taxonomy )` (`false` for none), `get_term( $id, $taxonomy )` (null for none) and `get_terms( $args )` of `category`, `post_tag` or `post_format` with `taxonomy`, `hide_empty`, `number`, `offset`, `orderby`, `order` and `fields` (`all` or `ids`). A term is its `term_id`, `name`, `slug`, `taxonomy`, `description`, `parent` and `count`. A list keeps PHP's array keys, so a hierarchical list thinned by `hide_empty` or cut by `number` crosses as a JSON object, as `wp_json_encode()` writes it
+- Users are personal data and need `[users] profiles = true`, which the Plugins screen lists before activation: `get_the_author_meta( $field, $user_id )` of `display_name`, `user_nicename` and `user_url`, `count_user_posts( $id, $post_types, true )` (published posts only), `get_author_posts_url()` and `get_users( $args )`. `user_login` needs `[users] logins = true` too. The address, the password hash and the keys are never served, with any grant
+- Which users: `get_users()` lists only users with published posts (`has_published_posts` true for the public post types, or a list of types), by `orderby` (`login`, `ID` or `display_name`) and `order`, each user's `ID`, `display_name`, `user_nicename` and `user_url`. A user's fields answer for any user where the site serves author archives (`AUTHOR_ARCHIVES=on`), as PHP's archives show every user; without them, the default, only for the authors of published posts, whom the users endpoint lists to visitors, and any other user reads as user 0. With `REST_PUBLIC_USERS=off` and no author archives the site lists no user to visitors, and none to an extension: `get_users()` answers an empty list and every user reads as user 0. An extension shows no more users than the site shows its visitors
+- Bounded: `get_terms()` and `get_users()` name their `number`, from 1 to 1000, so a port pages through a large list; a call without it answers `failed`
+- A post is read only of a type the extension may read (a public one or one its manifest grants), whatever its status, as `query.get-post` reads it
+- Checked against PHP through the plugin the test extension stands in for, which prints each answer for a visitor over `reference/reads/content.sql`, with plain permalinks and with `/%postname%/` (`reference/reads/golden.sh`)
+- Not yet: links of other post types, `get_terms()` of other taxonomies and its other arguments (`include`, `parent`, `child_of`, `search`, `count`), a term's `term_group` and `term_taxonomy_id`, other fields of a post or a user, user meta through these calls, `count_user_posts()` with private posts, a private post's pretty link for a user who may read it outside a page, and these calls in the Plugins screen's actions and cron
 
 ### REST routes (SDK 0.5)
 

@@ -774,6 +774,9 @@ async fn current(
                 now.build_rewriter();
             }
             let site = State(Arc::new(now));
+            if let Some(running) = &running {
+                running.theme.read_from(&site.0);
+            }
             let setup = running.is_some();
             let served = async move {
                 if setup {

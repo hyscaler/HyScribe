@@ -22,6 +22,8 @@ pub struct TermArgs {
     pub taxonomy: String,
     /// `number`, 0 for all.
     pub number: u64,
+    /// `offset`, read only with a `number`.
+    pub offset: u64,
     /// `order` as given.
     pub order: Value,
     /// `orderby` as given.
@@ -169,6 +171,13 @@ pub fn parse_orderby(orderby: &[u8], include: bool) -> Option<Option<TermOrder>>
 
 /// `WP_Term_Query::get_terms()` for the term template's arguments.
 pub fn get_terms(site: &dyn Site, args: &TermArgs) -> Vec<Term> {
+    let keyed = keyed_terms(site, args).into_iter();
+    keyed.map(|(_, term)| term).collect()
+}
+
+/// [`get_terms`] with each term's key in PHP's array: a hierarchical query
+/// keeps the list's keys where it drops unused terms or cuts to `number`.
+pub fn keyed_terms(site: &dyn Site, args: &TermArgs) -> Vec<(usize, Term)> {
     let hierarchical = hierarchical(&args.taxonomy);
     // A negative parent or `child_of` is in no `_get_term_hierarchy()`, or
     // no term's parent; one without children finds none below.
@@ -196,21 +205,32 @@ pub fn get_terms(site: &dyn Site, args: &TermArgs) -> Vec<Term> {
         order: order.map(|order| (order, !ascending)),
         limit: (args.number > 0 && !hierarchical && child_of == 0 && args.parent.is_none())
             .then_some(args.number),
+        offset: args.offset,
         ..TermQuery::default()
     };
     let mut terms = site.term_query(&query);
     if child_of != 0 {
         terms = term_children(child_of, &terms, &mut vec![child_of]);
     }
+    let listed = terms.clone();
     if hierarchical && args.hide_empty {
         keep_used(&site.taxonomy_terms(&args.taxonomy), &mut terms);
     }
+    let kept = |term: &Term| terms.iter().any(|kept| kept.id == term.id);
+    let keyed = listed
+        .into_iter()
+        .enumerate()
+        .filter(|(_, term)| kept(term));
     // Only a hierarchical query is cut to `number` here: others went
     // without a limit only with a parent or `child_of`, and keep every term.
     if hierarchical && args.number > 0 {
-        terms.truncate(usize::try_from(args.number).unwrap_or(usize::MAX));
+        let size = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        return keyed
+            .skip(size(args.offset))
+            .take(size(args.number))
+            .collect();
     }
-    terms
+    keyed.collect()
 }
 
 /// `_get_term_children()`: the terms of `terms` below `id`, each followed

@@ -260,6 +260,8 @@ pub struct PostQuery {
     pub title: Option<String>,
     /// `meta_query`, when it has clauses.
     pub meta: Option<MetaQuery>,
+    /// `has_password`: only posts with a password, or only those without.
+    pub has_password: Option<bool>,
 }
 
 /// `WP_Meta_Query` of first order clauses on post meta, all of which a

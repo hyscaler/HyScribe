@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! What the links and reads refuse, bound and keep from an extension;
+//! their answers are PHP's in `reference/reads/golden.sh`.
+
+use std::sync::Arc;
+
+use hyscribe_ext::ContextCall;
+use hyscribe_phpser::{json_decode, json_encode};
+
+use super::*;
+use crate::extensions::Theme;
+use crate::tests::classic::site_on;
+
+/// Every post type but `secret`.
+fn open(post_type: &str) -> bool {
+    post_type != "secret"
+}
+
+/// What `name` answers for the JSON list `args`, as JSON.
+fn told(theme: &Theme, name: &str, args: &str) -> Result<String, String> {
+    let args = json_decode(args.as_bytes()).unwrap();
+    let args = args.as_array().unwrap().iter();
+    let call = ContextCall::Get(name.into(), args.map(|(_, arg)| arg.clone()).collect());
+    let answer = theme.context(&call, &open)?;
+    Ok(String::from_utf8(json_encode(&answer).unwrap()).unwrap())
+}
+
+/// The request's state reading `reference/reads/content.sql`, author
+/// archives served or not, the users endpoint public.
+async fn reading(author_archives: bool) -> (Theme, Arc<Site>) {
+    reading_users(author_archives, true).await
+}
+
+/// [`reading`], with the users endpoint public or not.
+async fn reading_users(author_archives: bool, public_users: bool) -> (Theme, Arc<Site>) {
+    let db = crate::extensions::tests::reads_content().await;
+    let site = Arc::try_unwrap(site_on(&db, "").await).ok().unwrap();
+    let site = site.with_public_users(public_users);
+    let site = Arc::new(site.with_author_archives(author_archives));
+    let theme = Theme::default();
+    theme.read_from(&site);
+    (theme, site)
+}
+
+fn unserved() -> Result<String, String> {
+    Err(UNSERVED.into())
+}
+
+/// Arguments the host does not port are not served: an ID that is not a
+/// positive integer, a field or key it does not read, a type it does not link.
+#[tokio::test(flavor = "multi_thread")]
+async fn arguments_not_ported_are_not_served() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading(true).await;
+    let cases = [
+        ("get_permalink", "[0]"),
+        ("get_permalink", "[\"1\"]"),
+        ("get_permalink", "[]"),
+        ("get_post_field", "[\"post_title\", 1]"),
+        ("get_post_field", "[1, 1]"),
+        ("get_term_link", "[0, \"category\"]"),
+        ("get_term_link", "[1]"),
+        ("get_author_posts_url", "[\"1\"]"),
+        ("get_search_link", "[\"\"]"),
+        ("get_search_link", "[1]"),
+        ("get_the_author_meta", "[\"user_pass\", 1]"),
+        ("get_the_author_meta", "[\"display_name\", 0]"),
+        ("count_user_posts", "[1, [\"post\"]]"),
+        ("count_user_posts", "[1, [\"post\"], false]"),
+        ("count_user_posts", "[0, [\"post\"], true]"),
+        ("count_user_posts", "[1, [], true]"),
+        ("count_user_posts", "[1, [1], true]"),
+        ("count_user_posts", "[1, 1, true]"),
+        ("get_users", "[1]"),
+        (
+            "get_users",
+            "[{\"has_published_posts\":true,\"number\":1,\"role\":\"author\"}]",
+        ),
+        (
+            "get_users",
+            "[{\"has_published_posts\":true,\"number\":1,\"orderby\":\"email\"}]",
+        ),
+        (
+            "get_users",
+            "[{\"has_published_posts\":true,\"number\":1,\"offset\":-1}]",
+        ),
+        (
+            "get_users",
+            "[{\"has_published_posts\":true,\"number\":1,\"0\":1}]",
+        ),
+        ("get_the_terms", "[0, \"category\"]"),
+        ("get_term", "[0, \"category\"]"),
+        ("get_terms", "[\"category\"]"),
+        ("get_terms", "[{\"number\":1}]"),
+        ("get_terms", "[{\"taxonomy\":1,\"number\":1}]"),
+        (
+            "get_terms",
+            "[{\"taxonomy\":[\"category\",\"post_tag\"],\"number\":1}]",
+        ),
+        ("get_terms", "[{\"taxonomy\":[1],\"number\":1}]"),
+        ("get_terms", "[{\"taxonomy\":\"nav_menu\",\"number\":1}]"),
+        (
+            "get_terms",
+            "[{\"taxonomy\":\"category\",\"number\":1,\"fields\":\"names\"}]",
+        ),
+        (
+            "get_terms",
+            "[{\"taxonomy\":\"category\",\"number\":1,\"child_of\":1}]",
+        ),
+    ];
+    for (name, args) in cases {
+        assert_eq!(told(&theme, name, args), unserved(), "{name} {args}");
+    }
+    // A post of another type has no link built here.
+    let (block, _site) = reading_type("wp_block").await;
+    assert_eq!(told(&block, "get_permalink", "[831]"), unserved());
+}
+
+/// The state reading the content with post 831 of `post_type`.
+async fn reading_type(post_type: &str) -> (Theme, Arc<Site>) {
+    let (theme, site) = reading(true).await;
+    let writer = hyscribe_db::Writer::open(&saves(), hyscribe_config::Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let mut post = write.post(831).await.unwrap().unwrap();
+    post.post_type = post_type.into();
+    write.update_post(831, &post).await.unwrap();
+    write.commit().await.unwrap();
+    (theme, site)
+}
+
+fn saves() -> hyscribe_config::Database {
+    hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    }
+}
+
+/// A list names how many it reads, from 1 to 1000, so no call reads a
+/// table whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn lists_are_bounded() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading(true).await;
+    let bounded = Err("a list names its number, from 1 to 1000".to_string());
+    for number in ["", ",\"number\":0", ",\"number\":1001", ",\"number\":\"5\""] {
+        let users = format!("[{{\"has_published_posts\":true{number}}}]");
+        assert_eq!(told(&theme, "get_users", &users), bounded, "{number}");
+        let terms = format!("[{{\"taxonomy\":\"post_tag\"{number}}}]");
+        assert_eq!(told(&theme, "get_terms", &terms), bounded, "{number}");
+    }
+    let most = "[{\"taxonomy\":\"post_tag\",\"number\":1000,\"hide_empty\":false,\"fields\":\"ids\",\"offset\":null}]";
+    assert_eq!(told(&theme, "get_terms", most), Ok("[821,822]".into()));
+    let one = "[{\"taxonomy\":\"post_tag\",\"number\":1,\"hide_empty\":false,\"fields\":\"ids\"}]";
+    assert_eq!(told(&theme, "get_terms", one), Ok("[821]".into()));
+    let all = "[{\"taxonomy\":\"post_tag\",\"number\":1,\"offset\":1,\"hide_empty\":false,\"fields\":\"all\"}]";
+    let all = told(&theme, "get_terms", all).unwrap();
+    assert!(all.starts_with("[{\"term_id\":822,"), "{all}");
+    // Users are listed only with published posts, in the order asked.
+    let unlisted = Err("users are listed with has_published_posts".to_string());
+    for published in [
+        "",
+        "\"has_published_posts\":false,",
+        "\"has_published_posts\":null,",
+    ] {
+        let users = format!("[{{{published}\"number\":10}}]");
+        assert_eq!(told(&theme, "get_users", &users), unlisted, "{published}");
+    }
+    let ids = |more: &str| {
+        let users = format!("[{{\"has_published_posts\":true,\"number\":1000{more}}}]");
+        let listed = told(&theme, "get_users", &users).unwrap();
+        let listed = json_decode(listed.as_bytes()).unwrap();
+        let users = listed.as_array().unwrap().iter();
+        users
+            .map(|(_, user)| user.get_str("ID").unwrap().to_int())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(""), [1, 801]);
+    assert_eq!(ids(",\"order\":\"asc\""), [1, 801]);
+    assert_eq!(ids(",\"order\":\"DESC\""), [801, 1]);
+    assert_eq!(ids(",\"order\":null"), [801, 1]);
+    assert_eq!(ids(",\"orderby\":\"user_login\",\"order\":1"), [801, 1]);
+    assert_eq!(ids(",\"orderby\":\"id\",\"order\":\"desc\""), [801, 1]);
+    assert_eq!(ids(",\"orderby\":\"name\""), [1, 801]);
+    assert_eq!(ids(",\"offset\":1"), [801]);
+}
+
+/// A post of a type the extension may not read answers nothing of itself,
+/// nor are its type's posts counted or its authors listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn posts_are_read_of_readable_types_only() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading_type("secret").await;
+    let unreadable = Err(UNREADABLE.to_string());
+    for (name, args) in [
+        ("get_permalink", "[831]"),
+        ("get_post_field", "[\"comment_count\", 831]"),
+        ("get_the_terms", "[831, \"category\"]"),
+        ("count_user_posts", "[801, [\"post\", \"secret\"], true]"),
+        ("count_user_posts", "[801, \"secret\", true]"),
+        (
+            "get_users",
+            "[{\"has_published_posts\":[\"secret\"],\"number\":1}]",
+        ),
+    ] {
+        assert_eq!(told(&theme, name, args), unreadable, "{name} {args}");
+    }
+    let count = told(&theme, "count_user_posts", "[801, \"post\", true]");
+    assert_eq!(count, Ok("\"0\"".into()));
+}
+
+/// Without author archives only authors of published posts are read, and
+/// none with the users endpoint closed too; with them, every user as PHP's.
+#[tokio::test(flavor = "multi_thread")]
+async fn users_are_read_when_public_on_the_site() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (private, _site) = reading(false).await;
+    let name = |theme: &Theme, user: u64| {
+        let args = format!("[\"display_name\", {user}]");
+        told(theme, "get_the_author_meta", &args).unwrap()
+    };
+    let url = |theme: &Theme, user: i64| {
+        told(theme, "get_author_posts_url", &format!("[{user}]")).unwrap()
+    };
+    assert_eq!(name(&private, 801), "\"Wren Writer\"");
+    assert_eq!(name(&private, 802), "\"\"");
+    let login = told(&private, "get_the_author_meta", "[\"user_login\", 802]");
+    assert_eq!(login, Ok("\"\"".into()));
+    let home = "http:\\/\\/127.0.0.1:8081\\/";
+    assert_eq!(url(&private, 801), format!("\"{home}?author=801\""));
+    assert_eq!(url(&private, 802), format!("\"{home}?author=0\""));
+    assert_eq!(url(&private, -5), format!("\"{home}?author=0\""));
+    let (public, _site) = reading(true).await;
+    assert_eq!(name(&public, 802), "\"Rae Reader\"");
+    assert_eq!(url(&public, 802), format!("\"{home}?author=802\""));
+    // As PHP links a user that is missing, or no user's ID.
+    assert_eq!(url(&public, 999), format!("\"{home}?author=999\""));
+    assert_eq!(url(&public, -5), format!("\"{home}?author=-5\""));
+    // A site that lists no users to visitors lists none to an extension.
+    let authors = "[{\"has_published_posts\":true,\"number\":10,\"orderby\":\"ID\"}]";
+    let listed = |theme: &Theme| told(theme, "get_users", authors).unwrap();
+    assert!(
+        listed(&private).starts_with("[{\"ID\":1,"),
+        "{}",
+        listed(&private)
+    );
+    let (hidden, _site) = reading_users(false, false).await;
+    assert_eq!(listed(&hidden), "[]");
+    assert_eq!(name(&hidden, 801), "\"\"");
+    assert_eq!(url(&hidden, 801), format!("\"{home}?author=0\""));
+    let (archived, _site) = reading_users(true, false).await;
+    assert!(listed(&archived).starts_with("[{\"ID\":1,"));
+    assert_eq!(name(&archived, 802), "\"Rae Reader\"");
+}
+
+/// Outside a request that serves the site nothing is read, and a database
+/// error is the call's.
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_need_the_request_s_site() {
+    let theme = Theme::default();
+    let no_site = Err("the site is not read here".to_string());
+    assert_eq!(told(&theme, "get_permalink", "[1]"), no_site);
+    let site = site_on(&hyscribe_testkit::fixture_database(), "").await;
+    theme.read_from(&site);
+    let link = told(&theme, "get_permalink", "[1]");
+    assert_eq!(link, Ok("\"http:\\/\\/127.0.0.1:8081\\/?p=1\"".into()));
+    drop(site);
+    assert_eq!(told(&theme, "get_permalink", "[1]"), no_site);
+    let mut broken = Arc::try_unwrap(site_on(&hyscribe_testkit::fixture_database(), "").await)
+        .ok()
+        .unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    theme.read_from(&broken);
+    let error = told(&theme, "get_permalink", "[1]").unwrap_err();
+    assert!(error.contains("missing_"), "{error}");
+}

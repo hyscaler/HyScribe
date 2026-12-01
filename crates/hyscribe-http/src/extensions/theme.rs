@@ -8,7 +8,7 @@
 //! the page as it was before the tag. A block theme's page is kept too,
 //! for the extensions' `context` calls (SDK 0.6).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
@@ -26,7 +26,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
 
-use super::{UNSERVED, lock};
+use super::{UNSERVED, lock, reads};
 use crate::Site;
 use crate::login::LoginReads;
 use crate::reads::Reads;
@@ -44,6 +44,10 @@ fn folder(themes: &[String; 2], slug: &str) -> &'static str {
 
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
+
+/// What a read of the site answers where no request serves it: the
+/// Plugins screen's actions.
+const NO_SITE: &str = "the site is not read here";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
@@ -190,6 +194,9 @@ struct State {
     /// Who views the page, whose capabilities the tags check.
     viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
+    /// The site the request's links and reads come from, which holds this
+    /// state itself.
+    site: Option<(Weak<Site>, Handle)>,
     /// The active theme when it is an embedded block theme.
     embedded: Option<Embedded>,
     /// Whether the active theme is an extension, whose setup adds its features.
@@ -297,6 +304,34 @@ impl Theme {
             (None, false) => None,
         };
         answer.map(Value::Bool).ok_or(UNSERVED.into())
+    }
+
+    /// The request's links and reads (SDK 0.6) come from `site`.
+    pub(crate) fn read_from(&self, site: &Arc<Site>) {
+        lock(&self.0).site = Some((Arc::downgrade(site), Handle::current()));
+    }
+
+    /// A link or a read of [`reads::NAMES`], as the page's viewer when one
+    /// is rendering, else as a visitor.
+    fn read(
+        &self,
+        name: &str,
+        args: &[Value],
+        readable: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Value, String> {
+        let (site, viewer) = {
+            let state = lock(&self.0);
+            (state.site.clone(), state.viewer.clone())
+        };
+        let (site, handle) = site.ok_or(NO_SITE)?;
+        let site = site.upgrade().ok_or(NO_SITE)?;
+        tokio::task::block_in_place(|| {
+            let mut reading = Reads::new(&site, handle);
+            reading.read_as(viewer);
+            let answer = reads::answer((&site, &reading), name, args, readable);
+            reading.finish().map_err(super::failed)?;
+            answer.map_err(String::from)
+        })
     }
 
     /// Whether the request is the admin's, where `is_admin()` is true.
@@ -675,6 +710,9 @@ impl Theme {
             ContextCall::Get(name, args) if VALUES.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Get(name.clone(), args.clone()))
             }
+            ContextCall::Get(name, args) if reads::NAMES.contains(&name.as_str()) => {
+                self.read(name, args, readable)
+            }
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
@@ -904,4 +942,4 @@ fn part(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

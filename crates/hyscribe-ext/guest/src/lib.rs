@@ -26,7 +26,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, format,
-    hooks, http, i18n, json, meta, options, posts, rest, rewrite, roles, shortcodes, superglobals, transients,
+    hooks, http, i18n, json, meta, options, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
 };
 
 hyscribe_sdk::callbacks! {
@@ -123,6 +123,8 @@ hyscribe_sdk::callbacks! {
         SubmenuClasses => submenu_classes,
         MenuItems => menu_items,
         Menu => menu,
+        Reads => reads_round,
+        ReadsFront => reads_front,
         ContextRoute => context_route,
     }
 }
@@ -1176,6 +1178,190 @@ fn front_round() -> Answer {
     Ok(Value::Null)
 }
 
+type Read = Result<Value, SdkError>;
+
+/// A link, `false` for none as PHP answers it.
+fn linked(link: Result<Option<String>, SdkError>) -> Read {
+    link.map(|link| link.map_or(Value::Bool(false), Value::Text))
+}
+
+fn read_text(text: Result<String, SdkError>) -> Read {
+    text.map(Value::Text)
+}
+
+fn counted(count: Result<u64, SdkError>) -> Read {
+    count.map(|count| Value::Text(count.to_string()))
+}
+
+/// The IDs of the posts a query finds, as a JSON list.
+fn found_ids(vars: &str) -> Read {
+    let found = raw_query::posts(vars)?;
+    let ids: Vec<String> = found.posts.iter().map(|post| post.id.to_string()).collect();
+    Ok(Value::Json(format!("[{}]", ids.join(","))))
+}
+
+/// The links and reads of the group `ext_reads` names, as the plugin the
+/// extension stands in for answers them over `reference/reads/content.sql`.
+fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
+    let term_link = |id, taxonomy| linked(reads::get_term_link(id, taxonomy));
+    let meta = |field, user| read_text(reads::get_the_author_meta(field, user));
+    match group {
+        "links" => vec![
+            ("post", linked(reads::get_permalink(1))),
+            ("page", linked(reads::get_permalink(2))),
+            ("draft", linked(reads::get_permalink(3))),
+            ("written", linked(reads::get_permalink(831))),
+            ("protected", linked(reads::get_permalink(832))),
+            ("private", linked(reads::get_permalink(833))),
+            ("parent", linked(reads::get_permalink(834))),
+            ("child", linked(reads::get_permalink(835))),
+            ("no_post", linked(reads::get_permalink(999))),
+            ("category", term_link(1, "category")),
+            ("nested", term_link(812, "category")),
+            ("tag", term_link(821, "post_tag")),
+            ("other_kind", term_link(821, "category")),
+            ("no_term", term_link(999, "category")),
+            ("author", read_text(reads::get_author_posts_url(1))),
+            ("writer", read_text(reads::get_author_posts_url(801))),
+            ("reader", read_text(reads::get_author_posts_url(802))),
+            ("search", read_text(reads::get_search_link("hello world"))),
+            ("search_raw", read_text(reads::get_search_link("a b/c & d"))),
+        ],
+        "posts" => {
+            let count = |post| {
+                let count = reads::comment_count(post);
+                count.map(|count| Value::Text(count.map_or(String::new(), |n| n.to_string())))
+            };
+            vec![
+                ("status_post", read_text(reads::comment_status(1))),
+                ("count_post", count(1)),
+                ("status_page", read_text(reads::comment_status(2))),
+                ("count_page", count(2)),
+                ("count_more", count(831)),
+                ("status_none", read_text(reads::comment_status(999))),
+                ("count_none", count(999)),
+                ("protected", found_ids(r#"{"has_password":true}"#)),
+                ("open", found_ids(r#"{"has_password":false}"#)),
+                ("either", found_ids(r#"{"has_password":null}"#)),
+                ("pages_locked", found_ids(r#"{"has_password":1,"post_type":"page"}"#)),
+            ]
+        }
+        "users" => {
+            let pages = [Value::Int(801), "page".into(), Value::Bool(true)];
+            vec![
+                ("name", meta("display_name", 1)),
+                ("url", meta("user_url", 1)),
+                ("nicename", meta("user_nicename", 801)),
+                ("writer_name", meta("display_name", 801)),
+                ("writer_url", meta("user_url", 801)),
+                ("login", meta("user_login", 801)),
+                ("reader_name", meta("display_name", 802)),
+                ("no_user", meta("display_name", 999)),
+                ("posts", counted(reads::count_user_posts(1, &["post"]))),
+                ("both", counted(reads::count_user_posts(801, &["post", "page"]))),
+                ("pages", context::get("count_user_posts", &pages)),
+                ("none", counted(reads::count_user_posts(802, &["post", "page"]))),
+                ("authors", reads::get_users(r#"{"has_published_posts":true,"number":10}"#)),
+                ("of_pages", reads::get_users(r#"{"has_published_posts":["page"],"number":10}"#)),
+                (
+                    "by_id",
+                    reads::get_users(
+                        r#"{"has_published_posts":true,"number":1,"orderby":"ID","order":"DESC"}"#,
+                    ),
+                ),
+                (
+                    "by_name",
+                    reads::get_users(
+                        r#"{"has_published_posts":true,"number":1,"offset":1,"orderby":"display_name"}"#,
+                    ),
+                ),
+            ]
+        }
+        "terms" => vec![
+            ("of_post", reads::get_the_terms(1, "category")),
+            ("of_written", reads::get_the_terms(831, "category")),
+            ("tags", reads::get_the_terms(831, "post_tag")),
+            ("no_tags", reads::get_the_terms(1, "post_tag")),
+            ("no_post", reads::get_the_terms(999, "category")),
+            ("term", reads::get_term(812, "category")),
+            ("other_kind", reads::get_term(812, "post_tag")),
+            ("no_term", reads::get_term(999, "category")),
+            ("used", reads::get_terms(r#"{"taxonomy":"category","number":10}"#)),
+            (
+                "all",
+                reads::get_terms(
+                    r#"{"taxonomy":"category","hide_empty":false,"number":2,"offset":1}"#,
+                ),
+            ),
+            (
+                "ids",
+                reads::get_terms(
+                    r#"{"taxonomy":["category"],"hide_empty":false,"number":10,"fields":"ids","orderby":"id","order":"DESC"}"#,
+                ),
+            ),
+            ("used_tags", reads::get_terms(r#"{"taxonomy":"post_tag","number":10}"#)),
+            (
+                "all_tags",
+                reads::get_terms(
+                    r#"{"taxonomy":"post_tag","hide_empty":0,"number":1,"offset":1,"fields":"ids"}"#,
+                ),
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// `template_redirect` at 1: the group `ext_reads` names, a line an answer,
+/// a string as it is and anything else as JSON, as the plugin prints them.
+fn reads_front(_: Vec<Value>) -> Answer {
+    let group = var("ext_reads");
+    if group.is_empty() {
+        return Ok(Value::Null);
+    }
+    let mut body = String::new();
+    for (name, answer) in reads_of(&group) {
+        let answer = match answer {
+            Ok(Value::Text(text)) => text,
+            Ok(Value::Json(json)) => json,
+            Ok(Value::Bool(is)) => format!("{is}"),
+            Ok(Value::Null) => "null".into(),
+            other => format!("{other:?}"),
+        };
+        body.push_str(&format!("{name}={answer}\n"));
+    }
+    let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+    rewrite::respond(200, &plain, body.as_bytes()).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The links and reads against their grants: a taxonomy read or its own, a
+/// taxonomy not granted or not named, the users' profiles and sign in names.
+fn reads_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &reads::get_permalink(1),
+        &reads::get_search_link("a"),
+        &reads::comment_status(1),
+        &reads::get_term_link(1, "category"),
+        &reads::get_term(1, "ext_kind"),
+        &reads::get_the_terms(1, "nav_menu"),
+        &context::get("get_term", &[Value::Int(1)]),
+        &context::get("get_term", &[Value::Int(1), Value::Int(2)]),
+        &reads::get_terms(r#"{"taxonomy":"category"}"#),
+        &reads::get_terms(r#"{"taxonomy":["category","nav_menu"]}"#),
+        &reads::get_terms(r#"{"taxonomy":[]}"#),
+        &reads::get_terms("{}"),
+        &reads::get_author_posts_url(1),
+        &reads::count_user_posts(1, &["post"]),
+        &reads::get_users("{}"),
+        &reads::get_the_author_meta("display_name", 1),
+        &reads::get_the_author_meta("user_nicename", 1),
+        &reads::get_the_author_meta("user_url", 1),
+        &reads::get_the_author_meta("user_login", 1),
+        &reads::get_the_author_meta("user_pass", 1),
+        &context::get("get_the_author_meta", &[]),
+    ])
+}
+
 /// `template_redirect` at 20, after `redirect_canonical()`: `ext_late`.
 fn late_front(_: Vec<Value>) -> Answer {
     if truthy(&var("ext_late")) {
@@ -1210,7 +1396,7 @@ fn front_routes() -> Result<(), SdkError> {
     for (regex, query, top) in rules {
         rewrite::add_rule(regex, query, top)?;
     }
-    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early"] {
+    for name in ["ext_map", "ext_n", "ext_style", "ext_late", "ext_early", "ext_reads"] {
         rewrite::add_query_var(name)?;
     }
     Ok(())
@@ -2037,6 +2223,8 @@ impl Plugin for Guest {
         hooks::on_action("parse_request", Cb::ParseRequest, 10, 1).map_err(why)?;
         hooks::on_action("template_redirect", Cb::Front, 1, 0).map_err(why)?;
         hooks::on_action("template_redirect", Cb::LateFront, 20, 0).map_err(why)?;
+        hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0).map_err(why)?;
+        hooks::on_filter("ext_reads", Cb::Reads, 10, 1).map_err(why)?;
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

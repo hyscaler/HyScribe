@@ -706,6 +706,29 @@ async fn a_row_without_the_columns_fails_to_decode() {
     assert!(c.finish(()).is_err());
 }
 
+/// `has_password`: only protected posts, or only posts without a password.
+#[tokio::test]
+async fn has_password_keeps_or_leaves_out_protected_posts() {
+    let criteria = |has_password| {
+        let query = PostQuery {
+            has_password,
+            ..PostQuery::default()
+        };
+        posts_sql(&query).text
+    };
+    assert!(criteria(Some(true)).contains(" AND post_password != ''"));
+    assert!(criteria(Some(false)).contains(" AND post_password = ''"));
+    assert!(!criteria(None).contains("post_password "));
+    // The default install protects no post.
+    let db = fixture().await;
+    let with = |has_password| PostQuery {
+        has_password: Some(has_password),
+        ..PostQuery::default()
+    };
+    assert!(titles(&db, with(true)).await.is_empty());
+    assert_eq!(titles(&db, with(false)).await, ["Hello world!"]);
+}
+
 #[test]
 fn order_follows_the_query() {
     let text = |order| {

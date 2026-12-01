@@ -16,7 +16,7 @@ use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, content, context, cron, format, hooks, http, i18n, meta,
-    options, posts, rest, roles, shortcodes, superglobals, template, transients,
+    options, posts, reads, rest, roles, shortcodes, superglobals, template, transients,
 };
 
 crate::callbacks! {
@@ -1004,6 +1004,100 @@ fn front_end_rules_and_answers() {
         rewrite::respond(200, &[], b""),
         Err(failed("rewrite.respond"))
     );
+}
+
+/// The links and the reads of posts, terms and users (SDK 0.6) cross by
+/// WordPress's names: `false` and an empty field are none, a count is read
+/// from PHP's numeric string, lists stay JSON.
+#[test]
+fn links_and_reads_cross_by_name() {
+    let host = host();
+    let json = |json: &str| Value::Json(json.into());
+    let values = [
+        ("get_permalink[Int(1)]", text("http://site.test/?p=1")),
+        ("get_permalink[Int(9)]", Value::Bool(false)),
+        (
+            "get_term_link[Int(1), Text(\"category\")]",
+            text("http://site.test/?cat=1"),
+        ),
+        (
+            "get_term_link[Int(9), Text(\"category\")]",
+            Value::Bool(false),
+        ),
+        (
+            "get_author_posts_url[Int(1)]",
+            text("http://site.test/?author=1"),
+        ),
+        (
+            "get_search_link[Text(\"a b\")]",
+            text("http://site.test/?s=a+b"),
+        ),
+        (
+            "get_post_field[Text(\"comment_status\"), Int(1)]",
+            text("open"),
+        ),
+        ("get_post_field[Text(\"comment_count\"), Int(1)]", text("2")),
+        ("get_post_field[Text(\"comment_count\"), Int(9)]", text("")),
+        (
+            "get_post_field[Text(\"comment_count\"), Int(8)]",
+            text("many"),
+        ),
+        (
+            "get_the_author_meta[Text(\"display_name\"), Int(1)]",
+            text("Jo"),
+        ),
+        (
+            "count_user_posts[Int(1), Json(\"[\\\"post\\\",\\\"page\\\"]\"), Bool(true)]",
+            text("3"),
+        ),
+        ("get_users[Json(\"{}\")]", json("[{\"ID\":1}]")),
+        (
+            "get_the_terms[Int(1), Text(\"category\")]",
+            Value::Bool(false),
+        ),
+        (
+            "get_term[Int(1), Text(\"category\")]",
+            json("{\"term_id\":1}"),
+        ),
+        ("get_terms[Json(\"{}\")]", json("[1]")),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    let link = |link: &str| Ok(Some(link.to_string()));
+    assert_eq!(reads::get_permalink(1), link("http://site.test/?p=1"));
+    assert_eq!(reads::get_permalink(9), Ok(None));
+    let term = reads::get_term_link(1, "category");
+    assert_eq!(term, link("http://site.test/?cat=1"));
+    assert_eq!(reads::get_term_link(9, "category"), Ok(None));
+    let author = reads::get_author_posts_url(1);
+    assert_eq!(author, Ok("http://site.test/?author=1".into()));
+    let search = reads::get_search_link("a b");
+    assert_eq!(search, Ok("http://site.test/?s=a+b".into()));
+    assert_eq!(reads::comment_status(1), Ok("open".into()));
+    assert_eq!(reads::comment_count(1), Ok(Some(2)));
+    assert_eq!(reads::comment_count(9), Ok(None));
+    let not_a_count = SdkError::Failed("\"many\" is not a count".into());
+    assert_eq!(reads::comment_count(8), Err(not_a_count));
+    let name = reads::get_the_author_meta("display_name", 1);
+    assert_eq!(name, Ok("Jo".into()));
+    assert_eq!(reads::count_user_posts(1, &["post", "page"]), Ok(3));
+    assert_eq!(reads::get_users("{}"), Ok(json("[{\"ID\":1}]")));
+    let none = reads::get_the_terms(1, "category");
+    assert_eq!(none, Ok(Value::Bool(false)));
+    let term = reads::get_term(1, "category");
+    assert_eq!(term, Ok(json("{\"term_id\":1}")));
+    assert_eq!(reads::get_terms("{}"), Ok(json("[1]")));
+    // An ID past PHP's integers names nothing, as the largest of them.
+    host.state(|state| {
+        let key = format!("get_permalink[Int({})]", i64::MAX);
+        state.values.insert(key, Value::Bool(false));
+    });
+    assert_eq!(reads::get_permalink(u64::MAX), Ok(None));
+    host.state(|state| state.fails.insert("context.get"));
+    assert_eq!(reads::get_permalink(1), Err(failed("context.get")));
+    assert_eq!(reads::comment_count(1), Err(failed("context.get")));
 }
 
 /// A plugin's page context and the host's escaping and text functions (SDK

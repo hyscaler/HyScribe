@@ -13,8 +13,10 @@ use hyscribe_phpser::Value;
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
 
+use crate::clock::{Clock, Times};
 use crate::faults::{self, Counted, Record};
-use crate::host::{Phase, State, classify, refused};
+use crate::host::{Phase, State, begin, classify, refused};
+use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
 use crate::value::{Lifted, Lowered};
@@ -237,6 +239,7 @@ pub(crate) struct Registrations {
 }
 
 /// The guest's exports beside `init`, and a theme's `render`.
+#[derive(Clone)]
 struct Exports {
     invoke: ComponentExportIndex,
     activate: ComponentExportIndex,
@@ -244,11 +247,27 @@ struct Exports {
     render: Option<ComponentExportIndex>,
 }
 
+/// A package checked, compiled and linked, its `init` not yet run: the
+/// costly part of loading, done once for each installed version.
+pub(crate) struct Prepared {
+    engine: Engine,
+    clock: Arc<dyn Clock>,
+    slug: Arc<str>,
+    grants: Arc<Grants>,
+    limits: Limits,
+    folder: PathBuf,
+    pre: InstancePre<State>,
+    init: ComponentExportIndex,
+    exports: Exports,
+    record: Record,
+}
+
 /// A loaded extension.
 pub struct Extension {
     pub(crate) slug: Arc<str>,
     pub(crate) grants: Arc<Grants>,
     pub(crate) limits: Limits,
+    clock: Arc<dyn Clock>,
     folder: PathBuf,
     pre: InstancePre<State>,
     exports: Exports,
@@ -262,6 +281,11 @@ impl Host {
     /// Loads an extension that is neither disabled nor revoked (fault record, `origin.txt`):
     /// checks its grants, links it against the SDK only and runs its `init` once.
     pub fn load(&self, package: Package<'_>) -> Result<Extension, Fault> {
+        self.prepare(package)?.start()
+    }
+
+    /// The checks, the compilation and the linking of [`Host::load`].
+    pub(crate) fn prepare(&self, package: Package<'_>) -> Result<Prepared, Fault> {
         package.grants.check().map_err(Fault::Refused)?;
         let record = faults::read(package.folder).ok_or(Fault::Disabled)?;
         if record.disabled().is_some() {
@@ -321,15 +345,40 @@ impl Host {
         });
         let (init, mut exports) = found.ok_or(Fault::Refused(format!("no {guest}")))?;
         exports.render = render;
-        let (grants, slug) = (Arc::new(package.grants), Arc::from(package.slug));
+        Ok(Prepared {
+            engine: self.engine.clone(),
+            clock: self.clock.clone(),
+            slug: Arc::from(package.slug),
+            grants: Arc::new(package.grants),
+            limits: package.limits,
+            folder: package.folder.to_path_buf(),
+            pre,
+            init,
+            exports,
+            record,
+        })
+    }
+}
+
+impl Prepared {
+    /// The host's wall clock, which a stalled `init` waits by.
+    pub(crate) fn wall(&self) -> Duration {
+        self.clock.wall()
+    }
+
+    /// Runs `init` once in an instance of its own: the loaded extension.
+    pub(crate) fn start(&self) -> Result<Extension, Fault> {
+        let (exports, init) = (self.exports.clone(), &self.init);
         let mut store = State::store(
             &self.engine,
-            (&grants, &slug),
+            (&self.grants, &self.slug),
             Phase::Init,
-            package.limits.memory(),
-            package.limits.call(),
+            self.limits.memory(),
+            &self.clock,
         );
-        let answer = pre
+        begin(&mut store, bounded(self.limits.call()));
+        let answer = self
+            .pre
             .instantiate(&mut store)
             .and_then(|instance| {
                 instance
@@ -348,7 +397,7 @@ impl Host {
                         }
                         None => Ok(()),
                     })
-                    .and_then(|()| instance.get_typed_func::<(), Done>(&mut store, &init))
+                    .and_then(|()| instance.get_typed_func::<(), Done>(&mut store, init))
             })
             .and_then(|init| init.call(&mut store, ()));
         match answer {
@@ -357,14 +406,15 @@ impl Host {
             Err(e) => return Err(classify(&e, store.data()).1),
         }
         Ok(Extension {
-            slug,
-            grants,
-            limits: package.limits,
-            folder: package.folder.to_path_buf(),
-            pre,
+            slug: self.slug.clone(),
+            grants: self.grants.clone(),
+            limits: self.limits,
+            clock: self.clock.clone(),
+            folder: self.folder.clone(),
+            pre: self.pre.clone(),
             exports,
             registered: store.into_data().registered,
-            record: Mutex::new(record),
+            record: Mutex::new(self.record.clone()),
             disabled: AtomicBool::new(false),
         })
     }
@@ -473,15 +523,16 @@ impl Extension {
         &self,
         engine: &Engine,
         phase: Phase,
-        budget: Duration,
+        budget: Times,
     ) -> (wasmtime::Store<State>, wasmtime::Result<Instance>) {
         let mut store = State::store(
             engine,
             (&self.grants, &self.slug),
             phase,
             self.limits.memory(),
-            budget,
+            &self.clock,
         );
+        begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)
     }

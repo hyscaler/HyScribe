@@ -34,6 +34,11 @@ fn text(s: &str) -> Value {
     Value::String(s.as_bytes().to_vec())
 }
 
+/// The scratch database with `reference/reads/content.sql` added.
+pub(crate) async fn reads_content() -> Database {
+    theme::tests::content_db(include_str!("../../../../reference/reads/content.sql")).await
+}
+
 fn saves() -> Database {
     Database {
         name: "wordpress_saves".into(),

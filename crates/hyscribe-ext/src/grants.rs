@@ -6,8 +6,8 @@
 use std::collections::BTreeSet;
 
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
-/// `[rest]` and SDK 0.2's `[transients]`, `[roles]` and `[http]`,
-/// once the administrator approved them.
+/// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]` and SDK
+/// 0.6's `[request]` and `[users]`, once the administrator approved them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
     /// `[hooks] actions`: actions it adds callbacks to, cron hooks among them.
@@ -27,8 +27,8 @@ pub struct Grants {
     pub post_types: BTreeSet<String>,
     /// `[taxonomies] write`: the taxonomies it registers.
     pub taxonomies: BTreeSet<String>,
-    /// `[taxonomies] read`: the taxonomies it reads beyond its own; SDK 0.1
-    /// has no call that reads terms, so it grants nothing yet.
+    /// `[taxonomies] read`: the taxonomies whose terms it reads beyond its
+    /// own (SDK 0.6).
     pub read_taxonomies: BTreeSet<String>,
     /// Its REST namespaces, such as `contact-form-7/v1`.
     pub rest: BTreeSet<String>,
@@ -51,6 +51,11 @@ pub struct Grants {
     /// `[request] client`: the client's address, user agent and referer,
     /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
+    /// `[users] profiles`: what an author archive shows of a user, personal
+    /// data: the display name, nicename, URL and published posts (SDK 0.6).
+    pub profiles: bool,
+    /// `[users] logins`: the names users sign in with, beside `profiles`.
+    pub logins: bool,
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
@@ -174,6 +179,10 @@ impl Grants {
         let client = self
             .client
             .then(|| "the client's address, user agent and referer".to_string());
+        let profiles = self
+            .profiles
+            .then(|| "display names, nicenames, URLs and published posts".to_string());
+        let logins = self.logins.then(|| "sign in names".to_string());
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
             ("Post types", self.post_types.iter().cloned().collect()),
@@ -207,6 +216,10 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            (
+                "Reads of users",
+                profiles.into_iter().chain(logins).collect(),
+            ),
             (
                 "Signs with its schemes",
                 self.hash_schemes.iter().cloned().collect(),
@@ -359,6 +372,24 @@ impl Grants {
     pub(crate) fn taxonomy(&self, name: &str) -> Result<(), String> {
         allow(self.taxonomies.contains(name), || {
             format!("taxonomy {name} is not in the manifest")
+        })
+    }
+
+    /// The terms of the taxonomy `name`, to read: one it registers too.
+    pub(crate) fn read_taxonomy(&self, name: &str) -> Result<(), String> {
+        let granted = self.read_taxonomies.contains(name) || self.taxonomies.contains(name);
+        allow(granted, || {
+            format!("taxonomy {name} is not in the manifest's [taxonomies] read")
+        })
+    }
+
+    /// The users' public profiles, and their sign in names with `login`.
+    pub(crate) fn users(&self, login: bool) -> Result<(), String> {
+        allow(self.profiles, || {
+            "[users] profiles is not in the manifest".into()
+        })?;
+        allow(!login || self.logins, || {
+            "[users] logins is not in the manifest".into()
         })
     }
 

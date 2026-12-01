@@ -193,6 +193,11 @@ fn refuses_what_the_format_does_not_allow() {
         ),
         ("[request]\nserver = true\n", "[request] has no key server"),
         (
+            "[users]\nprofiles = 'yes'\n",
+            "[users] profiles must be true or false",
+        ),
+        ("[users]\nemails = true\n", "[users] has no key emails"),
+        (
             "[limits]\ncall_ms = '200'\n",
             "[limits] call_ms must be an integer",
         ),

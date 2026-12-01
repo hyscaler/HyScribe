@@ -18,6 +18,25 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - With `en_US` alone installed, `switch_to_locale()` is false for the locale in use and for any other, and `restore_previous_locale()` false, as WordPress 7.1 answers; `determine_locale()` is the acting user's own locale in an action, the site's on the front end and in REST. hs-admin's pages and `_locale=user` requests are refused
 - Matched against PHP: ten plugin salts in `reference/auth/salt-golden.php`; the test extension against the plugin it stands in for on nine pages and a feed (`x16context`), in its REST route `ext/v1/context` for a visitor and five roles, and in three activations (`admin-plugins-activate-locale`, `-locale-own`, `-hash`); 1,563 answers of `current_theme_supports()` under seven themes, 32 refused (`reference/theme-supports/golden.sh`, new)
 
+## 2026-11-30: Extension budgets count the time an extension runs
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `call_ms` and `request_ms` count the time the extension's thread ran, from the thread's CPU clock, where they counted wall time. On a busy machine a healthy extension that did little work ran past 50 ms of wall time in `init` and while growing its memory, and was reported as a timeout
+- Epoch interruption still stops a call; at a deadline the host looks at what the call ran and lets it carry on while it has time of its own left. Fuel was weighed and refused: bulk memory operations cost one unit whatever their size, and its unit is not the milliseconds an administrator approves
+- Wall time is the backstop: a call's own wall time is bounded at ten times its budget and an extension's in a request at ten times its request budget, a constant of the host; `REQUEST_TIME_LIMIT` bounds a call with its host calls as before
+- A call stopped at a wall time ceiling with time of its own left is a stall (`Fault::Stalled`): logged, the extension stopped for the request, never counted towards disabling. A stalled `init` runs again without compiling the component again, after a wait in memory that doubles from 1 second to 30, so an overloaded machine is not given more to do by every request. `faults.txt` is unchanged
+- The CPU clock costs a system call, which measured dearer than a whole call into a component, so it is read only for a span or a host call longer than 50 µs; shorter spans are counted as run in full. A call costs about 0.2 µs more than before
+- Linux and macOS read the thread's CPU clock through `rustix`, already a dependency: no new crate, no `unsafe`. Windows has no thread clock fine enough without `unsafe` and counts wall time, as before
+- The extension host's tests run under the real budgets again, and the budget tests run on clocks the tests move, so none waits on real time for its outcome
+
+## 2026-11-30: Links and reads of posts, terms and users for extensions
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): Yoast SEO's head and sitemaps read links, terms and users through `context.get` by WordPress's names (`get_permalink`, `get_term_link`, `get_author_posts_url`, `get_search_link`, `get_post_field` of `comment_status` and `comment_count`, `get_the_author_meta`, `count_user_posts`, `get_users`, `get_the_terms`, `get_term`, `get_terms`); no WIT change, the SDK gains a `reads` module. They answer over the request's site, before a page is rendered too, from the link builders and typed queries HyScribe's own pages use
+- Decision: users are personal data and take a grant of their own, `[users] profiles = true` for what an author archive shows and `[users] logins = true` beside it for sign in names, both listed on the Plugins screen before activation; terms take the `[taxonomies] read` grant the manifest already had. No grant serves an email address, a password hash or a key
+- Decision: an extension shows no more users than the site shows its visitors. `get_users()` lists only authors of published posts, a user's fields answer for another user only with `AUTHOR_ARCHIVES=on`, and with `REST_PUBLIC_USERS=off` and no author archives every user reads as user 0 and the list is empty
+- Lists are bounded: `get_terms()` and `get_users()` name a `number` from 1 to 1000
+- The served `WP_Query` variables gain `has_password`; `get_terms()` gains `offset` and keeps PHP's array keys where a hierarchical list is thinned or cut
+- Matched against PHP end to end: the test extension and the plugin it stands in for print 59 answers a state over `reference/reads/content.sql`, with plain permalinks and with `/%postname%/` (`reference/reads/golden.sh`)
+
 ## 2026-11-30: Scripts for extensions and themes
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md), SDK 0.6 amendment): `assets.add-data` and `assets.set-script-translations` added at the end of `assets` in the one 0.6.0 package, linked under 0.6 only; no new grant, a script's file being the package's own `public/` as before

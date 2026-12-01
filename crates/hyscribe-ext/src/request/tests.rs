@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
-use std::time::Instant;
+use std::time::Duration;
 
 use crate::Limits;
-use crate::tests::{TestSite, UNTIMED, load};
+use crate::tests::{TestSite, load, load_stepping};
 
-fn spend(request: &Request, spent: Duration) {
+fn ms(ran: u64, wall: u64) -> Times {
+    Times {
+        ran: Duration::from_millis(ran),
+        wall: Duration::from_millis(wall),
+    }
+}
+
+fn spend(request: &Request, spent: Times) {
     if let Some(ledger) = request.0.ledgers.first() {
         lock(ledger).spent = spent;
     }
@@ -22,29 +29,20 @@ fn faults(request: &Request) -> Vec<Fault> {
 
 #[test]
 fn a_call_gets_what_is_left_of_the_budget() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    let loaded = load_stepping(5, 5, Limits::default())?;
     let request = loaded.request(&TestSite::new());
-    assert_eq!(
-        request.filter("ext_echo", Value::Int(1), &[]),
-        Value::Int(1)
-    );
-    spend(&request, Duration::from_millis(240));
-    // The budget is computed, not timed: what is left of the request's, and
-    // less than the call's own deadline.
     let extension = &request.0.extensions.list[0];
-    let left = Shared::budget(extension, request.0.ledger(0));
-    assert_eq!(
-        left,
-        extension.limits.request() - Duration::from_millis(240)
-    );
-    assert!(left < extension.limits.call());
-    let started = Instant::now();
+    assert_eq!(Shared::budget(extension, request.0.ledger(0)), ms(50, 500));
+    // What is left of the request's, less than the call's own, on each
+    // clock apart: wall time at ten times the budget.
+    spend(&request, ms(240, 2_100));
+    assert_eq!(Shared::budget(extension, request.0.ledger(0)), ms(10, 400));
+    spend(&request, ms(240, 240));
+    assert_eq!(Shared::budget(extension, request.0.ledger(0)), ms(10, 500));
     assert_eq!(
         request.filter("ext_loop", Value::Int(2), &[]),
         Value::Int(2)
     );
-    // A loaded machine only makes the call longer, so it is bounded below.
-    assert!(started.elapsed() >= left - Duration::from_millis(1));
     assert_eq!(faults(&request), [Fault::Timeout]);
     Ok(())
 }
@@ -53,7 +51,7 @@ fn a_call_gets_what_is_left_of_the_budget() -> Result<(), Fault> {
 fn a_spent_budget_ends_the_extension_s_request() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
-    spend(&request, Duration::from_millis(250));
+    spend(&request, ms(250, 2_500));
     assert_eq!(
         request.filter("ext_echo", Value::Int(1), &[]),
         Value::Int(1)
@@ -63,13 +61,23 @@ fn a_spent_budget_ends_the_extension_s_request() -> Result<(), Fault> {
         Value::Int(2)
     );
     assert_eq!(faults(&request), [Fault::Timeout]);
+    assert_eq!(loaded.record(0).map(|r| r.faults().len()), Some(1));
+    // Wall time spent alone is the machine's: stopped, and not counted.
+    let request = loaded.request(&TestSite::new());
+    spend(&request, ms(200, 2_500));
+    assert_eq!(
+        request.filter("ext_echo", Value::Int(1), &[]),
+        Value::Int(1)
+    );
+    assert_eq!(faults(&request), [Fault::Stalled]);
+    assert_eq!(loaded.record(0).map(|r| r.faults().len()), Some(1));
     Ok(())
 }
 
 #[test]
 fn filters_run_among_core_s_callbacks_by_priority() -> Result<(), Fault> {
     use hyscribe_model::hooks::{Dispatch, apply_filters_core, core_removed, scoped};
-    let loaded = load(&["ext"], UNTIMED)?;
+    let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
     let dispatch: Arc<dyn Dispatch> = Arc::new(loaded.request(&site));
     let core = |upto: Option<i32>, mut value: Vec<u8>| {
@@ -117,7 +125,7 @@ fn filters_run_among_core_s_callbacks_by_priority() -> Result<(), Fault> {
 #[test]
 fn the_subsystems_hook_points_reach_the_extensions() -> Result<(), Fault> {
     use hyscribe_model::hooks::{Dispatch, apply_filters, do_action, scoped};
-    let loaded = load(&["ext"], UNTIMED)?;
+    let loaded = load(&["ext"], Limits::default())?;
     let site = TestSite::new();
     let dispatch: Arc<dyn Dispatch> = Arc::new(loaded.request(&site));
     assert!(dispatch.attached("the_content"));

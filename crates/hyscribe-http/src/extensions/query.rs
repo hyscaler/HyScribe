@@ -10,7 +10,7 @@ use hyscribe_phpser::{Key, Value, absint, lookup, php_trim, stripslashes};
 use hyscribe_render::order_by;
 
 /// The query variables served.
-const SERVED: [&str; 12] = [
+const SERVED: [&str; 13] = [
     "post_type",
     "post_status",
     "posts_per_page",
@@ -23,6 +23,7 @@ const SERVED: [&str; 12] = [
     "meta_query",
     "no_found_rows",
     "ignore_sticky_posts",
+    "has_password",
 ];
 
 /// The statuses core registers, `get_post_stati()`.
@@ -135,6 +136,9 @@ pub(super) fn wp_query(
         let title = stripslashes(php_trim(&title.to_php_string()));
         query.title = (!title.is_empty()).then(|| String::from_utf8_lossy(&title).into_owned());
     }
+    // `isset()`: a null `has_password` asks for neither.
+    let has_password = get("has_password").filter(|has| **has != Value::Null);
+    query.has_password = has_password.map(|has| !has.is_empty());
     query.meta = get("meta_query").map_or(Some(None), meta_query)?;
     query.order = order(get("orderby"), get("order"), &query)?;
     let stuck = !asker.admin && page <= 1 && !truthy("ignore_sticky_posts");

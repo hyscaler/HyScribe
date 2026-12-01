@@ -1484,6 +1484,58 @@ async fn the_extension_s_rest_routes_are_php_s() {
     );
 }
 
+/// The test extension's links and reads of posts, terms and users are
+/// those of the plugin it stands in for in PHP
+/// (`reference/reads/golden.sh`), with plain and with pretty permalinks.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_links_and_reads_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = crate::extensions::tests::reads_content().await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
+    let mut seen = 0;
+    for state in ["plain", "pretty"] {
+        if state == "pretty" {
+            let mut write = writer.begin().await.unwrap();
+            let structure = Value::String(b"/%postname%/".to_vec());
+            update_option(&mut write, "permalink_structure", &structure, None)
+                .await
+                .unwrap();
+            write.commit().await.unwrap();
+        }
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        for row in rows.filter(|row| row[0] == state) {
+            let response = live(&site, &format!("/?ext_reads={}", row[1]), "").await;
+            let what = format!("{state} {}", row[1]);
+            assert_eq!(response.status(), 200, "{what}");
+            let page = page_of(response).await;
+            let php = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
+            assert!(
+                page == php,
+                "{what}: {}",
+                crate::tests::first_difference(&php, &page)
+            );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 8);
+}
+
 /// The test extension answers its front end URLs as the plugin it stands
 /// in for does in PHP (`reference/front-routes/golden.sh`), in both states.
 #[tokio::test(flavor = "multi_thread")]

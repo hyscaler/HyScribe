@@ -3,6 +3,10 @@
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
 
+## 2026-12-01: Tests that assumed the current month
+
+- Three `hyscribe-http` tests failed on the first day of December: they took an upload folder or a date filter for the month the golden was recorded in (November 2026) rather than the month of the test clock; HyScribe was right in each case, and the tests now read the month from the clock
+
 ## 2026-11-30: Context reads for extensions: a plugin's hash scheme, feeds, theme features, the site's address, the locale
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `wp_hash()` with a plugin's own scheme is served under a new grant, `[capabilities] hash_schemes`, which names each scheme and is listed on the Plugins screen. `auth`, `secure_auth`, `logged_in` and `nonce` cannot be granted: the manifest is refused, the call denied and the salt function answers none for them, so a plugin's scheme never reaches a salt that signs a login cookie or a nonce. `auth` stays served as before. An option grant naming `secret_key` or one of the eight key and salt options now refuses the package

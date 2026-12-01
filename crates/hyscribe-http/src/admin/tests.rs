@@ -2851,7 +2851,14 @@ async fn page_views_and_screen_state_write_as_php() {
         );
         let page = hyscribe_testkit::settled_page(&page);
         let php = String::from_utf8(hyscribe_testkit::unhex(body)).unwrap();
-        let php = hyscribe_testkit::settled_page(&hyscribe_testkit::hs_admin_page(&php));
+        // The draft an earlier case writes puts its month in the date filter;
+        // the golden was recorded in November 2026.
+        let this_month = |format| hyscribe_render::date::format_unix(format, now(), Zone::Utc);
+        let php = hyscribe_testkit::hs_admin_page(&php).replace(
+            "value='202611'>November 2026<",
+            &format!("value='{}'>{}<", this_month("Ym"), this_month("F Y")),
+        );
+        let php = hyscribe_testkit::settled_page(&php);
         assert_eq!(with_values(&php, &page), page, "{case}");
     }
     assert_eq!(golden.lines().count(), 17);

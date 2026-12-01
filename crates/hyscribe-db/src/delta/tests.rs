@@ -323,6 +323,8 @@ fn types_compare_as_php_compares_them() {
     assert!(changes("varchar(1)", "varchar(2)", true));
     assert!(changes("tinyint(1)", "int", true));
     assert!(!changes("LONGTEXT", "text", false));
+    assert!(changes("TEXT", "text", false));
+    assert!(changes("decimal(4)", "decimal", true));
     assert!(changes("text", "longtext", false));
     assert!(changes("text", "text ", false));
     assert!(!changes("longblob", "blob", false));

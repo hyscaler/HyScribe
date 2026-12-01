@@ -780,9 +780,9 @@ fn changes(table: &str, query: &str, widthless: bool) -> bool {
             return false;
         }
     }
+    // Equal without their widths, both types are of the same base.
     let (q, t) = (without_width(query), without_width(&lowered));
-    let ints = INTS.contains(&base(&q).as_str()) && INTS.contains(&base(&t).as_str());
-    !(ints && q == t && widthless)
+    !(widthless && q == t && INTS.contains(&base(&q).as_str()))
 }
 
 /// The DDL `dbDelta()` runs for `creates` over the tables as `described`

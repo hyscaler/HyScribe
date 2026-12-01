@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: Own tables for extensions, round 1 of ADR 0025
+
+- The `[database]` grant (`own`, `read`, `write`, and `personal` for commenters' email and IP addresses, owner decision) is read, checked as ADR 0025 says and shown on the Plugins screen; approval covers it as every grant. Round 1 lets `read` name WordPress's six tables read whole and refuses WordPress's tables under `write`
+- `dbDelta()` of WordPress 7.1.3 is ported for `CREATE TABLE` statements of own tables: a narrow reader of one definition a line, PHP's comparison with its quirks, DDL written from what was read and run on a connection of its own outside the action. It leaves the `SHOW CREATE TABLE` and gives the answer PHP's does on 20 calls from five plugins' statements (`reference/db/delta-golden.sh`)
+- SDK 0.7: the `db` interface (`prefix`, `charset-collate`, `delta`, `drop-table`, `truncate-table`) and the `upgrade` and `uninstall` exports; `upgrade` runs before the first request a new version serves (`upgraded.txt`), `uninstall` before `hyscribe plugin delete` removes an extension (`--keep-data` skips it). `TRUNCATE` of own tables is served (owner decision)
+- The switch-back suite has the test extension make its table, which PHP's plugin of the same name then finds as its own `dbDelta()` makes it
+
 ## 2026-12-01: Database access for extensions
 
 - Decision (owner): extensions get SQL access, as almost every WordPress plugin uses `$wpdb`; [ADR 0025](docs/adr/0025-database-access-for-extensions.md) makes it precise

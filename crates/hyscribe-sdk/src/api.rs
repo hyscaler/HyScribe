@@ -1284,3 +1284,47 @@ pub mod clock {
         wit::current_time(kind, gmt).map(Value::__from_wit)
     }
 }
+
+/// The extension's own database tables (SDK 0.7, ADR 0025), named under the
+/// manifest's `[database] own` without the prefix, by `$wpdb`'s names.
+pub mod db {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::db as wit;
+
+    /// `$wpdb->prefix`.
+    pub fn prefix() -> Result<String, SdkError> {
+        wit::prefix()
+    }
+
+    /// `$wpdb->prefix . $name`, as a plugin names its own table.
+    pub fn table(name: &str) -> Result<String, SdkError> {
+        wit::prefix().map(|prefix| prefix + name)
+    }
+
+    /// `$wpdb->get_charset_collate()`.
+    pub fn charset_collate() -> Result<String, SdkError> {
+        wit::charset_collate()
+    }
+
+    /// `dbDelta( $queries )`: `CREATE TABLE` statements of the plugin's own
+    /// tables, separated by `;`, each definition on a line of its own, in
+    /// `activate`, `upgrade` and `uninstall` only. The answer is PHP's: what
+    /// it created, added and changed.
+    pub fn delta(queries: &str) -> Result<Vec<String>, SdkError> {
+        wit::delta(queries)
+    }
+
+    /// `$wpdb->query( "DROP TABLE IF EXISTS ..." )` of an own table, in
+    /// `uninstall` only.
+    pub fn drop(name: &str) -> Result<(), SdkError> {
+        wit::drop_table(name)
+    }
+
+    /// `$wpdb->query( "TRUNCATE TABLE ..." )` of an own table.
+    pub fn truncate(name: &str) -> Result<(), SdkError> {
+        wit::truncate_table(name)
+    }
+}

@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The dbDelta() golden's calls (ADR 0025): plugins' CREATE TABLE statements
+# as they write them (Action Scheduler, WooCommerce, Redirection, an
+# Elementor-like events table, the test extension's), each run, run again
+# unchanged, then with columns added, types and defaults changed, indexes added and a column
+# left out, which dbDelta() never drops. "@ <case> <step>" starts a call;
+# {prefix} and {charset_collate} are $wpdb->prefix and
+# $wpdb->get_charset_collate(). Read by reference/db/delta-golden.php and
+# crates/hyscribe-db/src/delta/tests.rs.
+@ actions 1
+CREATE TABLE {prefix}hsd_actions (
+        action_id bigint(20) unsigned NOT NULL auto_increment,
+        hook varchar(191) NOT NULL,
+        status varchar(20) NOT NULL,
+        scheduled_date_gmt datetime NULL default '0000-00-00 00:00:00',
+        priority tinyint unsigned NOT NULL default '10',
+        args varchar(191),
+        schedule longtext,
+        group_id bigint(20) unsigned NOT NULL default '0',
+        attempts int(11) NOT NULL default '0',
+        claim_id bigint(20) unsigned NOT NULL default '0',
+        extended_args varchar(8000) DEFAULT NULL,
+        PRIMARY KEY  (action_id),
+        KEY hook_status_scheduled_date_gmt (hook(163), status, scheduled_date_gmt),
+        KEY status_scheduled_date_gmt (status, scheduled_date_gmt),
+        KEY args (args),
+        KEY group_id (group_id),
+        KEY `claim_id_status_scheduled_date_gmt` (`claim_id`, `status`, `scheduled_date_gmt`)
+        ) {charset_collate}
+@ actions 2
+CREATE TABLE {prefix}hsd_actions (
+        action_id bigint(20) unsigned NOT NULL auto_increment,
+        hook varchar(191) NOT NULL,
+        status varchar(20) NOT NULL,
+        scheduled_date_gmt datetime NULL default '0000-00-00 00:00:00',
+        priority tinyint unsigned NOT NULL default '10',
+        args varchar(191),
+        schedule longtext,
+        group_id bigint(20) unsigned NOT NULL default '0',
+        attempts int(11) NOT NULL default '0',
+        claim_id bigint(20) unsigned NOT NULL default '0',
+        extended_args varchar(8000) DEFAULT NULL,
+        PRIMARY KEY  (action_id),
+        KEY hook_status_scheduled_date_gmt (hook(163), status, scheduled_date_gmt),
+        KEY status_scheduled_date_gmt (status, scheduled_date_gmt),
+        KEY args (args),
+        KEY group_id (group_id),
+        KEY `claim_id_status_scheduled_date_gmt` (`claim_id`, `status`, `scheduled_date_gmt`)
+        ) {charset_collate}
+@ actions 3
+CREATE TABLE {prefix}hsd_actions (
+        action_id bigint(20) unsigned NOT NULL auto_increment,
+        hook varchar(191) NOT NULL,
+        status varchar(30) NOT NULL,
+        scheduled_date_gmt datetime NULL default '0000-00-00 00:00:00',
+        priority tinyint(3) unsigned NOT NULL default '5',
+        args text,
+        schedule text,
+        group_id bigint(20) unsigned NOT NULL default '0',
+
+        attempts int(11) NOT NULL default '0',
+        claim_id bigint(20) unsigned NOT NULL default '0',
+        last_attempt_gmt datetime NULL default '0000-00-00 00:00:00',
+        PRIMARY KEY  (action_id),
+        KEY hook_status_scheduled_date_gmt (hook(163), status, scheduled_date_gmt),
+        KEY status_scheduled_date_gmt (status, scheduled_date_gmt),
+        KEY args (args(191)),
+        KEY group_id (group_id),
+        KEY claim_id (claim_id),
+        KEY last_attempt_gmt (last_attempt_gmt),
+        KEY `claim_id_status_scheduled_date_gmt` (`claim_id`, `status`, `scheduled_date_gmt`)
+        ) {charset_collate}
+@ sessions 1
+CREATE TABLE {prefix}hsd_sessions (
+  session_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_key char(32) NOT NULL,
+  session_value longtext NOT NULL,
+  session_expiry BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY  (session_id),
+  UNIQUE KEY session_key (session_key)
+) {charset_collate};
+@ sessions 2
+CREATE TABLE {prefix}hsd_sessions (
+  session_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_key char(32) NOT NULL,
+  session_value longtext NOT NULL,
+  session_expiry BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY  (session_id),
+  UNIQUE KEY session_key (session_key)
+) {charset_collate};
+@ sessions 3
+CREATE TABLE {prefix}hsd_sessions (
+  session_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  session_key char(32) NOT NULL,
+  session_value mediumtext NOT NULL,
+  session_expiry BIGINT UNSIGNED NOT NULL,
+  Session_Owner bigint(20) unsigned NOT NULL DEFAULT '0',
+  PRIMARY KEY  (session_id),
+  UNIQUE KEY session_key (session_key),
+  KEY Session_Owner (Session_Owner)
+) {charset_collate};
+@ order-stats 1
+CREATE TABLE {prefix}hsd_order_stats (
+	order_id bigint(20) unsigned NOT NULL,
+	parent_id bigint(20) unsigned DEFAULT 0 NOT NULL,
+	date_created datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
+	date_created_gmt datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
+	num_items_sold int(11) DEFAULT 0 NOT NULL,
+	total_sales double DEFAULT 0 NOT NULL,
+	net_total decimal(19,4) DEFAULT 0 NOT NULL,
+	status varchar(200) NOT NULL,
+	customer_id bigint(20) unsigned NOT NULL,
+	PRIMARY KEY (order_id),
+	KEY date_created (date_created),
+	KEY customer_id (customer_id),
+	KEY status (status(191))
+) {charset_collate};
+@ order-stats 2
+CREATE TABLE {prefix}hsd_order_stats (
+	order_id bigint(20) unsigned NOT NULL,
+	parent_id bigint(20) unsigned DEFAULT 0 NOT NULL,
+	date_created datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
+	date_created_gmt datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
+	num_items_sold int(11) DEFAULT 0 NOT NULL,
+	total_sales double DEFAULT 0 NOT NULL,
+	net_total decimal(19,4) DEFAULT 0 NOT NULL,
+	status varchar(200) NOT NULL,
+	customer_id bigint(20) unsigned NOT NULL,
+	PRIMARY KEY (order_id),
+	KEY date_created (date_created),
+	KEY customer_id (customer_id),
+	KEY status (status(191))
+) {charset_collate};
+@ order-stats 3
+CREATE TABLE {prefix}hsd_order_stats (
+	order_id bigint(20) unsigned NOT NULL,
+	parent_id bigint(20) unsigned DEFAULT 0 NOT NULL,
+	date_created datetime DEFAULT '2000-01-01 00:00:00' NOT NULL,
+	date_created_gmt datetime DEFAULT '0000-00-00 00:00:00' NOT NULL,
+	num_items_sold int(11) DEFAULT 0 NOT NULL,
+	total_sales double DEFAULT 0 NOT NULL,
+	net_total decimal(19,4) DEFAULT 0 NOT NULL,
+	status varchar(191) NOT NULL,
+	customer_id bigint(20) unsigned NOT NULL,
+	PRIMARY KEY (order_id),
+	KEY date_created (date_created),
+	KEY customer_id (customer_id),
+	KEY status (status(100)),
+	KEY parent_id (parent_id)
+) {charset_collate};
+@ redirection 1
+CREATE TABLE IF NOT EXISTS `{prefix}hsd_redirection_items` (
+	`id` int(11) unsigned NOT NULL AUTO_INCREMENT,
+	`url` mediumtext NOT NULL,
+	`match_url` VARCHAR(2000) NULL DEFAULT NULL,
+	`regex` int(11) unsigned NOT NULL DEFAULT '0',
+	`last_access` datetime NOT NULL DEFAULT '1970-01-01 00:00:00',
+	`group_id` int(11) NOT NULL DEFAULT '0',
+	`status` enum('enabled','disabled') NOT NULL DEFAULT 'enabled',
+	`action_data` mediumtext,
+	`title` text,
+	PRIMARY KEY (`id`),
+	KEY `url` (`url`(191)),
+	KEY `status` (`status`),
+	KEY `group` (`group_id`),
+	KEY `match_url` (`match_url`(191))
+) {charset_collate}
+@ redirection 2
+CREATE TABLE IF NOT EXISTS `{prefix}hsd_redirection_items` (
+	`id` int(11) unsigned NOT NULL AUTO_INCREMENT,
+	`url` mediumtext NOT NULL,
+	`match_url` VARCHAR(2000) NULL DEFAULT NULL,
+	`regex` int(11) unsigned NOT NULL DEFAULT '0',
+	`last_access` datetime NOT NULL DEFAULT '1970-01-01 00:00:00',
+	`group_id` int(11) NOT NULL DEFAULT '0',
+	`status` enum('enabled','disabled') NOT NULL DEFAULT 'enabled',
+	`action_data` mediumtext,
+	`title` text,
+	`position` int(11) unsigned NOT NULL DEFAULT '0',
+	PRIMARY KEY (`id`),
+	KEY `url` (`url`(191)),
+	KEY `status` (`status`),
+	KEY `group` (`group_id`),
+	KEY `match_url` (`match_url`(191))
+) {charset_collate}
+@ redirection 3
+CREATE TABLE `{prefix}hsd_redirection_items` (
+	`id` int(11) unsigned NOT NULL AUTO_INCREMENT,
+	`url` mediumtext NOT NULL,
+	`match_url` VARCHAR(2000) NULL DEFAULT NULL,
+	`regex` int(11) unsigned NOT NULL DEFAULT '0',
+	`last_access` datetime NOT NULL DEFAULT '1970-01-01 00:00:00',
+	`group_id` int(11) NOT NULL DEFAULT '0',
+	`status` enum('enabled','disabled','gone') NOT NULL DEFAULT 'disabled',
+	`action_data` mediumtext,
+	`title` text,
+	`position` int(11) unsigned NOT NULL DEFAULT '0',
+	PRIMARY KEY (`id`),
+	KEY `url` (`url`(191)),
+	KEY `status` (`status`),
+	KEY `group` (`group_id`),
+	KEY `group_idpos` (`group_id`,`position`),
+	KEY `match_url` (`match_url`(191))
+) {charset_collate}
+@ events 1
+CREATE TABLE {prefix}hsd_events (
+	id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+	event_data json DEFAULT NULL,
+	title varchar(255) NOT NULL DEFAULT '',
+	body text NOT NULL,
+	created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	price decimal(10,2) NOT NULL DEFAULT '0.00',
+	kind set('a','b','c') NOT NULL DEFAULT 'a',
+	flag tinyint(1) NOT NULL DEFAULT 0,
+	PRIMARY KEY  (id),
+	FULLTEXT KEY title_body (title,body),
+	UNIQUE INDEX Title (title(100))
+) ENGINE=InnoDB {charset_collate}
+@ events 2
+CREATE TABLE {prefix}hsd_events (
+	id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+	event_data json DEFAULT NULL,
+	title varchar(255) NOT NULL DEFAULT '',
+	body text NOT NULL,
+	created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	price decimal(10,2) NOT NULL DEFAULT '0.00',
+	kind set('a','b','c') NOT NULL DEFAULT 'a',
+	flag tinyint(1) NOT NULL DEFAULT 0,
+	PRIMARY KEY  (id),
+	FULLTEXT KEY title_body (title,body),
+	UNIQUE INDEX Title (title(100))
+) ENGINE=InnoDB {charset_collate}
+@ events 3
+CREATE TABLE {prefix}hsd_events (
+	id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+	event_data json DEFAULT NULL,
+	title varchar(300) NOT NULL DEFAULT 'untitled',
+	body longtext NOT NULL,
+	created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+	price decimal(12,2) NOT NULL DEFAULT '0.00',
+	kind set('a','b','c') NOT NULL DEFAULT 'b',
+	flag tinyint(1) NOT NULL DEFAULT 0,
+	deleted_at datetime DEFAULT NULL,
+	PRIMARY KEY  (id),
+	FULLTEXT KEY title_body (title,body),
+	FULLTEXT KEY body (body),
+	UNIQUE INDEX Title (title(100))
+) ENGINE=InnoDB {charset_collate}
+@ two 1
+CREATE TABLE {prefix}hsd_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  message text NOT NULL,
+  PRIMARY KEY  (id)
+) {charset_collate};
+CREATE TABLE {prefix}hsd_log_meta (
+  meta_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  log_id bigint(20) unsigned NOT NULL DEFAULT '0',
+  meta_key varchar(255) DEFAULT NULL,
+  meta_value longtext,
+  PRIMARY KEY  (meta_id),
+  KEY log_id (log_id),
+  KEY meta_key (meta_key(191))
+) {charset_collate};
+@ two 2
+CREATE TABLE {prefix}hsd_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  message text NOT NULL,
+  level varchar(20) NOT NULL DEFAULT 'info',
+  PRIMARY KEY  (id),
+  KEY level (level)
+) {charset_collate};
+CREATE TABLE {prefix}hsd_log_meta (
+  meta_id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  log_id bigint(20) unsigned NOT NULL DEFAULT '0',
+  meta_key varchar(255) DEFAULT NULL,
+  meta_value longtext,
+  PRIMARY KEY  (meta_id),
+  KEY log_id (log_id),
+  KEY meta_key (meta_key(191))
+) {charset_collate};
+@ two 3
+CREATE TABLE {prefix}hsd_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  message text NOT NULL,
+  PRIMARY KEY  (id)
+) {charset_collate};
+CREATE TABLE {prefix}hsd_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  message mediumtext NOT NULL,
+  level varchar(40) NOT NULL DEFAULT 'notice',
+  PRIMARY KEY  (id),
+  KEY level (level)
+) {charset_collate}
+@ ext-log 1
+CREATE TABLE {prefix}ext_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  created datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  level varchar(20) NOT NULL DEFAULT 'info',
+  message longtext NOT NULL,
+  PRIMARY KEY  (id),
+  KEY level (level)
+) {charset_collate};
+@ ext-log 2
+CREATE TABLE {prefix}ext_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  created datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  level varchar(20) NOT NULL DEFAULT 'info',
+  message longtext NOT NULL,
+  PRIMARY KEY  (id),
+  KEY level (level)
+) {charset_collate};

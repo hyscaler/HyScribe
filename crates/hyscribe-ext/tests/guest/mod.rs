@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use hyscribe_ext::{
     Asset, AssetKind, Caps, ContextCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing,
-    Post, Site, Superglobals, ThemeCall,
+    Post, Site, Superglobals, ThemeCall, Unmade,
 };
 use hyscribe_phpser::Value;
 
@@ -211,6 +211,22 @@ impl Site for Quiet {
     fn uploaded(&self, _: &str) -> Option<Vec<u8>> {
         None
     }
+    fn database(&self) -> Result<(String, String), String> {
+        Err(String::new())
+    }
+    fn delta(
+        &self,
+        _: &str,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>, Unmade> {
+        Err(Unmade::Failed(String::new()))
+    }
+    fn drop_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn truncate_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
 }
 
 fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -230,7 +246,7 @@ pub fn grants() -> Grants {
              ext_bad_json ext_error ext_stack ext_count ext_gone ext_nest body_class \
              admin_footer_text ext_transients ext_roles ext_http ext_slow ext_core ext_context \
              wp_sitemaps_enabled ext_rewrite pre_get_document_title document_title_separator \
-             document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads \
+             document_title_parts document_title wp_robots ext_posts ext_superglobals ext_reads ext_db \
              render_block render_block_core/site-title the_password_form \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
@@ -260,5 +276,9 @@ pub fn grants() -> Grants {
         logins: true,
         user_meta: names("ext_title ext_note_*"),
         hash_schemes: names("ext_scheme"),
+        database: hyscribe_ext::Tables {
+            own: names("ext_log"),
+            ..hyscribe_ext::Tables::default()
+        },
     }
 }

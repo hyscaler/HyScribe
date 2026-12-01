@@ -13,11 +13,14 @@ use std::time::Duration;
 
 use crate::extension::Prepared;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
-use crate::installed::{self, APPROVED, Installed};
+use crate::installed::{self, APPROVED, Installed, UPGRADED};
 use crate::{Extension, Extensions, Fault, Host, Package, Report, Request, Site, manifest, origin};
 
 /// The files an extension loads from; a change to any is a new version.
 const FILES: [&str; 4] = [manifest::FILE, APPROVED, COMPONENT, origin::FILE];
+
+/// Those and `upgraded.txt`: a change to any is looked at for an upgrade.
+const STAMPED: [&str; 5] = [manifest::FILE, APPROVED, COMPONENT, origin::FILE, UPGRADED];
 
 /// Each of [`FILES`] as it stands: device, inode, size and modification
 /// time, none for a missing one.
@@ -69,6 +72,8 @@ pub struct Runtime {
     themes: PathBuf,
     host: OnceLock<Result<Host, Fault>>,
     cache: Mutex<Cache>,
+    /// Each plugin file's files as they stood when it needed no upgrade.
+    upgraded: Mutex<BTreeMap<String, Version>>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -81,10 +86,10 @@ impl std::fmt::Debug for Runtime {
 }
 
 #[cfg(unix)]
-fn version(folder: &Path) -> Version {
+fn stats(folder: &Path, names: &[&str]) -> Version {
     use std::os::unix::fs::MetadataExt;
     let stat = |name: &&str| std::fs::metadata(folder.join(name)).ok();
-    let each = FILES.iter().map(stat);
+    let each = names.iter().map(stat);
     each.map(|m| m.map(|m| (m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec())))
         .collect()
 }
@@ -92,13 +97,29 @@ fn version(folder: &Path) -> Version {
 /// Windows has no stable call for a file's id: its creation time, size
 /// and last write time stand in for the device, inode, size and time.
 #[cfg(windows)]
-fn version(folder: &Path) -> Version {
+fn stats(folder: &Path, names: &[&str]) -> Version {
     use std::os::windows::fs::MetadataExt;
     let stat = |name: &&str| std::fs::metadata(folder.join(name)).ok();
     let written = |m: &std::fs::Metadata| i64::try_from(m.last_write_time()).unwrap_or(i64::MAX);
-    let each = FILES.iter().map(stat);
+    let each = names.iter().map(stat);
     each.map(|m| m.map(|m| (0, m.creation_time(), m.file_size(), written(&m), 0)))
         .collect()
+}
+
+fn version(folder: &Path) -> Version {
+    stats(folder, &FILES)
+}
+
+/// An active extension whose `upgrade` export (SDK 0.7) has not run for
+/// its version, and the version that ran before, empty for none.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Upgrade {
+    /// The plugin file it stands in for.
+    pub file: String,
+    /// The extension as installed.
+    pub installed: Installed,
+    /// What `upgraded.txt` named.
+    pub previous: String,
 }
 
 /// A report of what loading `file`'s extension met.
@@ -124,6 +145,7 @@ impl Runtime {
             themes: themes.to_path_buf(),
             host: OnceLock::new(),
             cache: Mutex::default(),
+            upgraded: Mutex::default(),
         }
     }
 
@@ -306,13 +328,74 @@ impl Runtime {
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        let (prepared, host) = self.prepare(installed, installed.manifest.clone())?;
-        let extension = prepared.start()?;
         let (set, _) = self.set(files, None);
-        let mut list = set.list.clone();
-        list.push(Arc::new(extension));
+        self.with(set.list.clone(), installed, site)
+    }
+
+    /// The request running the `uninstall` export of `installed`, which is
+    /// inactive, alone, with the grants of its manifest.
+    pub fn uninstalling(
+        &self,
+        installed: &Installed,
+        site: Arc<dyn Site>,
+    ) -> Result<Request, Fault> {
+        self.with(Vec::new(), installed, site)
+    }
+
+    /// A request over `list` and, last, `installed` loaded anew.
+    fn with(
+        &self,
+        mut list: Vec<Arc<Extension>>,
+        installed: &Installed,
+        site: Arc<dyn Site>,
+    ) -> Result<Request, Fault> {
+        let (prepared, host) = self.prepare(installed, installed.manifest.clone())?;
+        list.push(Arc::new(prepared.start()?));
         let set = Arc::new(Extensions::new(list));
         Ok(Request::new(host, &set, site))
+    }
+
+    /// The approved extensions of `files` (SDK 0.7 or later) whose
+    /// `upgraded.txt` names another version or none; one that does not read
+    /// is reported. Unchanged files that needed nothing are not read again.
+    pub fn upgrades(&self, files: &[String]) -> (Vec<Upgrade>, Vec<Report>) {
+        let mut done = self.upgraded.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut pending, mut reports) = (Vec::new(), Vec::new());
+        for file in files {
+            let id = file
+                .split_once('/')
+                .map(|(id, _)| id)
+                .filter(|id| manifest::slug(id));
+            let Some(id) = id else {
+                continue;
+            };
+            let now = stats(&self.plugins.join(id), &STAMPED);
+            if done.get(file) == Some(&now) {
+                continue;
+            }
+            let found = installed::find(&self.plugins, file).filter(|found| {
+                found.approved && manifest::since(&found.manifest.sdk, manifest::DATABASE)
+            });
+            let previous = found.map(|found| (installed::upgraded(&found.folder), found));
+            match previous {
+                Some((Ok(previous), installed))
+                    if previous.as_ref() != Some(&installed.manifest.version) =>
+                {
+                    let previous = previous.unwrap_or_default();
+                    let file = file.clone();
+                    pending.push(Upgrade {
+                        file,
+                        installed,
+                        previous,
+                    });
+                    continue;
+                }
+                Some((Err(why), _)) => reports.push(loading(file, Fault::Refused(why))),
+                _ => {}
+            }
+            done.insert(file.clone(), now);
+        }
+        (pending, reports)
     }
 }
 

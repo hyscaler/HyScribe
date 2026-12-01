@@ -25,7 +25,7 @@ fn reads_the_test_extensions_manifest() {
     assert_eq!(manifest.kind, Kind::Plugin);
     assert_eq!(manifest.id, "hyscribe-test");
     assert_eq!(manifest.version, "0.1.0");
-    assert_eq!(manifest.sdk, "0.6");
+    assert_eq!(manifest.sdk, "0.7");
     assert_eq!(
         manifest.replaces.as_deref(),
         Some("hyscribe-test/hyscribe-test.php")
@@ -108,7 +108,7 @@ fn refuses_what_the_format_does_not_allow() {
             "version must be a valid",
         ),
         (
-            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.7'\n",
+            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.8'\n",
             "sdk must be",
         ),
     ];
@@ -342,4 +342,36 @@ fn a_short_escape_at_the_end() {
         error.contains("an escape that is not a character"),
         "{error}"
     );
+}
+
+/// `[database]` (SDK 0.7): its lists and flag, checked as `Tables` checks
+/// them, and only for SDK 0.7 or later.
+#[test]
+fn database_tables_from_sdk_0_7() {
+    let tables = "[database]\nown = ['log', 'log_meta']\nread = ['posts']\nwrite = ['shared']\npersonal = true\n";
+    let text = plugin(tables).replace("sdk = \"0.1\"", "sdk = \"0.7\"");
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    let database = &manifest.grants.database;
+    assert_eq!(database.own, ["log", "log_meta"].map(String::from).into());
+    assert_eq!(database.read, ["posts"].map(String::from).into());
+    assert_eq!(database.write, ["shared"].map(String::from).into());
+    assert!(database.personal);
+    assert_eq!(
+        refused(&plugin(tables)),
+        "[database] needs SDK 0.7 or later"
+    );
+    let sdk = |text: &str| text.replace("sdk = \"0.1\"", "sdk = \"0.7\"");
+    let more = [
+        ("[database]\nown = ['users']\n", "users is WordPress's"),
+        (
+            "[database]\npersonal = 'yes'\n",
+            "[database] personal must be true or false",
+        ),
+        ("[database]\ntables = []\n", "[database] has no key tables"),
+    ];
+    for (extra, why) in more {
+        let text = sdk(&plugin(extra));
+        assert!(refused(&text).contains(why), "{extra}: {}", refused(&text));
+    }
+    assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }

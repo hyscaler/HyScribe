@@ -121,6 +121,14 @@ macro_rules! __component {
                 <$plugin as $crate::Plugin>::deactivate()
             }
 
+            fn upgrade(previous: $crate::__String) -> ::core::result::Result<(), $crate::__String> {
+                <$plugin as $crate::Plugin>::upgrade(&previous)
+            }
+
+            fn uninstall() -> ::core::result::Result<(), $crate::__String> {
+                <$plugin as $crate::Plugin>::uninstall()
+            }
+
             fn invoke(
                 callback: u32,
                 args: $crate::__Vec<$crate::bindings::hyscribe::sdk::types::Value>,

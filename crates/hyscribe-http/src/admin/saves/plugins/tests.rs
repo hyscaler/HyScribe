@@ -1906,3 +1906,150 @@ async fn a_configured_secret_key_signs_for_plugins() {
     }
     assert_eq!(option("secret_key").await, None);
 }
+
+/// The delta golden's `SHOW CREATE TABLE` of the test extension's table, as
+/// the plugin it stands in for makes it with PHP's `dbDelta()`.
+fn php_log_table() -> String {
+    let golden = include_str!("../../../../../hyscribe-db/tests/golden/delta.tsv");
+    let row = golden.lines().find(|line| line.starts_with("ext-log\t1\t"));
+    let hex = row.unwrap().rsplit('\t').next().unwrap();
+    String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap()
+}
+
+/// `SHOW CREATE TABLE wp_ext_log` in the database `config` names.
+async fn log_table(config: &hyscribe_config::Database) -> String {
+    use sqlx::{Connection as _, Row as _};
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let shown = sqlx::raw_sql("SHOW CREATE TABLE wp_ext_log");
+    let row = shown.fetch_one(&mut conn).await.unwrap();
+    String::from_utf8(row.try_get_unchecked::<Vec<u8>, _>(1).unwrap()).unwrap()
+}
+
+/// While `ext_hooks` is `table`, activation makes the extension's own table
+/// as the plugin it stands in for makes it with PHP's `dbDelta()`, outside
+/// the action; deactivating and activating again leave it as it is. A new
+/// version upgrades before the next request it serves, once; an upgrade
+/// that fails is tried again by the next one. A table that would be another
+/// installation's refuses the activation (ADR 0025).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_own_table_is_php_s_and_upgrades_once() {
+    use crate::admin::tests::{SAVES, location, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "DROP TABLE IF EXISTS wp_ext_log; DROP TABLE IF EXISTS wp_shop_options; \
+         DROP TABLE IF EXISTS wp_shop_posts; \
+         INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'table')",
+    )
+    .await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let folder = plugins.path().join("hyscribe-test");
+    let act = async |action: &str| {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        live(&site, &uri, &cookies).await
+    };
+    let done =
+        |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
+    let upgraded =
+        || std::fs::read_to_string(folder.join(hyscribe_ext::installed::UPGRADED)).unwrap();
+    let set_upgraded = |version: &str| {
+        std::fs::write(folder.join(hyscribe_ext::installed::UPGRADED), version).unwrap();
+    };
+    let option = async |name: &str| {
+        let writer = open().await.unwrap();
+        let mut write = writer.begin().await.unwrap();
+        write.option_value(name).await.unwrap()
+    };
+    assert_eq!(location(&act("activate").await), done("activate"));
+    let php = php_log_table();
+    assert_eq!(log_table(&config).await, php);
+    assert_eq!(upgraded(), "0.1.0\n");
+    assert_eq!(location(&act("deactivate").await), done("deactivate"));
+    assert_eq!(location(&act("activate").await), done("activate"));
+    assert_eq!(log_table(&config).await, php);
+    // A new version: its upgrade runs before the page, then never again.
+    set_upgraded("0.0.1\n");
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.1.0\n");
+    assert_eq!(option("ext").await.as_deref(), Some(&b"0.0.1"[..]));
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'refuse' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    set_upgraded("0.0.2\n");
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.0.2\n");
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'table' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.1.0\n");
+    assert_eq!(option("ext").await.as_deref(), Some(&b"0.0.2"[..]));
+    // An upgrade that cannot begin, or whose extension does not load, waits.
+    let version = |value: &str| {
+        format!("UPDATE wp_options SET option_value = '{value}' WHERE option_name = 'db_version'")
+    };
+    raw_sql(&config, &version("1")).await;
+    set_upgraded("0.0.3\n");
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.0.3\n");
+    raw_sql(&config, &version("61833")).await;
+    let component = std::fs::read(folder.join("extension.wasm")).unwrap();
+    std::fs::write(folder.join("extension.wasm"), b"not wasm").unwrap();
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "0.0.3\n");
+    std::fs::write(folder.join("extension.wasm"), component).unwrap();
+    set_upgraded("x y\n");
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    assert_eq!(upgraded(), "x y\n");
+    assert_eq!(log_table(&config).await, php);
+    // A statement the reader refuses fails the activation.
+    assert_eq!(location(&act("deactivate").await), done("deactivate"));
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'invalid' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    assert!(location(&act("activate").await).contains("error=true"));
+    // An own table whose name ends as another installation's core table's.
+    let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
+    let shop = manifest.replace("own = [\"ext_log\"]", "own = [\"shop_links\"]");
+    std::fs::write(folder.join("hyscribe.ext.toml"), shop).unwrap();
+    raw_sql(
+        &config,
+        "CREATE TABLE wp_shop_options (a int); CREATE TABLE wp_shop_posts (a int)",
+    )
+    .await;
+    let page = page_of(act("activate").await).await;
+    assert!(page.contains(ANOTHER_SITE), "{page}");
+    raw_sql(
+        &config,
+        "DROP TABLE wp_ext_log; DROP TABLE wp_shop_options; DROP TABLE wp_shop_posts",
+    )
+    .await;
+}

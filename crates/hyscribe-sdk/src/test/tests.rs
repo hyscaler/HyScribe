@@ -15,7 +15,7 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, cron, format, hooks, http, i18n, meta,
+    SdkError, auth, blocks, clock, content, context, cron, db, format, hooks, http, i18n, meta,
     options, posts, reads, rest, roles, shortcodes, superglobals, template, transients,
 };
 
@@ -329,6 +329,41 @@ fn posts_inserted_and_the_clock() {
     host.state(|state| state.registering = true);
     let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
     assert_eq!(clock::time(), in_init);
+}
+
+/// The own tables (SDK 0.7): what each call was given is kept, and a
+/// plugin's `upgrade` and `uninstall` do nothing unless it says.
+#[test]
+fn own_tables_and_the_lifecycle() {
+    let host = host();
+    host.state(|state| {
+        state.prefix = "wp_".into();
+        state.charset_collate = "DEFAULT CHARACTER SET utf8mb4".into();
+        state.delta_answer = vec!["Created table wp_log".into()];
+    });
+    assert_eq!(db::prefix(), Ok("wp_".to_string()));
+    assert_eq!(db::table("log"), Ok("wp_log".to_string()));
+    assert_eq!(
+        db::charset_collate(),
+        Ok("DEFAULT CHARACTER SET utf8mb4".to_string())
+    );
+    assert_eq!(
+        db::delta("CREATE TABLE wp_log (\nid int\n)"),
+        Ok(vec!["Created table wp_log".to_string()])
+    );
+    assert_eq!(db::drop("log"), Ok(()));
+    assert_eq!(db::truncate("log"), Ok(()));
+    host.state(|state| {
+        assert_eq!(state.deltas, ["CREATE TABLE wp_log (\nid int\n)"]);
+        assert_eq!(
+            (state.dropped.clone(), state.truncated.clone()),
+            (vec!["log".to_string()], vec!["log".to_string()])
+        );
+        state.fails.insert("db.prefix");
+    });
+    assert_eq!(db::table("log"), Err(failed("db.prefix")));
+    assert_eq!(host.upgrade("0.1.0"), Ok(()));
+    assert_eq!(host.uninstall(), Ok(()));
 }
 
 #[test]

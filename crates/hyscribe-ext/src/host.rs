@@ -94,6 +94,29 @@ pub(crate) enum Phase {
     },
 }
 
+/// The lifecycle export a store runs, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lifecycle {
+    Activate,
+    Deactivate,
+    /// `upgrade` (SDK 0.7), with the version it last ran.
+    Upgrade,
+    /// `uninstall` (SDK 0.7), before `hyscribe plugin delete` removes it.
+    Uninstall,
+}
+
+impl Lifecycle {
+    /// Its export's name, as faults are reported under.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Lifecycle::Activate => "activate",
+            Lifecycle::Deactivate => "deactivate",
+            Lifecycle::Upgrade => "upgrade",
+            Lifecycle::Uninstall => "uninstall",
+        }
+    }
+}
+
 /// A chain `hooks.chain` handed out: its token, its hook and its steps.
 pub(crate) struct Chain {
     pub(crate) token: u64,
@@ -107,6 +130,8 @@ pub(crate) struct State {
     pub(crate) grants: Arc<Grants>,
     pub(crate) slug: Arc<str>,
     pub(crate) phase: Phase,
+    /// The lifecycle export it runs, where `db.delta` is served.
+    pub(crate) lifecycle: Option<Lifecycle>,
     /// What `init` registered.
     pub(crate) registered: Registrations,
     memory: usize,
@@ -141,6 +166,7 @@ impl State {
             grants: grants.clone(),
             slug: slug.clone(),
             phase,
+            lifecycle: None,
             registered: Registrations::default(),
             memory,
             over: false,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! HyScribe's extension SDK 0.6 (ADR 0022): a WordPress plugin or classic
+//! HyScribe's extension SDK 0.7 (ADR 0022): a WordPress plugin or classic
 //! theme (ADR 0023) ported to Rust and built as a WebAssembly component
 //! for `wasm32-wasip2`.
 //!
@@ -92,6 +92,19 @@ pub trait Plugin {
 
     /// `register_deactivation_hook()`.
     fn deactivate() -> Result<(), __String>;
+
+    /// Runs once when a new version of the active plugin first loads, with
+    /// the version that ran before (SDK 0.7): where a PHP plugin compares its
+    /// schema version and runs `dbDelta()`. Nothing by default.
+    fn upgrade(_previous: &str) -> Result<(), __String> {
+        Ok(())
+    }
+
+    /// `register_uninstall_hook()` or `uninstall.php` (SDK 0.7), before
+    /// `hyscribe plugin delete` removes the plugin. Nothing by default.
+    fn uninstall() -> Result<(), __String> {
+        Ok(())
+    }
 
     /// Runs callback `callback` with its arguments.
     fn invoke(callback: u32, args: __Vec<Value>) -> Result<Value, __String>;

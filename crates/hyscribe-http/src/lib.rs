@@ -52,6 +52,7 @@ mod attachment_page;
 mod canonical;
 mod comment_post;
 mod extensions;
+pub use extensions::uninstall;
 mod feed;
 mod files;
 mod front;
@@ -775,6 +776,7 @@ async fn current(
     match site.reloaded().await {
         Ok(now) => {
             let now = admin::saves::themes::checked(now).await;
+            extensions::upgrade(&now);
             // The extensions answer the hooks of the request's work (ADR 0022).
             let running = extensions::request(
                 &now,

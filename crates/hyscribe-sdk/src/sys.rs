@@ -1346,3 +1346,39 @@ pub mod superglobals {
         .flatten()
     }
 }
+
+pub mod db {
+    //! `db`.
+
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn prefix() -> Result<String, SdkError> {
+        live("db.prefix", |state| state.prefix.clone())
+    }
+
+    pub fn charset_collate() -> Result<String, SdkError> {
+        live("db.charset-collate", |state| state.charset_collate.clone())
+    }
+
+    /// Keeps `queries` in `deltas` and answers `delta_answer`.
+    pub fn delta(queries: &str) -> Result<Vec<String>, SdkError> {
+        live("db.delta", |state| {
+            state.deltas.push(queries.into());
+            state.delta_answer.clone()
+        })
+    }
+
+    pub fn drop_table(name: &str) -> Result<(), SdkError> {
+        live("db.drop-table", |state| state.dropped.push(name.into()))
+    }
+
+    pub fn truncate_table(name: &str) -> Result<(), SdkError> {
+        live("db.truncate-table", |state| {
+            state.truncated.push(name.into())
+        })
+    }
+}

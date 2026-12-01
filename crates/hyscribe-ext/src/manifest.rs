@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Grants, Limits};
+use crate::{Grants, Limits, Tables};
 
 mod toml;
 
@@ -25,7 +25,11 @@ const MAX_NAME: usize = 255;
 const MAX_TEXT: usize = 1_000;
 
 /// The SDK versions the host links (ADR 0022).
-pub const SDK: [&str; 6] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6"];
+pub const SDK: [&str; 7] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7"];
+
+/// The SDK version that brought `[database]`, the `db` interface and the
+/// `upgrade` and `uninstall` exports (ADR 0025).
+pub const DATABASE: &str = "0.7";
 
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
@@ -72,7 +76,7 @@ pub struct Manifest {
     pub plugin_uri: String,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
-    /// `[request]` and `[users]`.
+    /// `[request]`, `[users]` and `[database]`.
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
@@ -103,6 +107,7 @@ impl Manifest {
         let mut http = taken("http");
         let mut request = taken("request");
         let mut users = taken("users");
+        let mut database = taken("database");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -156,6 +161,12 @@ impl Manifest {
                 logins: users.flag("logins"),
                 user_meta: users.names("meta"),
                 hash_schemes: capabilities.names("hash_schemes"),
+                database: Tables {
+                    own: database.names("own"),
+                    read: database.names("read"),
+                    write: database.names("write"),
+                    personal: database.flag("personal"),
+                },
             },
             limits: limits.limits()?,
         };
@@ -182,6 +193,7 @@ impl Manifest {
             http,
             request,
             users,
+            database,
         ] {
             keys.done()?;
         }
@@ -223,6 +235,9 @@ impl Manifest {
                 return Err("a theme is built against SDK 0.3 or later".into());
             }
         }
+        if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
+            return Err(format!("[database] needs SDK {DATABASE} or later"));
+        }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());
         }
@@ -237,6 +252,12 @@ impl Manifest {
         }
         self.grants.check()
     }
+}
+
+/// Whether SDK `sdk` is `version` or later, both of [`SDK`].
+pub fn since(sdk: &str, version: &str) -> bool {
+    let at = |v: &str| SDK.iter().position(|known| *known == v);
+    at(sdk) >= at(version)
 }
 
 /// A WordPress slug as HyScribe names a folder after it.

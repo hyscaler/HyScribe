@@ -5,9 +5,12 @@
 
 use std::collections::BTreeSet;
 
+use crate::Tables;
+
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
 /// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]` and SDK
-/// 0.6's `[request]` and `[users]`, once the administrator approved them.
+/// 0.6's `[request]` and `[users]` and SDK 0.7's `[database]`, once the
+/// administrator approved them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
     /// `[hooks] actions`: actions it adds callbacks to, cron hooks among them.
@@ -65,6 +68,8 @@ pub struct Grants {
     /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
     /// those of the login cookies and the nonces (SDK 0.6).
     pub hash_schemes: BTreeSet<String>,
+    /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
+    pub database: Tables,
 }
 
 /// The options an extension reads without a grant: what a visitor can read
@@ -265,6 +270,7 @@ impl Grants {
         ];
         lists
             .into_iter()
+            .chain(self.database.listed())
             .filter(|(_, names): &(_, Vec<String>)| !names.is_empty())
             .collect()
     }
@@ -273,7 +279,8 @@ impl Grants {
     /// hook named only as an action or filter, a meta or transient grant of
     /// every name, a role grant of WordPress's own roles, a hash scheme of
     /// WordPress's own, an option holding a key or salt, user meta no grant
-    /// serves, or a hook no extension may have refuses the package.
+    /// serves, a hook no extension may have, or tables [`Tables::check`]
+    /// refuses refuse the package.
     pub fn check(&self) -> Result<(), String> {
         let named = self.actions.iter().chain(&self.filters);
         if let Some(hook) = named.clone().find(|hook| self.is_sensitive(hook)) {
@@ -326,7 +333,7 @@ impl Grants {
                 "{scheme} is WordPress's own scheme: [capabilities] hash_schemes names its own"
             ));
         }
-        Ok(())
+        self.database.check()
     }
 
     /// An action or filter callback on `hook`.

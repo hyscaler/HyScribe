@@ -15,7 +15,7 @@ use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre
 
 use crate::clock::{Clock, Times};
 use crate::faults::{self, Counted, Record};
-use crate::host::{Phase, State, begin, classify, refused};
+use crate::host::{Lifecycle, Phase, State, begin, classify, refused};
 use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
@@ -32,8 +32,11 @@ const THEME_ONLY: [&str; 3] = ["template", "theme-setup", "customize"];
 pub(crate) type Args<'a> = (u32, &'a [Lowered<'a>]);
 pub(crate) type Answered = (Result<Lifted, String>,);
 
-/// What `guest.init`, `guest.activate` and `guest.deactivate` answer.
+/// What `guest.init` and the lifecycle exports answer.
 pub(crate) type Done = (Result<(), String>,);
+
+/// `guest.upgrade`'s argument: the version it last ran.
+pub(crate) type Previous<'a> = (&'a str,);
 
 /// `theme-guest.render`'s argument and answer.
 pub(crate) type Rendered = (Result<Vec<u8>, String>,);
@@ -238,12 +241,14 @@ pub(crate) struct Registrations {
     pub(crate) query_vars: Vec<String>,
 }
 
-/// The guest's exports beside `init`, and a theme's `render`.
+/// The guest's exports beside `init`, SDK 0.7's `upgrade` and
+/// `uninstall`, and a theme's `render`.
 #[derive(Clone)]
-struct Exports {
+pub(crate) struct Exports {
     invoke: ComponentExportIndex,
     activate: ComponentExportIndex,
     deactivate: ComponentExportIndex,
+    pub(crate) schema: Option<(ComponentExportIndex, ComponentExportIndex)>,
     render: Option<ComponentExportIndex>,
 }
 
@@ -270,7 +275,7 @@ pub struct Extension {
     clock: Arc<dyn Clock>,
     folder: PathBuf,
     pre: InstancePre<State>,
-    exports: Exports,
+    pub(crate) exports: Exports,
     pub(crate) registered: Registrations,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
@@ -333,11 +338,14 @@ impl Host {
             let export = |name| component.get_export_index(Some(&guest), name);
             let all = export("init").zip(export("invoke"));
             let all = all.zip(export("activate")).zip(export("deactivate"));
+            // SDK 0.7's: an earlier SDK's guest has neither.
+            let lifecycle = export("upgrade").zip(export("uninstall"));
             all.map(|(((init, invoke), activate), deactivate)| {
                 let exports = Exports {
                     invoke,
                     activate,
                     deactivate,
+                    schema: lifecycle,
                     render: None,
                 };
                 (init, exports)
@@ -388,6 +396,16 @@ impl Prepared {
                     })
                     .and_then(|_| {
                         instance.get_typed_func::<(), Done>(&mut store, &exports.deactivate)
+                    })
+                    .and_then(|_| {
+                        exports.schema.iter().try_for_each(|(upgrade, uninstall)| {
+                            instance
+                                .get_typed_func::<Previous<'_>, Done>(&mut store, upgrade)
+                                .and_then(|_| {
+                                    instance.get_typed_func::<(), Done>(&mut store, uninstall)
+                                })
+                                .map(drop)
+                        })
                     })
                     .and_then(|_| match &exports.render {
                         Some(render) => {
@@ -542,12 +560,20 @@ impl Extension {
         self.exports.render.as_ref()
     }
 
-    /// The index of `invoke`, or of `activate` or `deactivate`.
-    pub(crate) fn export(&self, lifecycle: Option<bool>) -> &ComponentExportIndex {
-        match lifecycle {
-            None => &self.exports.invoke,
-            Some(true) => &self.exports.activate,
-            Some(false) => &self.exports.deactivate,
+    /// The index of `invoke`.
+    pub(crate) fn invoke(&self) -> &ComponentExportIndex {
+        &self.exports.invoke
+    }
+
+    /// The index of a lifecycle export: none for `upgrade` and `uninstall`
+    /// before SDK 0.7.
+    pub(crate) fn lifecycle(&self, which: Lifecycle) -> Option<&ComponentExportIndex> {
+        let schema = self.exports.schema.as_ref();
+        match which {
+            Lifecycle::Activate => Some(&self.exports.activate),
+            Lifecycle::Deactivate => Some(&self.exports.deactivate),
+            Lifecycle::Upgrade => schema.map(|(upgrade, _)| upgrade),
+            Lifecycle::Uninstall => schema.map(|(_, uninstall)| uninstall),
         }
     }
 

@@ -323,7 +323,7 @@ fn signed(bytes: &[u8], seed: u8, comment: &str) -> Vec<u8> {
     Key(seed).sign(bytes, &comment).into_bytes()
 }
 
-const CLAIM: &str = "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.6 sha256=%sha% signed=1";
+const CLAIM: &str = "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.7 sha256=%sha% signed=1";
 
 #[test]
 fn installs_a_signed_package_with_its_origin() {
@@ -381,15 +381,15 @@ fn refuses_a_package_its_signature_does_not_vouch_for() {
     let version = signed(&bytes, 7, &CLAIM.replace("0.1.0", "0.1.1"));
     assert_eq!(
         refused(&version),
-        "its signature is for hyscribe-test 0.1.1 of SDK 0.6"
+        "its signature is for hyscribe-test 0.1.1 of SDK 0.7"
     );
-    let sdk = signed(&bytes, 7, &CLAIM.replace("sdk=0.6", "sdk=0.2"));
+    let sdk = signed(&bytes, 7, &CLAIM.replace("sdk=0.7", "sdk=0.2"));
     assert_eq!(
         refused(&sdk),
         "its signature is for hyscribe-test 0.1.0 of SDK 0.2"
     );
     let id = signed(&bytes, 7, &CLAIM.replace("id=hyscribe-test", "id=other"));
-    assert_eq!(refused(&id), "its signature is for other 0.1.0 of SDK 0.6");
+    assert_eq!(refused(&id), "its signature is for other 0.1.0 of SDK 0.7");
     assert!(!plugins.exists() && !packages.exists());
 }
 
@@ -422,4 +422,54 @@ fn a_revoked_plugin_does_not_load() {
     assert_eq!(load(), unread);
     fs::remove_file(folder.join(origin::FILE)).unwrap();
     assert_eq!(load(), None, "installed before ADR 0024");
+}
+
+/// `upgraded.txt` names a version and a line break, read strictly; an
+/// update keeps it, so the new version upgrades from the old.
+#[test]
+fn upgraded_names_the_version_that_last_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let folder = plugins.join("hyscribe-test");
+    assert_eq!(upgraded(&folder), Ok(None));
+    mark_upgraded(&folder, "0.1.0").unwrap();
+    assert_eq!(fs::read(folder.join(UPGRADED)).unwrap(), b"0.1.0\n");
+    assert_eq!(upgraded(&folder), Ok(Some("0.1.0".into())));
+    let newer = MANIFEST.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    install((&plugins, &packages), &package(&newer), Vouch::Unsigned).unwrap();
+    assert_eq!(upgraded(&folder), Ok(Some("0.1.0".into())));
+    let unread = format!("{} does not read", folder.join(UPGRADED).display());
+    for bytes in [&b"0.1.0"[..], b"0 1\n", b"\xff\n", b"\n", &[b'1'; 70]] {
+        fs::write(folder.join(UPGRADED), bytes).unwrap();
+        assert_eq!(upgraded(&folder), Err(unread.clone()));
+    }
+    fs::remove_file(folder.join(UPGRADED)).unwrap();
+    fs::create_dir(folder.join(UPGRADED)).unwrap();
+    assert!(
+        upgraded(&folder)
+            .unwrap_err()
+            .starts_with(&folder.join(UPGRADED).display().to_string())
+    );
+    assert!(mark_upgraded(&dir.path().join("gone"), "0.1.0").is_err());
+}
+
+/// A plugin whose own tables another installed plugin owns is refused.
+#[test]
+fn refuses_a_plugin_owning_anothers_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("hyscribe-test/hyscribe-test.php", "other/other.php");
+    let refused = install((&plugins, &packages), &package(&other), Vouch::Unsigned);
+    assert_eq!(
+        refused,
+        Err("ext_log is already hyscribe-test's own table".into())
+    );
+    let unowned = other.replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+    install((&plugins, &packages), &package(&unowned), Vouch::Unsigned).unwrap();
+    // Its own update clashes with nothing.
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
 }

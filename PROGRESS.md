@@ -253,6 +253,8 @@ Done 2026-11-24 (ADR 0008 amendment): the post editor's publish panel shows the 
 
 Done 2026-11-24 (ADR 0008 amendment): hs-admin's footer credits HyScaler with a link, as the attribution `NOTICE` asks (admin footer only); the admin goldens that hold a footer are re-recorded.
 
+Done 2026-12-01: extensions' shortcodes, `the_content` filters and stylesheets reach real page views, as the Contact Form 7 port needs: `do_shortcode()` at 11 hands an extension's registered tags to its callback (`wptexturize()`, `shortcode_unautop()` and the excerpt's `strip_shortcodes()` know them too), the REST API's `content.rendered`, `description.rendered` and the excerpt run the extensions' `the_content` callbacks among core's, a style with dependencies is registered, and a block theme's head prints the stylesheets extensions enqueue on `wp_enqueue_scripts`; matched against PHP by `reference/plugins/content-golden.sh`. Left: enqueuing a style that needs another, and the extensions' tags in other texturized text.
+
 Done 2026-12-01: the switch-back suite passes again on both fixtures: its data checks run without the test plugin, whose `the_content` filter and rewrite rules came after HyScribe's REST answers and stored rules, and the REST image attached to the post dated 2026-11-01 is looked for in that month's folder, as PHP files it.
 
 Done 2026-11-30: uploads and multipart forms over 4 MiB are served up to `UPLOAD_MAX_SIZE` (the outer body read no longer caps every body at 4 MiB; each route bounds its body as it reads, an upload waits at most `REQUEST_TIME_LIMIT` for its turn); the extension host's tests whose subject is not time run with budgets a loaded machine cannot exhaust, and the REST replays mask the next tick's nonce a response sends.

@@ -238,6 +238,23 @@ impl Request {
             .call(ext, callback, tag, &args, Registered::Shortcode(tag))
     }
 
+    /// The shortcode tags of the extensions that are not disabled, in load
+    /// order then as added, each once, but those an extension removed for
+    /// the request.
+    pub fn shortcode_tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = Vec::new();
+        let list = self.0.extensions.list.iter().enumerate();
+        for (ext, extension) in list.filter(|(_, extension)| !extension.disabled()) {
+            let removed = self.0.removed_shortcodes(ext);
+            for (tag, _) in extension.shortcodes() {
+                if !removed.contains(tag) && !tags.contains(tag) {
+                    tags.push(tag.clone());
+                }
+            }
+        }
+        tags
+    }
+
     /// A block's `render_callback`: `( $attributes, $content, $block )`.
     pub fn block(&self, ext: usize, block: usize, args: [Value; 3]) -> Option<Value> {
         let extension = self.0.extensions.list.get(ext)?;
@@ -416,6 +433,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
         lock(&self.0.core_removed).contains(&(hook.to_string(), function.to_string(), priority))
     }
 
+    fn shortcode_tags(&self) -> Vec<String> {
+        Request::shortcode_tags(self)
+    }
+
+    fn shortcode(&self, tag: &str, attr: Value, content: Value) -> Option<Value> {
+        Request::shortcode(self, tag, attr, content)
+    }
+
     fn printing(
         &self,
         hook: &str,
@@ -479,6 +504,16 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// The shortcodes extension `ext` removed in the request; none while it
+    /// runs, as its instance is held.
+    fn removed_shortcodes(&self, ext: usize) -> BTreeSet<String> {
+        let slot = self.slots.get(ext).and_then(|slot| slot.try_lock().ok());
+        let state = slot.as_deref().and_then(|slot| slot.as_ref());
+        state
+            .map(|(store, _)| store.data().removed_shortcodes.clone())
+            .unwrap_or_default()
     }
 
     /// `get_query_var( $name )`.

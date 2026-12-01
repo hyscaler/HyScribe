@@ -316,40 +316,54 @@ fn phpass(password: &[u8], hash: &[u8]) -> bool {
 
 /// `wp_salt( $scheme )` for `auth`, `secure_auth`, `logged_in` and `nonce`:
 /// its key and salt constants unless empty, shared or the placeholder, else
+/// `SECRET_KEY` and for `auth` `SECRET_SALT` under the same rules, else
 /// their options; `None` where WordPress would store new ones.
 pub fn wp_salt(
     scheme: &str,
     constants: &[(&str, &[u8])],
     option: impl Fn(&str) -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
-    let truthy = |value: &[u8]| !value.is_empty() && value != b"0";
-    let usable = |value: &[u8]| {
-        truthy(value)
-            && value != b"put your unique phrase here"
-            && constants.iter().filter(|(_, v)| *v == value).count() < 2
-    };
-    let part = |name: String| {
-        let constant = constants
-            .iter()
-            .find(|(n, v)| *n == name && usable(v))
-            .map(|(_, v)| v.to_vec());
+    let scheme = scheme.to_ascii_uppercase();
+    let secret_salt = (scheme == "AUTH")
+        .then(|| usable(constants, "SECRET_SALT"))
+        .flatten();
+    let part = |name: String, secret: Option<&[u8]>| {
+        let constant = usable(constants, &name).or(secret).map(<[u8]>::to_vec);
         constant.or_else(|| option(&name.to_ascii_lowercase()).filter(|v| truthy(v)))
     };
-    let scheme = scheme.to_ascii_uppercase();
     Some(
         [
-            part(format!("{scheme}_KEY"))?,
-            part(format!("{scheme}_SALT"))?,
+            part(format!("{scheme}_KEY"), secret_key(constants))?,
+            part(format!("{scheme}_SALT"), secret_salt)?,
         ]
         .concat(),
     )
 }
 
+/// PHP's truth of a string.
+fn truthy(value: &[u8]) -> bool {
+    !value.is_empty() && value != b"0"
+}
+
+/// The constant `name` where `wp_salt()` takes it: set, true to PHP, not
+/// the placeholder and not the value of another key or salt.
+fn usable<'a>(constants: &[(&str, &'a [u8])], name: &str) -> Option<&'a [u8]> {
+    let (_, value) = constants.iter().find(|(n, _)| *n == name)?;
+    let shared = constants.iter().filter(|(_, v)| v == value).count() > 1;
+    (truthy(value) && *value != b"put your unique phrase here" && !shared).then_some(*value)
+}
+
+/// `SECRET_KEY` where `wp_salt()` takes it, before the `secret_key` option.
+pub fn secret_key<'a>(constants: &[(&str, &'a [u8])]) -> Option<&'a [u8]> {
+    usable(constants, "SECRET_KEY")
+}
+
 /// The schemes whose salts sign the login cookies and the nonces.
 pub const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
 
-/// `wp_salt( $scheme )` for a plugin's own scheme: `key`, the site's
-/// `secret_key`, then the scheme's HMAC under it. `None` for a core scheme.
+/// `wp_salt( $scheme )` for a plugin's own scheme: `key` ([`secret_key`],
+/// else the `secret_key` option), then the scheme's HMAC under it. `None`
+/// for a core scheme.
 pub fn plugin_salt(scheme: &[u8], key: &[u8]) -> Option<Vec<u8>> {
     let core = CORE_SCHEMES.iter().any(|core| core.as_bytes() == scheme);
     (!core).then(|| [key, hash_hmac_md5(scheme, key).as_bytes()].concat())

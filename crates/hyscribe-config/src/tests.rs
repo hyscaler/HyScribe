@@ -278,6 +278,7 @@ fn reads_every_key() {
         ("WP_SITEURL", "https://example.test/wp"),
         ("AUTH_KEY", "a"),
         ("NONCE_SALT", "z"),
+        ("SECRET_KEY", "sk"),
         ("REST_PUBLIC_USERS", "off"),
         ("AUTHOR_ARCHIVES", "on"),
         ("HTTP_OUTBOUND", "on"),
@@ -321,7 +322,8 @@ fn reads_every_key() {
         config.salts,
         vec![
             ("AUTH_KEY", Secret::new("a")),
-            ("NONCE_SALT", Secret::new("z"))
+            ("NONCE_SALT", Secret::new("z")),
+            ("SECRET_KEY", Secret::new("sk"))
         ]
     );
     assert!(!config.rest_public_users);

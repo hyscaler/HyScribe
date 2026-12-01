@@ -77,6 +77,8 @@ pub(super) trait Acting: ActionSite {
     fn create_nonce(&self, action: &str) -> String;
     /// The capability constants of the configuration.
     fn constants(&self) -> Constants;
+    /// The configured `SECRET_KEY` where `wp_salt()` takes it.
+    fn secret_key(&self) -> Option<hyscribe_config::Secret>;
     /// `wp_verify_nonce( $nonce, $action )`: 1 for this tick's, 2 for the
     /// tick before's, else 0.
     fn nonce_state(&self, nonce: &[u8], action: &str) -> u8;
@@ -107,6 +109,9 @@ impl Acting for Admin<'_> {
     }
     fn constants(&self) -> Constants {
         self.site.constants
+    }
+    fn secret_key(&self) -> Option<hyscribe_config::Secret> {
+        self.site.secret_key()
     }
     fn comment_url(&self, id: u64) -> String {
         let comment = hyscribe_admin::comments::CommentsSite::parent_comment(self, id);

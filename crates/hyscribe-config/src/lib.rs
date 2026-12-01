@@ -31,6 +31,11 @@ pub const SALT_KEYS: [&str; 8] = [
     "NONCE_SALT",
 ];
 
+/// The key and salt `wp_salt()` falls back on, which `wp-config.php` may
+/// define and the setup never generates: `SECRET_KEY` signs plugins' own
+/// schemes before the `secret_key` option.
+pub const SECRET_KEYS: [&str; 2] = ["SECRET_KEY", "SECRET_SALT"];
+
 /// A validated `$table_prefix`: letters, digits and underscores only, the
 /// rule `wp-settings.php` applies. Nothing else can be built, so the prefix
 /// is safe to put into SQL.
@@ -536,6 +541,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
 
     let salts = SALT_KEYS
         .iter()
+        .chain(&SECRET_KEYS)
         .filter_map(|&key| get(key).map(|value| (key, Secret::new(value))))
         .collect();
 

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
-use hyscribe_config::Constants;
+use hyscribe_config::{Constants, Secret};
 use hyscribe_db::{DbError, PostFields, Write, Writer};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
@@ -134,6 +134,8 @@ pub(crate) struct Posting {
     pub(crate) home: String,
     pub(crate) admin: String,
     pub(crate) constants: Constants,
+    /// The configured `SECRET_KEY` where `wp_salt()` takes it.
+    pub(crate) secret: Option<Secret>,
 }
 
 impl Posting {
@@ -257,8 +259,9 @@ fn secret_key(stored: Option<Value>, generate: &Draw) -> Result<(Vec<u8>, bool),
 /// The site an extension's host calls reach, once their grants are
 /// checked: where their database calls run, how they fetch, what the
 /// active theme's calls answer from, the admin page's settings fields,
-/// who asks, how they mail, who an action's posts are written as and the
-/// request's superglobals.
+/// who asks, how they mail, who an action's posts are written as, the
+/// request's superglobals and the configured `SECRET_KEY` where
+/// `wp_salt()` takes it.
 struct Live(
     Through,
     Option<Outbound>,
@@ -268,6 +271,7 @@ struct Live(
     Option<Mailing>,
     Option<Posting>,
     Arc<Held>,
+    Option<Secret>,
 );
 
 /// `$postarr`'s fields as `wp_insert_post()` writes them, unslashed, and its
@@ -518,15 +522,22 @@ impl Live {
 
 impl Live {
     /// `wp_hash( $data, $scheme )` with a plugin's scheme: `wp_salt()` derives
-    /// its salt from the `secret_key` option, drawn and stored when it is not set.
+    /// its salt from `SECRET_KEY`, else the `secret_key` option, drawn and
+    /// stored when it is not set.
     fn wp_hash(&self, data: &[u8], scheme: &str, generate: &Draw) -> Result<Value, String> {
         use hyscribe_ext::Site as _;
-        let stored = self.get_option("secret_key")?;
-        let (key, new) = secret_key(stored, generate)?;
-        if new {
-            // `update_site_option()` stores it out of the autoloaded options.
-            self.update_option("secret_key", Value::String(key.clone()), Some(false))?;
-        }
+        let key = match &self.8 {
+            Some(key) => key.expose().as_bytes().to_vec(),
+            None => {
+                let stored = self.get_option("secret_key")?;
+                let (key, new) = secret_key(stored, generate)?;
+                if new {
+                    // `update_site_option()` stores it out of the autoloaded options.
+                    self.update_option("secret_key", Value::String(key.clone()), Some(false))?;
+                }
+                key
+            }
+        };
         let salt = hyscribe_auth::plugin_salt(scheme.as_bytes(), &key).ok_or(UNSERVED)?;
         let hash = hyscribe_phpser::hash_hmac_md5(data, &salt);
         Ok(Value::String(hash.into_bytes()))
@@ -1051,6 +1062,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             Some(Mailing(site.mailer.clone(), Handle::current())),
             None,
             superglobals.clone(),
+            site.secret_key(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -1124,6 +1136,7 @@ impl Acted {
         posting: Posting,
     ) -> Result<Acted, E> {
         let (sender, jobs) = mpsc::channel(1);
+        let secret = posting.secret.clone();
         let live = Live(
             Through::Action(sender.clone()),
             None,
@@ -1133,6 +1146,7 @@ impl Acted {
             None,
             Some(posting),
             Arc::default(),
+            secret,
         );
         let request = make(Arc::new(live))?;
         Ok(Acted {

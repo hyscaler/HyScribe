@@ -69,7 +69,8 @@ $run = static fn( ...$args ) => shell_exec( implode( ' ', array_map( 'escapeshel
 
 $names = array( 'AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT', 'LOGGED_IN_SALT', 'NONCE_SALT' );
 $all   = array_combine( $names, array_map( static fn( $n ) => strtolower( $n ) . ' value', $names ) );
-$cases = array(
+$options = array_combine( array_map( 'strtolower', $names ), array_map( static fn( $n ) => 'stored ' . strtolower( $n ), $names ) );
+$cases   = array(
 	array( $all, array() ),
 	array( array( 'AUTH_KEY' => 'k', 'AUTH_SALT' => 's' ), array() ),
 	array( array( 'AUTH_KEY' => 'put your unique phrase here' ) + $all, array( 'auth_key' => 'stored key' ) ),
@@ -86,6 +87,11 @@ $cases = array(
 	array( array(), array() ),
 	array( array( 'SECURE_AUTH_KEY' => 'k', 'AUTH_SALT' => 's' ), array( 'auth_key' => 'other' ) ),
 	array( array( 'NONCE_KEY' => 'nk' ), array( 'nonce_salt' => 'ns', 'logged_in_key' => 'lk', 'logged_in_salt' => 'ls' ) ),
+	// SECRET_KEY, and SECRET_SALT for auth, stand in for an unusable key or salt.
+	array( array( 'SECRET_KEY' => 'secret key value', 'SECRET_SALT' => 'secret salt value' ), $options ),
+	array( array( 'SECRET_KEY' => 'auth_key value', 'SECRET_SALT' => 'secret salt value' ) + $all, $options ),
+	array( array( 'SECRET_KEY' => 'put your unique phrase here', 'SECRET_SALT' => '0' ), $options ),
+	array( array( 'AUTH_KEY' => 'put your unique phrase here', 'SECRET_KEY' => 'sk' ), array_slice( $options, 4 ) ),
 );
 foreach ( $cases as list( $constants, $options ) ) {
 	foreach ( array( 'auth', 'secure_auth', 'logged_in', 'nonce' ) as $scheme ) {
@@ -105,6 +111,14 @@ $plugin = array(
 	array( 'wpcf7_submission', array(), array() ),
 	array( 'wpcf7_submission', $all, array( 'secret_key' => '0' ) ),
 	array( 'wpcf7_submission', $all, array( 'secret_key' => '' ) ),
+	// SECRET_KEY, under the rules of the keys and salts, before the option.
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => 'secret key value' ), $stored ),
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => 'secret key value' ), array() ),
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => 'nonce_salt value' ) + $all, $stored ),
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => 'put your unique phrase here' ), $stored ),
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => '0' ), array() ),
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => '' ), $stored ),
+	array( 'wpcf7_submission', array( 'SECRET_KEY' => 'k', 'SECRET_SALT' => 'k' ), $stored ),
 );
 foreach ( $plugin as list( $scheme, $constants, $options ) ) {
 	$out = $run( json_encode( (object) $constants ), json_encode( (object) $options ), $scheme );

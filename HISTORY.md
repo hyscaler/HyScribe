@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: Extensions' shortcodes and styles on real page views
+
+- With the Contact Form 7 port active, a page holding its shortcode printed it as written, and its `wp_enqueue_scripts` callback answered "not served"; the port's own tests passed on the SDK's test host, which calls a shortcode directly
+- `do_shortcode()` knew core's tags only, as did `wptexturize()` and `shortcode_unautop()` before it, which curled the quotes of the shortcode's attributes. The extensions' tags are now registered after core's, each handed to the last extension that added it with PHP's arguments (the attributes always an array since WordPress 6.x, the content empty for a tag without a closing one), and a callback that faults leaves the shortcode as written and counts as the extension's fault
+- The REST API rendered `content.rendered` and `description.rendered` with core's callbacks only, and the excerpt likewise; all three now run `the_content` with the extensions' callbacks among core's, as `apply_filters()` does
+- The style registration refused a stylesheet with dependencies (the port's RTL stylesheet), and a block theme's page refused every extension stylesheet. Both are served now: PHP prints those enqueued on `wp_enqueue_scripts` after core's styles and before the theme's own, recorded by `reference/plugins/content-golden.sh`; enqueuing a style that needs another stays not served
+
 ## 2026-12-01: The switch-back suite after the test plugin's new hooks and the month's turn
 
 - The suite failed on `development` for three reasons in the suite itself; HyScribe wrote what PHP writes in each case

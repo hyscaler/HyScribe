@@ -15,9 +15,10 @@ use crate::autop::wpautop;
 use crate::blocks::Block;
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::prepared;
-use crate::formatting::{CORE_SHORTCODE_TAGS, capital_p_dangit, contains, wptexturize};
+use crate::formatting::{capital_p_dangit, contains, wptexturize};
 use crate::post::{the_title, wp_post};
 use crate::shortcode::shortcode_unautop;
+use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::{Renderer, replace, site_smilies};
@@ -95,13 +96,18 @@ impl Renderer<'_> {
         filtered
     }
 
-    /// The `the_content` filters on `content`, `]]>` escaped first: core's
-    /// callbacks by priority, with those extensions added among them.
+    /// The `the_content` filters on `content`, `]]>` escaped first.
     pub(crate) fn the_content_filters(&mut self, content: &[u8]) -> Vec<u8> {
         let content = replace(content, b"]]>", b"]]&gt;");
+        self.apply_the_content(&content, &THE_CONTENT_PRIORITIES)
+    }
+
+    /// `apply_filters( 'the_content', $content )`: core's callbacks at
+    /// `priorities` in order, with those extensions added among them.
+    pub(crate) fn apply_the_content(&mut self, content: &[u8], priorities: &[i32]) -> Vec<u8> {
         let (mut stage, mut blocks) = (0, false);
         let mut run = |upto: Option<i32>, mut value: Vec<u8>| {
-            while let Some(&priority) = THE_CONTENT_PRIORITIES.get(stage) {
+            while let Some(&priority) = priorities.get(stage) {
                 if upto.is_some_and(|upto| priority > upto) {
                     break;
                 }
@@ -109,13 +115,13 @@ impl Renderer<'_> {
                     // `WP_Embed::autoembed()` runs before `do_blocks()`.
                     8 => self.autoembed(&value),
                     9 => self.do_blocks(&value, &mut blocks),
-                    _ => self.content_stage(priority, &value, !blocks, true),
+                    _ => self.content_stage(priority, &value, !blocks),
                 };
                 stage += 1;
             }
             value
         };
-        let filtered = hooks::apply_filters_core("the_content", content, &mut run);
+        let filtered = hooks::apply_filters_core("the_content", content.to_vec(), &mut run);
         // `_restore_wpautop_hook()` puts wpautop() back last, for the content after.
         self.autop_restored |= blocks;
         filtered
@@ -135,20 +141,9 @@ impl Renderer<'_> {
         rendered
     }
 
-    /// The `the_content` filters after `do_blocks()`; `wpautop()` only with
-    /// `autop`, `wp_filter_content_tags()` only with `tags` (excerpts unhook
-    /// it).
-    pub(crate) fn content_filters(&mut self, content: &[u8], autop: bool, tags: bool) -> Vec<u8> {
-        let mut content = content.to_vec();
-        for priority in [10, 11, 12, 20] {
-            content = self.content_stage(priority, &content, autop, tags);
-        }
-        content
-    }
-
     /// The callbacks core adds to `the_content` at `priority` from 10 on,
     /// but those an extension took off.
-    fn content_stage(&mut self, priority: i32, content: &[u8], autop: bool, tags: bool) -> Vec<u8> {
+    fn content_stage(&mut self, priority: i32, content: &[u8], autop: bool) -> Vec<u8> {
         let site = self.context.site;
         let autop = autop && !hooks::core_removed("the_content", "wpautop", priority);
         let autop_restored = self.autop_restored;
@@ -163,12 +158,14 @@ impl Renderer<'_> {
         let off = |function: &str| hooks::core_removed("the_content", function, priority);
         match priority {
             10 => {
+                let registered = Tags::now();
+                let registered = registered.all();
                 let content = unless(off("wptexturize"), content, |text| {
-                    wptexturize(&text, &CORE_SHORTCODE_TAGS)
+                    wptexturize(&text, &registered)
                 });
                 let content = autop_at(false, content);
                 let content = unless(off("shortcode_unautop"), content, |text| {
-                    shortcode_unautop(&text, &CORE_SHORTCODE_TAGS)
+                    shortcode_unautop(&text, &registered)
                 });
                 let content = match self.attachment.clone() {
                     Some(post) => {
@@ -203,7 +200,7 @@ impl Renderer<'_> {
                     done
                 })
             }
-            12 => unless(off("wp_filter_content_tags") || !tags, content, |text| {
+            12 => unless(off("wp_filter_content_tags"), content, |text| {
                 wp_filter_content_tags(site, &self.context.loading, &text)
             }),
             _ => unless(off("convert_smilies"), content, |text| {
@@ -222,7 +219,7 @@ fn unless(removed: bool, content: Vec<u8>, run: impl FnOnce(Vec<u8>) -> Vec<u8>)
 /// The priorities at which core adds callbacks to `the_content`: `autoembed`
 /// at 8, `do_blocks` at 9, the formatting at 10, `do_shortcode` at 11,
 /// `wp_filter_content_tags` at 12 and `convert_smilies` at 20.
-const THE_CONTENT_PRIORITIES: [i32; 6] = [8, 9, 10, 11, 12, 20];
+pub(crate) const THE_CONTENT_PRIORITIES: [i32; 6] = [8, 9, 10, 11, 12, 20];
 
 /// `get_the_content()` for the main loop's post: the password form for a
 /// protected post, else the requested page of the content, whole on a

@@ -581,3 +581,43 @@ fn filters_with_core_callbacks_run_the_extensions_among_them() {
         10
     )));
 }
+
+/// One extension's shortcode `ext`, answering its arguments.
+struct Shortcodes;
+
+impl Dispatch for Shortcodes {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn shortcode_tags(&self) -> Vec<String> {
+        vec!["ext".into()]
+    }
+
+    fn shortcode(&self, tag: &str, attr: Value, content: Value) -> Option<Value> {
+        let args = [text(tag), attr, content];
+        (tag == "ext").then(|| Value::Array((0..).map(Key::Int).zip(args).collect()))
+    }
+}
+
+#[test]
+fn shortcodes_reach_the_extension_that_added_them() {
+    let ask = || (shortcode_tags(), shortcode("ext", text("a"), text("c")));
+    assert_eq!(ask(), (Vec::new(), None));
+    let (_, dispatch) = fixed(Value::Null);
+    assert_eq!(scoped(&dispatch, ask), (Vec::new(), None));
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Shortcodes);
+    let (tags, answer) = scoped(&dispatch, ask);
+    assert_eq!(tags, ["ext"]);
+    assert_eq!(answer, Some(texts(&["ext", "a", "c"])));
+    assert_eq!(
+        scoped(&dispatch, || shortcode("other", Value::Null, Value::Null)),
+        None
+    );
+}

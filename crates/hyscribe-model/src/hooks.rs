@@ -62,6 +62,16 @@ pub trait Dispatch: Send + Sync {
     fn core_removed(&self, _hook: &str, _function: &str, _priority: i32) -> bool {
         false
     }
+    /// The shortcode tags extensions added and still have, in the order added.
+    fn shortcode_tags(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// `call_user_func( $shortcode_tags[ $tag ], $attr, $content, $tag )` of
+    /// an extension's tag: its answer, `None` when its callback was not run
+    /// or did not answer.
+    fn shortcode(&self, _tag: &str, _attr: Value, _content: Value) -> Option<Value> {
+        None
+    }
 }
 
 /// A callback core adds to an action that prints, at its priority, before
@@ -330,6 +340,19 @@ pub fn apply_filters_core(
 /// `priority` with `remove_filter()`.
 pub fn core_removed(hook: &str, function: &str, priority: i32) -> bool {
     current().is_some_and(|dispatch| dispatch.core_removed(hook, function, priority))
+}
+
+/// The shortcode tags extensions added, as [`Dispatch::shortcode_tags`] says.
+pub fn shortcode_tags() -> Vec<String> {
+    current()
+        .map(|dispatch| dispatch.shortcode_tags())
+        .unwrap_or_default()
+}
+
+/// What an extension's callback of shortcode `tag` answers, as
+/// [`Dispatch::shortcode`] says.
+pub fn shortcode(tag: &str, attr: Value, content: Value) -> Option<Value> {
+    current().and_then(|dispatch| dispatch.shortcode(tag, attr, content))
 }
 
 /// The actions fired, by name, for tests to read.

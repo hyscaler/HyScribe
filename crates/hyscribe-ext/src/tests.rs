@@ -1056,6 +1056,8 @@ fn chains_interleave_extensions_by_priority() -> Result<(), Fault> {
     let loaded = load(&["ext", "ext-b"], Limits::default())?;
     let site = TestSite::new();
     let request = loaded.request(&site);
+    // Both add `ext`, which is listed once.
+    assert_eq!(request.shortcode_tags(), ["ext"]);
     assert_eq!(
         request.filter("ext_chain", text("y"), &[]),
         text("y1@ext1@ext-b2@ext2@ext-b")
@@ -1115,13 +1117,16 @@ fn a_run_of_other_extensions_is_one_step() -> Result<(), Fault> {
 fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
+    assert_eq!(request.shortcode_tags(), ["ext"]);
     assert_eq!(
         round(&request, "ext_remove"),
         r#"[true, false, false, true, false, false] Text("x2@ext")"#
     );
     assert_eq!(request.filter("ext_chain", text("y"), &[]), text("y2@ext"));
     assert_eq!(request.shortcode("ext", Value::Null, Value::Null), None);
+    assert!(request.shortcode_tags().is_empty());
     let next = loaded.request(&TestSite::new());
+    assert_eq!(next.shortcode_tags(), ["ext"]);
     assert_eq!(
         next.filter("ext_chain", text("y"), &[]),
         text("y1@ext2@ext")
@@ -1136,9 +1141,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     let atts = Value::Array(vec![(Key::String("id".into()), Value::Int(5))]);
     assert_eq!(
         request.shortcode("ext", atts, text("inner")),
-        Some(text(
-            r#"[[Json("{\"id\":5}"), Text("inner"), Text("ext")]]"#
-        ))
+        Some(text(r#"<b class="ext-code">{"id":5}|"inner"|"ext"</b>"#))
     );
     assert_eq!(request.shortcode("gallery", Value::Null, Value::Null), None);
     assert_eq!(
@@ -1295,7 +1298,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     assert_eq!(request.filter("the_content", text("x"), &[]), text("x"));
     assert_eq!(request.reports(), Vec::new());
     assert_eq!(request.activate(0), Err(Fault::Disabled));
-    assert!(request.routes().is_empty());
+    assert!(request.routes().is_empty() && request.shortcode_tags().is_empty());
     assert!(request.rules().is_empty() && request.query_vars().is_empty());
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {

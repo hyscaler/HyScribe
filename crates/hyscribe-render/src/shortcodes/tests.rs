@@ -549,3 +549,53 @@ fn an_extension_filters_the_content_among_core_s_callbacks() {
         assert_ne!(built(&removed, content), built(&[], content), "{function}");
     }
 }
+
+/// An extension's shortcodes: `ext` answering what it is handed, `gallery`
+/// in core's place, `mute` not answering.
+struct Extension;
+
+impl hyscribe_model::hooks::Dispatch for Extension {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+
+    fn shortcode_tags(&self) -> Vec<String> {
+        ["ext", "gallery", "mute"].map(String::from).to_vec()
+    }
+
+    fn shortcode(&self, tag: &str, attr: Value, content: Value) -> Option<Value> {
+        let count = attr.as_array().map_or(0, |attr| attr.len());
+        let content = String::from_utf8_lossy(&content.to_php_string()).into_owned();
+        let answer = format!("({count}|{content})").into_bytes();
+        match tag {
+            "ext" => Some(Value::String(answer)),
+            "gallery" => Some(Value::Int(7)),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn extensions_answer_the_tags_they_added() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let mut renderer = Renderer::new(&theme, &Bare, &request);
+    renderer.context.post_id = Some(1);
+    let text = b"[ext a=\"1\" b='2']in[/ext] [ext /] [gallery][audio] [mute x] [[ext]]";
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Extension);
+    let out = hyscribe_model::hooks::scoped(&dispatch, || renderer.the_content_filters(text));
+    assert_eq!(
+        String::from_utf8(out).unwrap().trim(),
+        "<p>(2|in) (0|) 7 [mute x] [ext]</p>"
+    );
+    // Without the extension its tags stay as written.
+    let out = renderer.the_content_filters(b"[ext] [mute]");
+    assert_eq!(out.trim_ascii(), b"<p>[ext] [mute]</p>");
+}

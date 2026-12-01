@@ -222,8 +222,6 @@ struct Page {
     hole: String,
     /// Whether a block theme's template is rendering.
     blocks: Mutex<bool>,
-    /// A block theme's page, whose head prints no extension's styles yet.
-    block_theme: bool,
     viewer: Option<Arc<Viewer>>,
 }
 
@@ -563,11 +561,11 @@ impl Theme {
         Ok(Value::String(printed))
     }
 
-    /// `wp_register_style()` of the extension `slug`, a stylesheet that
-    /// depends on nothing, or `wp_register_script()` with `in_footer`.
+    /// `wp_register_style()` of the extension `slug`, or
+    /// `wp_register_script()` with `in_footer`.
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         let mut state = lock(&self.0);
-        if asset.kind == AssetKind::Style && asset.deps.is_empty() {
+        if asset.kind == AssetKind::Style {
             state.assets.push((slug.into(), asset.clone()));
             return Ok(());
         }
@@ -576,9 +574,6 @@ impl Theme {
             "" | "false" => false,
             _ => return Err(UNSERVED.into()),
         };
-        if asset.kind == AssetKind::Style {
-            return Err(UNSERVED.into());
-        }
         if state.scripts.needs_itself(&asset.handle, &asset.deps) {
             return Err(format!("{} would need itself", asset.handle));
         }
@@ -597,9 +592,9 @@ impl Theme {
         Ok(())
     }
 
-    /// `wp_enqueue_style()` of a style an extension registered, on a
-    /// classic theme's page, or `wp_enqueue_script()`, on any page; as in
-    /// PHP, a handle no one registered prints nothing.
+    /// `wp_enqueue_style()` of a style an extension registered that needs
+    /// no other, or `wp_enqueue_script()`; as in PHP, a handle no one
+    /// registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
         let page = state.page.clone().ok_or(NO_PAGE)?;
@@ -607,13 +602,13 @@ impl Theme {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
-        if page.block_theme {
-            return Err(UNSERVED.into());
-        }
         let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
         let Some((slug, asset)) = found.cloned() else {
             return Ok(());
         };
+        if !asset.deps.is_empty() {
+            return Err(UNSERVED.into());
+        }
         let after = state.inline.iter().filter(|(h, _)| h == handle);
         let after = after.map(|(_, css)| css.clone()).collect();
         let siteurl = page.site.option("siteurl");
@@ -678,6 +673,13 @@ impl Theme {
         } else {
             scripts.print_head_scripts(&urls)
         }
+    }
+
+    /// The stylesheets the extensions enqueued on the page, in order.
+    pub(crate) fn styles(&self) -> Vec<Link> {
+        let page = lock(&self.0).page.clone();
+        page.map(|page| lock(&page.enqueued).links())
+            .unwrap_or_default()
     }
 
     /// An extension's `context` call (SDK 0.6) on the page being rendered,
@@ -809,19 +811,9 @@ impl Theme {
     /// it until [`Theme::end`].
     pub(crate) fn begin(
         &self,
-        page: (&Arc<Site>, &Request),
-        files: &[TemplateFile],
-        styles: (&DocumentTitle, Option<Arc<GlobalStyles>>),
-    ) {
-        self.start(page, files, styles, false);
-    }
-
-    fn start(
-        &self,
         (site, request): (&Arc<Site>, &Request),
         files: &[TemplateFile],
         (title, global): (&DocumentTitle, Option<Arc<GlobalStyles>>),
-        block_theme: bool,
     ) {
         let theme = (site.option("template"), site.option("stylesheet"));
         let progress = Progress {
@@ -841,7 +833,6 @@ impl Theme {
             enqueued: Mutex::default(),
             hole: format!("<!-- {} -->", hyscribe_render::head::embed_secret()),
             blocks: Mutex::new(false),
-            block_theme,
             viewer,
         }));
     }
@@ -850,7 +841,7 @@ impl Theme {
     /// rendering until [`Theme::rendered`]: the extensions' `context` calls
     /// answer over it until [`Theme::finish`].
     pub(crate) fn begin_blocks(&self, page: (&Arc<Site>, &Request), title: &DocumentTitle) {
-        self.start(page, &[], (title, None), true);
+        self.begin(page, &[], (title, None));
         self.set_blocks(true);
     }
 

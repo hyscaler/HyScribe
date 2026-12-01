@@ -12,8 +12,9 @@ use crate::blocks::{Block, parse_blocks};
 use crate::content::{get_the_content, replace_insecure_home_url};
 use crate::content_tags::wp_filter_content_tags;
 use crate::core_blocks::{prepared, render};
-use crate::formatting::{CORE_SHORTCODE_TAGS, contains, convert_chars, wptexturize};
+use crate::formatting::{contains, convert_chars, wptexturize};
 use crate::shortcode::strip_shortcodes;
+use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
 use crate::template::{Renderer, replace, site_smilies};
 use crate::theme::Theme;
@@ -59,7 +60,7 @@ impl Renderer<'_> {
     pub(crate) fn the_excerpt_filtered(&mut self, post: &Post, length: i64) -> Vec<u8> {
         let excerpt = self.excerpt(post, length, EXCERPT_MORE);
         let site = self.context.site;
-        let excerpt = wptexturize(&excerpt, &CORE_SHORTCODE_TAGS);
+        let excerpt = wptexturize(&excerpt, &Tags::now().all());
         let excerpt = convert_chars(&site_smilies(site, &excerpt));
         let excerpt = replace_insecure_home_url(site, &wpautop(&excerpt, true));
         wp_filter_content_tags(site, &self.context.loading, &excerpt)
@@ -94,14 +95,13 @@ impl Renderer<'_> {
             return post.excerpt.clone();
         }
         let content = get_the_content(self, post, false);
-        let content = strip_shortcodes(&content, &CORE_SHORTCODE_TAGS);
+        let content = strip_shortcodes(&content, &Tags::now().all());
         let content = self.excerpt_remove_blocks(&content);
         let content = excerpt_remove_footnotes(&content);
-        let content = replace(
-            &self.content_filters(&content, true, false),
-            b"]]>",
-            b"]]&gt;",
-        );
+        // Without `do_blocks()` and `wp_filter_content_tags()`, which
+        // `wp_trim_excerpt()` takes off; PHP's `autoembed()` is left out.
+        let content = self.apply_the_content(&content, &[10, 11, 20]);
+        let content = replace(&content, b"]]>", b"]]&gt;");
         wp_trim_words(&content, length, more)
     }
 

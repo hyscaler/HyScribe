@@ -49,7 +49,7 @@ for state in plain pretty; do
   if [ "$state" = pretty ]; then
     printf "UPDATE wp_options SET option_value = '/%%postname%%/' WHERE option_name = 'permalink_structure';\nDELETE FROM wp_options WHERE option_name = 'rewrite_rules';\n" | sql
   fi
-  for group in links posts users terms; do
+  for group in links posts users profiles terms; do
     curl -s -o "$TMP" "$BASE/?ext_reads=$group"
     printf '%s\t%s\t%s\n' "$state" "$group" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
   done

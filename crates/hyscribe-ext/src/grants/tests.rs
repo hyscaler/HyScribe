@@ -14,6 +14,7 @@ fn grants() -> Grants {
         sensitive: set(&["map_meta_cap", "option_siteurl"]),
         options: set(&["wpcf7"]),
         meta: set(&["_form", "_yoast_wpseo_*"]),
+        read_meta: set(&["_form", "_thumbnail_id"]),
         post_types: set(&["wpcf7_contact_form"]),
         taxonomies: set(&["wpcf7_kind"]),
         read_taxonomies: set(&["category"]),
@@ -28,6 +29,7 @@ fn grants() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        user_meta: set(&["wpseo_title", "_yoast_wpseo_*"]),
         hash_schemes: set(&["wpcf7_submission"]),
     }
 }
@@ -129,12 +131,17 @@ fn checks_the_manifest_before_loading() {
             Err("phpmailer_init is not a hook extensions attach to".into())
         );
     }
-    let mut every = grants();
-    every.meta.insert("*".into());
-    assert_eq!(
-        every.check(),
-        Err("a meta grant names its keys or their prefix".into())
-    );
+    for list in [0, 1, 2] {
+        let mut every = grants();
+        [&mut every.meta, &mut every.read_meta, &mut every.user_meta]
+            .into_iter()
+            .nth(list)
+            .map(|keys| keys.insert("*".into()));
+        assert_eq!(
+            every.check(),
+            Err("a meta grant names its keys or their prefix".into())
+        );
+    }
 }
 
 /// A plugin signs with the schemes its manifest names. WordPress's own
@@ -318,6 +325,7 @@ fn lists_what_it_asks_for() {
             "Options",
             "Post types",
             "Meta keys",
+            "Meta keys it only reads",
             "Taxonomies it registers",
             "Taxonomies it reads",
             "REST namespaces",
@@ -333,23 +341,27 @@ fn lists_what_it_asks_for() {
             "Sends requests to",
             "Reads of the request",
             "Reads of users",
+            "User meta it reads",
             "Signs with its schemes",
         ]
     );
     assert_eq!(listed[1].1, ["wpcf7_contact_form"]);
-    assert_eq!(listed[9].1, ["wp_mail()"]);
+    // A key it also writes is listed once, under the keys it writes.
+    assert_eq!(listed[3].1, ["_thumbnail_id"]);
+    assert_eq!(listed[10].1, ["wp_mail()"]);
     assert_eq!(
-        listed[16].1,
+        listed[17].1,
         ["the client's address, user agent and referer"]
     );
     assert_eq!(
-        listed[17].1,
+        listed[18].1,
         [
-            "display names, nicenames, URLs and published posts",
+            "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[18].1, ["wpcf7_submission"]);
+    assert_eq!(listed[19].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[20].1, ["wpcf7_submission"]);
     assert_eq!(Grants::default().listed(), []);
 }
 
@@ -381,4 +393,86 @@ fn term_and_user_reads_need_their_grants() {
     let no_profiles = Err("[users] profiles is not in the manifest".into());
     assert_eq!(logins.users(false), no_profiles.clone());
     assert_eq!(logins.users(true), no_profiles);
+}
+
+/// `[meta] read` reads a key and never writes it; `[meta] keys` does both.
+#[test]
+fn read_only_meta_is_read_and_not_written() {
+    let grants = grants();
+    assert_eq!(grants.meta_read("_thumbnail_id"), Ok(()));
+    assert_eq!(grants.meta_read("_form"), Ok(()));
+    assert_eq!(grants.meta_read("_yoast_wpseo_title"), Ok(()));
+    let unnamed = Err("meta key _edit_lock is not in the manifest".into());
+    assert_eq!(grants.meta_read("_edit_lock"), unnamed);
+    assert_eq!(grants.meta("_edit_lock"), unnamed);
+    assert_eq!(
+        grants.meta("_thumbnail_id"),
+        Err("meta key _thumbnail_id is read only in the manifest".into())
+    );
+    assert_eq!(grants.meta("_form"), Ok(()));
+    let prefixed = Grants {
+        read_meta: set(&["_wp_*"]),
+        ..Grants::default()
+    };
+    assert_eq!(prefixed.meta_read("_wp_page_template"), Ok(()));
+    assert_eq!(
+        prefixed.meta("_wp_page_template"),
+        Err("meta key _wp_page_template is read only in the manifest".into())
+    );
+}
+
+/// A public profile's meta under `profiles`, the extension's own under
+/// `[users] meta`, and a session, a password or a role under no grant.
+#[test]
+fn user_meta_is_read_of_public_profiles_and_own_keys() {
+    let grants = grants();
+    for key in PROFILE_META {
+        assert_eq!(grants.user_meta(key), Ok(()), "{key}");
+    }
+    assert_eq!(grants.user_meta("wpseo_title"), Ok(()));
+    assert_eq!(grants.user_meta("_yoast_wpseo_profile_updated"), Ok(()));
+    assert_eq!(
+        grants.user_meta("wpseo_metadesc"),
+        Err("user meta wpseo_metadesc is not in the manifest's [users] meta".into())
+    );
+    let no_profiles = Grants {
+        profiles: false,
+        ..grants.clone()
+    };
+    let refused = Err("[users] profiles is not in the manifest".into());
+    assert_eq!(no_profiles.user_meta("description"), refused);
+    assert_eq!(no_profiles.user_meta("wpseo_title"), Ok(()));
+    let every = Grants {
+        user_meta: set(&[
+            "session_tokens",
+            "_application_passwords",
+            "wp_capabilities",
+        ]),
+        read_meta: set(&["wp_2_user_level"]),
+        ..grants
+    };
+    for key in [
+        "session_tokens",
+        "_application_passwords",
+        "wp_capabilities",
+        "wp_2_capabilities",
+        "wp_user_level",
+        "wp_2_user_level",
+    ] {
+        assert!(secret_user_meta(key), "{key}");
+        let never = Err(format!("{key} is user meta no extension reads"));
+        assert_eq!(every.user_meta(key), never, "{key}");
+    }
+    for key in [
+        "description",
+        "wp_user-settings",
+        "capabilities_note",
+        "level",
+    ] {
+        assert!(!secret_user_meta(key), "{key}");
+    }
+    assert_eq!(
+        every.check(),
+        Err("_application_passwords is user meta no extension reads".into())
+    );
 }

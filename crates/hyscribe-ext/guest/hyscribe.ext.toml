@@ -47,6 +47,7 @@ sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_in
 
 [meta]
 keys = ["_ext", "_ext_*"]
+read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]
 read = ["category", "post_tag"]
@@ -72,3 +73,4 @@ client = true
 [users]
 profiles = true
 logins = true
+meta = ["ext_title", "ext_note_*"]

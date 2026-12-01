@@ -172,6 +172,12 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities] has no key db_tables",
         ),
         ("[meta]\nkeys = ['*']\n", "a meta grant names its keys"),
+        ("[meta]\nread = ['*']\n", "a meta grant names its keys"),
+        ("[users]\nmeta = ['*']\n", "a meta grant names its keys"),
+        (
+            "[users]\nmeta = ['wpseo_title', 'session_tokens']\n",
+            "session_tokens is user meta no extension reads",
+        ),
         (
             "[transients]\nnames = ['*']\n",
             "a transient grant names its transients",

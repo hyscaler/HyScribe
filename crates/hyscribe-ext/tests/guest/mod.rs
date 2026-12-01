@@ -240,6 +240,7 @@ pub fn grants() -> Grants {
         shortcodes: names("ext ext_gone"),
         options: names("ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale"),
         meta: names("_ext _ext_*"),
+        read_meta: names("_ext _thumbnail_id"),
         post_types: names("ext_item ext_item_named_too_long"),
         taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
         read_taxonomies: names("category post_tag"),
@@ -254,6 +255,7 @@ pub fn grants() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        user_meta: names("ext_title ext_note_*"),
         hash_schemes: names("ext_scheme"),
     }
 }

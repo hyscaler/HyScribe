@@ -3,8 +3,8 @@
 //! Links and reads of posts, terms and users (SDK 0.6), the host's, by
 //! WordPress's names: they answer in a request, on a page or before one.
 //! A post is read of a type the extension may read, a term of a taxonomy
-//! under `[taxonomies] read`, a user under `[users] profiles`. Arrays and
-//! objects come back as JSON.
+//! under `[taxonomies] read`, a user under `[users] profiles`, a user's own
+//! meta under `[users] meta`. Arrays and objects come back as JSON.
 
 use alloc::format;
 use alloc::string::String;
@@ -73,13 +73,19 @@ pub fn comment_count(post: u64) -> Result<Option<u64>, SdkError> {
 }
 
 /// `get_the_author_meta( $field, $user_id )` of `display_name`,
-/// `user_nicename` or `user_url`, and of `user_login` under
-/// `[users] logins`: empty for no such user.
+/// `user_nicename` or `user_url`, of `user_login` under `[users] logins`,
+/// and of user meta as [`get_user_meta`] reads it: empty for no such user.
 pub fn get_the_author_meta(field: &str, user: u64) -> Result<String, SdkError> {
     text(context::get(
         "get_the_author_meta",
         &[field.into(), id(user)],
     ))
+}
+
+/// `get_user_meta( $user_id, $key, true )`: `description` and the contact
+/// methods under `[users] profiles`, its own keys under `[users] meta`.
+pub fn get_user_meta(user: u64, key: &str) -> Result<Value, SdkError> {
+    context::get("get_user_meta", &[id(user), key.into(), Value::Bool(true)])
 }
 
 /// `count_user_posts( $userid, $post_types, true )`: the user's published

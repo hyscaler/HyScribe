@@ -1991,7 +1991,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
         slug: "ext",
         wasm: guest::component(),
         grants,
-        limits: UNTIMED,
+        limits: Limits::default(),
         folder: folder.path(),
     })?;
     let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));

@@ -223,3 +223,25 @@ Residual: an extension granted a table can do anything to its rows that its gran
 2. Per extension accounts in actions: writes there stay on the action's connection for its rollback. Accept that, or run an action's extension writes on the extension's account in a transaction of their own, giving up the joint rollback
 3. Whole table reads of `posts` and `comments` show drafts, private posts and commenters' emails and addresses to an extension granted them, as PHP does. Keep that behind the screen's wording, or scope them like the users
 4. The row and byte caps' defaults (10,000 rows, 8 MiB) and ceilings (100,000 rows, 32 MiB) await measurement on the reference plugins
+
+## Amendment: round 1's checker, personal columns and `TRUNCATE` (2026-12-01)
+
+The checker, the printer and `prepare` are built as the crate `hyscribe-sqlcheck` over `sqlparser` 0.64.0, with no database connection; the `db` interface, connections and limits wire them in.
+
+### Owner decisions
+
+- **Personal columns.** `comment_author_email`, `comment_author_IP` and `comment_agent` (the commenter's browser, which WordPress's personal data export lists and the site never shows) need `[database] personal = true`. Without it they are treated as secret columns: a statement that reads `{prefix}comments` and names one anywhere (select list, expression, `WHERE`, join condition, `USING`, `GROUP BY`, `ORDER BY`, `MATCH`) is refused, and `*` or `c.*` over the table lists its other columns; a bare `*` over the table joined with others is refused, as it cannot be expanded column by column. This answers open question 3 for personal data only: drafts, private posts and unapproved comments still read whole, as in PHP
+- **`TRUNCATE`** is allowed on `own` tables (open question 1): one table, `TRUNCATE [TABLE] name`, reported as its own kind so the host runs it as the DDL it is, outside the action's transaction as `db::delta` runs
+
+### Decided while building it
+
+- **Comments** are refused by a scan of the text before tokenizing, outside quotes: the tokenizer drops MariaDB's `/*! */` markers and reads what is inside as SQL, so no token shows the comment
+- **Tokens** are held to a list (names, numbers, single and double quoted strings, the allowed operators, parentheses, commas, dots, a final `;`), which refuses `||`, `&&`, `!`, `:=`, `?`, hexadecimal, bit and national literals before parsing
+- **Depth.** `sqlparser` chains binary operators and `UNION`s in a loop, outside its recursion counter, and every walk and drop of the tree then recurses through each level; the printed text, with a parenthesis for each operator, is parsed back with a recursion limit to match. A statement of more than 1,000 such operators is refused, and the checker runs on a thread of its own with a 64 MiB stack (address space, used only as deep as the tree), so the caller's stack never decides; the deepest trees the caps allow are tested from a 128 KiB caller, unoptimized. A thread start costs some microseconds a statement, small beside the statement's round trip to the server
+- **`%d` and `%F`** become numbers in the statement, printed from the cast's result in canonical form, not bound values: no byte of the argument reaches the text, and as numbers they keep the type PHP's string gives the server (`1.500000` a decimal, where a bound double compares differently with a `DECIMAL` column)
+- **`%s` in the plugin's own literal** (`LIKE '%%%s%%'`, which PHP leaves unquoted inside the quotes the plugin wrote) puts the value inside that literal, which is bound whole. Outside any quotes an unquoted value is refused, as is a value right after a backslash, or a quoted one inside a literal, where PHP's quotes would end it
+- **`GROUP_CONCAT(... SEPARATOR '...')` is refused**: MySQL takes only a literal there, and the closed alphabet has no quote. Ports write `REPLACE(GROUP_CONCAT(x), ',', %s)` or join in Rust
+- **Writes.** Round 1 writes only `own` and `write` tables; the whole core tables are read only whatever the grant, and the row scoped and multisite network tables (`options`, the meta tables, `users`, `blogs`, `site`, `sitemeta` and the rest) are refused for any use until round 2. In a multiple-table `UPDATE` every assigned column is qualified, and the table it names must be granted for writing; a `DELETE` writes the tables it names, the others are read
+- **Names.** A `WITH` name or alias that begins with the table prefix, in any case, is refused, which covers every name a granted table can have. A `WITH` name is visible only inside its own query and after its definition, so the same name outside it is a table, checked as one
+- **Collations** pass the name rule and are printed backticked; an unknown one is the server's error
+- The crate exports `WHOLE_CORE`, `SCOPED_CORE` and `PERSONAL` for the `[database]` grant's checks

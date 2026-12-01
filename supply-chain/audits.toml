@@ -199,6 +199,12 @@ criteria = "safe-to-deploy"
 delta = "0.103.16 -> 0.103.17"
 notes = "Adds a certificate transparency SCT list parser (src/sct.rs) over untrusted::Reader with bounds checked reads and no unsafe code, records the SCT extension instead of treating it as unknown, and adds spki_for_anchor and VerifiedPath::issuer_spki, which rewrap the anchor's SubjectPublicKeyInfo. No new dependencies, build script, I/O or unsafe code."
 
+[[audits.sqlparser]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+version = "0.64.0"
+notes = "Built with default features off and std only (ADR 0025): no serde, no visitor or derive-dialect (so no sqlparser_derive proc macro), no recursive-protection (so no recursive, stacker or psm); its one dependency is log, as a no-op facade. No unsafe code anywhere in the crate, no build script, and no filesystem, network, process or environment access (std::fs, std::net, std::process and std::env appear nowhere; include_str! and include_bytes! neither). Reviewed the tokenizer's handling of quotes, escapes, comments (it reads MySQL's /*! */ comments as text, which HyScribe refuses before tokenizing), numbers and delimited names, the MySQL dialect, and the parser's recursion counter, which bounds parse_subexpr, queries and statements at the limit the caller sets. Every unwrap and panic outside tests in the tokenizer, parser and dialects is guarded by the check before it (a peeked character, a length of one, a delimiter the dialect declares). The parser's output is not trusted: HyScribe's checker allows a fixed set of nodes, prints them itself and parses the print again, and fuzz targets ext_sql_check and ext_sql_prepare run hostile text through it."
+
 [[audits.webpki-roots]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"
 criteria = "safe-to-deploy"

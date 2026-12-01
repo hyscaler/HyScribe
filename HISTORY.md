@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-01: The SQL checker of extension database access
+
+- `hyscribe-sqlcheck` (ADR 0025's round 1, pure part): `sqlparser` 0.64.0 pinned with default features off and audited; the checker, the printer and the round trip; `prepare` checked against PHP's `wpdb::prepare()` (`reference/db/prepare-golden.php`); fuzz targets `ext_sql_check` and `ext_sql_prepare`; the attack suite of the threat model's classes that need no row scopes
+- Decisions (owner, ADR 0025 amendment): the commenters' email and IP addresses, and their browsers, need `[database] personal = true`, without which they are treated as secret columns; `TRUNCATE` is allowed on an extension's own tables
+- Decided while building it (same amendment): `%d` and `%F` become canonical numbers rather than bound values, keeping PHP's types; `GROUP_CONCAT`'s `SEPARATOR` is refused; statements of more than 1,000 chained operators are refused to bound the tree's depth
+
 ## 2026-12-01: Database access for extensions
 
 - Decision (owner): extensions get SQL access, as almost every WordPress plugin uses `$wpdb`; [ADR 0025](docs/adr/0025-database-access-for-extensions.md) makes it precise

@@ -26,6 +26,7 @@ hyscribe-kses = { path = "crates/hyscribe-kses" }
 hyscribe-mail = { path = "crates/hyscribe-mail" }
 hyscribe-model = { path = "crates/hyscribe-model" }
 hyscribe-service = { path = "crates/hyscribe-service" }
+hyscribe-sqlcheck = { path = "crates/hyscribe-sqlcheck" }
 hyscribe-phpser = { path = "crates/hyscribe-phpser" }
 hyscribe-render = { path = "crates/hyscribe-render" }
 hyscribe-registry = { path = "crates/hyscribe-registry" }

@@ -160,6 +160,14 @@ fn refuses_what_the_format_does_not_allow() {
             "filesystem ../x is not a folder",
         ),
         (
+            "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
+            "nonce is WordPress's own scheme: [capabilities] hash_schemes names its own",
+        ),
+        (
+            "[capabilities]\nhash_schemes = ['a b']\n",
+            "[capabilities] hash_schemes must be a list of names without spaces",
+        ),
+        (
             "[capabilities]\ndb_tables = []\n",
             "[capabilities] has no key db_tables",
         ),

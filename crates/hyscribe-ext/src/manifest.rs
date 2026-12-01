@@ -149,6 +149,7 @@ impl Manifest {
                 capabilities: roles.names("capabilities"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
+                hash_schemes: capabilities.names("hash_schemes"),
             },
             limits: limits.limits()?,
         };

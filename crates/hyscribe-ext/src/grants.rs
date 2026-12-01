@@ -49,8 +49,11 @@ pub struct Grants {
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
-    /// which are personal data (SDK 0.6).
+    /// which are personal data; the site's host and HTTPS come with it (SDK 0.6).
     pub client: bool,
+    /// `[capabilities] hash_schemes`: its own `wp_hash()` schemes, never
+    /// those of the login cookies and the nonces (SDK 0.6).
+    pub hash_schemes: BTreeSet<String>,
 }
 
 /// The options an extension reads without a grant: what a visitor can read
@@ -133,6 +136,22 @@ const PREFIXED: [(&str, bool); 4] = [
     ("rest_pre_insert_", false),
 ];
 
+/// `wp_salt()`'s own schemes: their hashes mint login cookies and nonces.
+const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
+
+/// The options that hold the keys and salts `wp_salt()` signs with.
+const SECRET_OPTIONS: [&str; 9] = [
+    "secret_key",
+    "auth_key",
+    "secure_auth_key",
+    "logged_in_key",
+    "nonce_key",
+    "auth_salt",
+    "secure_auth_salt",
+    "logged_in_salt",
+    "nonce_salt",
+];
+
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
 const REFUSED: [&str; 1] = ["phpmailer_init"];
@@ -188,6 +207,10 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            (
+                "Signs with its schemes",
+                self.hash_schemes.iter().cloned().collect(),
+            ),
         ];
         lists
             .into_iter()
@@ -197,7 +220,8 @@ impl Grants {
 
     /// The checks the manifest passes before anything loads: a sensitive
     /// hook named only as an action or filter, a meta or transient grant of
-    /// every name, a role grant of WordPress's own roles, or a hook no
+    /// every name, a role grant of WordPress's own roles, a hash scheme of
+    /// WordPress's own, an option holding a key or salt, or a hook no
     /// extension may have refuses the package.
     pub fn check(&self) -> Result<(), String> {
         let named = self.actions.iter().chain(&self.filters);
@@ -225,6 +249,24 @@ impl Grants {
         {
             return Err(format!(
                 "{role} is WordPress's own role: [roles] names its own"
+            ));
+        }
+        if let Some(option) = self
+            .options
+            .iter()
+            .find(|option| SECRET_OPTIONS.contains(&option.as_str()))
+        {
+            return Err(format!(
+                "{option} holds a key or salt: no extension reads or writes it"
+            ));
+        }
+        if let Some(scheme) = self
+            .hash_schemes
+            .iter()
+            .find(|scheme| CORE_SCHEMES.contains(&scheme.as_str()))
+        {
+            return Err(format!(
+                "{scheme} is WordPress's own scheme: [capabilities] hash_schemes names its own"
             ));
         }
         Ok(())
@@ -338,6 +380,17 @@ impl Grants {
     pub(crate) fn client(&self) -> Result<(), String> {
         allow(self.client, || {
             "[request] client is not in the manifest".into()
+        })
+    }
+
+    /// `wp_hash()` with the scheme `name`: one the manifest names, and never
+    /// WordPress's own, whatever the manifest says.
+    pub(crate) fn hash_scheme(&self, name: &str) -> Result<(), String> {
+        allow(!CORE_SCHEMES.contains(&name), || {
+            format!("{name} is WordPress's own scheme")
+        })?;
+        allow(self.hash_schemes.contains(name), || {
+            format!("hash scheme {name} is not in the manifest")
         })
     }
 

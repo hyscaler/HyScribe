@@ -660,8 +660,8 @@ pub mod superglobals {
     use super::SdkError;
     use crate::sys::superglobals as wit;
 
-    /// `wp_unslash( $_SERVER[ $name ] )` for `REMOTE_ADDR`, `HTTP_USER_AGENT`
-    /// and `HTTP_REFERER`, which need the manifest's `[request] client`.
+    /// `wp_unslash( $_SERVER[ $name ] )` for the client's address, user agent
+    /// and referer and the site's own host and `HTTPS`, behind `[request] client`.
     pub fn server(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         wit::server(name)
     }
@@ -1166,7 +1166,17 @@ pub mod context {
 
     conditionals! {
         is_front_page, is_home, is_single, is_page, is_archive, is_category, is_tag,
-        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop,
+        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed,
+    }
+
+    /// `current_theme_supports( $feature, ...$args )`.
+    pub fn current_theme_supports(feature: &str, args: &[&str]) -> Result<bool, SdkError> {
+        let args: Vec<Value> = [feature]
+            .iter()
+            .chain(args)
+            .map(|arg| Value::from(*arg))
+            .collect();
+        is("current_theme_supports", &args)
     }
 
     /// `is_singular( $post_types )`: of any type when `post_types` is empty.
@@ -1221,6 +1231,26 @@ pub mod context {
     /// `get_locale()`.
     pub fn get_locale() -> Result<String, SdkError> {
         text("get_locale", &[])
+    }
+
+    /// `determine_locale()`.
+    pub fn determine_locale() -> Result<String, SdkError> {
+        text("determine_locale", &[])
+    }
+
+    /// `switch_to_locale( $locale )`: false for the locale in use and for a
+    /// language that is not installed.
+    pub fn switch_to_locale(locale: &str) -> Result<bool, SdkError> {
+        Ok(get("switch_to_locale", &[Value::from(locale)])? == Value::Bool(true))
+    }
+
+    /// `restore_previous_locale()`: the locale gone back to, none for
+    /// `false`, when no locale was switched to.
+    pub fn restore_previous_locale() -> Result<Option<String>, SdkError> {
+        match get("restore_previous_locale", &[])? {
+            Value::Text(locale) => Ok(Some(locale)),
+            _ => Ok(None),
+        }
     }
 }
 

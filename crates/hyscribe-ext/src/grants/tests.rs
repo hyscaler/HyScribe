@@ -26,6 +26,7 @@ fn grants() -> Grants {
         capabilities: set(&["wpseo_manage_options"]),
         hosts: set(&["www.google.com"]),
         client: true,
+        hash_schemes: set(&["wpcf7_submission"]),
     }
 }
 
@@ -132,6 +133,42 @@ fn checks_the_manifest_before_loading() {
         every.check(),
         Err("a meta grant names its keys or their prefix".into())
     );
+}
+
+/// A plugin signs with the schemes its manifest names. WordPress's own
+/// refuse the package when named and are denied even by a set that holds one.
+#[test]
+fn hash_schemes_are_a_plugin_s_own() {
+    let grants = grants();
+    assert_eq!(grants.hash_scheme("wpcf7_submission"), Ok(()));
+    assert_eq!(
+        grants.hash_scheme("wpcf7"),
+        Err("hash scheme wpcf7 is not in the manifest".into())
+    );
+    assert_eq!(CORE_SCHEMES, ["auth", "secure_auth", "logged_in", "nonce"]);
+    // The keys and salts themselves are no extension's options.
+    let mut secrets = vec!["secret_key".to_string()];
+    for scheme in CORE_SCHEMES {
+        secrets.extend([format!("{scheme}_key"), format!("{scheme}_salt")]);
+    }
+    for option in &secrets {
+        let mut named = self::grants();
+        named.options.insert(option.clone());
+        let refused = format!("{option} holds a key or salt: no extension reads or writes it");
+        assert_eq!(named.check(), Err(refused));
+    }
+    assert_eq!(secrets.len(), SECRET_OPTIONS.len());
+    for scheme in CORE_SCHEMES {
+        let own = Err(format!("{scheme} is WordPress's own scheme"));
+        assert_eq!(grants.hash_scheme(scheme), own);
+        let mut named = self::grants();
+        named.hash_schemes.insert(scheme.into());
+        assert_eq!(named.hash_scheme(scheme), own);
+        let refused = format!(
+            "{scheme} is WordPress's own scheme: [capabilities] hash_schemes names its own"
+        );
+        assert_eq!(named.check(), Err(refused));
+    }
 }
 
 #[test]
@@ -293,6 +330,7 @@ fn lists_what_it_asks_for() {
             "Capabilities it gives roles",
             "Sends requests to",
             "Reads of the request",
+            "Signs with its schemes",
         ]
     );
     assert_eq!(listed[1].1, ["wpcf7_contact_form"]);
@@ -301,5 +339,6 @@ fn lists_what_it_asks_for() {
         listed[16].1,
         ["the client's address, user agent and referer"]
     );
+    assert_eq!(listed[17].1, ["wpcf7_submission"]);
     assert_eq!(Grants::default().listed(), []);
 }

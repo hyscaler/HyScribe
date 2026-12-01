@@ -22,7 +22,7 @@ use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Request;
 use hyscribe_render::site::Site as _;
-use hyscribe_render::theme::GlobalStyles;
+use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
 
@@ -47,7 +47,8 @@ const NO_PAGE: &str = "no page is being rendered";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
-const CONDITIONALS: [&str; 14] = [
+const CONDITIONALS: [&str; 15] = [
+    "is_feed",
     "is_front_page",
     "is_home",
     "is_singular",
@@ -74,8 +75,90 @@ const VALUES: [&str; 7] = [
 ];
 
 /// What `get_the_ID()` and `in_the_loop()` answer while a block template
-/// renders, whose query loops move PHP's global post.
+/// or a feed renders, whose loops move PHP's global post.
 const IN_BLOCKS: &str = "the global post inside a block template is not ported";
+
+/// The features core adds for every theme: `core-block-patterns` as it
+/// loads, `widgets-block-editor` on `after_setup_theme`.
+const CORE_SUPPORTS: [&str; 2] = ["core-block-patterns", "widgets-block-editor"];
+
+/// The `html5` types `_add_default_theme_supports()` gives a block theme.
+const BLOCK_HTML5: [&str; 7] = [
+    "comment-form",
+    "comment-list",
+    "search-form",
+    "gallery",
+    "caption",
+    "style",
+    "script",
+];
+
+/// What `current_theme_supports()` reads of an embedded block theme:
+/// `$_wp_theme_features`' keys and its post formats, as exported.
+struct Embedded {
+    features: Vec<String>,
+    formats: Vec<&'static str>,
+}
+
+impl Embedded {
+    fn of(theme: &hyscribe_render::theme::Theme) -> Embedded {
+        let features = theme.registered("theme_features").iter();
+        let features = features.map(|(_, feature)| lossy(&feature.to_php_string()));
+        Embedded {
+            features: features.collect(),
+            formats: theme.post_formats().to_vec(),
+        }
+    }
+
+    /// None for an argument of a custom logo, header or background, whose
+    /// arguments are not exported.
+    fn supports(&self, feature: &str, kind: Option<&str>) -> Option<bool> {
+        if !self.features.iter().any(|known| known == feature) {
+            return Some(false);
+        }
+        match (feature, kind) {
+            ("html5", Some(kind)) => Some(BLOCK_HTML5.contains(&kind)),
+            ("post-formats", Some(format)) => Some(self.formats.contains(&format)),
+            ("custom-logo" | "custom-header" | "custom-background", Some(_)) => None,
+            _ => Some(true),
+        }
+    }
+}
+
+impl State {
+    /// A classic theme's answer from what its setup added. None where core
+    /// decides by more: `theme.json`, or the defaults of a feature's arguments.
+    fn classic_supports(&self, feature: &str, kind: Option<&str>) -> Option<bool> {
+        let has = |name: &str| self.supports.iter().any(|known| known == name);
+        if feature == "block-templates" {
+            return None;
+        }
+        if !has(feature) {
+            return Some(CORE_SUPPORTS.contains(&feature));
+        }
+        let Some(kind) = kind else {
+            return Some(true);
+        };
+        let listed = has(&format!("{feature}/{kind}"));
+        let mut added = self
+            .support_args
+            .iter()
+            .filter(|(known, _)| known == feature);
+        let bare = added.any(|(_, args)| args.is_empty());
+        match feature {
+            "post-thumbnails" => Some(bare || listed),
+            "custom-header" | "custom-background" => None,
+            "html5" if bare => None,
+            "html5" | "custom-logo" => Some(listed),
+            "post-formats" => Some(listed && POST_FORMATS.contains(&kind)),
+            _ => Some(true),
+        }
+    }
+}
+
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
 
 /// A classic theme's state in one request.
 #[derive(Default)]
@@ -107,6 +190,12 @@ struct State {
     /// Who views the page, whose capabilities the tags check.
     viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
+    /// The active theme when it is an embedded block theme.
+    embedded: Option<Embedded>,
+    /// Whether the active theme is an extension, whose setup adds its features.
+    classic: bool,
+    /// Whether the request asks for the user's locale, `_locale=user`.
+    user_locale: bool,
 }
 
 /// The page a classic theme renders: what its template tags read, and
@@ -169,6 +258,45 @@ impl Theme {
         let mut state = lock(&self.0);
         state.themes = [site.option("stylesheet"), site.option("template")];
         state.english = ["", "en_US"].contains(&site.option("WPLANG").as_str());
+        let embedded = state.themes[0] == site.theme.slug();
+        state.embedded = embedded.then(|| Embedded::of(&site.theme));
+    }
+
+    /// The active theme is an extension.
+    pub(crate) fn classic(&self) {
+        lock(&self.0).classic = true;
+    }
+
+    /// The request's query has `_locale=user`.
+    pub(crate) fn ask_user_locale(&self) {
+        lock(&self.0).user_locale = true;
+    }
+
+    /// Whether `determine_locale()` reads the user's locale for the query.
+    pub(crate) fn user_locale(&self) -> bool {
+        lock(&self.0).user_locale
+    }
+
+    /// `current_theme_supports( $feature, ...$args )`, its
+    /// `current_theme_supports-{$feature}` filter not fired.
+    fn supports(&self, args: &[Value]) -> Result<Value, String> {
+        let (feature, kind) = match args {
+            [feature] => (lossy(&feature.to_php_string()), None),
+            [feature, Value::String(kind), ..] => (lossy(&feature.to_php_string()), Some(kind)),
+            _ => return Err(UNSERVED.into()),
+        };
+        let (feature, kind) = match feature.as_str() {
+            "custom-header-uploads" => ("custom-header", Some(&b"uploads"[..])),
+            feature => (feature, kind.map(Vec::as_slice)),
+        };
+        let kind = kind.map(String::from_utf8_lossy);
+        let state = lock(&self.0);
+        let answer = match (&state.embedded, state.classic) {
+            (Some(theme), _) => theme.supports(feature, kind.as_deref()),
+            (None, true) => state.classic_supports(feature, kind.as_deref()),
+            (None, false) => None,
+        };
+        answer.map(Value::Bool).ok_or(UNSERVED.into())
     }
 
     /// Whether the request is the admin's, where `is_admin()` is true.
@@ -538,6 +666,9 @@ impl Theme {
             {
                 Err(IN_BLOCKS.into())
             }
+            ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
+                self.supports(args)
+            }
             ContextCall::Conditional(name, args) if CONDITIONALS.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Conditional(name.clone(), args.clone()))
             }
@@ -545,7 +676,7 @@ impl Theme {
                 self.answer(&ThemeCall::Get(name.clone(), args.clone()))
             }
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
-            ContextCall::Conditional(..) => Err(UNSERVED.into()),
+            ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
         }
     }
 

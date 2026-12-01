@@ -123,6 +123,7 @@ hyscribe_sdk::callbacks! {
         SubmenuClasses => submenu_classes,
         MenuItems => menu_items,
         Menu => menu,
+        ContextRoute => context_route,
     }
 }
 
@@ -141,9 +142,12 @@ fn first(args: &[Value]) -> String {
         .to_string()
 }
 
+/// `the_content`: a mark, and in the `context` state one more in a feed.
 fn content_filter(args: Vec<Value>) -> Answer {
+    let feed = switched().as_deref() == Some("context") && matches!(context::is_feed(), Ok(true));
+    let feed = if feed { "<!-- ext-feed -->" } else { "" };
     match args.first() {
-        Some(Value::Text(content)) => text(format!("{content}<!-- ext -->")),
+        Some(Value::Text(content)) => text(format!("{content}<!-- ext -->{feed}")),
         _ => Err("no such callback, or not its argument".into()),
     }
 }
@@ -692,6 +696,16 @@ fn context_classes() -> Vec<String> {
         ("is_paged", context::is_paged()),
         ("is_rtl", context::is_rtl()),
         ("in_the_loop", context::in_the_loop()),
+        ("is_feed", context::is_feed()),
+        ("supports_html5", context::current_theme_supports("html5", &[])),
+        ("supports_html5_script", context::current_theme_supports("html5", &["script"])),
+        ("supports_html5_nope", context::current_theme_supports("html5", &["nope"])),
+        ("supports_title_tag", context::current_theme_supports("title-tag", &[])),
+        ("supports_thumbnails_post", context::current_theme_supports("post-thumbnails", &["post"])),
+        ("supports_formats_aside", context::current_theme_supports("post-formats", &["aside"])),
+        ("supports_formats_nope", context::current_theme_supports("post-formats", &["nope"])),
+        ("supports_templates_x", context::current_theme_supports("block-templates", &["x"])),
+        ("supports_header_uploads", context::current_theme_supports("custom-header-uploads", &[])),
     ];
     let mut classes: Vec<String> = tags
         .iter()
@@ -725,6 +739,11 @@ fn context_classes() -> Vec<String> {
         ("hash", format::wp_hash("admin1")),
         ("avatar", format::get_avatar_url(&Value::Int(1), Some(96))),
         ("avatar_email", format::get_avatar_url(&"Someone@Example.com".into(), None)),
+        ("hash_scheme", format::wp_hash_scheme("admin1", "ext_scheme")),
+        ("server_name", server("SERVER_NAME")),
+        ("http_host", server("HTTP_HOST")),
+        ("https", server("HTTPS")),
+        ("locales", locales()),
     ];
     for (name, answer) in values {
         let answer = answer.unwrap_or_else(|e| format!("{e:?}"));
@@ -732,6 +751,48 @@ fn context_classes() -> Vec<String> {
         classes.push(format!("ext-{name}-{hex}"));
     }
     classes
+}
+
+/// `$_SERVER[ $name ]` as text, `unset` when it is not set.
+fn server(name: &str) -> Result<String, SdkError> {
+    let value = superglobals::server(name)?;
+    Ok(value.map_or("unset".into(), |value| String::from_utf8_lossy(&value).into_owned()))
+}
+
+/// `determine_locale()`, then what switching to it, to a language that is
+/// not installed and back twice answer.
+fn locales() -> Result<String, SdkError> {
+    let locale = context::determine_locale()?;
+    let restored = |locale: Option<String>| locale.unwrap_or("false".into());
+    Ok([
+        context::switch_to_locale(&locale)?.to_string(),
+        context::switch_to_locale("tlh")?.to_string(),
+        restored(context::restore_previous_locale()?),
+        restored(context::restore_previous_locale()?),
+        locale,
+    ]
+    .join(" "))
+}
+
+/// The route that reads the context in a REST request: a hash under the
+/// plugin's scheme, the locale, a theme feature and the site's address.
+fn context_route(_: Vec<Value>) -> Answer {
+    let quoted = |answer: Result<String, SdkError>| answer.map(|text| json::string(&text));
+    let supports = context::current_theme_supports("html5", &["script"]);
+    let fields = [
+        ("hash", quoted(format::wp_hash_scheme("admin1", "ext_scheme"))),
+        ("locales", quoted(locales())),
+        ("supports", supports.map(|supports| supports.to_string())),
+        ("server_name", quoted(server("SERVER_NAME"))),
+        ("http_host", quoted(server("HTTP_HOST"))),
+        ("https", quoted(server("HTTPS"))),
+    ];
+    let mut answered = Vec::new();
+    for (name, answer) in fields {
+        answered.push((name, answer.map_err(why)?));
+    }
+    let fields: Vec<(&str, &str)> = answered.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(Value::Json(json::object(&fields)))
 }
 
 /// The page context and the host's escaping and text functions (SDK 0.6),
@@ -769,6 +830,17 @@ fn context_round(_: Vec<Value>) -> Answer {
         &format::wp_hash("d"),
         &format::get_avatar_url(&Value::Int(1), Some(96)),
         &context::get("bytes", &[]),
+        &format::wp_hash_scheme("d", "ext_scheme"),
+        &format::wp_hash_scheme("d", "other"),
+        &format::wp_hash_scheme("d", "nonce"),
+        &context::get("wp_hash", &[Value::Json("[1]".into()), Value::from("ext_scheme")]),
+        &context::get("wp_hash", &[Value::from("d"), Value::from("auth")]),
+        &context::get("wp_hash", &[Value::from("d"), Value::Int(1)]),
+        &context::is_feed(),
+        &context::current_theme_supports("html5", &["script"]),
+        &context::determine_locale(),
+        &context::switch_to_locale("en_US"),
+        &context::restore_previous_locale(),
     ])
 }
 
@@ -783,6 +855,9 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::files(),
         &superglobals::uploaded("hyscribe-upload-1"),
         &superglobals::uploaded("/etc/passwd"),
+        &superglobals::server("SERVER_NAME"),
+        &superglobals::server("HTTP_HOST"),
+        &superglobals::server("HTTPS"),
     ])
 }
 
@@ -1633,7 +1708,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 83] = [
+    let steps: [&dyn Debug; 84] = [
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
@@ -1713,6 +1788,7 @@ fn in_init() -> String {
         &format::strip_shortcodes("x"),
         &context::is_home(),
         &context::get_locale(),
+        &format::wp_hash_scheme("d", "ext_scheme"),
         &superglobals::server("REMOTE_ADDR"),
         &superglobals::post(),
         &superglobals::files(),
@@ -1804,6 +1880,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
 const FILTERS: [(&str, Cb, i32, u32); 61] = [
@@ -1887,7 +1964,7 @@ fn routes() -> Result<(), SdkError> {
     );
     let value = r#"{"value":{"type":"string"}}"#;
     let (open, echo) = (Cb::Permission, Cb::Route);
-    let each: [(&str, &[&str], Cb, Cb, &str); 13] = [
+    let each: [(&str, &[&str], Cb, Cb, &str); 14] = [
         ("/items", &["GET", "POST"], open, echo, items),
         ("/items/(?P<id>\\d+)", &["GET"], open, echo, id),
         ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, echo, id),
@@ -1901,6 +1978,7 @@ fn routes() -> Result<(), SdkError> {
         ("/post/(?P<id>\\d+)", &["GET"], open, Cb::GotPost, "{}"),
         ("/mail", &["POST"], open, Cb::Mailed, "{}"),
         ("/form", &["POST"], open, Cb::Form, "{}"),
+        ("/context", &["GET"], open, Cb::ContextRoute, "{}"),
     ];
     for (path, methods, permission, callback, args) in each {
         rest::route("ext/v1", path, methods, callback, permission, args)?;
@@ -1979,6 +2057,16 @@ impl Plugin for Guest {
                 options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
                 match hooks {
                     Some("posts") => insert_posts().map_err(why),
+                    // Signing with its own scheme stores the site's key.
+                    Some("hash") => {
+                        let signed = format::wp_hash_scheme("admin1", "ext_scheme");
+                        signed.map(drop).map_err(why)
+                    }
+                    // What the locale calls answer where an action asks.
+                    Some("locale") => {
+                        let answered = Value::Text(locales().map_err(why)?);
+                        options::add("ext_locale", &answered, None).map(drop).map_err(why)
+                    }
                     _ => Ok(()),
                 }
             }

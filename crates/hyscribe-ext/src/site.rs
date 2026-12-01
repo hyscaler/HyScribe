@@ -138,8 +138,8 @@ pub type Incoming = (u16, Vec<(String, Vec<u8>)>, Vec<u8>);
 /// (`superglobals`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Superglobals {
-    /// `$_SERVER`'s `REMOTE_ADDR`, `HTTP_USER_AGENT` and `HTTP_REFERER`,
-    /// those that are set.
+    /// `$_SERVER`'s `REMOTE_ADDR`, `HTTP_USER_AGENT`, `HTTP_REFERER`,
+    /// `SERVER_NAME`, `HTTP_HOST` and `HTTPS`, those that are set.
     pub server: Vec<(String, Vec<u8>)>,
     /// `wp_unslash( $_POST )`.
     pub post: Value,
@@ -255,6 +255,9 @@ pub enum ContextCall {
     /// `strip_shortcodes( $content )` over core's tags and these, the
     /// active extensions' own.
     StripShortcodes(Vec<u8>, Vec<String>),
+    /// `wp_hash( $data, $scheme )` with a scheme of the extension's own,
+    /// which its manifest grants.
+    Hash(Vec<u8>, String),
 }
 
 /// The site a request runs on. Each call's grant is checked before it is

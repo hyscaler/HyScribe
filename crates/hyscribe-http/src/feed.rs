@@ -223,6 +223,16 @@ pub(crate) async fn respond(
         let mut reads = Reads::new(&rendering, tokio::runtime::Handle::current());
         reads.read_as(viewer);
         let last = feed.last_post.as_deref();
+        // The extensions' `context` calls answer over the feed, `is_feed()`
+        // among them; its loop moves the global post as a block template's.
+        let asked = rendering.running.as_ref().map(|running| &running.theme);
+        if let Some(asked) = asked {
+            let feed = hyscribe_render::site::Request {
+                feed: true,
+                ..request.clone()
+            };
+            asked.begin_blocks((&rendering, &feed), &title);
+        }
         let title = title.get();
         let (theme, title) = (&rendering.theme, &title[..]);
         // RDF and RSS 0.92 list the query's posts, comment feed or not.
@@ -245,7 +255,8 @@ pub(crate) async fn respond(
             // An invalid feed was refused above.
             (Format::Rss092 | Format::Invalid, _) => rss092(theme, &reads, &request, title, last),
         };
-        reads.finish().map(|()| made)
+        let extensions_read = asked.map_or(Ok(()), |asked| asked.finish());
+        reads.finish().and(extensions_read).map(|()| made)
     }))
     .await;
     let status = if feed.not_found {

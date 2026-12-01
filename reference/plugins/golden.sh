@@ -23,7 +23,8 @@
 # - the body tag of front end pages as a visitor with the plugin active and
 #   its page hooks on (x13hooks) or set to trap (x13fail), and over more
 #   pages (a 404 among them) with what its page context and escaping
-#   answer (x16context, SDK 0.6), as
+#   answer (x16context, SDK 0.6; the `secret_key` option set, and a feed's
+#   the_content marks too), as
 #   crates/hyscribe-http/tests/golden/extension-pages.tsv:
 #   variant<TAB>path<TAB>hex(body tag)[<TAB>hex(content type)<TAB>hex(body)]
 #   (the last two for forms posted to the front end)
@@ -89,7 +90,7 @@ mask() {
 # The state of a variant, in SQL: active_plugins, recently_activated and the
 # plugin's ext_hooks.
 state() {
-  local active='a:0:{}' recent='' hooks='' title=''
+  local active='a:0:{}' recent='' hooks='' title='' key=''
   case "$1" in
     x13active | x24active) active="a:1:{i:0;s:31:\"$file\";}" ;;
     x14page) active="a:1:{i:0;s:31:\"$file\";}" title="Hello World" ;;
@@ -97,7 +98,7 @@ state() {
     x22head) active="a:1:{i:0;s:31:\"$file\";}" hooks=head ;;
     x22title) active="a:1:{i:0;s:31:\"$file\";}" hooks=title ;;
     x22remove) active="a:1:{i:0;s:31:\"$file\";}" hooks=remove ;;
-    x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context ;;
+    x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context key=1 ;;
     x25scripts) active="a:1:{i:0;s:31:\"$file\";}" hooks=scripts ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
@@ -111,6 +112,10 @@ state() {
   fi
   if [ -n "$title" ]; then
     printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_title', '%s', 'auto');\n" "$title" | sql
+  fi
+  # The key wp_hash() signs a plugin's scheme under, which PHP would draw at random.
+  if [ -n "$key" ]; then
+    printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('secret_key', 'A key the oracle stores.', 'auto');\n" | sql
   fi
   if [ -n "$hooks" ]; then
     printf "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', '%s', 'auto');\n" "$hooks" | sql
@@ -260,5 +265,11 @@ for path in / '/?p=1' '/?page_id=2' '/?cat=1' '/?author=1' '/?s=welcome' '/?s=no
   printf '%s\t%s\t%s\n' x16context "$path" "$(grep -o '<body class="[^"]*">' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$PAGES"
   sql < "$OPTIONS"
 done
+# A feed in that state: the marks the_content gains, is_feed()'s among them.
+state x16context
+: > "$TMP"
+curl -s -o "$TMP" "$BASE/?feed=rss2"
+printf '%s\t%s\t%s\n' x16context '/?feed=rss2' "$(grep -o '<!-- ext[a-z-]* -->' "$TMP" | tr -d '\n' | xxd -p | tr -d '\n')" >> "$PAGES"
+sql < "$OPTIONS"
 "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-salt.php"
 wc -l "$SCREENS" "$ACTIONS" "$PAGES" "$ADMIN" "$HEAD"

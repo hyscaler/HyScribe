@@ -1,0 +1,1682 @@
+added	twentytwentyfive	core-block-patterns	true
+added	twentytwentyfive	post-thumbnails	true
+added	twentytwentyfive	responsive-embeds	true
+added	twentytwentyfive	editor-styles	true
+added	twentytwentyfive	html5	[["comment-form","comment-list","search-form","gallery","caption","style","script"]]
+added	twentytwentyfive	automatic-feed-links	true
+added	twentytwentyfive	widgets-block-editor	true
+added	twentytwentyfive	block-templates	true
+added	twentytwentyfive	post-formats	[["aside","audio","chat","gallery","image","link","quote","status","video"]]
+added	twentytwentyfive	editor-style	true
+supports	twentytwentyfive	core-block-patterns		1
+supports	twentytwentyfive	core-block-patterns	post	1
+supports	twentytwentyfive	core-block-patterns	script	1
+supports	twentytwentyfive	core-block-patterns	comment-form	1
+supports	twentytwentyfive	core-block-patterns	navigation-widgets	1
+supports	twentytwentyfive	core-block-patterns	aside	1
+supports	twentytwentyfive	core-block-patterns	standard	1
+supports	twentytwentyfive	core-block-patterns	width	1
+supports	twentytwentyfive	core-block-patterns	flex-height	1
+supports	twentytwentyfive	core-block-patterns	uploads	1
+supports	twentytwentyfive	core-block-patterns	nope	1
+supports	twentytwentyfive	post-thumbnails		1
+supports	twentytwentyfive	post-thumbnails	post	1
+supports	twentytwentyfive	post-thumbnails	script	1
+supports	twentytwentyfive	post-thumbnails	comment-form	1
+supports	twentytwentyfive	post-thumbnails	navigation-widgets	1
+supports	twentytwentyfive	post-thumbnails	aside	1
+supports	twentytwentyfive	post-thumbnails	standard	1
+supports	twentytwentyfive	post-thumbnails	width	1
+supports	twentytwentyfive	post-thumbnails	flex-height	1
+supports	twentytwentyfive	post-thumbnails	uploads	1
+supports	twentytwentyfive	post-thumbnails	nope	1
+supports	twentytwentyfive	responsive-embeds		1
+supports	twentytwentyfive	responsive-embeds	post	1
+supports	twentytwentyfive	responsive-embeds	script	1
+supports	twentytwentyfive	responsive-embeds	comment-form	1
+supports	twentytwentyfive	responsive-embeds	navigation-widgets	1
+supports	twentytwentyfive	responsive-embeds	aside	1
+supports	twentytwentyfive	responsive-embeds	standard	1
+supports	twentytwentyfive	responsive-embeds	width	1
+supports	twentytwentyfive	responsive-embeds	flex-height	1
+supports	twentytwentyfive	responsive-embeds	uploads	1
+supports	twentytwentyfive	responsive-embeds	nope	1
+supports	twentytwentyfive	editor-styles		1
+supports	twentytwentyfive	editor-styles	post	1
+supports	twentytwentyfive	editor-styles	script	1
+supports	twentytwentyfive	editor-styles	comment-form	1
+supports	twentytwentyfive	editor-styles	navigation-widgets	1
+supports	twentytwentyfive	editor-styles	aside	1
+supports	twentytwentyfive	editor-styles	standard	1
+supports	twentytwentyfive	editor-styles	width	1
+supports	twentytwentyfive	editor-styles	flex-height	1
+supports	twentytwentyfive	editor-styles	uploads	1
+supports	twentytwentyfive	editor-styles	nope	1
+supports	twentytwentyfive	html5		1
+supports	twentytwentyfive	html5	post	0
+supports	twentytwentyfive	html5	script	1
+supports	twentytwentyfive	html5	comment-form	1
+supports	twentytwentyfive	html5	navigation-widgets	0
+supports	twentytwentyfive	html5	aside	0
+supports	twentytwentyfive	html5	standard	0
+supports	twentytwentyfive	html5	width	0
+supports	twentytwentyfive	html5	flex-height	0
+supports	twentytwentyfive	html5	uploads	0
+supports	twentytwentyfive	html5	nope	0
+supports	twentytwentyfive	automatic-feed-links		1
+supports	twentytwentyfive	automatic-feed-links	post	1
+supports	twentytwentyfive	automatic-feed-links	script	1
+supports	twentytwentyfive	automatic-feed-links	comment-form	1
+supports	twentytwentyfive	automatic-feed-links	navigation-widgets	1
+supports	twentytwentyfive	automatic-feed-links	aside	1
+supports	twentytwentyfive	automatic-feed-links	standard	1
+supports	twentytwentyfive	automatic-feed-links	width	1
+supports	twentytwentyfive	automatic-feed-links	flex-height	1
+supports	twentytwentyfive	automatic-feed-links	uploads	1
+supports	twentytwentyfive	automatic-feed-links	nope	1
+supports	twentytwentyfive	widgets-block-editor		1
+supports	twentytwentyfive	widgets-block-editor	post	1
+supports	twentytwentyfive	widgets-block-editor	script	1
+supports	twentytwentyfive	widgets-block-editor	comment-form	1
+supports	twentytwentyfive	widgets-block-editor	navigation-widgets	1
+supports	twentytwentyfive	widgets-block-editor	aside	1
+supports	twentytwentyfive	widgets-block-editor	standard	1
+supports	twentytwentyfive	widgets-block-editor	width	1
+supports	twentytwentyfive	widgets-block-editor	flex-height	1
+supports	twentytwentyfive	widgets-block-editor	uploads	1
+supports	twentytwentyfive	widgets-block-editor	nope	1
+supports	twentytwentyfive	block-templates		1
+supports	twentytwentyfive	block-templates	post	1
+supports	twentytwentyfive	block-templates	script	1
+supports	twentytwentyfive	block-templates	comment-form	1
+supports	twentytwentyfive	block-templates	navigation-widgets	1
+supports	twentytwentyfive	block-templates	aside	1
+supports	twentytwentyfive	block-templates	standard	1
+supports	twentytwentyfive	block-templates	width	1
+supports	twentytwentyfive	block-templates	flex-height	1
+supports	twentytwentyfive	block-templates	uploads	1
+supports	twentytwentyfive	block-templates	nope	1
+supports	twentytwentyfive	post-formats		1
+supports	twentytwentyfive	post-formats	post	0
+supports	twentytwentyfive	post-formats	script	0
+supports	twentytwentyfive	post-formats	comment-form	0
+supports	twentytwentyfive	post-formats	navigation-widgets	0
+supports	twentytwentyfive	post-formats	aside	1
+supports	twentytwentyfive	post-formats	standard	0
+supports	twentytwentyfive	post-formats	width	0
+supports	twentytwentyfive	post-formats	flex-height	0
+supports	twentytwentyfive	post-formats	uploads	0
+supports	twentytwentyfive	post-formats	nope	0
+supports	twentytwentyfive	editor-style		1
+supports	twentytwentyfive	editor-style	post	1
+supports	twentytwentyfive	editor-style	script	1
+supports	twentytwentyfive	editor-style	comment-form	1
+supports	twentytwentyfive	editor-style	navigation-widgets	1
+supports	twentytwentyfive	editor-style	aside	1
+supports	twentytwentyfive	editor-style	standard	1
+supports	twentytwentyfive	editor-style	width	1
+supports	twentytwentyfive	editor-style	flex-height	1
+supports	twentytwentyfive	editor-style	uploads	1
+supports	twentytwentyfive	editor-style	nope	1
+supports	twentytwentyfive	title-tag		0
+supports	twentytwentyfive	title-tag	post	0
+supports	twentytwentyfive	title-tag	script	0
+supports	twentytwentyfive	title-tag	comment-form	0
+supports	twentytwentyfive	title-tag	navigation-widgets	0
+supports	twentytwentyfive	title-tag	aside	0
+supports	twentytwentyfive	title-tag	standard	0
+supports	twentytwentyfive	title-tag	width	0
+supports	twentytwentyfive	title-tag	flex-height	0
+supports	twentytwentyfive	title-tag	uploads	0
+supports	twentytwentyfive	title-tag	nope	0
+supports	twentytwentyfive	custom-logo		0
+supports	twentytwentyfive	custom-logo	post	0
+supports	twentytwentyfive	custom-logo	script	0
+supports	twentytwentyfive	custom-logo	comment-form	0
+supports	twentytwentyfive	custom-logo	navigation-widgets	0
+supports	twentytwentyfive	custom-logo	aside	0
+supports	twentytwentyfive	custom-logo	standard	0
+supports	twentytwentyfive	custom-logo	width	0
+supports	twentytwentyfive	custom-logo	flex-height	0
+supports	twentytwentyfive	custom-logo	uploads	0
+supports	twentytwentyfive	custom-logo	nope	0
+supports	twentytwentyfive	custom-header		0
+supports	twentytwentyfive	custom-header	post	0
+supports	twentytwentyfive	custom-header	script	0
+supports	twentytwentyfive	custom-header	comment-form	0
+supports	twentytwentyfive	custom-header	navigation-widgets	0
+supports	twentytwentyfive	custom-header	aside	0
+supports	twentytwentyfive	custom-header	standard	0
+supports	twentytwentyfive	custom-header	width	0
+supports	twentytwentyfive	custom-header	flex-height	0
+supports	twentytwentyfive	custom-header	uploads	0
+supports	twentytwentyfive	custom-header	nope	0
+supports	twentytwentyfive	custom-background		0
+supports	twentytwentyfive	custom-background	post	0
+supports	twentytwentyfive	custom-background	script	0
+supports	twentytwentyfive	custom-background	comment-form	0
+supports	twentytwentyfive	custom-background	navigation-widgets	0
+supports	twentytwentyfive	custom-background	aside	0
+supports	twentytwentyfive	custom-background	standard	0
+supports	twentytwentyfive	custom-background	width	0
+supports	twentytwentyfive	custom-background	flex-height	0
+supports	twentytwentyfive	custom-background	uploads	0
+supports	twentytwentyfive	custom-background	nope	0
+supports	twentytwentyfive	custom-header-uploads		0
+supports	twentytwentyfive	custom-header-uploads	post	0
+supports	twentytwentyfive	custom-header-uploads	script	0
+supports	twentytwentyfive	custom-header-uploads	comment-form	0
+supports	twentytwentyfive	custom-header-uploads	navigation-widgets	0
+supports	twentytwentyfive	custom-header-uploads	aside	0
+supports	twentytwentyfive	custom-header-uploads	standard	0
+supports	twentytwentyfive	custom-header-uploads	width	0
+supports	twentytwentyfive	custom-header-uploads	flex-height	0
+supports	twentytwentyfive	custom-header-uploads	uploads	0
+supports	twentytwentyfive	custom-header-uploads	nope	0
+supports	twentytwentyfive	menus		0
+supports	twentytwentyfive	menus	post	0
+supports	twentytwentyfive	menus	script	0
+supports	twentytwentyfive	menus	comment-form	0
+supports	twentytwentyfive	menus	navigation-widgets	0
+supports	twentytwentyfive	menus	aside	0
+supports	twentytwentyfive	menus	standard	0
+supports	twentytwentyfive	menus	width	0
+supports	twentytwentyfive	menus	flex-height	0
+supports	twentytwentyfive	menus	uploads	0
+supports	twentytwentyfive	menus	nope	0
+supports	twentytwentyfive	widgets		0
+supports	twentytwentyfive	widgets	post	0
+supports	twentytwentyfive	widgets	script	0
+supports	twentytwentyfive	widgets	comment-form	0
+supports	twentytwentyfive	widgets	navigation-widgets	0
+supports	twentytwentyfive	widgets	aside	0
+supports	twentytwentyfive	widgets	standard	0
+supports	twentytwentyfive	widgets	width	0
+supports	twentytwentyfive	widgets	flex-height	0
+supports	twentytwentyfive	widgets	uploads	0
+supports	twentytwentyfive	widgets	nope	0
+supports	twentytwentyfive	align-wide		0
+supports	twentytwentyfive	align-wide	post	0
+supports	twentytwentyfive	align-wide	script	0
+supports	twentytwentyfive	align-wide	comment-form	0
+supports	twentytwentyfive	align-wide	navigation-widgets	0
+supports	twentytwentyfive	align-wide	aside	0
+supports	twentytwentyfive	align-wide	standard	0
+supports	twentytwentyfive	align-wide	width	0
+supports	twentytwentyfive	align-wide	flex-height	0
+supports	twentytwentyfive	align-wide	uploads	0
+supports	twentytwentyfive	align-wide	nope	0
+supports	twentytwentyfive	nope		0
+supports	twentytwentyfive	nope	post	0
+supports	twentytwentyfive	nope	script	0
+supports	twentytwentyfive	nope	comment-form	0
+supports	twentytwentyfive	nope	navigation-widgets	0
+supports	twentytwentyfive	nope	aside	0
+supports	twentytwentyfive	nope	standard	0
+supports	twentytwentyfive	nope	width	0
+supports	twentytwentyfive	nope	flex-height	0
+supports	twentytwentyfive	nope	uploads	0
+supports	twentytwentyfive	nope	nope	0
+added	twentytwentyfour	core-block-patterns	true
+added	twentytwentyfour	post-thumbnails	true
+added	twentytwentyfour	responsive-embeds	true
+added	twentytwentyfour	editor-styles	true
+added	twentytwentyfour	html5	[["comment-form","comment-list","search-form","gallery","caption","style","script"]]
+added	twentytwentyfour	automatic-feed-links	true
+added	twentytwentyfour	widgets-block-editor	true
+added	twentytwentyfour	block-templates	true
+supports	twentytwentyfour	core-block-patterns		1
+supports	twentytwentyfour	core-block-patterns	post	1
+supports	twentytwentyfour	core-block-patterns	script	1
+supports	twentytwentyfour	core-block-patterns	comment-form	1
+supports	twentytwentyfour	core-block-patterns	navigation-widgets	1
+supports	twentytwentyfour	core-block-patterns	aside	1
+supports	twentytwentyfour	core-block-patterns	standard	1
+supports	twentytwentyfour	core-block-patterns	width	1
+supports	twentytwentyfour	core-block-patterns	flex-height	1
+supports	twentytwentyfour	core-block-patterns	uploads	1
+supports	twentytwentyfour	core-block-patterns	nope	1
+supports	twentytwentyfour	post-thumbnails		1
+supports	twentytwentyfour	post-thumbnails	post	1
+supports	twentytwentyfour	post-thumbnails	script	1
+supports	twentytwentyfour	post-thumbnails	comment-form	1
+supports	twentytwentyfour	post-thumbnails	navigation-widgets	1
+supports	twentytwentyfour	post-thumbnails	aside	1
+supports	twentytwentyfour	post-thumbnails	standard	1
+supports	twentytwentyfour	post-thumbnails	width	1
+supports	twentytwentyfour	post-thumbnails	flex-height	1
+supports	twentytwentyfour	post-thumbnails	uploads	1
+supports	twentytwentyfour	post-thumbnails	nope	1
+supports	twentytwentyfour	responsive-embeds		1
+supports	twentytwentyfour	responsive-embeds	post	1
+supports	twentytwentyfour	responsive-embeds	script	1
+supports	twentytwentyfour	responsive-embeds	comment-form	1
+supports	twentytwentyfour	responsive-embeds	navigation-widgets	1
+supports	twentytwentyfour	responsive-embeds	aside	1
+supports	twentytwentyfour	responsive-embeds	standard	1
+supports	twentytwentyfour	responsive-embeds	width	1
+supports	twentytwentyfour	responsive-embeds	flex-height	1
+supports	twentytwentyfour	responsive-embeds	uploads	1
+supports	twentytwentyfour	responsive-embeds	nope	1
+supports	twentytwentyfour	editor-styles		1
+supports	twentytwentyfour	editor-styles	post	1
+supports	twentytwentyfour	editor-styles	script	1
+supports	twentytwentyfour	editor-styles	comment-form	1
+supports	twentytwentyfour	editor-styles	navigation-widgets	1
+supports	twentytwentyfour	editor-styles	aside	1
+supports	twentytwentyfour	editor-styles	standard	1
+supports	twentytwentyfour	editor-styles	width	1
+supports	twentytwentyfour	editor-styles	flex-height	1
+supports	twentytwentyfour	editor-styles	uploads	1
+supports	twentytwentyfour	editor-styles	nope	1
+supports	twentytwentyfour	html5		1
+supports	twentytwentyfour	html5	post	0
+supports	twentytwentyfour	html5	script	1
+supports	twentytwentyfour	html5	comment-form	1
+supports	twentytwentyfour	html5	navigation-widgets	0
+supports	twentytwentyfour	html5	aside	0
+supports	twentytwentyfour	html5	standard	0
+supports	twentytwentyfour	html5	width	0
+supports	twentytwentyfour	html5	flex-height	0
+supports	twentytwentyfour	html5	uploads	0
+supports	twentytwentyfour	html5	nope	0
+supports	twentytwentyfour	automatic-feed-links		1
+supports	twentytwentyfour	automatic-feed-links	post	1
+supports	twentytwentyfour	automatic-feed-links	script	1
+supports	twentytwentyfour	automatic-feed-links	comment-form	1
+supports	twentytwentyfour	automatic-feed-links	navigation-widgets	1
+supports	twentytwentyfour	automatic-feed-links	aside	1
+supports	twentytwentyfour	automatic-feed-links	standard	1
+supports	twentytwentyfour	automatic-feed-links	width	1
+supports	twentytwentyfour	automatic-feed-links	flex-height	1
+supports	twentytwentyfour	automatic-feed-links	uploads	1
+supports	twentytwentyfour	automatic-feed-links	nope	1
+supports	twentytwentyfour	widgets-block-editor		1
+supports	twentytwentyfour	widgets-block-editor	post	1
+supports	twentytwentyfour	widgets-block-editor	script	1
+supports	twentytwentyfour	widgets-block-editor	comment-form	1
+supports	twentytwentyfour	widgets-block-editor	navigation-widgets	1
+supports	twentytwentyfour	widgets-block-editor	aside	1
+supports	twentytwentyfour	widgets-block-editor	standard	1
+supports	twentytwentyfour	widgets-block-editor	width	1
+supports	twentytwentyfour	widgets-block-editor	flex-height	1
+supports	twentytwentyfour	widgets-block-editor	uploads	1
+supports	twentytwentyfour	widgets-block-editor	nope	1
+supports	twentytwentyfour	block-templates		1
+supports	twentytwentyfour	block-templates	post	1
+supports	twentytwentyfour	block-templates	script	1
+supports	twentytwentyfour	block-templates	comment-form	1
+supports	twentytwentyfour	block-templates	navigation-widgets	1
+supports	twentytwentyfour	block-templates	aside	1
+supports	twentytwentyfour	block-templates	standard	1
+supports	twentytwentyfour	block-templates	width	1
+supports	twentytwentyfour	block-templates	flex-height	1
+supports	twentytwentyfour	block-templates	uploads	1
+supports	twentytwentyfour	block-templates	nope	1
+supports	twentytwentyfour	title-tag		0
+supports	twentytwentyfour	title-tag	post	0
+supports	twentytwentyfour	title-tag	script	0
+supports	twentytwentyfour	title-tag	comment-form	0
+supports	twentytwentyfour	title-tag	navigation-widgets	0
+supports	twentytwentyfour	title-tag	aside	0
+supports	twentytwentyfour	title-tag	standard	0
+supports	twentytwentyfour	title-tag	width	0
+supports	twentytwentyfour	title-tag	flex-height	0
+supports	twentytwentyfour	title-tag	uploads	0
+supports	twentytwentyfour	title-tag	nope	0
+supports	twentytwentyfour	custom-logo		0
+supports	twentytwentyfour	custom-logo	post	0
+supports	twentytwentyfour	custom-logo	script	0
+supports	twentytwentyfour	custom-logo	comment-form	0
+supports	twentytwentyfour	custom-logo	navigation-widgets	0
+supports	twentytwentyfour	custom-logo	aside	0
+supports	twentytwentyfour	custom-logo	standard	0
+supports	twentytwentyfour	custom-logo	width	0
+supports	twentytwentyfour	custom-logo	flex-height	0
+supports	twentytwentyfour	custom-logo	uploads	0
+supports	twentytwentyfour	custom-logo	nope	0
+supports	twentytwentyfour	custom-header		0
+supports	twentytwentyfour	custom-header	post	0
+supports	twentytwentyfour	custom-header	script	0
+supports	twentytwentyfour	custom-header	comment-form	0
+supports	twentytwentyfour	custom-header	navigation-widgets	0
+supports	twentytwentyfour	custom-header	aside	0
+supports	twentytwentyfour	custom-header	standard	0
+supports	twentytwentyfour	custom-header	width	0
+supports	twentytwentyfour	custom-header	flex-height	0
+supports	twentytwentyfour	custom-header	uploads	0
+supports	twentytwentyfour	custom-header	nope	0
+supports	twentytwentyfour	custom-background		0
+supports	twentytwentyfour	custom-background	post	0
+supports	twentytwentyfour	custom-background	script	0
+supports	twentytwentyfour	custom-background	comment-form	0
+supports	twentytwentyfour	custom-background	navigation-widgets	0
+supports	twentytwentyfour	custom-background	aside	0
+supports	twentytwentyfour	custom-background	standard	0
+supports	twentytwentyfour	custom-background	width	0
+supports	twentytwentyfour	custom-background	flex-height	0
+supports	twentytwentyfour	custom-background	uploads	0
+supports	twentytwentyfour	custom-background	nope	0
+supports	twentytwentyfour	custom-header-uploads		0
+supports	twentytwentyfour	custom-header-uploads	post	0
+supports	twentytwentyfour	custom-header-uploads	script	0
+supports	twentytwentyfour	custom-header-uploads	comment-form	0
+supports	twentytwentyfour	custom-header-uploads	navigation-widgets	0
+supports	twentytwentyfour	custom-header-uploads	aside	0
+supports	twentytwentyfour	custom-header-uploads	standard	0
+supports	twentytwentyfour	custom-header-uploads	width	0
+supports	twentytwentyfour	custom-header-uploads	flex-height	0
+supports	twentytwentyfour	custom-header-uploads	uploads	0
+supports	twentytwentyfour	custom-header-uploads	nope	0
+supports	twentytwentyfour	post-formats		0
+supports	twentytwentyfour	post-formats	post	0
+supports	twentytwentyfour	post-formats	script	0
+supports	twentytwentyfour	post-formats	comment-form	0
+supports	twentytwentyfour	post-formats	navigation-widgets	0
+supports	twentytwentyfour	post-formats	aside	0
+supports	twentytwentyfour	post-formats	standard	0
+supports	twentytwentyfour	post-formats	width	0
+supports	twentytwentyfour	post-formats	flex-height	0
+supports	twentytwentyfour	post-formats	uploads	0
+supports	twentytwentyfour	post-formats	nope	0
+supports	twentytwentyfour	menus		0
+supports	twentytwentyfour	menus	post	0
+supports	twentytwentyfour	menus	script	0
+supports	twentytwentyfour	menus	comment-form	0
+supports	twentytwentyfour	menus	navigation-widgets	0
+supports	twentytwentyfour	menus	aside	0
+supports	twentytwentyfour	menus	standard	0
+supports	twentytwentyfour	menus	width	0
+supports	twentytwentyfour	menus	flex-height	0
+supports	twentytwentyfour	menus	uploads	0
+supports	twentytwentyfour	menus	nope	0
+supports	twentytwentyfour	widgets		0
+supports	twentytwentyfour	widgets	post	0
+supports	twentytwentyfour	widgets	script	0
+supports	twentytwentyfour	widgets	comment-form	0
+supports	twentytwentyfour	widgets	navigation-widgets	0
+supports	twentytwentyfour	widgets	aside	0
+supports	twentytwentyfour	widgets	standard	0
+supports	twentytwentyfour	widgets	width	0
+supports	twentytwentyfour	widgets	flex-height	0
+supports	twentytwentyfour	widgets	uploads	0
+supports	twentytwentyfour	widgets	nope	0
+supports	twentytwentyfour	align-wide		0
+supports	twentytwentyfour	align-wide	post	0
+supports	twentytwentyfour	align-wide	script	0
+supports	twentytwentyfour	align-wide	comment-form	0
+supports	twentytwentyfour	align-wide	navigation-widgets	0
+supports	twentytwentyfour	align-wide	aside	0
+supports	twentytwentyfour	align-wide	standard	0
+supports	twentytwentyfour	align-wide	width	0
+supports	twentytwentyfour	align-wide	flex-height	0
+supports	twentytwentyfour	align-wide	uploads	0
+supports	twentytwentyfour	align-wide	nope	0
+supports	twentytwentyfour	nope		0
+supports	twentytwentyfour	nope	post	0
+supports	twentytwentyfour	nope	script	0
+supports	twentytwentyfour	nope	comment-form	0
+supports	twentytwentyfour	nope	navigation-widgets	0
+supports	twentytwentyfour	nope	aside	0
+supports	twentytwentyfour	nope	standard	0
+supports	twentytwentyfour	nope	width	0
+supports	twentytwentyfour	nope	flex-height	0
+supports	twentytwentyfour	nope	uploads	0
+supports	twentytwentyfour	nope	nope	0
+added	twentytwentythree	core-block-patterns	true
+added	twentytwentythree	post-thumbnails	true
+added	twentytwentythree	responsive-embeds	true
+added	twentytwentythree	editor-styles	true
+added	twentytwentythree	html5	[["comment-form","comment-list","search-form","gallery","caption","style","script"]]
+added	twentytwentythree	automatic-feed-links	true
+added	twentytwentythree	widgets-block-editor	true
+added	twentytwentythree	block-templates	true
+supports	twentytwentythree	core-block-patterns		1
+supports	twentytwentythree	core-block-patterns	post	1
+supports	twentytwentythree	core-block-patterns	script	1
+supports	twentytwentythree	core-block-patterns	comment-form	1
+supports	twentytwentythree	core-block-patterns	navigation-widgets	1
+supports	twentytwentythree	core-block-patterns	aside	1
+supports	twentytwentythree	core-block-patterns	standard	1
+supports	twentytwentythree	core-block-patterns	width	1
+supports	twentytwentythree	core-block-patterns	flex-height	1
+supports	twentytwentythree	core-block-patterns	uploads	1
+supports	twentytwentythree	core-block-patterns	nope	1
+supports	twentytwentythree	post-thumbnails		1
+supports	twentytwentythree	post-thumbnails	post	1
+supports	twentytwentythree	post-thumbnails	script	1
+supports	twentytwentythree	post-thumbnails	comment-form	1
+supports	twentytwentythree	post-thumbnails	navigation-widgets	1
+supports	twentytwentythree	post-thumbnails	aside	1
+supports	twentytwentythree	post-thumbnails	standard	1
+supports	twentytwentythree	post-thumbnails	width	1
+supports	twentytwentythree	post-thumbnails	flex-height	1
+supports	twentytwentythree	post-thumbnails	uploads	1
+supports	twentytwentythree	post-thumbnails	nope	1
+supports	twentytwentythree	responsive-embeds		1
+supports	twentytwentythree	responsive-embeds	post	1
+supports	twentytwentythree	responsive-embeds	script	1
+supports	twentytwentythree	responsive-embeds	comment-form	1
+supports	twentytwentythree	responsive-embeds	navigation-widgets	1
+supports	twentytwentythree	responsive-embeds	aside	1
+supports	twentytwentythree	responsive-embeds	standard	1
+supports	twentytwentythree	responsive-embeds	width	1
+supports	twentytwentythree	responsive-embeds	flex-height	1
+supports	twentytwentythree	responsive-embeds	uploads	1
+supports	twentytwentythree	responsive-embeds	nope	1
+supports	twentytwentythree	editor-styles		1
+supports	twentytwentythree	editor-styles	post	1
+supports	twentytwentythree	editor-styles	script	1
+supports	twentytwentythree	editor-styles	comment-form	1
+supports	twentytwentythree	editor-styles	navigation-widgets	1
+supports	twentytwentythree	editor-styles	aside	1
+supports	twentytwentythree	editor-styles	standard	1
+supports	twentytwentythree	editor-styles	width	1
+supports	twentytwentythree	editor-styles	flex-height	1
+supports	twentytwentythree	editor-styles	uploads	1
+supports	twentytwentythree	editor-styles	nope	1
+supports	twentytwentythree	html5		1
+supports	twentytwentythree	html5	post	0
+supports	twentytwentythree	html5	script	1
+supports	twentytwentythree	html5	comment-form	1
+supports	twentytwentythree	html5	navigation-widgets	0
+supports	twentytwentythree	html5	aside	0
+supports	twentytwentythree	html5	standard	0
+supports	twentytwentythree	html5	width	0
+supports	twentytwentythree	html5	flex-height	0
+supports	twentytwentythree	html5	uploads	0
+supports	twentytwentythree	html5	nope	0
+supports	twentytwentythree	automatic-feed-links		1
+supports	twentytwentythree	automatic-feed-links	post	1
+supports	twentytwentythree	automatic-feed-links	script	1
+supports	twentytwentythree	automatic-feed-links	comment-form	1
+supports	twentytwentythree	automatic-feed-links	navigation-widgets	1
+supports	twentytwentythree	automatic-feed-links	aside	1
+supports	twentytwentythree	automatic-feed-links	standard	1
+supports	twentytwentythree	automatic-feed-links	width	1
+supports	twentytwentythree	automatic-feed-links	flex-height	1
+supports	twentytwentythree	automatic-feed-links	uploads	1
+supports	twentytwentythree	automatic-feed-links	nope	1
+supports	twentytwentythree	widgets-block-editor		1
+supports	twentytwentythree	widgets-block-editor	post	1
+supports	twentytwentythree	widgets-block-editor	script	1
+supports	twentytwentythree	widgets-block-editor	comment-form	1
+supports	twentytwentythree	widgets-block-editor	navigation-widgets	1
+supports	twentytwentythree	widgets-block-editor	aside	1
+supports	twentytwentythree	widgets-block-editor	standard	1
+supports	twentytwentythree	widgets-block-editor	width	1
+supports	twentytwentythree	widgets-block-editor	flex-height	1
+supports	twentytwentythree	widgets-block-editor	uploads	1
+supports	twentytwentythree	widgets-block-editor	nope	1
+supports	twentytwentythree	block-templates		1
+supports	twentytwentythree	block-templates	post	1
+supports	twentytwentythree	block-templates	script	1
+supports	twentytwentythree	block-templates	comment-form	1
+supports	twentytwentythree	block-templates	navigation-widgets	1
+supports	twentytwentythree	block-templates	aside	1
+supports	twentytwentythree	block-templates	standard	1
+supports	twentytwentythree	block-templates	width	1
+supports	twentytwentythree	block-templates	flex-height	1
+supports	twentytwentythree	block-templates	uploads	1
+supports	twentytwentythree	block-templates	nope	1
+supports	twentytwentythree	title-tag		0
+supports	twentytwentythree	title-tag	post	0
+supports	twentytwentythree	title-tag	script	0
+supports	twentytwentythree	title-tag	comment-form	0
+supports	twentytwentythree	title-tag	navigation-widgets	0
+supports	twentytwentythree	title-tag	aside	0
+supports	twentytwentythree	title-tag	standard	0
+supports	twentytwentythree	title-tag	width	0
+supports	twentytwentythree	title-tag	flex-height	0
+supports	twentytwentythree	title-tag	uploads	0
+supports	twentytwentythree	title-tag	nope	0
+supports	twentytwentythree	custom-logo		0
+supports	twentytwentythree	custom-logo	post	0
+supports	twentytwentythree	custom-logo	script	0
+supports	twentytwentythree	custom-logo	comment-form	0
+supports	twentytwentythree	custom-logo	navigation-widgets	0
+supports	twentytwentythree	custom-logo	aside	0
+supports	twentytwentythree	custom-logo	standard	0
+supports	twentytwentythree	custom-logo	width	0
+supports	twentytwentythree	custom-logo	flex-height	0
+supports	twentytwentythree	custom-logo	uploads	0
+supports	twentytwentythree	custom-logo	nope	0
+supports	twentytwentythree	custom-header		0
+supports	twentytwentythree	custom-header	post	0
+supports	twentytwentythree	custom-header	script	0
+supports	twentytwentythree	custom-header	comment-form	0
+supports	twentytwentythree	custom-header	navigation-widgets	0
+supports	twentytwentythree	custom-header	aside	0
+supports	twentytwentythree	custom-header	standard	0
+supports	twentytwentythree	custom-header	width	0
+supports	twentytwentythree	custom-header	flex-height	0
+supports	twentytwentythree	custom-header	uploads	0
+supports	twentytwentythree	custom-header	nope	0
+supports	twentytwentythree	custom-background		0
+supports	twentytwentythree	custom-background	post	0
+supports	twentytwentythree	custom-background	script	0
+supports	twentytwentythree	custom-background	comment-form	0
+supports	twentytwentythree	custom-background	navigation-widgets	0
+supports	twentytwentythree	custom-background	aside	0
+supports	twentytwentythree	custom-background	standard	0
+supports	twentytwentythree	custom-background	width	0
+supports	twentytwentythree	custom-background	flex-height	0
+supports	twentytwentythree	custom-background	uploads	0
+supports	twentytwentythree	custom-background	nope	0
+supports	twentytwentythree	custom-header-uploads		0
+supports	twentytwentythree	custom-header-uploads	post	0
+supports	twentytwentythree	custom-header-uploads	script	0
+supports	twentytwentythree	custom-header-uploads	comment-form	0
+supports	twentytwentythree	custom-header-uploads	navigation-widgets	0
+supports	twentytwentythree	custom-header-uploads	aside	0
+supports	twentytwentythree	custom-header-uploads	standard	0
+supports	twentytwentythree	custom-header-uploads	width	0
+supports	twentytwentythree	custom-header-uploads	flex-height	0
+supports	twentytwentythree	custom-header-uploads	uploads	0
+supports	twentytwentythree	custom-header-uploads	nope	0
+supports	twentytwentythree	post-formats		0
+supports	twentytwentythree	post-formats	post	0
+supports	twentytwentythree	post-formats	script	0
+supports	twentytwentythree	post-formats	comment-form	0
+supports	twentytwentythree	post-formats	navigation-widgets	0
+supports	twentytwentythree	post-formats	aside	0
+supports	twentytwentythree	post-formats	standard	0
+supports	twentytwentythree	post-formats	width	0
+supports	twentytwentythree	post-formats	flex-height	0
+supports	twentytwentythree	post-formats	uploads	0
+supports	twentytwentythree	post-formats	nope	0
+supports	twentytwentythree	menus		0
+supports	twentytwentythree	menus	post	0
+supports	twentytwentythree	menus	script	0
+supports	twentytwentythree	menus	comment-form	0
+supports	twentytwentythree	menus	navigation-widgets	0
+supports	twentytwentythree	menus	aside	0
+supports	twentytwentythree	menus	standard	0
+supports	twentytwentythree	menus	width	0
+supports	twentytwentythree	menus	flex-height	0
+supports	twentytwentythree	menus	uploads	0
+supports	twentytwentythree	menus	nope	0
+supports	twentytwentythree	widgets		0
+supports	twentytwentythree	widgets	post	0
+supports	twentytwentythree	widgets	script	0
+supports	twentytwentythree	widgets	comment-form	0
+supports	twentytwentythree	widgets	navigation-widgets	0
+supports	twentytwentythree	widgets	aside	0
+supports	twentytwentythree	widgets	standard	0
+supports	twentytwentythree	widgets	width	0
+supports	twentytwentythree	widgets	flex-height	0
+supports	twentytwentythree	widgets	uploads	0
+supports	twentytwentythree	widgets	nope	0
+supports	twentytwentythree	align-wide		0
+supports	twentytwentythree	align-wide	post	0
+supports	twentytwentythree	align-wide	script	0
+supports	twentytwentythree	align-wide	comment-form	0
+supports	twentytwentythree	align-wide	navigation-widgets	0
+supports	twentytwentythree	align-wide	aside	0
+supports	twentytwentythree	align-wide	standard	0
+supports	twentytwentythree	align-wide	width	0
+supports	twentytwentythree	align-wide	flex-height	0
+supports	twentytwentythree	align-wide	uploads	0
+supports	twentytwentythree	align-wide	nope	0
+supports	twentytwentythree	nope		0
+supports	twentytwentythree	nope	post	0
+supports	twentytwentythree	nope	script	0
+supports	twentytwentythree	nope	comment-form	0
+supports	twentytwentythree	nope	navigation-widgets	0
+supports	twentytwentythree	nope	aside	0
+supports	twentytwentythree	nope	standard	0
+supports	twentytwentythree	nope	width	0
+supports	twentytwentythree	nope	flex-height	0
+supports	twentytwentythree	nope	uploads	0
+supports	twentytwentythree	nope	nope	0
+added	twentytwentytwo	core-block-patterns	true
+added	twentytwentytwo	post-thumbnails	true
+added	twentytwentytwo	responsive-embeds	true
+added	twentytwentytwo	editor-styles	true
+added	twentytwentytwo	html5	[["comment-form","comment-list","search-form","gallery","caption","style","script"]]
+added	twentytwentytwo	automatic-feed-links	true
+added	twentytwentytwo	widgets-block-editor	true
+added	twentytwentytwo	block-templates	true
+added	twentytwentytwo	wp-block-styles	true
+added	twentytwentytwo	editor-style	true
+supports	twentytwentytwo	core-block-patterns		1
+supports	twentytwentytwo	core-block-patterns	post	1
+supports	twentytwentytwo	core-block-patterns	script	1
+supports	twentytwentytwo	core-block-patterns	comment-form	1
+supports	twentytwentytwo	core-block-patterns	navigation-widgets	1
+supports	twentytwentytwo	core-block-patterns	aside	1
+supports	twentytwentytwo	core-block-patterns	standard	1
+supports	twentytwentytwo	core-block-patterns	width	1
+supports	twentytwentytwo	core-block-patterns	flex-height	1
+supports	twentytwentytwo	core-block-patterns	uploads	1
+supports	twentytwentytwo	core-block-patterns	nope	1
+supports	twentytwentytwo	post-thumbnails		1
+supports	twentytwentytwo	post-thumbnails	post	1
+supports	twentytwentytwo	post-thumbnails	script	1
+supports	twentytwentytwo	post-thumbnails	comment-form	1
+supports	twentytwentytwo	post-thumbnails	navigation-widgets	1
+supports	twentytwentytwo	post-thumbnails	aside	1
+supports	twentytwentytwo	post-thumbnails	standard	1
+supports	twentytwentytwo	post-thumbnails	width	1
+supports	twentytwentytwo	post-thumbnails	flex-height	1
+supports	twentytwentytwo	post-thumbnails	uploads	1
+supports	twentytwentytwo	post-thumbnails	nope	1
+supports	twentytwentytwo	responsive-embeds		1
+supports	twentytwentytwo	responsive-embeds	post	1
+supports	twentytwentytwo	responsive-embeds	script	1
+supports	twentytwentytwo	responsive-embeds	comment-form	1
+supports	twentytwentytwo	responsive-embeds	navigation-widgets	1
+supports	twentytwentytwo	responsive-embeds	aside	1
+supports	twentytwentytwo	responsive-embeds	standard	1
+supports	twentytwentytwo	responsive-embeds	width	1
+supports	twentytwentytwo	responsive-embeds	flex-height	1
+supports	twentytwentytwo	responsive-embeds	uploads	1
+supports	twentytwentytwo	responsive-embeds	nope	1
+supports	twentytwentytwo	editor-styles		1
+supports	twentytwentytwo	editor-styles	post	1
+supports	twentytwentytwo	editor-styles	script	1
+supports	twentytwentytwo	editor-styles	comment-form	1
+supports	twentytwentytwo	editor-styles	navigation-widgets	1
+supports	twentytwentytwo	editor-styles	aside	1
+supports	twentytwentytwo	editor-styles	standard	1
+supports	twentytwentytwo	editor-styles	width	1
+supports	twentytwentytwo	editor-styles	flex-height	1
+supports	twentytwentytwo	editor-styles	uploads	1
+supports	twentytwentytwo	editor-styles	nope	1
+supports	twentytwentytwo	html5		1
+supports	twentytwentytwo	html5	post	0
+supports	twentytwentytwo	html5	script	1
+supports	twentytwentytwo	html5	comment-form	1
+supports	twentytwentytwo	html5	navigation-widgets	0
+supports	twentytwentytwo	html5	aside	0
+supports	twentytwentytwo	html5	standard	0
+supports	twentytwentytwo	html5	width	0
+supports	twentytwentytwo	html5	flex-height	0
+supports	twentytwentytwo	html5	uploads	0
+supports	twentytwentytwo	html5	nope	0
+supports	twentytwentytwo	automatic-feed-links		1
+supports	twentytwentytwo	automatic-feed-links	post	1
+supports	twentytwentytwo	automatic-feed-links	script	1
+supports	twentytwentytwo	automatic-feed-links	comment-form	1
+supports	twentytwentytwo	automatic-feed-links	navigation-widgets	1
+supports	twentytwentytwo	automatic-feed-links	aside	1
+supports	twentytwentytwo	automatic-feed-links	standard	1
+supports	twentytwentytwo	automatic-feed-links	width	1
+supports	twentytwentytwo	automatic-feed-links	flex-height	1
+supports	twentytwentytwo	automatic-feed-links	uploads	1
+supports	twentytwentytwo	automatic-feed-links	nope	1
+supports	twentytwentytwo	widgets-block-editor		1
+supports	twentytwentytwo	widgets-block-editor	post	1
+supports	twentytwentytwo	widgets-block-editor	script	1
+supports	twentytwentytwo	widgets-block-editor	comment-form	1
+supports	twentytwentytwo	widgets-block-editor	navigation-widgets	1
+supports	twentytwentytwo	widgets-block-editor	aside	1
+supports	twentytwentytwo	widgets-block-editor	standard	1
+supports	twentytwentytwo	widgets-block-editor	width	1
+supports	twentytwentytwo	widgets-block-editor	flex-height	1
+supports	twentytwentytwo	widgets-block-editor	uploads	1
+supports	twentytwentytwo	widgets-block-editor	nope	1
+supports	twentytwentytwo	block-templates		1
+supports	twentytwentytwo	block-templates	post	1
+supports	twentytwentytwo	block-templates	script	1
+supports	twentytwentytwo	block-templates	comment-form	1
+supports	twentytwentytwo	block-templates	navigation-widgets	1
+supports	twentytwentytwo	block-templates	aside	1
+supports	twentytwentytwo	block-templates	standard	1
+supports	twentytwentytwo	block-templates	width	1
+supports	twentytwentytwo	block-templates	flex-height	1
+supports	twentytwentytwo	block-templates	uploads	1
+supports	twentytwentytwo	block-templates	nope	1
+supports	twentytwentytwo	wp-block-styles		1
+supports	twentytwentytwo	wp-block-styles	post	1
+supports	twentytwentytwo	wp-block-styles	script	1
+supports	twentytwentytwo	wp-block-styles	comment-form	1
+supports	twentytwentytwo	wp-block-styles	navigation-widgets	1
+supports	twentytwentytwo	wp-block-styles	aside	1
+supports	twentytwentytwo	wp-block-styles	standard	1
+supports	twentytwentytwo	wp-block-styles	width	1
+supports	twentytwentytwo	wp-block-styles	flex-height	1
+supports	twentytwentytwo	wp-block-styles	uploads	1
+supports	twentytwentytwo	wp-block-styles	nope	1
+supports	twentytwentytwo	editor-style		1
+supports	twentytwentytwo	editor-style	post	1
+supports	twentytwentytwo	editor-style	script	1
+supports	twentytwentytwo	editor-style	comment-form	1
+supports	twentytwentytwo	editor-style	navigation-widgets	1
+supports	twentytwentytwo	editor-style	aside	1
+supports	twentytwentytwo	editor-style	standard	1
+supports	twentytwentytwo	editor-style	width	1
+supports	twentytwentytwo	editor-style	flex-height	1
+supports	twentytwentytwo	editor-style	uploads	1
+supports	twentytwentytwo	editor-style	nope	1
+supports	twentytwentytwo	title-tag		0
+supports	twentytwentytwo	title-tag	post	0
+supports	twentytwentytwo	title-tag	script	0
+supports	twentytwentytwo	title-tag	comment-form	0
+supports	twentytwentytwo	title-tag	navigation-widgets	0
+supports	twentytwentytwo	title-tag	aside	0
+supports	twentytwentytwo	title-tag	standard	0
+supports	twentytwentytwo	title-tag	width	0
+supports	twentytwentytwo	title-tag	flex-height	0
+supports	twentytwentytwo	title-tag	uploads	0
+supports	twentytwentytwo	title-tag	nope	0
+supports	twentytwentytwo	custom-logo		0
+supports	twentytwentytwo	custom-logo	post	0
+supports	twentytwentytwo	custom-logo	script	0
+supports	twentytwentytwo	custom-logo	comment-form	0
+supports	twentytwentytwo	custom-logo	navigation-widgets	0
+supports	twentytwentytwo	custom-logo	aside	0
+supports	twentytwentytwo	custom-logo	standard	0
+supports	twentytwentytwo	custom-logo	width	0
+supports	twentytwentytwo	custom-logo	flex-height	0
+supports	twentytwentytwo	custom-logo	uploads	0
+supports	twentytwentytwo	custom-logo	nope	0
+supports	twentytwentytwo	custom-header		0
+supports	twentytwentytwo	custom-header	post	0
+supports	twentytwentytwo	custom-header	script	0
+supports	twentytwentytwo	custom-header	comment-form	0
+supports	twentytwentytwo	custom-header	navigation-widgets	0
+supports	twentytwentytwo	custom-header	aside	0
+supports	twentytwentytwo	custom-header	standard	0
+supports	twentytwentytwo	custom-header	width	0
+supports	twentytwentytwo	custom-header	flex-height	0
+supports	twentytwentytwo	custom-header	uploads	0
+supports	twentytwentytwo	custom-header	nope	0
+supports	twentytwentytwo	custom-background		0
+supports	twentytwentytwo	custom-background	post	0
+supports	twentytwentytwo	custom-background	script	0
+supports	twentytwentytwo	custom-background	comment-form	0
+supports	twentytwentytwo	custom-background	navigation-widgets	0
+supports	twentytwentytwo	custom-background	aside	0
+supports	twentytwentytwo	custom-background	standard	0
+supports	twentytwentytwo	custom-background	width	0
+supports	twentytwentytwo	custom-background	flex-height	0
+supports	twentytwentytwo	custom-background	uploads	0
+supports	twentytwentytwo	custom-background	nope	0
+supports	twentytwentytwo	custom-header-uploads		0
+supports	twentytwentytwo	custom-header-uploads	post	0
+supports	twentytwentytwo	custom-header-uploads	script	0
+supports	twentytwentytwo	custom-header-uploads	comment-form	0
+supports	twentytwentytwo	custom-header-uploads	navigation-widgets	0
+supports	twentytwentytwo	custom-header-uploads	aside	0
+supports	twentytwentytwo	custom-header-uploads	standard	0
+supports	twentytwentytwo	custom-header-uploads	width	0
+supports	twentytwentytwo	custom-header-uploads	flex-height	0
+supports	twentytwentytwo	custom-header-uploads	uploads	0
+supports	twentytwentytwo	custom-header-uploads	nope	0
+supports	twentytwentytwo	post-formats		0
+supports	twentytwentytwo	post-formats	post	0
+supports	twentytwentytwo	post-formats	script	0
+supports	twentytwentytwo	post-formats	comment-form	0
+supports	twentytwentytwo	post-formats	navigation-widgets	0
+supports	twentytwentytwo	post-formats	aside	0
+supports	twentytwentytwo	post-formats	standard	0
+supports	twentytwentytwo	post-formats	width	0
+supports	twentytwentytwo	post-formats	flex-height	0
+supports	twentytwentytwo	post-formats	uploads	0
+supports	twentytwentytwo	post-formats	nope	0
+supports	twentytwentytwo	menus		0
+supports	twentytwentytwo	menus	post	0
+supports	twentytwentytwo	menus	script	0
+supports	twentytwentytwo	menus	comment-form	0
+supports	twentytwentytwo	menus	navigation-widgets	0
+supports	twentytwentytwo	menus	aside	0
+supports	twentytwentytwo	menus	standard	0
+supports	twentytwentytwo	menus	width	0
+supports	twentytwentytwo	menus	flex-height	0
+supports	twentytwentytwo	menus	uploads	0
+supports	twentytwentytwo	menus	nope	0
+supports	twentytwentytwo	widgets		0
+supports	twentytwentytwo	widgets	post	0
+supports	twentytwentytwo	widgets	script	0
+supports	twentytwentytwo	widgets	comment-form	0
+supports	twentytwentytwo	widgets	navigation-widgets	0
+supports	twentytwentytwo	widgets	aside	0
+supports	twentytwentytwo	widgets	standard	0
+supports	twentytwentytwo	widgets	width	0
+supports	twentytwentytwo	widgets	flex-height	0
+supports	twentytwentytwo	widgets	uploads	0
+supports	twentytwentytwo	widgets	nope	0
+supports	twentytwentytwo	align-wide		0
+supports	twentytwentytwo	align-wide	post	0
+supports	twentytwentytwo	align-wide	script	0
+supports	twentytwentytwo	align-wide	comment-form	0
+supports	twentytwentytwo	align-wide	navigation-widgets	0
+supports	twentytwentytwo	align-wide	aside	0
+supports	twentytwentytwo	align-wide	standard	0
+supports	twentytwentytwo	align-wide	width	0
+supports	twentytwentytwo	align-wide	flex-height	0
+supports	twentytwentytwo	align-wide	uploads	0
+supports	twentytwentytwo	align-wide	nope	0
+supports	twentytwentytwo	nope		0
+supports	twentytwentytwo	nope	post	0
+supports	twentytwentytwo	nope	script	0
+supports	twentytwentytwo	nope	comment-form	0
+supports	twentytwentytwo	nope	navigation-widgets	0
+supports	twentytwentytwo	nope	aside	0
+supports	twentytwentytwo	nope	standard	0
+supports	twentytwentytwo	nope	width	0
+supports	twentytwentytwo	nope	flex-height	0
+supports	twentytwentytwo	nope	uploads	0
+supports	twentytwentytwo	nope	nope	0
+added	hyscribe-fixture-child	core-block-patterns	true
+added	hyscribe-fixture-child	post-thumbnails	true
+added	hyscribe-fixture-child	responsive-embeds	true
+added	hyscribe-fixture-child	editor-styles	true
+added	hyscribe-fixture-child	html5	[["comment-form","comment-list","search-form","gallery","caption","style","script"]]
+added	hyscribe-fixture-child	automatic-feed-links	true
+added	hyscribe-fixture-child	widgets-block-editor	true
+added	hyscribe-fixture-child	block-templates	true
+added	hyscribe-fixture-child	post-formats	[["aside","audio","chat","gallery","image","link","quote","status","video"]]
+added	hyscribe-fixture-child	editor-style	true
+supports	hyscribe-fixture-child	core-block-patterns		1
+supports	hyscribe-fixture-child	core-block-patterns	post	1
+supports	hyscribe-fixture-child	core-block-patterns	script	1
+supports	hyscribe-fixture-child	core-block-patterns	comment-form	1
+supports	hyscribe-fixture-child	core-block-patterns	navigation-widgets	1
+supports	hyscribe-fixture-child	core-block-patterns	aside	1
+supports	hyscribe-fixture-child	core-block-patterns	standard	1
+supports	hyscribe-fixture-child	core-block-patterns	width	1
+supports	hyscribe-fixture-child	core-block-patterns	flex-height	1
+supports	hyscribe-fixture-child	core-block-patterns	uploads	1
+supports	hyscribe-fixture-child	core-block-patterns	nope	1
+supports	hyscribe-fixture-child	post-thumbnails		1
+supports	hyscribe-fixture-child	post-thumbnails	post	1
+supports	hyscribe-fixture-child	post-thumbnails	script	1
+supports	hyscribe-fixture-child	post-thumbnails	comment-form	1
+supports	hyscribe-fixture-child	post-thumbnails	navigation-widgets	1
+supports	hyscribe-fixture-child	post-thumbnails	aside	1
+supports	hyscribe-fixture-child	post-thumbnails	standard	1
+supports	hyscribe-fixture-child	post-thumbnails	width	1
+supports	hyscribe-fixture-child	post-thumbnails	flex-height	1
+supports	hyscribe-fixture-child	post-thumbnails	uploads	1
+supports	hyscribe-fixture-child	post-thumbnails	nope	1
+supports	hyscribe-fixture-child	responsive-embeds		1
+supports	hyscribe-fixture-child	responsive-embeds	post	1
+supports	hyscribe-fixture-child	responsive-embeds	script	1
+supports	hyscribe-fixture-child	responsive-embeds	comment-form	1
+supports	hyscribe-fixture-child	responsive-embeds	navigation-widgets	1
+supports	hyscribe-fixture-child	responsive-embeds	aside	1
+supports	hyscribe-fixture-child	responsive-embeds	standard	1
+supports	hyscribe-fixture-child	responsive-embeds	width	1
+supports	hyscribe-fixture-child	responsive-embeds	flex-height	1
+supports	hyscribe-fixture-child	responsive-embeds	uploads	1
+supports	hyscribe-fixture-child	responsive-embeds	nope	1
+supports	hyscribe-fixture-child	editor-styles		1
+supports	hyscribe-fixture-child	editor-styles	post	1
+supports	hyscribe-fixture-child	editor-styles	script	1
+supports	hyscribe-fixture-child	editor-styles	comment-form	1
+supports	hyscribe-fixture-child	editor-styles	navigation-widgets	1
+supports	hyscribe-fixture-child	editor-styles	aside	1
+supports	hyscribe-fixture-child	editor-styles	standard	1
+supports	hyscribe-fixture-child	editor-styles	width	1
+supports	hyscribe-fixture-child	editor-styles	flex-height	1
+supports	hyscribe-fixture-child	editor-styles	uploads	1
+supports	hyscribe-fixture-child	editor-styles	nope	1
+supports	hyscribe-fixture-child	html5		1
+supports	hyscribe-fixture-child	html5	post	0
+supports	hyscribe-fixture-child	html5	script	1
+supports	hyscribe-fixture-child	html5	comment-form	1
+supports	hyscribe-fixture-child	html5	navigation-widgets	0
+supports	hyscribe-fixture-child	html5	aside	0
+supports	hyscribe-fixture-child	html5	standard	0
+supports	hyscribe-fixture-child	html5	width	0
+supports	hyscribe-fixture-child	html5	flex-height	0
+supports	hyscribe-fixture-child	html5	uploads	0
+supports	hyscribe-fixture-child	html5	nope	0
+supports	hyscribe-fixture-child	automatic-feed-links		1
+supports	hyscribe-fixture-child	automatic-feed-links	post	1
+supports	hyscribe-fixture-child	automatic-feed-links	script	1
+supports	hyscribe-fixture-child	automatic-feed-links	comment-form	1
+supports	hyscribe-fixture-child	automatic-feed-links	navigation-widgets	1
+supports	hyscribe-fixture-child	automatic-feed-links	aside	1
+supports	hyscribe-fixture-child	automatic-feed-links	standard	1
+supports	hyscribe-fixture-child	automatic-feed-links	width	1
+supports	hyscribe-fixture-child	automatic-feed-links	flex-height	1
+supports	hyscribe-fixture-child	automatic-feed-links	uploads	1
+supports	hyscribe-fixture-child	automatic-feed-links	nope	1
+supports	hyscribe-fixture-child	widgets-block-editor		1
+supports	hyscribe-fixture-child	widgets-block-editor	post	1
+supports	hyscribe-fixture-child	widgets-block-editor	script	1
+supports	hyscribe-fixture-child	widgets-block-editor	comment-form	1
+supports	hyscribe-fixture-child	widgets-block-editor	navigation-widgets	1
+supports	hyscribe-fixture-child	widgets-block-editor	aside	1
+supports	hyscribe-fixture-child	widgets-block-editor	standard	1
+supports	hyscribe-fixture-child	widgets-block-editor	width	1
+supports	hyscribe-fixture-child	widgets-block-editor	flex-height	1
+supports	hyscribe-fixture-child	widgets-block-editor	uploads	1
+supports	hyscribe-fixture-child	widgets-block-editor	nope	1
+supports	hyscribe-fixture-child	block-templates		1
+supports	hyscribe-fixture-child	block-templates	post	1
+supports	hyscribe-fixture-child	block-templates	script	1
+supports	hyscribe-fixture-child	block-templates	comment-form	1
+supports	hyscribe-fixture-child	block-templates	navigation-widgets	1
+supports	hyscribe-fixture-child	block-templates	aside	1
+supports	hyscribe-fixture-child	block-templates	standard	1
+supports	hyscribe-fixture-child	block-templates	width	1
+supports	hyscribe-fixture-child	block-templates	flex-height	1
+supports	hyscribe-fixture-child	block-templates	uploads	1
+supports	hyscribe-fixture-child	block-templates	nope	1
+supports	hyscribe-fixture-child	post-formats		1
+supports	hyscribe-fixture-child	post-formats	post	0
+supports	hyscribe-fixture-child	post-formats	script	0
+supports	hyscribe-fixture-child	post-formats	comment-form	0
+supports	hyscribe-fixture-child	post-formats	navigation-widgets	0
+supports	hyscribe-fixture-child	post-formats	aside	1
+supports	hyscribe-fixture-child	post-formats	standard	0
+supports	hyscribe-fixture-child	post-formats	width	0
+supports	hyscribe-fixture-child	post-formats	flex-height	0
+supports	hyscribe-fixture-child	post-formats	uploads	0
+supports	hyscribe-fixture-child	post-formats	nope	0
+supports	hyscribe-fixture-child	editor-style		1
+supports	hyscribe-fixture-child	editor-style	post	1
+supports	hyscribe-fixture-child	editor-style	script	1
+supports	hyscribe-fixture-child	editor-style	comment-form	1
+supports	hyscribe-fixture-child	editor-style	navigation-widgets	1
+supports	hyscribe-fixture-child	editor-style	aside	1
+supports	hyscribe-fixture-child	editor-style	standard	1
+supports	hyscribe-fixture-child	editor-style	width	1
+supports	hyscribe-fixture-child	editor-style	flex-height	1
+supports	hyscribe-fixture-child	editor-style	uploads	1
+supports	hyscribe-fixture-child	editor-style	nope	1
+supports	hyscribe-fixture-child	title-tag		0
+supports	hyscribe-fixture-child	title-tag	post	0
+supports	hyscribe-fixture-child	title-tag	script	0
+supports	hyscribe-fixture-child	title-tag	comment-form	0
+supports	hyscribe-fixture-child	title-tag	navigation-widgets	0
+supports	hyscribe-fixture-child	title-tag	aside	0
+supports	hyscribe-fixture-child	title-tag	standard	0
+supports	hyscribe-fixture-child	title-tag	width	0
+supports	hyscribe-fixture-child	title-tag	flex-height	0
+supports	hyscribe-fixture-child	title-tag	uploads	0
+supports	hyscribe-fixture-child	title-tag	nope	0
+supports	hyscribe-fixture-child	custom-logo		0
+supports	hyscribe-fixture-child	custom-logo	post	0
+supports	hyscribe-fixture-child	custom-logo	script	0
+supports	hyscribe-fixture-child	custom-logo	comment-form	0
+supports	hyscribe-fixture-child	custom-logo	navigation-widgets	0
+supports	hyscribe-fixture-child	custom-logo	aside	0
+supports	hyscribe-fixture-child	custom-logo	standard	0
+supports	hyscribe-fixture-child	custom-logo	width	0
+supports	hyscribe-fixture-child	custom-logo	flex-height	0
+supports	hyscribe-fixture-child	custom-logo	uploads	0
+supports	hyscribe-fixture-child	custom-logo	nope	0
+supports	hyscribe-fixture-child	custom-header		0
+supports	hyscribe-fixture-child	custom-header	post	0
+supports	hyscribe-fixture-child	custom-header	script	0
+supports	hyscribe-fixture-child	custom-header	comment-form	0
+supports	hyscribe-fixture-child	custom-header	navigation-widgets	0
+supports	hyscribe-fixture-child	custom-header	aside	0
+supports	hyscribe-fixture-child	custom-header	standard	0
+supports	hyscribe-fixture-child	custom-header	width	0
+supports	hyscribe-fixture-child	custom-header	flex-height	0
+supports	hyscribe-fixture-child	custom-header	uploads	0
+supports	hyscribe-fixture-child	custom-header	nope	0
+supports	hyscribe-fixture-child	custom-background		0
+supports	hyscribe-fixture-child	custom-background	post	0
+supports	hyscribe-fixture-child	custom-background	script	0
+supports	hyscribe-fixture-child	custom-background	comment-form	0
+supports	hyscribe-fixture-child	custom-background	navigation-widgets	0
+supports	hyscribe-fixture-child	custom-background	aside	0
+supports	hyscribe-fixture-child	custom-background	standard	0
+supports	hyscribe-fixture-child	custom-background	width	0
+supports	hyscribe-fixture-child	custom-background	flex-height	0
+supports	hyscribe-fixture-child	custom-background	uploads	0
+supports	hyscribe-fixture-child	custom-background	nope	0
+supports	hyscribe-fixture-child	custom-header-uploads		0
+supports	hyscribe-fixture-child	custom-header-uploads	post	0
+supports	hyscribe-fixture-child	custom-header-uploads	script	0
+supports	hyscribe-fixture-child	custom-header-uploads	comment-form	0
+supports	hyscribe-fixture-child	custom-header-uploads	navigation-widgets	0
+supports	hyscribe-fixture-child	custom-header-uploads	aside	0
+supports	hyscribe-fixture-child	custom-header-uploads	standard	0
+supports	hyscribe-fixture-child	custom-header-uploads	width	0
+supports	hyscribe-fixture-child	custom-header-uploads	flex-height	0
+supports	hyscribe-fixture-child	custom-header-uploads	uploads	0
+supports	hyscribe-fixture-child	custom-header-uploads	nope	0
+supports	hyscribe-fixture-child	menus		0
+supports	hyscribe-fixture-child	menus	post	0
+supports	hyscribe-fixture-child	menus	script	0
+supports	hyscribe-fixture-child	menus	comment-form	0
+supports	hyscribe-fixture-child	menus	navigation-widgets	0
+supports	hyscribe-fixture-child	menus	aside	0
+supports	hyscribe-fixture-child	menus	standard	0
+supports	hyscribe-fixture-child	menus	width	0
+supports	hyscribe-fixture-child	menus	flex-height	0
+supports	hyscribe-fixture-child	menus	uploads	0
+supports	hyscribe-fixture-child	menus	nope	0
+supports	hyscribe-fixture-child	widgets		0
+supports	hyscribe-fixture-child	widgets	post	0
+supports	hyscribe-fixture-child	widgets	script	0
+supports	hyscribe-fixture-child	widgets	comment-form	0
+supports	hyscribe-fixture-child	widgets	navigation-widgets	0
+supports	hyscribe-fixture-child	widgets	aside	0
+supports	hyscribe-fixture-child	widgets	standard	0
+supports	hyscribe-fixture-child	widgets	width	0
+supports	hyscribe-fixture-child	widgets	flex-height	0
+supports	hyscribe-fixture-child	widgets	uploads	0
+supports	hyscribe-fixture-child	widgets	nope	0
+supports	hyscribe-fixture-child	align-wide		0
+supports	hyscribe-fixture-child	align-wide	post	0
+supports	hyscribe-fixture-child	align-wide	script	0
+supports	hyscribe-fixture-child	align-wide	comment-form	0
+supports	hyscribe-fixture-child	align-wide	navigation-widgets	0
+supports	hyscribe-fixture-child	align-wide	aside	0
+supports	hyscribe-fixture-child	align-wide	standard	0
+supports	hyscribe-fixture-child	align-wide	width	0
+supports	hyscribe-fixture-child	align-wide	flex-height	0
+supports	hyscribe-fixture-child	align-wide	uploads	0
+supports	hyscribe-fixture-child	align-wide	nope	0
+supports	hyscribe-fixture-child	nope		0
+supports	hyscribe-fixture-child	nope	post	0
+supports	hyscribe-fixture-child	nope	script	0
+supports	hyscribe-fixture-child	nope	comment-form	0
+supports	hyscribe-fixture-child	nope	navigation-widgets	0
+supports	hyscribe-fixture-child	nope	aside	0
+supports	hyscribe-fixture-child	nope	standard	0
+supports	hyscribe-fixture-child	nope	width	0
+supports	hyscribe-fixture-child	nope	flex-height	0
+supports	hyscribe-fixture-child	nope	uploads	0
+supports	hyscribe-fixture-child	nope	nope	0
+added	twentytwentyone	core-block-patterns	true
+added	twentytwentyone	widgets-block-editor	true
+added	twentytwentyone	automatic-feed-links	true
+added	twentytwentyone	title-tag	true
+added	twentytwentyone	post-formats	[["link","aside","gallery","image","quote","status","video","audio","chat"]]
+added	twentytwentyone	post-thumbnails	true
+added	twentytwentyone	menus	true
+added	twentytwentyone	html5	[["comment-form","comment-list","gallery","caption","style","script","navigation-widgets"]]
+added	twentytwentyone	custom-logo	[{"width":300,"height":100,"flex-width":true,"flex-height":true,"header-text":"","unlink-homepage-logo":true}]
+added	twentytwentyone	customize-selective-refresh-widgets	true
+added	twentytwentyone	wp-block-styles	true
+added	twentytwentyone	align-wide	true
+added	twentytwentyone	editor-styles	true
+added	twentytwentyone	editor-style	true
+added	twentytwentyone	editor-font-sizes	[[{"name":"Extra small","shortName":"XS","size":16,"slug":"extra-small"},{"name":"Small","shortName":"S","size":18,"slug":"small"},{"name":"Normal","shortName":"M","size":20,"slug":"normal"},{"name":"Large","shortName":"L","size":24,"slug":"large"},{"name":"Extra large","shortName":"XL","size":40,"slug":"extra-large"},{"name":"Huge","shortName":"XXL","size":96,"slug":"huge"},{"name":"Gigantic","shortName":"XXXL","size":144,"slug":"gigantic"}]]
+added	twentytwentyone	custom-background	[{"default-image":"","default-preset":"default","default-position-x":"left","default-position-y":"top","default-size":"auto","default-repeat":"repeat","default-attachment":"scroll","default-color":"d1e4dd","wp-head-callback":"_custom_background_cb","admin-head-callback":"","admin-preview-callback":""}]
+added	twentytwentyone	editor-color-palette	[[{"name":"Black","slug":"black","color":"#000000"},{"name":"Dark gray","slug":"dark-gray","color":"#28303D"},{"name":"Gray","slug":"gray","color":"#39414D"},{"name":"Green","slug":"green","color":"#D1E4DD"},{"name":"Blue","slug":"blue","color":"#D1DFE4"},{"name":"Purple","slug":"purple","color":"#D1D1E4"},{"name":"Red","slug":"red","color":"#E4D1D1"},{"name":"Orange","slug":"orange","color":"#E4DAD1"},{"name":"Yellow","slug":"yellow","color":"#EEEADD"},{"name":"White","slug":"white","color":"#FFFFFF"}]]
+added	twentytwentyone	editor-gradient-presets	[[{"name":"Purple to yellow","gradient":"linear-gradient(160deg, #D1D1E4 0%, #EEEADD 100%)","slug":"purple-to-yellow"},{"name":"Yellow to purple","gradient":"linear-gradient(160deg, #EEEADD 0%, #D1D1E4 100%)","slug":"yellow-to-purple"},{"name":"Green to yellow","gradient":"linear-gradient(160deg, #D1E4DD 0%, #EEEADD 100%)","slug":"green-to-yellow"},{"name":"Yellow to green","gradient":"linear-gradient(160deg, #EEEADD 0%, #D1E4DD 100%)","slug":"yellow-to-green"},{"name":"Red to yellow","gradient":"linear-gradient(160deg, #E4D1D1 0%, #EEEADD 100%)","slug":"red-to-yellow"},{"name":"Yellow to red","gradient":"linear-gradient(160deg, #EEEADD 0%, #E4D1D1 100%)","slug":"yellow-to-red"},{"name":"Purple to red","gradient":"linear-gradient(160deg, #D1D1E4 0%, #E4D1D1 100%)","slug":"purple-to-red"},{"name":"Red to purple","gradient":"linear-gradient(160deg, #E4D1D1 0%, #D1D1E4 100%)","slug":"red-to-purple"}]]
+added	twentytwentyone	responsive-embeds	true
+added	twentytwentyone	custom-line-height	true
+added	twentytwentyone	link-color	true
+added	twentytwentyone	custom-spacing	true
+added	twentytwentyone	custom-units	true
+added	twentytwentyone	widgets	true
+supports	twentytwentyone	core-block-patterns		1
+supports	twentytwentyone	core-block-patterns	post	1
+supports	twentytwentyone	core-block-patterns	script	1
+supports	twentytwentyone	core-block-patterns	comment-form	1
+supports	twentytwentyone	core-block-patterns	navigation-widgets	1
+supports	twentytwentyone	core-block-patterns	aside	1
+supports	twentytwentyone	core-block-patterns	standard	1
+supports	twentytwentyone	core-block-patterns	width	1
+supports	twentytwentyone	core-block-patterns	flex-height	1
+supports	twentytwentyone	core-block-patterns	uploads	1
+supports	twentytwentyone	core-block-patterns	nope	1
+supports	twentytwentyone	widgets-block-editor		1
+supports	twentytwentyone	widgets-block-editor	post	1
+supports	twentytwentyone	widgets-block-editor	script	1
+supports	twentytwentyone	widgets-block-editor	comment-form	1
+supports	twentytwentyone	widgets-block-editor	navigation-widgets	1
+supports	twentytwentyone	widgets-block-editor	aside	1
+supports	twentytwentyone	widgets-block-editor	standard	1
+supports	twentytwentyone	widgets-block-editor	width	1
+supports	twentytwentyone	widgets-block-editor	flex-height	1
+supports	twentytwentyone	widgets-block-editor	uploads	1
+supports	twentytwentyone	widgets-block-editor	nope	1
+supports	twentytwentyone	automatic-feed-links		1
+supports	twentytwentyone	automatic-feed-links	post	1
+supports	twentytwentyone	automatic-feed-links	script	1
+supports	twentytwentyone	automatic-feed-links	comment-form	1
+supports	twentytwentyone	automatic-feed-links	navigation-widgets	1
+supports	twentytwentyone	automatic-feed-links	aside	1
+supports	twentytwentyone	automatic-feed-links	standard	1
+supports	twentytwentyone	automatic-feed-links	width	1
+supports	twentytwentyone	automatic-feed-links	flex-height	1
+supports	twentytwentyone	automatic-feed-links	uploads	1
+supports	twentytwentyone	automatic-feed-links	nope	1
+supports	twentytwentyone	title-tag		1
+supports	twentytwentyone	title-tag	post	1
+supports	twentytwentyone	title-tag	script	1
+supports	twentytwentyone	title-tag	comment-form	1
+supports	twentytwentyone	title-tag	navigation-widgets	1
+supports	twentytwentyone	title-tag	aside	1
+supports	twentytwentyone	title-tag	standard	1
+supports	twentytwentyone	title-tag	width	1
+supports	twentytwentyone	title-tag	flex-height	1
+supports	twentytwentyone	title-tag	uploads	1
+supports	twentytwentyone	title-tag	nope	1
+supports	twentytwentyone	post-formats		1
+supports	twentytwentyone	post-formats	post	0
+supports	twentytwentyone	post-formats	script	0
+supports	twentytwentyone	post-formats	comment-form	0
+supports	twentytwentyone	post-formats	navigation-widgets	0
+supports	twentytwentyone	post-formats	aside	1
+supports	twentytwentyone	post-formats	standard	0
+supports	twentytwentyone	post-formats	width	0
+supports	twentytwentyone	post-formats	flex-height	0
+supports	twentytwentyone	post-formats	uploads	0
+supports	twentytwentyone	post-formats	nope	0
+supports	twentytwentyone	post-thumbnails		1
+supports	twentytwentyone	post-thumbnails	post	1
+supports	twentytwentyone	post-thumbnails	script	1
+supports	twentytwentyone	post-thumbnails	comment-form	1
+supports	twentytwentyone	post-thumbnails	navigation-widgets	1
+supports	twentytwentyone	post-thumbnails	aside	1
+supports	twentytwentyone	post-thumbnails	standard	1
+supports	twentytwentyone	post-thumbnails	width	1
+supports	twentytwentyone	post-thumbnails	flex-height	1
+supports	twentytwentyone	post-thumbnails	uploads	1
+supports	twentytwentyone	post-thumbnails	nope	1
+supports	twentytwentyone	menus		1
+supports	twentytwentyone	menus	post	1
+supports	twentytwentyone	menus	script	1
+supports	twentytwentyone	menus	comment-form	1
+supports	twentytwentyone	menus	navigation-widgets	1
+supports	twentytwentyone	menus	aside	1
+supports	twentytwentyone	menus	standard	1
+supports	twentytwentyone	menus	width	1
+supports	twentytwentyone	menus	flex-height	1
+supports	twentytwentyone	menus	uploads	1
+supports	twentytwentyone	menus	nope	1
+supports	twentytwentyone	html5		1
+supports	twentytwentyone	html5	post	0
+supports	twentytwentyone	html5	script	1
+supports	twentytwentyone	html5	comment-form	1
+supports	twentytwentyone	html5	navigation-widgets	1
+supports	twentytwentyone	html5	aside	0
+supports	twentytwentyone	html5	standard	0
+supports	twentytwentyone	html5	width	0
+supports	twentytwentyone	html5	flex-height	0
+supports	twentytwentyone	html5	uploads	0
+supports	twentytwentyone	html5	nope	0
+supports	twentytwentyone	custom-logo		1
+supports	twentytwentyone	custom-logo	post	0
+supports	twentytwentyone	custom-logo	script	0
+supports	twentytwentyone	custom-logo	comment-form	0
+supports	twentytwentyone	custom-logo	navigation-widgets	0
+supports	twentytwentyone	custom-logo	aside	0
+supports	twentytwentyone	custom-logo	standard	0
+supports	twentytwentyone	custom-logo	width	1
+supports	twentytwentyone	custom-logo	flex-height	1
+supports	twentytwentyone	custom-logo	uploads	0
+supports	twentytwentyone	custom-logo	nope	0
+supports	twentytwentyone	customize-selective-refresh-widgets		1
+supports	twentytwentyone	customize-selective-refresh-widgets	post	1
+supports	twentytwentyone	customize-selective-refresh-widgets	script	1
+supports	twentytwentyone	customize-selective-refresh-widgets	comment-form	1
+supports	twentytwentyone	customize-selective-refresh-widgets	navigation-widgets	1
+supports	twentytwentyone	customize-selective-refresh-widgets	aside	1
+supports	twentytwentyone	customize-selective-refresh-widgets	standard	1
+supports	twentytwentyone	customize-selective-refresh-widgets	width	1
+supports	twentytwentyone	customize-selective-refresh-widgets	flex-height	1
+supports	twentytwentyone	customize-selective-refresh-widgets	uploads	1
+supports	twentytwentyone	customize-selective-refresh-widgets	nope	1
+supports	twentytwentyone	wp-block-styles		1
+supports	twentytwentyone	wp-block-styles	post	1
+supports	twentytwentyone	wp-block-styles	script	1
+supports	twentytwentyone	wp-block-styles	comment-form	1
+supports	twentytwentyone	wp-block-styles	navigation-widgets	1
+supports	twentytwentyone	wp-block-styles	aside	1
+supports	twentytwentyone	wp-block-styles	standard	1
+supports	twentytwentyone	wp-block-styles	width	1
+supports	twentytwentyone	wp-block-styles	flex-height	1
+supports	twentytwentyone	wp-block-styles	uploads	1
+supports	twentytwentyone	wp-block-styles	nope	1
+supports	twentytwentyone	align-wide		1
+supports	twentytwentyone	align-wide	post	1
+supports	twentytwentyone	align-wide	script	1
+supports	twentytwentyone	align-wide	comment-form	1
+supports	twentytwentyone	align-wide	navigation-widgets	1
+supports	twentytwentyone	align-wide	aside	1
+supports	twentytwentyone	align-wide	standard	1
+supports	twentytwentyone	align-wide	width	1
+supports	twentytwentyone	align-wide	flex-height	1
+supports	twentytwentyone	align-wide	uploads	1
+supports	twentytwentyone	align-wide	nope	1
+supports	twentytwentyone	editor-styles		1
+supports	twentytwentyone	editor-styles	post	1
+supports	twentytwentyone	editor-styles	script	1
+supports	twentytwentyone	editor-styles	comment-form	1
+supports	twentytwentyone	editor-styles	navigation-widgets	1
+supports	twentytwentyone	editor-styles	aside	1
+supports	twentytwentyone	editor-styles	standard	1
+supports	twentytwentyone	editor-styles	width	1
+supports	twentytwentyone	editor-styles	flex-height	1
+supports	twentytwentyone	editor-styles	uploads	1
+supports	twentytwentyone	editor-styles	nope	1
+supports	twentytwentyone	editor-style		1
+supports	twentytwentyone	editor-style	post	1
+supports	twentytwentyone	editor-style	script	1
+supports	twentytwentyone	editor-style	comment-form	1
+supports	twentytwentyone	editor-style	navigation-widgets	1
+supports	twentytwentyone	editor-style	aside	1
+supports	twentytwentyone	editor-style	standard	1
+supports	twentytwentyone	editor-style	width	1
+supports	twentytwentyone	editor-style	flex-height	1
+supports	twentytwentyone	editor-style	uploads	1
+supports	twentytwentyone	editor-style	nope	1
+supports	twentytwentyone	editor-font-sizes		1
+supports	twentytwentyone	editor-font-sizes	post	1
+supports	twentytwentyone	editor-font-sizes	script	1
+supports	twentytwentyone	editor-font-sizes	comment-form	1
+supports	twentytwentyone	editor-font-sizes	navigation-widgets	1
+supports	twentytwentyone	editor-font-sizes	aside	1
+supports	twentytwentyone	editor-font-sizes	standard	1
+supports	twentytwentyone	editor-font-sizes	width	1
+supports	twentytwentyone	editor-font-sizes	flex-height	1
+supports	twentytwentyone	editor-font-sizes	uploads	1
+supports	twentytwentyone	editor-font-sizes	nope	1
+supports	twentytwentyone	custom-background		1
+supports	twentytwentyone	custom-background	post	0
+supports	twentytwentyone	custom-background	script	0
+supports	twentytwentyone	custom-background	comment-form	0
+supports	twentytwentyone	custom-background	navigation-widgets	0
+supports	twentytwentyone	custom-background	aside	0
+supports	twentytwentyone	custom-background	standard	0
+supports	twentytwentyone	custom-background	width	0
+supports	twentytwentyone	custom-background	flex-height	0
+supports	twentytwentyone	custom-background	uploads	0
+supports	twentytwentyone	custom-background	nope	0
+supports	twentytwentyone	editor-color-palette		1
+supports	twentytwentyone	editor-color-palette	post	1
+supports	twentytwentyone	editor-color-palette	script	1
+supports	twentytwentyone	editor-color-palette	comment-form	1
+supports	twentytwentyone	editor-color-palette	navigation-widgets	1
+supports	twentytwentyone	editor-color-palette	aside	1
+supports	twentytwentyone	editor-color-palette	standard	1
+supports	twentytwentyone	editor-color-palette	width	1
+supports	twentytwentyone	editor-color-palette	flex-height	1
+supports	twentytwentyone	editor-color-palette	uploads	1
+supports	twentytwentyone	editor-color-palette	nope	1
+supports	twentytwentyone	editor-gradient-presets		1
+supports	twentytwentyone	editor-gradient-presets	post	1
+supports	twentytwentyone	editor-gradient-presets	script	1
+supports	twentytwentyone	editor-gradient-presets	comment-form	1
+supports	twentytwentyone	editor-gradient-presets	navigation-widgets	1
+supports	twentytwentyone	editor-gradient-presets	aside	1
+supports	twentytwentyone	editor-gradient-presets	standard	1
+supports	twentytwentyone	editor-gradient-presets	width	1
+supports	twentytwentyone	editor-gradient-presets	flex-height	1
+supports	twentytwentyone	editor-gradient-presets	uploads	1
+supports	twentytwentyone	editor-gradient-presets	nope	1
+supports	twentytwentyone	responsive-embeds		1
+supports	twentytwentyone	responsive-embeds	post	1
+supports	twentytwentyone	responsive-embeds	script	1
+supports	twentytwentyone	responsive-embeds	comment-form	1
+supports	twentytwentyone	responsive-embeds	navigation-widgets	1
+supports	twentytwentyone	responsive-embeds	aside	1
+supports	twentytwentyone	responsive-embeds	standard	1
+supports	twentytwentyone	responsive-embeds	width	1
+supports	twentytwentyone	responsive-embeds	flex-height	1
+supports	twentytwentyone	responsive-embeds	uploads	1
+supports	twentytwentyone	responsive-embeds	nope	1
+supports	twentytwentyone	custom-line-height		1
+supports	twentytwentyone	custom-line-height	post	1
+supports	twentytwentyone	custom-line-height	script	1
+supports	twentytwentyone	custom-line-height	comment-form	1
+supports	twentytwentyone	custom-line-height	navigation-widgets	1
+supports	twentytwentyone	custom-line-height	aside	1
+supports	twentytwentyone	custom-line-height	standard	1
+supports	twentytwentyone	custom-line-height	width	1
+supports	twentytwentyone	custom-line-height	flex-height	1
+supports	twentytwentyone	custom-line-height	uploads	1
+supports	twentytwentyone	custom-line-height	nope	1
+supports	twentytwentyone	link-color		1
+supports	twentytwentyone	link-color	post	1
+supports	twentytwentyone	link-color	script	1
+supports	twentytwentyone	link-color	comment-form	1
+supports	twentytwentyone	link-color	navigation-widgets	1
+supports	twentytwentyone	link-color	aside	1
+supports	twentytwentyone	link-color	standard	1
+supports	twentytwentyone	link-color	width	1
+supports	twentytwentyone	link-color	flex-height	1
+supports	twentytwentyone	link-color	uploads	1
+supports	twentytwentyone	link-color	nope	1
+supports	twentytwentyone	custom-spacing		1
+supports	twentytwentyone	custom-spacing	post	1
+supports	twentytwentyone	custom-spacing	script	1
+supports	twentytwentyone	custom-spacing	comment-form	1
+supports	twentytwentyone	custom-spacing	navigation-widgets	1
+supports	twentytwentyone	custom-spacing	aside	1
+supports	twentytwentyone	custom-spacing	standard	1
+supports	twentytwentyone	custom-spacing	width	1
+supports	twentytwentyone	custom-spacing	flex-height	1
+supports	twentytwentyone	custom-spacing	uploads	1
+supports	twentytwentyone	custom-spacing	nope	1
+supports	twentytwentyone	custom-units		1
+supports	twentytwentyone	custom-units	post	1
+supports	twentytwentyone	custom-units	script	1
+supports	twentytwentyone	custom-units	comment-form	1
+supports	twentytwentyone	custom-units	navigation-widgets	1
+supports	twentytwentyone	custom-units	aside	1
+supports	twentytwentyone	custom-units	standard	1
+supports	twentytwentyone	custom-units	width	1
+supports	twentytwentyone	custom-units	flex-height	1
+supports	twentytwentyone	custom-units	uploads	1
+supports	twentytwentyone	custom-units	nope	1
+supports	twentytwentyone	widgets		1
+supports	twentytwentyone	widgets	post	1
+supports	twentytwentyone	widgets	script	1
+supports	twentytwentyone	widgets	comment-form	1
+supports	twentytwentyone	widgets	navigation-widgets	1
+supports	twentytwentyone	widgets	aside	1
+supports	twentytwentyone	widgets	standard	1
+supports	twentytwentyone	widgets	width	1
+supports	twentytwentyone	widgets	flex-height	1
+supports	twentytwentyone	widgets	uploads	1
+supports	twentytwentyone	widgets	nope	1
+supports	twentytwentyone	custom-header		0
+supports	twentytwentyone	custom-header	post	0
+supports	twentytwentyone	custom-header	script	0
+supports	twentytwentyone	custom-header	comment-form	0
+supports	twentytwentyone	custom-header	navigation-widgets	0
+supports	twentytwentyone	custom-header	aside	0
+supports	twentytwentyone	custom-header	standard	0
+supports	twentytwentyone	custom-header	width	0
+supports	twentytwentyone	custom-header	flex-height	0
+supports	twentytwentyone	custom-header	uploads	0
+supports	twentytwentyone	custom-header	nope	0
+supports	twentytwentyone	custom-header-uploads		0
+supports	twentytwentyone	custom-header-uploads	post	0
+supports	twentytwentyone	custom-header-uploads	script	0
+supports	twentytwentyone	custom-header-uploads	comment-form	0
+supports	twentytwentyone	custom-header-uploads	navigation-widgets	0
+supports	twentytwentyone	custom-header-uploads	aside	0
+supports	twentytwentyone	custom-header-uploads	standard	0
+supports	twentytwentyone	custom-header-uploads	width	0
+supports	twentytwentyone	custom-header-uploads	flex-height	0
+supports	twentytwentyone	custom-header-uploads	uploads	0
+supports	twentytwentyone	custom-header-uploads	nope	0
+supports	twentytwentyone	block-templates		0
+supports	twentytwentyone	block-templates	post	0
+supports	twentytwentyone	block-templates	script	0
+supports	twentytwentyone	block-templates	comment-form	0
+supports	twentytwentyone	block-templates	navigation-widgets	0
+supports	twentytwentyone	block-templates	aside	0
+supports	twentytwentyone	block-templates	standard	0
+supports	twentytwentyone	block-templates	width	0
+supports	twentytwentyone	block-templates	flex-height	0
+supports	twentytwentyone	block-templates	uploads	0
+supports	twentytwentyone	block-templates	nope	0
+supports	twentytwentyone	nope		0
+supports	twentytwentyone	nope	post	0
+supports	twentytwentyone	nope	script	0
+supports	twentytwentyone	nope	comment-form	0
+supports	twentytwentyone	nope	navigation-widgets	0
+supports	twentytwentyone	nope	aside	0
+supports	twentytwentyone	nope	standard	0
+supports	twentytwentyone	nope	width	0
+supports	twentytwentyone	nope	flex-height	0
+supports	twentytwentyone	nope	uploads	0
+supports	twentytwentyone	nope	nope	0
+added	hello-elementor	core-block-patterns	true
+added	hello-elementor	widgets-block-editor	true
+added	hello-elementor	block-templates	true
+added	hello-elementor	menus	true
+added	hello-elementor	post-thumbnails	true
+added	hello-elementor	automatic-feed-links	true
+added	hello-elementor	title-tag	true
+added	hello-elementor	html5	[["search-form","comment-form","comment-list","gallery","caption","script","style","navigation-widgets"]]
+added	hello-elementor	custom-logo	[{"width":350,"height":100,"flex-width":true,"flex-height":true,"header-text":"","unlink-homepage-logo":false}]
+added	hello-elementor	align-wide	true
+added	hello-elementor	responsive-embeds	true
+added	hello-elementor	editor-styles	true
+added	hello-elementor	editor-style	true
+added	hello-elementor	woocommerce	true
+added	hello-elementor	wc-product-gallery-zoom	true
+added	hello-elementor	wc-product-gallery-lightbox	true
+added	hello-elementor	wc-product-gallery-slider	true
+supports	hello-elementor	core-block-patterns		1
+supports	hello-elementor	core-block-patterns	post	1
+supports	hello-elementor	core-block-patterns	script	1
+supports	hello-elementor	core-block-patterns	comment-form	1
+supports	hello-elementor	core-block-patterns	navigation-widgets	1
+supports	hello-elementor	core-block-patterns	aside	1
+supports	hello-elementor	core-block-patterns	standard	1
+supports	hello-elementor	core-block-patterns	width	1
+supports	hello-elementor	core-block-patterns	flex-height	1
+supports	hello-elementor	core-block-patterns	uploads	1
+supports	hello-elementor	core-block-patterns	nope	1
+supports	hello-elementor	widgets-block-editor		1
+supports	hello-elementor	widgets-block-editor	post	1
+supports	hello-elementor	widgets-block-editor	script	1
+supports	hello-elementor	widgets-block-editor	comment-form	1
+supports	hello-elementor	widgets-block-editor	navigation-widgets	1
+supports	hello-elementor	widgets-block-editor	aside	1
+supports	hello-elementor	widgets-block-editor	standard	1
+supports	hello-elementor	widgets-block-editor	width	1
+supports	hello-elementor	widgets-block-editor	flex-height	1
+supports	hello-elementor	widgets-block-editor	uploads	1
+supports	hello-elementor	widgets-block-editor	nope	1
+supports	hello-elementor	block-templates		1
+supports	hello-elementor	block-templates	post	1
+supports	hello-elementor	block-templates	script	1
+supports	hello-elementor	block-templates	comment-form	1
+supports	hello-elementor	block-templates	navigation-widgets	1
+supports	hello-elementor	block-templates	aside	1
+supports	hello-elementor	block-templates	standard	1
+supports	hello-elementor	block-templates	width	1
+supports	hello-elementor	block-templates	flex-height	1
+supports	hello-elementor	block-templates	uploads	1
+supports	hello-elementor	block-templates	nope	1
+supports	hello-elementor	menus		1
+supports	hello-elementor	menus	post	1
+supports	hello-elementor	menus	script	1
+supports	hello-elementor	menus	comment-form	1
+supports	hello-elementor	menus	navigation-widgets	1
+supports	hello-elementor	menus	aside	1
+supports	hello-elementor	menus	standard	1
+supports	hello-elementor	menus	width	1
+supports	hello-elementor	menus	flex-height	1
+supports	hello-elementor	menus	uploads	1
+supports	hello-elementor	menus	nope	1
+supports	hello-elementor	post-thumbnails		1
+supports	hello-elementor	post-thumbnails	post	1
+supports	hello-elementor	post-thumbnails	script	1
+supports	hello-elementor	post-thumbnails	comment-form	1
+supports	hello-elementor	post-thumbnails	navigation-widgets	1
+supports	hello-elementor	post-thumbnails	aside	1
+supports	hello-elementor	post-thumbnails	standard	1
+supports	hello-elementor	post-thumbnails	width	1
+supports	hello-elementor	post-thumbnails	flex-height	1
+supports	hello-elementor	post-thumbnails	uploads	1
+supports	hello-elementor	post-thumbnails	nope	1
+supports	hello-elementor	automatic-feed-links		1
+supports	hello-elementor	automatic-feed-links	post	1
+supports	hello-elementor	automatic-feed-links	script	1
+supports	hello-elementor	automatic-feed-links	comment-form	1
+supports	hello-elementor	automatic-feed-links	navigation-widgets	1
+supports	hello-elementor	automatic-feed-links	aside	1
+supports	hello-elementor	automatic-feed-links	standard	1
+supports	hello-elementor	automatic-feed-links	width	1
+supports	hello-elementor	automatic-feed-links	flex-height	1
+supports	hello-elementor	automatic-feed-links	uploads	1
+supports	hello-elementor	automatic-feed-links	nope	1
+supports	hello-elementor	title-tag		1
+supports	hello-elementor	title-tag	post	1
+supports	hello-elementor	title-tag	script	1
+supports	hello-elementor	title-tag	comment-form	1
+supports	hello-elementor	title-tag	navigation-widgets	1
+supports	hello-elementor	title-tag	aside	1
+supports	hello-elementor	title-tag	standard	1
+supports	hello-elementor	title-tag	width	1
+supports	hello-elementor	title-tag	flex-height	1
+supports	hello-elementor	title-tag	uploads	1
+supports	hello-elementor	title-tag	nope	1
+supports	hello-elementor	html5		1
+supports	hello-elementor	html5	post	0
+supports	hello-elementor	html5	script	1
+supports	hello-elementor	html5	comment-form	1
+supports	hello-elementor	html5	navigation-widgets	1
+supports	hello-elementor	html5	aside	0
+supports	hello-elementor	html5	standard	0
+supports	hello-elementor	html5	width	0
+supports	hello-elementor	html5	flex-height	0
+supports	hello-elementor	html5	uploads	0
+supports	hello-elementor	html5	nope	0
+supports	hello-elementor	custom-logo		1
+supports	hello-elementor	custom-logo	post	0
+supports	hello-elementor	custom-logo	script	0
+supports	hello-elementor	custom-logo	comment-form	0
+supports	hello-elementor	custom-logo	navigation-widgets	0
+supports	hello-elementor	custom-logo	aside	0
+supports	hello-elementor	custom-logo	standard	0
+supports	hello-elementor	custom-logo	width	1
+supports	hello-elementor	custom-logo	flex-height	1
+supports	hello-elementor	custom-logo	uploads	0
+supports	hello-elementor	custom-logo	nope	0
+supports	hello-elementor	align-wide		1
+supports	hello-elementor	align-wide	post	1
+supports	hello-elementor	align-wide	script	1
+supports	hello-elementor	align-wide	comment-form	1
+supports	hello-elementor	align-wide	navigation-widgets	1
+supports	hello-elementor	align-wide	aside	1
+supports	hello-elementor	align-wide	standard	1
+supports	hello-elementor	align-wide	width	1
+supports	hello-elementor	align-wide	flex-height	1
+supports	hello-elementor	align-wide	uploads	1
+supports	hello-elementor	align-wide	nope	1
+supports	hello-elementor	responsive-embeds		1
+supports	hello-elementor	responsive-embeds	post	1
+supports	hello-elementor	responsive-embeds	script	1
+supports	hello-elementor	responsive-embeds	comment-form	1
+supports	hello-elementor	responsive-embeds	navigation-widgets	1
+supports	hello-elementor	responsive-embeds	aside	1
+supports	hello-elementor	responsive-embeds	standard	1
+supports	hello-elementor	responsive-embeds	width	1
+supports	hello-elementor	responsive-embeds	flex-height	1
+supports	hello-elementor	responsive-embeds	uploads	1
+supports	hello-elementor	responsive-embeds	nope	1
+supports	hello-elementor	editor-styles		1
+supports	hello-elementor	editor-styles	post	1
+supports	hello-elementor	editor-styles	script	1
+supports	hello-elementor	editor-styles	comment-form	1
+supports	hello-elementor	editor-styles	navigation-widgets	1
+supports	hello-elementor	editor-styles	aside	1
+supports	hello-elementor	editor-styles	standard	1
+supports	hello-elementor	editor-styles	width	1
+supports	hello-elementor	editor-styles	flex-height	1
+supports	hello-elementor	editor-styles	uploads	1
+supports	hello-elementor	editor-styles	nope	1
+supports	hello-elementor	editor-style		1
+supports	hello-elementor	editor-style	post	1
+supports	hello-elementor	editor-style	script	1
+supports	hello-elementor	editor-style	comment-form	1
+supports	hello-elementor	editor-style	navigation-widgets	1
+supports	hello-elementor	editor-style	aside	1
+supports	hello-elementor	editor-style	standard	1
+supports	hello-elementor	editor-style	width	1
+supports	hello-elementor	editor-style	flex-height	1
+supports	hello-elementor	editor-style	uploads	1
+supports	hello-elementor	editor-style	nope	1
+supports	hello-elementor	woocommerce		1
+supports	hello-elementor	woocommerce	post	1
+supports	hello-elementor	woocommerce	script	1
+supports	hello-elementor	woocommerce	comment-form	1
+supports	hello-elementor	woocommerce	navigation-widgets	1
+supports	hello-elementor	woocommerce	aside	1
+supports	hello-elementor	woocommerce	standard	1
+supports	hello-elementor	woocommerce	width	1
+supports	hello-elementor	woocommerce	flex-height	1
+supports	hello-elementor	woocommerce	uploads	1
+supports	hello-elementor	woocommerce	nope	1
+supports	hello-elementor	wc-product-gallery-zoom		1
+supports	hello-elementor	wc-product-gallery-zoom	post	1
+supports	hello-elementor	wc-product-gallery-zoom	script	1
+supports	hello-elementor	wc-product-gallery-zoom	comment-form	1
+supports	hello-elementor	wc-product-gallery-zoom	navigation-widgets	1
+supports	hello-elementor	wc-product-gallery-zoom	aside	1
+supports	hello-elementor	wc-product-gallery-zoom	standard	1
+supports	hello-elementor	wc-product-gallery-zoom	width	1
+supports	hello-elementor	wc-product-gallery-zoom	flex-height	1
+supports	hello-elementor	wc-product-gallery-zoom	uploads	1
+supports	hello-elementor	wc-product-gallery-zoom	nope	1
+supports	hello-elementor	wc-product-gallery-lightbox		1
+supports	hello-elementor	wc-product-gallery-lightbox	post	1
+supports	hello-elementor	wc-product-gallery-lightbox	script	1
+supports	hello-elementor	wc-product-gallery-lightbox	comment-form	1
+supports	hello-elementor	wc-product-gallery-lightbox	navigation-widgets	1
+supports	hello-elementor	wc-product-gallery-lightbox	aside	1
+supports	hello-elementor	wc-product-gallery-lightbox	standard	1
+supports	hello-elementor	wc-product-gallery-lightbox	width	1
+supports	hello-elementor	wc-product-gallery-lightbox	flex-height	1
+supports	hello-elementor	wc-product-gallery-lightbox	uploads	1
+supports	hello-elementor	wc-product-gallery-lightbox	nope	1
+supports	hello-elementor	wc-product-gallery-slider		1
+supports	hello-elementor	wc-product-gallery-slider	post	1
+supports	hello-elementor	wc-product-gallery-slider	script	1
+supports	hello-elementor	wc-product-gallery-slider	comment-form	1
+supports	hello-elementor	wc-product-gallery-slider	navigation-widgets	1
+supports	hello-elementor	wc-product-gallery-slider	aside	1
+supports	hello-elementor	wc-product-gallery-slider	standard	1
+supports	hello-elementor	wc-product-gallery-slider	width	1
+supports	hello-elementor	wc-product-gallery-slider	flex-height	1
+supports	hello-elementor	wc-product-gallery-slider	uploads	1
+supports	hello-elementor	wc-product-gallery-slider	nope	1
+supports	hello-elementor	custom-header		0
+supports	hello-elementor	custom-header	post	0
+supports	hello-elementor	custom-header	script	0
+supports	hello-elementor	custom-header	comment-form	0
+supports	hello-elementor	custom-header	navigation-widgets	0
+supports	hello-elementor	custom-header	aside	0
+supports	hello-elementor	custom-header	standard	0
+supports	hello-elementor	custom-header	width	0
+supports	hello-elementor	custom-header	flex-height	0
+supports	hello-elementor	custom-header	uploads	0
+supports	hello-elementor	custom-header	nope	0
+supports	hello-elementor	custom-background		0
+supports	hello-elementor	custom-background	post	0
+supports	hello-elementor	custom-background	script	0
+supports	hello-elementor	custom-background	comment-form	0
+supports	hello-elementor	custom-background	navigation-widgets	0
+supports	hello-elementor	custom-background	aside	0
+supports	hello-elementor	custom-background	standard	0
+supports	hello-elementor	custom-background	width	0
+supports	hello-elementor	custom-background	flex-height	0
+supports	hello-elementor	custom-background	uploads	0
+supports	hello-elementor	custom-background	nope	0
+supports	hello-elementor	custom-header-uploads		0
+supports	hello-elementor	custom-header-uploads	post	0
+supports	hello-elementor	custom-header-uploads	script	0
+supports	hello-elementor	custom-header-uploads	comment-form	0
+supports	hello-elementor	custom-header-uploads	navigation-widgets	0
+supports	hello-elementor	custom-header-uploads	aside	0
+supports	hello-elementor	custom-header-uploads	standard	0
+supports	hello-elementor	custom-header-uploads	width	0
+supports	hello-elementor	custom-header-uploads	flex-height	0
+supports	hello-elementor	custom-header-uploads	uploads	0
+supports	hello-elementor	custom-header-uploads	nope	0
+supports	hello-elementor	post-formats		0
+supports	hello-elementor	post-formats	post	0
+supports	hello-elementor	post-formats	script	0
+supports	hello-elementor	post-formats	comment-form	0
+supports	hello-elementor	post-formats	navigation-widgets	0
+supports	hello-elementor	post-formats	aside	0
+supports	hello-elementor	post-formats	standard	0
+supports	hello-elementor	post-formats	width	0
+supports	hello-elementor	post-formats	flex-height	0
+supports	hello-elementor	post-formats	uploads	0
+supports	hello-elementor	post-formats	nope	0
+supports	hello-elementor	widgets		0
+supports	hello-elementor	widgets	post	0
+supports	hello-elementor	widgets	script	0
+supports	hello-elementor	widgets	comment-form	0
+supports	hello-elementor	widgets	navigation-widgets	0
+supports	hello-elementor	widgets	aside	0
+supports	hello-elementor	widgets	standard	0
+supports	hello-elementor	widgets	width	0
+supports	hello-elementor	widgets	flex-height	0
+supports	hello-elementor	widgets	uploads	0
+supports	hello-elementor	widgets	nope	0
+supports	hello-elementor	nope		0
+supports	hello-elementor	nope	post	0
+supports	hello-elementor	nope	script	0
+supports	hello-elementor	nope	comment-form	0
+supports	hello-elementor	nope	navigation-widgets	0
+supports	hello-elementor	nope	aside	0
+supports	hello-elementor	nope	standard	0
+supports	hello-elementor	nope	width	0
+supports	hello-elementor	nope	flex-height	0
+supports	hello-elementor	nope	uploads	0
+supports	hello-elementor	nope	nope	0

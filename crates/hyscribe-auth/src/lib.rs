@@ -47,6 +47,13 @@ pub fn generate_password(length: usize, special_chars: bool) -> io::Result<Strin
     sessions::generated(random_bytes, length, chars)
 }
 
+/// `wp_generate_password( 64, true, true )`, as `wp_salt()` draws a key it
+/// stores: the extra special characters too.
+pub fn generate_key() -> io::Result<String> {
+    let chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_ []{}<>~`+=,.;:/?|";
+    sessions::generated(random_bytes, 64, chars)
+}
+
 /// Fills `buf` from the kernel's random source.
 #[cfg(unix)]
 pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
@@ -336,6 +343,16 @@ pub fn wp_salt(
         ]
         .concat(),
     )
+}
+
+/// The schemes whose salts sign the login cookies and the nonces.
+pub const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
+
+/// `wp_salt( $scheme )` for a plugin's own scheme: `key`, the site's
+/// `secret_key`, then the scheme's HMAC under it. `None` for a core scheme.
+pub fn plugin_salt(scheme: &[u8], key: &[u8]) -> Option<Vec<u8>> {
+    let core = CORE_SCHEMES.iter().any(|core| core.as_bytes() == scheme);
+    (!core).then(|| [key, hash_hmac_md5(scheme, key).as_bytes()].concat())
 }
 
 /// `wp_nonce_tick()`: `ceil( time() / ( DAY_IN_SECONDS / 2 ) )`.

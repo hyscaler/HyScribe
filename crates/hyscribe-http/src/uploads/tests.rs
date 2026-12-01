@@ -313,8 +313,8 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
     assert!(uploads.generate(&site, &handled, 5).is_err());
 }
 
-/// The superglobals hold a POST's form only, as PHP's `$_POST` does, and
-/// no client address when there is none.
+/// The superglobals hold a POST's form only, as PHP's `$_POST` does, no
+/// client address when there is none, and the site's own host and `HTTPS`.
 #[tokio::test(flavor = "multi_thread")]
 async fn superglobals_hold_a_post_s_form_only() {
     use hyscribe_phpser::Value;
@@ -330,7 +330,23 @@ async fn superglobals_hold_a_post_s_form_only() {
         posted.post.get_str("a"),
         Some(&Value::String(b"1".to_vec()))
     );
-    assert_eq!(posted.server, Vec::new());
+    // The site's own address is the home URL's, whatever `Host` says.
+    let named = |name: &str, value: &str| (name.to_string(), value.as_bytes().to_vec());
+    let own = [
+        named("SERVER_NAME", "127.0.0.1"),
+        named("HTTP_HOST", "127.0.0.1:8081"),
+    ];
+    assert_eq!(posted.server, own);
+    headers.insert(header::HOST, HeaderValue::from_static("evil.test"));
+    let mut secure = site_with(&[("siteurl", b"HTTPS://example.com/wp")]).await;
+    secure.home = "https://example.com/blog".into();
+    let server = crate::extensions::superglobals(&secure, (&headers, &body, None), true).0;
+    let own = [
+        named("SERVER_NAME", "example.com"),
+        named("HTTP_HOST", "example.com"),
+        named("HTTPS", "on"),
+    ];
+    assert_eq!(server.server, own);
 }
 
 /// A body is refused with 413 once past its limit: an upload's

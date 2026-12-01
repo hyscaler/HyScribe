@@ -15,11 +15,15 @@
  * actions and its pages show what HyScribe shows with the extension:
  * - activation adds `ext_active`, and fails with a fatal error while the
  *   option `ext_hooks` is `trap` or `refuse`; deactivation deletes it
- * - `the_content` gains `<!-- ext -->` at priority 10 and, while `ext_hooks`
+ * - `the_content` gains `<!-- ext -->` at priority 10, in a feed in the
+ *   `context` state `<!-- ext-feed -->` too, and, while `ext_hooks`
  *   holds any other text than `trap` or `context`, at priority 9 takes `wptexturize` and
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
- *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark
+ *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
+ *   while it is `locale`, activation adds `ext_locale`, what the locale
+ *   calls answer in an action; while it is `hash`, activation signs with
+ *   the plugin's own scheme, which stores the site's `secret_key`
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls, and
  *   `body_class` a class for what `parse_request` read and one showing a
@@ -62,8 +66,38 @@ register_activation_hook(
 			add_post_meta( $first, '_ext_unix', current_time( 'timestamp', true ) );
 			wp_insert_post( array( 'post_type' => 'ext_item' ) );
 		}
+		if ( 'locale' === get_option( 'ext_hooks' ) ) {
+			add_option( 'ext_locale', hyscribe_test_locales() );
+		}
+		if ( 'hash' === get_option( 'ext_hooks' ) ) {
+			wp_hash( 'admin1', 'ext_scheme' );
+		}
 	}
 );
+
+// `determine_locale()`, then what switching to it, to a language that is
+// not installed and back twice answer.
+function hyscribe_test_locales() {
+	$locale   = determine_locale();
+	$answered = array(
+		switch_to_locale( $locale ),
+		switch_to_locale( 'tlh' ),
+		restore_previous_locale(),
+		restore_previous_locale(),
+	);
+	$answered = array_map(
+		function ( $answer ) {
+			return is_string( $answer ) ? $answer : ( $answer ? 'true' : 'false' );
+		},
+		$answered
+	);
+	return implode( ' ', $answered ) . ' ' . $locale;
+}
+
+// `$_SERVER[ $name ]`, `unset` when it is not set.
+function hyscribe_test_server( $name ) {
+	return isset( $_SERVER[ $name ] ) ? wp_unslash( $_SERVER[ $name ] ) : 'unset';
+}
 
 add_filter(
 	'wp_insert_post_data',
@@ -160,6 +194,16 @@ $hyscribe_test_context = function () {
 		'is_paged'         => is_paged(),
 		'is_rtl'           => is_rtl(),
 		'in_the_loop'      => in_the_loop(),
+		'is_feed'          => is_feed(),
+		'supports_html5'           => current_theme_supports( 'html5' ),
+		'supports_html5_script'    => current_theme_supports( 'html5', 'script' ),
+		'supports_html5_nope'      => current_theme_supports( 'html5', 'nope' ),
+		'supports_title_tag'       => current_theme_supports( 'title-tag' ),
+		'supports_thumbnails_post' => current_theme_supports( 'post-thumbnails', 'post' ),
+		'supports_formats_aside'   => current_theme_supports( 'post-formats', 'aside' ),
+		'supports_formats_nope'    => current_theme_supports( 'post-formats', 'nope' ),
+		'supports_templates_x'     => current_theme_supports( 'block-templates', 'x' ),
+		'supports_header_uploads'  => current_theme_supports( 'custom-header-uploads' ),
 	);
 	$classes = array();
 	foreach ( $tags as $name => $is ) {
@@ -200,6 +244,11 @@ $hyscribe_test_context = function () {
 		'hash'           => wp_hash( 'admin1' ),
 		'avatar'         => get_avatar_url( 1, array( 'size' => 96 ) ),
 		'avatar_email'   => get_avatar_url( 'Someone@Example.com' ),
+		'hash_scheme'    => wp_hash( 'admin1', 'ext_scheme' ),
+		'server_name'    => hyscribe_test_server( 'SERVER_NAME' ),
+		'http_host'      => hyscribe_test_server( 'HTTP_HOST' ),
+		'https'          => hyscribe_test_server( 'HTTPS' ),
+		'locales'        => hyscribe_test_locales(),
 	);
 	foreach ( $values as $name => $value ) {
 		$classes[] = "ext-$name-" . bin2hex( $value );
@@ -210,7 +259,8 @@ $hyscribe_test_context = function () {
 add_filter(
 	'the_content',
 	function ( $content ) {
-		return $content . '<!-- ext -->';
+		$feed = 'context' === get_option( 'ext_hooks' ) && is_feed();
+		return $content . '<!-- ext -->' . ( $feed ? '<!-- ext-feed -->' : '' );
 	}
 );
 
@@ -836,6 +886,26 @@ add_action(
 					$answer         = $hyscribe_test_echo( $request );
 					$answer['form'] = json_decode( hyscribe_test_form() );
 					return $answer;
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
+		// The context in a REST request: a hash under the plugin's scheme,
+		// the locale, a theme feature and the site's address.
+		register_rest_route(
+			'ext/v1',
+			'/context',
+			array(
+				'methods'             => 'GET',
+				'callback'            => function () {
+					return array(
+						'hash'        => wp_hash( 'admin1', 'ext_scheme' ),
+						'locales'     => hyscribe_test_locales(),
+						'supports'    => current_theme_supports( 'html5', 'script' ),
+						'server_name' => hyscribe_test_server( 'SERVER_NAME' ),
+						'http_host'   => hyscribe_test_server( 'HTTP_HOST' ),
+						'https'       => hyscribe_test_server( 'HTTPS' ),
+					);
 				},
 				'permission_callback' => '__return_true',
 			)

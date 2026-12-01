@@ -2597,6 +2597,7 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
             is("in_the_loop"),
             get("get_the_ID", Vec::new()),
             is("is_admin"),
+            is("is_feed"),
         ]);
         // A page named is not ported.
         let named = ContextCall::Conditional("is_page".into(), vec![text("about")]);
@@ -2630,6 +2631,13 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         answers.extend(calls.map(|(name, args)| get(name, args)));
         answers.push(format!("{:?}", theme.finish()));
         answers.push(get("get_the_ID", Vec::new()));
+        // A feed, whose loop moves the global post as a block template's.
+        let feed = Request {
+            feed: true,
+            ..request.clone()
+        };
+        theme.begin_blocks((&site, &feed), &untitled());
+        answers.extend([is("is_feed"), get("get_the_ID", Vec::new())]);
         // A site without the salts `wp_hash()` signs with.
         theme.begin_blocks((&plain, &request), &untitled());
         answers.push(get("wp_hash", vec![text("admin1")]));
@@ -2652,6 +2660,7 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         "false",
         "1",
         &unserved,
+        "false",
         &unserved,
         &unserved,
         "Welcome to WordPress. This is your first post. Edit or delete it, then start writing!",
@@ -2672,9 +2681,209 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         &unserved,
         "Ok(())",
         &no_page,
+        "true",
+        &in_blocks,
         &unserved,
     ];
     assert_eq!(answers, expected);
+}
+
+/// PHP's answers, `reference/theme-supports/golden.sh`.
+const SUPPORTS: &str = include_str!("../../../tests/golden/theme-supports.tsv");
+
+fn supports(theme: &Theme, args: &[&str]) -> Result<Value, String> {
+    let args = args.iter().map(|arg| text(arg)).collect();
+    let call = ContextCall::Conditional("current_theme_supports".into(), args);
+    theme.context(&call, &|_| false)
+}
+
+/// `current_theme_supports()` answers as PHP does with each theme active,
+/// block or classic. Where core decides by more, it is refused, never wrong.
+#[test]
+fn theme_supports_are_php_s() {
+    let rows = SUPPORTS.lines().map(|line| line.split('\t'));
+    let rows: Vec<Vec<&str>> = rows.map(Iterator::collect).collect();
+    let (mut answered, mut refused) = (0, Vec::new());
+    let themes = [
+        "twentytwentyfive",
+        "twentytwentyfour",
+        "twentytwentythree",
+        "twentytwentytwo",
+        "hyscribe-fixture-child",
+        "twentytwentyone",
+        "hello-elementor",
+    ];
+    for slug in themes {
+        let of = |kind: &'static str| {
+            let rows = rows.iter();
+            rows.filter(move |row| row[0] == kind && row[1] == slug)
+        };
+        let theme = Theme::new(false);
+        if hyscribe_render::theme::slugs().any(|embedded| embedded == slug) {
+            let embedded = Embedded::of(&hyscribe_render::theme::load(slug, None));
+            lock(&theme.0).embedded = Some(embedded);
+        } else {
+            theme.classic();
+            // Core's own are the host's to add; `block-templates` it refuses.
+            let own =
+                |feature: &str| !CORE_SUPPORTS.contains(&feature) && feature != "block-templates";
+            for row in of("added").filter(|row| own(row[2])) {
+                let args = match hyscribe_phpser::json_decode(row[3].as_bytes()).unwrap() {
+                    Value::Array(args) => args.into_iter().map(|(_, arg)| arg).collect(),
+                    _ => Vec::new(),
+                };
+                let added = ThemeCall::AddSupport(row[2].into(), args);
+                assert_eq!(theme.answer(&added), Ok(Value::Null));
+            }
+        }
+        for row in of("supports") {
+            let args = [row[2], row[3]];
+            let args = if row[3].is_empty() {
+                &args[..1]
+            } else {
+                &args[..]
+            };
+            match supports(&theme, args) {
+                Ok(ours) => {
+                    assert_eq!(ours, Value::Bool(row[4] == "1"), "{row:?}");
+                    answered += 1;
+                }
+                Err(why) => {
+                    assert_eq!(why, UNSERVED, "{row:?}");
+                    refused.push(format!("{slug} {} {}", row[2], row[3]));
+                }
+            }
+        }
+    }
+    // Refused: `block-templates` under a classic theme, which follows its
+    // `theme.json`, and the arguments of a custom background, which has defaults.
+    let known = [
+        "twentytwentyone block-templates ",
+        "hello-elementor block-templates ",
+        "twentytwentyone custom-background ",
+    ];
+    let known = |refused: &String| known.iter().any(|known| refused.starts_with(known));
+    assert!(refused.iter().all(known), "{refused:?}");
+    assert_eq!((answered, refused.len()), (1563, 32));
+}
+
+/// What `current_theme_supports()` answers from a classic theme's setup,
+/// argument by argument, and what it refuses.
+#[test]
+fn theme_supports_follow_the_setup() {
+    let theme = Theme::new(false);
+    let unserved = Err(UNSERVED.to_string());
+    let (yes, no) = (Ok(Value::Bool(true)), Ok(Value::Bool(false)));
+    // No theme is known in an action, or of a theme the host does not have.
+    assert_eq!(supports(&theme, &["html5"]), unserved);
+    theme.classic();
+    assert_eq!(supports(&theme, &[]), unserved);
+    let call = |args: Vec<Value>| ContextCall::Conditional("current_theme_supports".into(), args);
+    let numbered = call(vec![text("html5"), Value::Int(1)]);
+    assert_eq!(theme.context(&numbered, &|_| false), unserved);
+    assert_eq!(supports(&theme, &["html5"]), no);
+    assert_eq!(supports(&theme, &["html5", "script"]), no);
+    for core in CORE_SUPPORTS {
+        assert_eq!(supports(&theme, &[core]), yes, "{core}");
+    }
+    assert_eq!(
+        CORE_SUPPORTS,
+        ["core-block-patterns", "widgets-block-editor"]
+    );
+    assert_eq!(supports(&theme, &["block-templates"]), unserved);
+    let list = |items: &[&str]| {
+        let items = items.iter().enumerate();
+        let items = items.map(|(at, item)| (Key::Int(at as i64), text(item)));
+        vec![Value::Array(items.collect())]
+    };
+    let add = |feature: &str, args: Vec<Value>| {
+        let added = ThemeCall::AddSupport(feature.into(), args);
+        assert_eq!(theme.answer(&added), Ok(Value::Null));
+    };
+    // Without its types `html5` takes core's defaults, which are not kept.
+    add("html5", Vec::new());
+    assert_eq!(supports(&theme, &["html5"]), yes);
+    assert_eq!(supports(&theme, &["html5", "script"]), unserved);
+    // Thumbnails for some post types, then for all.
+    add("post-thumbnails", list(&["page"]));
+    assert_eq!(supports(&theme, &["post-thumbnails", "page"]), yes);
+    assert_eq!(supports(&theme, &["post-thumbnails", "post"]), no);
+    add("post-thumbnails", Vec::new());
+    assert_eq!(supports(&theme, &["post-thumbnails", "post"]), yes);
+    // The formats listed that WordPress knows.
+    add("post-formats", list(&["aside", "bogus"]));
+    assert_eq!(supports(&theme, &["post-formats", "aside"]), yes);
+    assert_eq!(supports(&theme, &["post-formats", "bogus"]), no);
+    assert_eq!(supports(&theme, &["post-formats", "gallery"]), no);
+    // A custom logo's arguments that are set; a header's have defaults.
+    add(
+        "custom-logo",
+        vec![array(&[
+            ("width", Value::Int(100)),
+            ("flex-width", Value::Bool(false)),
+        ])],
+    );
+    assert_eq!(supports(&theme, &["custom-logo", "width"]), yes);
+    assert_eq!(supports(&theme, &["custom-logo", "flex-width"]), no);
+    assert_eq!(supports(&theme, &["custom-logo"]), yes);
+    assert_eq!(supports(&theme, &["custom-header-uploads"]), no);
+    add("custom-header", Vec::new());
+    add("custom-background", Vec::new());
+    assert_eq!(supports(&theme, &["custom-header"]), yes);
+    assert_eq!(supports(&theme, &["custom-header", "uploads"]), unserved);
+    assert_eq!(supports(&theme, &["custom-header-uploads"]), unserved);
+    assert_eq!(
+        supports(&theme, &["custom-background", "default-color"]),
+        unserved
+    );
+    // Any other feature's argument is not looked at.
+    add("align-wide", Vec::new());
+    assert_eq!(supports(&theme, &["align-wide", "x"]), yes);
+    assert_eq!(supports(&theme, &["nope", "x"]), no);
+    // An embedded theme answers first; its logo's arguments are not exported.
+    lock(&theme.0).embedded = Some(Embedded {
+        features: vec!["custom-logo".into(), "html5".into()],
+        formats: Vec::new(),
+    });
+    assert_eq!(supports(&theme, &["custom-logo"]), yes);
+    assert_eq!(supports(&theme, &["custom-logo", "width"]), unserved);
+    assert_eq!(supports(&theme, &["html5", "script"]), yes);
+    assert_eq!(supports(&theme, &["html5", "navigation-widgets"]), no);
+    assert_eq!(supports(&theme, &["post-formats", "aside"]), no);
+    assert_eq!(supports(&theme, &["align-wide"]), no);
+}
+
+/// A request reads its features from the site's theme only when that
+/// embedded theme is the active one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_embedded_theme_answers_when_it_is_active() {
+    let config = hyscribe_testkit::fixture_database();
+    let site = site_on(&config, "").await;
+    let theme = Theme::new(false);
+    theme.for_site(&site);
+    assert_eq!(
+        supports(&theme, &["html5", "script"]),
+        Ok(Value::Bool(true))
+    );
+    let mut other = Arc::try_unwrap(site).ok().unwrap();
+    other
+        .options
+        .insert("stylesheet".into(), b"installed-theme".to_vec());
+    let theme = Theme::new(false);
+    theme.for_site(&other);
+    assert_eq!(supports(&theme, &["html5"]), Err(UNSERVED.into()));
+}
+
+/// The request keeps whether its query asks for the user's locale. A hash
+/// is never the theme's to sign.
+#[test]
+fn the_request_keeps_what_its_query_asks() {
+    let theme = Theme::new(false);
+    assert!(!theme.user_locale());
+    theme.ask_user_locale();
+    assert!(theme.user_locale());
+    let hash = ContextCall::Hash(b"d".to_vec(), "own".into());
+    assert_eq!(theme.context(&hash, &|_| false), Err(UNSERVED.into()));
 }
 
 /// An answer as text: a string as it is, a boolean or integer as PHP prints it.

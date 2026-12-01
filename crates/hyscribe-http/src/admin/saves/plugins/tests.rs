@@ -11,7 +11,7 @@ use hyscribe_ext::installed::APPROVED;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
-use hyscribe_write::options::{Autoload, update_option};
+use hyscribe_write::options::{Autoload, Meta, update_metadata, update_option};
 
 use super::super::handler;
 use super::super::tests::unread::Unread;
@@ -76,6 +76,13 @@ async fn case(
                 .await
                 .unwrap();
         }
+        // The acting user's own locale, in the cases named so.
+        if golden.ends_with("-own") {
+            let (locale, any) = (Value::String(b"tlh".to_vec()), Value::String(Vec::new()));
+            update_metadata(&mut write, Meta::User, 1, "locale", &locale, &any)
+                .await
+                .unwrap();
+        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };
@@ -104,6 +111,9 @@ async fn case(
         let answer = acted(writer, conn, (handler, &site), &asked).await;
         let to = format!("{SITE}/hs-admin/plugins?{done}=true&plugin_status=all&paged=1&s=");
         assert_eq!(answer.map_err(|e| format!("{e:?}"))?, Answer::Redirect(to));
+        if golden.ends_with("-hash") {
+            settle_key(conn).await;
+        }
         Ok(())
     };
     let golden = format!("admin-plugins-{golden}");
@@ -197,6 +207,50 @@ async fn an_activation_inserts_posts_as_php() {
     let posts = (&[][..], None, Some("posts"));
     let activate = (b"activate".as_slice(), "activate");
     case(&writer, "activate-posts", posts, activate, Some(dir.path())).await;
+}
+
+/// Checks the key `wp_hash()` drew and stored, then sets it to the `k`s the
+/// oracle's `random_password` filter gives PHP, so the rows compare.
+async fn settle_key(conn: &mut Connection) {
+    let read = "SELECT option_value FROM wp_options WHERE option_name = 'secret_key'";
+    let key: String = sqlx::query_scalar(read)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(key.len(), 64, "{key}");
+    assert!(
+        key.bytes().all(|b| b == b' ' || b.is_ascii_graphic()),
+        "{key}"
+    );
+    let settle =
+        "UPDATE wp_options SET option_value = REPEAT('k', 64) WHERE option_name = 'secret_key'";
+    sqlx::query(settle).execute(&mut *conn).await.unwrap();
+}
+
+/// An activation that asks for the locale stores PHP's answers: the site's,
+/// or the acting user's own; switching to it and back is false.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_reads_the_locale_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let locale: (&[&str], Option<Value>, Option<&str>) = (&[], None, Some("locale"));
+    let activate = (b"activate".as_slice(), "activate");
+    for golden in ["activate-locale", "activate-locale-own"] {
+        case(&writer, golden, locale.clone(), activate, Some(dir.path())).await;
+    }
+}
+
+/// An activation that signs with the plugin's own scheme stores the site's
+/// `secret_key` as PHP's `wp_salt()` does.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_signing_stores_the_secret_key_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let hash = (&[][..], None, Some("hash"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-hash", hash, activate, Some(dir.path())).await;
 }
 
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
@@ -691,6 +745,18 @@ fn php_body(variant: &str, path: &str) -> String {
     String::from_utf8(hyscribe_testkit::unhex(row.split('\t').nth(2).unwrap())).unwrap()
 }
 
+/// The marks the extension's `the_content` callbacks leave in `page`, in order.
+fn content_marks(page: &str) -> String {
+    let mut marks = String::new();
+    let mut rest = page;
+    while let Some(mark) = rest.find("<!-- ext").and_then(|at| rest.get(at..)) {
+        let (mark, after) = mark.split_at(mark.find("-->").unwrap() + 3);
+        marks.push_str(mark);
+        rest = after;
+    }
+    marks
+}
+
 /// `reference/plugins/golden.sh`'s forms posted to the front end with the
 /// page hooks on: the path, PHP's body tag, the content type and the body.
 fn posts() -> Vec<[String; 4]> {
@@ -988,8 +1054,15 @@ async fn the_extension_runs_as_its_hooks_say() {
         let page = page_of(live(&site, &path, "").await).await;
         assert_eq!(script_tags(&page), php, "{path}");
     }
-    // What its page context and escaping answer (SDK 0.6), page by page.
+    // What its page context and escaping answer (SDK 0.6), page by page,
+    // signing under the key the oracle stored.
     hooks("context").await;
+    let mut write = writer.begin().await.unwrap();
+    let key = Value::String(b"A key the oracle stores.".to_vec());
+    update_option(&mut write, "secret_key", &key, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     let pages = [
         "/",
         "/?p=1",
@@ -1004,6 +1077,11 @@ async fn the_extension_runs_as_its_hooks_say() {
     for path in pages {
         assert_eq!(front(path).await, php_body("x16context", path), "{path}");
     }
+    // In a feed `is_feed()` is true: `the_content` gains its mark for it.
+    let feed = page_of(live(&site, "/?feed=rss2", "").await).await;
+    let marked = php_body("x16context", "/?feed=rss2");
+    assert_eq!(marked, "<!-- ext --><!-- ext-feed -->");
+    assert_eq!(content_marks(&feed), marked);
     // Hooks whose values are arrays or objects, over more content.
     let values = include_str!("../../../../../../reference/plugins/values.sql");
     raw_sql(&config, values).await;
@@ -1380,7 +1458,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         seen += 1;
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
-    assert_eq!(seen, 6 * 62);
+    assert_eq!(seen, 6 * 63);
     let mut write = writer.begin().await.unwrap();
     let saved = write.option_value("ext").await.unwrap();
     assert_eq!(saved.as_deref(), Some(&b"Saved"[..]));
@@ -1392,6 +1470,18 @@ async fn the_extension_s_rest_routes_are_php_s() {
         headers: b"Cc: c@example.test\nReply-To: r@example.test\n".to_vec(),
     };
     assert_eq!(recorder.taken(), vec![mail; 6]);
+    // `_locale=user` asks for the user's own locale, which the calls do not
+    // serve: the route that reads the locale fails, where it answered above.
+    let context = "/?rest_route=/ext/v1/context";
+    assert_eq!(live(&site, context, "").await.status(), 200);
+    let asked = live(&site, &format!("{context}&_locale=user"), "").await;
+    assert_eq!(asked.status(), 500);
+    assert_eq!(
+        live(&site, &format!("{context}&_locale=x"), "")
+            .await
+            .status(),
+        200
+    );
 }
 
 /// The test extension answers its front end URLs as the plugin it stands

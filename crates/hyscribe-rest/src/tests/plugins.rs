@@ -24,6 +24,7 @@ const QUERIED: u32 = 52;
 const GOT_POST: u32 = 53;
 const MAILED: u32 = 54;
 const FORM: u32 = 77;
+const CONTEXT: u32 = 92;
 const TRAP: u32 = 1;
 
 /// An endpoint of `namespace`'s route `route`.
@@ -92,6 +93,7 @@ fn registered() -> Vec<PluginRoute> {
         ),
         (at("/mail"), &["POST"], (OPEN, MAILED), "{}".into()),
         (at("/form"), &["POST"], (OPEN, FORM), "{}".into()),
+        (at("/context"), &["GET"], (OPEN, CONTEXT), "{}".into()),
     ];
     let routes = each
         .into_iter()
@@ -177,13 +179,14 @@ fn with(plugins: &'static dyn Plugins, pretty: bool) -> Oracle {
 #[test]
 fn the_test_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/extension.tsv"));
-    assert_eq!(cases.len(), 6 * 64);
+    assert_eq!(cases.len(), 6 * 65);
     let mut fatal = 0;
     let site_s = [
         "/ext/v1/query/",
         "/ext/v1/post/",
         "/ext/v1/mail",
         "/ext/v1/form",
+        "/ext/v1/context",
     ];
     for case in &cases {
         if case.flag("multipart") || site_s.iter().any(|route| case.target.contains(route)) {

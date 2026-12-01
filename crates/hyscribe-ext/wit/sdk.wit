@@ -386,6 +386,7 @@ interface admin {
 /// values and functions by WordPress's name (`get_queried_object`,
 /// `home_url`, `esc_url`, `wp_hash` and the rest), answered as `template`
 /// answers a theme; `invalid` for a name or arguments the host does not serve.
+/// `wp_hash` signs with `auth` or a scheme the manifest's `hash_schemes` names.
 interface context {
     use types.{value, sdk-error};
 
@@ -571,7 +572,8 @@ interface superglobals {
     use types.{sdk-error};
 
     /// `$_SERVER[ $name ]` for `REMOTE_ADDR`, `HTTP_USER_AGENT` and
-    /// `HTTP_REFERER`, personal data: `denied` without `[request] client`.
+    /// `HTTP_REFERER`, personal data, and for `SERVER_NAME`, `HTTP_HOST` and
+    /// `HTTPS`, the site's own address: `denied` without `[request] client`.
     server: func(name: string) -> result<option<list<u8>>, sdk-error>;
     /// `$_POST` as JSON.
     post: func() -> result<string, sdk-error>;

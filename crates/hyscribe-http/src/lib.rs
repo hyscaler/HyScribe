@@ -765,6 +765,11 @@ async fn current(
                     under_folder(home_path(&now.option("siteurl")), uri.path()).unwrap_or("/"),
                 ),
             );
+            // `determine_locale()` reads the user's locale for such a query.
+            let user_locale = query.get("_locale").is_some_and(|locale| locale == "user");
+            if let Some(running) = running.as_ref().filter(|_| user_locale) {
+                running.theme.ask_user_locale();
+            }
             let mut now = Site {
                 running: running.clone(),
                 ..now

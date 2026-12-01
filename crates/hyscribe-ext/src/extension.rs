@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use hyscribe_phpser::Value;
 use wasmtime::Engine;
@@ -238,11 +239,27 @@ pub(crate) struct Registrations {
 }
 
 /// The guest's exports beside `init`, and a theme's `render`.
+#[derive(Clone)]
 struct Exports {
     invoke: ComponentExportIndex,
     activate: ComponentExportIndex,
     deactivate: ComponentExportIndex,
     render: Option<ComponentExportIndex>,
+}
+
+/// A package checked, compiled and linked, its `init` not yet run: the
+/// costly part of loading, done once for each installed version.
+pub(crate) struct Prepared {
+    engine: Engine,
+    clock: Arc<dyn Clock>,
+    slug: Arc<str>,
+    grants: Arc<Grants>,
+    limits: Limits,
+    folder: PathBuf,
+    pre: InstancePre<State>,
+    init: ComponentExportIndex,
+    exports: Exports,
+    record: Record,
 }
 
 /// A loaded extension.
@@ -264,6 +281,11 @@ impl Host {
     /// Loads an extension that is neither disabled nor revoked (fault record, `origin.txt`):
     /// checks its grants, links it against the SDK only and runs its `init` once.
     pub fn load(&self, package: Package<'_>) -> Result<Extension, Fault> {
+        self.prepare(package)?.start()
+    }
+
+    /// The checks, the compilation and the linking of [`Host::load`].
+    pub(crate) fn prepare(&self, package: Package<'_>) -> Result<Prepared, Fault> {
         package.grants.check().map_err(Fault::Refused)?;
         let record = faults::read(package.folder).ok_or(Fault::Disabled)?;
         if record.disabled().is_some() {
@@ -323,16 +345,40 @@ impl Host {
         });
         let (init, mut exports) = found.ok_or(Fault::Refused(format!("no {guest}")))?;
         exports.render = render;
-        let (grants, slug) = (Arc::new(package.grants), Arc::from(package.slug));
+        Ok(Prepared {
+            engine: self.engine.clone(),
+            clock: self.clock.clone(),
+            slug: Arc::from(package.slug),
+            grants: Arc::new(package.grants),
+            limits: package.limits,
+            folder: package.folder.to_path_buf(),
+            pre,
+            init,
+            exports,
+            record,
+        })
+    }
+}
+
+impl Prepared {
+    /// The host's wall clock, which a stalled `init` waits by.
+    pub(crate) fn wall(&self) -> Duration {
+        self.clock.wall()
+    }
+
+    /// Runs `init` once in an instance of its own: the loaded extension.
+    pub(crate) fn start(&self) -> Result<Extension, Fault> {
+        let (exports, init) = (self.exports.clone(), &self.init);
         let mut store = State::store(
             &self.engine,
-            (&grants, &slug),
+            (&self.grants, &self.slug),
             Phase::Init,
-            package.limits.memory(),
+            self.limits.memory(),
             &self.clock,
         );
-        begin(&mut store, bounded(package.limits.call()));
-        let answer = pre
+        begin(&mut store, bounded(self.limits.call()));
+        let answer = self
+            .pre
             .instantiate(&mut store)
             .and_then(|instance| {
                 instance
@@ -351,7 +397,7 @@ impl Host {
                         }
                         None => Ok(()),
                     })
-                    .and_then(|()| instance.get_typed_func::<(), Done>(&mut store, &init))
+                    .and_then(|()| instance.get_typed_func::<(), Done>(&mut store, init))
             })
             .and_then(|init| init.call(&mut store, ()));
         match answer {
@@ -360,15 +406,15 @@ impl Host {
             Err(e) => return Err(classify(&e, store.data()).1),
         }
         Ok(Extension {
-            slug,
-            grants,
-            limits: package.limits,
+            slug: self.slug.clone(),
+            grants: self.grants.clone(),
+            limits: self.limits,
             clock: self.clock.clone(),
-            folder: package.folder.to_path_buf(),
-            pre,
+            folder: self.folder.clone(),
+            pre: self.pre.clone(),
             exports,
             registered: store.into_data().registered,
-            record: Mutex::new(record),
+            record: Mutex::new(self.record.clone()),
             disabled: AtomicBool::new(false),
         })
     }

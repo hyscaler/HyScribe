@@ -9,6 +9,22 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The REST API rendered `content.rendered` and `description.rendered` with core's callbacks only, and the excerpt likewise; all three now run `the_content` with the extensions' callbacks among core's, as `apply_filters()` does
 - The style registration refused a stylesheet with dependencies (the port's RTL stylesheet), and a block theme's page refused every extension stylesheet. Both are served now: PHP prints those enqueued on `wp_enqueue_scripts` after core's styles and before the theme's own, recorded by `reference/plugins/content-golden.sh`; enqueuing a style that needs another stays not served
 
+## 2026-12-01: Database access for extensions
+
+- Decision (owner): extensions get SQL access, as almost every WordPress plugin uses `$wpdb`; [ADR 0025](docs/adr/0025-database-access-for-extensions.md) makes it precise
+- A guarded `$wpdb` in SDK 0.7: one statement of five kinds a call, parsed by `sqlparser` and checked by HyScribe's own checker, rebuilt by its own printer with every value bound, round tripped, and run only as rebuilt; a `[database]` grant of `own`, `read` and `write` tables approved on the Plugins screen
+- Core tables holding secrets or rows other grants govern (options, the meta tables, users) are read through scopes from those grants and the visitor rule; the user secrets, keys and salts are never reachable
+- Plugin tables through a port of `dbDelta()` checked against PHP's, kept on deactivation, dropped only by the plugin's own uninstall; database time counts in the extension's budget; a database account per extension where the site's account may create one
+- Two rounds: own tables, reads and the checker first; scoped core tables, core writes, the accounts and a reference plugin's statements second
+
+## 2026-12-01: A deadlock in an extension action test
+
+- `an_action_s_extensions_report_their_faults` wrote the `ext_hooks` option in a transaction on the shared fixture database while other tests of the module wrote options and rows there, and under load two transactions took row locks in opposite order. It now runs over `wordpress_saves` under the lock its sibling tests take, reloading the default install first; nothing it checks changed
+
+## 2026-12-01: `show_avatars` is readable by extensions without a grant
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `options.get` of `show_avatars` joins the open list; `get_avatar()` and the comment lists show its effect to every visitor, so the grant protected nothing
+
 ## 2026-12-01: The switch-back suite after the test plugin's new hooks and the month's turn
 
 - The suite failed on `development` for three reasons in the suite itself; HyScribe wrote what PHP writes in each case

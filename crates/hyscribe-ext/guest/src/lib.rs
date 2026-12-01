@@ -1605,6 +1605,7 @@ fn options_round(_: Vec<Value>) -> Answer {
         &options::get("ext"),
         &options::get("blogname"),
         &options::get("start_of_week"),
+        &options::get("show_avatars"),
         &options::get("disallowed_keys"),
         &options::get("users_can_register"),
     ])

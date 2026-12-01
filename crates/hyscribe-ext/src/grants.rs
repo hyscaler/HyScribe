@@ -72,7 +72,7 @@ pub struct Grants {
 /// formats). `admin_email` (the owner's address) and `disallowed_keys` (the
 /// owner's moderation list) are not here: they need the manifest's grant. A
 /// write needs it always.
-const OPEN_OPTIONS: [&str; 10] = [
+const OPEN_OPTIONS: [&str; 11] = [
     "blogname",
     "blogdescription",
     "home",
@@ -83,6 +83,7 @@ const OPEN_OPTIONS: [&str; 10] = [
     "date_format",
     "time_format",
     "start_of_week",
+    "show_avatars",
 ];
 
 /// WordPress's own roles, which no extension removes or adds anew.

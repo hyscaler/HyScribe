@@ -196,6 +196,8 @@ pub(crate) fn superglobals(
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
+    // The home URL's, never the `Host` header's, which the client sets.
+    let host = hyscribe_render::link::host(site.home.as_bytes());
     let sent = [
         (
             "REMOTE_ADDR",
@@ -211,6 +213,9 @@ pub(crate) fn superglobals(
             "HTTP_REFERER",
             headers.get(header::REFERER).map(|v| v.as_bytes().to_vec()),
         ),
+        ("SERVER_NAME", Some(server_name(&host).to_vec())),
+        ("HTTP_HOST", Some(host.clone())),
+        ("HTTPS", crate::login::is_ssl(site).then(|| b"on".to_vec())),
     ];
     let server = sent
         .into_iter()
@@ -221,6 +226,32 @@ pub(crate) fn superglobals(
         files,
     };
     (superglobals, uploads)
+}
+
+/// `host` without its port, as `$_SERVER['SERVER_NAME']` names the site.
+fn server_name(host: &[u8]) -> &[u8] {
+    let port = host.iter().rposition(|&b| b == b':');
+    let ported = port.filter(|&at| host.get(at + 1..).is_some_and(digits));
+    ported.and_then(|at| host.get(..at)).unwrap_or(host)
+}
+
+/// Whether `port` is digits, at least one.
+fn digits(port: &[u8]) -> bool {
+    !port.is_empty() && port.iter().all(u8::is_ascii_digit)
+}
+
+/// How a new `secret_key` is drawn: at random, but in tests of a failure.
+type Draw = dyn Fn() -> std::io::Result<String>;
+
+/// `stored`, the `secret_key` option, when `wp_salt()` takes it, else a key
+/// `generate` draws, which is new and to be stored.
+fn secret_key(stored: Option<Value>, generate: &Draw) -> Result<(Vec<u8>, bool), String> {
+    match stored.filter(|key| !key.is_empty()) {
+        Some(key) => Ok((key.to_php_string(), false)),
+        None => generate()
+            .map(|key| (key.into_bytes(), true))
+            .map_err(failed),
+    }
 }
 
 /// The site an extension's host calls reach, once their grants are
@@ -481,6 +512,55 @@ impl Live {
                 let answer = sent.and_then(|()| answered.blocking_recv().ok());
                 answer.unwrap_or(Err(GONE.into()))
             }
+        }
+    }
+}
+
+impl Live {
+    /// `wp_hash( $data, $scheme )` with a plugin's scheme: `wp_salt()` derives
+    /// its salt from the `secret_key` option, drawn and stored when it is not set.
+    fn wp_hash(&self, data: &[u8], scheme: &str, generate: &Draw) -> Result<Value, String> {
+        use hyscribe_ext::Site as _;
+        let stored = self.get_option("secret_key")?;
+        let (key, new) = secret_key(stored, generate)?;
+        if new {
+            // `update_site_option()` stores it out of the autoloaded options.
+            self.update_option("secret_key", Value::String(key.clone()), Some(false))?;
+        }
+        let salt = hyscribe_auth::plugin_salt(scheme.as_bytes(), &key).ok_or(UNSERVED)?;
+        let hash = hyscribe_phpser::hash_hmac_md5(data, &salt);
+        Ok(Value::String(hash.into_bytes()))
+    }
+
+    /// `determine_locale()`, its filters not fired: the acting user's `locale`
+    /// in an action, else the site's. Not served where the user is not known.
+    fn determine_locale(&self) -> Result<Vec<u8>, String> {
+        use hyscribe_ext::Site as _;
+        let user = match (&self.6, self.2.admin() || self.2.user_locale()) {
+            (Some(posting), _) => Some(posting.user),
+            (None, false) => None,
+            (None, true) => return Err(UNSERVED.into()),
+        };
+        let own = match user {
+            Some(user) => self.get_meta(ObjectKind::User, user, "locale")?,
+            None => Vec::new(),
+        };
+        let own = own.into_iter().next().filter(|locale| !locale.is_empty());
+        let site = |locale: Option<Value>| locale.filter(|locale| !locale.is_empty());
+        let locale = match own {
+            Some(locale) => Some(locale),
+            None => site(self.get_option("WPLANG")?),
+        };
+        Ok(locale.map_or(b"en_US".to_vec(), |locale| locale.to_php_string()))
+    }
+
+    /// `switch_to_locale( $locale )` with `en_US` alone installed: false for
+    /// the locale in use and for any other. A switch to `en_US` is not served.
+    fn switch_to_locale(&self, locale: &[u8]) -> Result<Value, String> {
+        let switches = locale == b"en_US" && self.determine_locale()? != locale;
+        match switches {
+            true => Err(UNSERVED.into()),
+            false => Ok(Value::Bool(false)),
         }
     }
 }
@@ -831,7 +911,18 @@ impl hyscribe_ext::Site for Live {
         call: &hyscribe_ext::ContextCall,
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String> {
-        self.2.context(call, readable)
+        use hyscribe_ext::ContextCall::{Get, Hash};
+        match call {
+            Hash(data, scheme) => self.wp_hash(data, scheme, &hyscribe_auth::generate_key),
+            Get(name, args) => match (name.as_str(), args.as_slice()) {
+                ("determine_locale", []) => self.determine_locale().map(Value::String),
+                ("switch_to_locale", [Value::String(locale)]) => self.switch_to_locale(locale),
+                // No switch is served, so there is none to go back from.
+                ("restore_previous_locale", []) => Ok(Value::Bool(false)),
+                _ => self.2.context(call, readable),
+            },
+            _ => self.2.context(call, readable),
+        }
     }
 
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String> {
@@ -970,6 +1061,12 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         };
         let (request, reports) = runtime.request(&files(&listed), Some(active), Arc::new(live));
         log(&reports, &mut std::io::stderr());
+        if request
+            .as_ref()
+            .is_some_and(|request| request.templates().is_some())
+        {
+            theme.classic();
+        }
         request.map(|request| Running {
             request: Arc::new(request),
             theme,

@@ -10,7 +10,9 @@
 # asked for the extension's namespace and the extension's for core's, and
 # its queries (over extension.sql's posts), get_post() and wp_mail(), and
 # forms posted to its routes, multipart and URL-encoded, read as
-# parameters and as the request's superglobals.
+# parameters and as the request's superglobals, and the context a REST
+# request reads: a hash under its own scheme, the locale, a theme feature
+# and the site's address.
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
 OPTIONS	/?rest_route=/ext/v1
@@ -75,3 +77,4 @@ POST	/?rest_route=/ext/v1/form	multipart,agent	--B\r\nContent-Disposition: form-
 POST	/?rest_route=/ext/v1/items	multipart,agent	--B\r\nContent-Disposition: form-data; name="count"\r\n\r\n4\r\n--B\r\nContent-Disposition: form-data; name="kind"\r\n\r\nb\r\n--B--\r\n
 POST	/?rest_route=/ext/v1/form	form,agent,referer	a=1&b[]=it%27s
 POST	/?rest_route=/ext/v1/form	agent
+GET	/?rest_route=/ext/v1/context

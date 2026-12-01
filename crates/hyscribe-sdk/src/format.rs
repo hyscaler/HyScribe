@@ -157,9 +157,16 @@ pub fn get_the_excerpt(post: u64) -> Result<String, SdkError> {
     text(context::get("get_the_excerpt", &[Value::Int(id)]))
 }
 
-/// `wp_hash( $data )`, its `auth` scheme only, on a page view.
+/// `wp_hash( $data )`, its `auth` scheme, on a page view.
 pub fn wp_hash(data: &str) -> Result<String, SdkError> {
     text(context::get("wp_hash", &[Value::from(data)]))
+}
+
+/// `wp_hash( $data, $scheme )` with a scheme of the plugin's own, which the
+/// manifest's `[capabilities] hash_schemes` names; in any request.
+pub fn wp_hash_scheme(data: &str, scheme: &str) -> Result<String, SdkError> {
+    let args = [Value::from(data), Value::from(scheme)];
+    text(context::get("wp_hash", &args))
 }
 
 /// `get_avatar_url( $id_or_email, array( 'size' => $size ) )` of a user id

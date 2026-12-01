@@ -7,6 +7,17 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Three `hyscribe-http` tests failed on the first day of December: they took an upload folder or a date filter for the month the golden was recorded in (November 2026) rather than the month of the test clock; HyScribe was right in each case, and the tests now read the month from the clock
 
+## 2026-11-30: Context reads for extensions: a plugin's hash scheme, feeds, theme features, the site's address, the locale
+
+- Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `wp_hash()` with a plugin's own scheme is served under a new grant, `[capabilities] hash_schemes`, which names each scheme and is listed on the Plugins screen. `auth`, `secure_auth`, `logged_in` and `nonce` cannot be granted: the manifest is refused, the call denied and the salt function answers none for them, so a plugin's scheme never reaches a salt that signs a login cookie or a nonce. `auth` stays served as before. An option grant naming `secret_key` or one of the eight key and salt options now refuses the package
+- The salt is `wp_salt()`'s for any other scheme: the site's `secret_key` option, then the scheme's HMAC under it. A site without the option gets it drawn and stored, not autoloaded, on the first such call, as PHP does; this is the one `context` call that writes. A `SECRET_KEY` constant from `wp-config.php` is not read
+- No WIT function added. By name through `context`: `is_feed`, `current_theme_supports`, `determine_locale`, `switch_to_locale`, `restore_previous_locale`; through `superglobals.server`: `SERVER_NAME`, `HTTP_HOST`, `HTTPS`
+- The site's host and `HTTPS` come from its home URL and address, never from the `Host` header, and sit behind `[request] client`
+- A feed holds a page for the extensions' calls, so `is_feed()` answers there; the loop's tags are refused in it, as inside a block template
+- `current_theme_supports()` answers from an embedded block theme's exported features or a classic theme's setup, and is refused where core decides by more (docs/EXTENSIONS.md)
+- With `en_US` alone installed, `switch_to_locale()` is false for the locale in use and for any other, and `restore_previous_locale()` false, as WordPress 7.1 answers; `determine_locale()` is the acting user's own locale in an action, the site's on the front end and in REST. hs-admin's pages and `_locale=user` requests are refused
+- Matched against PHP: ten plugin salts in `reference/auth/salt-golden.php`; the test extension against the plugin it stands in for on nine pages and a feed (`x16context`), in its REST route `ext/v1/context` for a visitor and five roles, and in three activations (`admin-plugins-activate-locale`, `-locale-own`, `-hash`); 1,563 answers of `current_theme_supports()` under seven themes, 32 refused (`reference/theme-supports/golden.sh`, new)
+
 ## 2026-11-30: Extension budgets count the time an extension runs
 
 - Decision ([ADR 0022](docs/adr/0022-extension-host.md) amendment): `call_ms` and `request_ms` count the time the extension's thread ran, from the thread's CPU clock, where they counted wall time. On a busy machine a healthy extension that did little work ran past 50 ms of wall time in `init` and while growing its memory, and was reported as a timeout

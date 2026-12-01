@@ -508,6 +508,9 @@ impl Site for TestSite {
                 fails(&content)?;
                 text(&format!("{content} {}", tags.join(",")))
             }
+            ContextCall::Hash(data, scheme) => {
+                text(&format!("{} under {scheme}", String::from_utf8_lossy(data)))
+            }
         })
     }
 
@@ -759,6 +762,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/post/(?P<id>\\d+)",
             "/ext/v1/mail",
             "/ext/v1/form",
+            "/ext/v1/context",
         ]
     );
     assert_eq!(
@@ -857,8 +861,21 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
         r#"Ok("[ext]a[gallery] ext") Ok("post:true ext_item:true secret:false")"#,
         r#"Ok("wp_hash(d)") Ok("get_avatar_url(1,Array)")"#,
         r#"Err(SdkError::Failed("a value that does not cross"))"#,
+        // A scheme the manifest names is signed with; another, and core's
+        // even when asked by name, are denied before the site is reached.
+        r#"Ok("d under ext_scheme")"#,
+        r#"Err(SdkError::Denied("hash scheme other is not in the manifest"))"#,
+        r#"Err(SdkError::Denied("nonce is WordPress's own scheme"))"#,
+        r#"Err(SdkError::Invalid("wp_hash takes text"))"#,
+        // `auth` and a scheme that is no string are the site's to refuse.
+        r#"Ok(Text("wp_hash(d,auth)")) Ok(Text("wp_hash(d,1)"))"#,
+        r#"Ok(false) Ok(false) Ok("determine_locale()") Ok(false)"#,
+        r#"Ok(Some("restore_previous_locale()"))"#,
     ];
     assert_eq!(round(&request, "ext_context"), expected.join(" "));
+    let asked = held(&site.log).clone();
+    let hashed = asked.iter().filter(|note| note.contains("Hash("));
+    assert_eq!(hashed.count(), 1, "{asked:?}");
     Ok(())
 }
 
@@ -1120,7 +1137,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 13);
+    assert_eq!(routes.len(), 14);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
@@ -1879,6 +1896,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         server: vec![
             ("REMOTE_ADDR".into(), b"127.0.0.1".to_vec()),
             ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
+            ("HTTP_HOST".into(), b"a.test:8080".to_vec()),
         ],
         post: Value::Array(vec![(key("a"), text("it's"))]),
         files: Value::Array(vec![(key("f"), file)]),
@@ -1893,6 +1911,9 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         r#"Ok("{\"f\":{\"name\":\"a.txt\",\"tmp_name\":\"hyscribe-upload-1\"}}")"#.into(),
         format!("Some({:?})", b"hello"),
         "None".into(),
+        "Ok(None)".into(),
+        bytes("a.test:8080"),
+        "Ok(None)".into(),
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
@@ -1923,7 +1944,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None",
+        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None)",
         expected[3], expected[6]
     );
     assert_eq!(round(&request, "ext_superglobals"), expected);
@@ -1944,7 +1965,8 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
 }
 
 /// The client's address, user agent and referer, personal data, need the
-/// manifest's `[request] client`; the form the request sends does not.
+/// manifest's `[request] client`, as the site's host and `HTTPS` do; the
+/// form the request sends does not.
 #[test]
 fn the_client_needs_its_grant() -> Result<(), Fault> {
     let host = Host::new()?;
@@ -1976,6 +1998,9 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         r#"Ok("[]")"#,
         &hello,
         "None",
+        denied,
+        denied,
+        denied,
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     Ok(())

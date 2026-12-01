@@ -1149,6 +1149,16 @@ fn a_plugin_reads_the_page_and_escapes() {
     assert_eq!(answers, expected);
     host.state(|state| state.conditionals.insert("is_singular".into()));
     assert_eq!(context::is_singular(&[]), Ok(true));
+    assert_eq!(context::is_feed(), Ok(false));
+    let supports = "current_theme_supports[Text(\"html5\"), Text(\"script\")]";
+    host.state(|state| {
+        state
+            .conditionals
+            .extend(["is_feed", supports].map(String::from))
+    });
+    assert_eq!(context::is_feed(), Ok(true));
+    let html5 = |args: &[&str]| context::current_theme_supports("html5", args);
+    assert_eq!((html5(&["script"]), html5(&[])), (Ok(true), Ok(false)));
     host.state(|state| state.fails.insert("context.conditional"));
     assert_eq!(context::is_tag(), Err(failed("context.conditional")));
     let values = [
@@ -1174,6 +1184,11 @@ fn a_plugin_reads_the_page_and_escapes() {
         ("strip_shortcodes[Text(\"[gallery]a\")]", text("a")),
         ("get_the_excerpt[Int(5)]", text("Five")),
         ("wp_hash[Text(\"d\")]", text("0123")),
+        ("wp_hash[Text(\"d\"), Text(\"own\")]", text("4567")),
+        ("determine_locale", text("en_US")),
+        ("switch_to_locale[Text(\"en_US\")]", Value::Bool(true)),
+        ("switch_to_locale[Text(\"de_DE\")]", Value::Bool(false)),
+        ("restore_previous_locale", text("en_US")),
         (
             "get_avatar_url[Int(1), Json(\"{\\\"size\\\":96}\")]",
             text("https://avatar/96"),
@@ -1207,6 +1222,12 @@ fn a_plugin_reads_the_page_and_escapes() {
     let far = SdkError::Invalid(format!("no post {}", u64::MAX));
     assert_eq!(format::get_the_excerpt(u64::MAX), Err(far));
     assert_eq!(format::wp_hash("d"), Ok("0123".into()));
+    assert_eq!(format::wp_hash_scheme("d", "own"), Ok("4567".into()));
+    assert_eq!(context::determine_locale(), Ok("en_US".into()));
+    assert_eq!(context::switch_to_locale("en_US"), Ok(true));
+    assert_eq!(context::switch_to_locale("de_DE"), Ok(false));
+    let restored = context::restore_previous_locale();
+    assert_eq!(restored, Ok(Some("en_US".into())));
     let avatar = format::get_avatar_url(&Value::Int(1), Some(96));
     assert_eq!(avatar, Ok("https://avatar/96".into()));
     let avatar = format::get_avatar_url(&text("a@b.test"), None);
@@ -1216,6 +1237,7 @@ fn a_plugin_reads_the_page_and_escapes() {
         ("get_the_ID", Value::Bool(false)),
         ("get_queried_object_id", Value::Null),
         ("get_locale", Value::Int(1)),
+        ("restore_previous_locale", Value::Bool(false)),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -1225,9 +1247,19 @@ fn a_plugin_reads_the_page_and_escapes() {
     assert_eq!(context::get_queried_object_id(), Ok(0));
     let not_text = SdkError::Failed("Int(1) is not text".into());
     assert_eq!(context::get_locale(), Err(not_text));
+    assert_eq!(context::restore_previous_locale(), Ok(None));
     host.state(|state| state.fails.insert("context.get"));
     assert_eq!(context::get_locale(), Err(failed("context.get")));
     assert_eq!(format::wp_hash("d"), Err(failed("context.get")));
+    let scheme = format::wp_hash_scheme("d", "own");
+    assert_eq!(scheme, Err(failed("context.get")));
+    assert_eq!(context::determine_locale(), Err(failed("context.get")));
+    assert_eq!(
+        context::switch_to_locale("en_US"),
+        Err(failed("context.get"))
+    );
+    let restored = context::restore_previous_locale();
+    assert_eq!(restored, Err(failed("context.get")));
     assert_eq!(context::get_the_id(), Err(failed("context.get")));
     let id = context::get_queried_object_id();
     assert_eq!(id, Err(failed("context.get")));

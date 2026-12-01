@@ -238,7 +238,7 @@ pub fn grants() -> Grants {
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
-        options: names("ext ext_fail ext_bytes ext_active ext_hooks ext_title"),
+        options: names("ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale"),
         meta: names("_ext _ext_*"),
         post_types: names("ext_item ext_item_named_too_long"),
         taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
@@ -254,5 +254,6 @@ pub fn grants() -> Grants {
         client: true,
         profiles: true,
         logins: true,
+        hash_schemes: names("ext_scheme"),
     }
 }

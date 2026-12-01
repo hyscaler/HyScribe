@@ -772,3 +772,257 @@ async fn a_query_fails_with_its_statement() {
     assert!(failed >= 4, "{failed}");
     assert_eq!(ask(None, r#"{"s":"x"}"#).await, Err(UNSERVED.to_string()));
 }
+
+/// `$_SERVER['SERVER_NAME']` is the host without its port, an IPv6
+/// address's brackets kept.
+#[test]
+fn the_server_name_is_the_host_without_its_port() {
+    let names = [
+        ("a.test:8080", "a.test"),
+        ("a.test", "a.test"),
+        ("[::1]:80", "[::1]"),
+        ("[::1]", "[::1]"),
+        ("a.test:", "a.test:"),
+        ("a.test:8o", "a.test:8o"),
+        (":80", ""),
+        ("", ""),
+    ];
+    for (host, name) in names {
+        assert_eq!(server_name(host.as_bytes()), name.as_bytes(), "{host}");
+    }
+}
+
+/// `wp_salt()` takes the stored key unless PHP finds it empty; only then
+/// is one drawn, and a draw that fails fails the call.
+#[test]
+fn the_secret_key_is_stored_or_drawn() {
+    let drawn = || Ok("drawn".to_string());
+    let kept = Ok((b"kept".to_vec(), false));
+    assert_eq!(secret_key(Some(text("kept")), &drawn), kept);
+    assert_eq!(secret_key(Some(text("kept")), &no_entropy), kept);
+    for empty in [None, Some(text("")), Some(text("0")), Some(Value::Int(0))] {
+        assert_eq!(secret_key(empty, &drawn), Ok((b"drawn".to_vec(), true)));
+    }
+    let failed = secret_key(None, &no_entropy).unwrap_err();
+    assert!(failed.contains("no entropy"), "{failed}");
+}
+
+/// A draw that fails, as when the kernel's random source cannot be read.
+fn no_entropy() -> std::io::Result<String> {
+    Err(std::io::Error::other("no entropy"))
+}
+
+/// A site over the scratch database, its calls as `theme` and `posting` say.
+async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Live>) {
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
+    let writer = Arc::new(writer.unwrap());
+    let live = Live(
+        Through::Own(Some(writer.clone()), Handle::current()),
+        None,
+        Arc::new(theme),
+        Arc::default(),
+        Arc::default(),
+        None,
+        posting,
+        Arc::default(),
+    );
+    (writer, Arc::new(live))
+}
+
+/// `call` on a blocking thread, as an extension's host calls run.
+async fn asked<T: Send + 'static>(
+    live: &Arc<Live>,
+    call: impl FnOnce(&Live) -> T + Send + 'static,
+) -> T {
+    let live = live.clone();
+    tokio::task::spawn_blocking(move || call(&live))
+        .await
+        .unwrap()
+}
+
+fn context_get(live: &Live, name: &str, args: &[Value]) -> Result<Value, String> {
+    let call = hyscribe_ext::ContextCall::Get(name.into(), args.to_vec());
+    live.context(&call, &|_| false)
+}
+
+/// `wp_hash()` with a plugin's scheme signs under `secret_key`, drawn and
+/// stored once and again over an empty value. A core scheme is never signed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_s_scheme_signs_under_the_stored_key() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
+    let hash = |scheme: &'static str| {
+        let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), scheme.into());
+        asked(&live, move |live| live.context(&call, &|_| false))
+    };
+    let stored = || asked(&live, |live| live.get_option("secret_key").unwrap());
+    assert_eq!(stored().await, None);
+    let first = hash("wpcf7_submission").await.unwrap();
+    let key = stored().await.unwrap().to_php_string();
+    assert_eq!(key.len(), 64);
+    assert_eq!(
+        autoloaded(&writer, "secret_key").await.as_deref(),
+        Some("off")
+    );
+    // `hash_hmac( 'md5', $data, $key . hash_hmac( 'md5', $scheme, $key ) )`.
+    let php = |scheme: &[u8], key: &[u8]| {
+        let salt = hyscribe_phpser::hash_hmac_md5(scheme, key);
+        let salt = [key, salt.as_bytes()].concat();
+        text(&hyscribe_phpser::hash_hmac_md5(b"data", &salt))
+    };
+    assert_eq!(first, php(b"wpcf7_submission", &key));
+    assert_eq!(hash("wpcf7_submission").await, Ok(first.clone()));
+    let other = hash("other").await.unwrap();
+    assert_eq!(other, php(b"other", &key));
+    assert_ne!(other, first);
+    assert_eq!(stored().await.unwrap().to_php_string(), key);
+    for scheme in ["auth", "secure_auth", "logged_in", "nonce"] {
+        assert_eq!(hash(scheme).await, Err(UNSERVED.into()), "{scheme}");
+    }
+    // A key PHP finds empty is drawn anew.
+    asked(&live, |live| {
+        live.update_option("secret_key", text("0"), None).unwrap()
+    })
+    .await;
+    let again = hash("wpcf7_submission").await.unwrap();
+    let drawn = stored().await.unwrap().to_php_string();
+    assert_eq!((drawn.len(), drawn == key), (64, false));
+    assert_eq!(again, php(b"wpcf7_submission", &drawn));
+    // Where nothing can be written, nothing is signed.
+    let read_only = Live(
+        Through::Own(None, Handle::current()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+    );
+    let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
+    let no_writer = Err(READ_ONLY.to_string());
+    assert_eq!(read_only.context(&call, &|_| false), no_writer);
+    let locale = context_get(&read_only, "determine_locale", &[]);
+    assert_eq!(locale, no_writer);
+    // A key that cannot be drawn fails the call, and nothing is stored.
+    asked(&live, |live| live.delete_option("secret_key").unwrap()).await;
+    let undrawn = asked(&live, |live| live.wp_hash(b"data", "other", &no_entropy));
+    assert!(undrawn.await.unwrap_err().contains("no entropy"));
+    assert_eq!(stored().await, None);
+    // An action that ends once the key is read stores and signs nothing.
+    let (sender, mut jobs) = mpsc::channel(1);
+    let acting = Live(
+        Through::Action(sender),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+    );
+    let acting = Arc::new(acting);
+    let reads_only = async {
+        let mut write = writer.begin().await.unwrap();
+        if let Some(Sent::Job(job)) = jobs.recv().await {
+            job(&mut write).await;
+        }
+        drop(jobs);
+    };
+    let unstored = asked(&acting, move |live| live.context(&call, &|_| false));
+    let ((), unstored) = tokio::join!(reads_only, unstored);
+    assert_eq!(unstored, Err(GONE.into()));
+    assert_eq!(stored().await, None);
+}
+
+/// `determine_locale()` on the front end is the site's, `WPLANG` or `en_US`.
+/// `switch_to_locale()` is false for the locale in use and for any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_locale_is_the_site_s_on_the_front_end() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(false), None).await;
+    let get = |name: &'static str, args: Vec<Value>| {
+        asked(&live, move |live| context_get(live, name, &args))
+    };
+    let no = Ok(Value::Bool(false));
+    assert_eq!(get("determine_locale", vec![]).await, Ok(text("en_US")));
+    let switch = |locale: &'static str| get("switch_to_locale", vec![text(locale)]);
+    assert_eq!(switch("en_US").await, no);
+    assert_eq!(switch("de_DE").await, no);
+    assert_eq!(get("restore_previous_locale", vec![]).await, no);
+    // Arguments PHP's functions do not take here go to the page, which has none.
+    let no_page = Err("no page is being rendered".to_string());
+    assert_eq!(get("determine_locale", vec![text("x")]).await, no_page);
+    assert_eq!(get("switch_to_locale", vec![Value::Int(1)]).await, no_page);
+    let restored = get("restore_previous_locale", vec![text("x")]);
+    assert_eq!(restored.await, no_page);
+    // Another language as the site's: its name is the locale, and
+    // switching to English would load it, which is not served.
+    asked(&live, |live| {
+        live.update_option("WPLANG", text("de_DE"), None).unwrap()
+    })
+    .await;
+    assert_eq!(get("determine_locale", vec![]).await, Ok(text("de_DE")));
+    assert_eq!(switch("de_DE").await, no);
+    assert_eq!(switch("fr_FR").await, no);
+    assert_eq!(switch("en_US").await, Err(UNSERVED.into()));
+    assert_eq!(get("restore_previous_locale", vec![]).await, no);
+}
+
+/// In an action `determine_locale()` is the acting user's own locale when
+/// they have one. Where the calls do not know the user, it is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_locale_is_the_user_s_in_an_action() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), Some(posting())).await;
+    let locale = || asked(&live, |live| context_get(live, "determine_locale", &[]));
+    assert_eq!(locale().await, Ok(text("en_US")));
+    asked(&live, |live| {
+        live.update_option("WPLANG", text("de_DE"), None).unwrap()
+    })
+    .await;
+    assert_eq!(locale().await, Ok(text("de_DE")));
+    let own = |locale: &'static str| {
+        asked(&live, move |live| {
+            let none = None;
+            live.update_meta(ObjectKind::User, 1, "locale", text(locale), none)
+                .unwrap()
+        })
+    };
+    own("tlh").await;
+    assert_eq!(locale().await, Ok(text("tlh")));
+    own("").await;
+    assert_eq!(locale().await, Ok(text("de_DE")));
+    // An action that has gone answers nothing of its user.
+    let (sender, jobs) = mpsc::channel(1);
+    drop(jobs);
+    let gone = Live(
+        Through::Action(sender),
+        None,
+        Arc::new(Theme::new(true)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        Some(posting()),
+        Arc::default(),
+    );
+    let gone = Arc::new(gone);
+    let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
+    assert_eq!(answer.await, Err(GONE.into()));
+    for theme in [Theme::new(true), Theme::new(false)] {
+        let admin = theme.admin();
+        if !admin {
+            theme.ask_user_locale();
+        }
+        let (_, live) = scratch(theme, None).await;
+        let refused = asked(&live, |live| context_get(live, "determine_locale", &[]));
+        assert_eq!(refused.await, Err(UNSERVED.into()), "{admin}");
+        let switched = asked(&live, |live| {
+            context_get(live, "switch_to_locale", &[text("en_US")])
+        });
+        assert_eq!(switched.await, Err(UNSERVED.into()), "{admin}");
+    }
+}

@@ -66,6 +66,31 @@ $plugins_case = function ( $active, $recent, $action, $hooks = null ) use ( $plu
 	);
 };
 
+// A case run by a user with a locale of their own, with the locale switcher
+// made as wp-settings.php makes it in a request of theirs to the admin.
+$plugins_own_locale = function ( $case ) {
+	$setup         = $case['setup'];
+	$case['setup'] = function () use ( $setup ) {
+		$setup();
+		update_user_meta( 1, 'locale', 'tlh' );
+		set_current_screen( 'plugins' );
+		$GLOBALS['wp_locale_switcher'] = new WP_Locale_Switcher();
+		$GLOBALS['wp_locale_switcher']->init();
+	};
+	return $case;
+};
+
+// A case whose random characters are `k`s: the key wp_hash() stores for a
+// plugin's scheme, which the tests set theirs to once they have checked it.
+$plugins_fixed_key = function ( $case ) {
+	$setup         = $case['setup'];
+	$case['setup'] = function () use ( $setup ) {
+		$setup();
+		add_filter( 'random_password', fn() => str_repeat( 'k', 64 ) );
+	};
+	return $case;
+};
+
 // A view of the Plugins screen: its list's prepare_items(), which keeps
 // what recently_activated holds of the last week.
 $plugins_view = function () {
@@ -83,6 +108,9 @@ return array(
 	'admin-plugins-activate-sorted'     => $plugins_case( array( 'wordfence/wordfence.php' ), null, 'activate' ),
 	'admin-plugins-activate-recent'     => $plugins_case( array(), $plugins_recent, 'activate' ),
 	'admin-plugins-activate-posts'      => $plugins_case( array(), null, 'activate', 'posts' ),
+	'admin-plugins-activate-locale'     => $plugins_case( array(), null, 'activate', 'locale' ),
+	'admin-plugins-activate-locale-own' => $plugins_own_locale( $plugins_case( array(), null, 'activate', 'locale' ) ),
+	'admin-plugins-activate-hash'       => $plugins_fixed_key( $plugins_case( array(), null, 'activate', 'hash' ) ),
 	'admin-plugins-deactivate'          => $plugins_case( array( $plugins_file ), null, 'deactivate' ),
 	'admin-plugins-deactivate-kept'     => $plugins_case( array( $plugins_file, 'wordfence/wordfence.php' ), null, 'deactivate' ),
 	'admin-plugins-deactivate-inactive' => $plugins_case( array(), $plugins_recent, 'deactivate' ),

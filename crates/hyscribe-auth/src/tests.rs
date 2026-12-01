@@ -133,6 +133,15 @@ fn salts_and_nonces_match_php() {
             assert!(!parsed.is_some_and(|c| c.is_valid(b"other hash", &salt, expiration, false)));
             continue;
         }
+        if f[0] == "plugin" {
+            let options = json_decode(&unhex(f[3])).unwrap();
+            // The host stores a new key where the option is not set or falsy.
+            let key = options.get_str("secret_key").filter(|key| !key.is_empty());
+            let ours = key.and_then(|key| plugin_salt(&unhex(f[1]), &key.to_php_string()));
+            let php = (f[4] != "~").then(|| unhex(f[4]));
+            assert_eq!(ours, php, "{line}");
+            continue;
+        }
         if f[0] == "salt" {
             let owned = constants(f[2]);
             let options = json_decode(&unhex(f[3])).unwrap();
@@ -162,7 +171,31 @@ fn salts_and_nonces_match_php() {
         assert_eq!(verify(b"", tick), 0);
         assert_eq!(verify(b"0", tick), 0);
     }
-    assert_eq!(golden.lines().count(), 115);
+    assert_eq!(golden.lines().count(), 125);
+}
+
+/// A plugin's scheme never gives a salt of the login cookies or the nonces.
+#[test]
+fn core_schemes_have_no_plugin_salt() {
+    for scheme in CORE_SCHEMES {
+        assert_eq!(plugin_salt(scheme.as_bytes(), b"key"), None, "{scheme}");
+    }
+    assert_eq!(CORE_SCHEMES, ["auth", "secure_auth", "logged_in", "nonce"]);
+    let salt = plugin_salt(b"auth_key", b"key").unwrap();
+    assert_eq!(salt, b"keya8c89640a918c21945a9943cbd2dd7e5".to_vec());
+}
+
+/// `wp_generate_password( 64, true, true )`: 64 characters, the extra
+/// special ones among them.
+#[test]
+fn keys_are_generated() {
+    let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_ []{}<>~`+=,.;:/?|";
+    assert_eq!(chars.len(), 92);
+    let keys: String = (0..20).map(|_| generate_key().unwrap()).collect();
+    assert_eq!(keys.len(), 20 * 64);
+    assert!(keys.chars().all(|c| chars.contains(c)));
+    assert!(keys.contains(['|', '?', '`', '-']));
+    assert_ne!(generate_key().unwrap(), generate_key().unwrap());
 }
 
 /// Ticks change every half day, at the second after each boundary.

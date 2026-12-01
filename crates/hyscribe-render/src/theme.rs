@@ -198,7 +198,7 @@ pub struct Theme {
 
 /// The post formats WordPress knows, which `add_theme_support( 'post-formats' )`
 /// can list.
-const POST_FORMATS: [&str; 10] = [
+pub const POST_FORMATS: [&str; 10] = [
     "standard", "aside", "audio", "chat", "gallery", "image", "link", "quote", "status", "video",
 ];
 

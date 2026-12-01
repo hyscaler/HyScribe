@@ -7,6 +7,8 @@
 // user and session token stubbed. Lines are
 //   salt <TAB> scheme <TAB> hex(constants JSON) <TAB> hex(options JSON) <TAB> hex(salt),
 //     or ~ where WordPress would generate a salt and store it
+//   plugin <TAB> hex(scheme) <TAB> hex(constants JSON) <TAB> hex(options JSON) <TAB> hex(salt),
+//     a scheme of a plugin's own, or ~ where WordPress would store a new `secret_key`
 //   nonce <TAB> hex(constants JSON) <TAB> user ID <TAB> hex(token) <TAB> hex(action) <TAB> tick <TAB> nonce
 //   cookie <TAB> scheme <TAB> hex(user_login) <TAB> hex(user_pass) <TAB> expiration <TAB> hex(token) <TAB> hex(cookie)
 //   php salt-golden.php <wordpress> > crates/hyscribe-auth/tests/golden/salt.tsv
@@ -90,6 +92,23 @@ foreach ( $cases as list( $constants, $options ) ) {
 		$out = $run( json_encode( $constants ), json_encode( (object) $options ), $scheme );
 		echo 'salt', "\t", $scheme, "\t", bin2hex( json_encode( (object) $constants ) ), "\t", bin2hex( json_encode( (object) $options ) ), "\t", $out, "\n";
 	}
+}
+$stored = array( 'secret_key' => 'stored secret' );
+$plugin = array(
+	array( 'wpcf7_submission', array(), $stored ),
+	array( 'wpcf7_submission', $all, $stored ),
+	array( 'wpcf7_submission', array(), array( 'secret_key' => 'other' ) ),
+	array( 'AUTH', $all, $stored ),
+	array( 'nonce ', $all, $stored ),
+	array( 'auth_key', $all, $stored + array( 'auth_key' => 'stored key' ) ),
+	array( '', array(), $stored ),
+	array( 'wpcf7_submission', array(), array() ),
+	array( 'wpcf7_submission', $all, array( 'secret_key' => '0' ) ),
+	array( 'wpcf7_submission', $all, array( 'secret_key' => '' ) ),
+);
+foreach ( $plugin as list( $scheme, $constants, $options ) ) {
+	$out = $run( json_encode( (object) $constants ), json_encode( (object) $options ), $scheme );
+	echo 'plugin', "\t", bin2hex( $scheme ), "\t", bin2hex( json_encode( (object) $constants ) ), "\t", bin2hex( json_encode( (object) $options ) ), "\t", $out, "\n";
 }
 $actions = json_encode( array( -1, 'log-out', 'update-post_1', '', '0' ) );
 foreach ( array( array( 0, '' ), array( 1, 'token' ), array( 42, "t|ken" ) ) as list( $user, $token ) ) {

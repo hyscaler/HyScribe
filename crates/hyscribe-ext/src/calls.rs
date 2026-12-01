@@ -1255,6 +1255,15 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
             let call = ContextCall::StripShortcodes(text(content)?, tags);
             site.context(&call, &no_posts).map_err(failed)
         }
+        // A scheme of the plugin's own; `auth` and a scheme that is no
+        // string go on to the site, which refuses all but `auth`.
+        ("wp_hash", [data, Value::String(scheme)]) if scheme != b"auth" => {
+            let site = state.site()?;
+            let scheme = String::from_utf8_lossy(scheme).into_owned();
+            state.grants.hash_scheme(&scheme).map_err(denied)?;
+            let call = ContextCall::Hash(text(data)?, scheme);
+            site.context(&call, &no_posts).map_err(failed)
+        }
         _ => {
             let site = state.site()?;
             read_grants(state, &name, &args)?;
@@ -1586,10 +1595,18 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
 }
 
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
+const SERVER: [&str; 6] = [
+    "REMOTE_ADDR",
+    "HTTP_USER_AGENT",
+    "HTTP_REFERER",
+    "SERVER_NAME",
+    "HTTP_HOST",
+    "HTTPS",
+];
 
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
-/// agent and referer are personal data: `[request] client` grants them.
+/// agent and referer are personal data: `[request] client` grants them, and
+/// the site's host and `HTTPS` with them.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let site = state.site()?;
     if !SERVER.contains(&name) {

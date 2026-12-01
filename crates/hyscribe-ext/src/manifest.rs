@@ -153,6 +153,7 @@ impl Manifest {
                 client: request.flag("client"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
+                hash_schemes: capabilities.names("hash_schemes"),
             },
             limits: limits.limits()?,
         };

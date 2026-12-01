@@ -6,7 +6,7 @@ use hyscribe_phpser::Value;
 
 use super::*;
 use crate::faults;
-use crate::tests::{TestSite, component};
+use crate::tests::{TestSite, Waiting, component};
 
 const MANIFEST: &[u8] = include_bytes!("../../guest/hyscribe.ext.toml");
 const FILE: &str = "hyscribe-test/hyscribe-test.php";
@@ -97,6 +97,107 @@ fn loads_each_version_once() {
     ));
     std::fs::remove_dir_all(&folder).unwrap();
     assert_eq!(runtime.request(&files(&[FILE]), None, site()).1, Vec::new());
+}
+
+/// Where a stalled `init` stands: from when it is tried again, and its wait.
+fn stalled(runtime: &Runtime) -> Option<(Duration, Duration)> {
+    match runtime.cache.lock().unwrap().loaded.get(FILE) {
+        Some((_, Kept::Stalled { from, wait, .. })) => Some((*from, *wait)),
+        _ => None,
+    }
+}
+
+/// An `init` the machine stalls is left out for a wait that doubles from 1
+/// second to 30, then runs again from the package compiled the first time.
+#[test]
+fn a_stalled_init_waits_and_runs_again_without_compiling() {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (_dir, folder, runtime) = installed();
+    approve(&runtime);
+    let mut host = Host::new().unwrap();
+    let on = Arc::new(AtomicBool::new(true));
+    let clock = Arc::new(Waiting {
+        engine: host.engine.clone(),
+        on: on.clone(),
+        at: Mutex::default(),
+    });
+    host.clock = clock.clone();
+    assert!(runtime.host.set(Ok(host)).is_ok());
+    let set = |at: Duration| *clock.at.lock().unwrap() = at;
+    let stalls = || {
+        let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+        assert!(request.is_none());
+        assert!(
+            matches!(
+                reports.as_slice(),
+                [Report { extension, hook, callback: None, fault: Fault::Stalled }]
+                    if extension == "hyscribe-test" && hook == "load"
+            ),
+            "{reports:?}"
+        );
+        let (from, wait) = stalled(&runtime).unwrap();
+        // The wait counts from the end of the stall, the clock's last reading.
+        assert_eq!(from, *clock.at.lock().unwrap() + wait);
+        (from, wait.as_secs())
+    };
+    let mut waits = Vec::new();
+    let mut from = Duration::ZERO;
+    for _ in 0..7 {
+        set(from);
+        let (next, wait) = stalls();
+        waits.push(wait);
+        from = next;
+    }
+    assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
+    // An activation's `init` stalls like any other.
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let activating = runtime.activating(&[], &found, site());
+    assert!(matches!(activating, Err(Fault::Stalled)));
+
+    // The files as they stand would not compile, at the version loaded.
+    let path = folder.join(COMPONENT);
+    let before = version(&folder);
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.write_all(&vec![0; component().len()]).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    assert_eq!(version(&folder), before);
+
+    // Until the wait is over nothing runs and nothing is reported.
+    on.store(false, Ordering::Relaxed);
+    set(from - Duration::from_millis(1));
+    let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+    assert!(request.is_none());
+    assert_eq!(reports, Vec::new());
+    set(from);
+    let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+    assert!(request.is_some());
+    assert_eq!(reports, Vec::new());
+    assert_eq!(stalled(&runtime), None);
+
+    // A new version compiles, and a stall of it waits 1 second again.
+    std::fs::write(&path, component()).unwrap();
+    on.store(true, Ordering::Relaxed);
+    let (from, wait) = stalls();
+    assert_eq!(wait, 1);
+    set(from);
+    assert_eq!(stalls().1, 2);
+    // New files end a wait at once: they are compiled, the old package dropped.
+    std::fs::write(&path, b"not wasm").unwrap();
+    let reports = runtime.request(&files(&[FILE]), None, site()).1;
+    assert!(
+        matches!(
+            reports.as_slice(),
+            [Report {
+                fault: Fault::Refused(_),
+                ..
+            }]
+        ),
+        "{reports:?}"
+    );
+    assert_eq!(stalled(&runtime), None);
 }
 
 #[test]

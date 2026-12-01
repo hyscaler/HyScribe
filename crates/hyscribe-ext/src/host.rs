@@ -7,24 +7,26 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use wasmtime::component::Linker;
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline};
 
+use crate::clock::{self, Clock, Meter, Times};
 use crate::extension::Registrations;
 use crate::faults::Kind;
 use crate::request::Shared;
 use crate::{Fault, Grants, Site};
 
-/// How often the epoch advances: a call's deadline is counted in these.
+/// How often the epoch advances: a call is looked at again after as many
+/// of these as it has milliseconds left.
 pub const TICK: Duration = Duration::from_millis(1);
 
 /// The Wasm stack of a call, wasmtime's default, set here so the limits
 /// hold it in one place.
 const STACK: usize = 512 << 10;
 
-/// The longest a call runs, its host calls included: a request's own
+/// The longest a call lasts, its host calls included: a request's own
 /// limit (`REQUEST_TIME_LIMIT`).
 const WALL: Duration = Duration::from_secs(30);
 
@@ -32,10 +34,12 @@ const WALL: Duration = Duration::from_secs(30);
 const TABLE: usize = 10_000;
 
 /// The engine (Cranelift, epoch interruption, no WASI), the SDK's host
-/// functions linked once, and the thread that advances the epoch.
+/// functions linked once, the thread that advances the epoch and the
+/// clocks budgets read.
 pub struct Host {
     pub(crate) engine: Engine,
     pub(crate) linker: Linker<State>,
+    pub(crate) clock: Arc<dyn Clock>,
     pub(crate) stop: Arc<AtomicBool>,
     ticker: Option<JoinHandle<()>>,
 }
@@ -63,6 +67,7 @@ impl Host {
             Host {
                 engine,
                 linker,
+                clock: clock::machine(),
                 stop,
                 ticker: Some(ticker),
             }
@@ -113,22 +118,24 @@ pub(crate) struct State {
     pub(crate) removed: BTreeSet<(String, u32, i32)>,
     /// Its own shortcodes it removed for this request.
     pub(crate) removed_shortcodes: BTreeSet<String>,
-    /// When the current call began, and the time it may run.
-    clock: (Instant, Duration),
-    /// The time the current call spent in host calls, which its budget
-    /// leaves out (ADR 0023): `REQUEST_TIME_LIMIT` bounds it instead.
-    pub(crate) host: Duration,
+    /// What the current call used outside its host calls, which its budget
+    /// leaves out (ADR 0023): `REQUEST_TIME_LIMIT` bounds them instead.
+    pub(crate) meter: Meter,
+    /// What the current call may use.
+    budget: Times,
+    /// Stopped at a wall time ceiling with time of its own left.
+    stalled: bool,
 }
 
 impl State {
-    /// A store for an extension in `phase`, bounded by `memory` bytes, its
-    /// first call by `budget`.
+    /// A store for an extension in `phase`, bounded by `memory` bytes; it
+    /// runs nothing until [`begin`] gives it a budget.
     pub(crate) fn store(
         engine: &Engine,
         (grants, slug): (&Arc<Grants>, &Arc<str>),
         phase: Phase,
         memory: usize,
-        budget: Duration,
+        clock: &Arc<dyn Clock>,
     ) -> Store<State> {
         let state = State {
             grants: grants.clone(),
@@ -141,40 +148,38 @@ impl State {
             next_token: 0,
             removed: BTreeSet::new(),
             removed_shortcodes: BTreeSet::new(),
-            clock: (Instant::now(), budget),
-            host: Duration::ZERO,
+            meter: Meter::new(clock),
+            budget: Times::default(),
+            stalled: false,
         };
         let mut store = Store::new(engine, state);
         store.limiter(|state| state);
-        store.epoch_deadline_callback(|cx| {
-            let left = cx.data().left();
-            Ok(match ticks(left) {
+        store.epoch_deadline_callback(|mut cx| {
+            Ok(match cx.data_mut().left() {
                 0 => UpdateDeadline::Interrupt,
                 ticks => UpdateDeadline::Continue(ticks),
             })
         });
-        store.set_epoch_deadline(ticks(budget));
         store
     }
 
-    /// The time the current call has run, its host calls left out.
-    pub(crate) fn used(&self) -> Duration {
-        self.clock.0.elapsed().saturating_sub(self.host)
-    }
-
-    /// What is left of the current call's budget, and never more than
-    /// what is left of `WALL` since it began, host calls included.
-    fn left(&self) -> Duration {
-        let wall = WALL.saturating_sub(self.clock.0.elapsed());
-        self.clock.1.saturating_sub(self.used()).min(wall)
+    /// The ticks until the current call is looked at again: none when it
+    /// ran its budget, or a wall time ceiling (its own, or `WALL`) stalls it.
+    fn left(&mut self) -> u64 {
+        let (used, whole) = self.meter.check();
+        let left = self.budget.less(used);
+        let wall = ticks(left.wall.min(WALL.saturating_sub(whole)));
+        self.stalled = wall == 0 && ticks(left.ran) > 0;
+        wall.min(ticks(left.ran))
     }
 }
 
 /// Starts a call of at most `budget` on `store`'s instance.
-pub(crate) fn begin(store: &mut Store<State>, budget: Duration) {
+pub(crate) fn begin(store: &mut Store<State>, budget: Times) {
     let state = store.data_mut();
-    (state.clock, state.host) = ((Instant::now(), budget), Duration::ZERO);
-    store.set_epoch_deadline(ticks(budget));
+    state.budget = budget;
+    state.meter.begin();
+    store.set_epoch_deadline(ticks(budget.ran.min(budget.wall)));
 }
 
 impl ResourceLimiter for State {
@@ -202,18 +207,21 @@ pub(crate) fn refused(e: wasmtime::Error) -> Fault {
     Fault::Refused(format!("{e:#}"))
 }
 
-/// What stopped a call: the memory limit, the deadline, or a trap.
-pub(crate) fn classify(e: &wasmtime::Error, state: &State) -> (Kind, Fault) {
+/// What stopped a call, and its kind when it counts: the memory limit,
+/// its budget, a trap, or a stall, which is the machine's and counts nothing.
+pub(crate) fn classify(e: &wasmtime::Error, state: &State) -> (Option<Kind>, Fault) {
     if state.over {
-        (Kind::Memory, Fault::Memory)
-    } else if e.downcast_ref::<Trap>() == Some(&Trap::Interrupt) {
-        (Kind::Timeout, Fault::Timeout)
+        (Some(Kind::Memory), Fault::Memory)
+    } else if e.downcast_ref::<Trap>() != Some(&Trap::Interrupt) {
+        (Some(Kind::Trap), Fault::Trap(format!("{e:#}")))
+    } else if state.stalled {
+        (None, Fault::Stalled)
     } else {
-        (Kind::Trap, Fault::Trap(format!("{e:#}")))
+        (Some(Kind::Timeout), Fault::Timeout)
     }
 }
 
-/// A deadline in ticks: whole milliseconds, as the ticker counts them.
+/// A time in ticks: whole milliseconds, as the ticker counts them.
 fn ticks(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }

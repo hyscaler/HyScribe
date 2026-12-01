@@ -6,7 +6,6 @@
 //! and everything else in a request only.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
@@ -241,11 +240,11 @@ fn dynamic(
 ) -> impl Fn(Cx<'_>, ComponentFunc, &[Val], &mut [Val]) -> wasmtime::Result<()> + Send + Sync + 'static
 {
     move |mut cx, _, params, results| {
-        let started = Instant::now();
+        cx.data_mut().meter.host_entered();
         let value = answer(cx.data_mut(), params);
         let slots = results.iter_mut().zip([value]);
         slots.for_each(|(result, value)| *result = value);
-        cx.data_mut().host += started.elapsed();
+        cx.data_mut().meter.host_left();
         Ok(())
     }
 }
@@ -255,9 +254,9 @@ fn timed<P, R>(
     call: impl Fn(Cx<'_>, P) -> wasmtime::Result<R> + Send + Sync + 'static,
 ) -> impl Fn(Cx<'_>, P) -> wasmtime::Result<R> + Send + Sync + 'static {
     move |mut cx, params| {
-        let started = Instant::now();
+        cx.data_mut().meter.host_entered();
         let answer = call(cx.as_context_mut(), params);
-        cx.data_mut().host += started.elapsed();
+        cx.data_mut().meter.host_left();
         answer
     }
 }

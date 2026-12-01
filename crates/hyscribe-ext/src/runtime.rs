@@ -9,7 +9,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
+use crate::extension::Prepared;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed};
 use crate::{Extension, Extensions, Fault, Host, Package, Report, Request, Site, manifest, origin};
@@ -34,11 +36,28 @@ pub struct Active<'a> {
     pub template: &'a str,
 }
 
+/// How long an extension whose `init` stalled is left out before `init`
+/// is tried again: doubled at each stall after the first, to the longest.
+const WAIT: Duration = Duration::from_secs(1);
+const LONGEST: Duration = Duration::from_secs(30);
+
+/// What is kept of an installed version.
+enum Kept {
+    Loaded(Loaded),
+    /// Compiled, its `init` stalled: tried again from `from` on the host's
+    /// wall clock, after a wait of `wait`. In memory only.
+    Stalled {
+        prepared: Box<Prepared>,
+        from: Duration,
+        wait: Duration,
+    },
+}
+
 #[derive(Default)]
 struct Cache {
     /// Each extension by its plugin file, a theme by `stylesheet:template`:
     /// the version loaded and what it gave.
-    loaded: BTreeMap<String, (Version, Loaded)>,
+    loaded: BTreeMap<String, (Version, Kept)>,
     /// The last set made.
     set: Option<Arc<Extensions>>,
 }
@@ -118,14 +137,14 @@ impl Runtime {
         &self.themes
     }
 
-    /// The extension of `installed`, with the grants and limits of
+    /// The package of `installed` compiled, with the grants and limits of
     /// `manifest`, its component read no larger than a package's entry,
-    /// and the host it loaded in, made at the first load.
-    fn load(
+    /// and the host it is of, made at the first load.
+    fn prepare(
         &self,
         installed: &Installed,
         manifest: manifest::Manifest,
-    ) -> Result<(Extension, &Host), Fault> {
+    ) -> Result<(Prepared, &Host), Fault> {
         let path = installed.folder.join(COMPONENT);
         let wasm = installed::read_at_most(&path, MAX_ENTRY);
         let wasm = wasm.map_err(|e| Fault::Refused(format!("{}: {e}", path.display())))?;
@@ -140,7 +159,7 @@ impl Runtime {
                 limits: manifest.limits,
                 folder: &installed.folder,
             };
-            host.load(package).map(|extension| (extension, host))
+            host.prepare(package).map(|prepared| (prepared, host))
         })
     }
 
@@ -148,7 +167,8 @@ impl Runtime {
     /// and template with a `:`), whose files stand at `now` and which
     /// `find` finds, as approved, loaded anew when its files changed, which
     /// are all a request reads while they do not; the second value is a
-    /// fault met anew.
+    /// fault met anew. A stalled `init` alone runs again, the compiled
+    /// package kept, after a wait that doubles: no load for a busy machine.
     fn active(
         &self,
         cache: &mut Cache,
@@ -157,23 +177,50 @@ impl Runtime {
         find: impl FnOnce() -> Option<Installed>,
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let cached = cache.loaded.get(key);
-        if let Some((_, loaded)) = cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
-            return (loaded.clone().and_then(Result::ok), None);
+        match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
+            Some((_, Kept::Loaded(loaded))) => return (loaded.clone().and_then(Result::ok), None),
+            Some((_, Kept::Stalled { prepared, from, .. })) if prepared.wall() < *from => {
+                return (None, None);
+            }
+            _ => {}
         }
-        let found = find();
-        let loaded: Loaded = found.and_then(|found| {
-            let approved = installed::approval(&found)?;
-            Some(
-                self.load(&found, approved)
-                    .map(|(extension, _)| Arc::new(extension)),
-            )
-        });
-        let fault = loaded.clone().and_then(Result::err);
-        let extension = loaded.clone().and_then(Result::ok);
-        match now {
-            Some(now) => cache.loaded.insert(key.to_string(), (now, loaded)),
-            None => cache.loaded.remove(key),
+        let (prepared, wait) = match cache.loaded.remove(key) {
+            Some((seen, Kept::Stalled { prepared, wait, .. })) if now.as_ref() == Some(&seen) => {
+                (Some(Ok(prepared)), LONGEST.min(wait * 2))
+            }
+            _ => {
+                let prepared = find().and_then(|found| {
+                    let approved = installed::approval(&found)?;
+                    Some(
+                        self.prepare(&found, approved)
+                            .map(|(prepared, _)| Box::new(prepared)),
+                    )
+                });
+                (prepared, WAIT)
+            }
         };
+        let kept = match prepared {
+            None => Kept::Loaded(None),
+            Some(Err(fault)) => Kept::Loaded(Some(Err(fault))),
+            Some(Ok(prepared)) => match prepared.start() {
+                Err(Fault::Stalled) => Kept::Stalled {
+                    from: prepared.wall() + wait,
+                    prepared,
+                    wait,
+                },
+                started => Kept::Loaded(Some(started.map(Arc::new))),
+            },
+        };
+        let (extension, fault) = match &kept {
+            Kept::Loaded(loaded) => (
+                loaded.clone().and_then(Result::ok),
+                loaded.clone().and_then(Result::err),
+            ),
+            Kept::Stalled { .. } => (None, Some(Fault::Stalled)),
+        };
+        if let Some(now) = now {
+            cache.loaded.insert(key.to_string(), (now, kept));
+        }
         (extension, fault.map(|fault| loading(key, fault)))
     }
 
@@ -259,7 +306,8 @@ impl Runtime {
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        let (extension, host) = self.load(installed, installed.manifest.clone())?;
+        let (prepared, host) = self.prepare(installed, installed.manifest.clone())?;
+        let extension = prepared.start()?;
         let (set, _) = self.set(files, None);
         let mut list = set.list.clone();
         list.push(Arc::new(extension));

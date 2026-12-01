@@ -12,6 +12,15 @@ fn defaults_and_their_units() {
 }
 
 #[test]
+fn wall_time_bounds_a_budget_at_ten_times_it() {
+    let bounds = bounded(Duration::from_millis(50));
+    assert_eq!(bounds.ran, Duration::from_millis(50));
+    assert_eq!(bounds.wall, Duration::from_millis(500));
+    // Under the request's own limit, at the most a manifest may ask for.
+    assert!(bounded(CEILING.request()).wall < Duration::from_secs(30));
+}
+
+#[test]
 fn asks_within_the_ceiling() {
     assert_eq!(Limits::asked(&[]), Ok(DEFAULT));
     let asked = Limits::asked(&[("call_ms", 200), ("request_ms", 1_000), ("memory_mib", 32)]);

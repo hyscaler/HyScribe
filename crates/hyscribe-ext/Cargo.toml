@@ -25,6 +25,11 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 ring = { version = "0.17.14", default-features = false }
 wasmtime = { version = "=50.0.2", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 
+# The thread's CPU clock, which budgets count (ADR 0022's 2026-11-30
+# amendment); Windows has none fine enough and counts wall time.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
+
 [dev-dependencies]
 hyscribe-testkit.workspace = true
 tempfile = "3"

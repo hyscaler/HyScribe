@@ -201,31 +201,4 @@ fn round_trip(policy: Policy<'_>, checked: &Statement, sql: &str) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_same_tree_passes_the_round_trip() {
-        let grants = Grants::default();
-        let policy = Policy {
-            prefix: "wp_",
-            grants: &grants,
-        };
-        let mut statement = lex::parse(&Prepared::raw("SELECT 1").unwrap(), false).unwrap();
-        check::statement(policy, &mut statement, Some(&mut Vec::new())).unwrap();
-        assert_eq!(round_trip(policy, &statement, "SELECT 1"), Ok(()));
-        for other in [
-            "SELECT 2",
-            "SELECT 'x'",
-            "SELECT",
-            "SELECT \u{E000}",
-            "SHOW TABLES",
-        ] {
-            assert_eq!(
-                round_trip(policy, &statement, other),
-                Err(Refused::RoundTrip),
-                "{other}"
-            );
-        }
-    }
-}
+mod tests;

@@ -4,10 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-mod common;
-
-use common::{not_allowed, run};
-use hyscribe_sqlcheck::{Kind, Refused};
+use super::common::{not_allowed, run};
+use crate::{Kind, Refused};
 
 #[track_caller]
 fn accepts(sql: &str, kind: Kind, printed: &str, params: &[&str]) {

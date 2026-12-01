@@ -2,9 +2,7 @@
 
 //! The policy the tests check against, and the closed alphabet.
 
-#![allow(dead_code)]
-
-use hyscribe_sqlcheck::{Grants, Kind, Policy, Prepared, Refused, check};
+use crate::{Grants, Kind, Policy, Prepared, Refused, check};
 
 pub fn grants(personal: bool) -> Grants {
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();

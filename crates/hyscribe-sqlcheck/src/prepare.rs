@@ -264,18 +264,13 @@ fn split(query: &[u8]) -> Result<Split, Refused> {
     while let Some(&byte) = query.get(start) {
         let lead_end = match byte {
             b'%' if start == 0 && placeholder_follows(query, 1) => Some(0),
-            b'%' => {
-                // `(?:%%)+` then `%`: only the last `%` of the run can start
-                // the placeholder, as `%` starts no format.
-                let run = query
-                    .get(start..)
-                    .unwrap_or_default()
-                    .iter()
-                    .take_while(|&&b| b == b'%')
-                    .count();
-                let at = start + run - 1;
-                (run >= 3 && run % 2 == 1 && placeholder_follows(query, at + 1)).then_some(at)
-            }
+            // `(?:%%)+` then `%`: only the last `%` of a run can start the
+            // placeholder, as `%` starts no format. PCRE takes the longest
+            // odd run; matching only its last three `%` puts two of them in
+            // the lead and the rest in the text before, which joins the same.
+            b'%' => (query.get(start..start + 3) == Some(b"%%%".as_slice())
+                && placeholder_follows(query, start + 3))
+            .then_some(start + 2),
             _ if query.get(start + 1) == Some(&b'%') && placeholder_follows(query, start + 2) => {
                 Some(start + 1)
             }
@@ -464,6 +459,7 @@ mod tests {
             ("", false),
             ("1$1$s", false),
             ("--++00s", true),
+            ("5x1s", false),
         ] {
             assert_eq!(
                 placeholder_follows(format.as_bytes(), 0),
@@ -516,6 +512,14 @@ mod tests {
         let longest = format!("SELECT '{}'", "a".repeat(MAX_TEXT - 9));
         assert!(prepare(&longest, &[]).is_ok());
         assert!(prepare(&format!("{longest} "), &[]).is_err());
+        // After a run of `%%`.
+        assert_eq!(
+            prepare("%d %%%d", &[Value::Int(1), Value::Int(2)]),
+            Ok(Prepared {
+                text: "\u{e000} %\u{e000}".into(),
+                fills: vec![Fill::Number("1".into()), Fill::Number("2".into())],
+            })
+        );
         // A placeholder at the very start.
         assert_eq!(
             prepare("%d", &[Value::Int(5)]).map(|p| p.fills),

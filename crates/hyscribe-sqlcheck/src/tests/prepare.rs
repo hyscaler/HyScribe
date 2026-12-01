@@ -5,11 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-mod common;
-
-use common::run_prepared;
+use super::common::run_prepared;
+use crate::{Prepared, Refused, Value, prepare};
 use hyscribe_phpser::unserialize;
-use hyscribe_sqlcheck::{Prepared, Refused, Value, prepare};
 
 /// Cases where HyScribe refuses what PHP prepares, with the ADR's reason.
 const REFUSED: [&str; 10] = [
@@ -39,7 +37,7 @@ fn hex(text: &str) -> Vec<u8> {
 
 #[test]
 fn prepare_matches_php() {
-    let golden = include_str!("golden/prepare.tsv");
+    let golden = include_str!("../../tests/golden/prepare.tsv");
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let [name, query, args, php] = fields[..] else {

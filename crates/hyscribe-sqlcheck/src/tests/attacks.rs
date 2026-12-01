@@ -6,10 +6,8 @@
 
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-mod common;
-
-use common::{not_allowed, run, run_prepared};
-use hyscribe_sqlcheck::{MAX_TEXT, MAX_VALUES, Prepared, Refused, Value, prepare};
+use super::common::{not_allowed, run, run_prepared};
+use crate::{MAX_TEXT, MAX_VALUES, Prepared, Refused, Value, prepare};
 
 #[track_caller]
 fn refused(sql: &str) -> Refused {

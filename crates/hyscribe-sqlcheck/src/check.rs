@@ -280,33 +280,33 @@ pub(crate) fn statement(
     }
 }
 
-/// A number in one canonical decimal form: `1e3` as `1000`, `.5` as `0.5`,
-/// `007` as `7`, `1.` as `1`; the digits of a fraction kept as written.
+/// A number in one canonical form of its own type: an exact one (MySQL's
+/// integer or `DECIMAL`) in decimal, `.5` as `0.5`, `007` as `7`, `1.` as
+/// `1`; an approximate one (a `DOUBLE`, written with an exponent) keeps it,
+/// `1E+03` as `1e3`. The digits of a fraction are kept as written.
 fn canonical(text: &str) -> R {
     let bad = || Refused::NotAllowed(format!("the number {text}"));
-    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (text, None),
+    };
     let (int, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     let digits = format!("{int}{fraction}");
-    let shift: i64 = exponent.parse().map_err(|_| bad())?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || shift.abs() > 64 {
+    let shift: Option<i64> = exponent.map(str::parse).transpose().map_err(|_| bad())?;
+    let too_far = shift.is_some_and(|shift| shift.abs() > 64);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || too_far {
         return Err(bad());
     }
-    // The point falls `shift` digits after the written one; zeros pad
-    // either side.
-    let point = i64::try_from(int.len()).unwrap_or(i64::MAX) + shift;
-    let lead = usize::try_from(-point).unwrap_or(0);
-    let point = usize::try_from(point).unwrap_or(0);
-    let trail = point.saturating_sub(digits.len());
-    let padded = format!("{}{digits}{}", "0".repeat(lead), "0".repeat(trail));
-    let (int, fraction) = padded.split_at_checked(point).unwrap_or((&padded, ""));
     let int = match int.trim_start_matches('0') {
         "" => "0",
         int => int,
     };
-    Ok(match fraction.is_empty() {
-        true => int.to_owned(),
-        false => format!("{int}.{fraction}"),
-    })
+    let fraction = match fraction.is_empty() {
+        true => String::new(),
+        false => format!(".{fraction}"),
+    };
+    let exponent = shift.map(|shift| format!("e{shift}")).unwrap_or_default();
+    Ok(format!("{int}{fraction}{exponent}"))
 }
 
 fn binary(op: &BinaryOperator) -> Option<&'static str> {
@@ -1754,17 +1754,19 @@ mod tests {
             ("1.", "1"),
             (".5", "0.5"),
             ("0.50", "0.50"),
-            ("1e3", "1000"),
-            ("1E+3", "1000"),
-            ("12.5e1", "125"),
-            ("12.5e-1", "1.25"),
-            ("1.5e-3", "0.0015"),
-            ("5e-1", "0.5"),
-            ("1e0", "1"),
+            ("1e3", "1e3"),
+            ("1E+03", "1e3"),
+            ("012.5e1", "12.5e1"),
+            ("12.5e-1", "12.5e-1"),
+            (".5e-3", "0.5e-3"),
+            ("1.e0", "1e0"),
+            ("1e64", "1e64"),
         ] {
             assert_eq!(canonical(text), Ok(canonical_form.to_owned()), "{text}");
         }
-        for text in ["", ".", "1x", "1e", "1e1.5", "1e65", "1e-65", "-1", "1..2"] {
+        for text in [
+            "", ".", "1x", "1e", "1e1.5", "1e65", "1e-65", "-1", "1..2", "e3",
+        ] {
             assert!(canonical(text).is_err(), "{text}");
         }
     }

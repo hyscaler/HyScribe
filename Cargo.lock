@@ -1135,8 +1135,11 @@ dependencies = [
 name = "hyscribe-db"
 version = "0.2.0"
 dependencies = [
+ "futures-util",
  "hyscribe-config",
  "hyscribe-model",
+ "hyscribe-phpser",
+ "hyscribe-sqlcheck",
  "hyscribe-testkit",
  "sqlx",
  "tokio",

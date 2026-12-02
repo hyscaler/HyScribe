@@ -41,6 +41,8 @@ pub(crate) struct Reads<'a> {
     date_counts: RefCell<HashMap<Period, Vec<DateCount>>>,
     /// The logged in user the page is for, none for a visitor.
     viewer: Option<std::sync::Arc<crate::viewer::Viewer>>,
+    /// `is_admin_bar_showing()` on the page.
+    toolbar: bool,
 }
 
 impl<'a> Reads<'a> {
@@ -59,12 +61,18 @@ impl<'a> Reads<'a> {
             meta: RefCell::default(),
             date_counts: RefCell::default(),
             viewer: None,
+            toolbar: false,
         }
     }
 
     /// Reads as `viewer`, for capability checks.
     pub(crate) fn read_as(&mut self, viewer: Option<std::sync::Arc<crate::viewer::Viewer>>) {
         self.viewer = viewer;
+    }
+
+    /// Shows the toolbar on the page.
+    pub(crate) fn show_toolbar(&mut self) {
+        self.toolbar = true;
     }
 
     /// The first database error a read met, if any.
@@ -201,7 +209,18 @@ impl RenderSite for Reads<'_> {
 
     fn viewer(&self) -> hyscribe_model::Viewer {
         let seen = |viewer: &crate::viewer::Viewer| viewer.seen.clone();
-        self.viewer.as_deref().map(seen).unwrap_or_default()
+        let seen = self.viewer.as_deref().map(seen).unwrap_or_default();
+        hyscribe_model::Viewer {
+            toolbar: self.toolbar,
+            ..seen
+        }
+    }
+
+    fn toolbar_style(&self) -> String {
+        let siteurl = self.site.option("siteurl");
+        let admin_url =
+            |path: &str| format!("{siteurl}/hs-admin/{}", hyscribe_admin::menu::link(path));
+        hyscribe_admin::admin_bar::bar_style(&admin_url)
     }
 
     fn can_read_post(&self, id: u64) -> bool {

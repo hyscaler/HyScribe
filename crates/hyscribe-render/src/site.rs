@@ -27,6 +27,12 @@ pub trait Site {
         Viewer::default()
     }
 
+    /// The CSS of the toolbar's HyScribe item (ADR 0008), which follows the
+    /// `admin-bar` stylesheet.
+    fn toolbar_style(&self) -> String {
+        String::new()
+    }
+
     /// `current_user_can( 'read_post', $id )`, which a visitor never can
     /// of a post that is not public.
     fn can_read_post(&self, _id: u64) -> bool {

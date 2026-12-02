@@ -28,6 +28,14 @@ pub(crate) struct Viewer {
     /// What the render and the queries see of them.
     pub(crate) seen: hyscribe_model::Viewer,
     caps: Capabilities,
+    /// Their session token, which their nonces take.
+    pub(crate) token: Vec<u8>,
+    /// `is_admin_bar_showing()` on a page: their "Show Toolbar when viewing
+    /// site", through the `show_admin_bar` filter.
+    pub(crate) toolbar: bool,
+    /// The request's `User-Agent` and `Sec-CH-UA-Mobile`, which the toolbar
+    /// reads.
+    pub(crate) browser: (Vec<u8>, Option<Vec<u8>>),
 }
 
 /// `wp_get_current_user()` on the front end, `None` for a visitor or a
@@ -42,42 +50,73 @@ pub(crate) async fn current(
     if jar.is_empty() {
         return None;
     }
-    load(site, move |reads| Some(reads.current_user(&jar, post)?.0)).await
+    let header = |name| {
+        headers
+            .get(name)
+            .map(|v: &HeaderValue| v.as_bytes().to_vec())
+    };
+    let browser = (
+        header(header::USER_AGENT.as_str()).unwrap_or_default(),
+        header("sec-ch-ua-mobile"),
+    );
+    let user = move |reads: &LoginReads<'_>| reads.current_user(&jar, post);
+    load(site, user, browser).await
 }
 
 /// The user `id` as the front end sees them.
 #[cfg(test)]
 pub(crate) async fn of_user(site: &Arc<Site>, id: u64) -> Option<Arc<Viewer>> {
-    load(site, move |_| Some(id)).await
+    load(site, move |_| Some((id, Vec::new())), (Vec::new(), None)).await
 }
 
-/// The user `user` finds, with their capabilities; `None` when it finds
-/// none or a read fails.
+/// The user `user` finds and their session token, with their
+/// capabilities; `None` when it finds none or a read fails, which is
+/// logged.
 async fn load(
     site: &Arc<Site>,
-    user: impl FnOnce(&LoginReads<'_>) -> Option<u64> + Send + 'static,
+    user: impl FnOnce(&LoginReads<'_>) -> Option<(u64, Vec<u8>)> + Send + 'static,
+    browser: (Vec<u8>, Option<Vec<u8>>),
 ) -> Option<Arc<Viewer>> {
     let site = Arc::clone(site);
     let (now, handle) = (now(), Handle::current());
     let found = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         let reads = LoginReads::new(&site, handle, now);
-        let id = user(&reads)?;
-        let caps = Capabilities::load(&reads, site.db.prefix(), id);
-        let read_private = LISTED
-            .iter()
-            .filter(|kind| {
-                let cap = post_type_cap(kind, "read_private_posts").unwrap_or_default();
-                caps.has_cap(&reads, &cap, &[])
+        let viewer = user(&reads).map(|(id, token)| {
+            let caps = Capabilities::load(&reads, site.db.prefix(), id);
+            let read_private = LISTED
+                .iter()
+                .filter(|kind| {
+                    let cap = post_type_cap(kind, "read_private_posts").unwrap_or_default();
+                    caps.has_cap(&reads, &cap, &[])
+                })
+                .map(|kind| (*kind).to_string())
+                .collect();
+            let seen = hyscribe_model::Viewer {
+                user: id,
+                read_private,
+                ..hyscribe_model::Viewer::default()
+            };
+            // _get_admin_bar_pref(): shown unless the user turned it off.
+            let pref = reads.user_option(id, "show_admin_bar_front");
+            let shown = pref.is_none_or(|pref| pref == b"true");
+            let toolbar = hyscribe_model::hooks::apply_filters("show_admin_bar", shown, &[]);
+            Arc::new(Viewer {
+                seen,
+                caps,
+                token,
+                toolbar,
+                browser,
             })
-            .map(|kind| (*kind).to_string())
-            .collect();
-        let seen = hyscribe_model::Viewer {
-            user: id,
-            read_private,
-        };
-        // A read that failed leaves the request a visitor's.
-        let read = reads.reads.finish().is_ok();
-        read.then(|| Arc::new(Viewer { seen, caps }))
+        });
+        // A read that failed leaves the request a visitor's, as PHP's failed
+        // query finds no user; the error is logged.
+        match reads.reads.finish() {
+            Ok(()) => viewer,
+            Err(error) => {
+                eprintln!("database error reading the logged in user: {error}");
+                None
+            }
+        }
     }))
     .await;
     found.ok().flatten()

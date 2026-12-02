@@ -47,7 +47,7 @@ pub(crate) async fn database() -> hyscribe_config::Database {
     db
 }
 
-async fn execute(db: &hyscribe_config::Database, sql: &str) {
+pub(crate) async fn execute(db: &hyscribe_config::Database, sql: &str) {
     let options = sqlx::mysql::MySqlConnectOptions::new()
         .host(&db.host)
         .port(db.port)
@@ -62,7 +62,8 @@ async fn execute(db: &hyscribe_config::Database, sql: &str) {
 }
 
 /// The site over `db` with the oracle's address, salts and sessions in
-/// `dir`, under the permalink structure `options` names.
+/// `dir`, with the options of the query string `options`, as
+/// `reference/pages/options.php` filters them.
 pub(crate) async fn site(
     db: &hyscribe_config::Database,
     dir: &std::path::Path,
@@ -71,10 +72,9 @@ pub(crate) async fn site(
     let conn = hyscribe_db::Db::connect(db).await.unwrap();
     let oracle = Some("http://127.0.0.1:8081".to_string());
     let mut site = Site::load(conn, oracle.clone(), oracle).await.unwrap();
-    if let Some(structure) = options.strip_prefix("permalink_structure=") {
-        let structure = structure.split('&').next().unwrap();
-        let structure = hyscribe_phpser::urldecode(structure.as_bytes());
-        site.options.insert("permalink_structure".into(), structure);
+    for (name, value) in options.split('&').filter_map(|pair| pair.split_once('=')) {
+        let value = hyscribe_phpser::urldecode(value.as_bytes());
+        site.options.insert(name.into(), value);
     }
     site.hooks = Arc::new(NoFallback);
     site.build_rewriter();

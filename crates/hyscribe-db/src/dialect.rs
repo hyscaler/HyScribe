@@ -95,18 +95,23 @@ pub(crate) enum Access {
     Install,
 }
 
-/// `wpdb::set_sql_mode()`'s statement, as a literal, so another can follow it.
+/// `wpdb::set_sql_mode()`'s statement, as a literal, so another can follow
+/// it; `NO_BACKSLASH_ESCAPES` goes too, so `\` stays `LIKE`'s escape
+/// character for extensions' statements (ADR 0025).
 macro_rules! sql_mode {
     () => {
         "SET SESSION sql_mode = TRIM(BOTH ',' FROM \
          REGEXP_REPLACE(CONCAT(',', @@SESSION.sql_mode, ','), \
-         ',(NO_ZERO_DATE|ONLY_FULL_GROUP_BY|STRICT_TRANS_TABLES|STRICT_ALL_TABLES|TRADITIONAL|ANSI)(?=,)', ''))"
+         ',(NO_ZERO_DATE|ONLY_FULL_GROUP_BY|STRICT_TRANS_TABLES|STRICT_ALL_TABLES|TRADITIONAL|ANSI|NO_BACKSLASH_ESCAPES)(?=,)', ''))"
     };
 }
 
 /// `wpdb::set_sql_mode()`: the session's SQL modes without those WordPress
 /// does not work under, so values are written as PHP writes them.
 pub(crate) const WORDPRESS_SQL_MODE: &str = sql_mode!();
+
+/// The read session: read only, in WordPress's SQL modes, as PHP reads.
+const READ_SESSION: &str = concat!("SET SESSION TRANSACTION READ ONLY; ", sql_mode!());
 
 /// The session of [`Access::Install`]: WordPress's SQL modes and a lock wait
 /// limit, so a table another connection holds fails a drop instead of
@@ -120,16 +125,40 @@ pub type Connection = sqlx::MySqlConnection;
 /// Turns MariaDB's snapshot isolation off for a writer's session where the
 /// server has it, so an action writes over a row another client committed
 /// since the action's first read, as PHP's statements do, instead of failing
-/// with error 1020 (ADR 0012 amendment: the last save wins).
+/// with error 1020 (ADR 0012 amendment: the last save wins); then
+/// [`read_committed`].
 pub(crate) async fn last_save_wins(conn: &mut Connection) -> Result<(), sqlx::Error> {
     let show = "SHOW SESSION VARIABLES LIKE 'innodb_snapshot_isolation'";
-    match conn.fetch_optional(show).await {
+    let snapshot = match conn.fetch_optional(show).await {
         Ok(Some(_)) => conn
             .execute("SET SESSION innodb_snapshot_isolation = OFF")
             .await
             .map(|_| ()),
         // MySQL and MariaDB before 10.6.18 have no such check.
         found => found.map(|_| ()),
+    };
+    match snapshot {
+        Ok(()) => read_committed(conn).await,
+        failed => failed,
+    }
+}
+
+/// Each statement of an action reads what is committed when it runs, as
+/// PHP's statements do, so a table an extension's `dbDelta()` made on its
+/// own connection during the action can be read in it (ADR 0025). Not where
+/// the server logs statements as written, which InnoDB refuses below
+/// repeatable read.
+pub(crate) async fn read_committed(conn: &mut Connection) -> Result<(), sqlx::Error> {
+    let logged = "SELECT @@log_bin = 0 OR @@binlog_format <> 'STATEMENT'";
+    let allowed = sqlx::query_scalar::<_, i64>(logged)
+        .fetch_one(&mut *conn)
+        .await;
+    match allowed {
+        Ok(1) => conn
+            .execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map(drop),
+        other => other.map(drop),
     }
 }
 
@@ -165,7 +194,7 @@ impl Dialect for MySql {
                 Box::pin(async move {
                     // `raw_sql()`, which takes the install session's two statements.
                     let set = conn.execute(sqlx::raw_sql(match access {
-                        Access::Read => "SET SESSION TRANSACTION READ ONLY",
+                        Access::Read => READ_SESSION,
                         Access::Write => WORDPRESS_SQL_MODE,
                         Access::Install => INSTALL_SESSION,
                     }));

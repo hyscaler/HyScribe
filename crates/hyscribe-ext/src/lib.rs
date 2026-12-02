@@ -44,6 +44,8 @@ pub use extension::{
 pub use grants::Grants;
 pub use hierarchy::locate;
 pub use host::{Host, TICK};
+/// The SQL checker whose statements [`Site::statement`] runs (ADR 0025).
+pub use hyscribe_sqlcheck as sql;
 pub use limits::{BACKSTOP, CEILING, DEFAULT, Limits};
 pub use manifest::Manifest;
 pub use request::{Answer, Report, Request};

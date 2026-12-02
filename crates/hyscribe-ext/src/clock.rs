@@ -132,6 +132,25 @@ impl Meter {
         (self.used, now.saturating_sub(self.began))
     }
 
+    /// Wall time now, on the clock the call is measured by.
+    pub(crate) fn wall(&self) -> Duration {
+        self.clock.wall()
+    }
+
+    /// Counts `spent`, the database's time on a statement of the guest's
+    /// (ADR 0025), as time the call used.
+    pub(crate) fn charge(&mut self, spent: Duration) {
+        self.used += Times {
+            ran: spent,
+            wall: spent,
+        };
+    }
+
+    /// What the call used so far, read in a host call.
+    pub(crate) fn used(&self) -> Times {
+        self.used
+    }
+
     /// The call ends: what it used.
     pub(crate) fn finish(&mut self) -> Times {
         self.pause(self.clock.wall());

@@ -1354,7 +1354,7 @@ pub mod db {
     use alloc::vec::Vec;
 
     use super::live;
-    use super::types::SdkError;
+    use super::types::{SdkError, Value as Wire};
 
     pub fn prefix() -> Result<String, SdkError> {
         live("db.prefix", |state| state.prefix.clone())
@@ -1380,5 +1380,28 @@ pub mod db {
         live("db.truncate-table", |state| {
             state.truncated.push(name.into())
         })
+    }
+
+    /// `piece`.
+    pub type Piece = (String, Option<Vec<Wire>>);
+
+    /// `answer`.
+    pub type Answer = (
+        String,
+        Vec<String>,
+        Vec<Vec<Option<Vec<u8>>>>,
+        u64,
+        u64,
+        Option<String>,
+    );
+
+    /// Keeps the statement in `statements` and answers the next of
+    /// `answers`, or no rows.
+    pub fn query(statement: &[Piece]) -> Result<Answer, SdkError> {
+        live("db.query", |state| {
+            state.statements.push(statement.to_vec());
+            state.answers.pop_front().unwrap_or(Ok(Answer::default()))
+        })
+        .and_then(|answer| answer)
     }
 }

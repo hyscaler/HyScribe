@@ -14,7 +14,8 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{DbError, PostFields, Write, Writer};
+use hyscribe_db::{Db, DbError, PostFields, Write, Writer};
+use hyscribe_ext::sql::{Answer as Rows, Bounds, CheckedStatement, Kind, Unanswered};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
     Superglobals, Unmade,
@@ -64,8 +65,9 @@ type Job =
 
 /// Where an extension's database calls run.
 enum Through {
-    /// Each in a transaction of its own, committed at once.
-    Own(Option<Arc<Writer>>, Handle),
+    /// Each in a transaction of its own, committed at once; an extension's
+    /// `SELECT` on the read session.
+    Own(Option<Arc<Writer>>, Db, Handle),
     /// In the action's transaction, which runs the jobs sent while it waits.
     Action(mpsc::Sender<Sent>),
 }
@@ -540,8 +542,8 @@ impl Live {
     /// Runs `call` where this site's database calls run.
     fn run(&self, call: Call) -> Result<(), String> {
         match &self.0 {
-            Through::Own(None, _) => Err(READ_ONLY.into()),
-            Through::Own(Some(writer), handle) => tokio::task::block_in_place(|| {
+            Through::Own(None, ..) => Err(READ_ONLY.into()),
+            Through::Own(Some(writer), _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let mut write = writer.begin().await.map_err(failed)?;
                     call(&mut write).await?;
@@ -1114,6 +1116,18 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { write.writer().truncate_own(&name).await })
         }))
     }
+
+    fn statement(&self, statement: &CheckedStatement, bounds: Bounds) -> Result<Rows, Unanswered> {
+        if let (Through::Own(_, reader, handle), Kind::Select) = (&self.0, statement.kind()) {
+            let read = reader.extension(statement, bounds);
+            return tokio::task::block_in_place(|| handle.block_on(read));
+        }
+        let statement = statement.clone();
+        let ran = self.ask(Box::new(move |write| {
+            Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
+        }));
+        ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+    }
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -1176,7 +1190,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
         let live = Live(
-            Through::Own(site.writer.clone(), Handle::current()),
+            Through::Own(site.writer.clone(), site.db.clone(), Handle::current()),
             Some(outbound),
             theme.clone(),
             fields.clone(),

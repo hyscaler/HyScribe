@@ -192,6 +192,13 @@ impl Site for Empty {
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
+    fn statement(
+        &self,
+        _: &hyscribe_ext::sql::CheckedStatement,
+        _: hyscribe_ext::sql::Bounds,
+    ) -> Result<hyscribe_ext::sql::Answer, hyscribe_ext::sql::Unanswered> {
+        Err(hyscribe_ext::sql::Unanswered::Failed(String::new()))
+    }
 }
 
 thread_local! {

@@ -6,12 +6,14 @@
 //! and everything else in a request only.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
+use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Unanswered, check, prepare};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
-use wasmtime::{AsContextMut, StoreContextMut};
+use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
     Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
@@ -894,6 +896,10 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         let why = "dbDelta runs in activate, upgrade and uninstall only";
         return Err(SdkError::Failed(why.into()));
     }
+    if state.queried {
+        let why = "dbDelta runs before the extension's first statement";
+        return Err(SdkError::Invalid(why.into()));
+    }
     let own = &state.grants.database.own;
     if own.is_empty() {
         return Err(denied("[database] own is not in the manifest".into()));
@@ -920,6 +926,123 @@ fn truncate_table(state: &State, name: &str) -> Result<(), SdkError> {
     let owned = state.grants.database.owns(name).map_err(denied);
     let site = owned.and_then(|()| state.site());
     site.and_then(|site| site.truncate_table(name).map_err(failed))
+}
+
+/// A piece of a statement (`db.piece`): a prepared query and its
+/// arguments, or text given as it is.
+type Fragment = (String, Option<Vec<Lifted>>);
+
+/// What a statement answered (`db.answer`): the rebuilt statement, the
+/// column names, the rows, the rows affected, the insert id, the server's
+/// error.
+type Answered = (
+    String,
+    Vec<String>,
+    Vec<Vec<Option<Vec<u8>>>>,
+    u64,
+    u64,
+    Option<String>,
+);
+
+/// The least and the most time a statement runs with (ADR 0025).
+const STATEMENT_TIME: (Duration, Duration) = (Duration::from_millis(1), Duration::from_millis(500));
+
+/// Why the checker refused a statement, as the guest is told.
+fn refused(refused: Refused) -> SdkError {
+    match refused {
+        Refused::Invalid(why) => SdkError::Invalid(why),
+        Refused::NotAllowed(what) => SdkError::Invalid(format!("not allowed: {what}")),
+        Refused::RoundTrip => {
+            SdkError::Invalid("the statement did not print as it was checked".into())
+        }
+        Refused::Table(table) => denied(format!("{table} is not a table [database] grants")),
+        Refused::Personal(column) => denied(format!("{column} needs [database] personal")),
+    }
+}
+
+/// The statement `pieces` make, `$wpdb->prepare()` run on each prepared one.
+fn statement(pieces: Vec<Fragment>) -> Result<Prepared, SdkError> {
+    pieces
+        .into_iter()
+        .try_fold(Prepared::default(), |mut statement, (query, args)| {
+            let piece = match args {
+                None => Prepared::raw(&query).map_err(refused),
+                Some(args) => {
+                    lifted_all(args).and_then(|args| prepare(&query, &args).map_err(refused))
+                }
+            };
+            piece.map(|piece| {
+                statement.append(piece);
+                statement
+            })
+        })
+}
+
+/// The site's table prefix, asked once a store.
+fn table_prefix(state: &mut State) -> Result<String, SdkError> {
+    let prefix = match state.prefix.take() {
+        Some(prefix) => Ok(prefix),
+        None => database(state).map(|(prefix, _)| prefix),
+    };
+    state.prefix = prefix.as_ref().ok().cloned();
+    prefix
+}
+
+/// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
+/// `[database]` grant and run within what is left of the call's time, that
+/// time counted as the call's; one cut at its limit ends the call as a
+/// timeout. The server's error is the guest's to read, as `$wpdb` keeps it.
+fn query_db(
+    state: &mut State,
+    pieces: Vec<Fragment>,
+) -> wasmtime::Result<Result<Answered, SdkError>> {
+    let ready = table_prefix(state).and_then(|prefix| {
+        let tables = &state.grants.database;
+        let policy = Policy {
+            prefix: &prefix,
+            own: &tables.own,
+            read: &tables.read,
+            write: &tables.write,
+            personal: tables.personal,
+        };
+        let checked =
+            statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
+        let site = state.site().cloned();
+        checked.and_then(|checked| site.map(|site| (checked, site)))
+    });
+    let (checked, site) = match ready {
+        Ok(ready) => ready,
+        Err(why) => return Ok(Err(why)),
+    };
+    let (least, most) = STATEMENT_TIME;
+    let (rows, bytes) = state.answers;
+    let bounds = Bounds {
+        time: state.time_left().clamp(least, most),
+        rows,
+        bytes,
+    };
+    state.queried = true;
+    let began = state.meter.wall();
+    let answer = site.statement(&checked, bounds);
+    state.meter.charge(state.meter.wall().saturating_sub(began));
+    let query = checked.sql().to_owned();
+    let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
+    Ok(match answer {
+        Ok(answer) => Ok((
+            query.clone(),
+            answer.columns,
+            answer.rows,
+            answer.rows_affected,
+            answer.insert_id,
+            None,
+        )),
+        Err(Unanswered::Server(message)) => Ok(failed_with(message)),
+        Err(Unanswered::TooLarge) => Ok(failed_with(format!(
+            "the result was too large: more than {rows} rows or {bytes} bytes"
+        ))),
+        Err(Unanswered::TimedOut) => return Err(Trap::Interrupt.into()),
+        Err(Unanswered::Failed(why)) => Err(failed(why)),
+    })
 }
 
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
@@ -2003,6 +2126,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "delta" => |cx: Cx<'_>, (queries,): (String,)| answer(delta(cx.data(), &queries)),
             func_wrap "drop-table" => |cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data(), &name)),
             func_wrap "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
+            func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

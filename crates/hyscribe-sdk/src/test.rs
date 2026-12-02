@@ -18,7 +18,7 @@
 //! assert_eq!(host.filter("the_content", "<p>x</p>".into(), &[]), ...);
 //! ```
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -275,6 +275,11 @@ pub struct State {
     pub dropped: Vec<String>,
     /// The own tables emptied, in order.
     pub truncated: Vec<String>,
+    /// Each statement `$wpdb` ran: its pieces, each a query and its
+    /// `prepare()` arguments, or text given as it is.
+    pub statements: Vec<Vec<crate::sys::db::Piece>>,
+    /// What the next statements answer, in order; no rows once spent.
+    pub answers: VecDeque<Result<crate::sys::db::Answer, crate::SdkError>>,
 }
 
 /// A front end request's answer (`rewrite`).

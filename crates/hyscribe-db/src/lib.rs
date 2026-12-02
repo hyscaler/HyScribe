@@ -2619,6 +2619,7 @@ pub mod delta;
 mod dialect;
 mod install;
 mod people;
+mod statement;
 mod write;
 
 pub use install::{Installer, Rows};

@@ -2186,3 +2186,154 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     )
     .await;
 }
+
+/// The rows of `sql` in the database `config` names, each value's text or
+/// `NULL`, as the text protocol gives them.
+async fn rows_of(config: &hyscribe_config::Database, sql: &str) -> Vec<Vec<Option<String>>> {
+    use sqlx::{Connection as _, Row as _};
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .database(&config.name)
+        .username(&config.user)
+        .password(config.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()));
+    let rows = rows.fetch_all(&mut conn).await.unwrap();
+    let value = |row: &sqlx::mysql::MySqlRow, i| {
+        let bytes = row.try_get_unchecked::<Option<Vec<u8>>, _>(i).unwrap();
+        bytes.map(|bytes| String::from_utf8(bytes).unwrap())
+    };
+    let row = |row: &sqlx::mysql::MySqlRow| (0..row.len()).map(|i| value(row, i)).collect();
+    rows.iter().map(row).collect()
+}
+
+/// ADR 0025 end to end, through the test extension: activated in the `rows`
+/// state it makes its table and writes the rows the plugin it stands in
+/// for writes, with the helpers and a prepared statement, in the action; a
+/// page view's statements read the whole core tables on the read session,
+/// write the own table in a transaction of their own, are refused what the
+/// grant does not give, and read the personal columns once it does.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_statements_run_end_to_end() {
+    use crate::admin::tests::{SAVES, location, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "DROP TABLE IF EXISTS wp_ext_log; \
+         INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'rows')",
+    )
+    .await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let act = async |action: &str| {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        location(&live(&site, &uri, &cookies).await).to_string()
+    };
+    let done =
+        |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
+    assert_eq!(act("activate").await, done("activate"));
+    let text = |text: &str| Some(text.to_string());
+    let logged = "SELECT * FROM wp_ext_log ORDER BY id";
+    assert_eq!(
+        rows_of(&config, logged).await,
+        [
+            [
+                text("1"),
+                text("2026-12-01 10:00:00"),
+                text("warn"),
+                text("from insert")
+            ],
+            [
+                text("2"),
+                text("2026-12-01 10:00:01"),
+                text("debug"),
+                text("from query")
+            ],
+            [
+                text("3"),
+                text("2026-12-01 10:00:02"),
+                text("info"),
+                text("from replace")
+            ],
+        ]
+    );
+    let sql = async |site: &std::sync::Arc<crate::Site>, query: &str, args: Vec<Value>| {
+        let now = site.reloaded().await.unwrap();
+        let running = crate::extensions::request(&now, false).unwrap();
+        let query = Value::String(query.as_bytes().to_vec());
+        let answered =
+            tokio::task::spawn_blocking(move || running.request.filter("ext_sql", query, &args));
+        String::from_utf8(answered.await.unwrap().to_php_string()).unwrap()
+    };
+    let one = vec![Value::Int(1)];
+    assert_eq!(
+        sql(
+            &site,
+            "SELECT ID, post_title FROM wp_posts WHERE ID = %d",
+            one.clone()
+        )
+        .await,
+        "() rows=[[Some(\"1\"), Some(\"Hello world!\")]] error=\"\" \
+         query=\"SELECT `ID`, `post_title` FROM `wp_posts` WHERE (`ID` = 1)\" id=0 affected=0 num=1"
+    );
+    let personal = "SELECT comment_author_email FROM wp_comments";
+    assert!(
+        sql(&site, personal, vec![])
+            .await
+            .contains("error=\"comment_author_email needs [database] personal\""),
+    );
+    let stacked = sql(
+        &site,
+        "SELECT 1 FROM wp_ext_log; DROP TABLE wp_ext_log",
+        vec![],
+    )
+    .await;
+    assert!(stacked.starts_with("() rows=[] error=\""), "{stacked}");
+    assert!(
+        stacked.ends_with("query=\"\" id=0 affected=0 num=0"),
+        "{stacked}"
+    );
+    let deleted = sql(
+        &site,
+        "DELETE FROM wp_ext_log WHERE id = %d",
+        vec![Value::Int(3)],
+    )
+    .await;
+    assert!(deleted.contains("affected=1"), "{deleted}");
+    assert_eq!(rows_of(&config, logged).await.len(), 2);
+    // `[database] personal`, approved at the next activation, reads them.
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'none' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    assert_eq!(act("deactivate").await, done("deactivate"));
+    let folder = plugins.path().join("hyscribe-test");
+    let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
+    let granted = manifest.replace(
+        "read = [\"posts\", \"comments\"]",
+        "read = [\"posts\", \"comments\"]\npersonal = true",
+    );
+    std::fs::write(folder.join("hyscribe.ext.toml"), granted).unwrap();
+    assert_eq!(act("activate").await, done("activate"));
+    assert_eq!(
+        sql(&site, personal, vec![]).await,
+        "() rows=[[Some(\"wapuu@wordpress.example\")]] error=\"\" \
+         query=\"SELECT `comment_author_email` FROM `wp_comments`\" id=0 affected=0 num=1"
+    );
+    raw_sql(&config, "DROP TABLE wp_ext_log").await;
+}

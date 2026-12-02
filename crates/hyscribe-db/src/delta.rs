@@ -974,7 +974,7 @@ pub(crate) fn widthless(version: &str) -> bool {
 
 /// A connection of its own as the main user, outside every action, which
 /// waits five seconds at most for a lock; closed once `work` is done.
-async fn ddl<T>(
+pub(crate) async fn ddl<T>(
     writer: &Writer,
     work: impl AsyncFnOnce(&mut crate::Connection) -> Result<T, sqlx::Error>,
 ) -> Result<T, DbError> {

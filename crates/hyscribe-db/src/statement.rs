@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Extensions' statements (ADR 0025): only what the checker printed, its
+//! values bound over the binary protocol, under the server's time limit and
+//! a watchdog, its answer capped and turned into the text PHP's `mysqli`
+//! hands `$wpdb`.
+
+use std::pin::Pin;
+use std::time::Duration;
+
+use futures_util::TryStreamExt;
+use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Kind, Unanswered};
+use sqlx::{Column, Either, Executor, Row as _, TypeInfo};
+
+use crate::delta::ddl;
+use crate::{Backend, Connection, Db, DbError, Row, Write, Writer};
+
+/// How long past its limit a statement runs before the watchdog kills it:
+/// the server's own limit ends it first where it has one.
+const GRACE: Duration = Duration::from_millis(50);
+
+/// Server errors of a statement cut at its time: MariaDB's
+/// `max_statement_time`, MySQL's `max_execution_time` and `KILL QUERY`.
+const CUT: [u16; 3] = [1969, 3024, 1317];
+
+/// A deadlock, after which the server has rolled the transaction back.
+const DEADLOCK: u16 = 1213;
+
+/// Why a statement answered nothing, with the server's error number.
+fn unanswered(err: sqlx::Error) -> (Unanswered, u16) {
+    let server = err
+        .as_database_error()
+        .and_then(|e| e.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>());
+    match server {
+        Some(e) if CUT.contains(&e.number()) => (Unanswered::TimedOut, e.number()),
+        Some(e) => (Unanswered::Server(e.message().to_owned()), e.number()),
+        None => (Unanswered::Failed(err.to_string()), 0),
+    }
+}
+
+/// A failure without its server error number.
+fn alone((unanswered, _): (Unanswered, u16)) -> Unanswered {
+    unanswered
+}
+
+/// Runs `statement` on `conn`, through which `pool` reaches the server to
+/// kill it: within `bounds`, the server error number with a failure.
+async fn run(
+    conn: &mut Connection,
+    pool: &sqlx::Pool<Backend>,
+    statement: &CheckedStatement,
+    bounds: Bounds,
+) -> Result<Answer, (Unanswered, u16)> {
+    let id = sqlx::query_scalar("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
+    let id: u64 = match id.await {
+        Ok(id) => id,
+        Err(err) => return Err(unanswered(err)),
+    };
+    limit(conn, bounds.time.as_secs_f64()).await;
+    let killer = (pool, id);
+    let answer = {
+        let read = std::pin::pin!(read(conn, killer, statement, bounds));
+        watched(read, bounds.time + GRACE, killer).await
+    };
+    limit(conn, 0.0).await;
+    answer
+}
+
+/// `work`'s answer, or `TimedOut` once `time` has passed, when its
+/// statement is killed through `pool` by its connection's `id`.
+async fn watched(
+    work: Pin<&mut dyn Future<Output = Result<Answer, (Unanswered, u16)>>>,
+    time: Duration,
+    (pool, id): (&sqlx::Pool<Backend>, u64),
+) -> Result<Answer, (Unanswered, u16)> {
+    let answer = tokio::time::timeout(time, work).await;
+    if answer.is_err() {
+        kill(pool, id).await;
+    }
+    answer.unwrap_or(Err((Unanswered::TimedOut, 0)))
+}
+
+/// Sets MariaDB's statement time limit for the session, in seconds; 0
+/// lifts it. MySQL has no such limit and refuses it, as a connection that
+/// is gone does: the watchdog bounds the statement there.
+async fn limit(conn: &mut Connection, seconds: f64) {
+    let set = sqlx::query("SET SESSION max_statement_time = ?").bind(seconds);
+    let _ = set.execute(conn).await;
+}
+
+/// Stops the statement connection `id` runs, from another connection.
+async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
+    let _ = sqlx::query("KILL QUERY ?").bind(id).execute(pool).await;
+}
+
+/// Reads the statement's answer, killing it through `pool` by its
+/// connection's `id` once past the caps.
+async fn read(
+    conn: &mut Connection,
+    (pool, id): (&sqlx::Pool<Backend>, u64),
+    statement: &CheckedStatement,
+    bounds: Bounds,
+) -> Result<Answer, (Unanswered, u16)> {
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(statement.sql().to_owned()));
+    for param in statement.params() {
+        query = query.bind(param.as_str());
+    }
+    let mut answer = Answer::default();
+    let mut bytes = 0;
+    let mut results = conn.fetch_many(query);
+    while let Some(next) = results.try_next().await.map_err(unanswered)? {
+        match next {
+            Either::Left(done) => {
+                answer.rows_affected += done.rows_affected();
+                answer.insert_id = done.last_insert_id();
+            }
+            Either::Right(row) => {
+                if answer.columns.is_empty() {
+                    answer.columns = row.columns().iter().map(|c| c.name().to_owned()).collect();
+                }
+                let values = values(&row);
+                bytes += values.iter().flatten().map(Vec::len).sum::<usize>();
+                if answer.rows.len() == bounds.rows || bytes > bounds.bytes {
+                    kill(pool, id).await;
+                    return Err((Unanswered::TooLarge, 0));
+                }
+                answer.rows.push(values);
+            }
+        }
+    }
+    Ok(answer)
+}
+
+/// A row's values as the text protocol gives them.
+fn values(row: &Row) -> Vec<Option<Vec<u8>>> {
+    let columns = row.columns().iter();
+    columns
+        .map(|column| {
+            let ty = column.type_info().name();
+            // Unchecked: a zero date is a value, not `NULL`.
+            let bytes = row.try_get_unchecked::<&[u8], _>(column.ordinal()).ok();
+            bytes.map(|bytes| text(ty, bytes))
+        })
+        .collect()
+}
+
+/// A binary protocol value of the type named `ty` as the text protocol
+/// writes it.
+pub(crate) fn text(ty: &str, bytes: &[u8]) -> Vec<u8> {
+    let int = |signed: bool| integer(bytes, signed).map(|n| n.into_bytes());
+    let written = match ty {
+        "BOOLEAN" | "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" => int(true),
+        "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED"
+        | "BIGINT UNSIGNED" => int(false),
+        "YEAR" => integer(bytes, false).map(|year| format!("{year:0>4}").into_bytes()),
+        "FLOAT" => bytes.try_into().ok().map(f32::from_le_bytes).map(|f| {
+            // MySQL prints a `FLOAT` to its six significant digits.
+            let rounded: f64 = format!("{f:.5e}").parse().unwrap_or_default();
+            gcvt(rounded).into_bytes()
+        }),
+        "DOUBLE" => bytes
+            .try_into()
+            .ok()
+            .map(|b| gcvt(f64::from_le_bytes(b)).into_bytes()),
+        "DATE" | "DATETIME" | "TIMESTAMP" => Some(date(ty, bytes).into_bytes()),
+        "TIME" => Some(time(bytes).into_bytes()),
+        _ => None,
+    };
+    written.unwrap_or_else(|| bytes.to_vec())
+}
+
+/// A little endian integer of 1, 2, 4 or 8 bytes, in decimal.
+fn integer(bytes: &[u8], signed: bool) -> Option<String> {
+    let mut wide = [0u8; 8];
+    let fill = match (signed, bytes.last()) {
+        (true, Some(last)) if last & 0x80 != 0 => 0xff,
+        _ => 0,
+    };
+    wide.fill(fill);
+    wide.get_mut(..bytes.len())?.copy_from_slice(bytes);
+    Some(match signed {
+        true => i64::from_le_bytes(wide).to_string(),
+        false => u64::from_le_bytes(wide).to_string(),
+    })
+}
+
+/// `my_gcvt()` of a double: its shortest digits, in exponent form when
+/// the point falls more than 15 places after its first digit, short of
+/// its last, or more than 14 zeros before it, as the server prints it.
+fn gcvt(f: f64) -> String {
+    let scientific = format!("{f:e}");
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i64 = exponent.parse().unwrap_or_default();
+    let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
+    let point = exponent + 1;
+    let digits = i64::try_from(digits).unwrap_or(i64::MAX);
+    if point >= -14 && (point <= 15 || digits > point) {
+        return f.to_string();
+    }
+    format!("{mantissa}e{exponent}")
+}
+
+/// A `DATE`, `DATETIME` or `TIMESTAMP`: its length, then the year, month,
+/// day, hour, minute, second and microsecond present; none for a zero date.
+fn date(ty: &str, bytes: &[u8]) -> String {
+    let at = |i: usize| bytes.get(i).copied().map_or(0, u32::from);
+    let year = bytes.get(1..3).and_then(|b| b.try_into().ok());
+    let year = year.map_or(0, u16::from_le_bytes);
+    let day = format!("{year:04}-{:02}-{:02}", at(3), at(4));
+    if ty == "DATE" {
+        return day;
+    }
+    let clock = format!("{day} {:02}:{:02}:{:02}", at(5), at(6), at(7));
+    match micros(bytes.get(8..12)) {
+        Some(micros) => format!("{clock}.{micros:06}"),
+        None => clock,
+    }
+}
+
+/// A `TIME`: its length, sign, days, hours, minutes, seconds and
+/// microseconds, the days counted in its hours.
+fn time(bytes: &[u8]) -> String {
+    let at = |i: usize| bytes.get(i).copied().map_or(0, u32::from);
+    let days = bytes
+        .get(2..6)
+        .and_then(|b| b.try_into().ok())
+        .map_or(0, u32::from_le_bytes);
+    let sign = if at(1) == 1 { "-" } else { "" };
+    let hours = u64::from(days) * 24 + u64::from(at(6));
+    let clock = format!("{sign}{hours:02}:{:02}:{:02}", at(7), at(8));
+    match micros(bytes.get(9..13)) {
+        Some(micros) => format!("{clock}.{micros:06}"),
+        None => clock,
+    }
+}
+
+fn micros(bytes: Option<&[u8]>) -> Option<u32> {
+    bytes
+        .and_then(|b| b.try_into().ok())
+        .map(u32::from_le_bytes)
+}
+
+impl Write<'_> {
+    /// An extension's statement in this action, whose rollback undoes it;
+    /// a `TRUNCATE` runs on a connection of its own, as DDL commits. The
+    /// server's errors are the extension's, but a deadlock, which rolled the
+    /// whole transaction back, fails the action as a core statement's does.
+    pub async fn extension(
+        &mut self,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Answer, Unanswered> {
+        if let Some(err) = &self.failed {
+            return Err(Unanswered::Failed(err.0.clone()));
+        }
+        if let Err(err) = self.spend() {
+            self.failed = Some(err.clone());
+            return Err(Unanswered::Failed(err.0));
+        }
+        if statement.kind() == Kind::Truncate {
+            return self.writer.truncate(statement, bounds).await;
+        }
+        let pool = &self.writer.pool;
+        match run(&mut self.tx, pool, statement, bounds).await {
+            Err((Unanswered::Server(message), DEADLOCK)) => {
+                self.failed = Some(DbError(message.clone()));
+                Err(Unanswered::Server(message))
+            }
+            answer => answer.map_err(alone),
+        }
+    }
+}
+
+impl Writer {
+    /// An extension's `TRUNCATE`, on a connection of its own.
+    async fn truncate(
+        &self,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Answer, Unanswered> {
+        let ran = ddl(self, async |conn| {
+            Ok(run(conn, &self.pool, statement, bounds).await)
+        });
+        let ran = ran.await.map_err(|err| (Unanswered::Failed(err.0), 0));
+        ran.and_then(|ran| ran).map_err(alone)
+    }
+}
+
+impl Db {
+    /// An extension's read, on the read only session.
+    pub async fn extension(
+        &self,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Answer, Unanswered> {
+        let ran = match self.pool.acquire().await {
+            Ok(mut conn) => run(&mut conn, &self.pool, statement, bounds).await,
+            Err(err) => Err(unanswered(err)),
+        };
+        ran.map_err(alone)
+    }
+}
+
+#[cfg(test)]
+mod tests;

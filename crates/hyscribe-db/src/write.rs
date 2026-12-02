@@ -192,12 +192,12 @@ fn bytes(row: &crate::Row, name: &str) -> Vec<u8> {
 /// commit fails: a deadlock has rolled the whole transaction back, and
 /// what ran next would commit on its own.
 pub struct Write<'w> {
-    writer: &'w Writer,
-    tx: sqlx::Transaction<'w, Backend>,
+    pub(crate) writer: &'w Writer,
+    pub(crate) tx: sqlx::Transaction<'w, Backend>,
     /// The statements left before each next one fails, if limited.
     budget: Option<usize>,
     /// The first statement's error, which every later one returns.
-    failed: Option<DbError>,
+    pub(crate) failed: Option<DbError>,
 }
 
 impl<'w> Write<'w> {
@@ -238,7 +238,7 @@ impl<'w> Write<'w> {
     }
 
     /// Counts a statement against the budget [`Write::fail_after`] set.
-    fn spend(&mut self) -> Result<(), DbError> {
+    pub(crate) fn spend(&mut self) -> Result<(), DbError> {
         match &mut self.budget {
             Some(0) => Err(DbError("the test's statement budget is spent".into())),
             Some(left) => {

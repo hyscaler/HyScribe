@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use hyscribe_phpser::Value;
+use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Unanswered};
 use wasmtime::component::{ComponentType, Lift};
 
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
@@ -446,6 +447,11 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
+    /// An extension's statement, checked against its grants, within
+    /// `bounds` (ADR 0025): in an action on the action's connection, else
+    /// a `SELECT` on the read session and a write in a transaction of its own.
+    fn statement(&self, statement: &CheckedStatement, bounds: Bounds)
+    -> Result<Answer, Unanswered>;
 }
 
 /// Why `dbDelta()` made nothing.

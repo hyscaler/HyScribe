@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-02: Extensions' SQL statements wired
+
+- SDK 0.7's `db.query` serves `$wpdb`'s `query`, `get_results`, `get_row`, `get_var`, `get_col` and the helpers, with `insert_id`, `rows_affected`, `num_rows`, `last_error` and `last_query` as PHP keeps them; every statement goes through `prepare` and the checker and runs as it was printed, its values bound (ADR 0025 amendment)
+- Decided while building it: the helpers write PHP's own text and go through the checker like any statement, so one path runs every extension statement; read sessions take WordPress's SQL modes and no session keeps `NO_BACKSLASH_ESCAPES`; `db.delta` is refused after any statement in the same call
+- Limits: what is left of the call's time (1 to 500 ms) as MariaDB's `max_statement_time` with a `KILL QUERY` watchdog, the statement's time charged to the call, a cut statement a timeout fault; rows and bytes capped at 10,000 and 8 MiB unless `[limits]` asks for up to 100,000 and 32 MiB, an answer past them `false` with its reason. The checker runs on one long-lived worker with a bounded queue
+- The differential golden (`reference/db/statements-golden.sh`, 21 statements) found the printer writing `1e0` as `1`, which changed a double into an integer; numbers written with an exponent now keep it
+- The switch-back suite has the test extension write its rows on activation, which PHP's plugin reads back. It found that an action could not read a table `dbDelta()` made during it; the writer's sessions now run at `READ COMMITTED`, as PHP's statements read, except where the server logs statements as written
+
 ## 2026-12-02: `sqlparser` read in full, post passwords personal
 
 - Decision (owner, ADR 0025 amendment): `post_password` needs `[database] personal`, as the commenters' columns do; `*` over posts lists the other columns

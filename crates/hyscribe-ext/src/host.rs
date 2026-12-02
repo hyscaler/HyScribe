@@ -16,7 +16,7 @@ use crate::clock::{self, Clock, Meter, Times};
 use crate::extension::Registrations;
 use crate::faults::Kind;
 use crate::request::Shared;
-use crate::{Fault, Grants, Site};
+use crate::{DEFAULT, Fault, Grants, Site};
 
 /// How often the epoch advances: a call is looked at again after as many
 /// of these as it has milliseconds left.
@@ -148,6 +148,13 @@ pub(crate) struct State {
     pub(crate) meter: Meter,
     /// What the current call may use.
     budget: Times,
+    /// The site's table prefix, once a statement asked for it.
+    pub(crate) prefix: Option<String>,
+    /// The rows and bytes a statement may answer (`[limits]`).
+    pub(crate) answers: (usize, usize),
+    /// Whether the extension ran a statement, after which `db.delta`
+    /// would wait on the locks it holds (ADR 0025).
+    pub(crate) queried: bool,
     /// Stopped at a wall time ceiling with time of its own left.
     stalled: bool,
 }
@@ -176,6 +183,9 @@ impl State {
             removed_shortcodes: BTreeSet::new(),
             meter: Meter::new(clock),
             budget: Times::default(),
+            prefix: None,
+            answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
+            queried: false,
             stalled: false,
         };
         let mut store = Store::new(engine, state);
@@ -197,6 +207,13 @@ impl State {
         let wall = ticks(left.wall.min(WALL.saturating_sub(whole)));
         self.stalled = wall == 0 && ticks(left.ran) > 0;
         wall.min(ticks(left.ran))
+    }
+}
+
+impl State {
+    /// What is left of the current call's own time.
+    pub(crate) fn time_left(&self) -> Duration {
+        self.budget.less(self.meter.used()).ran
     }
 }
 

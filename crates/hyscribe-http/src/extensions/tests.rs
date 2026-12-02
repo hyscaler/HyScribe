@@ -39,6 +39,11 @@ pub(crate) async fn reads_content() -> Database {
     theme::tests::content_db(include_str!("../../../../reference/reads/content.sql")).await
 }
 
+/// The read session of the scratch database.
+async fn reader() -> hyscribe_db::Db {
+    hyscribe_db::Db::connect(&saves()).await.unwrap()
+}
+
 fn saves() -> Database {
     Database {
         name: "wordpress_saves".into(),
@@ -56,6 +61,7 @@ async fn autoloaded(writer: &Writer, name: &str) -> Option<String> {
 /// written as `get_option()` and its kin do, autoload as asked.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_view_s_calls_commit_each_on_its_own() {
+    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
@@ -68,7 +74,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
     );
     let run = |call: fn(&Live) -> Result<Value, String>| {
         let live = Live(
-            Through::Own(Some(writer.clone()), Handle::current()),
+            Through::Own(Some(writer.clone()), reader.clone(), Handle::current()),
             None,
             Arc::default(),
             Arc::default(),
@@ -181,6 +187,7 @@ fn postarr_fields_are_read_unslashed() {
 /// stop the insert, and `current_time()` reads the site's time zone.
 #[tokio::test(flavor = "multi_thread")]
 async fn posts_and_the_clock_go_through_wordpress_s_functions() {
+    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
@@ -189,7 +196,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let writer = writer.map(Arc::new);
     let live = |writer: Option<Arc<Writer>>| {
         Live(
-            Through::Own(writer, Handle::current()),
+            Through::Own(writer, reader.clone(), Handle::current()),
             None,
             Arc::default(),
             Arc::default(),
@@ -251,13 +258,14 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
 /// functions do, site transients apart, meta of each kind of object.
 #[tokio::test(flavor = "multi_thread")]
 async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
+    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), Handle::current()),
+        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -338,6 +346,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
 /// user agent; without a client, or from an action, it fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_go_through_the_site_s_client() {
+    let reader = reader().await;
     let pages = Arc::new(crate::rest::tests::url_details::Pages::default());
     let client =
         hyscribe_fetch::Client::new(hyscribe_fetch::RootCertStore::empty(), pages, Arc::new(()));
@@ -347,7 +356,7 @@ async fn requests_go_through_the_site_s_client() {
         Handle::current(),
     );
     let live = Live(
-        Through::Own(None, Handle::current()),
+        Through::Own(None, reader.clone(), Handle::current()),
         Some(outbound),
         Arc::default(),
         Arc::default(),
@@ -395,9 +404,10 @@ async fn requests_go_through_the_site_s_client() {
 /// extension's route sets its user, then for that user.
 #[tokio::test(flavor = "multi_thread")]
 async fn auth_answers_for_the_rest_request_s_user() {
+    let reader = reader().await;
     let viewer = Arc::new(Viewer::default());
     let live = Live(
-        Through::Own(None, Handle::current()),
+        Through::Own(None, reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -424,8 +434,9 @@ async fn auth_answers_for_the_rest_request_s_user() {
 /// Without a writer, or over a database it cannot write, a call fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn calls_fail_where_nothing_can_be_written() {
+    let reader = reader().await;
     let read_only = Live(
-        Through::Own(None, Handle::current()),
+        Through::Own(None, reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -443,7 +454,7 @@ async fn calls_fail_where_nothing_can_be_written() {
     };
     let writer = Writer::open(&missing, Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), Handle::current()),
+        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -455,14 +466,14 @@ async fn calls_fail_where_nothing_can_be_written() {
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
-    let reader = Database {
+    let read_user = Database {
         user: "wordpress_read".into(),
         password: hyscribe_config::Secret::new("reference-only"),
         ..fixture_database()
     };
-    let writer = Writer::open(&reader, Mode::Primary).await.unwrap();
+    let writer = Writer::open(&read_user, Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), Handle::current()),
+        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -832,13 +843,14 @@ fn no_entropy() -> std::io::Result<String> {
 
 /// A site over the scratch database, its calls as `theme` and `posting` say.
 async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Live>) {
+    let reader = reader().await;
     hyscribe_testkit::writes::load_default_install(&saves())
         .await
         .unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
     let live = Live(
-        Through::Own(Some(writer.clone()), Handle::current()),
+        Through::Own(Some(writer.clone()), reader.clone(), Handle::current()),
         None,
         Arc::new(theme),
         Arc::default(),
@@ -871,6 +883,7 @@ fn context_get(live: &Live, name: &str, args: &[Value]) -> Result<Value, String>
 /// stored once and again over an empty value. A core scheme is never signed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_s_scheme_signs_under_the_stored_key() {
+    let reader = reader().await;
     let _saves = crate::admin::tests::SAVES.lock().await;
     let (writer, live) = scratch(Theme::new(false), None).await;
     let hash = |scheme: &'static str| {
@@ -912,7 +925,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     assert_eq!(again, php(b"wpcf7_submission", &drawn));
     // Where nothing can be written, nothing is signed.
     let read_only = Live(
-        Through::Own(None, Handle::current()),
+        Through::Own(None, reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -927,7 +940,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     assert_eq!(read_only.context(&call, &|_| false), no_writer);
     // A configured `SECRET_KEY` signs, the option neither read nor stored.
     let configured = Live(
-        Through::Own(None, Handle::current()),
+        Through::Own(None, reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -1068,9 +1081,10 @@ async fn the_locale_is_the_user_s_in_an_action() {
 }
 
 /// The site as [`a_users_meta_shows_as_the_site_shows_its_users`] reads it.
-fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Writer>>) -> Live {
+async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Writer>>) -> Live {
+    let reader = reader().await;
     Live(
-        Through::Own(writer, Handle::current()),
+        Through::Own(writer, reader.clone(), Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -1111,61 +1125,61 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
             shown.collect::<Vec<_>>()
         })
     };
-    let visitor = reading(Viewer::showing(authors), None, writer.clone());
+    let visitor = reading(Viewer::showing(authors), None, writer.clone()).await;
     let answers = shows(visitor, &[1, 701, 0, 702]).await.unwrap();
     assert_eq!(answers, [Ok(true), Ok(false), Ok(false), Ok(false)]);
     let archives = Shown {
         public_users: false,
         author_archives: true,
     };
-    let every = reading(Viewer::showing(archives), None, writer.clone());
+    let every = reading(Viewer::showing(archives), None, writer.clone()).await;
     assert_eq!(shows(every, &[701]).await.unwrap(), [Ok(true)]);
-    let none = reading(Viewer::showing(Shown::default()), None, writer.clone());
+    let none = reading(Viewer::showing(Shown::default()), None, writer.clone()).await;
     assert_eq!(shows(none, &[1]).await.unwrap(), [Ok(false)]);
     // The screen's or the page's user.
     let own = Viewer::showing(authors);
     own.log_in(704, false);
-    let own = reading(own, None, writer.clone());
+    let own = reading(own, None, writer.clone()).await;
     assert_eq!(
         shows(own, &[704, 701]).await.unwrap(),
         [Ok(true), Ok(false)]
     );
     let lister = Viewer::showing(authors);
     lister.log_in(704, true);
-    let lister = reading(lister, None, writer.clone());
+    let lister = reading(lister, None, writer.clone()).await;
     assert_eq!(shows(lister, &[701]).await.unwrap(), [Ok(true)]);
     // The REST route's user, over the screen's.
     let rest = Viewer::showing(authors);
     rest.log_in(701, true);
     rest.set(704, Arc::new(|_: &str, _: &[Value]| false));
-    let rest = reading(rest, None, writer.clone());
+    let rest = reading(rest, None, writer.clone()).await;
     assert_eq!(
         shows(rest, &[704, 701]).await.unwrap(),
         [Ok(true), Ok(false)]
     );
     let listing = Viewer::showing(authors);
     listing.set(704, Arc::new(|cap: &str, _: &[Value]| cap == "list_users"));
-    let listing = reading(listing, None, writer.clone());
+    let listing = reading(listing, None, writer.clone()).await;
     assert_eq!(shows(listing, &[701]).await.unwrap(), [Ok(true)]);
     // An action's acting user: the administrator lists users, the editor not.
-    let administrator = reading(Viewer::showing(authors), Some(posting()), writer.clone());
+    let administrator = reading(Viewer::showing(authors), Some(posting()), writer.clone()).await;
     assert_eq!(shows(administrator, &[701]).await.unwrap(), [Ok(true)]);
     let editor = Posting {
         user: 701,
         ..posting()
     };
-    let editor = reading(Viewer::showing(authors), Some(editor), writer.clone());
+    let editor = reading(Viewer::showing(authors), Some(editor), writer.clone()).await;
     assert_eq!(
         shows(editor, &[701, 704]).await.unwrap(),
         [Ok(true), Ok(false)]
     );
     // Without a writer, the reads fail.
-    let failed = reading(Viewer::showing(authors), Some(posting()), None);
+    let failed = reading(Viewer::showing(authors), Some(posting()), None).await;
     assert_eq!(
         shows(failed, &[701]).await.unwrap(),
         [Err(READ_ONLY.into())]
     );
-    let failed = reading(Viewer::showing(authors), None, None);
+    let failed = reading(Viewer::showing(authors), None, None).await;
     assert_eq!(
         shows(failed, &[701]).await.unwrap(),
         [Err(READ_ONLY.into())]

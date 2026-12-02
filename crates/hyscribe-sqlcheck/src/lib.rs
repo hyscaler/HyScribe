@@ -14,6 +14,9 @@ mod lex;
 mod prepare;
 
 use std::collections::BTreeSet;
+use std::panic::AssertUnwindSafe;
+use std::sync::OnceLock;
+use std::sync::mpsc::{SyncSender, sync_channel};
 
 use sqlparser::ast::Statement;
 
@@ -142,22 +145,95 @@ impl CheckedStatement {
     }
 }
 
+/// What a checked statement answered, as PHP's `mysqli` gives `$wpdb` its
+/// text protocol: each value its text, or `None` for `NULL`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// The column names, as `mysqli_fetch_object()` names its properties.
+    pub columns: Vec<String>,
+    /// The rows, each a value for each column.
+    pub rows: Vec<Vec<Option<Vec<u8>>>>,
+    /// `mysqli_affected_rows()`.
+    pub rows_affected: u64,
+    /// `mysqli_insert_id()`.
+    pub insert_id: u64,
+}
+
+/// Why a checked statement answered no rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unanswered {
+    /// The server's error message, `$wpdb->last_error`: the plugin's.
+    Server(String),
+    /// More rows or bytes than [`Bounds`] lets through.
+    TooLarge,
+    /// Cut at its time limit.
+    TimedOut,
+    /// The host could not run it: no database, or the action has failed.
+    Failed(String),
+}
+
+/// What a statement may take: its time, and its answer's rows and bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// The time it may run, lock waits included.
+    pub time: std::time::Duration,
+    /// The rows it may answer.
+    pub rows: usize,
+    /// The bytes of its values.
+    pub bytes: usize,
+}
+
 /// The stack the checker runs on. The caps bound the tree's depth; this
 /// holds the deepest tree they allow, in an unoptimized build too.
 const STACK: usize = 64 * 1024 * 1024;
 
-/// Checks `query` against `policy` and rebuilds it, on a thread of its own
-/// so its depth never depends on the caller's stack.
-pub fn check(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Refused> {
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
+/// The checks waiting for the worker; a caller past them waits its turn.
+const QUEUE: usize = 64;
+
+/// A check sent to the worker: it answers on its own channel.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The worker's queue, started on first use: one long-lived thread with
+/// the checker's stack, so no statement pays for a thread of its own.
+fn worker() -> Option<&'static SyncSender<Job>> {
+    static WORKER: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
+    let started = WORKER.get_or_init(|| {
+        let (queue, jobs) = sync_channel::<Job>(QUEUE);
+        let spawned = std::thread::Builder::new()
             .name("sqlcheck".into())
             .stack_size(STACK)
-            .spawn_scoped(scope, || checked(policy, query))
-            .ok()
-            .and_then(|worker| worker.join().ok())
-            .unwrap_or(Err(Refused::Invalid("the checker could not run".into())))
-    })
+            .spawn(move || jobs.into_iter().for_each(|job| job()));
+        spawned.ok().map(|_| queue)
+    });
+    started.as_ref()
+}
+
+/// Checks `query` against `policy` and rebuilds it, on the checker's
+/// worker, so its depth never depends on the caller's stack.
+pub fn check(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Refused> {
+    let lists = (
+        policy.own.clone(),
+        policy.read.clone(),
+        policy.write.clone(),
+    );
+    let (prefix, personal, query) = (policy.prefix.to_owned(), policy.personal, query.clone());
+    let (answer, answered) = sync_channel(1);
+    let job: Job = Box::new(move || {
+        let (own, read, write) = &lists;
+        let policy = Policy {
+            prefix: &prefix,
+            own,
+            read,
+            write,
+            personal,
+        };
+        // A panic is a checker bug: the statement is refused and the worker lives on.
+        let checked = std::panic::catch_unwind(AssertUnwindSafe(|| checked(policy, &query)));
+        let _ = answer.send(checked.unwrap_or(Err(Refused::RoundTrip)));
+    });
+    let sent = worker().and_then(|queue| queue.send(job).ok());
+    let checked = sent.and_then(|()| answered.recv().ok());
+    checked.unwrap_or(Err(Refused::Invalid("the checker could not run".into())))
 }
 
 fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Refused> {

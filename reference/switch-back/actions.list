@@ -195,9 +195,9 @@ theme-back	admin	GET	/hs-admin/themes?action=activate&stylesheet=twentytwentyfiv
 theme-back-view	admin	GET	/hs-admin/themes?activated=true	-	-	-	200
 # Plugins (MVP 11.3): the site's own plugin, Hello Dolly, active and missing from HyScribe; the test
 # extension installed (`hyscribe plugin install`), the screen shown, the extension activated beside it,
-# making its own table with dbDelta() as `ext_hooks` asks (ADR 0025).
+# making its own table with dbDelta() and writing its rows as `ext_hooks` asks (ADR 0025).
 plugins-original	-	SQL	UPDATE wp_options SET option_value = 'a:1:{i:0;s:9:"hello.php";}' WHERE option_name = 'active_plugins'	-	-	-	-
-plugin-table	-	SQL	INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'table', 'auto')	-	-	-	-
+plugin-table	-	SQL	INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'rows', 'auto')	-	-	-	-
 plugin-install	-	INSTALL	-	-	-	-	-
 plugins-view	admin	GET	/hs-admin/plugins	-	-	-	200
 plugin-activate	admin	GET	/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=	-	activate-plugin_hyscribe-test/hyscribe-test.php	_wpnonce	302

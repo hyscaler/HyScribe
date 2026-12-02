@@ -167,13 +167,14 @@ async fn reads_go_through_the_read_user() {
 
 /// `wpdb::set_sql_mode()`'s filter, for the expected values.
 fn without_incompatible(modes: &str) -> String {
-    const INCOMPATIBLE: [&str; 6] = [
+    const INCOMPATIBLE: [&str; 7] = [
         "NO_ZERO_DATE",
         "ONLY_FULL_GROUP_BY",
         "STRICT_TRANS_TABLES",
         "STRICT_ALL_TABLES",
         "TRADITIONAL",
         "ANSI",
+        "NO_BACKSLASH_ESCAPES",
     ];
     modes
         .split(',')
@@ -183,22 +184,30 @@ fn without_incompatible(modes: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_writer_takes_wordpress_sql_modes() {
+async fn the_writer_and_the_reader_take_wordpress_sql_modes() {
     let modes = "SELECT @@SESSION.sql_mode";
     let db = Db::connect(&fixture_config()).await.unwrap();
-    let server: String = sqlx::query_scalar(modes).fetch_one(&db.pool).await.unwrap();
+    let global = "SELECT @@GLOBAL.sql_mode";
+    let server: String = sqlx::query_scalar(global)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
     assert!(server.contains("STRICT_TRANS_TABLES"), "{server}");
+    let read: String = sqlx::query_scalar(modes).fetch_one(&db.pool).await.unwrap();
     let writer = writer().await;
     let mut conn = writer.pool.acquire().await.unwrap().detach();
     let session: String = sqlx::query_scalar(modes)
         .fetch_one(&mut conn)
         .await
         .unwrap();
-    assert_eq!(session, without_incompatible(&server));
+    // The driver's own modes are added to the server's, then filtered.
+    assert_eq!(read, session);
+    assert_eq!(session, without_incompatible(&session));
+    assert!(!session.contains("STRICT_TRANS_TABLES"), "{session}");
 
     for set in [
         "SET SESSION sql_mode = 'ANSI,TRADITIONAL,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE'",
-        "SET SESSION sql_mode = 'NO_ZERO_DATE,STRICT_ALL_TABLES'",
+        "SET SESSION sql_mode = 'NO_ZERO_DATE,STRICT_ALL_TABLES,NO_BACKSLASH_ESCAPES'",
         "SET SESSION sql_mode = ''",
     ] {
         sqlx::query(set).execute(&mut conn).await.unwrap();
@@ -1698,9 +1707,9 @@ async fn a_deadlocked_action_runs_nothing_after() {
 }
 
 /// An option another client (PHP WordPress) changes and commits
-/// between the action's read and its write is written over, the last save
-/// winning as in PHP, instead of failing with error 1020 under the snapshot
-/// isolation the fixture's MariaDB has on.
+/// between the action's read and its write is read as committed and
+/// written over, the last save winning as in PHP, instead of failing with
+/// error 1020 under the snapshot isolation the fixture's MariaDB has on.
 #[tokio::test]
 async fn a_row_changed_by_another_client_is_written_over() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -1719,13 +1728,14 @@ async fn a_row_changed_by_another_client_is_written_over() {
     .fetch_one(&writer.pool)
     .await
     .unwrap();
-    assert_eq!(settings, ("REPEATABLE-READ".into(), 1, 0));
+    assert_eq!(settings, ("READ-COMMITTED".into(), 1, 0));
     let mut write = writer.begin().await.unwrap();
-    let cron = write.option_value("cron").await.unwrap();
+    write.option_value("cron").await.unwrap();
     let set = "UPDATE wp_options SET option_value = 'other' WHERE option_name = 'cron'";
     sqlx::query(set).execute(&writer.pool).await.unwrap();
-    // The action still reads what it read, then its save wins.
-    assert_eq!(write.option_value("cron").await.unwrap(), cron);
+    // Each statement reads what is committed, as PHP's do; its save wins.
+    let read = write.option_value("cron").await.unwrap();
+    assert_eq!(read.as_deref(), Some(&b"other"[..]));
     write.update_option("cron", b"action").await.unwrap();
     write.commit().await.unwrap();
     assert_eq!(saved_option(&writer, "cron").await, "action");
@@ -1743,6 +1753,7 @@ async fn a_lost_connection_fails_the_session_setting() {
     let kill = sqlx::query("KILL ?").bind(id);
     kill.execute(&writer.pool).await.unwrap();
     assert!(crate::dialect::last_save_wins(&mut conn).await.is_err());
+    assert!(crate::dialect::read_committed(&mut conn).await.is_err());
     conn.detach();
 }
 

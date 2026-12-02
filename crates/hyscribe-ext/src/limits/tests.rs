@@ -9,6 +9,8 @@ fn defaults_and_their_units() {
     assert_eq!(limits.call(), Duration::from_millis(50));
     assert_eq!(limits.request(), Duration::from_millis(250));
     assert_eq!(limits.memory(), 16 << 20);
+    assert_eq!(limits.db_rows(), 10_000);
+    assert_eq!(limits.db_bytes(), 8 << 20);
 }
 
 #[test]
@@ -30,17 +32,23 @@ fn asks_within_the_ceiling() {
             call_ms: 200,
             request_ms: 1_000,
             memory_mib: 32,
+            ..DEFAULT
         })
     );
-    let edges = [("call_ms", 500), ("request_ms", 250), ("memory_mib", 64)];
-    assert_eq!(
-        Limits::asked(&edges),
-        Ok(Limits {
-            call_ms: 500,
-            request_ms: 250,
-            memory_mib: 64,
-        })
-    );
+    let edges = [
+        ("call_ms", 500),
+        ("request_ms", 250),
+        ("memory_mib", 64),
+        ("db_rows", 100_000),
+        ("db_mib", 32),
+    ];
+    let edged = Limits {
+        request_ms: 250,
+        ..CEILING
+    };
+    assert_eq!(Limits::asked(&edges), Ok(edged));
+    let low = [("db_rows", 10_000), ("db_mib", 8)];
+    assert_eq!(Limits::asked(&low), Ok(DEFAULT));
     assert_eq!(
         Limits::asked(&[("call_ms", 50), ("request_ms", 2_000), ("memory_mib", 16)]),
         Ok(Limits {
@@ -63,6 +71,12 @@ fn refuses_rather_than_clamps() {
     let memory = Some("[limits] memory_mib must be from 16 to 64".to_string());
     assert_eq!(refused("memory_mib", 15), memory);
     assert_eq!(refused("memory_mib", 65), memory);
+    let rows = Some("[limits] db_rows must be from 10000 to 100000".to_string());
+    assert_eq!(refused("db_rows", 9_999), rows);
+    assert_eq!(refused("db_rows", 100_001), rows);
+    let mib = Some("[limits] db_mib must be from 8 to 32".to_string());
+    assert_eq!(refused("db_mib", 7), mib);
+    assert_eq!(refused("db_mib", 33), mib);
     assert_eq!(
         refused("fuel", 1),
         Some("[limits] has no key fuel".to_string())

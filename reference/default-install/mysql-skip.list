@@ -1,0 +1,24 @@
+# Tests the MySQL run leaves out (cargo test -- --exact --skip <name>): each
+# compares with PHP goldens recorded over MariaDB where rows of equal sort
+# keys come back in another order on MySQL, as they do to PHP there. They
+# go once their goldens are also recorded over MySQL.
+admin::media::tests::media_reads_match_php
+admin::tests::media_screens_are_php_s
+extensions::theme::tests::hello_s_tags_answer_as_php
+extensions::theme::tests::twenty_twenty_one_s_tags_answer_as_php
+rest::tests::answers_match_php
+rest::tests::golden::posts_match_php
+tests::child_default_pages_match_php
+tests::child_theme_test_data_pages_match_php
+tests::feeds_match_php
+tests::listed_pages_match_php
+tests::loader_vars_match_php
+tests::pages_match_php
+tests::term_template_matches_php
+tests::theme_test_data_pages_match_php
+tests::twenty_twenty_four_default_pages_match_php
+tests::twenty_twenty_four_theme_test_data_pages_match_php
+tests::twenty_twenty_three_default_pages_match_php
+tests::twenty_twenty_three_theme_test_data_pages_match_php
+tests::twenty_twenty_two_default_pages_match_php
+tests::twenty_twenty_two_theme_test_data_pages_match_php

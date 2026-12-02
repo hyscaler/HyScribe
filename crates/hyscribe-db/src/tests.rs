@@ -4,7 +4,7 @@
 //! start it with `reference/default-install/db.sh up` (CI does).
 
 use super::*;
-use hyscribe_config::Secret;
+use hyscribe_config::{Secret, SslMode};
 use hyscribe_model::{
     CommentQuery, FormatFilter, StatusFilter, Term, TermFilter, TermOrder, TermQuery,
     TimeCondition, User, UserQuery,
@@ -232,10 +232,15 @@ async fn post_lists() {
     };
     assert!(titles(&db, exact("hello")).await.is_empty());
     assert_eq!(titles(&db, exact("hello WORLD!")).await, ["Hello world!"]);
-    // Case-insensitive, in content too, and title matches first.
+    // Case-insensitive, in content too, and title matches first; the two
+    // posts of one date tie, which each engine breaks its own way.
+    let tied = [
+        ["Hello world!", "Sample Page"],
+        ["Sample Page", "Hello world!"],
+    ];
     assert_eq!(
         titles(&db, search(&["WORDPRESS"])).await,
-        ["Hello world!", "Sample Page"]
+        tied[usize::from(hyscribe_testkit::mysql())]
     );
     assert_eq!(
         titles(&db, search(&["sample", "page"])).await,
@@ -684,7 +689,11 @@ async fn errors_are_reported() {
 async fn the_server_names_itself() {
     let db = fixture().await;
     let (version, collation) = db.server().await.unwrap();
-    assert!(version.contains("MariaDB"), "{version}");
+    assert_eq!(
+        version.contains("MariaDB"),
+        !hyscribe_testkit::mysql(),
+        "{version}"
+    );
     assert!(collation.starts_with("utf8mb4_"), "{collation}");
     db.pool.close().await;
     assert!(db.server().await.is_err());
@@ -704,6 +713,56 @@ async fn a_row_without_the_columns_fails_to_decode() {
     let mut c = Columns::new(&row);
     let _ = (c.text("option_name"), c.bytes("option_value"));
     assert!(c.finish(()).is_err());
+}
+
+/// `DB_SSL_MODE` as MySQL's client takes it: TLS when offered or required
+/// without a check, and a certificate checked against `DB_SSL_CA` or, without
+/// it, the public authorities, which never signed the fixture's.
+#[tokio::test]
+async fn tls_modes_check_the_server_as_asked() {
+    let connect = async |ssl_mode, ca: Option<std::path::PathBuf>| {
+        let config = Database {
+            ssl_mode,
+            ssl_ca: ca,
+            ..fixture_config()
+        };
+        Db::connect(&config).await.map(drop)
+    };
+    let ca = Some(hyscribe_testkit::fixture_ca());
+    assert!(connect(SslMode::Preferred, None).await.is_ok());
+    assert!(connect(SslMode::Required, None).await.is_ok());
+    assert!(connect(SslMode::VerifyCa, ca.clone()).await.is_ok());
+    assert!(connect(SslMode::VerifyIdentity, ca).await.is_ok());
+    assert!(connect(SslMode::VerifyCa, None).await.is_err());
+    assert!(connect(SslMode::VerifyIdentity, None).await.is_err());
+    let missing = Some(std::path::PathBuf::from("/nonexistent/ca.pem"));
+    assert!(connect(SslMode::VerifyCa, missing).await.is_err());
+}
+
+/// Integers decode by the type and signedness the server reports, which
+/// MariaDB and MySQL give differently, and one out of range is an error.
+#[tokio::test]
+async fn integers_decode_whatever_type_the_server_reports() {
+    let db = fixture().await;
+    let row = sqlx::query(
+        "SELECT YEAR(MAX(post_date)) AS y, CAST(-1 AS SIGNED) AS minus, \
+         CAST(18446744073709551615 AS UNSIGNED) AS max, SUM(ID) AS total, COUNT(*) AS n, \
+         'x' AS word, NULL AS nothing FROM wp_posts",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(integer::<u32, _>(&row, "y").unwrap(), 2026);
+    assert_eq!(integer::<i64, _>(&row, "minus").unwrap(), -1);
+    let wrapped = integer::<u64, _>(&row, "minus").unwrap_err().to_string();
+    assert!(wrapped.contains("\"minus\": -1 is not a u64"), "{wrapped}");
+    assert_eq!(integer::<u64, _>(&row, "max").unwrap(), u64::MAX);
+    assert!(integer::<i64, _>(&row, "max").is_err());
+    assert_eq!(integer::<u64, _>(&row, "total").unwrap(), 6);
+    assert_eq!(integer::<u8, _>(&row, 4).unwrap(), 3);
+    assert!(integer::<u64, _>(&row, "word").is_err());
+    assert!(integer::<u64, _>(&row, "nothing").is_err());
+    assert!(integer::<u64, _>(&row, "absent").is_err());
 }
 
 /// `has_password`: only protected posts, or only posts without a password.
@@ -1189,11 +1248,13 @@ async fn date_counts_group_published_posts() {
     let november = db.calendar_month(2026, 11, 30).await.unwrap();
     assert_eq!((november.previous, november.next), (Some((2026, 10)), None));
     // A month past 12 makes MariaDB's dates the zero date, as get_calendar()'s
-    // literals do in PHP: nothing before, the first post after.
+    // literals do in PHP: nothing before, the first post after. MySQL refuses
+    // such a literal, so PHP finds no post either side.
     let thirteenth = db.calendar_month(2026, 13, 31).await.unwrap();
+    let after = [Some((2026, 10)), None][usize::from(hyscribe_testkit::mysql())];
     assert_eq!(
         (thirteenth.previous, thirteenth.next, thirteenth.days.len()),
-        (None, Some((2026, 10)), 0)
+        (None, after, 0)
     );
     let september = db.calendar_month(2026, 9, 30).await.unwrap();
     assert_eq!(

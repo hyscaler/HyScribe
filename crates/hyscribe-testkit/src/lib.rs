@@ -348,7 +348,64 @@ pub fn fixture_database() -> hyscribe_config::Database {
         read_password: hyscribe_config::Secret::new(""),
         prefix: hyscribe_config::Prefix::default(),
         charset: "utf8mb4".into(),
+        ssl_mode: hyscribe_config::SslMode::Preferred,
+        ssl_ca: None,
     }
+}
+
+/// The certificate authority of the fixture server's TLS certificate, which
+/// `db.sh up` makes beside its socket.
+pub fn fixture_ca() -> std::path::PathBuf {
+    fixture_socket().with_file_name("ca.pem")
+}
+
+/// Whether the fixture database is MySQL (`HYSCRIBE_DB_ENGINE=mysql`, as
+/// `db.sh` reads it) rather than MariaDB.
+pub fn mysql() -> bool {
+    std::env::var("HYSCRIBE_DB_ENGINE").as_deref() == Ok("mysql")
+}
+
+/// `SHOW CREATE TABLE`'s text in the form MariaDB and MySQL share, when
+/// `mysql` says the server is MySQL: no integer display widths, numeric
+/// defaults unquoted, no column collations and no `DEFAULT NULL`, which
+/// MySQL leaves out of text columns.
+pub fn shared_show_create(text: &str, mysql: bool) -> String {
+    if !mysql {
+        return text.to_string();
+    }
+    let lines = text.lines().map(|line| {
+        let mut line = line.replace(" DEFAULT NULL", "");
+        for kind in ["tinyint", "smallint", "mediumint", "bigint", "int"] {
+            let open = format!(" {kind}(");
+            while let Some(at) = line.find(&open) {
+                let start = at + open.len();
+                let rest = line.get(start..).unwrap_or_default();
+                let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+                if rest.as_bytes().get(digits) != Some(&b')') {
+                    break;
+                }
+                line.replace_range(start - 1..start + digits + 1, "");
+            }
+        }
+        if let Some((head, tail)) = line.split_once(" DEFAULT '") {
+            let digits = tail
+                .bytes()
+                .take_while(|b| b.is_ascii_digit() || *b == b'-');
+            let number = tail.get(..digits.count()).unwrap_or_default();
+            if let Some(after) = tail.get(number.len()..).and_then(|t| t.strip_prefix('\''))
+                && !number.is_empty()
+            {
+                line = format!("{head} DEFAULT {number}{after}");
+            }
+        }
+        if let Some(at) = line.find(" COLLATE ").filter(|_| line.starts_with("  `")) {
+            let name = line.get(at + 9..).unwrap_or_default();
+            let end = at + 9 + name.find([' ', ',']).unwrap_or(name.len());
+            line.replace_range(at..end, "");
+        }
+        line
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The fixture database's Unix socket, which `db.sh up` puts in a folder
@@ -535,12 +592,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn show_create_texts_meet_in_their_shared_form() {
+        let mariadb = "CREATE TABLE `t` (\n  `id` bigint(20) unsigned NOT NULL DEFAULT 0,\n  \
+                       `n` int(11) DEFAULT -1,\n  `w` tinyint(1 NOT NULL,\n  `m` longtext DEFAULT NULL,\n  \
+                       `s` varchar(5) NOT NULL DEFAULT 'a'\n) ENGINE=InnoDB COLLATE=utf8mb4_unicode_520_ci";
+        let mysql = "CREATE TABLE `t` (\n  `id` bigint unsigned NOT NULL DEFAULT '0',\n  \
+                     `n` int DEFAULT '-1',\n  `w` tinyint(1 NOT NULL,\n  \
+                     `m` longtext COLLATE utf8mb4_unicode_520_ci,\n  \
+                     `s` varchar(5) COLLATE utf8mb4_unicode_520_ci NOT NULL DEFAULT 'a'\n\
+                     ) ENGINE=InnoDB COLLATE=utf8mb4_unicode_520_ci";
+        assert_eq!(shared_show_create(mariadb, false), mariadb);
+        assert_eq!(
+            shared_show_create(mariadb, true),
+            shared_show_create(mysql, true)
+        );
+        assert!(
+            shared_show_create(mysql, true).contains("`id` bigint unsigned NOT NULL DEFAULT 0")
+        );
+    }
+
     /// The socket is where `db.sh up` binds it for the fixture's port.
     #[test]
     fn the_socket_is_in_the_port_s_folder() {
         let port = fixture_database().port;
         let folder = std::env::temp_dir().join(format!("hyscribe-db-{port}"));
         assert_eq!(fixture_socket(), folder.join("mysqld.sock"));
+        assert_eq!(fixture_ca(), folder.join("ca.pem"));
     }
 
     #[test]

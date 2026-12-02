@@ -344,7 +344,7 @@ impl<'w> Write<'w> {
         self.rows(query)
             .await?
             .iter()
-            .map(|row| row.try_get::<u64, _>(0).map_err(db_error))
+            .map(|row| crate::integer(row, 0).map_err(db_error))
             .collect()
     }
 
@@ -353,9 +353,7 @@ impl<'w> Write<'w> {
         let row = self
             .statement(async |conn| query.fetch_one(conn).await.map_err(db_error))
             .await?;
-        row.try_get::<i64, _>(0)
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        crate::integer(&row, 0).map_err(db_error)
     }
 
     // Posts.
@@ -1130,7 +1128,7 @@ pub struct CommentFields {
 
 impl CommentFields {
     fn read(row: &crate::Row) -> CommentFields {
-        let number = |name: &str| row.try_get::<u64, _>(name).unwrap_or_default();
+        let number = |name: &str| crate::integer(row, name).unwrap_or_default();
         CommentFields {
             post_id: number("comment_post_ID"),
             author: bytes(row, "comment_author"),
@@ -1140,7 +1138,7 @@ impl CommentFields {
             date: text(row, "comment_date"),
             date_gmt: text(row, "comment_date_gmt"),
             content: bytes(row, "comment_content"),
-            karma: row.try_get::<i64, _>("comment_karma").unwrap_or_default(),
+            karma: crate::integer(row, "comment_karma").unwrap_or_default(),
             approved: text(row, "comment_approved"),
             agent: bytes(row, "comment_agent"),
             comment_type: text(row, "comment_type"),

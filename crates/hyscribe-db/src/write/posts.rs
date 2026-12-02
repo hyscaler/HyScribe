@@ -11,7 +11,7 @@ use hyscribe_model::{Post, PostQuery};
 fn post_fields(row: &Row) -> Result<PostFields, DbError> {
     let mut c = Columns::new(row);
     let post = PostFields {
-        author: c.unsigned("post_author"),
+        author: c.integer::<u64>("post_author"),
         date: c.text("post_date"),
         date_gmt: c.text("post_date_gmt"),
         content: c.bytes("post_content"),
@@ -28,8 +28,8 @@ fn post_fields(row: &Row) -> Result<PostFields, DbError> {
         pinged: c.bytes("pinged"),
         modified: c.text("post_modified"),
         modified_gmt: c.text("post_modified_gmt"),
-        parent: c.unsigned("post_parent"),
-        menu_order: c.signed("menu_order"),
+        parent: c.integer::<u64>("post_parent"),
+        menu_order: c.integer::<i64>("menu_order"),
         mime_type: c.text("post_mime_type"),
         guid: c.bytes("guid"),
     };
@@ -195,7 +195,7 @@ impl Write<'_> {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let comment = (c.unsigned("comment_ID"), c.text("comment_approved"));
+                let comment = (c.integer::<u64>("comment_ID"), c.text("comment_approved"));
                 c.finish(comment)
             })
             .collect()

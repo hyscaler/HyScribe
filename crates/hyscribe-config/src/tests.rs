@@ -47,6 +47,8 @@ fn defaults_are_safe() {
                 read_password: Secret::new(""),
                 prefix: Prefix("wp_".into()),
                 charset: "utf8mb4".into(),
+                ssl_mode: SslMode::Preferred,
+                ssl_ca: None,
             },
             server: Server {
                 bind_host: IpAddr::from([127, 0, 0, 1]),
@@ -494,6 +496,47 @@ fn empty_values_count_as_unset() {
     );
 }
 
+/// `DB_SSL_MODE` as MySQL's client takes it, a CA alone asking for it to
+/// be checked, and a CA no mode checks refused.
+#[test]
+fn database_tls_modes() {
+    let tls = |pairs: &[(&str, &str)]| {
+        from_map(&with(pairs)).map(|config| (config.database.ssl_mode, config.database.ssl_ca))
+    };
+    let ca = Some(PathBuf::from("/etc/ca.pem"));
+    assert_eq!(tls(&[]), Ok((SslMode::Preferred, None)));
+    for (mode, expected) in [
+        ("preferred", SslMode::Preferred),
+        ("required", SslMode::Required),
+        ("verify-ca", SslMode::VerifyCa),
+        ("verify-identity", SslMode::VerifyIdentity),
+    ] {
+        assert_eq!(
+            tls(&[("DB_SSL_MODE", mode)]),
+            Ok((expected, None)),
+            "{mode}"
+        );
+    }
+    assert_eq!(
+        tls(&[("DB_SSL_CA", "/etc/ca.pem")]),
+        Ok((SslMode::VerifyCa, ca.clone()))
+    );
+    let identity = [
+        ("DB_SSL_CA", "/etc/ca.pem"),
+        ("DB_SSL_MODE", "verify-identity"),
+    ];
+    assert_eq!(tls(&identity), Ok((SslMode::VerifyIdentity, ca)));
+    for mode in ["preferred", "required"] {
+        assert_eq!(
+            tls(&[("DB_SSL_CA", "/etc/ca.pem"), ("DB_SSL_MODE", mode)]),
+            Err(ConfigError::Invalid {
+                key: "DB_SSL_CA",
+                reason: "is checked only with DB_SSL_MODE verify-ca or verify-identity".into(),
+            })
+        );
+    }
+}
+
 const MAIL_FROM: &str = "must be one address, such as wordpress@example.com";
 
 #[test]
@@ -506,6 +549,11 @@ fn rejects_bad_values() {
         ("BEHIND_PROXY", "maybe", "must be true or false"),
         ("DB_READ_PASSWORD", "hunter3", "is set without DB_READ_USER"),
         ("MODE", "write", "must be shadow or primary"),
+        (
+            "DB_SSL_MODE",
+            "disabled",
+            "must be preferred, required, verify-ca or verify-identity",
+        ),
         ("SMTP_TLS", "ssl", "must be starttls, tls or none"),
         ("SMTP_PORT", "0", "must be a port number from 1 to 65535"),
         ("SMTP_PASSWORD", "pw", "is set without SMTP_USER"),

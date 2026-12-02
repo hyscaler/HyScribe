@@ -25,7 +25,7 @@
 # takes one job at a time, and what a job starts on its machine is its own
 # by name: its containers and network carry the run's id and the job's own
 # name (a coverage shard's number too), and no two jobs (or workflows)
-# share a fixture port (coverage shards 28981 to 28984, package 28992,
+# share a fixture port (coverage shards 28981 to 28984, mysql 28999, package 28992,
 # release 28993, switch-back 28994 with PHP on 8094, screenshots 28995 and 28996,
 # switch-back-ttd 28997 with PHP on 8097, the image job 28998), so only a
 # leftover could collide, and every job removes its containers when it ends,
@@ -39,7 +39,7 @@
 # The windows job does the same on a GitHub-hosted Windows runner, in Git
 # for Windows's bash, for x86_64-pc-windows-msvc, and also runs the Windows
 # test of hyscribe-http, whose other tests need the database.
-# The full suite (the PHP and MariaDB oracle, coverage, the switch-back
+# The full suite (the PHP and MariaDB oracle, coverage, the suite over MySQL, the switch-back
 # suite, the screenshots, fuzzing) runs on Linux only.
 #
 # For a release tag, the release builds (release.yml) start with the gates,
@@ -201,6 +201,77 @@ jobs:
         with:
           name: coverage
           path: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/target/lcov.info
+
+  mysql:
+    # The whole suite over MySQL 8.4, beside the coverage job's MariaDB run:
+    # both engines are supported as equals. The tests named in
+    # reference/default-install/mysql-skip.list compare with PHP goldens
+    # recorded over MariaDB where MySQL breaks ties of equal rows its own way.
+    runs-on: [self-hosted, hyscribe]
+    container:
+      image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
+      env:
+        CARGO_HOME: /cache/cargo
+        CARGO_BUILD_JOBS: "12"
+        RUST_TEST_THREADS: "12"
+        SCCACHE_DIR: /cache/sccache
+        SCCACHE_CACHE_SIZE: 10G
+        DOCKER_HOST: unix://${{ vars.HYSCRIBE_CI_DOCKER }}
+        TMPDIR: ${{ vars.HYSCRIBE_CI_WORK }}/_ci-tmp
+      volumes:
+        - ${{ vars.HYSCRIBE_CI_DOCKER }}:${{ vars.HYSCRIBE_CI_DOCKER }}
+        - ${{ vars.HYSCRIBE_CI_WORK }}:${{ vars.HYSCRIBE_CI_WORK }}
+        - hyscribe-cargo:/cache/cargo
+        - hyscribe-sccache:/cache/sccache
+        - ${{ vars.HYSCRIBE_CI_FIXTURES }}:${{ vars.HYSCRIBE_CI_FIXTURES }}:ro
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
+    timeout-minutes: 90
+    env:
+      HYSCRIBE_DB_CONTAINER: ci-mysql-db-${{ github.run_id }}
+      HYSCRIBE_REF_NETWORK: ci-mysql-ref-${{ github.run_id }}
+      HYSCRIBE_DB_ENGINE: mysql
+      HYSCRIBE_DB_PORT: "28999"
+      HYSCRIBE_TEST_DB_PORT: "28999"
+      HYSCRIBE_CI_FIXTURES: ${{ vars.HYSCRIBE_CI_FIXTURES }}
+      # The fixture database takes a few test connections at a time.
+      RUST_TEST_THREADS: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools (system packages, cargo tools from the cache volume)
+        env:
+          RUSTC_WRAPPER: ""
+        run: |
+          mkdir -p "$TMPDIR"
+          scripts/ci-setup.sh sccache@0.19.0
+      - run: scripts/ci-as-user.sh prepare
+      - name: Theme Test Data fixture, the one the goldens were recorded on
+        # A rebuilt fixture differs in its install dates, so the goldens'
+        # hashes need this one, supplied through HYSCRIBE_CI_FIXTURES (the
+        # data has no licence, so it is never committed).
+        # reference/theme-test-data/build.sh makes a new one.
+        run: |
+          mkdir -p target/fixtures
+          ln -sfn "$HYSCRIBE_CI_FIXTURES/theme-test-data" target/fixtures/theme-test-data
+          test -f target/fixtures/theme-test-data/7.1.3/database.sql
+      - name: Default install fixture in MySQL
+        run: |
+          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" 28999=db:3306
+          reference/default-install/db.sh up
+      - name: Tests
+        run: |
+          skips=()
+          while read -r test; do
+            case $test in ''|'#'*) ;; *) skips+=(--skip "$test") ;; esac
+          done < reference/default-install/mysql-skip.list
+          scripts/ci-as-user.sh cargo test --workspace -- --exact "${skips[@]}"
+      - name: Remove the fixture containers
+        if: always()
+        run: |
+          reference/default-install/db.sh down || true
+          scripts/ci-net.sh down "$HYSCRIBE_REF_NETWORK"
 
   fuzz:
     # With the tests, the longest job: listed early so it starts early.
@@ -670,7 +741,7 @@ jobs:
     # The publication, for a tag: only once every gate above and the release
     # builds have passed. By hand it is a rehearsal that attests and
     # publishes nothing.
-    needs: [checks, coverage, coverage-report, package, switch-back-default, switch-back-ttd, screenshots, fuzz, macos, windows, release-build]
+    needs: [checks, coverage, coverage-report, mysql, package, switch-back-default, switch-back-ttd, screenshots, fuzz, macos, windows, release-build]
     if: >-
       ${{ !cancelled()
       && !contains(needs.*.result, 'failure')

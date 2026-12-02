@@ -708,10 +708,19 @@ fn options(db: &hyscribe_config::Database) -> MySqlConnectOptions {
 pub async fn load_default_install(db: &hyscribe_config::Database) -> Result<(), sqlx::Error> {
     let mut conn = MySqlConnection::connect_with(&options(db)).await?;
     let dump = include_str!("../../../fixtures/default-install/7.1.3/database.sql");
-    sqlx::raw_sql(sqlx::AssertSqlSafe(dump))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(portable(dump)))
         .execute(&mut conn)
         .await?;
     Ok(())
+}
+
+/// A MariaDB dump without its MariaDB only lines (`/*M!...*/;`), which MySQL
+/// reads as empty statements.
+fn portable(dump: &str) -> String {
+    dump.lines()
+        .filter(|line| !line.starts_with("/*M!"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Where `reference/theme-test-data/build.sh` leaves the Theme Test Data
@@ -731,7 +740,7 @@ pub async fn load_theme_test_data(
 ) -> Result<(), sqlx::Error> {
     let ties = include_str!("../../../reference/pages/ttd-ties.sql");
     let mut conn = MySqlConnection::connect_with(&options(db)).await?;
-    sqlx::raw_sql(sqlx::AssertSqlSafe([dump, ties].concat()))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(portable(&[dump, ties].concat())))
         .execute(&mut conn)
         .await?;
     Ok(())

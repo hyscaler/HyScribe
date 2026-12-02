@@ -96,6 +96,8 @@ pub(super) trait Acting: ActionSite {
     fn settle_files(&self, _committed: bool) {}
     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
+    /// The extensions' database accounts, where the site makes them.
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
 }
 
 /// An answer once the action's mails were sent: changed only by mails it
@@ -143,6 +145,9 @@ impl Acting for Admin<'_> {
     }
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         self.site.extensions.as_deref()
+    }
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+        self.site.accounts.as_deref()
     }
     fn settle_files(&self, committed: bool) {
         let files = std::mem::take(&mut *self.files.borrow_mut());

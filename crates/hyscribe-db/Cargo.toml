@@ -15,6 +15,8 @@ futures-util = { version = "0.3", default-features = false }
 hyscribe-config.workspace = true
 hyscribe-model.workspace = true
 hyscribe-sqlcheck.workspace = true
+# Extensions' account names (ADR 0025).
+sha2.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio"] }
 tokio = { version = "1", features = ["time"] }
 

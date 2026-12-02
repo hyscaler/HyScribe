@@ -194,6 +194,7 @@ impl Site for Empty {
     }
     fn statement(
         &self,
+        _: &str,
         _: &hyscribe_ext::sql::CheckedStatement,
         _: hyscribe_ext::sql::Bounds,
     ) -> Result<hyscribe_ext::sql::Answer, hyscribe_ext::sql::Unanswered> {

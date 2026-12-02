@@ -402,14 +402,21 @@ fn delete_plugin(
         hyscribe_ext::manifest::since(&found.manifest.sdk, hyscribe_ext::manifest::DATABASE)
     };
     let active = || active_plugins(&configured(home, env)?);
-    if let Some(found) = installed.as_ref().filter(schema).filter(|_| !keep_data) {
+    if let Some(found) = installed.as_ref().filter(schema) {
+        let config = configured(home, env)?;
         let prefix = format!("{id}/");
-        if active()?.iter().any(|file| file.starts_with(&prefix)) {
+        if active_plugins(&config)?
+            .iter()
+            .any(|file| file.starts_with(&prefix))
+        {
             return Err(format!(
                 "{id} is active: deactivate it from the Plugins screen first; nothing was changed"
             ));
         }
-        configured(home, env).and_then(|config| uninstall(&config, home, found))?;
+        if !keep_data {
+            uninstall(&config, home, found)?;
+        }
+        drop_account(&config, id)?;
     }
     let deleted = hyscribe_ext::installed::delete((&folders.0, &folders.1), id, &active)?;
     Ok(format!(
@@ -444,6 +451,26 @@ fn uninstall(
         })
     });
     ran.map_err(|why| format!("cannot run {id}'s uninstall: {why}{keep}"))
+}
+
+/// Drops the extension `id`'s database account where the main account may
+/// (ADR 0025); one that cannot be dropped stays unused, as its password went
+/// with the service that made it.
+fn drop_account(config: &hyscribe_config::Config, id: &str) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(failed("cannot start the runtime".into()));
+    runtime.and_then(|runtime| {
+        runtime.block_on(async {
+            let sink = &mut std::io::sink();
+            let writer = open_writer(&config.database, config.mode, sink).await?;
+            if let Some(accounts) = extension_accounts(config, writer.as_ref(), sink).await? {
+                let _ = accounts.remove(id).await;
+            }
+            Ok(())
+        })
+    })
 }
 
 /// The files `active_plugins` names, read from the database.
@@ -631,6 +658,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 .await
                 .map_err(|err| format!("cannot connect to the database: {err}"))?;
             let writer = open_writer(&config.database, config.mode, out).await?;
+            let accounts = extension_accounts(&config, writer.as_ref(), out).await?;
             let site =
                 hyscribe_http::Site::load(db, config.home_url.clone(), config.site_url.clone())
                     .await
@@ -653,6 +681,8 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                     .with_extensions(&home.join("plugins"), &home.join("themes"))
                     .with_registry(&home.join("registry"), signed::roots())
                     .with_writer(writer);
+            let (site, unmade) = site.with_accounts(accounts).await;
+            let _ = write!(out, "{unmade}");
             let fetch = config.http_outbound.then(outbound);
             let fetching = outbound_line(fetch.as_ref());
             let site = site
@@ -740,6 +770,51 @@ async fn open_writer<W: Write + ?Sized>(
         }
     }
     Ok(writer)
+}
+
+/// The extensions' database accounts `DB_EXTENSION_USERS` asks for (ADR
+/// 0025), made by the main account's `writer`: none when it is off, in
+/// shadow mode, or where the main account may not make them, which `auto`
+/// logs to `out` and `on` refuses.
+async fn extension_accounts<W: Write + ?Sized>(
+    config: &hyscribe_config::Config,
+    writer: Option<&hyscribe_db::Writer>,
+    out: &mut W,
+) -> Result<Option<hyscribe_db::Accounts>, String> {
+    use hyscribe_config::ExtensionUsers;
+    let database = &config.database;
+    let (found, why) = match (config.extension_users, writer) {
+        (ExtensionUsers::Off, _) => return Ok(None),
+        (_, Some(writer)) => (
+            match writer.accounts(database).await {
+                Some(accounts) => {
+                    let probe = hyscribe_auth::generate_password(64, false);
+                    accounts.logging_in(probe).await
+                }
+                None => None,
+            },
+            format!(
+                "{} may not create users and grant SELECT, INSERT, UPDATE and DELETE on {}, \
+                 or an account it makes cannot log in",
+                database.user, database.name
+            ),
+        ),
+        (_, None) => (None, "shadow mode makes none".to_string()),
+    };
+    match (found, config.extension_users) {
+        (Some(accounts), _) => {
+            let _ = writeln!(out, "extension database accounts: on");
+            Ok(Some(accounts))
+        }
+        (None, ExtensionUsers::On) => Err(format!("DB_EXTENSION_USERS is on, but {why}")),
+        (None, _) => {
+            let _ = writeln!(
+                out,
+                "extension database accounts: off, as {why}; the checker alone guards extensions' statements"
+            );
+            Ok(None)
+        }
+    }
 }
 
 /// One log written by the service's tasks, a call at a time, so their

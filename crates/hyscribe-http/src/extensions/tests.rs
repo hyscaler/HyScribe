@@ -74,7 +74,12 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
     );
     let run = |call: fn(&Live) -> Result<Value, String>| {
         let live = Live(
-            Through::Own(Some(writer.clone()), reader.clone(), Handle::current()),
+            Through::Own(
+                Some(writer.clone()),
+                reader.clone(),
+                None,
+                Handle::current(),
+            ),
             None,
             Arc::default(),
             Arc::default(),
@@ -196,7 +201,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let writer = writer.map(Arc::new);
     let live = |writer: Option<Arc<Writer>>| {
         Live(
-            Through::Own(writer, reader.clone(), Handle::current()),
+            Through::Own(writer, reader.clone(), None, Handle::current()),
             None,
             Arc::default(),
             Arc::default(),
@@ -265,7 +270,12 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         .unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
+        Through::Own(
+            writer.map(Arc::new),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::default(),
         Arc::default(),
@@ -356,7 +366,7 @@ async fn requests_go_through_the_site_s_client() {
         Handle::current(),
     );
     let live = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         Some(outbound),
         Arc::default(),
         Arc::default(),
@@ -407,7 +417,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
     let reader = reader().await;
     let viewer = Arc::new(Viewer::default());
     let live = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -436,7 +446,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
 async fn calls_fail_where_nothing_can_be_written() {
     let reader = reader().await;
     let read_only = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -454,7 +464,12 @@ async fn calls_fail_where_nothing_can_be_written() {
     };
     let writer = Writer::open(&missing, Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
+        Through::Own(
+            writer.map(Arc::new),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::default(),
         Arc::default(),
@@ -473,7 +488,12 @@ async fn calls_fail_where_nothing_can_be_written() {
     };
     let writer = Writer::open(&read_user, Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
+        Through::Own(
+            writer.map(Arc::new),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::default(),
         Arc::default(),
@@ -850,7 +870,12 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
     let live = Live(
-        Through::Own(Some(writer.clone()), reader.clone(), Handle::current()),
+        Through::Own(
+            Some(writer.clone()),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::new(theme),
         Arc::default(),
@@ -925,7 +950,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     assert_eq!(again, php(b"wpcf7_submission", &drawn));
     // Where nothing can be written, nothing is signed.
     let read_only = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -940,7 +965,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     assert_eq!(read_only.context(&call, &|_| false), no_writer);
     // A configured `SECRET_KEY` signs, the option neither read nor stored.
     let configured = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -1084,7 +1109,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
 async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Writer>>) -> Live {
     let reader = reader().await;
     Live(
-        Through::Own(writer, reader.clone(), Handle::current()),
+        Through::Own(writer, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),

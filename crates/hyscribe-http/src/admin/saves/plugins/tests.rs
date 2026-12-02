@@ -2384,3 +2384,173 @@ async fn the_extension_s_statements_run_end_to_end() {
     }
     raw_sql(&config, "DROP TABLE wp_ext_log; DROP TABLE wp_ext_fields").await;
 }
+
+/// ADR 0025's database account per extension, end to end: made at
+/// activation for the grants approved, a page view's statements run as it
+/// (a grant taken from it by hand is the server's refusal), made again when
+/// a changed grant is approved and at every start, dropped at deactivation
+/// and by a start that finds the extension inactive; one that cannot be
+/// made stops the activation, and the statements fail closed without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_account_holds_its_grants() {
+    use crate::admin::tests::{SAVES, location, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        ..config.clone()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "DROP TABLE IF EXISTS wp_ext_log; \
+         INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'rows')",
+    )
+    .await;
+    let writer = Writer::open(&root, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let accounts = writer.as_ref().unwrap().accounts(&root).await.unwrap();
+    let name = accounts.name("hyscribe-test");
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let (site, unmade) = site.with_accounts(Some(accounts)).await;
+    assert_eq!(unmade, "");
+    let mut site = std::sync::Arc::new(site);
+    let act = async |site: &std::sync::Arc<crate::Site>, action: &str| {
+        let nonce = session_nonce(site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        live(site, &uri, &cookies).await
+    };
+    let done =
+        |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
+    let sql = async |site: &std::sync::Arc<crate::Site>, query: &str| {
+        let now = site.reloaded().await.unwrap();
+        let running = crate::extensions::request(&now, false).unwrap();
+        let query = Value::String(query.as_bytes().to_vec());
+        let answered =
+            tokio::task::spawn_blocking(move || running.request.filter("ext_sql", query, &[]));
+        String::from_utf8(answered.await.unwrap().to_php_string()).unwrap()
+    };
+    let users = format!("SELECT COUNT(*) FROM mysql.user WHERE User = '{name}'");
+    let exists = async || rows_of(&root, &users).await == [[Some("1".to_string())]];
+    let grants = async || {
+        let granted = format!(
+            "SELECT TABLE_NAME, PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES \
+             WHERE GRANTEE = '''{name}''@''%''' ORDER BY 1, 2"
+        );
+        let rows = rows_of(&root, &granted).await;
+        let row = |row: &Vec<Option<String>>| row.iter().flatten().cloned().collect::<Vec<_>>();
+        rows.iter()
+            .map(row)
+            .map(|row| row.join(" "))
+            .collect::<Vec<_>>()
+    };
+    // `ext_fields`, written, is not there yet.
+    let own = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"];
+    let mut whole = vec!["wp_comments SELECT".to_string()];
+    whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
+    whole.push("wp_posts SELECT".to_string());
+
+    assert_eq!(location(&act(&site, "activate").await), done("activate"));
+    assert!(exists().await);
+    assert_eq!(grants().await, whole);
+    let post = "SELECT ID FROM wp_posts WHERE ID = 1";
+    assert!(sql(&site, post).await.contains("rows=[[Some(\"1\")]]"));
+    let deleted = sql(&site, "DELETE FROM wp_ext_log WHERE id = 3").await;
+    assert!(deleted.contains("affected=1"), "{deleted}");
+    // DDL, the main account's.
+    let emptied = sql(&site, "TRUNCATE wp_ext_log").await;
+    assert!(emptied.contains("error=\"\""), "{emptied}");
+    let left = rows_of(&config, "SELECT COUNT(*) FROM wp_ext_log").await;
+    assert_eq!(left, [[Some("0".to_string())]]);
+    raw_sql(
+        &root,
+        &format!("REVOKE SELECT ON wp_posts FROM '{name}'@'%'"),
+    )
+    .await;
+    let refused = sql(&site, post).await;
+    let denied = format!("SELECT command denied to user '{name}'@");
+    assert!(refused.contains(&denied), "{refused}");
+    // A start makes it again, with its grants.
+    let writer = site.writer().unwrap();
+    let restarted = site.reloaded().await.unwrap();
+    let (restarted, unmade) = restarted.with_accounts(writer.accounts(&root).await).await;
+    assert_eq!(unmade, "");
+    site = std::sync::Arc::new(restarted);
+    assert!(sql(&site, post).await.contains("rows=[[Some(\"1\")]]"));
+    // A changed grant, approved at the next activation.
+    let folder = plugins.path().join("hyscribe-test");
+    let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
+    let narrowed = manifest.replace("read = [\"posts\", \"comments\"]", "read = [\"posts\"]");
+    std::fs::write(folder.join("hyscribe.ext.toml"), narrowed).unwrap();
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'none' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    assert_eq!(location(&act(&site, "activate").await), done("activate"));
+    whole.remove(0);
+    assert_eq!(grants().await, whole);
+    assert_eq!(
+        location(&act(&site, "deactivate").await),
+        done("deactivate")
+    );
+    assert!(!exists().await);
+    // A start drops the account of an extension it finds inactive.
+    raw_sql(
+        &root,
+        &format!("CREATE USER '{name}'@'%' IDENTIFIED BY 'x'"),
+    )
+    .await;
+    let reloaded = site.reloaded().await.unwrap();
+    let (reloaded, unmade) = reloaded.with_accounts(writer.accounts(&root).await).await;
+    assert_eq!(unmade, "");
+    site = std::sync::Arc::new(reloaded);
+    assert!(!exists().await);
+    // Accounts that cannot log in: the activation stops, and a start leaves
+    // the extension's statements failing.
+    let unreachable = hyscribe_config::Database {
+        port: 1,
+        ..root.clone()
+    };
+    let failing = site.reloaded().await.unwrap();
+    let (failing, _) = failing
+        .with_accounts(writer.accounts(&unreachable).await)
+        .await;
+    let failing = std::sync::Arc::new(failing);
+    let stopped = page_of(act(&failing, "activate").await).await;
+    assert!(stopped.contains(NO_ACCOUNT), "{stopped}");
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+         WHERE option_name = 'active_plugins'",
+    )
+    .await;
+    installed::approve(&installed::list(plugins.path()).remove(0)).unwrap();
+    let failing = site.reloaded().await.unwrap();
+    let (failing, unmade) = failing
+        .with_accounts(writer.accounts(&unreachable).await)
+        .await;
+    assert!(
+        unmade.starts_with("extension hyscribe-test: no database account: "),
+        "{unmade}"
+    );
+    let failing = std::sync::Arc::new(failing);
+    let closed = sql(&failing, post).await;
+    assert!(
+        closed.contains("the extension has no database account"),
+        "{closed}"
+    );
+    assert!(!exists().await);
+    raw_sql(&config, "DROP TABLE wp_ext_log").await;
+}

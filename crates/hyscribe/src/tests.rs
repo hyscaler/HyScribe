@@ -735,6 +735,15 @@ fn start_reports_what_stops_it_serving() {
         "{}",
         output.err
     );
+    let refused = [("MODE", "primary"), ("DB_EXTENSION_USERS", "on")];
+    let output = start(&refused, home.path());
+    assert!(
+        output
+            .err
+            .starts_with("error: DB_EXTENSION_USERS is on, but wordpress may not"),
+        "{}",
+        output.err
+    );
     let output = start(&[("DB_PREFIX", "missing_")], home.path());
     assert!(
         output
@@ -1961,4 +1970,138 @@ fn registry_flags_are_read() {
     }
     .allow(false);
     assert!(!(none.downgrade || none.new_grants || none.replace_local));
+}
+
+/// `DB_EXTENSION_USERS` (ADR 0025): `off` makes no accounts; `auto` makes
+/// them where the main account may, else logs that the checker alone
+/// guards; `on` refuses to start where it may not, shadow mode included.
+#[test]
+fn db_extension_users_decides_the_accounts() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let made = async |pairs: &[(&str, &str)]| {
+        let mut values: HashMap<String, String> = fixture_db()
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        values.extend(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let config = hyscribe_config::from_map(&values).unwrap();
+        let writer = hyscribe_db::Writer::open(&config.database, config.mode).await;
+        let writer = writer.unwrap();
+        let mut out = Vec::new();
+        let accounts = extension_accounts(&config, writer.as_ref(), &mut out).await;
+        let accounts = accounts.map(|accounts| accounts.is_some());
+        (accounts, String::from_utf8(out).unwrap())
+    };
+    let root = [
+        ("DB_USER", "root"),
+        ("DB_PASSWORD", "reference-only"),
+        ("MODE", "primary"),
+    ];
+    let guarded = "the checker alone guards extensions' statements\n";
+    let may_not = "wordpress may not create users and grant SELECT, INSERT, UPDATE and DELETE on \
+         wordpress, or an account it makes cannot log in";
+    runtime.block_on(async {
+        let on = made(&root).await;
+        assert_eq!(on, (Ok(true), "extension database accounts: on\n".into()));
+        let off = made(&[root[0], root[1], root[2], ("DB_EXTENSION_USERS", "off")]).await;
+        assert_eq!(off, (Ok(false), String::new()));
+        let auto = made(&[("MODE", "primary")]).await;
+        let line = format!("extension database accounts: off, as {may_not}; {guarded}");
+        assert_eq!(auto, (Ok(false), line));
+        let shadow = made(&[]).await;
+        let line =
+            format!("extension database accounts: off, as shadow mode makes none; {guarded}");
+        assert_eq!(shadow, (Ok(false), line));
+        let refused = made(&[("MODE", "primary"), ("DB_EXTENSION_USERS", "on")]).await;
+        let why = format!("DB_EXTENSION_USERS is on, but {may_not}");
+        assert_eq!(refused, (Err(why), String::new()));
+        let refused = made(&[("DB_EXTENSION_USERS", "on")]).await;
+        let why = "DB_EXTENSION_USERS is on, but shadow mode makes none".to_string();
+        assert_eq!(refused, (Err(why), String::new()));
+    });
+}
+
+/// `plugin delete` drops the extension's database account where the main
+/// account may (ADR 0025), with `--keep-data` too.
+#[test]
+fn plugin_delete_drops_the_account() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    saves_with(&["DELETE FROM wp_options WHERE option_name = 'active_plugins'".to_string()]);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home);
+    assert_eq!(installed.code, 0);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let root = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let posts = ["posts".to_string()];
+    let name = runtime.block_on(async {
+        let writer = hyscribe_db::Writer::open(&root, Mode::Primary).await;
+        let accounts = writer.unwrap().unwrap().accounts(&root).await.unwrap();
+        let granted = accounts.grant("hyscribe-test", Ok("p".into()), (&[], &posts, &[]));
+        granted.await.unwrap();
+        accounts.name("hyscribe-test")
+    });
+    let logs_in = || {
+        let account = hyscribe_config::Database {
+            user: name.clone(),
+            password: hyscribe_config::Secret::new("p"),
+            ..root.clone()
+        };
+        runtime.block_on(hyscribe_db::Db::connect(&account)).is_ok()
+    };
+    assert!(logs_in());
+    let mut env = site_env(home);
+    let pairs = [
+        ("DB_NAME", "wordpress_saves"),
+        ("DB_USER", "root"),
+        ("DB_PASSWORD", "reference-only"),
+        ("MODE", "primary"),
+    ];
+    env.extend(pairs.map(|(k, v)| (k.to_string(), v.to_string())));
+    let args = ["plugin", "delete", "hyscribe-test", "--keep-data"];
+    let delete = |extra: &[(&str, &str)]| {
+        let mut env = env.clone();
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        run_as(&args, env, home, USER, child_server())
+    };
+    // The reads' user reads `active_plugins`; the main user does not connect.
+    let unopened = delete(&[
+        ("DB_READ_USER", "wordpress"),
+        ("DB_READ_PASSWORD", "reference-only"),
+        ("DB_PASSWORD", "wrong"),
+    ]);
+    assert!(
+        unopened.err.contains("cannot open the writer: "),
+        "{}",
+        unopened.err
+    );
+    let refused = delete(&[("DB_USER", "wordpress"), ("DB_EXTENSION_USERS", "on")]);
+    assert!(
+        refused.err.contains("DB_EXTENSION_USERS is on, but"),
+        "{}",
+        refused.err
+    );
+    assert!(logs_in());
+    let deleted = delete(&[]);
+    assert_eq!((deleted.code, deleted.err.as_str()), (0, ""));
+    assert!(!logs_in());
 }

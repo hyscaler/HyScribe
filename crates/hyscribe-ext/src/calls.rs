@@ -1038,7 +1038,7 @@ fn query_db(
     };
     state.queried = true;
     let began = state.meter.wall();
-    let answer = site.statement(&checked, bounds);
+    let answer = site.statement(&state.slug, &checked, bounds);
     state.meter.charge(state.meter.wall().saturating_sub(began));
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));

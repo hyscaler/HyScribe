@@ -2615,6 +2615,7 @@ impl Sql {
 #[cfg(test)]
 mod tests;
 
+mod accounts;
 pub mod delta;
 mod dialect;
 mod install;
@@ -2622,6 +2623,7 @@ mod people;
 mod statement;
 mod write;
 
+pub use accounts::Accounts;
 pub use install::{Installer, Rows};
 pub use statement::Column;
 pub use write::{

@@ -93,6 +93,9 @@ pub(crate) enum Access {
     /// One writable connection that gives up on a lock another holds after
     /// ten seconds, for creating a site's tables (ADR 0021).
     Install,
+    /// An extension's own account (ADR 0025): a writer's session, at most
+    /// two connections, each closed after a minute idle.
+    Account,
 }
 
 /// `wpdb::set_sql_mode()`'s statement, as a literal, so another can follow
@@ -186,8 +189,14 @@ impl Dialect for MySql {
         MySqlPoolOptions::new()
             .max_connections(match access {
                 Access::Install => 1,
+                Access::Account => 2,
                 _ => 8,
             })
+            // Ten minutes, `sqlx`'s default, but for an account's pool.
+            .idle_timeout(std::time::Duration::from_secs(match access {
+                Access::Account => 60,
+                _ => 600,
+            }))
             // Report an unreachable database soon instead of retrying for 30s.
             .acquire_timeout(std::time::Duration::from_secs(5))
             .after_connect(move |conn, _| {
@@ -195,12 +204,12 @@ impl Dialect for MySql {
                     // `raw_sql()`, which takes the install session's two statements.
                     let set = conn.execute(sqlx::raw_sql(match access {
                         Access::Read => READ_SESSION,
-                        Access::Write => WORDPRESS_SQL_MODE,
+                        Access::Write | Access::Account => WORDPRESS_SQL_MODE,
                         Access::Install => INSTALL_SESSION,
                     }));
                     let set = set.await;
                     match (set, access) {
-                        (Ok(_), Access::Write) => last_save_wins(conn).await,
+                        (Ok(_), Access::Write | Access::Account) => last_save_wins(conn).await,
                         (set, _) => set.map(|_| ()),
                     }
                 })

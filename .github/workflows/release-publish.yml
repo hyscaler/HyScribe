@@ -53,6 +53,16 @@ jobs:
           # The archives only: called from ci.yml, the run has other artifacts.
           pattern: dist-*
           merge-multiple: true
+      - name: Every platform's archive is here
+        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/dist
+        # A build GitHub never started leaves the build workflow green, so a
+        # missing archive is refused here.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../Cargo.toml | head -1)
+          for p in linux_amd64.tar.gz linux_arm64.tar.gz darwin_amd64.tar.gz darwin_arm64.tar.gz windows_amd64.zip; do
+            test -f "hyscribe_${version}_$p"
+            test -f "hyscribe-latest-${p/_/-}"
+          done
       - run: rustup target add x86_64-unknown-linux-musl
       - name: SBOMs, one each for the Linux, the macOS and the Windows archives
         run: |

@@ -10,6 +10,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The `dbDelta()` port is matched against PHP over MySQL too (`reference/db/delta-golden.sh` with `HYSCRIBE_DB_ENGINE=mysql`): MySQL refuses a `TEXT` column in a key without a length and writes no integer widths, and PHP's answer follows; the `$wpdb` helpers' golden is recorded over MySQL too, as its error texts differ
 - Rows of equal sort keys come back in another order on MySQL, to PHP as to HyScribe (checked against PHP over MySQL for a search). Twenty tests compare with goldens recorded over MariaDB that hold such ties; the MySQL job leaves them out (`reference/default-install/mysql-skip.list`) until their goldens are recorded over MySQL too
 
+## 2026-12-02: A slow statement ends its call at once
+
+- A database statement that took a call past its budget let the call finish when the epoch ticker lagged the wall clock, as it does on macOS and Windows CI runners, so an extension could outrun its budget with database work. The statement's time was charged, but only the next epoch deadline looked at it; the call now ends as a timeout right after such a statement
+
 ## 2026-12-02: Extensions' SQL statements wired
 
 - SDK 0.7's `db.query` serves `$wpdb`'s `query`, `get_results`, `get_row`, `get_var`, `get_col` and the helpers, with `insert_id`, `rows_affected`, `num_rows`, `last_error` and `last_query` as PHP keeps them; every statement goes through `prepare` and the checker and runs as it was printed, its values bound (ADR 0025 amendment)

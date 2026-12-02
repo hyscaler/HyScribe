@@ -36,7 +36,7 @@ Coverage tools cannot instrument code running inside the WebAssembly sandbox wel
 
 ### How coverage is measured
 
-- Command: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/' --fail-under-lines 100 --fail-under-regions 100`
+- Command: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/' --fail-under-lines 100 --fail-under-regions 100` (CI runs the same tests in four shards and applies the gate to their merged profiles, which gives the same figure)
 - Measured: everything under `crates/*/src/`, including the binary's `main.rs` (covered by running the real binary from integration tests)
 - Not measured: `crates/*/tests/` (integration tests, whose only unexecuted code is failure reporting) and `fuzz/`
 - Each crate's own unit tests must cover that crate fully. llvm-cov rates a function by its best compiled copy rather than merging copies, so coverage reached only through another crate's tests does not count
@@ -181,7 +181,7 @@ Differential tests normalize before comparing: attribute order, whitespace betwe
 ## CI gates
 
 - `cargo fmt --check`, `cargo clippy -D warnings`, unit, property, golden and integration tests before every merge, and in CI for every release tag and when run by hand
-- CI's Linux jobs run on two self-hosted runners as two chains, coverage, switch-back and screenshots on one and checks, package and fuzz on the other, so no more than two are ever ready at once. For a release tag the release workflow is called from CI once every job has passed (`.github/workflows/ci.yml`, its `release` job); run by hand with `release_dry_run`, the same call is a rehearsal that publishes nothing
+- CI's Linux jobs run on the self-hosted runners, each job on its own, none waiting for another except where stated. The coverage gate is four shard jobs (each builds the whole workspace and runs a quarter of its tests, dealt out by sorted test name, keeping its profiles) and a report job that merges every shard's profiles, checks that the shares add up to every test and every workspace crate, and applies the gate over the merged figure (`scripts/ci-coverage.sh`). For a release tag the release builds (`release.yml`) start with the gates and the publication (`release-publish.yml`) is called from CI only once every gate and the builds have passed (`.github/workflows/ci.yml`, its `release-build` and `release` jobs); run by hand with `release_dry_run`, the same calls are a rehearsal that publishes nothing
 - Coverage gate (100% lines and regions, no decrease anywhere) and mutation testing of changed code on every pull request
 - Differential and write-compatibility suites on every pull request to `development`
 - Full matrix (all WordPress versions in range, MySQL and MariaDB) nightly

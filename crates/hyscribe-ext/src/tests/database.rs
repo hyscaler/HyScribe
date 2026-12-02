@@ -231,7 +231,11 @@ fn refusals_are_the_extension_s_last_error() -> Result<(), Fault> {
     };
     assert_eq!(
         refused("SELECT user_pass FROM wp_users", &[]),
-        "\"wp_users is not a table [database] grants\""
+        "\"user_pass of users is not served\""
+    );
+    assert_eq!(
+        refused("SELECT 1 FROM wp_termmeta", &[]),
+        "\"wp_termmeta is not a table [database] grants\""
     );
     assert_eq!(
         refused("SELECT post_password FROM wp_posts", &[]),
@@ -268,6 +272,53 @@ fn refusals_are_the_extension_s_last_error() -> Result<(), Fault> {
         "() rows=[[Some(\"1\"), Some(\"Hello\")], [Some(\"2\"), None]] error=\"\" \
          query=\"SELECT `post_password` FROM `wp_posts`\" id=0 affected=0 num=2"
     );
+    Ok(())
+}
+
+/// The row scoped tables read as the options, meta and users grants and
+/// the reader allow (ADR 0025): the site is asked who reads once a request,
+/// of an extension granted users' rows, and a site that cannot say fails
+/// the call.
+#[test]
+fn row_scopes_follow_the_grants_and_the_reader() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let read = sql(&request, "SELECT meta_value FROM wp_usermeta", &[]);
+    assert!(read.contains("error=\"\""), "{read}");
+    let options = sql(&request, "SELECT option_value FROM wp_options", &[]);
+    assert!(options.contains("error=\"\""), "{options}");
+    let ran = statements(&site);
+    assert!(
+        ran[0].contains(
+            "AND ((`user_id` = 1) OR (`user_id` IN (SELECT `post_author` FROM `wp_posts`"
+        ),
+        "{ran:?}"
+    );
+    // `[meta] keys` and `read`, `_ext_*` a prefix.
+    assert!(
+        ran[0].contains("[\"_ext\", \"_thumbnail_id\", \"5F657874\""),
+        "{ran:?}"
+    );
+    assert!(ran[0].contains("\"\\\\_ext\\\\_%\""), "{ran:?}");
+    // The options every extension reads, and those the manifest names.
+    assert!(ran[1].contains("\"blogname\""), "{ran:?}");
+    assert!(ran[1].contains("\"ext_locale\""), "{ran:?}");
+    // Asked once a request, and not of an extension that reads no user.
+    site.set_option("ext_sql", "users");
+    assert!(sql(&request, "SELECT ID FROM wp_users", &[]).contains("error=\"\""));
+    let request = loaded.request(&site);
+    let failed = sql(&request, "SELECT ID FROM wp_posts", &[]);
+    assert!(
+        failed.contains("error=\"the database went away\""),
+        "{failed}"
+    );
+    let mut no_users = grants();
+    no_users.database.read = ["posts".to_string()].into();
+    let loaded = loaded_with(no_users, |_| {})?;
+    let request = loaded.request(&site);
+    assert!(sql(&request, "SELECT ID FROM wp_posts", &[]).contains("error=\"\""));
+    assert_eq!(statements(&site).len(), 4);
     Ok(())
 }
 

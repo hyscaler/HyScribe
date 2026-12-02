@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The row scoped tables: each read in place of its derived table of the
+//! granted rows and columns, each write held to its scope.
+
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use super::common::{not_allowed, run, run_scoped, scopes};
+use crate::{Kind, Prepared, Refused, Shown};
+
+fn accepted(sql: &str) -> (String, Vec<String>) {
+    let (_, printed, params) = run(sql, false).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+    (printed, params)
+}
+
+fn with(users: Shown, logins: bool, sql: &str) -> Result<(String, Vec<String>), Refused> {
+    let scopes = crate::Scopes {
+        users,
+        logins,
+        ..scopes()
+    };
+    let checked = run_scoped(&Prepared::raw(sql)?, false, &scopes)?;
+    Ok((checked.1, checked.2))
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+/// The condition on names `exact` and prefixes `prefixes` of `column`.
+fn names(column: &str, exact: usize, prefixes: usize) -> String {
+    let marks = vec!["?"; exact].join(", ");
+    let mut any = Vec::new();
+    if exact > 0 {
+        any.push(format!(
+            "(({column} IN ({marks})) AND (HEX({column}) IN ({marks})))"
+        ));
+    }
+    for _ in 0..prefixes {
+        any.push(format!("(({column} LIKE ?) AND (HEX({column}) LIKE ?))"));
+    }
+    any.into_iter()
+        .reduce(|left, right| format!("({left} OR {right})"))
+        .unwrap()
+}
+
+const OPTION_COLUMNS: &str = "`option_id`, `option_name`, `option_value`, `autoload`";
+const AUTHORS: &str = "(`ID` IN (SELECT `post_author` FROM `wp_posts` WHERE \
+                       ((`post_status` = ?) AND (`post_type` IN (?, ?, ?)))))";
+
+#[test]
+fn options_read_as_the_names_granted() {
+    let scope = format!(
+        "(SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE {}) AS `wp_options`",
+        names("`option_name`", 2, 0)
+    );
+    // The secret `auth_key` of the grant is left out.
+    let values = ["blogname", "ext", "626C6F676E616D65", "657874"];
+    assert_eq!(
+        accepted("SELECT option_value FROM wp_options WHERE option_name = 'ext'"),
+        (
+            format!("SELECT `option_value` FROM {scope} WHERE (`option_name` = ?)"),
+            strings(&[&values[..], &["ext"]].concat()),
+        )
+    );
+    assert_eq!(
+        accepted("SELECT * FROM wp_options"),
+        (format!("SELECT * FROM {scope}"), strings(&values))
+    );
+    // By its alias, in a join, a subquery and a WITH.
+    let aliased = scope.replace("AS `wp_options`", "AS `o`");
+    assert_eq!(
+        accepted("SELECT o.* FROM wp_options o JOIN wp_posts p ON p.post_title = o.option_value").0,
+        format!(
+            "SELECT `o`.* FROM {aliased} JOIN `wp_posts` AS `p` ON (`p`.`post_title` = `o`.`option_value`)"
+        )
+    );
+    assert_eq!(
+        accepted(
+            "SELECT ID FROM wp_posts WHERE post_title IN (SELECT option_value FROM wp_options)"
+        )
+        .0,
+        format!(
+            "SELECT `ID` FROM `wp_posts` WHERE (`post_title` IN (SELECT `option_value` FROM {scope}))"
+        )
+    );
+    assert_eq!(
+        accepted("WITH c AS (SELECT option_name FROM wp_options) SELECT * FROM c").0,
+        format!("WITH `c` AS (SELECT `option_name` FROM {scope}) SELECT * FROM `c`")
+    );
+}
+
+#[test]
+fn meta_reads_take_names_and_prefixes() {
+    let scope = format!(
+        "(SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE {}) AS `pm`",
+        names("`meta_key`", 2, 2)
+    );
+    assert_eq!(
+        accepted("SELECT pm.meta_value FROM wp_postmeta pm WHERE pm.post_id = 1"),
+        (
+            format!("SELECT `pm`.`meta_value` FROM {scope} WHERE (`pm`.`post_id` = 1)"),
+            strings(&[
+                "_ext",
+                "_seen",
+                "5F657874",
+                "5F7365656E",
+                "\\_ext\\_%",
+                "5F6578745F%",
+                "wp\\_%",
+                "77705F%",
+            ]),
+        )
+    );
+    for (table, object) in [("termmeta", "term_id"), ("commentmeta", "comment_id")] {
+        let (sql, _) = accepted(&format!("SELECT meta_value FROM wp_{table}"));
+        assert!(
+            sql.contains(&format!("`meta_id`, `{object}`, `meta_key`, `meta_value`")),
+            "{sql}"
+        );
+    }
+    // A user's sessions, application passwords and roles are left out of
+    // any prefix, and only users the reader sees read.
+    let (sql, values) = with(Shown::Me(7), true, "SELECT meta_value FROM wp_usermeta").unwrap();
+    assert!(
+        sql.contains("`umeta_id`, `user_id`, `meta_key`, `meta_value`"),
+        "{sql}"
+    );
+    assert!(sql.contains("(NOT (((HEX(`meta_key`) IN (?, ?)) OR (HEX(`meta_key`) LIKE ?)) OR (HEX(`meta_key`) LIKE ?)))"), "{sql}");
+    assert!(
+        sql.ends_with("AND (`user_id` = 7))) AS `wp_usermeta`"),
+        "{sql}"
+    );
+    assert_eq!(
+        values[8..],
+        strings(&[
+            "73657373696F6E5F746F6B656E73",
+            "5F6170706C69636174696F6E5F70617373776F726473",
+            "%6361706162696C6974696573",
+            "%757365725F6C6576656C",
+        ])
+    );
+}
+
+#[test]
+fn users_read_as_public_profiles_of_the_users_shown() {
+    let profile =
+        "`ID`, `user_login`, `user_nicename`, `user_url`, `user_registered`, `display_name`";
+    let all = with(Shown::All, true, "SELECT * FROM wp_users").unwrap();
+    assert_eq!(
+        all,
+        (
+            format!("SELECT * FROM (SELECT {profile} FROM `wp_users` WHERE TRUE) AS `wp_users`"),
+            Vec::new()
+        )
+    );
+    let me = with(Shown::Me(5), false, "SELECT COUNT(*) FROM wp_users").unwrap();
+    assert_eq!(
+        me.0,
+        "SELECT COUNT(*) FROM (SELECT `ID`, `user_nicename`, `user_url`, `user_registered`, \
+         `display_name` FROM `wp_users` WHERE (`ID` = 5)) AS `wp_users`"
+    );
+    assert_eq!(
+        accepted("SELECT u.display_name FROM wp_users u"),
+        (
+            format!(
+                "SELECT `u`.`display_name` FROM (SELECT {profile} FROM `wp_users` WHERE \
+                 ((`ID` = 0) OR {AUTHORS})) AS `u`"
+            ),
+            strings(&["publish", "post", "page", "attachment"]),
+        )
+    );
+    // Secret columns, and the sign in name without `[users] logins`, are
+    // refused wherever they are named.
+    for sql in [
+        "SELECT user_pass FROM wp_users",
+        "SELECT ID FROM wp_users WHERE user_pass LIKE '$P$%'",
+        "SELECT ID FROM wp_users ORDER BY USER_EMAIL",
+        "SELECT ID FROM wp_users GROUP BY user_activation_key",
+        "SELECT MAX(user_status) FROM wp_users",
+        "SELECT p.ID FROM wp_posts p JOIN wp_users u ON u.user_email = p.post_title",
+        "SELECT ID FROM wp_posts WHERE post_author IN (SELECT ID FROM wp_users WHERE user_pass > '')",
+        "SELECT x FROM (SELECT user_email AS x FROM wp_users) d",
+    ] {
+        assert!(matches!(run(sql, false), Err(Refused::Secret(_))), "{sql}");
+    }
+    assert_eq!(
+        with(Shown::All, false, "SELECT user_login FROM wp_users"),
+        Err(Refused::Secret("user_login".into()))
+    );
+    // A column of that name in another table, read beside them, is too.
+    assert_eq!(
+        run(
+            "SELECT l.user_email FROM wp_log l JOIN wp_users u ON u.ID = l.a",
+            false
+        ),
+        Err(Refused::Secret("user_email".into()))
+    );
+    assert!(run("SELECT user_email FROM wp_log", false).is_ok());
+}
+
+/// A scoped table is never emptied, even where a policy owns it.
+#[test]
+fn a_scoped_table_is_never_truncated() {
+    let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect();
+    let (own, none) = (names(&["options"]), std::collections::BTreeSet::new());
+    let scopes = scopes();
+    let policy = crate::Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &none,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let truncate = Prepared::raw("TRUNCATE wp_options").unwrap();
+    assert_eq!(
+        crate::check(policy, &truncate),
+        Err(Refused::Table("wp_options".into()))
+    );
+}
+
+/// A prefix the scope's text cannot hold refuses the statement, whether it
+/// breaks the text or the walk; an alias still may not take the prefix.
+#[test]
+fn a_scope_that_does_not_check_is_refused() {
+    let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect();
+    let (read, none) = (names(&["options"]), std::collections::BTreeSet::new());
+    let scopes = scopes();
+    let at = |prefix: &str, sql: &str| {
+        let policy = crate::Policy {
+            prefix,
+            own: &none,
+            read: &read,
+            write: &none,
+            personal: false,
+            scopes: &scopes,
+        };
+        crate::check(policy, &Prepared::raw(sql).unwrap())
+    };
+    let broken = at("wp`", "SELECT 1 FROM `wp``options`");
+    assert!(
+        matches!(&broken, Err(Refused::Invalid(why)) if why.starts_with("a row scope that is not a query")),
+        "{broken:?}"
+    );
+    assert_eq!(
+        at("wp x", "SELECT 1 FROM `wp xoptions`"),
+        Err(not_allowed(
+            "a name other than ASCII letters, digits, _ and $"
+        ))
+    );
+    assert_eq!(
+        at("wp_", "SELECT 1 FROM wp_options AS wp_o"),
+        Err(not_allowed(
+            "an alias or WITH name that begins with the table prefix"
+        ))
+    );
+}
+
+/// A scope without a name reads and writes no row.
+#[test]
+fn no_name_granted_is_no_row() {
+    let scopes = crate::Scopes {
+        meta_read: ["_p_*".to_owned()].into(),
+        meta_write: Default::default(),
+        ..scopes()
+    };
+    let read = run_scoped(
+        &Prepared::raw("SELECT meta_value FROM wp_postmeta").unwrap(),
+        false,
+        &scopes,
+    );
+    assert!(
+        read.unwrap()
+            .1
+            .contains(&format!("WHERE {}", names("`meta_key`", 0, 1))),
+    );
+    let written = run_scoped(
+        &Prepared::raw("DELETE FROM wp_postmeta").unwrap(),
+        false,
+        &scopes,
+    );
+    assert_eq!(written.unwrap().1, "DELETE FROM `wp_postmeta` WHERE FALSE");
+}
+
+#[test]
+fn the_secrets_by_name() {
+    for key in [
+        "session_tokens",
+        "_application_passwords",
+        "wp_capabilities",
+        "x_user_level",
+    ] {
+        assert!(crate::secret_user_meta(key), "{key}");
+    }
+    for key in ["session_token", "capabilities_x", "_ext"] {
+        assert!(!crate::secret_user_meta(key), "{key}");
+    }
+    for name in ["AUTH_KEY", "recovery_keys", "wp_user_roles", "X_USER_ROLES"] {
+        assert!(crate::secret_option(name), "{name}");
+    }
+    assert!(!crate::secret_option("blogname"));
+}
+
+#[test]
+fn a_scope_takes_no_index_hint() {
+    assert_eq!(
+        run("SELECT 1 FROM wp_options USE INDEX (option_name)", false),
+        Err(not_allowed("an index hint on a row scoped table"))
+    );
+}
+
+#[test]
+fn writes_add_the_scope_of_each_table_written() {
+    let options = names("`wp_options`.`option_name`", 1, 0);
+    // `AUTH_KEY` in the grant is a secret in any case.
+    assert_eq!(
+        run(
+            "UPDATE wp_options SET option_value = 'v' WHERE option_name = 'ext'",
+            false
+        ),
+        Ok((
+            Kind::Update,
+            format!(
+                "UPDATE `wp_options` SET `option_value` = ? WHERE ({options} AND (`option_name` = ?))"
+            ),
+            strings(&["v", "ext", "657874", "ext"]),
+        ))
+    );
+    let meta = names("`wp_postmeta`.`meta_key`", 1, 1);
+    assert_eq!(
+        run("DELETE FROM wp_postmeta", false),
+        Ok((
+            Kind::Delete,
+            format!("DELETE FROM `wp_postmeta` WHERE {meta}"),
+            strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"]),
+        ))
+    );
+    // The table written keeps its name for the scope; another reference
+    // to it, in a subquery or read beside it, is its derived table.
+    let (sql, _) = accepted(
+        "UPDATE wp_postmeta m JOIN wp_postmeta r ON r.post_id = m.post_id SET m.meta_value = r.meta_value \
+         WHERE m.meta_id IN (SELECT meta_id FROM (SELECT meta_id FROM wp_postmeta) x)",
+    );
+    assert!(
+        sql.starts_with("UPDATE `wp_postmeta` AS `m` JOIN (SELECT"),
+        "{sql}"
+    );
+    assert!(sql.contains(") AS `r` ON"), "{sql}");
+    assert!(
+        sql.contains("FROM (SELECT `meta_id` FROM (SELECT `meta_id`, `post_id`"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(&format!("WHERE ({} AND", names("`m`.`meta_key`", 1, 1))),
+        "{sql}"
+    );
+    let (sql, _) = accepted("DELETE m FROM wp_postmeta m JOIN wp_posts p ON p.ID = m.post_id");
+    assert!(
+        sql.ends_with(&format!("WHERE {}", names("`m`.`meta_key`", 1, 1))),
+        "{sql}"
+    );
+    let (sql, _) = accepted("DELETE FROM wp_commentmeta USING wp_commentmeta JOIN wp_comments c");
+    assert!(
+        sql.ends_with(&format!(
+            "WHERE {}",
+            names("`wp_commentmeta`.`meta_key`", 1, 1)
+        )),
+        "{sql}"
+    );
+    // Two tables written, each scoped, in the order of their values.
+    let (sql, values) = accepted(
+        "UPDATE wp_options o JOIN wp_termmeta t ON 1 SET o.option_value = 'a', t.meta_value = 'b'",
+    );
+    assert!(
+        sql.ends_with(&format!(
+            "WHERE ({} AND {})",
+            names("`o`.`option_name`", 1, 0),
+            names("`t`.`meta_key`", 1, 1)
+        )),
+        "{sql}"
+    );
+    assert_eq!(values[2..4], strings(&["ext", "657874"]));
+    // The table written is found by its alias, after a subquery, and
+    // whichever table it follows.
+    for (sql, qualifier) in [
+        (
+            "UPDATE wp_options o SET o.option_value = 'x'",
+            "`o`.`option_name`",
+        ),
+        (
+            "UPDATE wp_log l JOIN (SELECT 1 AS a) d ON 1 JOIN wp_options m ON 1 SET m.option_value = 'x'",
+            "`m`.`option_name`",
+        ),
+        (
+            "DELETE m FROM wp_posts p JOIN wp_options m ON m.option_value = p.ID",
+            "`m`.`option_name`",
+        ),
+    ] {
+        let (printed, _) = accepted(sql);
+        assert!(
+            printed.ends_with(&format!("WHERE {}", names(qualifier, 1, 0))),
+            "{printed}"
+        );
+    }
+    // A table read beside the one written, not the one written, is scoped
+    // as a read.
+    let (sql, _) =
+        accepted("UPDATE wp_posts p JOIN wp_options o ON 1 SET p.post_title = o.option_value");
+    assert!(sql.contains(") AS `o` ON 1 SET"), "{sql}");
+    assert!(!sql.contains("WHERE ((`o`"), "{sql}");
+}
+
+#[test]
+fn writes_never_move_a_row_out_of_its_scope() {
+    let moved = not_allowed("a change to a row scoped table's name, key, object or id");
+    for sql in [
+        "UPDATE wp_options SET option_name = 'auth_key'",
+        "UPDATE wp_options SET OPTION_ID = 1",
+        "UPDATE wp_postmeta SET meta_key = 'x'",
+        "UPDATE wp_postmeta SET post_id = 2",
+        "UPDATE wp_postmeta SET meta_id = 2",
+        "UPDATE wp_termmeta SET term_id = 2",
+        "UPDATE wp_commentmeta c JOIN wp_log l SET c.comment_id = 2",
+    ] {
+        assert_eq!(run(sql, false), Err(moved.clone()), "{sql}");
+    }
+    // The forms a target is named in that are refused as before.
+    for (sql, refusal) in [
+        ("UPDATE wp_log.x SET a = 1", "a qualified or computed name"),
+        ("UPDATE wp_log SET (a, b) = (1, 2)", "a tuple assignment"),
+        (
+            "UPDATE (SELECT 1 AS a) d SET d.a = 2",
+            "a write to a derived table, a WITH name or an unknown alias",
+        ),
+    ] {
+        assert_eq!(run(sql, false), Err(not_allowed(refusal)), "{sql}");
+    }
+    // Neither `users` nor `usermeta` is written by SQL.
+    for (sql, table) in [
+        ("UPDATE wp_users SET display_name = 'x'", "wp_users"),
+        ("DELETE FROM wp_usermeta", "wp_usermeta"),
+        (
+            "INSERT INTO wp_usermeta (user_id, meta_key) VALUES (1, '_ext')",
+            "wp_usermeta",
+        ),
+        (
+            "UPDATE wp_log l JOIN wp_users u SET u.user_pass = ''",
+            "wp_users",
+        ),
+    ] {
+        assert_eq!(run(sql, false), Err(Refused::Table(table.into())), "{sql}");
+    }
+}
+
+#[test]
+fn inserts_take_rows_of_granted_keys() {
+    assert_eq!(
+        run("INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_ext', 'a'), (2, \"_ext_b\", 'b')", false),
+        Ok((
+            Kind::Insert,
+            "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`, `meta_value`) VALUES (1, ?, ?), (2, ?, ?)".into(),
+            strings(&["_ext", "a", "_ext_b", "b"]),
+        ))
+    );
+    assert!(
+        run(
+            "INSERT IGNORE INTO wp_options SET option_name = 'ext', option_value = '1'",
+            false
+        )
+        .is_ok()
+    );
+    assert!(
+        run(
+            "INSERT INTO wp_postmeta (post_id, meta_key) VALUES (1, ('_ext'))",
+            false
+        )
+        .is_ok()
+    );
+    let ungranted = not_allowed("a row scoped table's row with a key the grants do not cover");
+    for sql in [
+        "INSERT INTO wp_postmeta (post_id, meta_key) VALUES (1, '_ext'), (1, '_seen')",
+        "INSERT INTO wp_postmeta (post_id, meta_key) VALUES (1, CONCAT('_ext', ''))",
+        "INSERT INTO wp_postmeta (post_id, meta_key) VALUES (1, 5)",
+        "INSERT INTO wp_postmeta (post_id, meta_value) VALUES (1, 'x')",
+        "INSERT INTO wp_postmeta VALUES (1, 1, '_ext', 'x')",
+        "INSERT INTO wp_options (option_name) VALUES ('auth_key')",
+        "INSERT INTO wp_options (option_name) VALUES ('AUTH_KEY')",
+        "INSERT INTO wp_options (option_name) VALUES ('blogname')",
+        "INSERT INTO wp_options SET option_value = 'x'",
+        "INSERT INTO wp_options SET option_name = 'wp_user_roles'",
+    ] {
+        assert_eq!(run(sql, false), Err(ungranted.clone()), "{sql}");
+    }
+    let id = not_allowed("a row scoped table's id set by INSERT");
+    for sql in [
+        "INSERT INTO wp_options (option_id, option_name) VALUES (1, 'ext')",
+        "INSERT INTO wp_postmeta SET META_ID = 1, meta_key = '_ext'",
+    ] {
+        assert_eq!(run(sql, false), Err(id.clone()), "{sql}");
+    }
+    let replaced = not_allowed("REPLACE or ON DUPLICATE KEY UPDATE into a row scoped table");
+    for sql in [
+        "REPLACE INTO wp_options (option_name) VALUES ('ext')",
+        "INSERT INTO wp_options (option_name) VALUES ('ext') ON DUPLICATE KEY UPDATE option_value = 'x'",
+    ] {
+        assert_eq!(run(sql, false), Err(replaced.clone()), "{sql}");
+    }
+    assert_eq!(
+        run(
+            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
+            false
+        ),
+        Err(not_allowed("INSERT ... SELECT into a row scoped table"))
+    );
+}

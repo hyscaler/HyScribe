@@ -383,6 +383,11 @@ if ( $default_install ) {
 	if ( $rows !== $expected ) {
 		$failures[] = 'the own table holds ' . wp_json_encode( $rows );
 	}
+	// The post meta it wrote by SQL, read as the plugin's own.
+	$meta = get_post_meta( 1, '_ext_sql' );
+	if ( array( 'from sql' ) !== $meta ) {
+		$failures[] = 'post 1 holds _ext_sql ' . wp_json_encode( $meta );
+	}
 }
 
 foreach ( $failures as $failure ) {

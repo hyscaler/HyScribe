@@ -11,6 +11,7 @@
 //! The same walk runs over the reparsed text for the round trip, where it
 //! numbers the `?` markers instead of the literals.
 
+use std::collections::VecDeque;
 use std::fmt::Display;
 
 use sqlparser::ast::{
@@ -28,13 +29,13 @@ use sqlparser::ast::{
     WildcardAdditionalOptions, With,
 };
 
-use crate::{Kind, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE};
+use crate::{Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope};
 
 /// Marks a placeholder's number in the walk's text, around it.
 pub(crate) const PARAM: char = '\u{E001}';
 
 /// Functions an extension may call, the constant ADR 0025 reviews.
-const FUNCTIONS: [&str; 67] = [
+const FUNCTIONS: [&str; 68] = [
     "IF",
     "IFNULL",
     "NULLIF",
@@ -93,6 +94,7 @@ const FUNCTIONS: [&str; 67] = [
     "MAX",
     "GROUP_CONCAT",
     "MD5",
+    "HEX",
     "SHA1",
     "SHA2",
     "UUID",
@@ -207,6 +209,15 @@ struct Walk<'a> {
     named: Vec<String>,
     /// Inside `ON DUPLICATE KEY UPDATE`, where `VALUES()` is allowed.
     odku: bool,
+    /// A row scope's values, bound in turn at its `?` markers.
+    pending: VecDeque<String>,
+    /// Inside a row scope, whose tables are the host's to name.
+    scoping: bool,
+    /// How deep in subqueries the walk is: 0 in the statement itself.
+    level: usize,
+    /// The relations an `UPDATE` or `DELETE` writes, by the names they are
+    /// visible by: kept as tables, their scopes added to `WHERE`.
+    targets: Vec<String>,
 }
 
 fn not_allowed(what: &str) -> Refused {
@@ -259,6 +270,10 @@ pub(crate) fn statement(
         tables: Vec::new(),
         named: Vec::new(),
         odku: false,
+        pending: VecDeque::new(),
+        scoping: false,
+        level: 0,
+        targets: Vec::new(),
     };
     let (kind, sql) = match statement {
         Statement::Query(query) => (Kind::Select, walk.query(query)?),
@@ -274,8 +289,17 @@ pub(crate) fn statement(
             name.eq_ignore_ascii_case(column) && walk.tables.iter().any(|read| read == table)
         })
     });
-    match personal {
-        Some(column) if !policy.personal => Err(Refused::Personal(column.clone())),
+    if let Some(column) = personal.filter(|_| !policy.personal) {
+        return Err(Refused::Personal(column.clone()));
+    }
+    let users = walk.tables.iter().any(|table| table == "users");
+    let logins = policy.scopes.logins;
+    match walk
+        .named
+        .iter()
+        .find(|column| scope::hidden_user_column(column, logins))
+    {
+        Some(column) if users => Err(Refused::Secret(column.clone())),
         _ => Ok((kind, sql)),
     }
 }
@@ -413,6 +437,52 @@ fn not(negated: bool) -> &'static str {
     if negated { " NOT" } else { "" }
 }
 
+/// The name a table of a `FROM` list is visible by: its alias, else its name.
+fn visible(factor: &TableFactor) -> Option<String> {
+    let TableFactor::Table { name, alias, .. } = factor else {
+        return None;
+    };
+    match (alias, name.0.as_slice()) {
+        (Some(alias), _) => Some(alias.name.value.clone()),
+        (None, [ObjectNamePart::Identifier(ident)]) => Some(ident.value.clone()),
+        _ => None,
+    }
+}
+
+/// The names of the column an assignment sets: its qualifier, if any,
+/// and its name; none for a tuple.
+fn assigned(assignment: &Assignment) -> Vec<&str> {
+    match &assignment.target {
+        AssignmentTarget::ColumnName(name) => name
+            .0
+            .iter()
+            .filter_map(ObjectNamePart::as_ident)
+            .map(|ident| ident.value.as_str())
+            .collect(),
+        AssignmentTarget::Tuple(_) => Vec::new(),
+    }
+}
+
+/// The qualifier of the column an assignment sets.
+fn qualifier(assignment: &Assignment) -> Option<String> {
+    match assigned(assignment)[..] {
+        [qualifier, _] => Some(qualifier.to_owned()),
+        _ => None,
+    }
+}
+
+/// A string literal, its parentheses aside.
+fn literal(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Nested(inner) => literal(inner),
+        Expr::Value(ValueWithSpan {
+            value: Value::SingleQuotedString(text) | Value::DoubleQuotedString(text),
+            ..
+        }) => Some(text),
+        _ => None,
+    }
+}
+
 impl Walk<'_> {
     /// A name, backticked.
     fn name(&mut self, ident: &mut Ident) -> R {
@@ -424,12 +494,12 @@ impl Walk<'_> {
         Ok(format!("`{}`", ident.value))
     }
 
-    /// A column name, noting a personal one.
+    /// A column name, noting a personal one or one a scope may hide.
     fn column(&mut self, ident: &mut Ident) -> R {
-        if PERSONAL
+        let personal = PERSONAL
             .iter()
-            .any(|(_, name)| name.eq_ignore_ascii_case(&ident.value))
-        {
+            .any(|(_, name)| name.eq_ignore_ascii_case(&ident.value));
+        if personal || scope::hidden_user_column(&ident.value, false) {
             self.named.push(ident.value.clone());
         }
         self.name(ident)
@@ -446,30 +516,50 @@ impl Walk<'_> {
         need_all(&[columns.is_empty(), at.is_none()], "alias columns")?;
         *explicit = true;
         let prefix = self.policy.prefix.to_ascii_lowercase();
+        // The round trip reads a row scope's own alias, the table's name.
         need(
-            !name.value.to_ascii_lowercase().starts_with(&prefix),
+            !self.checking() || !name.value.to_ascii_lowercase().starts_with(&prefix),
             "an alias or WITH name that begins with the table prefix",
         )?;
         self.name(name)
     }
 
+    /// Whether this is the first walk, over the extension's text; the round
+    /// trip's walk only compares, and the first walk's checks are made.
+    fn checking(&self) -> bool {
+        self.values.is_some()
+    }
+
+    /// The row scoped table `table` names, without the prefix.
+    fn scoped(&self, table: &str) -> Option<&'static str> {
+        let name = table.strip_prefix(self.policy.prefix)?;
+        SCOPED_CORE
+            .iter()
+            .find(|(scoped, _)| *scoped == name)
+            .map(|(scoped, _)| *scoped)
+    }
+
     /// `table` checked against the grants for `access`.
     fn grant(&mut self, table: &str, access: Access) -> R<()> {
+        if !self.checking() {
+            return Ok(());
+        }
         let denied = || Refused::Table(table.to_owned());
         let name = table.strip_prefix(self.policy.prefix).ok_or_else(denied)?;
         let policy = self.policy;
         let own = policy.own.contains(name);
         let write = own || policy.write.contains(name);
         let read = write || policy.read.contains(name);
-        let core = WHOLE_CORE.iter().any(|(whole, _)| *whole == name);
+        let core = WHOLE_CORE.iter().any(|(whole, _)| *whole == name)
+            || SCOPED_CORE.iter().any(|(scoped, _)| *scoped == name);
         // Another site's tables of a multisite: `{prefix}{id}_...`.
         let site = name
             .split_once('_')
             .is_some_and(|(id, _)| id.parse::<u64>().is_ok());
-        let reserved = site || SCOPED_CORE.contains(&name) || name.starts_with("hyscribe_");
+        let reserved = site || NETWORK_CORE.contains(&name) || name.starts_with("hyscribe_");
         let allowed = match access {
             Access::Read => read,
-            Access::Write => write && !core,
+            Access::Write => write && !matches!(name, "users" | "usermeta"),
             Access::Truncate => own && !core,
         };
         if reserved || !allowed {
@@ -504,6 +594,7 @@ impl Walk<'_> {
             "a query clause of another dialect",
         )?;
         let scope = self.ctes.len();
+        self.level += 1;
         let mut sql = match with {
             Some(with) => self.with(with)?,
             None => String::new(),
@@ -516,6 +607,7 @@ impl Walk<'_> {
             sql += &self.limit(limit)?;
         }
         self.ctes.truncate(scope);
+        self.level -= 1;
         Ok(sql)
     }
 
@@ -826,8 +918,21 @@ impl Walk<'_> {
                 let ident = single(name)?;
                 let table = ident.value.clone();
                 let cte = self.ctes.contains(&table);
-                if !cte {
+                if !cte && !self.scoping {
                     self.grant(&table, Access::Read)?;
+                }
+                let visible = alias.as_ref().map_or(&table, |alias| &alias.name.value);
+                let target = self.level == 0 && self.targets.contains(visible);
+                let scoped = self
+                    .scoped(&table)
+                    .filter(|_| self.checking() && !self.scoping);
+                if let Some(scoped) = scoped.filter(|_| !cte && !target) {
+                    need(
+                        index_directives.is_empty(),
+                        "an index hint on a row scoped table",
+                    )?;
+                    let alias = alias.take();
+                    return self.scoped_read(factor, (&table, scoped), alias, rels, using);
                 }
                 let mut sql = self.name(ident)?;
                 let visible = match alias {
@@ -869,6 +974,77 @@ impl Walk<'_> {
                 Ok(format!("({body}) AS {name}"))
             }
             other => refuse(other),
+        }
+    }
+
+    /// The row scoped table `table` read in a query: in its place, the
+    /// derived table of its scope, by its alias or else its own name.
+    fn scoped_read(
+        &mut self,
+        factor: &mut TableFactor,
+        (table, scoped): (&str, &str),
+        alias: Option<TableAlias>,
+        rels: &mut Vec<Rel>,
+        using: bool,
+    ) -> R {
+        let (mut subquery, values) = scope::derived(self.policy, scoped)?;
+        self.pending.extend(values);
+        self.scoping = true;
+        let body = self.query(&mut subquery);
+        self.scoping = false;
+        let body = body?;
+        let (alias, name) = match alias {
+            Some(mut alias) => {
+                let name = self.table_alias(&mut alias)?;
+                (alias, name)
+            }
+            // The table's own name, which its scope's walk took as a name.
+            None => {
+                let alias = TableAlias {
+                    explicit: true,
+                    name: Ident::with_quote('`', table),
+                    columns: Vec::new(),
+                    at: None,
+                };
+                (alias, format!("`{table}`"))
+            }
+        };
+        rels.push(Rel {
+            name: alias.name.value.clone(),
+            table: None,
+            using,
+        });
+        *factor = TableFactor::Derived {
+            lateral: false,
+            subquery: Box::new(subquery),
+            alias: Some(alias),
+            sample: None,
+        };
+        Ok(format!("({body}) AS {name}"))
+    }
+
+    /// Adds to `selection` the scope of each relation in `rels` that the
+    /// statement writes, before the extension's own condition.
+    fn scope_writes(&mut self, rels: &[Rel], targets: &[String], selection: &mut Option<Expr>) {
+        let mut scopes = Vec::new();
+        for rel in rels.iter().filter(|rel| targets.contains(&rel.name)) {
+            let scoped = rel.table.as_deref().and_then(|table| self.scoped(table));
+            let written = scoped.and_then(|scoped| scope::written(self.policy, scoped, &rel.name));
+            if let Some((condition, values)) = written {
+                self.pending.extend(values);
+                scopes.push(condition);
+            }
+        }
+        // Walked left first, so in the order of their values.
+        for condition in scopes.into_iter().rev() {
+            *selection = Some(match selection.take() {
+                None => condition,
+                Some(own) => Expr::BinaryOp {
+                    left: Box::new(condition),
+                    op: BinaryOperator::And,
+                    right: Box::new(own),
+                },
+            });
         }
     }
 
@@ -1221,6 +1397,10 @@ impl Walk<'_> {
                 values.push(std::mem::take(text));
                 Ok(self.bind(value))
             }
+            (Value::Placeholder(_), Some(values)) if !self.pending.is_empty() => {
+                values.extend(self.pending.pop_front());
+                Ok(self.bind(value))
+            }
             (Value::Placeholder(_), None) => Ok(self.bind(value)),
             (other, _) => refuse(other),
         }
@@ -1417,6 +1597,14 @@ impl Walk<'_> {
         };
         let ident = single(name)?;
         self.grant(&ident.value, Access::Write)?;
+        let scoped = self.scoped(&ident.value).filter(|_| self.checking());
+        if let Some(scoped) = scoped {
+            need(
+                !*replace_into && on.is_none(),
+                "REPLACE or ON DUPLICATE KEY UPDATE into a row scoped table",
+            )?;
+            self.scoped_rows(scoped, columns, source.as_deref(), assignments)?;
+        }
         let (kind, verb) = match (*replace_into, *ignore) {
             (true, _) => (Kind::Replace, "REPLACE"),
             (false, true) => (Kind::Insert, "INSERT IGNORE"),
@@ -1453,6 +1641,60 @@ impl Walk<'_> {
             Some(_) => return Err(not_allowed("ON CONFLICT")),
         }
         Ok((kind, sql))
+    }
+
+    /// The rows an `INSERT` adds to the row scoped table `table`: each with
+    /// its key a literal the grants cover, none with its id, which could name
+    /// another row, and none from a query.
+    fn scoped_rows(
+        &self,
+        table: &str,
+        columns: &[ObjectName],
+        source: Option<&Query>,
+        assignments: &[Assignment],
+    ) -> R<()> {
+        let key = scope::key(table).unwrap_or_default();
+        let granted = |value: Option<&Expr>| {
+            let key = value.and_then(literal);
+            need(
+                key.is_some_and(|key| scope::writable(self.policy.scopes, table, key)),
+                "a row scoped table's row with a key the grants do not cover",
+            )
+        };
+        let id = scope::id(table).unwrap_or_default();
+        let set = |name: &str| {
+            need(
+                !name.eq_ignore_ascii_case(id),
+                "a row scoped table's id set by INSERT",
+            )
+        };
+        let Some(source) = source else {
+            let column = |assignment| assigned(assignment).last().copied().unwrap_or_default();
+            for assignment in assignments {
+                set(column(assignment))?;
+            }
+            let value = assignments
+                .iter()
+                .find(|assignment| column(assignment).eq_ignore_ascii_case(key))
+                .map(|assignment| &assignment.value);
+            return granted(value);
+        };
+        let SetExpr::Values(values) = source.body.as_ref() else {
+            return Err(not_allowed("INSERT ... SELECT into a row scoped table"));
+        };
+        let names: Vec<&str> = columns
+            .iter()
+            .filter_map(|name| name.0.last().and_then(ObjectNamePart::as_ident))
+            .map(|ident| ident.value.as_str())
+            .collect();
+        for name in &names {
+            set(name)?;
+        }
+        let at = names.iter().position(|name| name.eq_ignore_ascii_case(key));
+        for row in &values.rows {
+            granted(at.and_then(|at| row.content.get(at)))?;
+        }
+        Ok(())
     }
 
     fn insert_source(&mut self, query: &mut Query) -> R {
@@ -1527,11 +1769,21 @@ impl Walk<'_> {
             ],
             "an UPDATE clause of another dialect",
         )?;
-        let mut rels = Vec::new();
-        let tables = self.joined(table, &mut rels)?;
         let one_table = table.joins.is_empty();
+        let targets: Vec<String> = match one_table {
+            true => visible(&table.relation).into_iter().collect(),
+            false => assignments.iter().filter_map(qualifier).collect(),
+        };
+        let mut rels = Vec::new();
+        self.targets.clone_from(&targets);
+        let tables = self.joined(table, &mut rels);
+        self.targets.clear();
+        let tables = tables?;
         let mut sets = Vec::with_capacity(assignments.len());
         for assignment in assignments {
+            let column = assigned(assignment)
+                .last()
+                .map(|column| (*column).to_owned());
             let (qualifier, sql) = self.assignment(assignment)?;
             let target = match (one_table, qualifier) {
                 (true, _) => rels.first(),
@@ -1543,7 +1795,17 @@ impl Walk<'_> {
                 }
             };
             self.target(target)?;
+            let scoped = target.and_then(|rel| rel.table.as_deref().and_then(|t| self.scoped(t)));
+            if let (Some(scoped), Some(column)) = (scoped, column) {
+                need(
+                    !scope::fixed(scoped, &column),
+                    "a change to a row scoped table's name, key, object or id",
+                )?;
+            }
             sets.push(sql);
+        }
+        if self.checking() {
+            self.scope_writes(&rels, &targets, selection);
         }
         let mut sql = format!("UPDATE {tables} SET {}", sets.join(", "));
         sql += &self.tail(selection, order_by, limit)?;
@@ -1605,6 +1867,18 @@ impl Walk<'_> {
         )?;
         let (FromTable::WithFromKeyword(list) | FromTable::WithoutKeyword(list)) = from;
         let mut list = std::mem::take(list);
+        let named = |name: &ObjectName| match name.0.as_slice() {
+            [ObjectNamePart::Identifier(ident)] => Some(ident.value.clone()),
+            _ => None,
+        };
+        let written: Vec<String> = match (using.is_some(), tables.is_empty()) {
+            (false, false) => tables.iter().filter_map(named).collect(),
+            _ => list
+                .iter()
+                .filter_map(|table| visible(&table.relation))
+                .collect(),
+        };
+        self.targets.clone_from(&written);
         let mut rels = Vec::new();
         let mut joined = |walk: &mut Self, list: &mut [TableWithJoins]| -> R {
             let mut sql = Vec::with_capacity(list.len());
@@ -1649,6 +1923,7 @@ impl Walk<'_> {
                 (format!("DELETE FROM {from}"), Vec::new())
             }
         };
+        self.targets.clear();
         *from = FromTable::WithFromKeyword(list);
         match targets.is_empty() {
             true => self.target(rels.first())?,
@@ -1657,6 +1932,9 @@ impl Walk<'_> {
                     self.target(rels.iter().find(|rel| &rel.name == name))?;
                 }
             }
+        }
+        if self.checking() {
+            self.scope_writes(&rels, &written, selection);
         }
         Ok(sql + &self.tail(selection, order_by, limit)?)
     }
@@ -1741,7 +2019,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    use crate::{Prepared, lex};
+    use crate::{Prepared, Scopes, lex};
 
     static NONE: BTreeSet<String> = BTreeSet::new();
 
@@ -1785,6 +2063,7 @@ mod tests {
             read: &NONE,
             write: &NONE,
             personal: false,
+            scopes: &Scopes::default(),
         };
         statement(policy, tree, Some(&mut Vec::new()))
     }
@@ -1875,6 +2154,7 @@ mod tests {
             read: &NONE,
             write: &NONE,
             personal: false,
+            scopes: &Scopes::default(),
         };
         let mut tree = lex::parse(&Prepared::raw("SELECT ?").unwrap(), true).unwrap();
         assert_eq!(

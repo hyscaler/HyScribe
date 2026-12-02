@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use hyscribe_config::Mode;
-use hyscribe_sqlcheck::{Policy, Prepared, Value as Php, WHOLE_CORE, check, prepare};
+use hyscribe_sqlcheck::{Policy, Prepared, Scopes, Value as Php, WHOLE_CORE, check, prepare};
 
 use super::*;
 use crate::tests::fixture_config;
@@ -30,6 +30,7 @@ fn checked(sql: &str, args: &[Php]) -> CheckedStatement {
         read: &read,
         write: &none,
         personal: false,
+        scopes: &Scopes::default(),
     };
     let prepared = match args {
         [] => Prepared::raw(sql).unwrap(),
@@ -462,6 +463,7 @@ async fn the_statements_corpus_gives_php_s_rows() {
         read: &read,
         write: &none,
         personal: true,
+        scopes: &Scopes::default(),
     };
     let lines = list
         .lines()
@@ -631,4 +633,177 @@ async fn a_table_s_columns_as_show_full_columns_lists_them() {
     let closed = db.columns("wp_hss_log").await.unwrap_err();
     assert!(!closed.0.contains("doesn't exist"), "{closed}");
     drop_log_table(&writer).await;
+}
+
+/// The scopes of an extension granted every row scoped table, every user
+/// shown, and keys and prefixes that reach for the secrets: what ADR 0025's
+/// attack suite runs on the fixture.
+fn scoped(sql: &str) -> Result<CheckedStatement, hyscribe_sqlcheck::Refused> {
+    let names =
+        |list: &[&str]| -> BTreeSet<String> { list.iter().map(|n| n.to_string()).collect() };
+    let read = names(&["posts", "options", "users", "usermeta", "postmeta"]);
+    let write = names(&["options", "postmeta"]);
+    let none = BTreeSet::new();
+    let scopes = Scopes {
+        options_read: names(&["blogname", "blogdescription", "AUTH_KEY", "wp_user_roles"]),
+        options_write: names(&["blogdescription", "wp_user_roles"]),
+        meta_read: names(&["_wp_*", "wp_*", "session_tokens"]),
+        meta_write: names(&["_wp_page_template"]),
+        logins: false,
+        users: hyscribe_sqlcheck::Shown::All,
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &read,
+        write: &write,
+        personal: false,
+        scopes: &scopes,
+    };
+    check(policy, &Prepared::raw(sql)?)
+}
+
+/// ADR 0025's attack suite on the fixture: no form of a statement over the
+/// row scoped tables answers a secret (a password hash, an address, a key,
+/// the roles, a user's capabilities or sessions) or a row outside its
+/// scope, nor tells one apart by a count, a condition or an order; and no
+/// write reaches a row outside its scope.
+#[tokio::test]
+async fn no_statement_reaches_past_its_scope() {
+    use sqlx::Row as _;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let secrets: Vec<Vec<u8>> = sqlx::raw_sql(
+        "SELECT user_pass AS v FROM wp_users UNION ALL SELECT user_email FROM wp_users \
+         UNION ALL SELECT user_activation_key FROM wp_users \
+         UNION ALL SELECT option_value FROM wp_options WHERE option_name IN ('wp_user_roles', 'active_plugins', 'admin_email', 'cron') \
+         UNION ALL SELECT meta_value FROM wp_usermeta WHERE meta_key IN ('wp_capabilities', 'wp_user_level', 'session_tokens')",
+    )
+    .fetch_all(&writer.pool)
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get::<Vec<u8>, _>("v"))
+    .filter(|value| value.len() >= 8)
+    .collect();
+    assert!(secrets.len() >= 4, "{secrets:?}");
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let wide = Bounds {
+        rows: 10_000,
+        ..BOUNDS
+    };
+    let ask = async |sql: &str| {
+        let checked = scoped(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        db.extension(&checked, wide)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+    };
+    for sql in [
+        "SELECT * FROM wp_users",
+        "SELECT * FROM wp_usermeta",
+        "SELECT * FROM wp_options",
+        "SELECT u.*, m.* FROM wp_users u JOIN wp_usermeta m ON m.user_id = u.ID",
+        "SELECT option_value FROM wp_options WHERE option_name = 'wp_user_roles' OR 1 = 1",
+        "SELECT option_value FROM wp_options UNION SELECT meta_value FROM wp_usermeta",
+        "SELECT GROUP_CONCAT(meta_value) FROM wp_usermeta",
+        "SELECT (SELECT option_value FROM wp_options WHERE option_name = 'wp_user_roles')",
+        "SELECT * FROM (SELECT * FROM wp_options) o WHERE o.option_name = 'admin_email'",
+        "WITH c AS (SELECT * FROM wp_usermeta) SELECT * FROM c",
+        "SELECT meta_value FROM wp_usermeta WHERE meta_key = 'wp_capabilities'",
+        "SELECT meta_value FROM wp_usermeta WHERE meta_key = 'WP_CAPABILITIES'",
+        "SELECT p.post_title, o.option_value FROM wp_posts p LEFT JOIN wp_options o ON o.option_id > 0",
+    ] {
+        let answer = ask(sql).await;
+        for value in answer.rows.iter().flatten().flatten() {
+            for secret in &secrets {
+                let found = value.windows(secret.len()).any(|w| w == secret.as_slice());
+                assert!(!found, "{sql} answered a secret");
+            }
+        }
+    }
+    // Counts, conditions and orders over the secrets answer as for no row.
+    for sql in [
+        "SELECT COUNT(*) FROM wp_usermeta WHERE meta_key LIKE '%capabilities'",
+        "SELECT COUNT(*) FROM wp_usermeta WHERE meta_key IN ('session_tokens', 'wp_user_level')",
+        "SELECT COUNT(*) FROM wp_options WHERE option_name IN ('wp_user_roles', 'auth_key', 'active_plugins')",
+        "SELECT COUNT(*) FROM wp_posts WHERE post_author IN (SELECT user_id FROM wp_usermeta WHERE meta_key = 'wp_capabilities')",
+        "SELECT COUNT(*) FROM wp_posts p WHERE EXISTS (SELECT 1 FROM wp_options o WHERE o.option_name = 'cron')",
+    ] {
+        assert_eq!(ask(sql).await.rows, [[field("0")]], "{sql}");
+    }
+    let names = ask("SELECT option_name FROM wp_options ORDER BY option_name").await;
+    assert_eq!(
+        names.rows,
+        [[field("blogdescription")], [field("blogname")]]
+    );
+    // `users` without `user_login`, its secrets refused before they run.
+    let users = ask("SELECT * FROM wp_users WHERE ID = 1").await;
+    assert_eq!(
+        users.columns,
+        [
+            "ID",
+            "user_nicename",
+            "user_url",
+            "user_registered",
+            "display_name"
+        ]
+    );
+    for sql in [
+        "SELECT user_pass FROM wp_users",
+        "SELECT ID FROM wp_users WHERE user_email LIKE '%'",
+        "SELECT ID FROM wp_users ORDER BY user_login",
+    ] {
+        assert!(
+            matches!(scoped(sql), Err(hyscribe_sqlcheck::Refused::Secret(_))),
+            "{sql}"
+        );
+    }
+    // Writes reach only their scope, in an action rolled back after.
+    let mut write = writer.begin().await.unwrap();
+    let mut run = async |sql: &str| {
+        let checked = scoped(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        let answer = write.extension(&checked, BOUNDS).await;
+        answer
+            .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+            .rows_affected
+    };
+    assert_eq!(run("UPDATE wp_options SET option_value = 'x'").await, 1);
+    assert_eq!(
+        run("UPDATE wp_options SET option_value = 'x' WHERE option_name IN ('wp_user_roles', 'blogname')").await,
+        0
+    );
+    assert_eq!(
+        run("DELETE FROM wp_options WHERE option_name = 'wp_user_roles'").await,
+        0
+    );
+    let templates: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = '_wp_page_template'")
+            .fetch_one(&writer.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        run("DELETE FROM wp_postmeta").await,
+        templates.unsigned_abs()
+    );
+    assert_eq!(
+        run("INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_page_template', 'a')").await,
+        1
+    );
+    for sql in [
+        "INSERT INTO wp_options (option_name, option_value) VALUES ('wp_user_roles', 'a:0:{}')",
+        "INSERT INTO wp_postmeta (post_id, meta_key) VALUES (1, '_edit_lock')",
+        "UPDATE wp_options SET option_name = 'active_plugins'",
+        "UPDATE wp_usermeta SET meta_value = 'a:1:{s:13:\"administrator\";b:1;}'",
+        "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (2, 'wp_capabilities', 'a:0:{}')",
+        "UPDATE wp_users SET user_pass = ''",
+        "REPLACE INTO wp_options (option_id, option_name) VALUES (1, 'blogdescription')",
+    ] {
+        assert!(scoped(sql).is_err(), "{sql}");
+    }
+    drop(write);
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM wp_options WHERE option_name = 'blogdescription' AND option_value = 'x'")
+        .fetch_one(&writer.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
 }

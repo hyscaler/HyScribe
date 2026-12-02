@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
 use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
-use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Unanswered, check, prepare};
+use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
@@ -957,6 +957,7 @@ fn refused(refused: Refused) -> SdkError {
         }
         Refused::Table(table) => denied(format!("{table} is not a table [database] grants")),
         Refused::Personal(column) => denied(format!("{column} needs [database] personal")),
+        Refused::Secret(column) => denied(format!("{column} of users is not served")),
     }
 }
 
@@ -1003,6 +1004,24 @@ fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
     granted.and_then(|site| site.columns(table).map_err(failed))
 }
 
+/// The users who asks may see, for the row scopes of `users` and
+/// `usermeta`: asked once a store, of an extension granted their rows.
+fn readers(state: &mut State, site: &Arc<dyn Site>) -> Result<Shown, SdkError> {
+    let tables = &state.grants.database;
+    if !["users", "usermeta"]
+        .iter()
+        .any(|t| tables.read.contains(*t))
+    {
+        return Ok(Shown::Me(0));
+    }
+    if let Some(readers) = state.readers {
+        return Ok(readers);
+    }
+    let readers = site.shown_users().map_err(failed)?;
+    state.readers = Some(readers);
+    Ok(readers)
+}
+
 /// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
 /// `[database]` grant and run within what is left of the call's time, that
 /// time counted as the call's; one cut at its limit ends the call as a
@@ -1011,7 +1030,11 @@ fn query_db(
     state: &mut State,
     pieces: Vec<Fragment>,
 ) -> wasmtime::Result<Result<Answered, SdkError>> {
-    let ready = table_prefix(state).and_then(|prefix| {
+    let site =
+        table_prefix(state).and_then(|prefix| state.site().cloned().map(|site| (prefix, site)));
+    let ready = site.and_then(|(prefix, site)| {
+        let readers = readers(state, &site)?;
+        let scopes = state.grants.scopes(readers);
         let tables = &state.grants.database;
         let policy = Policy {
             prefix: &prefix,
@@ -1019,11 +1042,11 @@ fn query_db(
             read: &tables.read,
             write: &tables.write,
             personal: tables.personal,
+            scopes: &scopes,
         };
         let checked =
             statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        let site = state.site().cloned();
-        checked.and_then(|checked| site.map(|site| (checked, site)))
+        checked.map(|checked| (checked, site))
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,

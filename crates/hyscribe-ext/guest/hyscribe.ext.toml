@@ -77,5 +77,5 @@ meta = ["ext_title", "ext_note_*"]
 
 [database]
 own = ["ext_log"]
-read = ["posts", "comments"]
-write = ["ext_fields"]
+read = ["posts", "comments", "options", "usermeta", "users"]
+write = ["ext_fields", "postmeta"]

@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-02: Row scopes and writes to core tables for extensions
+
+- ADR 0025's round 2, first part (amendment): `options`, the meta tables, `users` and `usermeta` read by an extension's SQL as derived tables of the rows and columns its options, meta and users grants give, the users those of the visitor rule; the secrets in no scope; `posts`, `comments`, the term tables and `links` written as granted, `options` and the meta tables within their write scopes, `users` and `usermeta` never by SQL
+- Names match a grant by their bytes (`HEX()` beside each name condition), since the tables' collation ignores case, accents, control characters and trailing spaces; `HEX` joins the function list
+- Decided while building it: `REPLACE` and `ON DUPLICATE KEY UPDATE` into a scoped table are refused; an option grant must be printable ASCII without a trailing space and the secret options compare without case, which also closes a grant such as `AUTH_KEY` reading the salt through `options.get`; reading `users` needs `[users] profiles`
+- Proven against the interfaces: a scoped statement reads what `options.get` and `meta.get` answer, as each role and a visitor, over the fixture; the attack suite runs on the fixture
+
 ## 2026-12-02: Extensions' SQL statements wired
 
 - SDK 0.7's `db.query` serves `$wpdb`'s `query`, `get_results`, `get_row`, `get_var`, `get_col` and the helpers, with `insert_id`, `rows_affected`, `num_rows`, `last_error` and `last_query` as PHP keeps them; every statement goes through `prepare` and the checker and runs as it was printed, its values bound (ADR 0025 amendment)

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{SCOPED_CORE, WHOLE_CORE};
+use hyscribe_sqlcheck::{NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
 
 /// `[database]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,10 +27,18 @@ pub struct Tables {
 /// The longest name, so `{prefix}{name}` fits 64 bytes with a prefix of 16.
 const MAX_NAME: usize = 48;
 
+/// What reading the core table `name` shows, none for another table.
+fn shows(name: &str) -> Option<&'static str> {
+    let core = WHOLE_CORE.iter().chain(&SCOPED_CORE);
+    core.into_iter()
+        .find(|(core, _)| *core == name)
+        .map(|(_, words)| *words)
+}
+
 /// Whether `name` is one of WordPress's tables, a single site's or a
 /// network's.
 fn core(name: &str) -> bool {
-    WHOLE_CORE.iter().any(|(whole, _)| *whole == name) || SCOPED_CORE.contains(&name)
+    shows(name).is_some() || NETWORK_CORE.contains(&name)
 }
 
 /// Whether `name` is a table name a grant may give.
@@ -48,9 +56,9 @@ impl Tables {
     }
 
     /// The checks before anything loads: names of the form a grant takes,
-    /// none in two lists, HyScribe's own state in none, no core table as
-    /// its own or written, the core tables read only whole, and no own
-    /// name of a network site's tables.
+    /// none in two lists, HyScribe's own state and the network's tables in
+    /// none, no core table as its own, `users` and `usermeta` never
+    /// written, and no own name of a network site's tables.
     pub(crate) fn check(&self) -> Result<(), String> {
         let lists = [
             ("own", &self.own),
@@ -69,6 +77,11 @@ impl Tables {
         if let Some(name) = all().find(|name| name.starts_with("hyscribe_")) {
             return Err(format!(
                 "{name} is HyScribe's own: no extension reads or writes it"
+            ));
+        }
+        if let Some(name) = all().find(|name| NETWORK_CORE.contains(&name.as_str())) {
+            return Err(format!(
+                "{name} is a network's table: no extension reads or writes it"
             ));
         }
         let twice = |name: &&String| {
@@ -90,15 +103,10 @@ impl Tables {
         if let Some(name) = self.own.iter().find(site) {
             return Err(format!("{name} names a network site's tables"));
         }
-        if let Some(name) = self.write.iter().find(|name| core(name)) {
+        let users = |name: &&String| matches!(name.as_str(), "users" | "usermeta");
+        if let Some(name) = self.write.iter().find(users) {
             return Err(format!(
-                "{name} is WordPress's: writing it is not served yet"
-            ));
-        }
-        let scoped = |name: &&String| SCOPED_CORE.contains(&name.as_str());
-        if let Some(name) = self.read.iter().find(scoped) {
-            return Err(format!(
-                "{name} is WordPress's: reading it is not served yet"
+                "{name} is WordPress's: the [users] and meta interfaces write it"
             ));
         }
         Ok(())
@@ -106,8 +114,8 @@ impl Tables {
 
     /// What the Plugins screen lists before activation.
     pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 4] {
-        let shown = |name: &String| match WHOLE_CORE.iter().find(|(whole, _)| whole == name) {
-            Some((_, words)) => format!("{name}: {words}"),
+        let shown = |name: &String| match shows(name) {
+            Some(words) => format!("{name}: {words}"),
             None => name.clone(),
         };
         let personal = self.personal.then(|| {

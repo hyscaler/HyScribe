@@ -1621,6 +1621,7 @@ async fn user_meta_follows_the_visitor_rule() {
     assert_eq!(ask(&closed, 1, "visitor").await, NO_VALUES);
     assert_eq!(ask(&closed, 701, "administrator").await, php(701));
     assert_eq!(ask(&closed, 704, "subscriber").await, php(704));
+    assert_eq!(ask(&closed, 701, "subscriber").await, NO_VALUES);
     let mut write = writer.begin().await.unwrap();
     let usermeta = Value::String(b"usermeta".to_vec());
     update_option(&mut write, "ext_hooks", &usermeta, None)
@@ -1648,6 +1649,158 @@ async fn user_meta_follows_the_visitor_rule() {
             body_tag(&page).contains(&format!("ext-bios-{bios}")),
             "{role}"
         );
+    }
+}
+
+/// ADR 0025's row scopes over the fixture: a statement over `options`,
+/// `postmeta` or `usermeta` reads exactly the values `options.get` and
+/// `meta.get` answer under the same grants, as each role and a visitor;
+/// none where the grant or the visitor rule refuses, a secret never, a key
+/// equal to a granted one but for its case never. `users` reads the users
+/// the visitor rule shows the reader.
+#[tokio::test(flavor = "multi_thread")]
+async fn scoped_reads_answer_as_the_interfaces() {
+    use crate::admin::tests::{SAVES, logged_in, nonce_of, session_nonce};
+    use crate::tests::private_views;
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../../reference/rest/users.sql");
+    let state = include_str!("../../../../../../reference/rest/extension.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap();
+    raw_sql(&config, users).await;
+    raw_sql(&config, state).await;
+    raw_sql(
+        &config,
+        "INSERT INTO wp_postmeta VALUES (9807,9801,'_EXT_HASH','upper'),(9808,9801,'_ext_hash','again'); \
+         INSERT INTO wp_usermeta VALUES (9805,1,'_ext_capabilities','a:0:{}'),(9806,1,'_ext_user_level','10'),\
+         (9807,1,'session_tokens','a:0:{}'),(9808,702,'_ext_bio','An author.'); \
+         INSERT INTO wp_options (option_name, option_value) VALUES ('ext', 'one')",
+    )
+    .await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (site, admin, plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &admin, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &admin).await.status(), 302);
+    let (site, _) = logged_in("wordpress_saves", dir.path()).await;
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let site = std::sync::Arc::new(
+        site.with_extensions(plugins.path(), plugins.path())
+            .with_writer(open().await)
+            .with_author_archives(false)
+            .with_public_users(true),
+    );
+    let mut who = vec![("visitor", 0, String::new(), String::new())];
+    for (role, login, user) in [
+        ("administrator", "admin", 1),
+        ("editor", "editor", 701),
+        ("author", "author", 702),
+        ("subscriber", "subscriber", 704),
+    ] {
+        let cookies = match user {
+            1 => admin.clone(),
+            _ => private_views::logged_in(&site, login).await,
+        };
+        let nonce = nonce_of(&site, &cookies, user, "wp_rest").await;
+        who.push((role, user, cookies, nonce));
+    }
+    let cases = [
+        "kind=option&id=0&key=blogname",
+        "kind=option&id=0&key=ext",
+        "kind=option&id=0&key=admin_email",
+        "kind=option&id=0&key=secret_key",
+        "kind=option&id=0&key=wp_user_roles",
+        "kind=post&id=9801&key=_ext_hash",
+        "kind=post&id=9802&key=_ext_hash",
+        "kind=post&id=1&key=_ext_note",
+        "kind=post&id=9804&key=_wp_trash_meta_status",
+        "kind=user&id=1&key=_ext_bio",
+        "kind=user&id=701&key=_ext_bio",
+        "kind=user&id=702&key=_ext_bio",
+        "kind=user&id=704&key=_ext_bio",
+        "kind=user&id=1&key=_ext_capabilities",
+        "kind=user&id=1&key=_ext_user_level",
+        "kind=user&id=1&key=session_tokens",
+        "kind=user&id=701&key=wp_capabilities",
+    ];
+    let every = rows_of(&config, "SELECT ID FROM wp_users ORDER BY ID").await;
+    let every: Vec<String> = every.into_iter().filter_map(|row| row[0].clone()).collect();
+    let quoted = |ids: &[String]| {
+        let ids: Vec<String> = ids.iter().map(|id| format!("\"{id}\"")).collect();
+        ids.join(",")
+    };
+    let mut answered = std::collections::BTreeMap::new();
+    for (role, user, cookies, nonce) in &who {
+        for case in cases {
+            let target = format!("/?rest_route=/ext/v1/query/scoped&{case}");
+            let body = rest_body(&site, &target, (cookies, nonce)).await;
+            let api = body.strip_prefix("{\"api\":").unwrap_or_default();
+            let (api, sql) = api.split_once(",\"sql\":").unwrap_or_default();
+            let (sql, error) = sql.split_once(",\"error\":").unwrap_or_default();
+            assert_eq!((api, error), (sql, "\"\"}"), "{role} {case}: {body}");
+            answered.insert((*role, case), sql.to_string());
+        }
+        // The authors of published posts and the reader; every user for one
+        // who may list them.
+        let target = "/?rest_route=/ext/v1/query/scoped&kind=users";
+        let body = rest_body(&site, target, (cookies, nonce)).await;
+        let ids: Vec<String> = match (*role, *user) {
+            ("administrator", _) => every.clone(),
+            (_, 0) => vec!["1".into()],
+            (_, user) => vec!["1".into(), user.to_string()],
+        };
+        assert_eq!(
+            body,
+            format!("{{\"api\":[],\"sql\":[{}],\"error\":\"\"}}", quoted(&ids)),
+            "{role}"
+        );
+    }
+    // Not vacuous: values read where granted and shown, none elsewhere.
+    let read = |role: &'static str, case: &'static str| answered[&(role, case)].clone();
+    assert_eq!(read("visitor", "kind=option&id=0&key=ext"), r#"["one"]"#);
+    assert_eq!(
+        read("visitor", "kind=option&id=0&key=blogname"),
+        r#"["HyScribe Default Install"]"#
+    );
+    assert_eq!(
+        read("visitor", "kind=post&id=9801&key=_ext_hash"),
+        r#"["abc123def","again"]"#
+    );
+    assert_eq!(
+        read("visitor", "kind=user&id=1&key=_ext_bio"),
+        r#"["The administrator."]"#
+    );
+    assert_eq!(read("visitor", "kind=user&id=704&key=_ext_bio"), "[]");
+    assert_eq!(
+        read("subscriber", "kind=user&id=704&key=_ext_bio"),
+        r#"["A subscriber.","Twice."]"#
+    );
+    assert_eq!(
+        read("administrator", "kind=user&id=702&key=_ext_bio"),
+        r#"["An author."]"#
+    );
+    assert_eq!(read("editor", "kind=user&id=702&key=_ext_bio"), "[]");
+    for role in ["visitor", "administrator"] {
+        for secret in [
+            "kind=option&id=0&key=secret_key",
+            "kind=user&id=1&key=_ext_capabilities",
+            "kind=user&id=1&key=session_tokens",
+        ] {
+            assert_eq!(read(role, secret), "[]", "{role} {secret}");
+        }
     }
 }
 
@@ -2328,8 +2481,8 @@ async fn the_extension_s_statements_run_end_to_end() {
     let folder = plugins.path().join("hyscribe-test");
     let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
     let granted = manifest.replace(
-        "read = [\"posts\", \"comments\"]",
-        "read = [\"posts\", \"comments\"]\npersonal = true",
+        "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]",
+        "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\npersonal = true",
     );
     std::fs::write(folder.join("hyscribe.ext.toml"), granted).unwrap();
     assert_eq!(act("activate").await, done("activate"));

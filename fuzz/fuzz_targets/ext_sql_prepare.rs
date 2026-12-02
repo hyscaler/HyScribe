@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{Float, Policy, Value, check, prepare};
+use hyscribe_sqlcheck::{Float, Policy, Scopes, Value, check, prepare};
 use libfuzzer_sys::fuzz_target;
 
 fn closed_alphabet(sql: &str) -> bool {
@@ -48,6 +48,7 @@ fuzz_target!(|bytes: &[u8]| {
         read: &none,
         write: &none,
         personal: false,
+        scopes: &Scopes::default(),
     };
     if let Ok(checked) = check(policy, &prepared) {
         assert!(closed_alphabet(checked.sql()), "{}", checked.sql());

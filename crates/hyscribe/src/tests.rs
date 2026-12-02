@@ -1413,7 +1413,7 @@ fn plugin_install_signatures() {
     let path = file.to_str().unwrap();
     let minisig = home.join("hyscribe-test-0.1.0.hyx.minisig");
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.6 sha256={sha} signed=1800000000"
+        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.7 sha256={sha} signed=1800000000"
     );
     let sign = |seed: u8, comment: &str| {
         std::fs::write(&minisig, Key(seed).sign(&package, comment)).unwrap();
@@ -1601,6 +1601,7 @@ fn plugin_delete() {
     let delete = |id: &str, extra: &[(&str, &str)]| {
         let mut env = site_env(home);
         env.insert("DB_NAME".into(), "wordpress_saves".into());
+        env.insert("MODE".into(), "primary".into());
         env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
         run_as(&["plugin", "delete", id], env, home, USER, child_server())
     };
@@ -1657,6 +1658,136 @@ fn plugin_delete() {
     install();
     assert_eq!(delete("hyscribe-test", &[]).code, 0);
     assert!(!folder.exists() && !kept.exists());
+}
+
+/// `plugin delete` runs an extension's `uninstall` first (SDK 0.7, ADR
+/// 0025), which drops its own table; `--keep-data` skips it, and an
+/// uninstall that cannot run or fails deletes nothing.
+#[test]
+fn plugin_delete_uninstalls_first() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap().to_string();
+    let install = || {
+        let output = run_with(&["plugin", "install", "--unsigned", &path], &[], home);
+        assert_eq!(output.code, 0);
+    };
+    let delete = |args: &[&str], extra: &[(&str, &str)]| {
+        let mut env = site_env(home);
+        env.insert("DB_NAME".into(), "wordpress_saves".into());
+        env.insert("MODE".into(), "primary".into());
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let args = [&["plugin", "delete", "hyscribe-test"], args].concat();
+        run_as(&args, env, home, USER, child_server())
+    };
+    let hooks = |value: &str| {
+        saves_with(&[
+            "DROP TABLE IF EXISTS wp_ext_log".to_string(),
+            "CREATE TABLE wp_ext_log (id int)".to_string(),
+            format!(
+                "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', '{value}')"
+            ),
+        ]);
+    };
+    let tables = || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let db = hyscribe_config::Database {
+                name: "wordpress_saves".into(),
+                ..hyscribe_testkit::fixture_database()
+            };
+            let pool = sqlx::MySqlPool::connect_lazy_with(
+                sqlx::mysql::MySqlConnectOptions::new()
+                    .host(&db.host)
+                    .port(db.port)
+                    .database(&db.name)
+                    .username(&db.user)
+                    .password(db.password.expose()),
+            );
+            let named = "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wp_ext_log'";
+            sqlx::query_scalar::<_, i64>(named).fetch_one(&pool).await.unwrap()
+        })
+    };
+    let folder = home.join("plugins/hyscribe-test");
+    install();
+    hooks("refuse");
+    let refused = delete(&[], &[]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused
+            .err
+            .contains("cannot run hyscribe-test's uninstall: its uninstall failed"),
+        "{}",
+        refused.err
+    );
+    assert!(refused.err.contains("--keep-data"), "{}", refused.err);
+    assert!(folder.is_dir());
+    hooks("invalid");
+    let invalid = delete(&[], &[]);
+    assert!(
+        invalid
+            .err
+            .contains("dbDelta takes CREATE TABLE statements only"),
+        "{}",
+        invalid.err
+    );
+    saves_with(&[
+        "UPDATE wp_options SET option_value = '1' WHERE option_name = 'db_version'".into(),
+    ]);
+    let unbegun = delete(&[], &[]);
+    assert!(
+        unbegun.err.contains("is not one this release writes to"),
+        "{}",
+        unbegun.err
+    );
+    let shadow = delete(&[], &[("MODE", "shadow")]);
+    assert!(
+        shadow.err.contains("shadow mode writes nothing"),
+        "{}",
+        shadow.err
+    );
+    hooks("table");
+    // The reads' user reads `active_plugins`; the main user does not connect.
+    let read_user = [
+        ("DB_READ_USER", "wordpress"),
+        ("DB_READ_PASSWORD", "reference-only"),
+    ];
+    let unopened = delete(&[], &[read_user[0], read_user[1], ("DB_PASSWORD", "wrong")]);
+    assert!(
+        unopened
+            .err
+            .contains("cannot run hyscribe-test's uninstall: "),
+        "{}",
+        unopened.err
+    );
+    assert!(folder.is_dir());
+    std::fs::write(folder.join("extension.wasm"), b"not wasm").unwrap();
+    let unloaded = delete(&[], &[]);
+    assert!(
+        unloaded.err.contains("it does not load"),
+        "{}",
+        unloaded.err
+    );
+    assert_eq!(tables(), 1);
+    let kept = delete(&["--keep-data"], &[]);
+    assert_eq!((kept.code, kept.err.as_str()), (0, ""));
+    assert_eq!(tables(), 1);
+    install();
+    let done = delete(&[], &[]);
+    assert_eq!((done.code, done.err.as_str()), (0, ""));
+    assert!(!folder.exists());
+    assert_eq!(tables(), 0);
 }
 
 /// `plugin install <name>` and `plugin update` need `EXTENSION_REGISTRY`,

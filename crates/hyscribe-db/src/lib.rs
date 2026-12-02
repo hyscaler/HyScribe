@@ -2615,6 +2615,7 @@ impl Sql {
 #[cfg(test)]
 mod tests;
 
+pub mod delta;
 mod dialect;
 mod install;
 mod people;

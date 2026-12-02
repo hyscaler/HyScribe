@@ -45,6 +45,8 @@
  *   wp_mail() among them
  * - front end URLs of its own rewrite rules and query vars, answered on
  *   `parse_request` and `template_redirect`, with core's sitemaps off
+ * - while `ext_hooks` is `table`, activation makes its own table with
+ *   `dbDelta()` (SDK 0.7)
  */
 
 register_activation_hook(
@@ -76,8 +78,28 @@ register_activation_hook(
 		if ( 'hash' === get_option( 'ext_hooks' ) ) {
 			wp_hash( 'admin1', 'ext_scheme' );
 		}
+		if ( 'table' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_log_table();
+		}
 	}
 );
+
+// The plugin's own table, made as plugins make theirs: dbDelta()'s answer.
+function hyscribe_test_log_table() {
+	global $wpdb;
+	require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+	$charset_collate = $wpdb->get_charset_collate();
+	return dbDelta(
+		"CREATE TABLE {$wpdb->prefix}ext_log (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  created datetime NOT NULL DEFAULT '0000-00-00 00:00:00',
+  level varchar(20) NOT NULL DEFAULT 'info',
+  message longtext NOT NULL,
+  PRIMARY KEY  (id),
+  KEY level (level)
+) $charset_collate;"
+	);
+}
 
 // `determine_locale()`, then what switching to it, to a language that is
 // not installed and back twice answer.

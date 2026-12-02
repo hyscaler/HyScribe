@@ -5,6 +5,8 @@
 //! carry, which cross as `Val`s. Nothing here checks a
 //! grant; the host has, before it calls any of these.
 
+use std::collections::BTreeSet;
+
 use hyscribe_phpser::Value;
 use wasmtime::component::{ComponentType, Lift};
 
@@ -435,4 +437,22 @@ pub trait Site: Send + Sync {
     /// The bytes of the request's file that arrived as `tmp_name`: no file
     /// is written.
     fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>>;
+    /// The table prefix and `$wpdb->get_charset_collate()` (SDK 0.7).
+    fn database(&self) -> Result<(String, String), String>;
+    /// `dbDelta( $queries )` of `CREATE TABLE` statements of the tables
+    /// `own` names (SDK 0.7), on a connection of its own: its answer.
+    fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade>;
+    /// `DROP TABLE IF EXISTS` of the own table `name`.
+    fn drop_table(&self, name: &str) -> Result<(), String>;
+    /// `TRUNCATE TABLE` of the own table `name`.
+    fn truncate_table(&self, name: &str) -> Result<(), String>;
+}
+
+/// Why `dbDelta()` made nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unmade {
+    /// A statement the reader refuses (`sdk-error.invalid`).
+    Invalid(String),
+    /// The database could not be reached (`sdk-error.failed`).
+    Failed(String),
 }

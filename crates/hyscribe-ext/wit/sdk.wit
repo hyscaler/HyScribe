@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.6 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.7 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
@@ -9,8 +9,9 @@
 /// pages and the settings API, 0.5 the REST routes served, 0.6 the page
 /// context and escaping for every extension, front end URLs an extension
 /// routes and answers (`rewrite`), writing posts, the clock, the
-/// request's superglobals and script data and translations.
-package hyscribe:sdk@0.6.0;
+/// request's superglobals and script data and translations, 0.7 the
+/// extension's own database tables (ADR 0025).
+package hyscribe:sdk@0.7.0;
 
 interface types {
     /// The kind of a PHP value.
@@ -408,6 +409,14 @@ interface guest {
 
     /// Runs one callback the extension registered, with its arguments.
     invoke: func(callback: u32, args: list<value>) -> result<value, string>;
+
+    /// Runs once when a new version of the active extension first loads,
+    /// before it serves a request, with the version that ran before (0.7):
+    /// where a PHP plugin compares its schema version and runs `dbDelta()`.
+    upgrade: func(previous-version: string) -> result<_, string>;
+    /// `register_uninstall_hook()` or `uninstall.php` (0.7): runs before
+    /// `hyscribe plugin delete` removes the extension.
+    uninstall: func() -> result<_, string>;
 }
 
 /// The loop and the template tags a theme's templates call (0.3, ADR 0023),
@@ -610,6 +619,7 @@ world plugin {
     import clock;
     import context;
     import superglobals;
+    import db;
     export guest;
 }
 
@@ -642,4 +652,22 @@ interface clock {
     /// `current_time( $type, $gmt )`: `mysql`, `timestamp`, `U` or a
     /// `date()` format, in the site's time zone or in UTC.
     current-time: func(kind: string, gmt: bool) -> result<value, sdk-error>;
+}
+
+/// The extension's own tables (0.7, ADR 0025), each named under the
+/// manifest's `[database] own` without the prefix.
+interface db {
+    use types.{sdk-error};
+
+    /// `$wpdb->prefix`.
+    prefix: func() -> result<string, sdk-error>;
+    /// `$wpdb->get_charset_collate()`.
+    charset-collate: func() -> result<string, sdk-error>;
+    /// `dbDelta( $queries )` of `CREATE TABLE` statements of its own tables,
+    /// in `activate`, `upgrade` and `uninstall` only: its answer.
+    delta: func(queries: string) -> result<list<string>, sdk-error>;
+    /// `DROP TABLE IF EXISTS` of an own table, in `uninstall` only.
+    drop-table: func(name: string) -> result<_, sdk-error>;
+    /// `TRUNCATE TABLE` of an own table.
+    truncate-table: func(name: string) -> result<_, sdk-error>;
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.6.0`, ADR 0022 and 0023). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.7.0`, ADR 0022, 0023 and 0025). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -17,12 +17,12 @@ use crate::extension::{
     Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Phase, State};
+use crate::host::{Chain, Lifecycle, Phase, State};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message,
-    ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall,
+    ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall, Unmade,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -867,6 +867,61 @@ fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, Sd
     crossed(&value)
 }
 
+/// `$wpdb->prefix` and `$wpdb->get_charset_collate()` (SDK 0.7).
+fn database(state: &State) -> Result<(String, String), SdkError> {
+    state
+        .site()
+        .and_then(|site| site.database().map_err(failed))
+}
+
+/// Why a delta made nothing, as the guest is told.
+fn unmade(unmade: Unmade) -> SdkError {
+    match unmade {
+        Unmade::Invalid(why) => SdkError::Invalid(why),
+        Unmade::Failed(why) => SdkError::Failed(why),
+    }
+}
+
+/// `dbDelta()` of the extension's own tables (SDK 0.7, ADR 0025), served in
+/// `activate`, `upgrade` and `uninstall` only.
+fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
+    let schema = [
+        Lifecycle::Activate,
+        Lifecycle::Upgrade,
+        Lifecycle::Uninstall,
+    ];
+    if !state.lifecycle.is_some_and(|which| schema.contains(&which)) {
+        let why = "dbDelta runs in activate, upgrade and uninstall only";
+        return Err(SdkError::Failed(why.into()));
+    }
+    let own = &state.grants.database.own;
+    if own.is_empty() {
+        return Err(denied("[database] own is not in the manifest".into()));
+    }
+    state
+        .site()
+        .and_then(|site| site.delta(queries, own).map_err(unmade))
+}
+
+/// `DROP TABLE` of an own table, in `uninstall` only.
+fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
+    if state.lifecycle != Some(Lifecycle::Uninstall) {
+        return Err(SdkError::Failed(
+            "a table is dropped in uninstall only".into(),
+        ));
+    }
+    let owned = state.grants.database.owns(name).map_err(denied);
+    let site = owned.and_then(|()| state.site());
+    site.and_then(|site| site.drop_table(name).map_err(failed))
+}
+
+/// `TRUNCATE TABLE` of an own table, which PHP plugins run to empty a cache.
+fn truncate_table(state: &State, name: &str) -> Result<(), SdkError> {
+    let owned = state.grants.database.owns(name).map_err(denied);
+    let site = owned.and_then(|()| state.site());
+    site.and_then(|site| site.truncate_table(name).map_err(failed))
+}
+
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
     state.grants.rest(&route.namespace).map_err(denied)?;
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
@@ -1691,7 +1746,9 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 6] = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"];
+const VERSIONS: [&str; 7] = [
+    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0",
+];
 
 /// Defines one interface's functions under each version from `since` on,
 /// each a closure of the store and its arguments, without an error path
@@ -1939,6 +1996,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "remove" => |cx: Cx<'_>, (kind, id): (CustomizeKind, String)| {
                 Ok((yes(theme_call(cx.data(), ThemeCall::Uncustomize(kind, id))),))
             },
+        }),
+        interface!(linker, "db", 6, {
+            func_wrap "prefix" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(prefix, _)| prefix)),
+            func_wrap "charset-collate" => |cx: Cx<'_>, (): ()| answer(database(cx.data()).map(|(_, collate)| collate)),
+            func_wrap "delta" => |cx: Cx<'_>, (queries,): (String,)| answer(delta(cx.data(), &queries)),
+            func_wrap "drop-table" => |cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data(), &name)),
+            func_wrap "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

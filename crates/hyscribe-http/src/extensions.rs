@@ -6,6 +6,7 @@
 //! view's database calls each run in a transaction of their own; an
 //! action's run in the action's, while it waits for the extensions.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use hyscribe_config::{Constants, Secret};
 use hyscribe_db::{DbError, PostFields, Write, Writer};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
-    Superglobals,
+    Superglobals, Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -1075,6 +1076,44 @@ impl hyscribe_ext::Site for Live {
         let found = held.1.iter().find(|(name, _)| name == tmp_name);
         found.map(|(_, bytes)| bytes.to_vec())
     }
+
+    fn database(&self) -> Result<(String, String), String> {
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let collate = write.writer().charset_collate();
+                Ok::<_, DbError>((write.prefix().to_string(), collate))
+            })
+        }))
+    }
+
+    fn delta(&self, queries: &str, own: &BTreeSet<String>) -> Result<Vec<String>, Unmade> {
+        let queries = queries.to_string();
+        let own: Vec<String> = own.iter().cloned().collect();
+        let delta = self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                match hyscribe_db::delta::read(&queries, write.prefix(), &own) {
+                    Ok(creates) => write.writer().delta(&creates).await.map(Ok),
+                    Err(why) => Ok(Err(why)),
+                }
+            })
+        }));
+        let read = delta.map_err(Unmade::Failed);
+        read.and_then(|read| read.map(|delta| delta.done).map_err(Unmade::Invalid))
+    }
+
+    fn drop_table(&self, name: &str) -> Result<(), String> {
+        let name = name.to_string();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().drop_own(&name).await })
+        }))
+    }
+
+    fn truncate_table(&self, name: &str) -> Result<(), String> {
+        let name = name.to_string();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().truncate_own(&name).await })
+        }))
+    }
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -1171,6 +1210,120 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             themes: runtime.themes().to_path_buf(),
         })
     })
+}
+
+/// One extension upgrades at a time, so two requests never both run one's
+/// `upgrade`.
+static UPGRADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The `upgrade` export (SDK 0.7, ADR 0025) of each active extension whose
+/// version has not run it, each in an action of its own before the request
+/// is served, `upgraded.txt` written once the action commits; one that
+/// fails is tried again by the next request. Nothing in shadow mode.
+pub(crate) fn upgrade(site: &Site) {
+    let (Some(runtime), Some(writer)) = (site.extensions.as_deref(), site.writer.as_deref()) else {
+        return;
+    };
+    let stored = site.options.get("active_plugins").map(Vec::as_slice);
+    let active = files(&hyscribe_admin::plugins::option_array(stored).unwrap_or_default());
+    let (pending, reports) = runtime.upgrades(&active);
+    log(&reports, &mut std::io::stderr());
+    if pending.is_empty() {
+        return;
+    }
+    tokio::task::block_in_place(|| {
+        Handle::current().block_on(async {
+            let _one = UPGRADING.lock().await;
+            for upgrade in runtime.upgrades(&active).0 {
+                if let Err(why) = upgrading(site, (runtime, writer), &active, &upgrade).await {
+                    eprintln!(
+                        "extension {}: upgrade: {why}",
+                        upgrade.installed.manifest.id
+                    );
+                }
+            }
+        });
+    });
+}
+
+/// Runs one extension's `upgrade` in an action of its own, the extensions
+/// active for `active` answering its hooks.
+async fn upgrading(
+    site: &Site,
+    (runtime, writer): (&hyscribe_ext::Runtime, &hyscribe_db::Writer),
+    active: &[String],
+    upgrade: &hyscribe_ext::Upgrade,
+) -> Result<(), String> {
+    let mut write = writer.begin().await.map_err(failed)?;
+    let posting = Posting {
+        user: 0,
+        home: site.home.clone(),
+        admin: format!("{}/hs-admin/", site.home),
+        constants: site.constants,
+        secret: site.secret_key(),
+        shown: site.shown(),
+    };
+    let made = Acted::new(
+        |live| {
+            let (request, reports) = runtime.request(active, None, live);
+            log(&reports, &mut std::io::stderr());
+            request.ok_or("it does not load")
+        },
+        posting,
+    );
+    let mut acted = made?;
+    let installed = &upgrade.installed;
+    let (slug, previous) = (installed.manifest.id.clone(), upgrade.previous.clone());
+    let run: Run = Box::new(move |request| {
+        let at = request.index(&slug);
+        at.map(|at| request.upgrade(at, &previous))
+    });
+    let ran = acted.run(&mut write, run).await;
+    log(&acted.reports(), &mut std::io::stderr());
+    let version = &installed.manifest.version;
+    match ran {
+        Some(Ok(())) => {
+            let committed = write.commit().await.map_err(failed);
+            let marked = || hyscribe_ext::installed::mark_upgraded(&installed.folder, version);
+            committed.and_then(|()| marked().map_err(failed))
+        }
+        fault => Err(format!("{fault:?}")),
+    }
+}
+
+/// `hyscribe plugin delete`'s `uninstall` (SDK 0.7, ADR 0025): the inactive
+/// extension's export run alone in an action of its own, as PHP runs
+/// `uninstall.php` before deleting a plugin's files, its writes committed;
+/// nothing for an extension of an earlier SDK.
+pub async fn uninstall(
+    writer: &hyscribe_db::Writer,
+    runtime: &hyscribe_ext::Runtime,
+    installed: &hyscribe_ext::installed::Installed,
+    constants: Constants,
+) -> Result<(), String> {
+    let mut write = writer.begin().await.map_err(failed)?;
+    // A failed read fails the action's next statement.
+    let home = write.option_value("home").await.unwrap_or_default();
+    let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
+    let posting = Posting {
+        user: 0,
+        admin: format!("{home}/hs-admin/"),
+        home,
+        constants,
+        secret: None,
+        shown: Shown::default(),
+    };
+    let made = Acted::new(|live| runtime.uninstalling(installed, live), posting);
+    let mut acted = made.map_err(|fault| format!("it does not load: {fault:?}"))?;
+    let slug = installed.manifest.id.clone();
+    let run: Run = Box::new(move |request| {
+        let at = request.index(&slug);
+        at.map(|at| request.uninstall(at))
+    });
+    match acted.run(&mut write, run).await {
+        Some(Ok(())) => write.commit().await.map_err(failed),
+        fault => Err(format!("its uninstall failed: {fault:?}")),
+    }
 }
 
 /// Whether PHP's `is_admin()` is true for a request to `path`: hs-admin's,

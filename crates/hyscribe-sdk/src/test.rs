@@ -263,6 +263,18 @@ pub struct State {
     pub vars: BTreeMap<String, String>,
     /// What the plugin answered the request with, the last answer kept.
     pub answer: Option<Answer>,
+    /// `$wpdb->prefix` (SDK 0.7).
+    pub prefix: String,
+    /// `$wpdb->get_charset_collate()`.
+    pub charset_collate: String,
+    /// Each `dbDelta()`'s queries.
+    pub deltas: Vec<String>,
+    /// What every `dbDelta()` answers.
+    pub delta_answer: Vec<String>,
+    /// The own tables dropped, in order.
+    pub dropped: Vec<String>,
+    /// The own tables emptied, in order.
+    pub truncated: Vec<String>,
 }
 
 /// A front end request's answer (`rewrite`).
@@ -471,6 +483,16 @@ impl<P: Plugin> Host<P> {
     /// The plugin's `deactivate`.
     pub fn deactivate(&self) -> Result<(), String> {
         P::deactivate()
+    }
+
+    /// The plugin's `upgrade` from the version `previous` (SDK 0.7).
+    pub fn upgrade(&self, previous: &str) -> Result<(), String> {
+        P::upgrade(previous)
+    }
+
+    /// The plugin's `uninstall` (SDK 0.7).
+    pub fn uninstall(&self) -> Result<(), String> {
+        P::uninstall()
     }
 
     /// Adds core's or another extension's callback to a hook.

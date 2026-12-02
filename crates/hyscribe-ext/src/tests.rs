@@ -553,6 +553,37 @@ impl Site for TestSite {
     fn uploaded(&self, tmp_name: &str) -> Option<Vec<u8>> {
         (tmp_name == "hyscribe-upload-1").then(|| b"hello".to_vec())
     }
+
+    fn database(&self) -> Result<(String, String), String> {
+        Ok(("wp_".into(), "DEFAULT CHARACTER SET utf8mb4".into()))
+    }
+
+    /// Keeps the call in the log; a call without a `CREATE TABLE` is
+    /// refused, and every call fails while the option `ext_fail` is set.
+    fn delta(
+        &self,
+        queries: &str,
+        own: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>, Unmade> {
+        if !queries.contains("CREATE TABLE") {
+            return Err(Unmade::Invalid("no statement".into()));
+        }
+        if self.option("ext_fail").is_some() {
+            return Err(Unmade::Failed(FAIL.into()));
+        }
+        self.note(format!("delta {own:?} {queries}"));
+        Ok(vec!["Created table".into()])
+    }
+
+    fn drop_table(&self, name: &str) -> Result<(), String> {
+        self.note(format!("drop {name}"));
+        Ok(())
+    }
+
+    fn truncate_table(&self, name: &str) -> Result<(), String> {
+        self.note(format!("truncate {name}"));
+        Ok(())
+    }
 }
 
 pub(crate) struct Loaded {
@@ -652,7 +683,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.6",
+            sdk: "0.7",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -721,9 +752,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 74);
+    assert_eq!(extension.hooks().len(), 75);
     assert_eq!(
-        extension.hooks().get(61),
+        extension.hooks().get(62),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -1304,7 +1335,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1315,7 +1346,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1647,7 +1678,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1686,7 +1717,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1720,7 +1751,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -1734,7 +1765,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.6.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.7.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -1781,7 +1812,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.6.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.7.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
@@ -1999,7 +2030,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -2038,7 +2069,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.6",
+        sdk: "0.7",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -2213,4 +2244,5 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 }
 
 mod admin;
+mod database;
 mod theme;

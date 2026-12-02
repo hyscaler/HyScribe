@@ -25,7 +25,7 @@ use hyscribe_sdk::bindings::hyscribe::sdk::types::ValueKind;
 use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, format,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, db, format,
     hooks, http, i18n, json, meta, options, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
 };
 
@@ -127,6 +127,7 @@ hyscribe_sdk::callbacks! {
         ReadsFront => reads_front,
         ContextRoute => context_route,
         UserMetaRoute => user_meta_route,
+        Db => db_round,
     }
 }
 
@@ -256,6 +257,37 @@ static CALLS: AtomicU32 = AtomicU32::new(0);
 
 /// What the option `ext_hooks` holds: whether the page hooks change the
 /// page, and `trap` or `refuse` to misbehave, activation included.
+/// The own table, as the plugin it stands in for makes it (ADR 0025).
+const LOG: &str = "ext_log";
+
+/// `dbDelta()` of the own table, the PHP plugin's statement.
+fn log_table() -> Result<Vec<String>, SdkError> {
+    let table = db::table(LOG)?;
+    let collate = db::charset_collate()?;
+    db::delta(&format!(
+        "CREATE TABLE {table} (\n  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,\n  \
+         created datetime NOT NULL DEFAULT '0000-00-00 00:00:00',\n  \
+         level varchar(20) NOT NULL DEFAULT 'info',\n  message longtext NOT NULL,\n  \
+         PRIMARY KEY  (id),\n  KEY level (level)\n) {collate};"
+    ))
+}
+
+/// The `db` calls outside a lifecycle export, the first argument naming
+/// the table they drop and empty.
+fn db_round(args: Vec<Value>) -> Answer {
+    let name = match args.first() {
+        Some(Value::Text(name)) => name.clone(),
+        _ => LOG.into(),
+    };
+    rounds(&[
+        &db::prefix(),
+        &db::charset_collate(),
+        &db::delta(""),
+        &db::drop(&name),
+        &db::truncate(&name),
+    ])
+}
+
 fn switched() -> Option<String> {
     match options::get("ext_hooks") {
         Ok(Some(Value::Text(on))) => Some(on),
@@ -2180,7 +2212,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 61] = [
+const FILTERS: [(&str, Cb, i32, u32); 62] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -2229,6 +2261,7 @@ const FILTERS: [(&str, Cb, i32, u32); 61] = [
     ("ext_posts", Cb::Posts, 10, 1),
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
+    ("ext_db", Cb::Db, 10, 1),
     ("render_block", Cb::Block, 10, 2),
     ("render_block_core/site-title", Cb::SiteTitle, 10, 1),
     ("the_password_form", Cb::PasswordForm, 10, 3),
@@ -2366,6 +2399,8 @@ impl Plugin for Guest {
                         let answered = Value::Text(locales().map_err(why)?);
                         options::add("ext_locale", &answered, None).map(drop).map_err(why)
                     }
+                    Some("table") => log_table().map(drop).map_err(why),
+                    Some("invalid") => db::delta("SELECT 1").map(drop).map_err(why),
                     _ => Ok(()),
                 }
             }
@@ -2379,6 +2414,30 @@ impl Plugin for Guest {
         match options::delete("ext_active").map_err(why)? {
             true => Ok(()),
             false => Err("not active".into()),
+        }
+    }
+
+    /// The PHP plugin compares no schema version, so this keeps what it
+    /// was told in `ext`, and makes the table again as activation does.
+    fn upgrade(previous: &str) -> Result<(), String> {
+        options::set("ext", &Value::Text(previous.into()), None).map_err(why)?;
+        match switched().as_deref() {
+            // Its cache emptied, as a plugin's upgrade does.
+            Some("table") => log_table()
+                .and_then(|_| db::truncate(LOG))
+                .map_err(why),
+            Some("refuse") => Err("refused".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Its table goes, if it made one.
+    fn uninstall() -> Result<(), String> {
+        match switched().as_deref() {
+            Some("table") => db::drop(LOG).map_err(why),
+            Some("refuse") => Err("refused".into()),
+            Some("invalid") => db::delta("SELECT 1").map(drop).map_err(why),
+            _ => Ok(()),
         }
     }
 

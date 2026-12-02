@@ -223,3 +223,11 @@ Residual: an extension granted a table can do anything to its rows that its gran
 2. Per extension accounts in actions: writes there stay on the action's connection for its rollback. Accept that, or run an action's extension writes on the extension's account in a transaction of their own, giving up the joint rollback
 3. Whole table reads of `posts` and `comments` show drafts, private posts and commenters' emails and addresses to an extension granted them, as PHP does. Keep that behind the screen's wording, or scope them like the users
 4. The row and byte caps' defaults (10,000 rows, 8 MiB) and ceilings (100,000 rows, 32 MiB) await measurement on the reference plugins
+
+## Amendment: own tables as built (round 1, 2026-12-01)
+
+- Owner decisions after acceptance: `[database] personal = true` grants commenters' email and IP addresses in the tables read (the checker enforces it); `db::truncate(name)` empties an own table, run on its own connection as DDL is (open question 1)
+- `db.delta` serves the forms listed above, one definition a line as `dbDelta()` reads them, with `IF NOT EXISTS`, column `CHARACTER SET` and `COLLATE`, and the table options `CHARACTER SET` and `COLLATE`; a literal holds printable ASCII without a quote or backslash. PHP's quirks are kept: a type compared as written, text and blob types never made smaller, display widths ignored on MySQL 8.0.17 or later, a quoted `DEFAULT` alone compared, an empty line taken for an index it cannot add, and the answer kept by key as PHP's array is
+- Accepted differences (lead, 2026-12-02): the `dbdelta_queries`, `dbdelta_create_queries` and `dbdelta_insert_queries` filters do not fire yet; a table without `ENGINE` is made InnoDB even where the server's default engine is another (ADR 0012); a DDL statement that fails is logged and the rest run, as PHP's `dbDelta()` lets them
+- `activate` writes `plugins/<id>/upgraded.txt`, so `upgrade` runs only for a version installed over an active one; one extension upgrades at a time, before the request, and nothing upgrades in shadow mode. `db.delta` is not yet refused after an extension's first statement on its own tables in an action, as no statement is served yet
+- Round 1 lets `read` name only the six tables read whole and refuses WordPress's tables under `write`

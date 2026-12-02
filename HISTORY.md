@@ -9,6 +9,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The REST API rendered `content.rendered` and `description.rendered` with core's callbacks only, and the excerpt likewise; all three now run `the_content` with the extensions' callbacks among core's, as `apply_filters()` does
 - The style registration refused a stylesheet with dependencies (the port's RTL stylesheet), and a block theme's page refused every extension stylesheet. Both are served now: PHP prints those enqueued on `wp_enqueue_scripts` after core's styles and before the theme's own, recorded by `reference/plugins/content-golden.sh`; enqueuing a style that needs another stays not served
 
+## 2026-12-01: Own tables for extensions, round 1 of ADR 0025
+
+- The `[database]` grant (`own`, `read`, `write`, and `personal` for commenters' email and IP addresses, owner decision) is read, checked as ADR 0025 says and shown on the Plugins screen; approval covers it as every grant. Round 1 lets `read` name WordPress's six tables read whole and refuses WordPress's tables under `write`
+- `dbDelta()` of WordPress 7.1.3 is ported for `CREATE TABLE` statements of own tables: a narrow reader of one definition a line, PHP's comparison with its quirks, DDL written from what was read and run on a connection of its own outside the action. It leaves the `SHOW CREATE TABLE` and gives the answer PHP's does on 20 calls from five plugins' statements (`reference/db/delta-golden.sh`)
+- SDK 0.7: the `db` interface (`prefix`, `charset-collate`, `delta`, `drop-table`, `truncate-table`) and the `upgrade` and `uninstall` exports; `upgrade` runs before the first request a new version serves (`upgraded.txt`), `uninstall` before `hyscribe plugin delete` removes an extension (`--keep-data` skips it). `TRUNCATE` of own tables is served (owner decision)
+- The switch-back suite has the test extension make its table, which PHP's plugin of the same name then finds as its own `dbDelta()` makes it
+
 ## 2026-12-01: Database access for extensions
 
 - Decision (owner): extensions get SQL access, as almost every WordPress plugin uses `$wpdb`; [ADR 0025](docs/adr/0025-database-access-for-extensions.md) makes it precise

@@ -83,8 +83,10 @@ impl Table {
 /// mode, so shadow mode has no writer at all.
 #[derive(Debug)]
 pub struct Writer {
-    pool: sqlx::Pool<Backend>,
-    prefix: Prefix,
+    pub(crate) pool: sqlx::Pool<Backend>,
+    pub(crate) prefix: Prefix,
+    /// `DB_CHARSET`, which `$wpdb->get_charset_collate()` names.
+    pub(crate) charset: String,
     /// The tables written whose engine cannot roll back, with the engine.
     refused: Vec<(Table, String)>,
     /// The `home` and `siteurl` the configuration sets (`WP_HOME`,
@@ -129,6 +131,7 @@ impl Writer {
         Ok(Some(Writer {
             pool,
             prefix,
+            charset: config.charset.clone(),
             refused,
             urls: Vec::new(),
         }))
@@ -258,6 +261,12 @@ impl<'w> Write<'w> {
     /// `{prefix}capabilities` and `{prefix}user_level`.
     pub fn prefix(&self) -> &str {
         self.writer.prefix.as_str()
+    }
+
+    /// The writer the action runs on, whose own connections run DDL
+    /// outside the action (ADR 0025).
+    pub fn writer(&self) -> &'w Writer {
+        self.writer
     }
 
     /// The configuration's value of the option `name` (`home` or `siteurl`),
@@ -891,6 +900,32 @@ impl<'w> Write<'w> {
     pub async fn delete_user(&mut self, id: u64) -> Result<u64, DbError> {
         let query = self.sql("DELETE FROM {prefix}users WHERE ID = ?");
         self.change(Table::Users, query.bind(id)).await
+    }
+
+    // Extensions' own tables (ADR 0025).
+
+    /// The first of `own` whose table, `{prefix}{name}`, would be a core
+    /// table of another installation in the database: one whose `{x}options`
+    /// and `{x}posts` exist for the part `x` of `name` before a core name.
+    pub async fn other_installation(&mut self, own: &[String]) -> Result<Option<String>, DbError> {
+        for name in own {
+            let leading = Table::ALL
+                .iter()
+                .filter_map(|table| name.strip_suffix(table.name()));
+            for x in leading.filter(|x| !x.is_empty()) {
+                let prefix = self.prefix();
+                let query = sqlx::query(
+                    "SELECT COUNT(*) FROM information_schema.TABLES \
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?)",
+                )
+                .bind(format!("{prefix}{x}options"))
+                .bind(format!("{prefix}{x}posts"));
+                if self.count(query).await? == 2 {
+                    return Ok(Some(name.clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     // Options.

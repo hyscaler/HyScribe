@@ -25,6 +25,10 @@ use crate::extensions::{Acted, Posting, Run, files, log};
 /// Why an activation stops when the extension's folder does not take it.
 const UNAPPROVED: &str = "the approval could not be written";
 
+/// Why an activation stops when one of the extension's own tables would be
+/// another installation's in the same database (ADR 0025).
+const ANOTHER_SITE: &str = "Plugin could not be activated: one of its own database tables would be a WordPress table of another site in this database.";
+
 /// `get_pagenum()`'s page, `$status` and `$s` as `plugins.php` puts them
 /// in its redirects.
 fn listed(asked: &Asked) -> String {
@@ -154,9 +158,22 @@ pub(super) fn activate<'a>(
         let given = asked.plugin();
         let file = text(php_trim(given.as_bytes()));
         let (runtime, extension) = validated(&file, site)?;
+        let own: Vec<String> = extension
+            .manifest
+            .grants
+            .database
+            .own
+            .iter()
+            .cloned()
+            .collect();
+        // A failed read fails the action's next statement.
+        if matches!(write.other_installation(&own).await, Ok(Some(_))) {
+            return Err(Stop::Died(Answer::Died(ANOTHER_SITE)));
+        }
         let cleared = hyscribe_ext::faults::clear(&extension.folder);
         cleared.map_err(|_| Error::Refused(UNAPPROVED))?;
         let mut current = active(write).await?;
+        let mut marked = Ok(());
         if !current.iter().any(|(_, entry)| *entry == named(&file)) {
             let found = (runtime, &extension);
             let posting = posting(asked, site);
@@ -175,12 +192,15 @@ pub(super) fn activate<'a>(
             });
             acted.run(write, run).await;
             log(&acted.reports(), &mut std::io::stderr());
+            // Its `activate` made its schema: this version needs no upgrade.
+            marked = installed::mark_upgraded(&extension.folder, &extension.manifest.version);
         }
         let mut recent = recent(write).await?;
         recent.retain(|(key, _)| key.to_php_string() != given.as_bytes());
         let autoload = Some(Autoload::Off);
         update_option(write, "recently_activated", &Value::Array(recent), autoload).await?;
-        installed::approve(&extension).map_err(|_| Error::Refused(UNAPPROVED))?;
+        let approved = marked.and_then(|()| installed::approve(&extension));
+        approved.map_err(|_| Error::Refused(UNAPPROVED))?;
         Ok(redirect(site, asked, "activate"))
     })
 }

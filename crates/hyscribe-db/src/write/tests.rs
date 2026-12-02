@@ -1887,3 +1887,39 @@ async fn queries_posts_inside_an_action() {
         assert!(write.query_posts(&stuck).await.is_err());
     }
 }
+
+/// An own table is another installation's core table when that
+/// installation's `options` and `posts` are both there.
+#[tokio::test]
+async fn own_tables_of_another_installation() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let db = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let run = async |sql: &str| {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
+            .execute(&writer.pool)
+            .await
+            .unwrap();
+    };
+    run("DROP TABLE IF EXISTS wp_shop_options, wp_shop_posts").await;
+    let own = ["log".to_string(), "shop_links".to_string()];
+    let mut write = writer.begin().await.unwrap();
+    assert_eq!(write.other_installation(&own).await.unwrap(), None);
+    run("CREATE TABLE wp_shop_options (a int)").await;
+    assert_eq!(write.other_installation(&own).await.unwrap(), None);
+    run("CREATE TABLE wp_shop_posts (a int)").await;
+    let found = write.other_installation(&own).await.unwrap();
+    assert_eq!(found.as_deref(), Some("shop_links"));
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    assert!(write.other_installation(&own).await.is_err());
+    drop(write);
+    run("DROP TABLE wp_shop_options, wp_shop_posts").await;
+}

@@ -441,3 +441,58 @@ fn loads_the_active_theme_after_the_plugins() {
     );
     assert!(format!("{runtime:?}").contains("themes: "));
 }
+
+/// An approved extension of SDK 0.7 or later upgrades once a version: while
+/// `upgraded.txt` names another version or none. One that does not read is
+/// reported; files left as they were are not read again.
+#[test]
+fn upgrades_wait_until_their_version_ran() {
+    let (_dir, folder, runtime) = installed();
+    let listed = files(&[FILE, "missing/missing.php", "hello.php", "../x/x.php"]);
+    let (pending, reports) = runtime.upgrades(&listed);
+    assert!(pending.is_empty() && reports.is_empty());
+    approve(&runtime);
+    let (pending, _) = runtime.upgrades(&listed);
+    let [upgrade] = pending.as_slice() else {
+        panic!("{pending:?}");
+    };
+    assert_eq!(
+        (upgrade.file.as_str(), upgrade.previous.as_str()),
+        (FILE, "")
+    );
+    assert_eq!(upgrade.installed.manifest.version, "0.1.0");
+    installed::mark_upgraded(&folder, "0.0.1").unwrap();
+    let (pending, _) = runtime.upgrades(&listed);
+    assert_eq!(pending.first().map(|u| u.previous.as_str()), Some("0.0.1"));
+    installed::mark_upgraded(&folder, "0.1.0").unwrap();
+    assert!(runtime.upgrades(&listed).0.is_empty());
+    std::fs::write(folder.join(UPGRADED), "0.1.0 \n").unwrap();
+    let (pending, reports) = runtime.upgrades(&listed);
+    assert!(pending.is_empty());
+    let why = format!("{} does not read", folder.join(UPGRADED).display());
+    assert_eq!(reports, [loading(FILE, Fault::Refused(why))]);
+    assert_eq!(runtime.upgrades(&listed), (Vec::new(), Vec::new()));
+}
+
+/// An earlier SDK's extension never upgrades.
+#[test]
+fn earlier_sdks_never_upgrade() {
+    let (_dir, folder, runtime) = installed();
+    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let earlier = manifest
+        .replace("sdk = \"0.7\"", "sdk = \"0.6\"")
+        .replace("\n[database]\nown = [\"ext_log\"]\n", "\n");
+    std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
+    approve(&runtime);
+    assert!(runtime.upgrades(&files(&[FILE])).0.is_empty());
+}
+
+/// `uninstall` runs over the extension alone, as its manifest asks.
+#[test]
+fn uninstalling_loads_the_extension_alone() {
+    let (_dir, _, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let request = runtime.uninstalling(&found, site()).unwrap();
+    assert_eq!(request.index("hyscribe-test"), Some(0));
+    assert_eq!(request.uninstall(0), Ok(()));
+}

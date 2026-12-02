@@ -20,6 +20,10 @@ use crate::{Host, Package, faults};
 /// the installed one; a package cannot hold a file of this name.
 pub const APPROVED: &str = "approved.ext.toml";
 
+/// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
+/// the manifest; a package cannot hold a file of this name.
+pub const UPGRADED: &str = "upgraded.txt";
+
 /// An installed plugin or theme.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
@@ -113,6 +117,27 @@ pub fn approve(installed: &Installed) -> std::io::Result<()> {
     replace(&installed.folder.join(APPROVED), &bytes)
 }
 
+/// The version `upgraded.txt` names, none when there is none; read strictly,
+/// as `faults.txt` is: anything but a version and a line break is refused.
+pub fn upgraded(folder: &Path) -> Result<Option<String>, String> {
+    let path = folder.join(UPGRADED);
+    let bytes = match read_at_most(&path, 66) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        read => read.map_err(|e| format!("{}: {e}", path.display()))?,
+    };
+    let text = std::str::from_utf8(&bytes).ok();
+    let version = text.and_then(|text| text.strip_suffix('\n'));
+    match version.filter(|version| manifest::version(version)) {
+        Some(version) => Ok(Some(version.into())),
+        None => Err(format!("{} does not read", path.display())),
+    }
+}
+
+/// Notes that `upgrade` ran for `version`: written whole and renamed.
+pub fn mark_upgraded(folder: &Path, version: &str) -> std::io::Result<()> {
+    replace(&folder.join(UPGRADED), format!("{version}\n").as_bytes())
+}
+
 /// Takes the approval back, once the plugin is deactivated.
 pub fn revoke(installed: &Installed) -> std::io::Result<()> {
     gone(fs::remove_file(installed.folder.join(APPROVED)))
@@ -171,6 +196,18 @@ pub fn install(
     let manifest = &hyx.manifest;
     if manifest.kind != Kind::Plugin {
         return Err("not a plugin package".into());
+    }
+    let others = list(plugins)
+        .into_iter()
+        .filter(|other| other.manifest.id != manifest.id);
+    for other in others {
+        let tables = &manifest.grants.database;
+        if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
+            return Err(format!(
+                "{name} is already {}'s own table",
+                other.manifest.id
+            ));
+        }
     }
     if let Some(claim) = claim {
         let signed = (&claim.id, &claim.version, &claim.sdk);
@@ -235,7 +272,7 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
         .and_then(|()| fs::create_dir_all(staging))
         .and_then(|()| hyx.files.iter().try_for_each(write))
         .and_then(|()| origin::write(staging, origin))
-        .and_then(|()| [faults::FILE, APPROVED].iter().try_for_each(keep))
+        .and_then(|()| [faults::FILE, APPROVED, UPGRADED].iter().try_for_each(keep))
         .and_then(|()| gone(fs::rename(&folder, &old)))
         .and_then(|()| fs::rename(staging, &folder))
         .and_then(|()| gone(fs::remove_dir_all(&old)))

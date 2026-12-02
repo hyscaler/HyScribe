@@ -34,6 +34,7 @@ mod request;
 mod runtime;
 pub mod signature;
 mod site;
+mod tables;
 mod value;
 
 pub use extension::{
@@ -46,11 +47,12 @@ pub use host::{Host, TICK};
 pub use limits::{BACKSTOP, CEILING, DEFAULT, Limits};
 pub use manifest::Manifest;
 pub use request::{Answer, Report, Request};
-pub use runtime::{Active, Runtime};
+pub use runtime::{Active, Runtime, Upgrade};
 pub use site::{
     Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message, ObjectKind,
-    Outgoing, Part, Post, Site, Superglobals, ThemeCall,
+    Outgoing, Part, Post, Site, Superglobals, ThemeCall, Unmade,
 };
+pub use tables::Tables;
 
 /// What went wrong in an extension.
 #[derive(Clone, Debug, PartialEq, Eq)]

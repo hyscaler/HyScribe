@@ -12,7 +12,7 @@ use std::sync::Arc;
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
     Asset, AssetKind, Caps, ContextCall, Extensions, Fault, Found, Grants, Host, Incoming, Limits,
-    Message, ObjectKind, Outgoing, Package, Post, Request, Site, Superglobals, ThemeCall,
+    Message, ObjectKind, Outgoing, Package, Post, Request, Site, Superglobals, ThemeCall, Unmade,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -175,6 +175,22 @@ impl Site for Empty {
     }
     fn uploaded(&self, _: &str) -> Option<Vec<u8>> {
         None
+    }
+    fn database(&self) -> Result<(String, String), String> {
+        Err(String::new())
+    }
+    fn delta(
+        &self,
+        _: &str,
+        _: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>, Unmade> {
+        Err(Unmade::Failed(String::new()))
+    }
+    fn drop_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn truncate_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
     }
 }
 

@@ -15,9 +15,9 @@ use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
 use crate::clock::Times;
-use crate::extension::{Answered, Args, Done, Rendered};
+use crate::extension::{Answered, Args, Done, Previous, Rendered};
 use crate::faults::{Counted, Kind};
-use crate::host::{Phase, State, begin, classify};
+use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
@@ -349,12 +349,24 @@ impl Request {
 
     /// The extension's `activate` export, in an instance of its own.
     pub fn activate(&self, ext: usize) -> Result<(), Fault> {
-        self.0.lifecycle(ext, true)
+        self.0.lifecycle(ext, Lifecycle::Activate, "")
     }
 
     /// The extension's `deactivate` export, in an instance of its own.
     pub fn deactivate(&self, ext: usize) -> Result<(), Fault> {
-        self.0.lifecycle(ext, false)
+        self.0.lifecycle(ext, Lifecycle::Deactivate, "")
+    }
+
+    /// The extension's `upgrade` export (SDK 0.7) with the version it last
+    /// ran, in an instance of its own; nothing for an earlier SDK's.
+    pub fn upgrade(&self, ext: usize, previous: &str) -> Result<(), Fault> {
+        self.0.lifecycle(ext, Lifecycle::Upgrade, previous)
+    }
+
+    /// The extension's `uninstall` export (SDK 0.7), in an instance of its
+    /// own; nothing for an earlier SDK's.
+    pub fn uninstall(&self, ext: usize) -> Result<(), Fault> {
+        self.0.lifecycle(ext, Lifecycle::Uninstall, "")
     }
 
     /// The active extensions' admin pages (SDK 0.4): each with its
@@ -603,7 +615,7 @@ impl Shared {
         };
         let lowered: Vec<Lowered<'_>> = crossing.iter().map(Crossing::lowered).collect();
         let budget = Shared::budget(extension, ledger);
-        let export = extension.export(None);
+        let export = extension.invoke();
         let ran = self.run::<Args<'_>, Answered>(
             (extension, ext),
             &mut slot,
@@ -731,7 +743,7 @@ impl Shared {
         }
     }
 
-    fn lifecycle(&self, ext: usize, activate: bool) -> Result<(), Fault> {
+    fn lifecycle(&self, ext: usize, which: Lifecycle, previous: &str) -> Result<(), Fault> {
         let extension = self
             .extensions
             .list
@@ -740,14 +752,21 @@ impl Shared {
         if extension.disabled() {
             return Err(Fault::Disabled);
         }
+        let Some(export) = extension.lifecycle(which) else {
+            return Ok(());
+        };
         let budget = bounded(extension.limits.call());
         let (mut store, instance) = extension.instantiate(&self.engine, self.live(ext), budget);
-        let answer = instance
-            .and_then(|instance| {
-                instance.get_typed_func::<(), Done>(&mut store, extension.export(Some(activate)))
-            })
-            .and_then(|lifecycle| lifecycle.call(&mut store, ()));
-        let name = if activate { "activate" } else { "deactivate" };
+        store.data_mut().lifecycle = Some(which);
+        let answer = instance.and_then(|instance| match which {
+            Lifecycle::Upgrade => instance
+                .get_typed_func::<Previous<'_>, Done>(&mut store, export)
+                .and_then(|upgrade| upgrade.call(&mut store, (previous,))),
+            _ => instance
+                .get_typed_func::<(), Done>(&mut store, export)
+                .and_then(|lifecycle| lifecycle.call(&mut store, ())),
+        });
+        let name = which.name();
         let fault = match answer {
             Ok((Ok(()),)) => return Ok(()),
             Ok((Err(why),)) => Fault::Guest(why),

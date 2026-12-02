@@ -1102,6 +1102,7 @@ dependencies = [
  "hyscribe-admin",
  "hyscribe-auth",
  "hyscribe-config",
+ "hyscribe-db",
  "hyscribe-ext",
  "hyscribe-html",
  "hyscribe-http",

@@ -365,6 +365,16 @@ foreach ( $answers as $route => $answer ) {
 	}
 }
 
+// The test extension's own table (ADR 0025), which the plugin's own
+// dbDelta() finds as it makes it; last, as loading the plugin adds its filters.
+if ( $default_install ) {
+	include_once WP_PLUGIN_DIR . '/hyscribe-test/hyscribe-test.php';
+	$delta = hyscribe_test_log_table();
+	if ( array() !== $delta ) {
+		$failures[] = 'the plugin\'s dbDelta() changes its table: ' . implode( '; ', $delta );
+	}
+}
+
 foreach ( $failures as $failure ) {
 	echo "FAIL $failure\n";
 }

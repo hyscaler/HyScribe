@@ -101,10 +101,14 @@ enum PluginCommand {
         allow: AllowArgs,
     },
     /// Delete an installed plugin's folder and kept packages; an active
-    /// one is refused (deactivate it from the Plugins screen first).
+    /// one is refused (deactivate it from the Plugins screen first). Its
+    /// uninstall runs first, which may drop its own database tables.
     Delete {
         /// The plugin's id, its folder's name in plugins/.
         id: String,
+        /// Keep its data: do not run its uninstall.
+        #[arg(long)]
+        keep_data: bool,
     },
 }
 
@@ -298,9 +302,9 @@ pub fn run(ctx: Context<'_>) -> u8 {
             registry::command(&home, &env, &outbound(), asked, allow.allow(false))
         }),
         Command::Plugin {
-            command: PluginCommand::Delete { id },
+            command: PluginCommand::Delete { id, keep_data },
         } => refuse_root(euid)
-            .and_then(|()| delete_plugin(&home, &env, &id))
+            .and_then(|()| delete_plugin(&home, &env, &id, keep_data))
             .map(Reply::text),
         Command::Cron {
             command: CronCommand::Run,
@@ -382,16 +386,64 @@ fn install_plugin(
 /// packages removed unless `active_plugins` names one of its files. PHP's
 /// `delete_plugins()` writes only for the PHP plugin's own files (its
 /// `uninstall_plugins` entry and update transient), which stay as the
-/// extension is not them, so nothing is written to the database: it is
-/// read, and only for a plugin that is installed.
-fn delete_plugin(home: &Path, env: &HashMap<String, String>, id: &str) -> Result<String, String> {
+/// extension is not them. An extension of SDK 0.7 or later runs its
+/// `uninstall` first, where `uninstall.php` runs in PHP, unless `keep_data`;
+/// one that fails stops the deletion (ADR 0025).
+fn delete_plugin(
+    home: &Path,
+    env: &HashMap<String, String>,
+    id: &str,
+    keep_data: bool,
+) -> Result<String, String> {
     let folders = (home.join("plugins"), home.join("packages"));
+    let installed = hyscribe_ext::installed::list(&folders.0);
+    let installed = installed.into_iter().find(|found| found.manifest.id == id);
+    let schema = |found: &&hyscribe_ext::installed::Installed| {
+        hyscribe_ext::manifest::since(&found.manifest.sdk, hyscribe_ext::manifest::DATABASE)
+    };
     let active = || active_plugins(&configured(home, env)?);
+    if let Some(found) = installed.as_ref().filter(schema).filter(|_| !keep_data) {
+        let prefix = format!("{id}/");
+        if active()?.iter().any(|file| file.starts_with(&prefix)) {
+            return Err(format!(
+                "{id} is active: deactivate it from the Plugins screen first; nothing was changed"
+            ));
+        }
+        configured(home, env).and_then(|config| uninstall(&config, home, found))?;
+    }
     let deleted = hyscribe_ext::installed::delete((&folders.0, &folders.1), id, &active)?;
     Ok(format!(
         "Deleted plugins/{id}/ and {} kept package(s).\n",
         deleted.len()
     ))
+}
+
+/// The extension's `uninstall` export, in an action as the main user.
+fn uninstall(
+    config: &hyscribe_config::Config,
+    home: &Path,
+    found: &hyscribe_ext::installed::Installed,
+) -> Result<(), String> {
+    let id = &found.manifest.id;
+    let keep = format!("; run it again with --keep-data to delete {id} without its uninstall");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(failed("cannot start the runtime".into()));
+    let ran = runtime.and_then(|runtime| {
+        runtime.block_on(async {
+            match hyscribe_db::Writer::open(&config.database, config.mode).await {
+                Ok(Some(writer)) => {
+                    let plugins = home.join("plugins");
+                    let extensions = hyscribe_ext::Runtime::new(&plugins, &home.join("themes"));
+                    hyscribe_http::uninstall(&writer, &extensions, found, config.constants).await
+                }
+                Ok(None) => Err("shadow mode writes nothing".into()),
+                Err(err) => Err(err.to_string()),
+            }
+        })
+    });
+    ran.map_err(|why| format!("cannot run {id}'s uninstall: {why}{keep}"))
 }
 
 /// The files `active_plugins` names, read from the database.

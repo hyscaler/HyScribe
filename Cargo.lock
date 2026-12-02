@@ -1152,6 +1152,7 @@ dependencies = [
  "hyscribe-kses",
  "hyscribe-model",
  "hyscribe-phpser",
+ "hyscribe-sqlcheck",
  "hyscribe-testkit",
  "miniz_oxide",
  "ring",

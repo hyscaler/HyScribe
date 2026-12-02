@@ -1074,6 +1074,7 @@ dependencies = [
  "hyscribe-kses",
  "hyscribe-model",
  "hyscribe-phpser",
+ "hyscribe-sqlcheck",
  "miniz_oxide 0.8.9",
  "ring",
  "wasmtime",

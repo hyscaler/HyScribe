@@ -8,14 +8,19 @@ mod check;
 mod common;
 mod prepare;
 
-use crate::{Grants, Policy, Prepared, Refused, lex, round_trip};
+use std::collections::BTreeSet;
+
+use crate::{Policy, Prepared, Refused, lex, round_trip};
 
 #[test]
 fn only_the_same_tree_passes_the_round_trip() {
-    let grants = Grants::default();
+    let none = BTreeSet::new();
     let policy = Policy {
         prefix: "wp_",
-        grants: &grants,
+        own: &none,
+        read: &none,
+        write: &none,
+        personal: false,
     };
     let mut statement = lex::parse(&Prepared::raw("SELECT 1").unwrap(), false).unwrap();
     crate::check::statement(policy, &mut statement, Some(&mut Vec::new())).unwrap();

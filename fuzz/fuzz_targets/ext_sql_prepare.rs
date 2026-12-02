@@ -6,7 +6,9 @@
 
 #![no_main]
 
-use hyscribe_sqlcheck::{Float, Grants, Policy, Value, check, prepare};
+use std::collections::BTreeSet;
+
+use hyscribe_sqlcheck::{Float, Policy, Value, check, prepare};
 use libfuzzer_sys::fuzz_target;
 
 fn closed_alphabet(sql: &str) -> bool {
@@ -38,13 +40,14 @@ fuzz_target!(|bytes: &[u8]| {
     let Ok(prepared) = prepare(query, &args) else {
         return;
     };
-    let grants = Grants {
-        own: vec!["log".into()],
-        ..Grants::default()
-    };
+    let own = BTreeSet::from(["log".to_owned()]);
+    let none = BTreeSet::new();
     let policy = Policy {
         prefix: "wp_",
-        grants: &grants,
+        own: &own,
+        read: &none,
+        write: &none,
+        personal: false,
     };
     if let Ok(checked) = check(policy, &prepared) {
         assert!(closed_alphabet(checked.sql()), "{}", checked.sql());

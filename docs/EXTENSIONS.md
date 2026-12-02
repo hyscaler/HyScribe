@@ -96,7 +96,7 @@ meta = ["wpseo_title"]                  # user meta of its own it reads of those
 own = ["cf7_log"]                       # tables it creates with dbDelta() and drops in uninstall, without the prefix
 read = ["posts"]                        # tables it only reads: WordPress's whole ones, another plugin's
 write = ["other_plugin_log"]            # tables it reads and writes, never WordPress's yet
-personal = false                        # commenters' email and IP addresses in the tables it reads
+personal = false                        # commenters' email and IP addresses and browsers, posts' passwords
 
 [hooks]
 actions = ["init", "wp_enqueue_scripts"]

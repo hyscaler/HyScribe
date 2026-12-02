@@ -5,7 +5,9 @@
 
 #![no_main]
 
-use hyscribe_sqlcheck::{Grants, Policy, Prepared, check};
+use std::collections::BTreeSet;
+
+use hyscribe_sqlcheck::{Policy, Prepared, check};
 use libfuzzer_sys::fuzz_target;
 
 /// Keywords, backticked names, digits, operators, parentheses, commas and
@@ -25,15 +27,14 @@ fuzz_target!(|bytes: &[u8]| {
         return;
     };
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();
-    let grants = Grants {
-        own: names(&["log"]),
-        read: names(&["posts", "comments"]),
-        write: names(&["shared"]),
-        personal: flags & 1 == 1,
-    };
+    let (own, read, write): (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) =
+        (names(&["log"]), names(&["posts", "comments"]), names(&["shared"]));
     let policy = Policy {
         prefix: "wp_",
-        grants: &grants,
+        own: &own,
+        read: &read,
+        write: &write,
+        personal: flags & 1 == 1,
     };
     let Ok(query) = Prepared::raw(text) else {
         return;

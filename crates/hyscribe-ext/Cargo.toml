@@ -18,6 +18,7 @@ crc32fast = "1.4"
 hyscribe-kses.workspace = true
 hyscribe-model.workspace = true
 hyscribe-phpser.workspace = true
+hyscribe-sqlcheck.workspace = true
 # Cranelift only (no Winch), components, no WASI, no cache on disk, no async,
 # no GC proposals, no profiling or debugging support (ADR 0022).
 # Raw deflate for the `.hyx` package's entries.

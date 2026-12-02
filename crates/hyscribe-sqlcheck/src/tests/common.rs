@@ -2,18 +2,12 @@
 
 //! The policy the tests check against, and the closed alphabet.
 
-use crate::{Grants, Kind, Policy, Prepared, Refused, check};
+use std::collections::BTreeSet;
 
-pub fn grants(personal: bool) -> Grants {
-    let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();
-    Grants {
-        own: names(&["log", "log_meta", "c d"]),
-        read: names(&[
-            "posts", "comments", "terms", "other", "options", "users", "2_posts", "a b",
-        ]),
-        write: names(&["shared", "links", "hyscribe_state"]),
-        personal,
-    }
+use crate::{Kind, Policy, Prepared, Refused, check};
+
+fn names(list: &[&str]) -> BTreeSet<String> {
+    list.iter().map(|name| (*name).to_owned()).collect()
 }
 
 /// Checks `query`, asserting the closed alphabet of what it prints.
@@ -21,10 +15,17 @@ pub fn run_prepared(
     query: &Prepared,
     personal: bool,
 ) -> Result<(Kind, String, Vec<String>), Refused> {
-    let grants = grants(personal);
+    let own = names(&["log", "log_meta", "c d"]);
+    let read = names(&[
+        "posts", "comments", "terms", "other", "options", "users", "2_posts", "a b",
+    ]);
+    let write = names(&["shared", "links", "hyscribe_state"]);
     let policy = Policy {
         prefix: "wp_",
-        grants: &grants,
+        own: &own,
+        read: &read,
+        write: &write,
+        personal,
     };
     let checked = check(policy, query)?;
     closed_alphabet(checked.sql());

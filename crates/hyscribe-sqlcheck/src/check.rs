@@ -275,7 +275,7 @@ pub(crate) fn statement(
         })
     });
     match personal {
-        Some(column) if !policy.grants.personal => Err(Refused::Personal(column.clone())),
+        Some(column) if !policy.personal => Err(Refused::Personal(column.clone())),
         _ => Ok((kind, sql)),
     }
 }
@@ -457,12 +457,11 @@ impl Walk<'_> {
     fn grant(&mut self, table: &str, access: Access) -> R<()> {
         let denied = || Refused::Table(table.to_owned());
         let name = table.strip_prefix(self.policy.prefix).ok_or_else(denied)?;
-        let grants = self.policy.grants;
-        let listed = |list: &[String]| list.iter().any(|granted| granted == name);
-        let own = listed(&grants.own);
-        let write = own || listed(&grants.write);
-        let read = write || listed(&grants.read);
-        let core = WHOLE_CORE.contains(&name);
+        let policy = self.policy;
+        let own = policy.own.contains(name);
+        let write = own || policy.write.contains(name);
+        let read = write || policy.read.contains(name);
+        let core = WHOLE_CORE.iter().any(|(whole, _)| *whole == name);
         // Another site's tables of a multisite: `{prefix}{id}_...`.
         let site = name
             .split_once('_')
@@ -680,7 +679,7 @@ impl Walk<'_> {
     }
 
     fn projection(&mut self, items: &mut Vec<SelectItem>, rels: &[Rel]) -> R {
-        let hide = !self.policy.grants.personal;
+        let hide = !self.policy.personal;
         let prefix = self.policy.prefix;
         // The table with personal columns behind a relation, when they hide.
         let hidden = |rel: &Rel| {
@@ -1740,7 +1739,11 @@ impl Walk<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Grants, Prepared, lex};
+    use std::collections::BTreeSet;
+
+    use crate::{Prepared, lex};
+
+    static NONE: BTreeSet<String> = BTreeSet::new();
 
     #[test]
     fn numbers() {
@@ -1773,13 +1776,13 @@ mod tests {
     }
 
     fn checked(tree: &mut Statement) -> R<(Kind, String)> {
-        let grants = Grants {
-            own: vec!["t".into(), "u".into()],
-            ..Grants::default()
-        };
+        let own = BTreeSet::from(["t".to_owned(), "u".to_owned()]);
         let policy = Policy {
             prefix: "",
-            grants: &grants,
+            own: &own,
+            read: &NONE,
+            write: &NONE,
+            personal: false,
         };
         statement(policy, tree, Some(&mut Vec::new()))
     }
@@ -1864,10 +1867,12 @@ mod tests {
 
     #[test]
     fn a_placeholder_in_checked_text_is_refused() {
-        let grants = Grants::default();
         let policy = Policy {
             prefix: "wp_",
-            grants: &grants,
+            own: &NONE,
+            read: &NONE,
+            write: &NONE,
+            personal: false,
         };
         let mut tree = lex::parse(&Prepared::raw("SELECT ?").unwrap(), true).unwrap();
         assert_eq!(

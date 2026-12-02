@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 
+use hyscribe_sqlcheck::{SCOPED_CORE, WHOLE_CORE};
+
 /// `[database]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tables {
@@ -17,46 +19,19 @@ pub struct Tables {
     pub read: BTreeSet<String>,
     /// `write`: tables it reads and writes.
     pub write: BTreeSet<String>,
-    /// `personal`: commenters' email and IP addresses in the tables it reads.
+    /// `personal`: the [`hyscribe_sqlcheck::PERSONAL`] columns of the tables
+    /// it reads.
     pub personal: bool,
 }
 
 /// The longest name, so `{prefix}{name}` fits 64 bytes with a prefix of 16.
 const MAX_NAME: usize = 48;
 
-/// WordPress's tables, a single site's and a network's.
-const CORE: [&str; 18] = [
-    "posts",
-    "postmeta",
-    "comments",
-    "commentmeta",
-    "terms",
-    "termmeta",
-    "term_taxonomy",
-    "term_relationships",
-    "options",
-    "links",
-    "users",
-    "usermeta",
-    "blogs",
-    "blogmeta",
-    "signups",
-    "site",
-    "sitemeta",
-    "registration_log",
-];
-
-/// The core tables an extension may read whole, and how the Plugins
-/// screen tells what reading them shows. The others need row scopes,
-/// which are not served yet.
-const WHOLE: [(&str, &str); 6] = [
-    ("posts", "every post, drafts and private posts included"),
-    ("comments", "every comment, held and spam ones included"),
-    ("terms", "every category, tag and other term"),
-    ("term_taxonomy", "which taxonomy each term is of"),
-    ("term_relationships", "which terms each post has"),
-    ("links", "the link manager's links"),
-];
+/// Whether `name` is one of WordPress's tables, a single site's or a
+/// network's.
+fn core(name: &str) -> bool {
+    WHOLE_CORE.iter().any(|(whole, _)| *whole == name) || SCOPED_CORE.contains(&name)
+}
 
 /// Whether `name` is a table name a grant may give.
 fn named(name: &str) -> bool {
@@ -103,8 +78,7 @@ impl Tables {
         if let Some(name) = all().find(twice) {
             return Err(format!("{name} is in two lists of [database]"));
         }
-        let core = |name: &&String| CORE.contains(&name.as_str());
-        if let Some(name) = self.own.iter().find(core) {
+        if let Some(name) = self.own.iter().find(|name| core(name)) {
             return Err(format!(
                 "{name} is WordPress's: [database] own names the extension's own"
             ));
@@ -116,12 +90,12 @@ impl Tables {
         if let Some(name) = self.own.iter().find(site) {
             return Err(format!("{name} names a network site's tables"));
         }
-        if let Some(name) = self.write.iter().find(core) {
+        if let Some(name) = self.write.iter().find(|name| core(name)) {
             return Err(format!(
                 "{name} is WordPress's: writing it is not served yet"
             ));
         }
-        let scoped = |name: &&String| core(name) && !WHOLE.iter().any(|(whole, _)| whole == *name);
+        let scoped = |name: &&String| SCOPED_CORE.contains(&name.as_str());
         if let Some(name) = self.read.iter().find(scoped) {
             return Err(format!(
                 "{name} is WordPress's: reading it is not served yet"
@@ -132,13 +106,13 @@ impl Tables {
 
     /// What the Plugins screen lists before activation.
     pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 4] {
-        let shown = |name: &String| match WHOLE.iter().find(|(whole, _)| whole == name) {
+        let shown = |name: &String| match WHOLE_CORE.iter().find(|(whole, _)| whole == name) {
             Some((_, words)) => format!("{name}: {words}"),
             None => name.clone(),
         };
-        let personal = self
-            .personal
-            .then(|| "commenters' email and IP addresses".to_string());
+        let personal = self.personal.then(|| {
+            "commenters' email and IP addresses and browsers, posts' passwords".to_string()
+        });
         [
             (
                 "Database tables it creates",

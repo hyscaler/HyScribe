@@ -13,6 +13,8 @@ mod check;
 mod lex;
 mod prepare;
 
+use std::collections::BTreeSet;
+
 use sqlparser::ast::Statement;
 
 pub use hyscribe_phpser::{Float, Value};
@@ -23,15 +25,15 @@ pub const MAX_TEXT: usize = 256 * 1024;
 /// The largest total size of a statement's values, in bytes.
 pub const MAX_VALUES: usize = 16 * 1024 * 1024;
 
-/// Core tables an extension may read whole when granted; it writes them in
-/// a later round.
-pub const WHOLE_CORE: [&str; 6] = [
-    "posts",
-    "terms",
-    "term_taxonomy",
-    "term_relationships",
-    "comments",
-    "links",
+/// Core tables an extension may read whole when granted, and what reading
+/// one shows, for the Plugins screen; it writes them in a later round.
+pub const WHOLE_CORE: [(&str, &str); 6] = [
+    ("posts", "every post, drafts and private posts included"),
+    ("comments", "every comment, held and spam ones included"),
+    ("terms", "every category, tag and other term"),
+    ("term_taxonomy", "which taxonomy each term is of"),
+    ("term_relationships", "which terms each post has"),
+    ("links", "the link manager's links"),
 ];
 
 /// Core tables whose rows other grants govern (ADR 0025's row scopes, a
@@ -61,26 +63,21 @@ pub const PERSONAL: [(&str, &str); 4] = [
     ("posts", "post_password"),
 ];
 
-/// An extension's `[database]` grant: table names without the prefix.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Grants {
-    /// Tables it creates and owns: read, written and truncated.
-    pub own: Vec<String>,
-    /// Tables it only reads.
-    pub read: Vec<String>,
-    /// Tables it reads and writes.
-    pub write: Vec<String>,
-    /// Whether it may read the [`PERSONAL`] columns.
-    pub personal: bool,
-}
-
-/// What a statement is checked against.
+/// What a statement is checked against: the site's table prefix and the
+/// extension's `[database]` grant (`hyscribe_ext::Tables`), table names
+/// without the prefix.
 #[derive(Clone, Copy, Debug)]
 pub struct Policy<'a> {
     /// The site's table prefix.
     pub prefix: &'a str,
-    /// The extension's grants.
-    pub grants: &'a Grants,
+    /// Tables it creates and owns: read, written and truncated.
+    pub own: &'a BTreeSet<String>,
+    /// Tables it only reads.
+    pub read: &'a BTreeSet<String>,
+    /// Tables it reads and writes.
+    pub write: &'a BTreeSet<String>,
+    /// Whether it may read the [`PERSONAL`] columns.
+    pub personal: bool,
 }
 
 /// Why a statement was refused.

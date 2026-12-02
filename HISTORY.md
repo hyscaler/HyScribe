@@ -11,6 +11,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The helpers check each value against its column as PHP's `process_fields()` does, answering `false` where PHP's helpers do (29 cases recorded from PHP), and refuse a value only the server's conversion could check, so no helper writes a value PHP would refuse (ADR 0003)
 - The switch-back suite has the test extension write its rows on activation, which PHP's plugin reads back. It found that an action could not read a table `dbDelta()` made during it; the writer's sessions now run at `READ COMMITTED`, as PHP's statements read, except where the server logs statements as written
 
+## 2026-12-02: v0.2.0
+
+- The 0.2.0 release, from `main` after three release candidates, on the owner's word. Since rc.3: extensions' shortcodes and `the_content` filters on real page views and in REST, `show_avatars` readable without a grant, a deterministic fault report test, ADR 0025 (database access for extensions) with its first parts built: the `[database]` grant, `dbDelta` for an extension's own tables with `upgrade` and `uninstall` (SDK 0.7), and the SQL checker; extension queries through `$wpdb` are not served yet
+- The macOS archives are not signed yet
+
 ## 2026-12-02: `sqlparser` read in full, post passwords personal
 
 - Decision (owner, ADR 0025 amendment): `post_password` needs `[database] personal`, as the commenters' columns do; `*` over posts lists the other columns

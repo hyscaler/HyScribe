@@ -90,7 +90,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # A version with a hyphen (0.2.0-rc.1) is a pre-release: never GitHub's
         # latest release, so the container image of it is not tagged latest.
+        # Every release opens with the notice of .github/release-notice.md.
         run: |
           pre=()
           case "$GITHUB_REF_NAME" in *-*) pre=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --title "HyScribe $GITHUB_REF_NAME" --generate-notes --draft "${pre[@]}"
+          gh release create "$GITHUB_REF_NAME" dist/* --title "HyScribe $GITHUB_REF_NAME" --notes-file .github/release-notice.md --generate-notes --draft "${pre[@]}"

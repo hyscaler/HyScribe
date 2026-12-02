@@ -36,7 +36,7 @@ Coverage tools cannot instrument code running inside the WebAssembly sandbox wel
 
 ### How coverage is measured
 
-- Command: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/' --fail-under-lines 100 --fail-under-regions 100`
+- Command: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/' --fail-under-lines 100 --fail-under-regions 100` (CI runs the same tests in four shards and applies the gate to their merged profiles, which gives the same figure)
 - Measured: everything under `crates/*/src/`, including the binary's `main.rs` (covered by running the real binary from integration tests)
 - Not measured: `crates/*/tests/` (integration tests, whose only unexecuted code is failure reporting) and `fuzz/`
 - Each crate's own unit tests must cover that crate fully. llvm-cov rates a function by its best compiled copy rather than merging copies, so coverage reached only through another crate's tests does not count
@@ -93,7 +93,7 @@ Further fixtures are added only after the default install passes at the current 
 ### Running it on the default install
 
 ```
-reference/default-install/db.sh up      # MariaDB with the fixture
+reference/default-install/db.sh up      # MariaDB with the fixture (HYSCRIBE_DB_ENGINE=mysql: MySQL 8.4)
 reference/default-install/php.sh up     # PHP WordPress on http://127.0.0.1:8081, same database
 # start HyScribe on 8080 with WP_HOME and WP_SITEURL set to http://127.0.0.1:8081, as the PHP side has them, then:
 reference/diff/compare.sh http://127.0.0.1:8081 http://127.0.0.1:8080 /tmp/diff
@@ -181,7 +181,7 @@ Differential tests normalize before comparing: attribute order, whitespace betwe
 ## CI gates
 
 - `cargo fmt --check`, `cargo clippy -D warnings`, unit, property, golden and integration tests before every merge, and in CI for every release tag and when run by hand
-- CI's Linux jobs run on two self-hosted runners as two chains, coverage, switch-back and screenshots on one and checks, package and fuzz on the other, so no more than two are ever ready at once. For a release tag the release workflow is called from CI once every job has passed (`.github/workflows/ci.yml`, its `release` job); run by hand with `release_dry_run`, the same call is a rehearsal that publishes nothing
+- CI's Linux jobs run on the self-hosted runners, each job on its own, none waiting for another except where stated. The coverage gate is four shard jobs (each builds the whole workspace and runs a quarter of its tests, dealt out by sorted test name, keeping its profiles) and a report job that merges every shard's profiles, checks that the shares add up to every test and every workspace crate, and applies the gate over the merged figure (`scripts/ci-coverage.sh`). For a release tag the release builds (`release.yml`) start with the gates and the publication (`release-publish.yml`) is called from CI only once every gate and the builds have passed (`.github/workflows/ci.yml`, its `release-build` and `release` jobs); run by hand with `release_dry_run`, the same calls are a rehearsal that publishes nothing
 - Coverage gate (100% lines and regions, no decrease anywhere) and mutation testing of changed code on every pull request
 - Differential and write-compatibility suites on every pull request to `development`
 - Full matrix (all WordPress versions in range, MySQL and MariaDB) nightly
@@ -193,6 +193,7 @@ The macOS jobs run on a GitHub-hosted macOS runner, which has no Docker and so n
 - **CI (`macos` job):** `cargo clippy --workspace --all-targets -- -D warnings` and a build of the binary for `aarch64-apple-darwin` and `x86_64-apple-darwin`, and the tests of the crates that need neither the fixture database nor the Theme Test Data: `hyscribe-assets`, `hyscribe-auth`, `hyscribe-config`, `hyscribe-ext`, `hyscribe-fetch`, `hyscribe-html`, `hyscribe-image`, `hyscribe-kses`, `hyscribe-mail`, `hyscribe-model`, `hyscribe-phpser`, `hyscribe-registry`, `hyscribe-sdk`, `hyscribe-service` and `hyscribe-theme-json`, run natively for Apple Silicon and, for the Intel build, under Rosetta
 - **Release (`build-macos` job):** each archive is built twice and compared, then installed and run by `scripts/smoke-test.sh` against the default install fixture in a MariaDB installed on the runner (`reference/default-install/db-native.sh`): `service start`, `status`, a page, `stop`. The Intel archive runs under Rosetta
 - **Linux only:** the tests of `hyscribe`, `hyscribe-db`, `hyscribe-http`, `hyscribe-testkit` and `hyscribe-write` (the fixture database) and of `hyscribe-admin`, `hyscribe-render` and `hyscribe-rest` (the Theme Test Data), every PHP and MariaDB oracle, the coverage gate, mutation testing, the switch-back suite, the screenshot comparison and fuzzing
+- **MySQL (`mysql` job):** the whole suite again over MySQL 8.4 (`HYSCRIBE_DB_ENGINE=mysql`), in parallel with coverage over MariaDB 11.8, but for the tests of `reference/default-install/mysql-skip.list`, whose PHP goldens were recorded over MariaDB and list rows of equal sort keys in MariaDB's order
 - Code that compiles only for macOS cannot count towards the coverage gate, which runs on Linux. There is one such item, a constant ([coverage-exclusions.md](../coverage-exclusions.md)); what macOS needs otherwise goes through code that Linux runs and covers too
 
 ### What runs on Windows

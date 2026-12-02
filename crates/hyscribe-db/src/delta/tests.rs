@@ -8,7 +8,11 @@ use crate::write::tests::ONE_AT_A_TIME;
 use hyscribe_config::{Database, Mode};
 
 const CASES: &str = include_str!("../../../../reference/db/delta-cases.txt");
-const GOLDEN: &str = include_str!("../../tests/golden/delta.tsv");
+/// PHP's over MariaDB, then over MySQL.
+const GOLDENS: [&str; 2] = [
+    include_str!("../../tests/golden/delta.tsv"),
+    include_str!("../../tests/golden/delta-mysql.tsv"),
+];
 
 fn own(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| name.to_string()).collect()
@@ -507,7 +511,7 @@ async fn the_port_does_what_php_does() {
     for name in &names {
         writer.drop_own(name).await.unwrap();
     }
-    let mut golden = GOLDEN.lines();
+    let mut golden = GOLDENS[usize::from(hyscribe_testkit::mysql())].lines();
     for (case, step, sql) in calls() {
         let sql = sql
             .trim_end_matches('\n')
@@ -533,7 +537,13 @@ async fn the_port_does_what_php_does() {
         assert_eq!(fields.get(..2).unwrap(), [case.as_str(), step.as_str()]);
         assert_eq!(done.done.join("\n"), php(2), "{case} {step}");
         assert_eq!(shown.join("\n;\n"), php(3), "{case} {step}");
-        assert_eq!(done.failed, Vec::<String>::new(), "{case} {step}");
+        // MySQL refuses a text column in a key without a length; PHP goes on.
+        let refused = done.failed.concat().contains("BLOB/TEXT column 'args'");
+        assert!(
+            done.failed.is_empty() | (refused & hyscribe_testkit::mysql()),
+            "{case} {step}: {:?}",
+            done.failed
+        );
     }
     assert_eq!(golden.next(), None);
     for name in &names {
@@ -562,7 +572,7 @@ async fn statements_that_fail_are_told_and_the_rest_run() {
     assert!(
         show_create(&writer, "wp_hsd_good")
             .await
-            .contains("`b` int(11)")
+            .contains("`b` int")
     );
     writer.truncate_own("hsd_good").await.unwrap();
     assert!(writer.truncate_own("hsd_bad").await.is_err());

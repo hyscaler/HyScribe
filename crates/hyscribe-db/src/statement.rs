@@ -51,8 +51,8 @@ async fn run(
     statement: &CheckedStatement,
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
-    let id = sqlx::query_scalar("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
-    let id: u64 = match id.await {
+    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
+    let id: u64 = match id.await.and_then(|row| crate::integer(&row, 0)) {
         Ok(id) => id,
         Err(err) => return Err(unanswered(err)),
     };
@@ -88,9 +88,11 @@ async fn limit(conn: &mut Connection, seconds: f64) {
     let _ = set.execute(conn).await;
 }
 
-/// Stops the statement connection `id` runs, from another connection.
+/// Stops the statement connection `id` runs, from another connection: as
+/// text, since MySQL's answer to preparing `KILL ?` is one sqlx cannot read.
 async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
-    let _ = sqlx::query("KILL QUERY ?").bind(id).execute(pool).await;
+    let kill = sqlx::AssertSqlSafe(format!("KILL QUERY {id}"));
+    let _ = sqlx::raw_sql(kill).execute(pool).await;
 }
 
 /// Reads the statement's answer, killing it through `pool` by its

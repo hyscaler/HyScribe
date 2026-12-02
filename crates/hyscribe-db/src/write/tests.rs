@@ -25,13 +25,16 @@ async fn writer() -> Writer {
         .unwrap()
 }
 
-/// The JSON array `sql` selects for `id`, read inside the action.
+/// The JSON array `sql` selects for `id`, read inside the action, with
+/// MySQL's microseconds of a date left out as MariaDB writes it.
 async fn json(write: &mut Write<'_>, sql: &'static str, id: u64) -> String {
-    sqlx::query_scalar(sql)
+    let row = sqlx::query(sql)
         .bind(id)
         .fetch_one(&mut *write.tx)
         .await
-        .unwrap()
+        .unwrap();
+    let json: String = row.try_get_unchecked(0).unwrap();
+    json.replace(".000000\"", "\"")
 }
 
 fn sorted(mut ids: Vec<u64>) -> Vec<u64> {
@@ -1047,8 +1050,10 @@ const TERM: &str = "SELECT JSON_ARRAY(name, slug, term_group) FROM wp_terms WHER
 const TAXONOMY: &str = "SELECT JSON_ARRAY(term_id, taxonomy, description, parent, count) \
      FROM wp_term_taxonomy WHERE term_taxonomy_id = ?";
 
-const ORDERS: &str = "SELECT JSON_ARRAYAGG(JSON_ARRAY(term_taxonomy_id, term_order) \
-     ORDER BY term_taxonomy_id) FROM wp_term_relationships WHERE object_id = ?";
+/// As JSON text: MySQL's `JSON_ARRAYAGG()` takes no `ORDER BY`.
+const ORDERS: &str = "SELECT CONCAT('[', GROUP_CONCAT(CONCAT('[', term_taxonomy_id, ', ', \
+     term_order, ']') ORDER BY term_taxonomy_id SEPARATOR ', '), ']') \
+     FROM wp_term_relationships WHERE object_id = ?";
 
 #[tokio::test]
 async fn writes_terms() {
@@ -1699,11 +1704,16 @@ async fn a_deadlocked_action_runs_nothing_after() {
         saved_option(&writer, "blogname").await,
         "HyScribe Default Install"
     );
-    let state: (u64, i64) = sqlx::query_as("SELECT @@in_transaction, @@autocommit")
+    let autocommit: i64 = sqlx::query_scalar("SELECT @@autocommit")
         .fetch_one(&mut *conn)
         .await
         .unwrap();
-    assert_eq!(state, (0, 1));
+    assert_eq!(autocommit, 1);
+    // MySQL has no such variable.
+    let open = sqlx::query_scalar("SELECT @@in_transaction")
+        .fetch_one(&mut *conn)
+        .await;
+    assert!(open.map_or(hyscribe_testkit::mysql(), |open: u64| open == 0));
 }
 
 /// An option another client (PHP WordPress) changes and commits
@@ -1721,14 +1731,18 @@ async fn a_row_changed_by_another_client_is_written_over() {
         .await
         .unwrap();
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
-    let settings: (String, i64, i64) = sqlx::query_as(
-        "SELECT @@transaction_isolation, @@GLOBAL.innodb_snapshot_isolation, \
-         @@SESSION.innodb_snapshot_isolation",
+    let isolation: String = sqlx::query_scalar("SELECT @@transaction_isolation")
+        .fetch_one(&writer.pool)
+        .await
+        .unwrap();
+    assert_eq!(isolation, "READ-COMMITTED");
+    // MySQL has no snapshot isolation to turn off.
+    let snapshot = sqlx::query_as(
+        "SELECT @@GLOBAL.innodb_snapshot_isolation, @@SESSION.innodb_snapshot_isolation",
     )
     .fetch_one(&writer.pool)
-    .await
-    .unwrap();
-    assert_eq!(settings, ("READ-COMMITTED".into(), 1, 0));
+    .await;
+    assert!(snapshot.map_or(hyscribe_testkit::mysql(), |s: (i64, i64)| s == (1, 0)));
     let mut write = writer.begin().await.unwrap();
     write.option_value("cron").await.unwrap();
     let set = "UPDATE wp_options SET option_value = 'other' WHERE option_name = 'cron'";
@@ -1750,7 +1764,7 @@ async fn a_lost_connection_fails_the_session_setting() {
         .fetch_one(&mut *conn)
         .await
         .unwrap();
-    let kill = sqlx::query("KILL ?").bind(id);
+    let kill = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("KILL {id}")));
     kill.execute(&writer.pool).await.unwrap();
     assert!(crate::dialect::last_save_wins(&mut conn).await.is_err());
     assert!(crate::dialect::read_committed(&mut conn).await.is_err());

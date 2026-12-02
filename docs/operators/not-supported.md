@@ -15,7 +15,7 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 - **Multisite:** refused at start
 - **XML-RPC, `wp-cron.php` and WordPress's other PHP files:** not served
 - **A POST to a front end page:** answered 405
-- **Database TLS:** not supported
+- **Database client certificates:** not supported; TLS is used when the server offers it, and `DB_SSL_MODE` and `DB_SSL_CA` require it or check the server's certificate
 
 ## Front end
 

@@ -243,22 +243,35 @@ fn micros(bytes: Option<&[u8]>) -> Option<u32> {
 /// A column as `SHOW FULL COLUMNS` lists it: name, type and collation.
 pub type Column = (String, String, Option<String>);
 
-/// `SHOW FULL COLUMNS FROM` a table, its name bound: what the helpers of
-/// `$wpdb` check their values against.
-const COLUMNS: &str = "SELECT COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME FROM information_schema.COLUMNS \
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
+/// `SHOW FULL COLUMNS FROM` a table, its name bound, beside the database's
+/// name, in one row with no column when the table is not there: what the
+/// helpers of `$wpdb` check their values against.
+const COLUMNS: &str = "SELECT DATABASE(), c.COLUMN_NAME, c.COLUMN_TYPE, c.COLLATION_NAME \
+     FROM (SELECT 1) AS one LEFT JOIN information_schema.COLUMNS AS c \
+     ON c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = ? ORDER BY c.ORDINAL_POSITION";
+
+/// A row of [`COLUMNS`].
+type Listed = (String, Option<String>, Option<String>, Option<String>);
 
 /// The columns of `table` in the database `pool` reaches; the server's
 /// message for a table that is not there.
 async fn columns(pool: &sqlx::Pool<Backend>, table: &str) -> Result<Vec<Column>, DbError> {
-    let listed = sqlx::query_as(COLUMNS).bind(table).fetch_all(pool).await;
-    let schema = sqlx::query_scalar::<_, String>("SELECT DATABASE()")
-        .fetch_one(pool)
+    let listed = sqlx::query_as::<_, Listed>(COLUMNS)
+        .bind(table)
+        .fetch_all(pool)
         .await;
-    match (listed, schema) {
-        (Ok(columns), _) if !columns.is_empty() => Ok(columns),
-        (Ok(_), Ok(schema)) => Err(DbError(format!("Table '{schema}.{table}' doesn't exist"))),
-        (Err(err), _) | (_, Err(err)) => Err(DbError(err.to_string())),
+    let listed = listed.map_err(|err| DbError(err.to_string()))?;
+    let schema = listed
+        .first()
+        .map(|(schema, ..)| schema.clone())
+        .unwrap_or_default();
+    let columns: Vec<Column> = listed
+        .into_iter()
+        .filter_map(|(_, name, ty, collation)| name.zip(ty).map(|(name, ty)| (name, ty, collation)))
+        .collect();
+    match columns.is_empty() {
+        true => Err(DbError(format!("Table '{schema}.{table}' doesn't exist"))),
+        false => Ok(columns),
     }
 }
 

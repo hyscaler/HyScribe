@@ -40,8 +40,10 @@ The default is what HyScribe uses when the key is missing or empty. A test in `c
 | `DB_CHARSET` | `utf8mb4` | Connection character set. The wizard turns `utf8` from `wp-config.php` into `utf8mb4`, as WordPress does |
 | `DB_READ_USER` | not set | Optional user granted only `SELECT`. When set, every read and all of shadow mode use it, so a fault in a read cannot write. Without it, reads use `DB_USER` on a read only session |
 | `DB_READ_PASSWORD` | not set | Its password. Setting it without `DB_READ_USER` stops the start |
+| `DB_SSL_MODE` | `preferred` | TLS to the database, as MySQL's client names the modes: `preferred` encrypts when the server offers TLS and connects plainly otherwise, `required` refuses a plain connection, `verify-ca` also checks the server's certificate against `DB_SSL_CA` (or the public authorities without it), `verify-identity` also checks it was issued for `DB_HOST`. Only the two verify modes stop a man in the middle |
+| `DB_SSL_CA` | not set | A PEM file of the authorities the server's certificate is checked against. Alone it means `verify-ca`; with `preferred` or `required` it stops the start, as it would check nothing |
 
-TLS to the database server is not supported yet: HyScribe connects over TCP or a Unix socket without TLS.
+HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE`, above): MySQL 8.4's default `caching_sha2_password` sends the password over TLS only.
 
 ### Network
 

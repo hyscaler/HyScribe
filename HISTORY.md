@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-02: MySQL tested as MariaDB's equal
+
+- A site on MySQL 8.4 failed on the posts list: `YEAR()` and `MONTH()` are `INT UNSIGNED` there and signed on MariaDB, and rows were read with sqlx's strict typed getters. Every integer column is now read in one place, by the type the server reports, as the text PHP gets, and converted with a range check; a value out of range is an error, never wrapped
+- Decided (owner): MariaDB and MySQL are tested as equals. `HYSCRIBE_DB_ENGINE=mysql` makes `reference/default-install/db.sh` start MySQL 8.4 (pinned by digest) with the same fixtures, in memory, and the tests run unchanged over it; CI runs the whole suite once per engine, in parallel, and the release waits for both
+- Running the suite over MySQL found more: a fresh MySQL 8.4 server refused HyScribe's login, as `caching_sha2_password` sends the password only over TLS or RSA; `hyscribe-db` now uses TLS when the server offers it (rustls, already a dependency). Decided (owner): TLS when offered, with operator controls as MySQL's client names them, `DB_SSL_MODE` (`preferred` by default, `required`, `verify-ca`, `verify-identity`) and `DB_SSL_CA`; the fixture servers get a certificate made afresh at each `db.sh up`, never committed, for the tests of each mode. The extension statements' watchdog could not kill on MySQL (its answer to a prepared `KILL ?` is one sqlx cannot read), so statements ran past their time there; the kill is sent as text
+- The `dbDelta()` port is matched against PHP over MySQL too (`reference/db/delta-golden.sh` with `HYSCRIBE_DB_ENGINE=mysql`): MySQL refuses a `TEXT` column in a key without a length and writes no integer widths, and PHP's answer follows; the `$wpdb` helpers' golden is recorded over MySQL too, as its error texts differ
+- Rows of equal sort keys come back in another order on MySQL, to PHP as to HyScribe (checked against PHP over MySQL for a search). Twenty tests compare with goldens recorded over MariaDB that hold such ties; the MySQL job leaves them out (`reference/default-install/mysql-skip.list`) until their goldens are recorded over MySQL too
+
 ## 2026-12-02: Extensions' SQL statements wired
 
 - SDK 0.7's `db.query` serves `$wpdb`'s `query`, `get_results`, `get_row`, `get_var`, `get_col` and the helpers, with `insert_id`, `rows_affected`, `num_rows`, `last_error` and `last_query` as PHP keeps them; every statement goes through `prepare` and the checker and runs as it was printed, its values bound (ADR 0025 amendment)

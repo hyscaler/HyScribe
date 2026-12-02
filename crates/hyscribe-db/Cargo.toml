@@ -15,7 +15,9 @@ futures-util = { version = "0.3", default-features = false }
 hyscribe-config.workspace = true
 hyscribe-model.workspace = true
 hyscribe-sqlcheck.workspace = true
-sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio"] }
+# TLS when the server offers it: MySQL's default caching_sha2_password sends
+# the password over TLS only, or RSA, whose crate has an open advisory.
+sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls-ring-webpki"] }
 tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]

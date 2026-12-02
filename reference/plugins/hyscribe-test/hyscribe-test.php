@@ -46,7 +46,8 @@
  * - front end URLs of its own rewrite rules and query vars, answered on
  *   `parse_request` and `template_redirect`, with core's sitemaps off
  * - while `ext_hooks` is `table`, activation makes its own table with
- *   `dbDelta()` (SDK 0.7)
+ *   `dbDelta()` (SDK 0.7); while it is `rows`, it also writes three rows
+ *   with `$wpdb`'s helpers and a prepared statement
  */
 
 register_activation_hook(
@@ -78,8 +79,11 @@ register_activation_hook(
 		if ( 'hash' === get_option( 'ext_hooks' ) ) {
 			wp_hash( 'admin1', 'ext_scheme' );
 		}
-		if ( 'table' === get_option( 'ext_hooks' ) ) {
+		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
+		}
+		if ( 'rows' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_log_rows();
 		}
 	}
 );
@@ -99,6 +103,32 @@ function hyscribe_test_log_table() {
   KEY level (level)
 ) $charset_collate;"
 	);
+}
+
+// The rows activation writes in the `rows` state, as the extension writes them.
+function hyscribe_test_log_rows() {
+	global $wpdb;
+	$table = $wpdb->prefix . 'ext_log';
+	$wpdb->insert(
+		$table,
+		array(
+			'created' => '2026-12-01 10:00:00',
+			'level'   => 'info',
+			'message' => 'from insert',
+		)
+	);
+	$wpdb->query( $wpdb->prepare( "INSERT INTO $table (created, level, message) VALUES (%s, %s, %s)", '2026-12-01 10:00:01', 'debug', 'from query' ) );
+	$wpdb->replace(
+		$table,
+		array(
+			'id'      => 3,
+			'created' => '2026-12-01 10:00:02',
+			'level'   => 'info',
+			'message' => 'from replace',
+		),
+		array( '%d', '%s', '%s', '%s' )
+	);
+	$wpdb->update( $table, array( 'level' => 'warn' ), array( 'message' => 'from insert' ) );
 }
 
 // `determine_locale()`, then what switching to it, to a language that is

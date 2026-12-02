@@ -143,3 +143,257 @@ fn earlier_sdks_upgrade_and_uninstall_nothing() -> Result<(), Fault> {
     assert_eq!(site.option("ext"), None);
     Ok(())
 }
+
+/// What the test extension's `$wpdb` kept of `query`, prepared with `args`
+/// when there are any.
+fn sql(request: &Request, query: &str, args: &[Value]) -> String {
+    let answered = request.filter("ext_sql", text(query), args);
+    String::from_utf8_lossy(&answered.to_php_string()).into_owned()
+}
+
+/// The statements the site ran, each its text, values and bounds.
+fn statements(site: &TestSite) -> Vec<String> {
+    let logged = site.logged().into_iter();
+    logged
+        .filter(|line| line.starts_with("statement "))
+        .collect()
+}
+
+/// A statement reaches the site checked and rebuilt, its values bound, with
+/// what is left of the call's time and the default caps; its rows come back
+/// as `$wpdb` keeps them.
+#[test]
+fn a_statement_reaches_the_site_checked_and_rebuilt() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let query = "SELECT ID, post_title FROM wp_posts WHERE post_status = %s";
+    let printed = "SELECT `ID`, `post_title` FROM `wp_posts` WHERE (`post_status` = ?)";
+    assert_eq!(
+        sql(&request, query, &[text("publish")]),
+        format!(
+            "() rows=[[Some(\"1\"), Some(\"Hello\")], [Some(\"2\"), None]] error=\"\" \
+             query={printed:?} id=0 affected=0 num=2"
+        )
+    );
+    let ran = statements(&site);
+    let [line] = ran.as_slice() else {
+        panic!("{ran:?}");
+    };
+    let bounds = line.strip_prefix(&format!("statement {printed} [\"publish\"] "));
+    let bounds: Vec<u64> = bounds
+        .unwrap_or_default()
+        .split(' ')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let [time, rows, bytes] = bounds.as_slice() else {
+        panic!("{line}");
+    };
+    // What is left of the 50 ms call, which has hardly run yet.
+    assert!((30..=50).contains(time), "{line}");
+    assert_eq!((*rows, *bytes), (10_000, 8 << 20));
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// A write answers its rows and the row it made; the caps follow `[limits]`.
+#[test]
+fn writes_and_the_caps_the_manifest_asks_for() -> Result<(), Fault> {
+    let limits = Limits::asked(&[("db_rows", 20_000), ("db_mib", 16)]).map_err(Fault::Refused)?;
+    let loaded = load(&["ext"], limits)?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let insert = "INSERT INTO wp_ext_log (message) VALUES (%s)";
+    assert_eq!(
+        sql(&request, insert, &[text("hi")]),
+        "() rows=[[Some(\"1\"), Some(\"Hello\")], [Some(\"2\"), None]] error=\"\" \
+         query=\"INSERT INTO `wp_ext_log` (`message`) VALUES (?)\" id=5 affected=1 num=0"
+    );
+    let ran = statements(&site);
+    assert!(ran[0].ends_with(" 20000 16777216"), "{ran:?}");
+    Ok(())
+}
+
+/// The checker's refusals reach `$wpdb->last_error`, and nothing runs.
+#[test]
+fn refusals_are_the_extension_s_last_error() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let refused = |query: &str, args: &[Value]| {
+        let answered = sql(&request, query, args);
+        let error = answered.split(" error=").nth(1).unwrap_or_default();
+        error
+            .split(" query=")
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(
+        refused("SELECT user_pass FROM wp_users", &[]),
+        "\"wp_users is not a table [database] grants\""
+    );
+    assert_eq!(
+        refused("SELECT post_password FROM wp_posts", &[]),
+        "\"post_password needs [database] personal\""
+    );
+    assert_eq!(
+        refused("SELECT SLEEP(1) FROM wp_ext_log", &[]),
+        "\"not allowed: the function SLEEP\""
+    );
+    assert_eq!(
+        refused("DELETE FROM wp_posts", &[]),
+        "\"wp_posts is not a table [database] grants\""
+    );
+    let Err(hyscribe_sqlcheck::Refused::Invalid(why)) =
+        hyscribe_sqlcheck::prepare("SELECT %s, %s", &[text("a")])
+    else {
+        panic!("prepare took a missing argument");
+    };
+    assert_eq!(refused("SELECT %s, %s", &[text("a")]), format!("{why:?}"));
+    let Err(hyscribe_sqlcheck::Refused::Invalid(why)) =
+        hyscribe_sqlcheck::Prepared::raw("\u{e000}")
+    else {
+        panic!("a marker was taken");
+    };
+    assert_eq!(refused("\u{e000}", &[]), format!("{why:?}"));
+    assert_eq!(statements(&site), Vec::<String>::new());
+    // With `[database] personal`, the passwords of posts are read.
+    let mut personal = grants();
+    personal.database.personal = true;
+    let loaded = loaded_with(personal, |_| {})?;
+    let request = loaded.request(&site);
+    assert_eq!(
+        sql(&request, "SELECT post_password FROM wp_posts", &[]),
+        "() rows=[[Some(\"1\"), Some(\"Hello\")], [Some(\"2\"), None]] error=\"\" \
+         query=\"SELECT `post_password` FROM `wp_posts`\" id=0 affected=0 num=2"
+    );
+    Ok(())
+}
+
+/// The server's error and an answer past the caps are the extension's to
+/// read; a site that cannot run it fails the call; nothing counts a fault.
+#[test]
+fn errors_answer_false_with_the_reason() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let query = "SELECT ID FROM wp_posts";
+    let printed = "query=\"SELECT `ID` FROM `wp_posts`\"";
+    site.set_option("ext_sql", "server");
+    assert_eq!(
+        sql(&request, query, &[]),
+        format!("() rows=[] error=\"Duplicate entry '1'\" {printed} id=0 affected=0 num=0")
+    );
+    site.set_option("ext_sql", "large");
+    assert_eq!(
+        sql(&request, query, &[]),
+        format!(
+            "() rows=[] error=\"the result was too large: more than 10000 rows or 8388608 bytes\" \
+             {printed} id=0 affected=0 num=0"
+        )
+    );
+    site.set_option("ext_sql", "fail");
+    assert_eq!(
+        sql(&request, query, &[]),
+        "() rows=[] error=\"the database went away\" query=\"\" id=0 affected=0 num=0"
+    );
+    // The prefix is asked once a store: a request of its own.
+    site.set_option("ext_sql", "prefix");
+    let request = loaded.request(&site);
+    assert_eq!(
+        sql(&request, query, &[]),
+        "() rows=[] error=\"the database went away\" query=\"\" id=0 affected=0 num=0"
+    );
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// A statement cut at its limit ends the call as a timeout; the database's
+/// time counts as the call's, so one that takes the call past its budget
+/// ends it too.
+#[test]
+fn database_time_counts_in_the_budget() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let query = "SELECT ID FROM wp_posts";
+    for asked in ["cut", "slow"] {
+        let site = TestSite::new();
+        site.set_option("ext_sql", asked);
+        let request = loaded.request(&site);
+        assert_eq!(sql(&request, query, &[]), query, "{asked}");
+        let faults: Vec<Fault> = request.reports().into_iter().map(|r| r.fault).collect();
+        assert_eq!(faults, [Fault::Timeout], "{asked}");
+    }
+    Ok(())
+}
+
+/// The helpers and `get_*` calls each run one statement, as PHP builds it;
+/// the prefix is asked once.
+#[test]
+fn helpers_build_php_s_statements() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let answered = sql(&request, "helpers", &[]);
+    let lines: Vec<&str> = answered.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "Some(1) rows=[] error=\"\" query=\"INSERT INTO `wp_ext_log` (`level`, `message`) VALUES (?, ?)\" id=5 affected=1 num=0",
+            "Some(1) rows=[] error=\"\" query=\"REPLACE INTO `wp_ext_log` (`id`, `message`) VALUES (1, 0)\" id=5 affected=1 num=0",
+            "Some(1) rows=[] error=\"\" query=\"UPDATE `wp_ext_log` SET `level` = ? WHERE (`id` = 1)\" id=5 affected=1 num=0",
+            "Some(Ok(\"1\")) rows=[] error=\"\" query=\"SELECT `message` FROM `wp_ext_log` WHERE (`message` LIKE ?)\" id=5 affected=0 num=2",
+            "2 rows=[[Some(\"Hello\"), None]] error=\"\" query=\"SELECT `id`, `level` FROM `wp_ext_log`\" id=5 affected=0 num=2",
+            "() rows=[[Some(\"1\"), Some(\"Hello\")]] error=\"\" query=\"SELECT `message` FROM `wp_ext_log` WHERE (`message` LIKE ?)\" id=5 affected=0 num=2",
+            "Some(1) rows=[] error=\"\" query=\"DELETE FROM `wp_ext_log` WHERE (`id` = ?)\" id=5 affected=1 num=0",
+            "Some(2) rows=[] error=\"\" query=\"SELECT COUNT(*) FROM `wp_ext_log`\" id=5 affected=0 num=2",
+        ]
+    );
+    let ran = statements(&site);
+    assert!(ran[3].contains("[\"%w%\"]"), "{ran:?}");
+    Ok(())
+}
+
+/// After a statement in an action, `dbDelta()` would wait on the locks it
+/// holds: it is refused.
+#[test]
+fn db_delta_runs_before_any_statement() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "late");
+    let request = loaded.request(&site);
+    assert_eq!(
+        request.activate(0),
+        Err(Fault::Guest(
+            "dbDelta runs before the extension's first statement".into()
+        ))
+    );
+    Ok(())
+}
+
+/// The helpers read the columns of a table the grant names, as
+/// `process_fields()` does, and answer `false` with the server's error for
+/// one that is not there; a table the grant does not name is refused.
+#[test]
+fn helpers_read_the_columns_of_granted_tables() -> Result<(), Fault> {
+    let site = TestSite::new();
+    let fields = |request: &Request| {
+        let args = ["v5", "abc", "-", "-", "-", "-"].map(text);
+        let answered = request.filter("ext_fields", text("insert"), &args);
+        String::from_utf8_lossy(&answered.to_php_string()).into_owned()
+    };
+    let loaded = load(&["ext"], Limits::default())?;
+    assert_eq!(
+        fields(&loaded.request(&site)),
+        "false\tTable 'wordpress.wp_ext_fields' doesn't exist"
+    );
+    let mut ungranted = grants();
+    ungranted.database.write.clear();
+    let loaded = loaded_with(ungranted, |_| {})?;
+    assert_eq!(
+        fields(&loaded.request(&site)),
+        "false\twp_ext_fields is not a table [database] grants"
+    );
+    assert_eq!(statements(&site), Vec::<String>::new());
+    Ok(())
+}

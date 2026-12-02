@@ -555,6 +555,12 @@ impl Site for TestSite {
     }
 
     fn database(&self) -> Result<(String, String), String> {
+        let asked = self.option("ext_sql").map(|asked| asked.to_php_string());
+        fails(if asked.as_deref() == Some(b"prefix") {
+            "fail"
+        } else {
+            ""
+        })?;
         Ok(("wp_".into(), "DEFAULT CHARACTER SET utf8mb4".into()))
     }
 
@@ -583,6 +589,56 @@ impl Site for TestSite {
     fn truncate_table(&self, name: &str) -> Result<(), String> {
         self.note(format!("truncate {name}"));
         Ok(())
+    }
+
+    /// Keeps the statement and its bounds in the log; answers two rows, or
+    /// what the option `ext_sql` names: `server`, `large`, `cut` or `fail`,
+    /// or `slow`, two rows after 80 ms (`prefix` fails the prefix instead).
+    fn statement(
+        &self,
+        statement: &sql::CheckedStatement,
+        bounds: sql::Bounds,
+    ) -> Result<sql::Answer, sql::Unanswered> {
+        let (sql, params) = (statement.sql(), statement.params());
+        let time = bounds.time.as_millis();
+        let (rows, bytes) = (bounds.rows, bounds.bytes);
+        self.note(format!("statement {sql} {params:?} {time} {rows} {bytes}"));
+        let field = |text: &str| Some(text.as_bytes().to_vec());
+        let answer = sql::Answer {
+            columns: vec!["ID".into(), "post_title".into()],
+            rows: vec![vec![field("1"), field("Hello")], vec![field("2"), None]],
+            rows_affected: 1,
+            insert_id: 5,
+        };
+        let asked = self.option("ext_sql").map(|asked| asked.to_php_string());
+        match asked.as_deref() {
+            Some(b"server") => Err(sql::Unanswered::Server("Duplicate entry '1'".into())),
+            Some(b"large") => Err(sql::Unanswered::TooLarge),
+            Some(b"cut") => Err(sql::Unanswered::TimedOut),
+            Some(b"fail") => Err(sql::Unanswered::Failed(FAIL.into())),
+            Some(b"slow") => {
+                std::thread::sleep(Duration::from_millis(80));
+                Ok(answer)
+            }
+            _ => Ok(answer),
+        }
+    }
+
+    /// The test extension's table as its `dbDelta()` makes it; no other.
+    fn columns(&self, table: &str) -> Result<Vec<Column>, String> {
+        let text = |name: &str, ty: &str| {
+            let collation = Some("utf8mb4_unicode_520_ci".to_string());
+            (name.to_string(), ty.to_string(), collation)
+        };
+        match table {
+            "wp_ext_log" => Ok(vec![
+                ("id".into(), "bigint(20) unsigned".into(), None),
+                ("created".into(), "datetime".into(), None),
+                text("level", "varchar(20)"),
+                text("message", "longtext"),
+            ]),
+            _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
     }
 }
 
@@ -752,9 +808,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 75);
+    assert_eq!(extension.hooks().len(), 77);
     assert_eq!(
-        extension.hooks().get(62),
+        extension.hooks().get(64),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,

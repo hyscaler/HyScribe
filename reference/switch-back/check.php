@@ -373,6 +373,16 @@ if ( $default_install ) {
 	if ( array() !== $delta ) {
 		$failures[] = 'the plugin\'s dbDelta() changes its table: ' . implode( '; ', $delta );
 	}
+	// The rows the extension wrote on activation, as the plugin's own would be.
+	$rows     = $wpdb->get_results( "SELECT * FROM {$wpdb->prefix}ext_log ORDER BY id", ARRAY_N );
+	$expected = array(
+		array( '1', '2026-12-01 10:00:00', 'warn', 'from insert' ),
+		array( '2', '2026-12-01 10:00:01', 'debug', 'from query' ),
+		array( '3', '2026-12-01 10:00:02', 'info', 'from replace' ),
+	);
+	if ( $rows !== $expected ) {
+		$failures[] = 'the own table holds ' . wp_json_encode( $rows );
+	}
 }
 
 foreach ( $failures as $failure ) {

@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Extensions' statements against the default install fixture, over a table
+//! of the test's own that it drops again.
+
+use std::collections::BTreeSet;
+
+use hyscribe_config::Mode;
+use hyscribe_sqlcheck::{Policy, Prepared, Value as Php, WHOLE_CORE, check, prepare};
+
+use super::*;
+use crate::tests::fixture_config;
+use crate::write::tests::ONE_AT_A_TIME;
+
+const BOUNDS: Bounds = Bounds {
+    time: Duration::from_millis(2_000),
+    rows: 10,
+    bytes: 1 << 20,
+};
+
+/// `sql` checked as an extension owning `hss_log` and reading `posts`
+/// writes it, prepared with `args` when there are any.
+fn checked(sql: &str, args: &[Php]) -> CheckedStatement {
+    let own = BTreeSet::from(["hss_log".to_string()]);
+    let read = BTreeSet::from(["posts".to_string()]);
+    let none = BTreeSet::new();
+    let policy = Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &read,
+        write: &none,
+        personal: false,
+    };
+    let prepared = match args {
+        [] => Prepared::raw(sql).unwrap(),
+        args => prepare(sql, args).unwrap(),
+    };
+    check(policy, &prepared).unwrap()
+}
+
+fn text_of(value: &str) -> Php {
+    Php::String(value.as_bytes().to_vec())
+}
+
+async fn writer() -> Writer {
+    Writer::open(&fixture_config(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// The test's own table, made again empty, with `rows` rows numbered from 1.
+async fn log_table(writer: &Writer, rows: u32) {
+    sqlx::raw_sql(
+        "DROP TABLE IF EXISTS wp_hss_log; CREATE TABLE wp_hss_log (\
+         id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, n int, \
+         message varchar(20) NOT NULL DEFAULT '', UNIQUE KEY message (message)) \
+         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    if rows > 0 {
+        sqlx::query(
+            "INSERT INTO wp_hss_log (n, message) SELECT seq, seq FROM seq_1_to_1000 WHERE seq <= ?",
+        )
+        .bind(rows)
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    }
+}
+
+async fn drop_log_table(writer: &Writer) {
+    sqlx::raw_sql("DROP TABLE wp_hss_log")
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+}
+
+fn field(text: &str) -> Option<Vec<u8>> {
+    Some(text.as_bytes().to_vec())
+}
+
+#[test]
+fn integers_years_and_odd_sizes_as_text() {
+    assert_eq!(text("TINYINT", &[0xff]), b"-1");
+    assert_eq!(text("BOOLEAN", &[1]), b"1");
+    assert_eq!(text("TINYINT UNSIGNED", &[0xff]), b"255");
+    assert_eq!(text("SMALLINT", &[0x00, 0x80]), b"-32768");
+    assert_eq!(text("SMALLINT UNSIGNED", &[0x00, 0x80]), b"32768");
+    assert_eq!(text("MEDIUMINT", &[0xfe, 0xff, 0xff, 0xff]), b"-2");
+    assert_eq!(text("INT", &[0x2a, 0, 0, 0]), b"42");
+    assert_eq!(text("MEDIUMINT UNSIGNED", &[1, 0, 0, 0]), b"1");
+    assert_eq!(text("INT UNSIGNED", &[0xff; 4]), b"4294967295");
+    assert_eq!(text("BIGINT", &[0xff; 8]), b"-1");
+    assert_eq!(text("BIGINT UNSIGNED", &[0xff; 8]), b"18446744073709551615");
+    assert_eq!(text("YEAR", &[0xe9, 0x07]), b"2025");
+    assert_eq!(text("YEAR", &[0, 0]), b"0000");
+    assert_eq!(text("YEAR", &[5, 0]), b"0005");
+    assert_eq!(text("BIGINT", &[1; 9]), [1; 9]);
+    assert_eq!(text("INT", &[]), b"0");
+    assert_eq!(text("DOUBLE", &[1, 2, 3]), [1, 2, 3]);
+    assert_eq!(text("FLOAT", &[1, 2, 3]), [1, 2, 3]);
+    assert_eq!(text("VARCHAR", b"as is"), b"as is");
+}
+
+#[test]
+fn floats_as_the_server_prints_them() {
+    let double = |f: f64| String::from_utf8(text("DOUBLE", &f.to_le_bytes())).unwrap();
+    assert_eq!(double(0.0), "0");
+    assert_eq!(double(1.5), "1.5");
+    assert_eq!(double(-2.25), "-2.25");
+    assert_eq!(double(1e14), "100000000000000");
+    assert_eq!(double(1e15), "1e15");
+    assert_eq!(double(-1.5e20), "-1.5e20");
+    assert_eq!(double(0.0001), "0.0001");
+    assert_eq!(double(0.00001), "0.00001");
+    assert_eq!(double(1.5e-7), "0.00000015");
+    assert_eq!(double(1e-15), "0.000000000000001");
+    assert_eq!(double(1e-16), "1e-16");
+    assert_eq!(double(1234567890123456.8), "1234567890123456.8");
+    assert_eq!(double(12345678901234568.0), "1.2345678901234568e16");
+    assert_eq!(double(1.0 / 3.0), "0.3333333333333333");
+    let float = |f: f32| String::from_utf8(text("FLOAT", &f.to_le_bytes())).unwrap();
+    assert_eq!(float(0.1), "0.1");
+    assert_eq!(float(1.0 / 3.0), "0.333333");
+    assert_eq!(float(16_777_217.0), "16777200");
+}
+
+#[test]
+fn dates_and_times_as_text() {
+    let date = |ty: &str, bytes: &[u8]| String::from_utf8(text(ty, bytes)).unwrap();
+    assert_eq!(date("DATE", &[0]), "0000-00-00");
+    assert_eq!(date("DATE", &[4, 0xea, 0x07, 12, 2]), "2026-12-02");
+    assert_eq!(date("DATETIME", &[0]), "0000-00-00 00:00:00");
+    assert_eq!(
+        date("TIMESTAMP", &[4, 0xea, 0x07, 1, 9]),
+        "2026-01-09 00:00:00"
+    );
+    let seconds = [7, 0xea, 0x07, 12, 2, 23, 5, 9];
+    assert_eq!(date("DATETIME", &seconds), "2026-12-02 23:05:09");
+    let micros = [11, 0xea, 0x07, 12, 2, 23, 5, 9, 0x40, 0xe2, 0x01, 0];
+    assert_eq!(date("DATETIME", &micros), "2026-12-02 23:05:09.123456");
+    assert_eq!(date("TIME", &[0]), "00:00:00");
+    assert_eq!(date("TIME", &[8, 1, 0, 0, 0, 0, 1, 2, 3]), "-01:02:03");
+    assert_eq!(date("TIME", &[8, 0, 34, 0, 0, 0, 22, 59, 59]), "838:59:59");
+    let fraction = [12, 0, 0, 0, 0, 0, 10, 0, 0, 5, 0, 0, 0];
+    assert_eq!(date("TIME", &fraction), "10:00:00.000005");
+}
+
+/// Every column type and server computed values read over the binary
+/// protocol give the text PHP's `mysqli` reads over the text protocol.
+#[tokio::test]
+async fn values_match_the_text_protocol() {
+    let writer = writer().await;
+    let mut conn = writer.pool.acquire().await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TEMPORARY TABLE hss_values (\
+         ti tinyint, tu tinyint unsigned, b tinyint(1), si smallint, su smallint unsigned, \
+         mi mediumint, mu mediumint unsigned, i int, iu int unsigned, bi bigint, bu bigint unsigned, \
+         f float, d double, dec_ decimal(10,3), y year, dt date, tm time, dtm datetime, ts timestamp NULL, \
+         ch char(3), vc varchar(10), tx text, bl blob, bt bit(8), en enum('a','b'), st set('x','y'), j json); \
+         INSERT INTO hss_values VALUES \
+         (-128, 255, 1, -32768, 65535, -8388608, 16777215, -2147483648, 4294967295, \
+          -9223372036854775808, 18446744073709551615, 0.1, 0.1, -12.345, 2026, '2026-12-02', \
+          '-838:59:59', '2026-12-02 23:05:09', '2026-12-02 23:05:09', 'ab', 'vé', 'text', 'bl\\0b', \
+          b'10100101', 'b', 'x,y', '{\"a\": 1}'), \
+         (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1e20, 1e15, 0, 0, '0000-00-00', '00:00:00', \
+          '0000-00-00 00:00:00', NULL, '', '', '', '', b'0', 'a', '', 'null'), \
+         (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1.5e-7, 1.5e-7, \
+          NULL, NULL, '2026-00-00', '12:00:00', '2026-12-00 00:00:00', NULL, NULL, NULL, NULL, \
+          NULL, NULL, NULL, NULL, NULL)",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let selects = [
+        "SELECT * FROM hss_values",
+        "SELECT 1e14, 1e15, 0.0001e0, 0.00001e0, 1e-15, 1e-16, 1.5e-7, 1234567890123456.8e0, 12345678901234568e0, -2.5e20, 1/3e0, \
+         CAST(0.1 AS FLOAT), 7/2, SUM(1), AVG(2), NULL, '', CURDATE() > '2000-01-01', \
+         CAST(-1 AS UNSIGNED)",
+    ];
+    for select in selects {
+        let texts = sqlx::raw_sql(sqlx::AssertSqlSafe(select))
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        let binaries = sqlx::query(sqlx::AssertSqlSafe(select))
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        for (text_row, binary_row) in texts.iter().zip(&binaries) {
+            let expected: Vec<Option<Vec<u8>>> = (0..text_row.len())
+                .map(|i| text_row.try_get_unchecked::<Vec<u8>, _>(i).ok())
+                .collect();
+            let shown = |values: &[Option<Vec<u8>>]| {
+                let shown = values
+                    .iter()
+                    .map(|v| v.as_deref().map(String::from_utf8_lossy));
+                shown
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|v| format!("{v:?}"))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(shown(&values(binary_row)), shown(&expected), "{select}");
+        }
+        assert_eq!(texts.len(), binaries.len());
+    }
+}
+
+/// In an action a statement sees the action's writes and its rollback
+/// undoes them; the server's error is the extension's and the action goes
+/// on; an answer past the caps is cut and the connection serves the next.
+#[tokio::test]
+async fn statements_run_in_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 0).await;
+    {
+        let mut write = writer.begin().await.unwrap();
+        let insert = checked(
+            "INSERT INTO wp_hss_log (n, message) VALUES (%d, %s), (2, 'b')",
+            &[Php::Int(1), text_of("a")],
+        );
+        let inserted = write.extension(&insert, BOUNDS).await.unwrap();
+        assert_eq!(inserted.rows_affected, 2);
+        assert!(inserted.insert_id > 0);
+        assert_eq!(inserted.rows, Vec::<Vec<Option<Vec<u8>>>>::new());
+        let select = checked("SELECT n, message FROM wp_hss_log ORDER BY id", &[]);
+        let read = write.extension(&select, BOUNDS).await.unwrap();
+        assert_eq!(read.columns, ["n", "message"]);
+        assert_eq!(
+            read.rows,
+            [[field("1"), field("a")], [field("2"), field("b")]]
+        );
+        assert_eq!(read.rows_affected, 0);
+        let again = write.extension(&insert, BOUNDS).await;
+        let Err(Unanswered::Server(message)) = again else {
+            panic!("{again:?}");
+        };
+        assert!(message.starts_with("Duplicate entry '"), "{message}");
+        let one_row = Bounds { rows: 1, ..BOUNDS };
+        let cut = write.extension(&select, one_row).await;
+        assert_eq!(cut, Err(Unanswered::TooLarge));
+        // Four bytes of values: exactly at the cap, then one past it.
+        let at_cap = Bounds { bytes: 4, ..BOUNDS };
+        assert_eq!(
+            write.extension(&select, at_cap).await.map(|a| a.rows.len()),
+            Ok(2)
+        );
+        let past = Bounds { bytes: 3, ..BOUNDS };
+        assert_eq!(
+            write.extension(&select, past).await,
+            Err(Unanswered::TooLarge)
+        );
+        assert_eq!(
+            write.extension(&select, BOUNDS).await.unwrap().rows.len(),
+            2
+        );
+    }
+    let mut write = writer.begin().await.unwrap();
+    let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
+    let counted = write.extension(&count, BOUNDS).await.unwrap();
+    assert_eq!(counted.rows, [[field("0")]]);
+    drop(write);
+    drop_log_table(&writer).await;
+}
+
+/// A `TRUNCATE` runs on a connection of its own, outside the action; the
+/// session's time limit is lifted after every statement.
+#[tokio::test]
+async fn a_truncate_runs_outside_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 3).await;
+    let mut write = writer.begin().await.unwrap();
+    let truncate = checked("TRUNCATE TABLE wp_hss_log", &[]);
+    assert_eq!(
+        write.extension(&truncate, BOUNDS).await,
+        Ok(Answer::default())
+    );
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
+    let counted = write.extension(&count, BOUNDS).await.unwrap();
+    assert_eq!(counted.rows, [[field("0")]]);
+    let limit: f64 = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
+        .fetch_one(&mut *write.tx)
+        .await
+        .unwrap();
+    assert_eq!(limit, 0.0);
+    drop(write);
+    let closed = self::writer().await;
+    closed.pool.close().await;
+    let truncated = closed.truncate(&truncate, BOUNDS).await;
+    assert!(
+        matches!(truncated, Err(Unanswered::Failed(_))),
+        "{truncated:?}"
+    );
+    drop_log_table(&writer).await;
+}
+
+/// A statement past its time is cut by the server's limit; one the server
+/// does not end is killed by the watchdog.
+#[tokio::test]
+async fn statements_are_cut_at_their_time() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 300).await;
+    let mut write = writer.begin().await.unwrap();
+    let huge = checked(
+        "SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c, wp_hss_log d",
+        &[],
+    );
+    let short = Bounds {
+        time: Duration::from_millis(20),
+        ..BOUNDS
+    };
+    let started = std::time::Instant::now();
+    assert_eq!(
+        write.extension(&huge, short).await,
+        Err(Unanswered::TimedOut)
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
+    let counted = write.extension(&count, BOUNDS).await.unwrap();
+    assert_eq!(counted.rows, [[field("300")]]);
+    drop(write);
+    // The watchdog kills what outlasts it.
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    let sleeping = sqlx::query_scalar::<_, i64>("SELECT SLEEP(5)").fetch_one(&mut *conn);
+    let started = std::time::Instant::now();
+    let pending = std::pin::pin!(std::future::pending::<Result<Answer, (Unanswered, u16)>>());
+    let (slept, cut) = tokio::join!(sleeping, async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        watched(pending, Duration::from_millis(1), (&writer.pool, id)).await
+    });
+    assert_eq!(cut, Err((Unanswered::TimedOut, 0)));
+    // MariaDB ends a killed `SLEEP()` with an error, MySQL with 1.
+    assert!(slept.map_or(true, |slept| slept == 1));
+    assert!(started.elapsed() < Duration::from_secs(4));
+    drop(conn);
+    drop_log_table(&writer).await;
+}
+
+/// A deadlock fails the whole action, as the server rolled it back; the
+/// other action goes on.
+#[tokio::test]
+async fn a_deadlock_fails_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 2).await;
+    let set = |id: i64| {
+        checked(
+            "UPDATE wp_hss_log SET n = n + 1 WHERE id = %d",
+            &[Php::Int(id)],
+        )
+    };
+    let mut first = writer.begin().await.unwrap();
+    let mut second = writer.begin().await.unwrap();
+    assert_eq!(
+        first
+            .extension(&set(1), BOUNDS)
+            .await
+            .map(|a| a.rows_affected),
+        Ok(1)
+    );
+    assert_eq!(
+        second
+            .extension(&set(2), BOUNDS)
+            .await
+            .map(|a| a.rows_affected),
+        Ok(1)
+    );
+    let (to_two, to_one) = (set(2), set(1));
+    let (one, two) = tokio::join!(first.extension(&to_two, BOUNDS), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        second.extension(&to_one, BOUNDS).await
+    });
+    let (victim, survivor) = match one {
+        Err(_) => ((one, first), (two, second)),
+        Ok(_) => ((two, second), (one, first)),
+    };
+    let Err(Unanswered::Server(message)) = victim.0 else {
+        panic!("{:?}", victim.0);
+    };
+    assert!(message.starts_with("Deadlock"), "{message}");
+    let mut victim = victim.1;
+    let after = victim.extension(&set(1), BOUNDS).await;
+    assert_eq!(after, Err(Unanswered::Failed(message)));
+    assert!(victim.commit().await.is_err());
+    assert_eq!(survivor.0.map(|a| a.rows_affected), Ok(1));
+    survivor.1.commit().await.unwrap();
+    drop_log_table(&writer).await;
+}
+
+/// What fails before the statement runs: an action that failed, the test's
+/// statement budget, a connection that is gone, a pool that is closed.
+#[tokio::test]
+async fn failures_before_the_statement() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 1).await;
+    let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
+    let mut write = writer.begin().await.unwrap();
+    write.fail_after(0);
+    let spent = Unanswered::Failed("the test's statement budget is spent".into());
+    assert_eq!(write.extension(&count, BOUNDS).await, Err(spent.clone()));
+    assert_eq!(write.extension(&count, BOUNDS).await, Err(spent));
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()")
+        .fetch_one(&mut *write.tx)
+        .await
+        .unwrap();
+    sqlx::query("KILL ?")
+        .bind(id)
+        .execute(&writer.pool)
+        .await
+        .unwrap();
+    let gone = write.extension(&count, BOUNDS).await;
+    assert!(matches!(gone, Err(Unanswered::Failed(_))), "{gone:?}");
+    drop(write);
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let read = checked("SELECT ID FROM wp_posts ORDER BY ID LIMIT 2", &[]);
+    let rows = db.extension(&read, BOUNDS).await.unwrap().rows;
+    assert_eq!(rows, [[field("1")], [field("2")]]);
+    let write_on_read = checked("DELETE FROM wp_hss_log", &[]);
+    let refused = db.extension(&write_on_read, BOUNDS).await;
+    let Err(Unanswered::Server(message)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert!(message.contains("READ ONLY"), "{message}");
+    db.pool.close().await;
+    let closed = db.extension(&read, BOUNDS).await;
+    assert!(matches!(closed, Err(Unanswered::Failed(_))), "{closed:?}");
+    drop_log_table(&writer).await;
+}
+
+/// ADR 0025's `db-statements`: each statement of the corpus, as the checker
+/// rebuilt it and run on the read session, gives the rows PHP's `$wpdb`
+/// gives for the plugin's own text (`reference/db/statements-golden.sh`).
+#[tokio::test]
+async fn the_statements_corpus_gives_php_s_rows() {
+    let golden = include_str!("../../tests/golden/statements.tsv");
+    let list = include_str!("../../../../reference/db/statements.list");
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let read: BTreeSet<String> = WHOLE_CORE
+        .iter()
+        .map(|(table, _)| table.to_string())
+        .collect();
+    let none = BTreeSet::new();
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &read,
+        write: &none,
+        personal: true,
+    };
+    let lines = list
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let mut ran = 0;
+    for line in lines {
+        let [name, sql, args] = line.splitn(3, '\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let sql = sql.replace("{prefix}", "wp_");
+        let prepared = match args {
+            "-" => Prepared::raw(&sql).unwrap(),
+            json => {
+                let Some(Php::Array(args)) = hyscribe_phpser::json_decode(json.as_bytes()) else {
+                    panic!("{name}: {json}");
+                };
+                let args: Vec<Php> = args.into_iter().map(|(_, arg)| arg).collect();
+                prepare(&sql, &args).unwrap()
+            }
+        };
+        let checked = check(policy, &prepared).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let bounds = Bounds {
+            rows: 1_000,
+            ..BOUNDS
+        };
+        let answer = db.extension(&checked, bounds).await.unwrap();
+        let rows: Vec<Vec<u8>> = answer
+            .rows
+            .iter()
+            .map(|row| {
+                let value = |value: &Option<Vec<u8>>| match value {
+                    None => b"N".to_vec(),
+                    Some(bytes) => [format!("S{}:", bytes.len()).as_bytes(), bytes].concat(),
+                };
+                row.iter().flat_map(value).collect()
+            })
+            .collect();
+        let shown = rows.join(&b'\n');
+        let php = golden
+            .lines()
+            .find(|row| row.starts_with(&format!("{name}\t")));
+        let [_, count, hex] = php.unwrap_or_default().split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{name} is not in the golden");
+        };
+        let php = hyscribe_testkit::unhex(hex);
+        assert_eq!(
+            (
+                answer.rows.len().to_string(),
+                String::from_utf8_lossy(&shown)
+            ),
+            (count.to_string(), String::from_utf8_lossy(&php)),
+            "{name}: {}",
+            checked.sql()
+        );
+        ran += 1;
+    }
+    assert_eq!(ran, golden.lines().count());
+}
+
+/// What a statement costs on the fixture, for ADR 0025's record: the
+/// checker, the session round trips around a statement, and an answer at
+/// the default caps. `cargo test --release -p hyscribe-db -- --ignored
+/// --nocapture statement_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn statement_costs() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 1).await;
+    let runs = 200;
+    let sql =
+        "SELECT ID, post_title FROM wp_posts WHERE post_status = %s AND post_type = %s ORDER BY ID";
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        checked(sql, &[text_of("publish"), text_of("post")]);
+    }
+    println!("check: {:?} a statement", started.elapsed() / runs);
+    let statement = checked(sql, &[text_of("publish"), text_of("post")]);
+    let mut write = writer.begin().await.unwrap();
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        write.extension(&statement, BOUNDS).await.unwrap();
+    }
+    println!(
+        "run with its limit: {:?} a statement",
+        started.elapsed() / runs
+    );
+    let started = std::time::Instant::now();
+    for _ in 0..runs {
+        let query = sqlx::query(sqlx::AssertSqlSafe(statement.sql().to_owned()))
+            .bind("publish")
+            .bind("post");
+        query.fetch_all(&mut *write.tx).await.unwrap();
+    }
+    println!("plain prepared statement: {:?}", started.elapsed() / runs);
+    drop(write);
+    // 10,000 rows of about 800 bytes: the default caps.
+    sqlx::raw_sql(
+        "ALTER TABLE wp_hss_log MODIFY message varchar(800) NOT NULL DEFAULT '', DROP KEY message; \
+         INSERT INTO wp_hss_log (n, message) SELECT seq, REPEAT('x', 790) FROM seq_2_to_10000",
+    )
+    .execute(&writer.pool)
+    .await
+    .unwrap();
+    let all = checked("SELECT n, message FROM wp_hss_log", &[]);
+    let caps = Bounds {
+        rows: 10_000,
+        bytes: 8 << 20,
+        ..BOUNDS
+    };
+    let mut write = writer.begin().await.unwrap();
+    for _ in 0..3 {
+        let started = std::time::Instant::now();
+        let answer = write.extension(&all, caps).await.unwrap();
+        let bytes: usize = answer.rows.iter().flatten().flatten().map(Vec::len).sum();
+        println!(
+            "{} rows, {bytes} bytes: {:?}",
+            answer.rows.len(),
+            started.elapsed()
+        );
+    }
+    let started = std::time::Instant::now();
+    let cut = write
+        .extension(
+            &all,
+            Bounds {
+                rows: 1_000,
+                ..caps
+            },
+        )
+        .await;
+    println!("cut at 1,000 rows: {:?} {cut:?}", started.elapsed());
+    drop(write);
+    drop_log_table(&writer).await;
+}
+
+/// A table's columns as `SHOW FULL COLUMNS` lists them, from the read
+/// session and from the writer; a table not there answers the server's
+/// message, and a closed pool its error.
+#[tokio::test]
+async fn a_table_s_columns_as_show_full_columns_lists_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 0).await;
+    let shown = sqlx::raw_sql("SHOW FULL COLUMNS FROM wp_hss_log")
+        .fetch_all(&writer.pool)
+        .await
+        .unwrap();
+    let text = |row: &crate::Row, name: &str| {
+        let bytes = row.try_get_unchecked::<Option<Vec<u8>>, _>(name).unwrap();
+        bytes.map(|bytes| String::from_utf8(bytes).unwrap())
+    };
+    let shown: Vec<Column> = shown
+        .iter()
+        .map(|row| {
+            let (field, ty) = (text(row, "Field").unwrap(), text(row, "Type").unwrap());
+            (field, ty, text(row, "Collation"))
+        })
+        .collect();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(writer.columns("wp_hss_log").await.unwrap(), shown);
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    assert_eq!(db.columns("wp_hss_log").await.unwrap(), shown);
+    let missing = db.columns("wp_hss_nope").await.unwrap_err();
+    assert_eq!(missing.0, "Table 'wordpress.wp_hss_nope' doesn't exist");
+    db.pool.close().await;
+    let closed = db.columns("wp_hss_log").await.unwrap_err();
+    assert!(!closed.0.contains("doesn't exist"), "{closed}");
+    drop_log_table(&writer).await;
+}

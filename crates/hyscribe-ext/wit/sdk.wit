@@ -670,4 +670,30 @@ interface db {
     drop-table: func(name: string) -> result<_, sdk-error>;
     /// `TRUNCATE TABLE` of an own table.
     truncate-table: func(name: string) -> result<_, sdk-error>;
+
+    use types.{value};
+
+    /// A piece of a statement: `$wpdb->prepare( $query, ...$args )`'s query
+    /// and arguments, or text given as it is (no arguments). A statement's
+    /// pieces join as PHP concatenates prepared strings.
+    type piece = tuple<string, option<list<value>>>;
+
+    /// What a statement answered, as `$wpdb` keeps it: the statement as
+    /// the host rebuilt it, `?` for each value (`last_query`); the column
+    /// names; the rows, each value its text or `none` for `NULL`;
+    /// `rows_affected`; `insert_id`; and the server's error (`last_error`)
+    /// when it failed.
+    type answer = tuple<string, list<string>, list<list<option<list<u8>>>>, u64, u64, option<string>>;
+
+    /// `$wpdb->query()` of one statement, which every `get_*` call and
+    /// helper runs through: checked against the manifest's `[database]`
+    /// and rebuilt with its values bound. A statement the checker refuses
+    /// is `invalid` or `denied`; one cut at its time limit ends the call.
+    query: func(statement: list<piece>) -> result<answer, sdk-error>;
+
+    /// `SHOW FULL COLUMNS FROM $table` as `$wpdb->get_col_charset()` and
+    /// `get_col_length()` read it, for a table `[database]` grants: each
+    /// column's name, type and collation, which the helpers check their
+    /// values against as `process_fields()` does.
+    columns: func(table: string) -> result<list<tuple<string, string, option<string>>>, sdk-error>;
 }

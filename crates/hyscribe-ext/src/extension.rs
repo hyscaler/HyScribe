@@ -550,6 +550,7 @@ impl Extension {
             self.limits.memory(),
             &self.clock,
         );
+        store.data_mut().answers = (self.limits.db_rows(), self.limits.db_bytes());
         begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)

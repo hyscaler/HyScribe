@@ -322,3 +322,13 @@ fn rules_query_vars_and_answers_are_bounded() {
     assert_eq!(to(&"x".repeat(1023), 301, "by"), moved);
     assert_eq!(set_404(state), in_init);
 }
+
+/// A statement whose printed text parses to another tree is the checker's
+/// bug: the guest is told it is invalid, and nothing runs.
+#[test]
+fn a_round_trip_failure_is_invalid() {
+    assert_eq!(
+        refused(Refused::RoundTrip),
+        SdkError::Invalid("the statement did not print as it was checked".into())
+    );
+}

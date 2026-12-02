@@ -164,3 +164,19 @@ fn a_thread_that_waits_does_not_run() {
     let ran = clock.ran() - began;
     assert!(ran < Duration::from_millis(50), "{ran:?}");
 }
+
+/// What a call used is read in a host call, and the database's time on a
+/// statement is charged to it, run and wall alike (ADR 0025).
+#[test]
+fn a_statement_s_time_is_charged_to_the_call() {
+    let (held, mut meter) = held();
+    meter.begin();
+    held.pass(30, 30);
+    meter.host_entered();
+    assert_eq!(meter.used(), us(30, 30));
+    held.pass(0, 1_000);
+    assert_eq!(meter.wall(), Duration::from_micros(1_030));
+    meter.charge(Duration::from_micros(1_000));
+    meter.host_left();
+    assert_eq!(meter.finish(), us(1_030, 1_030));
+}

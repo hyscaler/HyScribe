@@ -128,6 +128,8 @@ hyscribe_sdk::callbacks! {
         ContextRoute => context_route,
         UserMetaRoute => user_meta_route,
         Db => db_round,
+        Sql => sql_round,
+        Fields => fields_round,
     }
 }
 
@@ -286,6 +288,106 @@ fn db_round(args: Vec<Value>) -> Answer {
         &db::drop(&name),
         &db::truncate(&name),
     ])
+}
+
+/// What `$wpdb` kept of a statement, its rows as text.
+fn kept(wpdb: &db::Db, returned: &dyn Debug, rows: &[Vec<db::Field>]) -> String {
+    let field = |field: &db::Field| field.as_ref().map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+    let rows: Vec<Vec<Option<String>>> = rows.iter().map(|row| row.iter().map(field).collect()).collect();
+    format!(
+        "{returned:?} rows={rows:?} error={:?} query={:?} id={} affected={} num={}",
+        wpdb.last_error, wpdb.last_query, wpdb.insert_id, wpdb.rows_affected, wpdb.num_rows
+    )
+}
+
+/// `$wpdb`'s calls: the first argument a statement, run through
+/// `get_results( ..., ARRAY_N )`, prepared with the rest when there are
+/// any; or `helpers`, each helper and `get_*` call on the own table in turn.
+fn sql_round(args: Vec<Value>) -> Answer {
+    let mut wpdb = db::Db::default();
+    let query = first(&args);
+    if query != "helpers" {
+        let statement = match args.get(1..) {
+            Some(rest) if !rest.is_empty() => db::prepare(&query, rest),
+            _ => db::Prepared::from(query),
+        };
+        let rows = match wpdb.get_results(statement, db::Output::ArrayN) {
+            db::Results::Numbered(rows) => rows,
+            _ => Vec::new(),
+        };
+        return text(kept(&wpdb, &(), &rows));
+    }
+    let table = db::table(LOG).map_err(why)?;
+    let mut steps = Vec::new();
+    let row = |message: &str| [("level", Value::from("info")), ("message", Value::from(message))];
+    let inserted = wpdb.insert(&table, &row("one"), &[]);
+    steps.push(kept(&wpdb, &inserted, &[]));
+    let replaced = wpdb.replace(&table, &[("id", Value::Int(1)), ("message", "two".into())], &["%d"]);
+    steps.push(kept(&wpdb, &replaced, &[]));
+    let set = [("level", Value::from("warn"))];
+    let updated = wpdb.update(&table, &set, &[("id", Value::Int(1))], &[], &["%d"]);
+    steps.push(kept(&wpdb, &updated, &[]));
+    let like = db::prepare(
+        &format!("SELECT message FROM {table} WHERE message LIKE %s"),
+        &[Value::Text(format!("%{}%", db::esc_like("w")))],
+    );
+    let var = wpdb.get_var(like.clone(), 0, 0);
+    steps.push(kept(&wpdb, &var.map(String::from_utf8), &[]));
+    let col = wpdb.get_col(format!("SELECT id, level FROM {table}"), 1);
+    steps.push(kept(&wpdb, &col.len(), &[col]));
+    let row = wpdb.get_row(like, 0).map(|row| row.values());
+    steps.push(kept(&wpdb, &(), &[row.unwrap_or_default()]));
+    let deleted = wpdb.delete(&table, &[("id", Value::Int(1))], &[]);
+    steps.push(kept(&wpdb, &deleted, &[]));
+    let counted = wpdb.query(format!("SELECT COUNT(*) FROM {table}"));
+    steps.push(kept(&wpdb, &counted, &[]));
+    text(steps.join("\n"))
+}
+
+/// A helper of `$wpdb` on the table `ext_fields`, as a line of
+/// `reference/db/fields.list` asks: the helper, two columns and their
+/// values, a condition's column and value (`-` for none); what it answered
+/// and `last_error`, tab separated.
+fn fields_round(args: Vec<Value>) -> Answer {
+    let given: Vec<&str> = (0..7).map(|at| args.get(at).and_then(Value::text).unwrap_or("-")).collect();
+    let column = |at: usize| (given[at] != "-").then(|| (given[at], Value::from(given[at + 1])));
+    let data: Vec<(&str, Value)> = [1, 3].into_iter().filter_map(column).collect();
+    let at: Vec<(&str, Value)> = column(5).into_iter().collect();
+    let table = db::table("ext_fields").map_err(why)?;
+    let mut wpdb = db::Db::default();
+    let answered = match given[0] {
+        "insert" => wpdb.insert(&table, &data, &[]),
+        "replace" => wpdb.replace(&table, &data, &[]),
+        "update" => wpdb.update(&table, &data, &at, &[], &[]),
+        _ => wpdb.delete(&table, &at, &[]),
+    };
+    let answered = answered.map_or("false".to_string(), |rows| rows.to_string());
+    text(format!("{answered}\t{}", wpdb.last_error))
+}
+
+/// The rows activation writes to the own table in the `rows` state, as
+/// the PHP plugin writes them: with each helper, and a prepared statement.
+fn log_rows() -> Result<(), String> {
+    let table = db::table(LOG).map_err(why)?;
+    let mut wpdb = db::Db::default();
+    let row = |id: i64, at: &str, level: &str, message: &str| {
+        let id = (id > 0).then_some(("id", Value::Int(id)));
+        let fields = [("created", Value::from(at)), ("level", level.into()), ("message", message.into())];
+        id.into_iter().chain(fields).collect::<Vec<_>>()
+    };
+    let wrote = [
+        wpdb.insert(&table, &row(0, "2026-12-01 10:00:00", "info", "from insert"), &[]),
+        wpdb.query(db::prepare(
+            &format!("INSERT INTO {table} (created, level, message) VALUES (%s, %s, %s)"),
+            &["2026-12-01 10:00:01".into(), "debug".into(), "from query".into()],
+        )),
+        wpdb.replace(&table, &row(3, "2026-12-01 10:00:02", "info", "from replace"), &["%d", "%s", "%s", "%s"]),
+        wpdb.update(&table, &[("level", "warn".into())], &[("message", "from insert".into())], &[], &[]),
+    ];
+    match wrote.iter().all(Option::is_some) {
+        true => Ok(()),
+        false => Err(wpdb.last_error),
+    }
 }
 
 fn switched() -> Option<String> {
@@ -2212,7 +2314,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 62] = [
+const FILTERS: [(&str, Cb, i32, u32); 64] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -2262,6 +2364,8 @@ const FILTERS: [(&str, Cb, i32, u32); 62] = [
     ("wp_insert_post_data", Cb::InsertData, 10, 1),
     ("ext_superglobals", Cb::Superglobals, 10, 1),
     ("ext_db", Cb::Db, 10, 1),
+    ("ext_sql", Cb::Sql, 10, 4),
+    ("ext_fields", Cb::Fields, 10, 7),
     ("render_block", Cb::Block, 10, 2),
     ("render_block_core/site-title", Cb::SiteTitle, 10, 1),
     ("the_password_form", Cb::PasswordForm, 10, 3),
@@ -2400,6 +2504,12 @@ impl Plugin for Guest {
                         options::add("ext_locale", &answered, None).map(drop).map_err(why)
                     }
                     Some("table") => log_table().map(drop).map_err(why),
+                    Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
+                    // A statement first holds what `dbDelta()` would wait on.
+                    Some("late") => {
+                        db::Db::default().query("SELECT 1");
+                        log_table().map(drop).map_err(why)
+                    }
                     Some("invalid") => db::delta("SELECT 1").map(drop).map_err(why),
                     _ => Ok(()),
                 }

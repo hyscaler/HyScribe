@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The statements corpus of ADR 0025's differential golden (`db-statements`):
+# each line a name, a statement as a plugin writes it, and `-` or the JSON
+# array of its `$wpdb->prepare()` arguments, tab separated; `{prefix}` is the
+# table prefix. reference/db/statements-golden.sh runs each under PHP's
+# `$wpdb`, and HyScribe's test runs each rebuilt by its checker, over the
+# default install; the rows must be equal.
+posts	SELECT * FROM {prefix}posts ORDER BY ID	-
+comments	SELECT * FROM {prefix}comments ORDER BY comment_ID	-
+links	SELECT * FROM {prefix}links	-
+terms	SELECT t.name, tt.taxonomy, COUNT(tr.object_id) AS objects FROM {prefix}terms t JOIN {prefix}term_taxonomy tt ON t.term_id = tt.term_id LEFT JOIN {prefix}term_relationships tr ON tr.term_taxonomy_id = tt.term_taxonomy_id GROUP BY t.term_id, t.name, tt.taxonomy ORDER BY t.term_id	-
+prepared	SELECT ID, post_title FROM {prefix}posts WHERE post_status = %s AND post_type = %s ORDER BY ID	["publish","post"]
+numbered	SELECT ID FROM {prefix}posts WHERE ID > %d AND menu_order >= %f ORDER BY ID DESC	["1","0"]
+like	SELECT ID FROM {prefix}posts WHERE post_title LIKE %s OR post_name LIKE '%%page%%'	["%Hello%"]
+in-subquery	SELECT comment_ID, comment_author FROM {prefix}comments WHERE comment_post_ID IN (SELECT ID FROM {prefix}posts WHERE post_type = 'post')	-
+exists	SELECT p.ID FROM {prefix}posts p WHERE EXISTS (SELECT 1 FROM {prefix}comments c WHERE c.comment_post_ID = p.ID) ORDER BY p.ID	-
+functions	SELECT ID, DATE_FORMAT(post_date, '%Y-%m'), UNIX_TIMESTAMP(post_date_gmt), LENGTH(post_content), CHAR_LENGTH(post_title), UPPER(post_name), CONCAT_WS('-', post_type, post_status), SUBSTRING_INDEX(guid, '?', 1) FROM {prefix}posts ORDER BY ID	-
+field-order	SELECT ID, post_type FROM {prefix}posts ORDER BY FIELD(post_type, 'page', 'post'), ID	-
+limits	SELECT ID FROM {prefix}posts ORDER BY ID LIMIT 1, 2	-
+aggregates	SELECT post_type, COUNT(*), MAX(ID), MIN(post_date), AVG(comment_count), SUM(menu_order), GROUP_CONCAT(ID ORDER BY ID) FROM {prefix}posts GROUP BY post_type HAVING COUNT(*) > 0 ORDER BY post_type	-
+union	SELECT ID FROM {prefix}posts WHERE ID = 1 UNION SELECT comment_ID FROM {prefix}comments ORDER BY 1	-
+case	SELECT ID, CASE WHEN post_status = 'publish' THEN 'yes' ELSE 'no' END AS published, IF(comment_count > 0, 1, 0) AS talked, IFNULL(NULL, 'x') AS x, COALESCE(NULL, post_name) AS name FROM {prefix}posts ORDER BY ID	-
+numbers	SELECT ID * 1.5 AS a, ID / 3 AS b, ID % 2 AS c, ROUND(ID / 3, 2) AS d, 1e3 AS e, .5 AS f, 2.50 AS g, -0 AS h, ID * 1e0 / 7 AS i FROM {prefix}posts ORDER BY ID	-
+intervals	SELECT ID FROM {prefix}posts WHERE post_date > DATE_SUB('2030-01-01', INTERVAL 100 YEAR) AND post_date < DATE_ADD(NOW(), INTERVAL 1 DAY) ORDER BY ID	-
+casts	SELECT CAST(ID AS CHAR), CAST(menu_order AS SIGNED), CAST(comment_count AS DECIMAL(10,2)), CAST(post_date AS DATE) FROM {prefix}posts ORDER BY ID	-
+derived	SELECT d.t, d.n FROM (SELECT post_type AS t, COUNT(*) AS n FROM {prefix}posts GROUP BY post_type) AS d ORDER BY d.t	-
+with	WITH typed AS (SELECT ID, post_type FROM {prefix}posts) SELECT post_type, COUNT(*) FROM typed GROUP BY post_type ORDER BY post_type	-
+quoting	SELECT ID FROM {prefix}posts WHERE post_title = %s OR post_title = 'It''s' OR post_title = "say \"hi\"" OR post_content LIKE %s	["Hello world!","%\\_%"]

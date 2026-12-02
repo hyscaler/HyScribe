@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use hyscribe_phpser::Value;
+use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Unanswered};
 use wasmtime::component::{ComponentType, Lift};
 
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
@@ -446,7 +447,20 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
+    /// An extension's statement, checked against its grants, within
+    /// `bounds` (ADR 0025): in an action on the action's connection, else
+    /// a `SELECT` on the read session and a write in a transaction of its own.
+    fn statement(&self, statement: &CheckedStatement, bounds: Bounds)
+    -> Result<Answer, Unanswered>;
+    /// The columns of the table `table` as `SHOW FULL COLUMNS` lists
+    /// them: name, type and collation; the server's error for a table that
+    /// is not there.
+    fn columns(&self, table: &str) -> Result<Vec<Column>, String>;
 }
+
+/// A table's column as `SHOW FULL COLUMNS` lists it: its name, its type and
+/// its collation, none for a column without one.
+pub type Column = (String, String, Option<String>);
 
 /// Why `dbDelta()` made nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

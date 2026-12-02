@@ -2619,9 +2619,11 @@ pub mod delta;
 mod dialect;
 mod install;
 mod people;
+mod statement;
 mod write;
 
 pub use install::{Installer, Rows};
+pub use statement::Column;
 pub use write::{
     CommentFields, DB_VERSIONS, Meta, PostFields, TermRow, Unapproved, UserFields, Write, Writer,
 };

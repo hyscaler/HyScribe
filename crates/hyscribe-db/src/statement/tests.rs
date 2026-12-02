@@ -597,3 +597,38 @@ async fn statement_costs() {
     drop(write);
     drop_log_table(&writer).await;
 }
+
+/// A table's columns as `SHOW FULL COLUMNS` lists them, from the read
+/// session and from the writer; a table not there answers the server's
+/// message, and a closed pool its error.
+#[tokio::test]
+async fn a_table_s_columns_as_show_full_columns_lists_them() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 0).await;
+    let shown = sqlx::raw_sql("SHOW FULL COLUMNS FROM wp_hss_log")
+        .fetch_all(&writer.pool)
+        .await
+        .unwrap();
+    let text = |row: &crate::Row, name: &str| {
+        let bytes = row.try_get_unchecked::<Option<Vec<u8>>, _>(name).unwrap();
+        bytes.map(|bytes| String::from_utf8(bytes).unwrap())
+    };
+    let shown: Vec<Column> = shown
+        .iter()
+        .map(|row| {
+            let (field, ty) = (text(row, "Field").unwrap(), text(row, "Type").unwrap());
+            (field, ty, text(row, "Collation"))
+        })
+        .collect();
+    assert_eq!(shown.len(), 3);
+    assert_eq!(writer.columns("wp_hss_log").await.unwrap(), shown);
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    assert_eq!(db.columns("wp_hss_log").await.unwrap(), shown);
+    let missing = db.columns("wp_hss_nope").await.unwrap_err();
+    assert_eq!(missing.0, "Table 'wordpress.wp_hss_nope' doesn't exist");
+    db.pool.close().await;
+    let closed = db.columns("wp_hss_log").await.unwrap_err();
+    assert!(!closed.0.contains("doesn't exist"), "{closed}");
+    drop_log_table(&writer).await;
+}

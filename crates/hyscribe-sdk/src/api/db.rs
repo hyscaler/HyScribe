@@ -290,8 +290,8 @@ impl Db {
         self.last_query.clear();
         let answer = match wit::query(&statement.0) {
             Ok(answer) => answer,
-            Err(SdkError::Denied(why) | SdkError::Invalid(why) | SdkError::Failed(why)) => {
-                self.last_error = why;
+            Err(refused) => {
+                self.last_error = reason(refused);
                 return None;
             }
         };
@@ -387,8 +387,8 @@ impl Db {
         }
         let columns = match wit::columns(table) {
             Ok(columns) => columns,
-            Err(SdkError::Denied(why) | SdkError::Invalid(why) | SdkError::Failed(why)) => {
-                self.last_error = why;
+            Err(refused) => {
+                self.last_error = reason(refused);
                 return None;
             }
         };
@@ -501,6 +501,13 @@ impl Db {
         let conditions = conditions(where_, &where_formats, &mut values);
         let sql = format!("DELETE FROM `{table}` WHERE {conditions}");
         self.query(prepare(&sql, &values))
+    }
+}
+
+/// Why the host refused or failed a call, as `last_error` keeps it.
+fn reason(error: SdkError) -> String {
+    match error {
+        SdkError::Denied(why) | SdkError::Invalid(why) | SdkError::Failed(why) => why,
     }
 }
 

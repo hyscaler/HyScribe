@@ -354,6 +354,7 @@ fn a_table_s_charset_as_get_table_charset_reads_it() {
     );
     assert_eq!(charset(&[Some("UTF8MB4_bin")]), Some("utf8mb4".into()));
     assert_eq!(charset(&[Some("utf8mb3_general_ci")]), Some("utf8".into()));
+    assert_eq!(charset(&[Some("latin1_swedish_ci")]), Some("latin1".into()));
     let mixed = [Some("utf8_general_ci"), Some("utf8mb3_bin")];
     assert_eq!(charset(&mixed), Some("utf8".into()));
     assert_eq!(
@@ -444,6 +445,13 @@ fn helpers_answer_false_where_php_s_do() {
     let fits = one("message", "ab");
     assert_eq!(
         db.update("wp_t", &fits, &one("code", "abcd"), &[], &[]),
+        None
+    );
+    assert!(db.last_error.ends_with(
+        "field failed: code. The supplied value may be too long or contains invalid data."
+    ));
+    assert_eq!(
+        db.update("wp_t", &one("code", "abcd"), &fits, &[], &[]),
         None
     );
     assert!(db.last_error.ends_with(

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-02: v0.2.1
+
+- The 0.2.1 release, from `main` on the owner's word, after a release rehearsal passed every job over MariaDB and MySQL. Since 0.2.0: MySQL 8.4 runs as MariaDB's equal (issue #1: integers read by the server's type, TLS when the server offers it with `DB_SSL_MODE` and `DB_SSL_CA`, the extension statements' kill fixed on MySQL), the front end's toolbar for a logged in user on a block theme (issue #2), a statement that uses up an extension call's time ends the call at once, and CI builds the release archives alongside its checks and splits coverage four ways
+- The macOS archives are not signed yet
+
 ## 2026-12-02: The front end's toolbar (issue #2)
 
 - A logged in user saw no toolbar on the front end, on MariaDB and MySQL alike: it had never been served (the pages matched PHP only for a user who turns "Show Toolbar when viewing site" off). It now shows on a block theme's pages exactly when PHP shows it: the user's `show_admin_bar_front` (missing counts as on), the `show_admin_bar` filter, never on an embed; with the `admin-bar` and `no-customize-support` body classes, `dashicons` and `admin-bar` styles with the bump and print CSS, `hoverintent-js` and `admin-bar` scripts, and the bar on `wp_body_open` with core's front end nodes: the Dashboard, Themes and Plugins under the site's name, Edit Site for the page's template, Comments, New, Edit Post, Page, Media, Category, Tag or User for the queried object, the account menu and the search form, each behind the capability core checks

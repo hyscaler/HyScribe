@@ -62,6 +62,7 @@ use crate::{Site, now};
 
 mod media;
 pub(crate) mod saves;
+pub(crate) mod toolbar;
 mod uploads;
 mod views;
 
@@ -223,12 +224,18 @@ struct Admin<'a> {
 
 impl<'a> Admin<'a> {
     fn new(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
-        let caps = Capabilities::load(reads, site.db.prefix(), user.id);
+        let admin = Admin::reading(reads, site, user);
         if let Some(running) = &site.running {
-            running
-                .viewer
-                .log_in(user.id, caps.has_cap(reads, "list_users", &[]));
+            let list_users = admin.caps.has_cap(reads, "list_users", &[]);
+            running.viewer.log_in(admin.user.id, list_users);
         }
+        admin
+    }
+
+    /// The user and what they may do, as the admin reads them, without
+    /// logging them in for the extensions.
+    fn reading(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+        let caps = Capabilities::load(reads, site.db.prefix(), user.id);
         Admin {
             caps,
             reads,

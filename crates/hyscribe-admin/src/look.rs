@@ -89,7 +89,7 @@ pub(crate) fn login_style(admin_url: &dyn Fn(&str) -> String) -> String {
 /// The admin bar's HyScribe item: the small mark as its icon's `:before`, as
 /// the bar's stylesheet takes icons' own background images away, hidden on
 /// the narrowest screens as the WordPress logo it replaces is.
-pub(crate) fn bar_style(admin_url: &dyn Fn(&str) -> String) -> String {
+pub fn bar_style(admin_url: &dyn Fn(&str) -> String) -> String {
     let url = mark_url(admin_url, SMALL_MARK);
     format!(
         "#wpadminbar #wp-admin-bar-hyscribe>.ab-item{{padding:0 1px 0 7px}}#wpadminbar #wp-admin-bar-hyscribe .ab-icon:before{{content:\"\";display:block;width:20px;height:20px;background:url({url}) center/20px no-repeat}}@media screen and (max-width:782px){{#wpadminbar li#wp-admin-bar-hyscribe{{display:block}}#wpadminbar #wp-admin-bar-hyscribe>.ab-item{{padding:0 13px}}#wpadminbar #wp-admin-bar-hyscribe .ab-icon:before{{width:26px;height:26px;margin-top:10px;background-size:26px}}}}@media screen and (max-width:600px){{#wpadminbar li#wp-admin-bar-hyscribe{{display:none}}}}"

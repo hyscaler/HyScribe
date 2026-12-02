@@ -397,6 +397,9 @@ impl Head<'_> {
     fn styles(&self, assets: &Assets) -> Vec<Style> {
         let siteurl = self.siteurl();
         let mut queue = vec![Style::inline("wp-img-auto-sizes-contain", AUTO_SIZES_CSS)];
+        if self.site.viewer().toolbar {
+            queue.extend(toolbar_styles(self.site));
+        }
         for handle in &assets.styles {
             let own = self
                 .theme
@@ -1022,6 +1025,26 @@ impl Style {
         );
         out
     }
+}
+
+/// `admin-bar`, enqueued as the toolbar is set up, after `dashicons`, which
+/// it depends on, with what `wp_enqueue_admin_bar_bump_styles()` and
+/// `wp_enqueue_admin_bar_header_styles()` add and the HyScribe item's CSS.
+fn toolbar_styles(site: &dyn Site) -> [Style; 2] {
+    let bump = "\n\t\t@media screen { html { margin-top: 32px !important; } }\n\t\t@media screen and ( max-width: 782px ) { html { margin-top: 46px !important; } }\n\t";
+    let after = vec![
+        bump.to_owned(),
+        "@media print { #wpadminbar { display:none; } }".to_owned(),
+        site.toolbar_style(),
+    ];
+    let bar = Style {
+        after: after.into_iter().filter(|css| !css.is_empty()).collect(),
+        ..Style::link("admin-bar", "/wp-includes/css/admin-bar.min.css", None)
+    };
+    [
+        Style::link("dashicons", "/wp-includes/css/dashicons.min.css", None),
+        bar,
+    ]
 }
 
 /// `wp_maybe_inline_styles()`: the smallest stylesheets inlined, until

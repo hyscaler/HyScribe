@@ -199,6 +199,9 @@ impl Site for Empty {
     ) -> Result<hyscribe_ext::sql::Answer, hyscribe_ext::sql::Unanswered> {
         Err(hyscribe_ext::sql::Unanswered::Failed(String::new()))
     }
+    fn columns(&self, _: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
+        Err(String::new())
+    }
 }
 
 thread_local! {

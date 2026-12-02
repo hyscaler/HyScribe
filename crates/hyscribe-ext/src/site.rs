@@ -452,7 +452,15 @@ pub trait Site: Send + Sync {
     /// a `SELECT` on the read session and a write in a transaction of its own.
     fn statement(&self, statement: &CheckedStatement, bounds: Bounds)
     -> Result<Answer, Unanswered>;
+    /// The columns of the table `table` as `SHOW FULL COLUMNS` lists
+    /// them: name, type and collation; the server's error for a table that
+    /// is not there.
+    fn columns(&self, table: &str) -> Result<Vec<Column>, String>;
 }
+
+/// A table's column as `SHOW FULL COLUMNS` lists it: its name, its type and
+/// its collation, none for a column without one.
+pub type Column = (String, String, Option<String>);
 
 /// Why `dbDelta()` made nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]

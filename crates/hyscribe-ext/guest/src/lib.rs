@@ -129,6 +129,7 @@ hyscribe_sdk::callbacks! {
         UserMetaRoute => user_meta_route,
         Db => db_round,
         Sql => sql_round,
+        Fields => fields_round,
     }
 }
 
@@ -341,6 +342,27 @@ fn sql_round(args: Vec<Value>) -> Answer {
     let counted = wpdb.query(format!("SELECT COUNT(*) FROM {table}"));
     steps.push(kept(&wpdb, &counted, &[]));
     text(steps.join("\n"))
+}
+
+/// A helper of `$wpdb` on the table `ext_fields`, as a line of
+/// `reference/db/fields.list` asks: the helper, two columns and their
+/// values, a condition's column and value (`-` for none); what it answered
+/// and `last_error`, tab separated.
+fn fields_round(args: Vec<Value>) -> Answer {
+    let given: Vec<&str> = (0..7).map(|at| args.get(at).and_then(Value::text).unwrap_or("-")).collect();
+    let column = |at: usize| (given[at] != "-").then(|| (given[at], Value::from(given[at + 1])));
+    let data: Vec<(&str, Value)> = [1, 3].into_iter().filter_map(column).collect();
+    let at: Vec<(&str, Value)> = column(5).into_iter().collect();
+    let table = db::table("ext_fields").map_err(why)?;
+    let mut wpdb = db::Db::default();
+    let answered = match given[0] {
+        "insert" => wpdb.insert(&table, &data, &[]),
+        "replace" => wpdb.replace(&table, &data, &[]),
+        "update" => wpdb.update(&table, &data, &at, &[], &[]),
+        _ => wpdb.delete(&table, &at, &[]),
+    };
+    let answered = answered.map_or("false".to_string(), |rows| rows.to_string());
+    text(format!("{answered}\t{}", wpdb.last_error))
 }
 
 /// The rows activation writes to the own table in the `rows` state, as
@@ -2292,7 +2314,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 63] = [
+const FILTERS: [(&str, Cb, i32, u32); 64] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -2343,6 +2365,7 @@ const FILTERS: [(&str, Cb, i32, u32); 63] = [
     ("ext_superglobals", Cb::Superglobals, 10, 1),
     ("ext_db", Cb::Db, 10, 1),
     ("ext_sql", Cb::Sql, 10, 4),
+    ("ext_fields", Cb::Fields, 10, 7),
     ("render_block", Cb::Block, 10, 2),
     ("render_block_core/site-title", Cb::SiteTitle, 10, 1),
     ("the_password_form", Cb::PasswordForm, 10, 3),

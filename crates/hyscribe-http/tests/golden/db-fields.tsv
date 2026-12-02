@@ -1,0 +1,29 @@
+missing	false	Table 'wordpress.wp_ext_fields' doesn't exist	
+fits	1		3109616263646509090909095c4e095c4e095c4e
+long	false	WordPress database error: Processing the value for the following field failed: v5. The supplied value may be too long or contains invalid data.	
+multibyte	1		3109c3a9c3a9c3a9c3a9c3a909090909095c4e095c4e095c4e
+multibyte-long	false	WordPress database error: Processing the value for the following field failed: v5. The supplied value may be too long or contains invalid data.	
+emoji	1		310961f09f988009090909095c4e095c4e095c4e
+utf8mb3-emoji	false	WordPress database error: Processing the value for the following field failed: m3. The supplied value may be too long or contains invalid data.	
+utf8mb3-fits	1		310909c3a9c3a9c3a9c3a9c3a9090909095c4e095c4e095c4e
+latin1-fits	1		3109090961626364650909095c4e095c4e095c4e
+latin1-long	false	WordPress database error: Processing the value for the following field failed: l1. The supplied value may be too long or contains invalid data.	
+latin1-bytes	false	WordPress database error: Processing the value for the following field failed: l1. The supplied value may be too long or contains invalid data.	
+latin1-short	1		31090909c3a9c3a90909095c4e095c4e095c4e
+ascii-fits	1		310909090961626309095c4e095c4e095c4e
+ascii-other	false	WordPress database error: Processing the value for the following field failed: a5. The supplied value may be too long or contains invalid data.	
+char-long	false	WordPress database error: Processing the value for the following field failed: c3. The supplied value may be too long or contains invalid data.	
+tinytext-fits	1		31090909090909616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161095c4e095c4e
+tinytext-long	false	WordPress database error: Processing the value for the following field failed: tt. The supplied value may be too long or contains invalid data.	
+tinytext-bytes	false	WordPress database error: Processing the value for the following field failed: tt. The supplied value may be too long or contains invalid data.	
+varbinary-long	1		310909090909095c4e0961626364095c4e
+int-text	1		310909090909095c4e095c4e093132
+two-long	false	WordPress database error: Processing the values for the following fields failed: v5, c3. The supplied values may be too long or contain invalid data.	
+unknown-column	false	Unknown column 'nope' in 'INSERT INTO'	
+update-fits	0		
+update-data-long	false	WordPress database error: Processing the value for the following field failed: v5. The supplied value may be too long or contains invalid data.	
+update-where-long	false	WordPress database error: Processing the value for the following field failed: c3. The supplied value may be too long or contains invalid data.	
+delete-fits	0		
+delete-long	false	WordPress database error: Processing the value for the following field failed: c3. The supplied value may be too long or contains invalid data.	
+replace-fits	1		310978797a09090909616263095c4e095c4e095c4e
+replace-long	false	WordPress database error: Processing the value for the following field failed: c3. The supplied value may be too long or contains invalid data.	

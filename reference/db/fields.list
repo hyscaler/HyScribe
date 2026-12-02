@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The cases of `$wpdb`'s helpers against the column character sets and
+# lengths of reference/db/fields.sql (ADR 0025): a name, the helper, two
+# columns and their values, and a condition's column and value (`-` for
+# none), and `refused` where HyScribe refuses a write PHP checks through
+# the server's conversion. A case named `missing` runs before the table is
+# made. reference/db/fields-golden.sh runs them under PHP's `$wpdb`.
+missing	insert	v5	abc	-	-	-	-	
+fits	insert	v5	abcde	-	-	-	-	
+long	insert	v5	abcdef	-	-	-	-	
+multibyte	insert	v5	ééééé	-	-	-	-	
+multibyte-long	insert	v5	éééééé	-	-	-	-	
+emoji	insert	v5	a😀	-	-	-	-	
+utf8mb3-emoji	insert	m3	a😀	-	-	-	-	
+utf8mb3-fits	insert	m3	ééééé	-	-	-	-	
+latin1-fits	insert	l1	abcde	-	-	-	-	
+latin1-long	insert	l1	abcdef	-	-	-	-	
+latin1-bytes	insert	l1	ééé	-	-	-	-	
+latin1-short	insert	l1	éé	-	-	-	-	
+ascii-fits	insert	a5	abc	-	-	-	-	
+ascii-other	insert	a5	é	-	-	-	-	refused
+char-long	insert	c3	abcd	-	-	-	-	
+tinytext-fits	insert	tt	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-	-	-	-	
+tinytext-long	insert	tt	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	-	-	-	-	
+tinytext-bytes	insert	tt	éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé	-	-	-	-	
+varbinary-long	insert	vb	abcdef	-	-	-	-	
+int-text	insert	n	12	-	-	-	-	
+two-long	insert	v5	abcdef	c3	abcd	-	-	
+unknown-column	insert	nope	x	-	-	-	-	
+update-fits	update	v5	ab	-	-	v5	abc	
+update-data-long	update	v5	abcdef	-	-	v5	ab	
+update-where-long	update	v5	ab	-	-	c3	abcd	
+delete-fits	delete	-	-	-	-	c3	abc	
+delete-long	delete	-	-	-	-	c3	abcd	
+replace-fits	replace	v5	xyz	c3	abc	-	-	
+replace-long	replace	c3	wxyz	-	-	-	-	

@@ -23,8 +23,8 @@ use crate::host::{Chain, Lifecycle, Phase, State};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetKind, Caps, ContextCall, CustomizeKind, Found, Incoming, Message,
-    ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall, Unmade,
+    AdminPage, Asset, AssetKind, Caps, Column, ContextCall, CustomizeKind, Found, Incoming,
+    Message, ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall, Unmade,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -986,6 +986,21 @@ fn table_prefix(state: &mut State) -> Result<String, SdkError> {
     };
     state.prefix = prefix.as_ref().ok().cloned();
     prefix
+}
+
+/// `SHOW FULL COLUMNS` of a table the `[database]` grant names, which the
+/// helpers check their values against.
+fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
+    let granted = table_prefix(state).and_then(|prefix| {
+        let tables = &state.grants.database;
+        let name = table.strip_prefix(prefix.as_str()).unwrap_or_default();
+        let lists = [&tables.own, &tables.read, &tables.write];
+        match lists.iter().any(|list| list.contains(name)) {
+            true => state.site().cloned(),
+            false => Err(denied(format!("{table} is not a table [database] grants"))),
+        }
+    });
+    granted.and_then(|site| site.columns(table).map_err(failed))
 }
 
 /// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
@@ -2127,6 +2142,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "drop-table" => |cx: Cx<'_>, (name,): (String,)| answer(drop_table(cx.data(), &name)),
             func_wrap "truncate-table" => |cx: Cx<'_>, (name,): (String,)| answer(truncate_table(cx.data(), &name)),
             func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
+            func_wrap "columns" => |mut cx: Cx<'_>, (table,): (String,)| answer(columns(cx.data_mut(), &table)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

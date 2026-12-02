@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Kind, Unanswered};
-use sqlx::{Column, Either, Executor, Row as _, TypeInfo};
+use sqlx::{Column as _, Either, Executor, Row as _, TypeInfo};
 
 use crate::delta::ddl;
 use crate::{Backend, Connection, Db, DbError, Row, Write, Writer};
@@ -240,6 +240,28 @@ fn micros(bytes: Option<&[u8]>) -> Option<u32> {
         .map(u32::from_le_bytes)
 }
 
+/// A column as `SHOW FULL COLUMNS` lists it: name, type and collation.
+pub type Column = (String, String, Option<String>);
+
+/// `SHOW FULL COLUMNS FROM` a table, its name bound: what the helpers of
+/// `$wpdb` check their values against.
+const COLUMNS: &str = "SELECT COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME FROM information_schema.COLUMNS \
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
+
+/// The columns of `table` in the database `pool` reaches; the server's
+/// message for a table that is not there.
+async fn columns(pool: &sqlx::Pool<Backend>, table: &str) -> Result<Vec<Column>, DbError> {
+    let listed = sqlx::query_as(COLUMNS).bind(table).fetch_all(pool).await;
+    let schema = sqlx::query_scalar::<_, String>("SELECT DATABASE()")
+        .fetch_one(pool)
+        .await;
+    match (listed, schema) {
+        (Ok(columns), _) if !columns.is_empty() => Ok(columns),
+        (Ok(_), Ok(schema)) => Err(DbError(format!("Table '{schema}.{table}' doesn't exist"))),
+        (Err(err), _) | (_, Err(err)) => Err(DbError(err.to_string())),
+    }
+}
+
 impl Write<'_> {
     /// An extension's statement in this action, whose rollback undoes it;
     /// a `TRUNCATE` runs on a connection of its own, as DDL commits. The
@@ -272,6 +294,11 @@ impl Write<'_> {
 }
 
 impl Writer {
+    /// The columns of `table`, as an action's extension reads them.
+    pub async fn columns(&self, table: &str) -> Result<Vec<Column>, DbError> {
+        columns(&self.pool, table).await
+    }
+
     /// An extension's `TRUNCATE`, on a connection of its own.
     async fn truncate(
         &self,
@@ -287,6 +314,11 @@ impl Writer {
 }
 
 impl Db {
+    /// The columns of `table`, on the read session.
+    pub async fn columns(&self, table: &str) -> Result<Vec<Column>, DbError> {
+        columns(&self.pool, table).await
+    }
+
     /// An extension's read, on the read only session.
     pub async fn extension(
         &self,

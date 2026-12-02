@@ -623,6 +623,23 @@ impl Site for TestSite {
             _ => Ok(answer),
         }
     }
+
+    /// The test extension's table as its `dbDelta()` makes it; no other.
+    fn columns(&self, table: &str) -> Result<Vec<Column>, String> {
+        let text = |name: &str, ty: &str| {
+            let collation = Some("utf8mb4_unicode_520_ci".to_string());
+            (name.to_string(), ty.to_string(), collation)
+        };
+        match table {
+            "wp_ext_log" => Ok(vec![
+                ("id".into(), "bigint(20) unsigned".into(), None),
+                ("created".into(), "datetime".into(), None),
+                text("level", "varchar(20)"),
+                text("message", "longtext"),
+            ]),
+            _ => Err(format!("Table 'wordpress.{table}' doesn't exist")),
+        }
+    }
 }
 
 pub(crate) struct Loaded {
@@ -791,9 +808,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 76);
+    assert_eq!(extension.hooks().len(), 77);
     assert_eq!(
-        extension.hooks().get(63),
+        extension.hooks().get(64),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,

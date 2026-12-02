@@ -263,6 +263,7 @@ fn helpers_prepare_the_statements_php_prepares() {
         wrote("UPDATE `wp_t` SET `a` = ?", 1, 0),
         wrote("DELETE FROM `wp_t` WHERE `a` = ?", 1, 0),
     ]);
+    host.state(|state| state.columns.insert("wp_t".into(), t_columns()));
     let mut db = Db::default();
     let data = [
         ("post_id", Value::from("7")),
@@ -314,4 +315,155 @@ fn helpers_prepare_the_statements_php_prepares() {
 fn esc_like_escapes_the_wildcards_and_backslash() {
     assert_eq!(esc_like(r"50%_off\now"), r"50\%\_off\\now");
     assert_eq!(esc_like("plain"), "plain");
+}
+
+const UTF8MB4: &str = "utf8mb4_unicode_520_ci";
+
+fn col(name: &str, ty: &str, collation: Option<&str>) -> ColumnMeta {
+    (name.into(), ty.into(), collation.map(Into::into))
+}
+
+/// The table `wp_t` the helpers' tests write.
+fn t_columns() -> Vec<ColumnMeta> {
+    vec![
+        col("id", "bigint(20) unsigned", None),
+        col("post_id", "bigint(20)", None),
+        col("message", "varchar(5)", Some(UTF8MB4)),
+        col("note", "text", Some(UTF8MB4)),
+        col("level", "varchar(10)", Some("utf8mb3_general_ci")),
+        col("name", "varchar(5)", Some("latin1_swedish_ci")),
+        col("code", "char(3)", Some("ascii_general_ci")),
+        col("count", "int(11)", None),
+    ]
+}
+
+#[test]
+fn a_table_s_charset_as_get_table_charset_reads_it() {
+    let charset = |collations: &[Option<&str>]| {
+        let columns: Vec<ColumnMeta> = collations
+            .iter()
+            .map(|c| col("c", "varchar(5)", *c))
+            .collect();
+        table_charset(&columns)
+    };
+    assert_eq!(charset(&[]), None);
+    assert_eq!(charset(&[None, Some("")]), None);
+    assert_eq!(
+        charset(&[Some(UTF8MB4), Some(UTF8MB4)]),
+        Some("utf8mb4".into())
+    );
+    assert_eq!(charset(&[Some("UTF8MB4_bin")]), Some("utf8mb4".into()));
+    assert_eq!(charset(&[Some("utf8mb3_general_ci")]), Some("utf8".into()));
+    let mixed = [Some("utf8_general_ci"), Some("utf8mb3_bin")];
+    assert_eq!(charset(&mixed), Some("utf8".into()));
+    assert_eq!(
+        charset(&[Some("latin1_swedish_ci"), Some(UTF8MB4)]),
+        Some("utf8mb4".into())
+    );
+    assert_eq!(
+        charset(&[Some("utf8mb3_bin"), Some(UTF8MB4)]),
+        Some("utf8".into())
+    );
+    let three = [Some("latin1_bin"), Some(UTF8MB4), Some("ascii_bin")];
+    assert_eq!(charset(&three), Some("ascii".into()));
+    let blob = [col("t", "text", Some(UTF8MB4)), col("b", "LONGBLOB", None)];
+    assert_eq!(table_charset(&blob), Some("binary".into()));
+}
+
+#[test]
+fn a_column_s_charset_and_length_as_php_reads_them() {
+    let columns = t_columns();
+    assert_eq!(column_charset(&columns, "MESSAGE"), Some("utf8mb4".into()));
+    assert_eq!(column_charset(&columns, "level"), Some("utf8mb3".into()));
+    assert_eq!(column_charset(&columns, "id"), None);
+    assert_eq!(column_charset(&[col("e", "text", Some(""))], "e"), None);
+    // A column the table does not have takes the table's charset.
+    assert_eq!(column_charset(&columns, "nope"), Some("ascii".into()));
+    let length = |ty: &str| column_length(&[col("c", ty, None)], "c");
+    assert_eq!(length("char(3)"), Some((false, 3)));
+    assert_eq!(length("VARCHAR(20)"), Some((false, 20)));
+    assert_eq!(length("char"), Some((false, 0)));
+    assert_eq!(length("binary(4)"), Some((true, 4)));
+    assert_eq!(length("varbinary(16)"), Some((true, 16)));
+    assert_eq!(length("tinyblob"), Some((true, 255)));
+    assert_eq!(length("tinytext"), Some((true, 255)));
+    assert_eq!(length("blob"), Some((true, 65_535)));
+    assert_eq!(length("text"), Some((true, 65_535)));
+    assert_eq!(length("mediumblob"), Some((true, 16_777_215)));
+    assert_eq!(length("mediumtext"), Some((true, 16_777_215)));
+    assert_eq!(length("longblob"), Some((true, 4_294_967_295)));
+    assert_eq!(length("longtext"), Some((true, 4_294_967_295)));
+    assert_eq!(length("int(11) unsigned"), None);
+    assert_eq!(column_length(&columns, "nope"), None);
+}
+
+#[test]
+fn values_php_would_strip_or_cut() {
+    let chars = Some((false, 5));
+    let bytes = Some((true, 5));
+    assert_eq!(changed("anything at all", None, chars), Some(false));
+    assert_eq!(changed("abcde", Some("utf8mb4"), chars), Some(false));
+    assert_eq!(changed("abcdef", Some("utf8mb4"), chars), Some(true));
+    assert_eq!(changed("abcdef", Some("ascii"), None), Some(false));
+    assert_eq!(changed("ééééé", Some("utf8mb4"), chars), Some(false));
+    assert_eq!(changed("éééééé", Some("utf8mb4"), chars), Some(true));
+    assert_eq!(changed("ééé", Some("utf8mb4"), bytes), Some(true));
+    assert_eq!(changed("éé", Some("utf8mb4"), bytes), Some(false));
+    assert_eq!(changed("ééé", Some("latin1"), chars), Some(true));
+    assert_eq!(changed("éé", Some("latin1"), chars), Some(false));
+    assert_eq!(changed("a😀", Some("utf8mb4"), chars), Some(false));
+    assert_eq!(changed("a😀", Some("utf8mb3"), chars), Some(true));
+    assert_eq!(changed("a😀", Some("utf8"), None), Some(true));
+    assert_eq!(changed("aé", Some("utf8"), None), Some(false));
+    assert_eq!(changed("é", Some("ascii"), chars), None);
+    assert_eq!(changed("é", Some("binary"), None), None);
+}
+
+#[test]
+fn helpers_answer_false_where_php_s_do() {
+    let host = answering(vec![wrote("INSERT INTO `wp_t` (`count`) VALUES (1)", 1, 9)]);
+    host.state(|state| state.columns.insert("wp_t".into(), t_columns()));
+    let mut db = Db::default();
+    let one = |field: &'static str, value: &str| [(field, Value::from(value))];
+    assert_eq!(db.insert("wp_t", &one("message", "abcdef"), &[]), None);
+    assert_eq!(
+        db.last_error,
+        "WordPress database error: Processing the value for the following field failed: \
+         message. The supplied value may be too long or contains invalid data."
+    );
+    let two = [
+        ("message", Value::from("abcdef")),
+        ("code", Value::from("abcd")),
+    ];
+    assert_eq!(db.replace("wp_t", &two, &[]), None);
+    assert_eq!(
+        db.last_error,
+        "WordPress database error: Processing the values for the following fields failed: \
+         message, code. The supplied values may be too long or contain invalid data."
+    );
+    let fits = one("message", "ab");
+    assert_eq!(
+        db.update("wp_t", &fits, &one("code", "abcd"), &[], &[]),
+        None
+    );
+    assert!(db.last_error.ends_with(
+        "field failed: code. The supplied value may be too long or contains invalid data."
+    ));
+    assert_eq!(db.delete("wp_t", &one("code", "é"), &[]), None);
+    assert_eq!(
+        db.last_error,
+        "code is in the character set ascii, whose conversion the host does not serve"
+    );
+    // Numbers, and fields written as `%d` or `%f`, are not looked at.
+    let numbers = [
+        ("count", Value::Int(1)),
+        ("message", Value::from("abcdefgh")),
+    ];
+    assert_eq!(db.insert("wp_t", &numbers, &["%s", "%f"]), Some(1));
+    assert_eq!(db.insert("wp_none", &one("count", "1"), &["%d"]), Some(0));
+    assert_eq!(db.insert("wp_none", &one("note", "1"), &[]), None);
+    assert_eq!(db.last_error, "no table wp_none");
+    let sent = sent(&host);
+    assert_eq!(sent.len(), 2);
+    core::mem::drop(host);
 }

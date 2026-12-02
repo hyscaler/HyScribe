@@ -1350,6 +1350,7 @@ pub mod superglobals {
 pub mod db {
     //! `db`.
 
+    use alloc::format;
     use alloc::string::String;
     use alloc::vec::Vec;
 
@@ -1394,6 +1395,15 @@ pub mod db {
         u64,
         Option<String>,
     );
+
+    /// A column: name, type, collation.
+    pub type Column = (String, String, Option<String>);
+
+    /// The columns of `table` in `columns`; a table not there fails.
+    pub fn columns(table: &str) -> Result<Vec<Column>, SdkError> {
+        live("db.columns", |state| state.columns.get(table).cloned())
+            .and_then(|found| found.ok_or(SdkError::Failed(format!("no table {table}"))))
+    }
 
     /// Keeps the statement in `statements` and answers the next of
     /// `answers`, or no rows.

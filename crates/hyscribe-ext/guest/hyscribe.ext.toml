@@ -35,7 +35,7 @@ filters = [
   "ext_slow", "ext_core", "ext_context", "wp_sitemaps_enabled", "ext_rewrite",
   "pre_get_document_title", "document_title_separator", "document_title_parts",
   "document_title", "wp_robots",
-  "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql",
+  "ext_posts", "ext_superglobals", "ext_reads", "ext_db", "ext_sql", "ext_fields",
   "render_block", "render_block_core/site-title", "the_password_form",
   "wp_get_attachment_image_attributes", "wp_nav_menu_args", "nav_menu_css_class",
   "nav_menu_item_id", "nav_menu_item_title", "nav_menu_link_attributes",
@@ -78,3 +78,4 @@ meta = ["ext_title", "ext_note_*"]
 [database]
 own = ["ext_log"]
 read = ["posts", "comments"]
+write = ["ext_fields"]

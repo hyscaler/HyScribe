@@ -2271,13 +2271,16 @@ async fn the_extension_s_statements_run_end_to_end() {
             ],
         ]
     );
-    let sql = async |site: &std::sync::Arc<crate::Site>, query: &str, args: Vec<Value>| {
+    let filter = async |hook: &'static str, query: &str, args: Vec<Value>| {
         let now = site.reloaded().await.unwrap();
         let running = crate::extensions::request(&now, false).unwrap();
         let query = Value::String(query.as_bytes().to_vec());
         let answered =
-            tokio::task::spawn_blocking(move || running.request.filter("ext_sql", query, &args));
+            tokio::task::spawn_blocking(move || running.request.filter(hook, query, &args));
         String::from_utf8(answered.await.unwrap().to_php_string()).unwrap()
+    };
+    let sql = async |_: &std::sync::Arc<crate::Site>, query: &str, args: Vec<Value>| {
+        filter("ext_sql", query, args).await
     };
     let one = vec![Value::Int(1)];
     assert_eq!(
@@ -2335,5 +2338,49 @@ async fn the_extension_s_statements_run_end_to_end() {
         "() rows=[[Some(\"wapuu@wordpress.example\")]] error=\"\" \
          query=\"SELECT `comment_author_email` FROM `wp_comments`\" id=0 affected=0 num=1"
     );
-    raw_sql(&config, "DROP TABLE wp_ext_log").await;
+    // The helpers answer and write what PHP's do over the column character
+    // sets and lengths of `reference/db/fields.sql` (`fields-golden.sh`).
+    let golden = include_str!("../../../../tests/golden/db-fields.tsv");
+    let cases = include_str!("../../../../../../reference/db/fields.list");
+    let create = include_str!("../../../../../../reference/db/fields.sql");
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
+        let cells: Vec<&str> = case.split('\t').collect();
+        let name = cells[0];
+        if name != "missing" {
+            raw_sql(
+                &config,
+                &format!("DROP TABLE IF EXISTS wp_ext_fields; {create}"),
+            )
+            .await;
+        }
+        let args = cells[2..8]
+            .iter()
+            .map(|cell| Value::String(cell.as_bytes().to_vec()));
+        let answered = filter("ext_fields", cells[1], args.collect()).await;
+        let (answer, error) = answered.split_once('\t').unwrap();
+        let rows = match name {
+            "missing" => Vec::new(),
+            _ => rows_of(&config, "SELECT * FROM wp_ext_fields ORDER BY id").await,
+        };
+        let row = |row: &Vec<Option<String>>| {
+            let values = row.iter().map(|value| value.as_deref().unwrap_or("\\N"));
+            values.collect::<Vec<_>>().join("\t")
+        };
+        let rows = rows.iter().map(row).collect::<Vec<_>>().join("\n");
+        let php = golden
+            .lines()
+            .find(|line| line.starts_with(&format!("{name}\t")));
+        let php: Vec<&str> = php.unwrap().split('\t').collect();
+        let php_rows = String::from_utf8(hyscribe_testkit::unhex(php[3])).unwrap();
+        assert_eq!((answer, rows), (php[1], php_rows), "{name}");
+        // A value only the server's conversion checks is refused with a reason of its own.
+        if cells[8] != "refused" {
+            assert_eq!(
+                error.replace("wordpress_saves.", "wordpress."),
+                php[2],
+                "{name}"
+            );
+        }
+    }
+    raw_sql(&config, "DROP TABLE wp_ext_log; DROP TABLE wp_ext_fields").await;
 }

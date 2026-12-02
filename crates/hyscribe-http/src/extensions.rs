@@ -1128,6 +1128,20 @@ impl hyscribe_ext::Site for Live {
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
     }
+
+    /// On the read session in a page view; in an action on the writer, as
+    /// the table its `dbDelta()` made is there for it.
+    fn columns(&self, table: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
+        let table = table.to_string();
+        if let Through::Own(_, reader, handle) = &self.0 {
+            let listed = reader.columns(&table);
+            return tokio::task::block_in_place(|| handle.block_on(listed))
+                .map_err(|e| e.to_string());
+        }
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().columns(&table).await })
+        }))
+    }
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.

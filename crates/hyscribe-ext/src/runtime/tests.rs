@@ -480,7 +480,7 @@ fn earlier_sdks_never_upgrade() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let earlier = manifest.replace("sdk = \"0.7\"", "sdk = \"0.6\"").replace(
-        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\"]\n",
+        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\"]\nwrite = [\"ext_fields\"]\n",
         "\n",
     );
     std::fs::write(folder.join(manifest::FILE), earlier).unwrap();

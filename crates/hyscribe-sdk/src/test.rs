@@ -280,6 +280,9 @@ pub struct State {
     pub statements: Vec<Vec<crate::sys::db::Piece>>,
     /// What the next statements answer, in order; no rows once spent.
     pub answers: VecDeque<Result<crate::sys::db::Answer, crate::SdkError>>,
+    /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
+    /// and collation.
+    pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,
 }
 
 /// A front end request's answer (`rewrite`).

@@ -370,3 +370,30 @@ fn db_delta_runs_before_any_statement() -> Result<(), Fault> {
     );
     Ok(())
 }
+
+/// The helpers read the columns of a table the grant names, as
+/// `process_fields()` does, and answer `false` with the server's error for
+/// one that is not there; a table the grant does not name is refused.
+#[test]
+fn helpers_read_the_columns_of_granted_tables() -> Result<(), Fault> {
+    let site = TestSite::new();
+    let fields = |request: &Request| {
+        let args = ["v5", "abc", "-", "-", "-", "-"].map(text);
+        let answered = request.filter("ext_fields", text("insert"), &args);
+        String::from_utf8_lossy(&answered.to_php_string()).into_owned()
+    };
+    let loaded = load(&["ext"], Limits::default())?;
+    assert_eq!(
+        fields(&loaded.request(&site)),
+        "false\tTable 'wordpress.wp_ext_fields' doesn't exist"
+    );
+    let mut ungranted = grants();
+    ungranted.database.write.clear();
+    let loaded = loaded_with(ungranted, |_| {})?;
+    assert_eq!(
+        fields(&loaded.request(&site)),
+        "false\twp_ext_fields is not a table [database] grants"
+    );
+    assert_eq!(statements(&site), Vec::<String>::new());
+    Ok(())
+}

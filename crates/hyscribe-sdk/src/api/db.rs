@@ -243,10 +243,9 @@ fn formats<'a>(data: &[Column<'_>], format: &[&'a str]) -> Vec<&'a str> {
     formats.collect()
 }
 
-/// `$where` as `update()` and `delete()` write it, its values added to
-/// `values`.
-fn conditions(fields: &[Column<'_>], format: &[&str], values: &mut Vec<Value>) -> String {
-    let formats = formats(fields, format);
+/// `$where` as `update()` and `delete()` write it with its `formats`, its
+/// values added to `values`.
+fn conditions(fields: &[Column<'_>], formats: &[&str], values: &mut Vec<Value>) -> String {
     let conditions = fields.iter().zip(formats).map(|((field, value), format)| {
         if *value == Value::Null {
             return format!("`{field}` IS NULL");
@@ -377,6 +376,49 @@ impl Db {
         rows.iter().map(|row| var(row, x)).collect()
     }
 
+    /// `process_fields()`: each text value checked against its column's
+    /// character set and length, as PHP checks it before it writes. A value
+    /// PHP would cut or strip answers none, with PHP's `last_error`; one
+    /// only the server's conversion could check is refused too.
+    fn processed(&mut self, table: &str, fields: &[Column<'_>], formats: &[&str]) -> Option<()> {
+        let checked = |format: &&str| !matches!(*format, "%d" | "%f");
+        if !formats.iter().any(checked) {
+            return Some(());
+        }
+        let columns = match wit::columns(table) {
+            Ok(columns) => columns,
+            Err(SdkError::Denied(why) | SdkError::Invalid(why) | SdkError::Failed(why)) => {
+                self.last_error = why;
+                return None;
+            }
+        };
+        let mut failed = Vec::new();
+        for ((field, value), _) in fields
+            .iter()
+            .zip(formats)
+            .filter(|(_, format)| checked(format))
+        {
+            let Value::Text(text) = value else { continue };
+            let charset = column_charset(&columns, field);
+            match changed(text, charset.as_deref(), column_length(&columns, field)) {
+                Some(true) => failed.push(*field),
+                Some(false) => {}
+                None => {
+                    let charset = charset.unwrap_or_default();
+                    self.last_error = format!(
+                        "{field} is in the character set {charset}, whose conversion the host does not serve"
+                    );
+                    return None;
+                }
+            }
+        }
+        if failed.is_empty() {
+            return Some(());
+        }
+        self.last_error = processing_failed(&failed);
+        None
+    }
+
     /// `$wpdb->insert( $table, $data, $format )`: the rows written, none
     /// when it failed.
     pub fn insert(&mut self, table: &str, data: &[Column<'_>], format: &[&str]) -> Option<u64> {
@@ -397,15 +439,19 @@ impl Db {
         kind: &str,
     ) -> Option<u64> {
         self.insert_id = 0;
+        let formats = formats(data, format);
+        self.processed(table, data, &formats)?;
         let mut values = Vec::new();
-        let formats = data.iter().zip(formats(data, format));
-        let placeholders = formats.map(|((_, value), format)| match value {
-            Value::Null => "NULL",
-            value => {
-                values.push(value.clone());
-                format
-            }
-        });
+        let placeholders = data
+            .iter()
+            .zip(formats)
+            .map(|((_, value), format)| match value {
+                Value::Null => "NULL",
+                value => {
+                    values.push(value.clone());
+                    format
+                }
+            });
         let placeholders = placeholders.collect::<Vec<_>>().join(", ");
         let fields = data.iter().map(|(field, _)| *field).collect::<Vec<_>>();
         let fields = fields.join("`, `");
@@ -422,17 +468,22 @@ impl Db {
         format: &[&str],
         where_format: &[&str],
     ) -> Option<u64> {
+        let (formats, where_formats) = (formats(data, format), formats(where_, where_format));
+        self.processed(table, data, &formats)?;
+        self.processed(table, where_, &where_formats)?;
         let mut values = Vec::new();
-        let fields = data.iter().zip(formats(data, format));
-        let fields = fields.map(|((field, value), format)| match value {
-            Value::Null => format!("`{field}` = NULL"),
-            value => {
-                values.push(value.clone());
-                format!("`{field}` = {format}")
-            }
-        });
+        let fields = data
+            .iter()
+            .zip(formats)
+            .map(|((field, value), format)| match value {
+                Value::Null => format!("`{field}` = NULL"),
+                value => {
+                    values.push(value.clone());
+                    format!("`{field}` = {format}")
+                }
+            });
         let fields = fields.collect::<Vec<_>>().join(", ");
-        let conditions = conditions(where_, where_format, &mut values);
+        let conditions = conditions(where_, &where_formats, &mut values);
         let sql = format!("UPDATE `{table}` SET {fields} WHERE {conditions}");
         self.query(prepare(&sql, &values))
     }
@@ -444,11 +495,164 @@ impl Db {
         where_: &[Column<'_>],
         where_format: &[&str],
     ) -> Option<u64> {
+        let where_formats = formats(where_, where_format);
+        self.processed(table, where_, &where_formats)?;
         let mut values = Vec::new();
-        let conditions = conditions(where_, where_format, &mut values);
+        let conditions = conditions(where_, &where_formats, &mut values);
         let sql = format!("DELETE FROM `{table}` WHERE {conditions}");
         self.query(prepare(&sql, &values))
     }
+}
+
+/// `process_fields()`'s `last_error` for the fields whose values failed.
+fn processing_failed(fields: &[&str]) -> String {
+    match fields {
+        [field] => format!(
+            "WordPress database error: Processing the value for the following field failed: \
+             {field}. The supplied value may be too long or contains invalid data."
+        ),
+        fields => format!(
+            "WordPress database error: Processing the values for the following fields failed: \
+             {}. The supplied values may be too long or contain invalid data.",
+            fields.join(", ")
+        ),
+    }
+}
+
+/// A column as `SHOW FULL COLUMNS` lists it: name, type and collation.
+type ColumnMeta = (String, String, Option<String>);
+
+/// Column types `get_table_charset()` takes a whole table for binary by.
+const BINARY_TYPES: [&str; 6] = [
+    "BINARY",
+    "VARBINARY",
+    "TINYBLOB",
+    "MEDIUMBLOB",
+    "BLOB",
+    "LONGBLOB",
+];
+
+/// The character set of a collation: its first part.
+fn charset_of(collation: &str) -> &str {
+    collation.split('_').next().unwrap_or_default()
+}
+
+/// `get_table_charset()`: the table's one character set, none for a table
+/// without text columns, `binary` for one with a binary column.
+fn table_charset(columns: &[ColumnMeta]) -> Option<String> {
+    let mut charsets: Vec<String> = Vec::new();
+    for (_, ty, collation) in columns {
+        let collation = collation.as_deref().unwrap_or_default();
+        let charset = charset_of(collation).to_ascii_lowercase();
+        if !collation.is_empty() && !charsets.contains(&charset) {
+            charsets.push(charset);
+        }
+        let ty = ty
+            .split('(')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        if BINARY_TYPES.contains(&ty.as_str()) {
+            return Some("binary".into());
+        }
+    }
+    if let Some(at) = charsets.iter().position(|charset| charset == "utf8mb3") {
+        charsets.remove(at);
+        if !charsets.iter().any(|charset| charset == "utf8") {
+            charsets.push("utf8".into());
+        }
+    }
+    if charsets.len() > 1 {
+        charsets.retain(|charset| charset != "latin1");
+        let utf8 = ["utf8", "utf8mb4"]
+            .iter()
+            .all(|both| charsets.iter().any(|c| c == both));
+        if charsets.len() > 1 {
+            return Some(
+                if utf8 && charsets.len() == 2 {
+                    "utf8"
+                } else {
+                    "ascii"
+                }
+                .into(),
+            );
+        }
+    }
+    charsets.pop()
+}
+
+/// The column named `field`, as PHP finds it: in any case.
+fn column<'a>(columns: &'a [ColumnMeta], field: &str) -> Option<&'a ColumnMeta> {
+    columns
+        .iter()
+        .find(|(name, ..)| name.eq_ignore_ascii_case(field))
+}
+
+/// `get_col_charset()`: the column's character set, none for a column
+/// without a collation; the table's for a column it does not have.
+fn column_charset(columns: &[ColumnMeta], field: &str) -> Option<String> {
+    match column(columns, field) {
+        None => table_charset(columns),
+        Some((_, _, collation)) => {
+            let collation = collation
+                .as_deref()
+                .filter(|collation| !collation.is_empty());
+            collation.map(|collation| charset_of(collation).into())
+        }
+    }
+}
+
+/// `get_col_length()`: whether the column counts bytes rather than
+/// characters, and how many it holds; none for a type without a length.
+fn column_length(columns: &[ColumnMeta], field: &str) -> Option<(bool, u64)> {
+    let (_, ty, _) = column(columns, field)?;
+    let (name, rest) = ty.split_once('(').unwrap_or((ty, ""));
+    // PHP's `(int)` of what follows the parenthesis: its leading digits.
+    let digits = rest
+        .trim_start_matches(')')
+        .bytes()
+        .take_while(u8::is_ascii_digit);
+    let length = digits.fold(0u64, |n, d| {
+        n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
+    });
+    match name.to_ascii_lowercase().as_str() {
+        "char" | "varchar" => Some((false, length)),
+        "binary" | "varbinary" => Some((true, length)),
+        "tinyblob" | "tinytext" => Some((true, 255)),
+        "blob" | "text" => Some((true, 65_535)),
+        "mediumblob" | "mediumtext" => Some((true, 16_777_215)),
+        "longblob" | "longtext" => Some((true, 4_294_967_295)),
+        _ => None,
+    }
+}
+
+/// Whether `strip_invalid_text()` changes `value` for a column of
+/// `charset` and `length`, which makes `process_fields()` fail; none where
+/// PHP would ask the server to convert it.
+fn changed(value: &str, charset: Option<&str>, length: Option<(bool, u64)>) -> Option<bool> {
+    let Some(charset) = charset else {
+        return Some(false);
+    };
+    let (by_bytes, length) = match length {
+        Some((by_bytes, length)) => (by_bytes, Some(length)),
+        None => (false, None),
+    };
+    let longer = |count: usize| {
+        length.is_some_and(|length| u64::try_from(count).unwrap_or(u64::MAX) > length)
+    };
+    let plain = charset == "latin1" || value.is_ascii();
+    if (by_bytes || plain) && longer(value.len()) {
+        return Some(true);
+    }
+    if plain {
+        return Some(false);
+    }
+    if !matches!(charset, "utf8" | "utf8mb3" | "utf8mb4") {
+        return None;
+    }
+    // Without `utf8mb4`, the four-byte characters are stripped.
+    let stripped = charset != "utf8mb4" && value.chars().any(|c| c.len_utf8() == 4);
+    Some(stripped || longer(value.chars().count()))
 }
 
 /// Field `x` of `row`, none for `NULL` and `''`.

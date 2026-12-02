@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[package]
+name = "hyscribe-sqlcheck"
+description = "The SQL checker of extension database access: parse, check against grants, rebuild with every value bound"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hyscribe-phpser.workspace = true
+# ADR 0025: pinned exactly, std only (no recursive-protection, serde or visitor).
+sqlparser = { version = "=0.64.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

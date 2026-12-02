@@ -381,7 +381,10 @@ fn lists_what_it_asks_for() {
         ]
     );
     assert_eq!(listed[23].1, ["shared_log"]);
-    assert_eq!(listed[24].1, ["commenters' email and IP addresses"]);
+    assert_eq!(
+        listed[24].1,
+        ["commenters' email and IP addresses and browsers, posts' passwords"]
+    );
     assert_eq!(Grants::default().listed(), []);
 }
 

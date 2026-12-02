@@ -96,7 +96,7 @@ meta = ["wpseo_title"]                  # user meta of its own it reads of those
 own = ["cf7_log"]                       # tables it creates with dbDelta() and drops in uninstall, without the prefix
 read = ["posts"]                        # tables it only reads: WordPress's whole ones, another plugin's
 write = ["other_plugin_log"]            # tables it reads and writes, never WordPress's yet
-personal = false                        # commenters' email and IP addresses in the tables it reads
+personal = false                        # commenters' email and IP addresses and browsers, posts' passwords
 
 [hooks]
 actions = ["init", "wp_enqueue_scripts"]
@@ -264,6 +264,7 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - Served in the Plugins screen's actions (activation, deactivation), as the administrator acting, in the action's transaction; elsewhere it answers `failed`. Not yet: updates, a pretty link of the type (pretty permalinks with its rewrites on), a hierarchical post's link below a parent, `wp_insert_post_parent`, `wp_insert_post_empty_content` and `pre_post_insert`
 - `clock::time` is the request's `time()`; `clock::current_time` is `current_time()`, `mysql`, `timestamp`, `U` or any `date()` format, in the site's time zone or in UTC. The SDK's test host answers from `State::now`, `gmt_offset` and `times`, so a port's tests are deterministic
 - Database access is decided in [ADR 0025](adr/0025-database-access-for-extensions.md) (SDK 0.7): a `[database]` grant of `own`, `read` and `write` tables, SQL parsed, checked and rebuilt on the host with every value bound, secret columns and rows out of reach, plugin tables made by a port of `dbDelta()` and kept where the PHP plugin expects them. Served so far: the grant and its own tables (below); statements come with the checker
+- The checker of ADR 0025 is built (`hyscribe-sqlcheck`, the ADR's 2026-12-01 amendment): `prepare()` as `wpdb::prepare()` with values kept apart (PHP's golden `reference/db/prepare-golden.php`), then one statement of the five kinds or `TRUNCATE` of an own table, every node, function and table checked against the allowlists and the grants, the commenters' addresses, IP addresses and browsers and posts' passwords only with `[database] personal`, and the statement printed again in a closed alphabet with every string bound and parsed back to the same tree. The `db` interface, its connections and its limits are not wired yet
 
 ### Own tables (SDK 0.7)
 

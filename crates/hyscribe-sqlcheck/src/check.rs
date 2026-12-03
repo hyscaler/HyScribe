@@ -209,6 +209,8 @@ struct Walk<'a> {
     named: Vec<String>,
     /// Inside `ON DUPLICATE KEY UPDATE`, where `VALUES()` is allowed.
     odku: bool,
+    /// Whether it calls a JSON function, which MySQL fails on invalid JSON.
+    json: bool,
     /// A row scope's values, bound in turn at its `?` markers.
     pending: VecDeque<String>,
     /// Inside a row scope, whose tables are the host's to name.
@@ -270,6 +272,7 @@ pub(crate) fn statement(
         tables: Vec::new(),
         named: Vec::new(),
         odku: false,
+        json: false,
         pending: VecDeque::new(),
         scoping: false,
         level: 0,
@@ -292,6 +295,11 @@ pub(crate) fn statement(
     if let Some(column) = personal.filter(|_| !policy.personal) {
         return Err(Refused::Personal(column.clone()));
     }
+    let scoped = |table: &String| SCOPED_CORE.iter().any(|(name, _)| name == table);
+    need(
+        !walk.json || !walk.tables.iter().any(scoped),
+        "a JSON function in a statement over a row scoped table",
+    )?;
     let users = walk.tables.iter().any(|table| table == "users");
     let logins = policy.scopes.logins;
     match walk
@@ -925,12 +933,13 @@ impl Walk<'_> {
                 let target = self.level == 0 && self.targets.contains(visible);
                 let scoped = self
                     .scoped(&table)
-                    .filter(|_| self.checking() && !self.scoping);
-                if let Some(scoped) = scoped.filter(|_| !cte && !target) {
-                    need(
-                        index_directives.is_empty(),
-                        "an index hint on a row scoped table",
-                    )?;
+                    .filter(|_| self.checking() && !self.scoping && !cte);
+                // A hint could make the server read rows before the scope drops them.
+                need(
+                    scoped.is_none() || index_directives.is_empty(),
+                    "an index hint on a row scoped table",
+                )?;
+                if let Some(scoped) = scoped.filter(|_| !target) {
                     let alias = alias.take();
                     return self.scoped_read(factor, (&table, scoped), alias, rels, using);
                 }
@@ -1228,11 +1237,13 @@ impl Walk<'_> {
             } => {
                 let keyword = if *regexp { "REGEXP" } else { "RLIKE" };
                 let expr = self.expr(expr)?;
-                format!(
-                    "({expr}{} {keyword} {})",
-                    not(*negated),
-                    self.expr(pattern)?
-                )
+                let walked = self.expr(pattern)?;
+                // A pattern made per row can fail per row, an oracle of the row's values.
+                need(
+                    matches!(pattern.as_ref(), Expr::Value(_)),
+                    "a REGEXP pattern other than a literal",
+                )?;
+                format!("({expr}{} {keyword} {walked})", not(*negated))
             }
             Expr::Function(function) => self.function(function)?,
             Expr::Case {
@@ -1445,6 +1456,7 @@ impl Walk<'_> {
             .find(|known| *known == upper)
             .ok_or_else(|| Refused::NotAllowed(format!("the function {}", ident.value)))?;
         ident.value = canonical.to_owned();
+        self.json |= canonical.starts_with("JSON_");
         let FunctionArguments::List(FunctionArgumentList {
             duplicate_treatment,
             args,

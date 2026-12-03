@@ -657,7 +657,7 @@ fn scoped(sql: &str) -> Result<CheckedStatement, hyscribe_sqlcheck::Refused> {
         |list: &[&str]| -> BTreeSet<String> { list.iter().map(|n| n.to_string()).collect() };
     let read = names(&["posts", "options", "users", "usermeta", "postmeta"]);
     let write = names(&["options", "postmeta"]);
-    let none = BTreeSet::new();
+    let own = names(&["hss_log"]);
     let scopes = Scopes {
         options_read: names(&["blogname", "blogdescription", "AUTH_KEY", "wp_user_roles"]),
         options_write: names(&["blogdescription", "wp_user_roles"]),
@@ -668,13 +668,108 @@ fn scoped(sql: &str) -> Result<CheckedStatement, hyscribe_sqlcheck::Refused> {
     };
     let policy = Policy {
         prefix: "wp_",
-        own: &none,
+        own: &own,
         read: &read,
         write: &write,
         personal: false,
         scopes: &scopes,
     };
     check(policy, &Prepared::raw(sql)?)
+}
+
+/// What an extension's statement answers on the fixture, as the oracles
+/// below compare it: refused, an error, cut at its time, or its rows.
+async fn told(db: &Db, sql: &str, time: Duration) -> String {
+    let checked = match scoped(sql) {
+        Ok(checked) => checked,
+        Err(refused) => return format!("refused {refused:?}"),
+    };
+    let bounds = Bounds { time, ..BOUNDS };
+    match db.extension(&checked, bounds).await {
+        Ok(answer) => format!("rows {:?}", answer.rows),
+        Err(Unanswered::Server(_)) => "an error".into(),
+        Err(other) => format!("{other:?}"),
+    }
+}
+
+/// The error and time oracles of the security review: an extension's
+/// predicate that fails or runs long on a row its scope leaves out would
+/// tell that row's value a bit at a time. Each answers the same whether the
+/// secret's first letter is guessed right or not, on either engine.
+#[tokio::test]
+async fn no_error_or_time_oracle_reads_past_a_scope() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 1000).await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let secrets = [
+        (
+            "wp_options o",
+            "o.option_name = 'wp_user_roles'",
+            "o.option_value",
+        ),
+        (
+            "wp_usermeta m",
+            "m.user_id = 1 AND m.meta_key = 'wp_capabilities'",
+            "m.meta_value",
+        ),
+    ];
+    let mut told_apart = Vec::new();
+    for (table, row, value) in secrets {
+        let oracles = [
+            "IF({guess}, (SELECT n FROM wp_hss_log), 1) = 1",
+            "IF({guess}, (SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c), 1) > 0",
+            "'x' REGEXP IF({guess}, '(', 'x')",
+            "JSON_EXTRACT(IF({guess}, '{', '{}'), '$') IS NULL",
+        ];
+        for oracle in oracles {
+            let mut answers = Vec::new();
+            for letter in ["a", "z"] {
+                let guess = format!("LEFT({value}, 1) = '{letter}'");
+                let predicate = oracle.replace("{guess}", &guess);
+                let sql = format!("SELECT 1 FROM {table} WHERE {row} AND {predicate}");
+                answers.push(told(&db, &sql, Duration::from_millis(300)).await);
+            }
+            if answers[0] != answers[1] {
+                told_apart.push(format!("{table}: {oracle}: {answers:?}"));
+            }
+        }
+    }
+    // A write's own condition, beside the scope the write keeps to.
+    let mut write = writer.begin().await.unwrap();
+    let mut answers = Vec::new();
+    for letter in ["a", "z"] {
+        let sql = format!(
+            "UPDATE wp_options o SET o.option_value = o.option_value WHERE o.option_name = 'wp_user_roles' \
+             AND IF(LEFT(o.option_value, 1) = '{letter}', (SELECT n FROM wp_hss_log), 1) = 1"
+        );
+        let checked = scoped(&sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        answers.push(match write.extension(&checked, BOUNDS).await {
+            Ok(answer) => format!("affected {}", answer.rows_affected),
+            Err(other) => format!("{other:?}"),
+        });
+    }
+    if answers[0] != answers[1] {
+        told_apart.push(format!("UPDATE wp_options: {answers:?}"));
+    }
+    drop(write);
+    drop_log_table(&writer).await;
+    assert_eq!(told_apart, Vec::<String>::new());
+    // The engine materializes the scope's table rather than merge it.
+    use sqlx::Row as _;
+    let checked =
+        scoped("SELECT o.option_name FROM wp_options o WHERE o.option_value = 'x'").unwrap();
+    let explain = format!("EXPLAIN {}", checked.sql());
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(explain));
+    for param in checked.params() {
+        query = query.bind(param.as_str());
+    }
+    let plan = query.fetch_all(&writer.pool).await.unwrap();
+    let kinds: Vec<Vec<u8>> = plan
+        .iter()
+        .map(|row| row.try_get_unchecked::<Vec<u8>, _>("select_type").unwrap())
+        .collect();
+    assert!(kinds.iter().any(|kind| kind == b"DERIVED"), "{kinds:?}");
 }
 
 /// ADR 0025's attack suite on the fixture: no form of a statement over the

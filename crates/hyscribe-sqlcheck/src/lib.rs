@@ -73,8 +73,9 @@ pub const NETWORK_CORE: [&str; 7] = [
 ];
 
 /// Options no grant reads or writes: the keys and salts `wp_salt()` signs
-/// with and recovery mode's keys; `{prefix}user_roles` by [`secret_option`].
-pub const SECRET_OPTIONS: [&str; 10] = [
+/// with, recovery mode's keys and the post by mail account's password;
+/// `{prefix}user_roles` by [`secret_option`].
+pub const SECRET_OPTIONS: [&str; 11] = [
     "secret_key",
     "auth_key",
     "secure_auth_key",
@@ -85,6 +86,7 @@ pub const SECRET_OPTIONS: [&str; 10] = [
     "logged_in_salt",
     "nonce_salt",
     "recovery_keys",
+    "mailserver_pass",
 ];
 
 /// Whether no grant reads or writes the option `name`: a [`SECRET_OPTIONS`]

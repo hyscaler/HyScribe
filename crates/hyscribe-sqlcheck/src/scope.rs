@@ -333,9 +333,13 @@ pub(crate) fn derived(policy: Policy<'_>, table: &str) -> Result<(Query, Vec<Str
         }
     };
     let columns: Vec<String> = columns.iter().map(|column| format!("`{column}`")).collect();
+    // The limit keeps both engines from merging the table into the query or
+    // pushing its conditions in, so the scope drops rows before any of the
+    // extension's expressions sees them.
     let sql = format!(
-        "SELECT {} FROM `{prefix}{table}` WHERE {condition}",
-        columns.join(", ")
+        "SELECT {} FROM `{prefix}{table}` WHERE {condition} LIMIT {}",
+        columns.join(", "),
+        u64::MAX
     );
     Ok((query(&sql)?, template.values))
 }

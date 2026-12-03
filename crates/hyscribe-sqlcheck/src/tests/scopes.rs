@@ -51,7 +51,7 @@ const AUTHORS: &str = "(`ID` IN (SELECT `post_author` FROM `wp_posts` WHERE \
 #[test]
 fn options_read_as_the_names_granted() {
     let scope = format!(
-        "(SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE {}) AS `wp_options`",
+        "(SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE {} LIMIT 18446744073709551615) AS `wp_options`",
         names("`option_name`", 2, 0)
     );
     // The secret `auth_key` of the grant is left out.
@@ -93,7 +93,7 @@ fn options_read_as_the_names_granted() {
 #[test]
 fn meta_reads_take_names_and_prefixes() {
     let scope = format!(
-        "(SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE {}) AS `pm`",
+        "(SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE {} LIMIT 18446744073709551615) AS `pm`",
         names("`meta_key`", 2, 2)
     );
     assert_eq!(
@@ -128,7 +128,7 @@ fn meta_reads_take_names_and_prefixes() {
     );
     assert!(sql.contains("(NOT (((HEX(`meta_key`) IN (?, ?)) OR (HEX(`meta_key`) LIKE ?)) OR (HEX(`meta_key`) LIKE ?)))"), "{sql}");
     assert!(
-        sql.ends_with("AND (`user_id` = 7))) AS `wp_usermeta`"),
+        sql.ends_with("AND (`user_id` = 7)) LIMIT 18446744073709551615) AS `wp_usermeta`"),
         "{sql}"
     );
     assert_eq!(
@@ -150,7 +150,9 @@ fn users_read_as_public_profiles_of_the_users_shown() {
     assert_eq!(
         all,
         (
-            format!("SELECT * FROM (SELECT {profile} FROM `wp_users` WHERE TRUE) AS `wp_users`"),
+            format!(
+                "SELECT * FROM (SELECT {profile} FROM `wp_users` WHERE TRUE LIMIT 18446744073709551615) AS `wp_users`"
+            ),
             Vec::new()
         )
     );
@@ -158,14 +160,14 @@ fn users_read_as_public_profiles_of_the_users_shown() {
     assert_eq!(
         me.0,
         "SELECT COUNT(*) FROM (SELECT `ID`, `user_nicename`, `user_url`, `user_registered`, \
-         `display_name` FROM `wp_users` WHERE (`ID` = 5)) AS `wp_users`"
+         `display_name` FROM `wp_users` WHERE (`ID` = 5) LIMIT 18446744073709551615) AS `wp_users`"
     );
     assert_eq!(
         accepted("SELECT u.display_name FROM wp_users u"),
         (
             format!(
                 "SELECT `u`.`display_name` FROM (SELECT {profile} FROM `wp_users` WHERE \
-                 ((`ID` = 0) OR {AUTHORS})) AS `u`"
+                 ((`ID` = 0) OR {AUTHORS}) LIMIT 18446744073709551615) AS `u`"
             ),
             strings(&["publish", "post", "page", "attachment"]),
         )
@@ -283,6 +285,39 @@ fn no_name_granted_is_no_row() {
     assert_eq!(written.unwrap().1, "DELETE FROM `wp_postmeta` WHERE FALSE");
 }
 
+/// Expressions that fail per row are refused where they could fail on a
+/// scoped table's rows: a REGEXP pattern made per row anywhere, a JSON
+/// function beside a scoped table.
+#[test]
+fn no_expression_fails_per_row_over_a_scope() {
+    let made = not_allowed("a REGEXP pattern other than a literal");
+    assert_eq!(
+        run("SELECT 1 FROM wp_log WHERE a REGEXP b", false),
+        Err(made.clone())
+    );
+    assert_eq!(
+        run("SELECT 1 FROM wp_log WHERE a RLIKE CONCAT('x', a)", false),
+        Err(made)
+    );
+    assert!(run("SELECT 1 FROM wp_log WHERE a REGEXP ('^x')", false).is_ok());
+    let json = not_allowed("a JSON function in a statement over a row scoped table");
+    for sql in [
+        "SELECT JSON_EXTRACT(option_value, '$') FROM wp_options",
+        "SELECT 1 FROM wp_log l JOIN wp_postmeta m ON JSON_CONTAINS(l.a, '1')",
+    ] {
+        assert_eq!(run(sql, false), Err(json.clone()), "{sql}");
+    }
+    assert!(run("SELECT JSON_UNQUOTE(a) FROM wp_log", false).is_ok());
+    // An index hint on a table written is refused as on one read.
+    assert_eq!(
+        run(
+            "UPDATE wp_options USE INDEX (option_name) SET option_value = 'x'",
+            false
+        ),
+        Err(not_allowed("an index hint on a row scoped table"))
+    );
+}
+
 #[test]
 fn the_secrets_by_name() {
     for key in [
@@ -296,7 +331,13 @@ fn the_secrets_by_name() {
     for key in ["session_token", "capabilities_x", "_ext"] {
         assert!(!crate::secret_user_meta(key), "{key}");
     }
-    for name in ["AUTH_KEY", "recovery_keys", "wp_user_roles", "X_USER_ROLES"] {
+    for name in [
+        "AUTH_KEY",
+        "recovery_keys",
+        "wp_user_roles",
+        "X_USER_ROLES",
+        "mailserver_pass",
+    ] {
         assert!(crate::secret_option(name), "{name}");
     }
     assert!(!crate::secret_option("blogname"));

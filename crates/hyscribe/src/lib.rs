@@ -401,7 +401,7 @@ fn delete_plugin(
     let schema = |found: &&hyscribe_ext::installed::Installed| {
         hyscribe_ext::manifest::since(&found.manifest.sdk, hyscribe_ext::manifest::DATABASE)
     };
-    let active = || active_plugins(&configured(home, env)?);
+    let active = || configured(home, env).and_then(|config| active_plugins(&config));
     if let Some(found) = installed.as_ref().filter(schema) {
         let config = configured(home, env)?;
         let prefix = format!("{id}/");

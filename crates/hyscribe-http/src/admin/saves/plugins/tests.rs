@@ -2559,5 +2559,8 @@ async fn the_extension_s_account_holds_its_grants() {
         "{closed}"
     );
     assert!(!exists().await);
+    // A site without them, as shadow mode and `off` start.
+    let (plain, unmade) = site.reloaded().await.unwrap().with_accounts(None).await;
+    assert_eq!((plain.accounts.is_none(), unmade.as_str()), (true, ""));
     raw_sql(&config, "DROP TABLE wp_ext_log").await;
 }

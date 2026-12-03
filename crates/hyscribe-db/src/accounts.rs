@@ -115,7 +115,7 @@ impl Accounts {
         format!("hsx_{hex}")
     }
 
-    /// These accounts, if one made with the password `probe` logs in. MySQL
+    /// These accounts, if one made with the password `probe` logs in: MySQL
     /// 8's `caching_sha2_password` refuses a new account's first login
     /// without TLS from a client without RSA, as this one is built.
     pub async fn logging_in(self, probe: std::io::Result<String>) -> Option<Accounts> {

@@ -222,6 +222,9 @@ struct Walk<'a> {
     targets: Vec<String>,
     /// The next scoped table read is a write's: its write scope, all columns.
     writing: bool,
+    /// The extension's conditions a scoped table of the `FROM` list being
+    /// walked takes into its derived table, by the relation's visible name.
+    copies: Vec<(String, scope::Copied)>,
 }
 
 fn not_allowed(what: &str) -> Refused {
@@ -280,6 +283,7 @@ pub(crate) fn statement(
         level: 0,
         targets: Vec::new(),
         writing: false,
+        copies: Vec::new(),
     };
     let (kind, sql) = match statement {
         Statement::Query(query) => (Kind::Select, walk.query(query)?),
@@ -474,6 +478,22 @@ fn assigned(assignment: &Assignment) -> Vec<&str> {
     }
 }
 
+/// The terms of `expr` joined by `AND` at its top, parentheses aside.
+fn conjunctions<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match expr {
+        Expr::Nested(inner) => conjunctions(inner, out),
+        Expr::BinaryOp {
+            left,
+            op: BinaryOperator::And,
+            right,
+        } => {
+            conjunctions(left, out);
+            conjunctions(right, out);
+        }
+        other => out.push(other),
+    }
+}
+
 /// A string literal, its parentheses aside.
 fn literal(expr: &Expr) -> Option<&str> {
     match expr {
@@ -553,6 +573,46 @@ impl Walk<'_> {
                 _ => None,
             })
             .any(|ident| self.scoped(&ident.value).is_some())
+    }
+
+    /// The conditions of `selection` a scoped table of `from` takes into its
+    /// derived table, beside its scope, so the server can use its indexes:
+    /// conjuncts at the top of `selection` that compare one of its columns
+    /// with constants, which can neither fail nor take a time that depends
+    /// on the rows the scope drops. Each is also kept where it stands.
+    fn copies(
+        &self,
+        from: &[TableWithJoins],
+        selection: Option<&Expr>,
+    ) -> Vec<(String, scope::Copied)> {
+        let relations: Vec<(String, &'static str)> = from
+            .iter()
+            .flat_map(|table| {
+                std::iter::once(&table.relation)
+                    .chain(table.joins.iter().map(|join| &join.relation))
+            })
+            .filter_map(|factor| {
+                let TableFactor::Table { name, .. } = factor else {
+                    return None;
+                };
+                let scoped = name.0.last().and_then(ObjectNamePart::as_ident);
+                visible(factor).zip(scoped.and_then(|table| self.scoped(&table.value)))
+            })
+            .collect();
+        let alone = from.len() == 1 && from.iter().all(|table| table.joins.is_empty());
+        let mut conjuncts = Vec::new();
+        selection
+            .into_iter()
+            .for_each(|expr| conjunctions(expr, &mut conjuncts));
+        let mut copies = Vec::new();
+        for conjunct in conjuncts {
+            for (name, table) in &relations {
+                if let Some(copy) = scope::copied(conjunct, name, table, alone) {
+                    copies.push((name.clone(), copy));
+                }
+            }
+        }
+        copies
     }
 
     /// `table` checked against the grants for `access`.
@@ -757,9 +817,14 @@ impl Walk<'_> {
         }
         let mut rels = Vec::new();
         let mut tables = Vec::with_capacity(from.len());
-        for table in from {
+        let copies = self.copies(from, selection.as_ref());
+        let outer = std::mem::replace(&mut self.copies, copies);
+        let walked: R<()> = from.iter_mut().try_for_each(|table| {
             tables.push(self.joined(table, &mut rels)?);
-        }
+            Ok(())
+        });
+        self.copies = outer;
+        walked?;
         sql += " ";
         sql += &self.projection(projection, &rels)?;
         if !tables.is_empty() {
@@ -1005,7 +1070,16 @@ impl Walk<'_> {
         using: bool,
     ) -> R {
         let writing = std::mem::take(&mut self.writing);
-        let (mut subquery, values) = scope::derived(self.policy, scoped, writing)?;
+        let visible = alias
+            .as_ref()
+            .map_or(table, |alias| alias.name.value.as_str());
+        let copied: Vec<scope::Copied> = self
+            .copies
+            .iter()
+            .filter(|(name, _)| name == visible)
+            .map(|(_, condition)| condition.clone())
+            .collect();
+        let (mut subquery, values) = scope::derived(self.policy, scoped, writing, copied)?;
         self.pending.extend(values);
         self.scoping = true;
         let body = self.query(&mut subquery);

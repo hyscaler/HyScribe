@@ -535,6 +535,60 @@ async fn the_statements_corpus_gives_php_s_rows() {
     assert_eq!(ran, golden.lines().count());
 }
 
+/// A number against a text column stays out of the scope's derived table:
+/// in a strict write the server fails on text it cannot read as a number,
+/// so comparing it with the rows the scope drops would tell them apart.
+/// The extension's statement runs where the same comparison over every row
+/// fails.
+#[tokio::test]
+async fn a_number_against_text_stays_outside_the_scope() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let (tables, none) = (BTreeSet::from(["postmeta".to_string()]), BTreeSet::new());
+    let scopes = Scopes {
+        meta_write: BTreeSet::from(["_hss_n".to_string()]),
+        ..Scopes::default()
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &none,
+        write: &tables,
+        personal: false,
+        scopes: &scopes,
+    };
+    let mut write = writer.begin().await.unwrap();
+    sqlx::raw_sql(
+        "SET SESSION sql_mode = 'STRICT_ALL_TABLES'; \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (1000002, '_hss_n', '7'), (1000002, '_hss_hidden', 'abc')",
+    )
+    .execute(&mut *write.tx)
+    .await
+    .unwrap();
+    let sql =
+        "UPDATE wp_postmeta SET meta_value = meta_value WHERE post_id = %d AND meta_value = %d";
+    let args = [Php::Int(1_000_002), Php::Int(7)];
+    let statement = check(policy, &prepare(sql, &args).unwrap()).unwrap();
+    assert!(
+        !statement.sql().contains("(`meta_value` = 7)) LIMIT"),
+        "{}",
+        statement.sql()
+    );
+    // MariaDB fails the same comparison over every row of a strict write;
+    // MySQL 8.4 only warns. The scoped statement runs on both.
+    let every = sqlx::raw_sql(
+        "UPDATE wp_postmeta SET meta_value = meta_value WHERE post_id = 1000002 AND meta_value = 7",
+    )
+    .execute(&mut *write.tx)
+    .await;
+    let scoped = write.extension(&statement, BOUNDS).await;
+    assert!(
+        scoped.is_ok(),
+        "{scoped:?}, the plain comparison: {every:?}"
+    );
+}
+
 /// What a row scope costs, for ADR 0025's record: a read and a write of
 /// one post's meta over 100,000 rows of a prefix the grant names, scoped
 /// and as the plain statement, in an action rolled back after.

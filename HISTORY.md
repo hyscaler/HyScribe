@@ -29,7 +29,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A security review found that the engines merge a scope's derived table into the query, so an extension's predicate that fails or runs long on rows the scope drops told their values apart; confirmed on the fixture over MariaDB and MySQL against the roles option and a user's capabilities
 - Fixed (ADR 0025 amendment): each scope's table ends with a `LIMIT` no engine merges or pushes conditions past, a `REGEXP` pattern must be a literal, JSON functions are refused beside a scoped table, index hints are refused on scoped tables written; `mailserver_pass` is a secret option
-- Decided (lead): writes to scoped tables choose their rows from the materialized scope before the extension's condition runs, and multiple-table writes naming a scoped table are refused; the cost was measured on 100,000 meta rows (ADR 0025 amendment)
+- Decided (lead): writes to scoped tables choose their rows from the materialized scope before the extension's condition runs, and multiple-table writes naming a scoped table are refused; the cost was measured on 100,000 meta rows (ADR 0025 amendment); the first measure (a write of 711 ms on MariaDB) was too slow, so the extension's comparisons of a scoped column with constants are copied into the scope, bringing it under a millisecond
 
 ## 2026-12-02: Row scopes and writes to core tables for extensions
 

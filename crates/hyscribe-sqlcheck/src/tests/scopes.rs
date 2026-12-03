@@ -56,11 +56,16 @@ fn options_read_as_the_names_granted() {
     );
     // The secret `auth_key` of the grant is left out.
     let values = ["blogname", "ext", "626C6F676E616D65", "657874"];
+    // The extension's own comparison is copied in after the scope.
+    let compared = format!(
+        "(SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE ({} AND (`option_name` = ?)) LIMIT 18446744073709551615) AS `wp_options`",
+        names("`option_name`", 2, 0)
+    );
     assert_eq!(
         accepted("SELECT option_value FROM wp_options WHERE option_name = 'ext'"),
         (
-            format!("SELECT `option_value` FROM {scope} WHERE (`option_name` = ?)"),
-            strings(&[&values[..], &["ext"]].concat()),
+            format!("SELECT `option_value` FROM {compared} WHERE (`option_name` = ?)"),
+            strings(&[&values[..], &["ext", "ext"]].concat()),
         )
     );
     assert_eq!(
@@ -93,7 +98,7 @@ fn options_read_as_the_names_granted() {
 #[test]
 fn meta_reads_take_names_and_prefixes() {
     let scope = format!(
-        "(SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE {} LIMIT 18446744073709551615) AS `pm`",
+        "(SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE ({} AND (`post_id` = 1)) LIMIT 18446744073709551615) AS `pm`",
         names("`meta_key`", 2, 2)
     );
     assert_eq!(
@@ -323,6 +328,127 @@ fn no_expression_fails_per_row_over_a_scope() {
     );
 }
 
+/// The derived table of the first scope `sql` reads, without its `LIMIT`.
+fn first_scope(sql: &str) -> String {
+    let (printed, _) = accepted(sql);
+    let (_, scope) = printed
+        .split_once("(SELECT `")
+        .unwrap_or_else(|| panic!("{printed}"));
+    let (scope, _) = scope.split_once(" LIMIT ").unwrap();
+    format!("(SELECT `{scope}")
+}
+
+/// The extension's comparisons of a scoped column with constants are copied
+/// into its derived table, each kind of them; the condition stays outside.
+#[test]
+fn constant_comparisons_are_copied_into_the_scope() {
+    let scope = names("`meta_key`", 2, 2);
+    let sql = "SELECT 1 FROM wp_postmeta pm WHERE pm.post_id = 1 AND (pm.meta_id IN (1, 2) \
+               AND pm.meta_id BETWEEN 1 AND 9) AND pm.meta_value IS NULL AND pm.meta_key IS NOT NULL \
+               AND pm.meta_key < 'b' AND pm.meta_value >= \"a\" AND pm.post_id <= 3 AND pm.post_id > 0 \
+               AND (pm.post_id) = (1) AND pm.meta_value = NULL";
+    let copies = [
+        "(`post_id` = 1)",
+        "(`meta_id` IN (1, 2))",
+        "(`meta_id` BETWEEN 1 AND 9)",
+        "(`meta_value` IS NULL)",
+        "(`meta_key` IS NOT NULL)",
+        "(`meta_key` < ?)",
+        "(`meta_value` >= ?)",
+        "(`post_id` <= 3)",
+        "(`post_id` > 0)",
+        "(`post_id` = 1)",
+        "(`meta_value` = NULL)",
+    ];
+    let expected = copies
+        .iter()
+        .fold(scope, |left, copy| format!("({left} AND {copy})"));
+    assert_eq!(
+        first_scope(sql),
+        format!(
+            "(SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE {expected}"
+        )
+    );
+    let (printed, values) = accepted(sql);
+    assert!(
+        printed.contains(") AS `pm` WHERE ((((((((((`pm`.`post_id` = 1)"),
+        "{printed}"
+    );
+    // The scope's values, the copies' and the extension's own.
+    assert_eq!(values[8..], strings(&["b", "a", "b", "a"]));
+    // Unqualified where the table is alone; the table's own name.
+    assert!(
+        first_scope("SELECT 1 FROM wp_options WHERE option_name = 'ext'")
+            .ends_with(" AND (`option_name` = ?))")
+    );
+    assert!(
+        first_scope("SELECT 1 FROM wp_options WHERE wp_options.option_id = 3")
+            .ends_with(" AND (`option_id` = 3))")
+    );
+    // A write's own condition, inside the rows it chooses.
+    let (printed, _) = accepted("DELETE FROM wp_postmeta WHERE post_id = 5 AND meta_value = 'x'");
+    assert!(
+        printed.contains(" AND (`post_id` = 5)) AND (`meta_value` = ?)) LIMIT "),
+        "{printed}"
+    );
+}
+
+/// Every other shape stays outside the derived table.
+#[test]
+fn other_conditions_stay_outside_the_scope() {
+    let plain = first_scope("SELECT 1 FROM wp_postmeta pm");
+    let numbers = crate::prepare(
+        "SELECT 1 FROM wp_postmeta pm WHERE pm.meta_value = %d AND pm.meta_key < %F",
+        &[crate::Value::Int(5), crate::Value::Int(6)],
+    )
+    .unwrap();
+    let (_, printed, _) = super::common::run_prepared(&numbers, false).unwrap();
+    assert!(
+        printed.contains(&format!("{} LIMIT", plain.trim_start_matches('('))),
+        "{printed}"
+    );
+    for condition in [
+        "pm.post_id = 1 OR pm.post_id = 2",
+        "NOT pm.post_id = 1",
+        "NOT (pm.post_id = 1 AND pm.meta_id = 2)",
+        "pm.post_id <> 1",
+        "pm.post_id NOT IN (1)",
+        "pm.post_id NOT BETWEEN 1 AND 2",
+        "1 = pm.post_id",
+        "pm.post_id = -1",
+        "pm.post_id = 1 + 1",
+        "pm.post_id = ABS(1)",
+        "pm.post_id = CAST(1 AS SIGNED)",
+        "pm.post_id = (SELECT 1)",
+        "pm.post_id IN (1, pm.meta_id)",
+        "pm.post_id BETWEEN 1 AND pm.meta_id",
+        "pm.meta_id = pm.post_id",
+        "LENGTH(pm.meta_value) = 1",
+        "pm.meta_value = 1",
+        "pm.meta_value IN (1)",
+        "pm.meta_value BETWEEN 1 AND 2",
+        "pm.meta_value = TRUE",
+        "pm.meta_value LIKE 'a%'",
+        "pm.meta_value REGEXP 'a'",
+        "pm.meta_key = 'a' COLLATE utf8mb4_bin",
+        "pm.nothing = 1",
+        "pm.nothing IN (1)",
+        "pm.nothing BETWEEN 1 AND 2",
+        "pm.nothing IS NULL",
+        "pm.nothing IS NOT NULL",
+        "other.post_id = 1",
+        "post_id = 1",
+    ] {
+        let sql = format!("SELECT 1 FROM wp_postmeta pm JOIN wp_log other ON 1 WHERE {condition}");
+        assert_eq!(first_scope(&sql), plain, "{condition}");
+    }
+    // A column of a table its scope hides refuses the statement anyway.
+    assert!(matches!(
+        run("SELECT 1 FROM wp_users u WHERE u.user_email IS NULL", false),
+        Err(Refused::Secret(_))
+    ));
+}
+
 #[test]
 fn the_secrets_by_name() {
     for key in [
@@ -371,7 +497,7 @@ fn chosen(name: &str, id: &str, scope: &str, own: &str) -> String {
 fn writes_choose_their_rows_from_the_scope_first() {
     // `AUTH_KEY` in the grant is a secret in any case.
     let options = format!(
-        "SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE {}",
+        "SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE ({} AND (`option_name` = ?))",
         names("`option_name`", 1, 0)
     );
     assert_eq!(
@@ -385,7 +511,7 @@ fn writes_choose_their_rows_from_the_scope_first() {
                 "UPDATE `wp_options` SET `option_value` = ? WHERE {} ORDER BY `option_id` LIMIT 1",
                 chosen("wp_options", "option_id", &options, "(`option_name` = ?)")
             ),
-            strings(&["v", "ext", "657874", "ext"]),
+            strings(&["v", "ext", "657874", "ext", "ext"]),
         ))
     );
     let meta = format!(

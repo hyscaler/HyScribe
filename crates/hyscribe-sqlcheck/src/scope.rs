@@ -304,10 +304,13 @@ fn query(sql: &str) -> Result<Query, Refused> {
 /// The derived table that stands for the scoped table `table` (without the
 /// prefix) in a read: its granted rows and columns, and its values.
 /// With `writing`, the rows a write may change, by the write grants.
+/// `copies` are the extension's conditions [`copied`] made for it, after
+/// the scope.
 pub(crate) fn derived(
     policy: Policy<'_>,
     table: &str,
     writing: bool,
+    copies: Vec<Copied>,
 ) -> Result<(Query, Vec<String>), Refused> {
     let (prefix, scopes) = (policy.prefix, policy.scopes);
     let mut template = Template::default();
@@ -347,6 +350,12 @@ pub(crate) fn derived(
             (layout.columns.to_vec(), condition)
         }
     };
+    let condition = copies
+        .into_iter()
+        .fold(condition, |condition, (copy, values)| {
+            template.values.extend(values);
+            format!("({condition} AND {copy})")
+        });
     let columns: Vec<String> = columns.iter().map(|column| format!("`{column}`")).collect();
     // The limit keeps both engines from merging the table into the query or
     // pushing its conditions in, so the scope drops rows before any of the
@@ -357,6 +366,121 @@ pub(crate) fn derived(
         u64::MAX
     );
     Ok((query(&sql)?, template.values))
+}
+
+/// The columns of the scoped table `table` that hold numbers; its others
+/// hold text or dates.
+fn numeric(column: &str) -> bool {
+    matches!(
+        column,
+        "option_id"
+            | "meta_id"
+            | "umeta_id"
+            | "post_id"
+            | "term_id"
+            | "comment_id"
+            | "user_id"
+            | "ID"
+    )
+}
+
+/// The column of the scoped table `table` that `name` names, as the table
+/// has it; none for a column it has not, or one its scope hides.
+fn column_of(table: &str, name: &str) -> Option<&'static str> {
+    let columns: &[&'static str] = match layout(table) {
+        Some(layout) => layout.columns,
+        None => &USER_COLUMNS,
+    };
+    let column = columns
+        .iter()
+        .find(|column| column.eq_ignore_ascii_case(name))?;
+    (!hidden_user_column(column, false)).then_some(*column)
+}
+
+fn unnested(expr: &Expr) -> &Expr {
+    match expr {
+        Expr::Nested(inner) => unnested(inner),
+        other => other,
+    }
+}
+
+/// A condition copied into a scope: its text, and its values in their order.
+pub(crate) type Copied = (String, Vec<String>);
+
+/// A conjunct of an extension's condition as the scoped table `table`,
+/// visible as `name`, takes it into its derived table: a comparison of one
+/// of its columns (`name.column`, or `column` when the table is `alone` in
+/// its `FROM` list) by `=`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, `IS NULL`
+/// or `IS NOT NULL` with constants alone, its column unqualified. A text
+/// column takes only text or `NULL`: a number would have the server convert
+/// every row's text, which fails in a strict write on text it cannot read.
+pub(crate) fn copied(conjunct: &Expr, name: &str, table: &str, alone: bool) -> Option<Copied> {
+    let column = |expr: &Expr| -> Option<&'static str> {
+        match unnested(expr) {
+            Expr::Identifier(ident) if alone => column_of(table, &ident.value),
+            Expr::CompoundIdentifier(parts) => match parts.as_slice() {
+                [qualifier, ident] if qualifier.value == name => column_of(table, &ident.value),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    // Each constant as the scope's text has it: a value bound at `?`, a
+    // number as written, `NULL`.
+    let mut values = Vec::new();
+    let mut constant = |expr: &Expr, column: &str| -> Option<String> {
+        let Expr::Value(value) = unnested(expr) else {
+            return None;
+        };
+        match &value.value {
+            Value::SingleQuotedString(text) | Value::DoubleQuotedString(text) => {
+                values.push(text.clone());
+                Some("?".into())
+            }
+            Value::Null => Some("NULL".into()),
+            Value::Number(number, _) if numeric(column) => Some(number.clone()),
+            _ => None,
+        }
+    };
+    let sql = match unnested(conjunct) {
+        Expr::BinaryOp { left, op, right } => {
+            let op = match op {
+                BinaryOperator::Eq => "=",
+                BinaryOperator::Lt => "<",
+                BinaryOperator::LtEq => "<=",
+                BinaryOperator::Gt => ">",
+                BinaryOperator::GtEq => ">=",
+                _ => return None,
+            };
+            let column = column(left)?;
+            format!("(`{column}` {op} {})", constant(right, column)?)
+        }
+        Expr::In {
+            expr,
+            target: InTarget::List(items),
+            negated: false,
+            global: false,
+        } => {
+            let column = column(expr)?;
+            let items: Option<Vec<String>> =
+                items.iter().map(|item| constant(item, column)).collect();
+            format!("(`{column}` IN ({}))", items?.join(", "))
+        }
+        Expr::Between {
+            expr,
+            negated: false,
+            low,
+            high,
+        } => {
+            let column = column(expr)?;
+            let low = constant(low, column)?;
+            format!("(`{column}` BETWEEN {low} AND {})", constant(high, column)?)
+        }
+        Expr::IsNull(expr) => format!("(`{}` IS NULL)", column(expr)?),
+        Expr::IsNotNull(expr) => format!("(`{}` IS NOT NULL)", column(expr)?),
+        _ => return None,
+    };
+    Some((sql, values))
 }
 
 /// The rows a single-table `UPDATE` or `DELETE` writes: `SELECT <column>

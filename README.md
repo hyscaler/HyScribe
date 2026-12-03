@@ -25,7 +25,7 @@ Point the `hyscribe` binary at an existing WordPress database and `wp-content` f
 PHP2Shell (October 2026) showed that every WordPress site can be compromised through the PHP runtime itself, with no plugin at fault. HyScribe keeps WordPress's data, URLs and ecosystem, and replaces the runtime with memory-safe Rust and sandboxed plugins. See [docs/VISION.md](docs/VISION.md).
 
 > [!WARNING]
-> **Not yet production ready.** HyScribe is an early release in active development: it has had no external security audit, parts of hs-admin and the REST API still answer `501 Not Implemented`, and behaviour may change between releases. Try it on a copy of a site, not on a live one, and keep backups. See [PROGRESS.md](PROGRESS.md) for where it stands.
+> **Not production ready.** HyScribe supports only a standard WordPress database with no plugins: the core tables as WordPress itself creates them, with no plugin installed and no tables or data a plugin added. A site that uses plugins is not supported. It is an early release in active development: it has had no external security audit, parts of hs-admin and the REST API still answer `501 Not Implemented`, and behaviour may change between releases. Try it on a copy of a site, not on a live one, and keep backups. See [PROGRESS.md](PROGRESS.md) for where it stands.
 
 <p align="center">
   <img src=".github/readme/dashboard.png" alt="The hs-admin dashboard of a HyScribe site, with the welcome banner and the familiar WordPress widgets" width="820">
@@ -44,7 +44,7 @@ PHP2Shell (October 2026) showed that every WordPress site can be compromised thr
 
 ## What it can do
 
-[v0.1.0](https://github.com/hyscaler/HyScribe/releases/tag/v0.1.0) (2026-11-26) is the current release. On the default WordPress install it drops in against the same database, serves it, writes to it through hs-admin and the REST API with the same checks as PHP, and hands it back to PHP WordPress with no check failing. The acceptance runs are recorded in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+[v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) (2026-12-03) is the current release; it follows v0.2.0 (2026-12-02) and v0.1.0 (2026-11-26, the first). v0.2.0 added archives for macOS and Windows, a container image, the extension SDK with sandboxed grants and CPU time limits, database access for extensions with their own tables, and uploads up to `UPLOAD_MAX_SIZE`. v0.2.1 supports MySQL 8.4 as MariaDB's equal, with TLS to the database, and shows the toolbar to a logged in user on block themes. On the default WordPress install it drops in against the same database, serves it, writes to it through hs-admin and the REST API with the same checks as PHP, and hands it back to PHP WordPress with no check failing. The acceptance runs are recorded in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 Legend: ✅ working today, 🚧 in progress, 🔜 coming up, ❌ not supported.
 
@@ -63,12 +63,12 @@ Legend: ✅ working today, 🚧 in progress, 🔜 coming up, ❌ not supported.
 | Comments | ✅ | Posting and moderating |
 | Mail | ✅ | Through an SMTP relay you configure |
 | Scheduled jobs | ✅ | WordPress's six core jobs run in the service |
-| Release archives | ✅ | Reproducible static builds for Linux x86_64 and arm64, and, from the release after v0.1.0, builds for macOS (Apple Silicon and Intel, not yet signed by Apple), with checksums, SBOMs and build provenance |
+| Release archives | ✅ | Reproducible static builds for Linux x86_64 and arm64, Windows x86_64 and macOS (Apple Silicon and Intel, not yet signed by Apple), with checksums, SBOMs and build provenance |
 
 
 ## Quickstart
 
-Linux (x86_64 or arm64), or from the release after v0.1.0 macOS 11 and later (Apple Silicon or Intel) and Windows 10 and later (x86_64). You need an existing WordPress 7.0 or 7.1 site's database (MariaDB or MySQL) and its `wp-content` folder; try it on a copy.
+Linux (x86_64 or arm64), macOS 11 and later (Apple Silicon or Intel) and Windows 10 and later (x86_64). You need an existing WordPress 7.0 or 7.1 site's database (MariaDB or MySQL) and its `wp-content` folder; try it on a copy.
 
 ```bash
 # Linux: linux-amd64 or linux-arm64. macOS: darwin-arm64 (Apple Silicon) or darwin-amd64 (Intel)
@@ -84,7 +84,7 @@ On macOS the binary is not signed by Apple yet, and the platform is tested less 
 
 ### Try it with Docker
 
-On Linux, macOS or Windows with Docker, from the release after v0.1.0: the same binary in an image for amd64 and arm64, with a MariaDB beside it.
+On Linux, macOS or Windows with Docker: the same binary in an image for amd64 and arm64, with a MariaDB beside it.
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/hyscaler/HyScribe/main/docker/compose.yaml
@@ -99,7 +99,7 @@ The operator documentation, also shipped in the archive as `hyscribe/docs/`, cov
 
 ## Coming from WordPress
 
-- **Your themes:** the block themes Twenty Twenty-Two to Twenty Twenty-Five are built in. A site on another theme is served with Twenty Twenty-Five for now; classic themes are under way.
+- **Your themes:** the block themes Twenty Twenty-Two to Twenty Twenty-Five are built in. A site on another theme is served with Twenty Twenty-Five for now; classic themes are under way, and a classic theme's pages show no toolbar to a logged in user yet.
 - **Your plugins:** PHP plugins do not run, because there is no PHP. A plugin needs a port to the extension runtime, and no popular plugin is ported yet.
 - **Need a custom theme or plugin ported?** Write to [contact@hyscribe.com](mailto:contact@hyscribe.com).
 - **Changed your mind?** Stop HyScribe and start PHP WordPress on the same database. [Switching a site over and back](docs/operators/switching.md) has the steps.
@@ -111,8 +111,10 @@ The operator documentation, also shipped in the archive as `hyscribe/docs/`, cov
 | Area | Status | Where it stands |
 | --- | --- | --- |
 | Classic themes | 🚧 | The host side is under way (the template hierarchy, the first template tags, the head and footer); the first port, Hello Elementor, is being built as a separate package |
-| Plugins on the extension runtime | 🚧 | Plugins run as sandboxed WebAssembly packages: installing a signed local package, activating and deactivating work; the SDK is at 0.5, with admin pages, the settings API and REST routes, and no popular plugin is ported yet |
+| Plugins on the extension runtime | 🚧 | Plugins run as sandboxed WebAssembly packages: installing a signed local package, activating and deactivating work; the SDK is at 0.7, with admin pages, the settings API and REST routes, and, since v0.2.0, database access with a plugin's own tables. On the development branch since v0.2.1, extensions can read and write WordPress's options, meta tables and users limited to the rows their grants allow, with secrets never served; a database account per extension, limited to its own tables, is in progress. No popular plugin is ported yet |
 | Signed packages and the hosted registry | 🚧 | Signing, install by name and the update check are built ([ADR 0024](docs/adr/0024-registry-and-package-signing.md)); they start working once the registry has its keys and address |
+| Front end for a logged in user | 🚧 | The toolbar on block themes is in v0.2.1, and the comment form greeting a logged in user is on the development branch for the next release. Left: a classic theme's toolbar, comment edit links for logged in editors and the `comment_form` hooks |
+| Signed macOS archives and an external security audit | 🔜 | The macOS archives are not signed yet, and HyScribe has had no external security audit |
 | The rest of hs-admin and the REST API | 🚧 | What is not ported answers `501 Not Implemented` and still works in PHP WordPress on the same database: [docs/operators/not-supported.md](docs/operators/not-supported.md) |
 
 ### Not supported
@@ -122,7 +124,7 @@ The operator documentation, also shipped in the archive as `hyscribe/docs/`, cov
 | WordPress's PHP plugins | ❌ | They never run: HyScribe has no PHP runtime. A plugin needs a port to the extension runtime |
 | Multisite | ❌ | Refused at start; planned (M9) |
 | XML-RPC | ❌ | Planned (M9) |
-| Database TLS | ❌ | Not supported yet |
+| Database client certificates | ❌ | TLS to the database is used when the server offers it (`DB_SSL_MODE`, `DB_SSL_CA`); client certificates are not supported |
 
 ### Roadmap
 
@@ -134,7 +136,7 @@ No dates: each step ships when its checks against PHP WordPress pass. The plan i
 | --- | --- | --- |
 | 1 | Classic themes: Hello Elementor, then Twenty Twenty-One with nav menus, widget areas, theme mods and the Customizer | 🚧 |
 | 2 | Installing themes | 🔜 |
-| 3 | The rest of the plugin SDK: uploads, rewrite rules, plugins' own tables (admin pages and the settings API are in SDK 0.4, REST routes in 0.5) | 🚧 |
+| 3 | The rest of the plugin SDK: plugins that need their own arbitrary SQL beyond the grants above, and a database account per extension (admin pages and the settings API are in SDK 0.4, REST routes in 0.5, uploads in 0.6, plugins' own tables in 0.7) | 🚧 |
 | 4 | Ports of three reference plugins: Contact Form 7, Yoast SEO, Elementor (its front end, then its editor) | 🔜 |
 | 5 | A security review of the extension runtime, and the MVP's checks rerun with each theme and plugin | 🔜 |
 | 6 | The hosted registry's keys and address, so install by name and update checks work | 🔜 |
@@ -153,7 +155,7 @@ No dates: each step ships when its checks against PHP WordPress pass. The plan i
 | M3 Read-only front end | 🚧 | The default install matches PHP |
 | M4 Authentication and users | 🚧 | Login, sessions, roles and capabilities are done |
 | M5 Write path (REST API, admin, media) | 🚧 | Most writes are done |
-| M6 Extension SDK and runtime | 🚧 | The runtime, SDK 0.5 and signed packages are built |
+| M6 Extension SDK and runtime | 🚧 | The runtime, SDK 0.7 and signed packages are built |
 | M7 Theme system | 🚧 | Block themes are done; classic themes are under way |
 | M8 Agent porting pipeline | 🔜 | Not started |
 | M9 Breadth | 🚧 | Cron runs in the service |
@@ -167,7 +169,7 @@ The live checklist is [PROGRESS.md](PROGRESS.md).
 <summary><b>Is it ready for my live site?</b></summary>
 <br>
 
-Not yet. v0.1.0 is an early release with no external security audit, and parts of the admin and the REST API still answer `501 Not Implemented`. Run it on a copy of a site and keep backups.
+Not yet. HyScribe supports only a standard WordPress database with no plugins: no plugin installed, and no tables or data a plugin added. The latest release, v0.2.1, has no external security audit, and parts of the admin and the REST API still answer `501 Not Implemented`. Run it on a copy of a site and keep backups.
 
 </details>
 
@@ -191,7 +193,7 @@ Yes, at any time. The database stays readable by PHP WordPress, and a switch-bac
 <summary><b>Will my plugins work?</b></summary>
 <br>
 
-Not as they are. WordPress's PHP plugins never run on HyScribe. Plugins are ported to sandboxed WebAssembly packages on HyScribe's extension SDK; the runtime and SDK 0.5 are in this release, and the first ports are on the roadmap. For help porting your own, write to [contact@hyscribe.com](mailto:contact@hyscribe.com).
+Not as they are. WordPress's PHP plugins never run on HyScribe. Plugins are ported to sandboxed WebAssembly packages on HyScribe's extension SDK; the runtime and SDK 0.7 are in the latest release, and the first ports are on the roadmap. For help porting your own, write to [contact@hyscribe.com](mailto:contact@hyscribe.com).
 
 </details>
 

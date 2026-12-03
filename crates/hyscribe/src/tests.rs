@@ -1977,6 +1977,8 @@ fn registry_flags_are_read() {
 /// guards; `on` refuses to start where it may not, shadow mode included.
 #[test]
 fn db_extension_users_decides_the_accounts() {
+    // The password check plugin is the server's, for every test's accounts.
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -2021,6 +2023,34 @@ fn db_extension_users_decides_the_accounts() {
         let refused = made(&[("DB_EXTENSION_USERS", "on")]).await;
         let why = "DB_EXTENSION_USERS is on, but shadow mode makes none".to_string();
         assert_eq!(refused, (Err(why), String::new()));
+        // MariaDB's password check plugin refuses the hash accounts are made
+        // with; MySQL has no such plugin to load, and makes them.
+        let pool = sqlx::MySqlPool::connect_lazy_with(
+            sqlx::mysql::MySqlConnectOptions::new()
+                .host(&hyscribe_testkit::fixture_database().host)
+                .port(hyscribe_testkit::fixture_database().port)
+                .username("root")
+                .password("reference-only"),
+        );
+        let version: String = sqlx::query_scalar("SELECT VERSION()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let install = sqlx::raw_sql("INSTALL SONAME 'simple_password_check'");
+        let _ = sqlx::Executor::execute(&pool, install).await;
+        let checked = made(&root).await;
+        let uninstall = sqlx::raw_sql("UNINSTALL SONAME 'simple_password_check'");
+        let _ = sqlx::Executor::execute(&pool, uninstall).await;
+        let plugin = checked.1.contains("MariaDB's password check plugin");
+        assert_eq!(
+            (checked.0, plugin),
+            (
+                Ok(!version.contains("MariaDB")),
+                version.contains("MariaDB")
+            ),
+            "{}",
+            checked.1
+        );
     });
 }
 

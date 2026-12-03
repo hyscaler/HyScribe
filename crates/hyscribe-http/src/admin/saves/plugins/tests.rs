@@ -2628,7 +2628,11 @@ async fn the_extension_s_account_holds_its_grants() {
     // Without `[database] personal`, all but the personal columns.
     let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
     whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
+    whole.push("wp_options SELECT".to_string());
+    whole.extend(["DELETE", "INSERT", "SELECT", "UPDATE"].map(|p| format!("wp_postmeta {p}")));
     whole.push("wp_posts SELECT of 22 columns".to_string());
+    whole.push("wp_usermeta SELECT".to_string());
+    whole.push("wp_users SELECT of 6 columns".to_string());
 
     assert_eq!(location(&act(&site, "activate").await), done("activate"));
     assert!(exists().await);
@@ -2660,7 +2664,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // A changed grant, approved at the next activation.
     let folder = plugins.path().join("hyscribe-test");
     let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
-    let narrowed = manifest.replace("read = [\"posts\", \"comments\"]", "read = [\"posts\"]");
+    let narrowed = manifest.replace("\"posts\", \"comments\", ", "\"posts\", ");
     std::fs::write(folder.join("hyscribe.ext.toml"), narrowed).unwrap();
     raw_sql(
         &config,

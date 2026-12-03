@@ -403,12 +403,12 @@ pub fn shortcode_parse_atts(text: &[u8]) -> Vec<(Key, Value)> {
                 // `! empty( $m[1] )`: the name `0` is empty too.
                 if !(name.is_empty() || name == b"0") {
                     let key = Key::from_php_string(name.to_ascii_lowercase());
-                    set(&mut atts, key, stripcslashes(value));
+                    set(&mut atts, key, decode(value));
                 }
             }
             Token::Positional(value) => {
                 if !value.is_empty() {
-                    push(&mut atts, stripcslashes(value));
+                    push(&mut atts, decode(value));
                 }
             }
         }
@@ -548,8 +548,9 @@ fn balanced_angle_brackets(text: &[u8]) -> bool {
     last.is_none_or(|at| text.get(at..).is_some_and(|rest| rest.contains(&b'>')))
 }
 
-/// `stripcslashes( $text )`.
-pub fn stripcslashes(text: &[u8]) -> Vec<u8> {
+/// `stripcslashes()` as `shortcode_parse_atts()` decodes since WordPress 7.1.5: an
+/// escape over two bytes giving `<`, `>`, `"` or `'` gives its character reference.
+fn decode(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut i = 0;
     while let Some(&byte) = text.get(i) {
@@ -576,7 +577,8 @@ pub fn stripcslashes(text: &[u8]) -> Vec<u8> {
                     .take_while(|b| b.is_ascii_hexdigit())
                     .count();
                 let hex = std::str::from_utf8(text.get(i..i + digits).unwrap_or_default());
-                out.push(u8::from_str_radix(hex.unwrap_or("0"), 16).unwrap_or(0));
+                let byte = u8::from_str_radix(hex.unwrap_or("0"), 16).unwrap_or(0);
+                push_long_escape(&mut out, byte);
                 i += digits;
             }
             _ => {
@@ -596,15 +598,31 @@ pub fn stripcslashes(text: &[u8]) -> Vec<u8> {
                     let octal =
                         std::str::from_utf8(text.get(from..from + digits).unwrap_or_default());
                     // `(char) strtol()`: modulo 256.
-                    out.push(
-                        (u32::from_str_radix(octal.unwrap_or("0"), 8).unwrap_or(0) & 0xff) as u8,
-                    );
+                    let byte =
+                        (u32::from_str_radix(octal.unwrap_or("0"), 8).unwrap_or(0) & 0xff) as u8;
+                    if digits == 1 {
+                        out.push(byte);
+                    } else {
+                        push_long_escape(&mut out, byte);
+                    }
                     i = from + digits;
                 }
             }
         }
     }
     out
+}
+
+/// Pushes a byte a long escape decoded to, or the character reference of
+/// `<`, `>`, `"` or `'`.
+fn push_long_escape(out: &mut Vec<u8>, byte: u8) {
+    match byte {
+        b'<' => out.extend_from_slice(b"&lt;"),
+        b'>' => out.extend_from_slice(b"&gt;"),
+        b'"' => out.extend_from_slice(b"&quot;"),
+        b'\'' => out.extend_from_slice(b"&#039;"),
+        _ => out.push(byte),
+    }
 }
 
 /// `shortcode_atts( $pairs, $atts )`, before the `shortcode_atts_{$shortcode}`

@@ -142,6 +142,8 @@ $markups = array(
 	'<!-- wp:comment-template {"style":{"elements":{"link":{"color":{"text":"red"}}}}} --><!-- wp:comment-author-name /--><!-- /wp:comment-template -->',
 	'<!-- wp:comment-template --><!-- wp:comment-content /--><!-- wp:comment-content {"textAlign":"right","style":{"elements":{"link":{"color":{"text":"red"}}}}} /--><!-- /wp:comment-template -->',
 	'<!-- wp:comment-template --><!-- wp:comment-date /--><!-- wp:comment-date {"format":"Y-m-d H:i","isLink":true} /--><!-- wp:comment-date {"format":"human-diff","style":{"elements":{"link":{"color":{"text":"red"}}}}} /--><!-- wp:comment-author-name /--><!-- wp:comment-author-name {"isLink":true,"linkTarget":"_blank","textAlign":"right"} /--><!-- wp:comment-author-name {"isLink":true,"linkTarget":""} /--><!-- wp:comment-edit-link /--><!-- wp:comment-reply-link /--><!-- wp:comment-reply-link {"textAlign":"center","style":{"elements":{"link":{"color":{"text":"red"}}}}} /--><!-- /wp:comment-template -->',
+	// Since 7.1.5 the formatted date is escaped.
+	'<!-- wp:comment-template --><!-- wp:comment-date {"format":"\\\\<\\\\b\\\\>Y\\\\<\\\\/\\\\b\\\\> \\"q\\" &amp; &"} /--><!-- wp:comment-date {"format":"\\\\<\\\\i\\\\>Y","isLink":true} /--><!-- /wp:comment-template -->',
 );
 $option_names = array( 'thread_comments', 'thread_comments_depth', 'comment_order', 'comment_registration', 'date_format', 'show_on_front', 'page_on_front', 'use_smilies', 'avatar_default', 'avatar_rating', 'show_avatars', 'close_comments_for_old_posts', 'close_comments_days_old', 'require_name_email', 'show_comments_cookies_opt_in', 'page_comments', 'comments_per_page', 'default_comments_page' );
 // A top-level block passes the render_block_data filters, as in
@@ -321,6 +323,8 @@ $pagination_markups = array(
 	'<!-- wp:comments-pagination-next /-->',
 	'<!-- wp:comments-pagination --><!-- wp:comments-pagination-numbers /--><!-- /wp:comments-pagination -->',
 	'<!-- wp:comments-pagination-numbers {"fontSize":"small"} /-->',
+	// Since 7.1.4 the labels are escaped.
+	'<!-- wp:comments-pagination {"paginationArrow":"arrow"} --><!-- wp:comments-pagination-previous {"label":"<script>a</script> \\"q\\" \'s"} /--><!-- wp:comments-pagination-next {"label":"<img src=x onerror=1> &lt;"} /--><!-- /wp:comments-pagination -->',
 );
 $GLOBALS['wp_query']->is_singular = true;
 $GLOBALS['post']                  = get_post( 1 );

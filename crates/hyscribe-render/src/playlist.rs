@@ -10,7 +10,6 @@ use hyscribe_phpser::{Key, Value, is_empty_string, json_encode};
 
 use crate::blocks::Block;
 use crate::core_blocks::prepared;
-use crate::formatting::find;
 use crate::interactivity::list;
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::Renderer;
@@ -74,22 +73,6 @@ impl Renderer<'_> {
         let player = format!(
             "<div class=\"wp-block-playlist__waveform-player\"{waveform}\n\t\tdata-wp-watch=\"callbacks.initWaveformPlayer\"\n\t\tdata-label-play=\"Play\"\n\t\tdata-label-pause=\"Pause\"\n\t\tdata-label-seek=\"Seek\"\n\t\tdata-label-seek-value=\"%1$s of %2$s\"\n\t></div>"
         );
-        // `preg_replace( '/(<figure[^>]*>)/', '$1' . $html, $content, 1 )`.
-        let figure = find(&content, 0, b"<figure")
-            .and_then(|start| Some((start, find(&content, start, b">")? + 1)));
-        let content = match figure {
-            Some((start, end)) => {
-                let tag = content.get(start..end).unwrap_or_default();
-                let replacement = [b"$1", player.as_bytes()].concat();
-                [
-                    content.get(..start).unwrap_or_default(),
-                    &expand_replacement(&replacement, &[tag, tag]),
-                    content.get(end..).unwrap_or_default(),
-                ]
-                .concat()
-            }
-            None => content,
-        };
         let show_artwork = attributes
             .get_str("showPlayButtonArtwork")
             .is_some_and(|v| !v.is_empty());
@@ -109,13 +92,18 @@ impl Renderer<'_> {
             entry("labelPauseTrack", Value::String(b"Pause".to_vec())),
             entry("labelSelectTrack", Value::String(b"Play".to_vec())),
         ]);
+        // The player goes in just after the figure's tag, which the tag
+        // processor finds (WordPress 7.1.4).
         let mut tags = TagProcessor::new(&content);
-        tags.next_tag(Some(b"FIGURE"), None);
-        tags.set_attribute(b"data-wp-interactive", b"core/playlist");
-        tags.set_attribute(
-            b"data-wp-context",
-            &json_encode(&context).unwrap_or_default(),
-        );
+        if tags.next_tag(Some(b"FIGURE"), None) {
+            let end = tags.parsed_up_to();
+            tags.replace_range(end, end, player.as_bytes());
+            tags.set_attribute(b"data-wp-interactive", b"core/playlist");
+            tags.set_attribute(
+                b"data-wp-context",
+                &json_encode(&context).unwrap_or_default(),
+            );
+        }
         for track in &tracks {
             if !tags.next_tag(None, Some(b"wp-block-playlist-track__button")) {
                 break;
@@ -225,59 +213,6 @@ fn track_data(track: &Value) -> Value {
         entry("imageAlt", stripped(&text("imageAlt"))),
         entry("ariaLabel", stripped(&label)),
     ])
-}
-
-/// A `preg_replace()` replacement with its references to `groups` filled
-/// in: `\n`, `$n` and `${n}` up to two digits, a backslash before either
-/// sign standing for the sign.
-fn expand_replacement(replacement: &[u8], groups: &[&[u8]]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut at = 0;
-    let mut last = 0u8;
-    while let Some(&byte) = replacement.get(at) {
-        if byte == b'\\' || byte == b'$' {
-            if last == b'\\' {
-                out.pop();
-                out.push(byte);
-                at += 1;
-                last = 0;
-                continue;
-            }
-            if let Some((group, next)) = backref(replacement, at) {
-                out.extend_from_slice(groups.get(group).copied().unwrap_or_default());
-                at = next;
-                continue;
-            }
-        }
-        out.push(byte);
-        at += 1;
-        last = byte;
-    }
-    out
-}
-
-/// `preg_get_backref()`: the group a reference at `at` names, and where it
-/// ends.
-fn backref(replacement: &[u8], at: usize) -> Option<(usize, usize)> {
-    let braced = replacement.get(at) == Some(&b'$') && replacement.get(at + 1) == Some(&b'{');
-    let mut walk = at + 1 + usize::from(braced);
-    let digit = |walk: usize| {
-        replacement
-            .get(walk)
-            .filter(|b| b.is_ascii_digit())
-            .map(|b| usize::from(b - b'0'))
-    };
-    let mut group = digit(walk)?;
-    walk += 1;
-    if let Some(second) = digit(walk) {
-        group = group * 10 + second;
-        walk += 1;
-    }
-    if braced {
-        (replacement.get(walk) == Some(&b'}')).then_some(())?;
-        walk += 1;
-    }
-    Some((group, walk))
 }
 
 #[cfg(test)]

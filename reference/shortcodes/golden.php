@@ -181,6 +181,10 @@ $atts = array(
 	"\xff", "a=\u{a0}b\u{200b}\u{200b}c=d", 'a="\\x41\\101\\n\\\\\\q\\x\\xg\\"', '"" \'\' x', 'a=""', "a=''", "a=\"x\"\nb=\"y\"",
 	"a=1\tb=2\r\nc=3\x0bd=4\x0ce=5", '-a=b a_b=c', 'a=b=c', 'a=\'', 'a="b"\'c\' "d"e', 'x y z', 'a= b', 'a ="b" c= d',
 	'"a" "a" 0 "0" 007 "1"', "x\u{a0}y\u{200b}z", "p\u{a0}\u{a0}q", '-5="x" y', '-a=b -5=c d', 'a="\\a\\b\\f\\r\\v\\t\\n"', 'a="\\7\\12\\400\\18"', "a=\"<a\\x3e<\"", 'caption="a<b>c</b>d" x="<"',
+	// Since 7.1.5 a hex or octal escape that decodes to <, >, " or ' gives
+	// a character reference; a two byte escape still gives the character.
+	'a="\\x3c\\x3C\\074\\74\\474" b=\'\\x3e\\076\\x22\\042\\x27\\047\' c=\\x3cs\\x3e', '"\\x3cb\\x3e" \'\\x22\' \\047',
+	'a="\\<\\>\\"\\\'" b="\\x3\\x0\\7\\0\\x41\\x4142\\0741"', 'a="\\x3cb\\x3ex\\x3c/b\\x3e" b="<i>\\x3c/i>"', 'a="\\xZ\\9\\8\\x"', 'a="x\\"',
 );
 foreach ( $atts as $text ) {
 	echo "atts\t", bin2hex( $text ), "\t", bin2hex( serialize( shortcode_parse_atts( $text ) ) ), "\n";

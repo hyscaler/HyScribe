@@ -4,7 +4,7 @@ use hyscribe_phpser::{addslashes, remove_query_arg, urldecode};
 use hyscribe_testkit::{hs_admin_page, unhex};
 
 use super::*;
-use crate::tests::{Role, SITE, first_difference};
+use crate::tests::{Role, SITE, first_difference, fragments};
 
 /// Every page of `reference/users-list/golden.sh`; a refusal is `403`.
 #[test]
@@ -13,68 +13,78 @@ fn pages_are_php_s() {
     let mut failures = Vec::new();
     for line in golden.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        let (variant, query) = f[0].split_once('?').unwrap_or((f[0], ""));
-        let variant = match variant {
-            "paged" => "upaged",
-            "hidecols" => "uhidden",
-            other => other,
-        };
-        let role: &'static str = Box::leak(format!("{variant}:{}", f[1]).into_boxed_str());
-        let arg = |name: &str| {
-            query.split('&').find_map(|pair| {
-                let value = pair.strip_prefix(name)?.strip_prefix('=')?;
-                Some(String::from_utf8(urldecode(value.as_bytes())).unwrap())
-            })
-        };
-        let args = UserArgs {
-            role: arg("role"),
-            search: arg("s"),
-            orderby: arg("orderby"),
-            order: arg("order"),
-            paged: arg("paged"),
-            clauses: user_order(arg("orderby").as_deref(), arg("order").as_deref(), false).unwrap(),
-            ..UserArgs::default()
-        };
-        // The request's path and query, slashed as `wp_magic_quotes()` does.
-        let path = if query.is_empty() {
-            "/hs-admin/users".to_string()
-        } else {
-            format!("/hs-admin/users?{query}")
-        };
-        let path = String::from_utf8(addslashes(path.as_bytes())).unwrap();
-        let ours = users(
-            &Role(role),
-            &args,
-            &crate::tests::request(
-                &String::from_utf8(remove_query_arg(
-                    &[b"message"],
-                    format!("{SITE}{path}").as_bytes(),
-                ))
-                .unwrap(),
-                &path,
-                &crate::tests::BROWSER,
-            ),
-        );
-        let recorded = String::from_utf8(unhex(f[2])).unwrap();
-        let (php, ours) = match ours {
-            Answer::Page(page) => (hs_admin_page(&recorded), page),
-            Answer::Denied(message)
-            | Answer::Died(message)
-            | Answer::Missing(message)
-            | Answer::Conflict(message) => {
-                let page = crate::die::page(true, "HyScribe &rsaquo; Error", message);
-                (
-                    recorded,
-                    format!("403\t{}", String::from_utf8(page).unwrap()),
-                )
-            }
-            Answer::Redirect(to) => (hs_admin_page(&recorded), format!("302\t{to}")),
-        };
+        let (php, ours) = listed(&f);
         if ours != php {
-            failures.push(format!("{role}?{query}: {}", first_difference(&php, &ours)));
+            failures.push(format!(
+                "{}?{}: {}",
+                f[1],
+                f[0],
+                first_difference(&php, &ours)
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// PHP's page of a `users-list.tsv` line and ours.
+fn listed(f: &[&str]) -> (String, String) {
+    let (variant, query) = f[0].split_once('?').unwrap_or((f[0], ""));
+    let variant = match variant {
+        "paged" => "upaged",
+        "hidecols" => "uhidden",
+        other => other,
+    };
+    let role: &'static str = Box::leak(format!("{variant}:{}", f[1]).into_boxed_str());
+    let arg = |name: &str| {
+        query.split('&').find_map(|pair| {
+            let value = pair.strip_prefix(name)?.strip_prefix('=')?;
+            Some(String::from_utf8(urldecode(value.as_bytes())).unwrap())
+        })
+    };
+    let args = UserArgs {
+        role: arg("role"),
+        search: arg("s"),
+        orderby: arg("orderby"),
+        order: arg("order"),
+        paged: arg("paged"),
+        clauses: user_order(arg("orderby").as_deref(), arg("order").as_deref(), false).unwrap(),
+        ..UserArgs::default()
+    };
+    // The request's path and query, slashed as `wp_magic_quotes()` does.
+    let path = if query.is_empty() {
+        "/hs-admin/users".to_string()
+    } else {
+        format!("/hs-admin/users?{query}")
+    };
+    let path = String::from_utf8(addslashes(path.as_bytes())).unwrap();
+    let ours = users(
+        &Role(role),
+        &args,
+        &crate::tests::request(
+            &String::from_utf8(remove_query_arg(
+                &[b"message"],
+                format!("{SITE}{path}").as_bytes(),
+            ))
+            .unwrap(),
+            &path,
+            &crate::tests::BROWSER,
+        ),
+    );
+    let recorded = String::from_utf8(unhex(f[2])).unwrap();
+    match ours {
+        Answer::Page(page) => (hs_admin_page(&recorded), page),
+        Answer::Denied(message)
+        | Answer::Died(message)
+        | Answer::Missing(message)
+        | Answer::Conflict(message) => {
+            let page = crate::die::page(true, "HyScribe &rsaquo; Error", message);
+            (
+                recorded,
+                format!("403\t{}", String::from_utf8(page).unwrap()),
+            )
+        }
+        Answer::Redirect(to) => (hs_admin_page(&recorded), format!("302\t{to}")),
+    }
 }
 
 /// Every confirmation page of a deletion `reference/users-list/golden.sh`
@@ -84,46 +94,8 @@ fn deletions_are_confirmed_as_php_confirms_them() {
     let golden = include_str!("../../tests/golden/users-delete.tsv");
     for line in golden.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        let query = f[0].split_once('?').unwrap().1;
-        // A nonce of letters, which the URLs rebuilt keep as it is.
-        let query = query.replace("%nonce%", "BULKNONCE");
-        let query = query.replace("%2Fwp-admin%2Fusers.php", "%2Fhs-admin%2Fusers");
-        let pairs: Vec<(String, String)> = query
-            .split('&')
-            .map(|pair| {
-                let (key, value) = pair.split_once('=').unwrap();
-                let value = String::from_utf8(urldecode(value.as_bytes())).unwrap();
-                (key.to_string(), value)
-            })
-            .collect();
-        let values = |name: &str| -> Vec<String> {
-            let named = pairs.iter().filter(|(key, _)| key == name);
-            named.map(|(_, value)| value.clone()).collect()
-        };
-        // `users`, else `user`.
-        let mut ids = [values("users[]"), values("users")].concat();
-        if ids.is_empty() {
-            ids = values("user");
-        }
-        let args = DeleteArgs {
-            users: ids.iter().map(|id| id.parse().unwrap()).collect(),
-            error: !values("error").is_empty(),
-            referer: values("wp_http_referer").first().cloned(),
-        };
-        let path = format!("/hs-admin/users?{query}");
-        let path = String::from_utf8(addslashes(path.as_bytes())).unwrap();
-        // `wp_removable_query_args()` leave the canonical URL.
-        let url = remove_query_arg(&[b"message", b"error"], format!("{SITE}{path}").as_bytes());
-        let url = String::from_utf8(url).unwrap();
-        let request = crate::tests::request(&url, &path, &crate::tests::BROWSER);
-        let ours = match delete_users(&Role("users:administrator"), &args, &request) {
-            Some(Answer::Page(page)) => page.replace("BULKNONCE", "%nonce:bulk-users%"),
-            Some(Answer::Redirect(to)) => format!("302\t{to}"),
-            _ => panic!("{query}"),
-        };
-        let php = hs_admin_page(&String::from_utf8(unhex(f[2])).unwrap());
-        let php = php.replacen("302\tusers.php", "302\tusers", 1);
-        assert!(ours == php, "{query}: {}", first_difference(&php, &ours));
+        let (php, ours) = confirmed(&f);
+        assert!(ours == php, "{}: {}", f[0], first_difference(&php, &ours));
     }
     let missing = DeleteArgs {
         users: vec![999],
@@ -131,6 +103,70 @@ fn deletions_are_confirmed_as_php_confirms_them() {
     };
     let request = crate::tests::request(SITE, "/hs-admin/users", &crate::tests::BROWSER);
     assert!(delete_users(&Role("users:administrator"), &missing, &request).is_none());
+}
+
+/// PHP's confirmation page of a `users-delete.tsv` line and ours.
+fn confirmed(f: &[&str]) -> (String, String) {
+    let (variant, query) = f[0].split_once('?').unwrap();
+    // A nonce of letters, which the URLs rebuilt keep as it is.
+    let query = query.replace("%nonce%", "BULKNONCE");
+    let query = query.replace("%2Fwp-admin%2Fusers.php", "%2Fhs-admin%2Fusers");
+    let pairs: Vec<(String, String)> = query
+        .split('&')
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap();
+            let value = String::from_utf8(urldecode(value.as_bytes())).unwrap();
+            (key.to_string(), value)
+        })
+        .collect();
+    let values = |name: &str| -> Vec<String> {
+        let named = pairs.iter().filter(|(key, _)| key == name);
+        named.map(|(_, value)| value.clone()).collect()
+    };
+    // `users`, else `user`.
+    let mut ids = [values("users[]"), values("users")].concat();
+    if ids.is_empty() {
+        ids = values("user");
+    }
+    let args = DeleteArgs {
+        users: ids.iter().map(|id| id.parse().unwrap()).collect(),
+        error: !values("error").is_empty(),
+        referer: values("wp_http_referer").first().cloned(),
+    };
+    let path = format!("/hs-admin/users?{query}");
+    let path = String::from_utf8(addslashes(path.as_bytes())).unwrap();
+    // `wp_removable_query_args()` leave the canonical URL.
+    let url = remove_query_arg(&[b"message", b"error"], format!("{SITE}{path}").as_bytes());
+    let url = String::from_utf8(url).unwrap();
+    let request = crate::tests::request(&url, &path, &crate::tests::BROWSER);
+    let role: &'static str = Box::leak(format!("{variant}:{}", f[1]).into_boxed_str());
+    let ours = match delete_users(&Role(role), &args, &request) {
+        Some(Answer::Page(page)) => page.replace("BULKNONCE", "%nonce:bulk-users%"),
+        Some(Answer::Redirect(to)) => format!("302\t{to}"),
+        _ => panic!("{query}"),
+    };
+    let php = hs_admin_page(&String::from_utf8(unhex(f[2])).unwrap());
+    (php.replacen("302\tusers.php", "302\tusers", 1), ours)
+}
+
+/// Logins with markup, escaped as WordPress 7.1.4 escapes them, by the
+/// fragments of `reference/users-list/golden.sh`'s `users-escape.tsv`.
+#[test]
+fn logins_are_escaped_as_php_escapes_them() {
+    let golden = include_str!("../../tests/golden/users-escape.tsv");
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let (php, ours) = if f[0].contains("action=delete") {
+            confirmed(&f)
+        } else {
+            listed(&f)
+        };
+        let wrap = [("<div class=\"wrap\">", "</div><!-- .wrap -->")];
+        let ours = fragments(&ours, &wrap);
+        assert!(ours.contains("author1&lt;i&gt;&amp;&lt;/i&gt;"), "{}", f[0]);
+        assert_eq!(ours, fragments(&php, &wrap), "{}", f[0]);
+    }
+    assert_eq!(golden.lines().count(), 2);
 }
 
 /// One who may list users but not change them sees no links to do so.

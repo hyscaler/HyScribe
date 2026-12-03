@@ -49,5 +49,5 @@ fn matches_wp_block_parser() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    assert_eq!(count, 1662);
+    assert_eq!(count, 1668);
 }

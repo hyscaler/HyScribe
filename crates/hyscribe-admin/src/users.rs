@@ -408,7 +408,7 @@ impl Listing<'_> {
         let site = self.site;
         let user = &listed.user;
         let id = user.id;
-        let login = text(&user.login);
+        let login = esc_html(&user.login);
         let me = site.user_id();
         let roles = role_list(&listed.capabilities, self.roles);
         let mut actions: Vec<(&str, String)> = Vec::new();
@@ -896,7 +896,7 @@ pub fn delete_users(site: &dyn UsersSite, args: &DeleteArgs, request: &Request) 
     let mut items = String::new();
     for &id in &args.users {
         let user = site.userdata(u64::try_from(id).unwrap_or_default())?;
-        let login = text(&user.login);
+        let login = esc_html(&user.login);
         if user.id == me {
             items.push_str(&format!(
                 "<li>ID #{id}: {login} <strong>The current user will not be deleted.</strong></li>\n"

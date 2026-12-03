@@ -27,6 +27,9 @@ impl BarSite for Role {
         )
     }
     fn names(&self) -> (String, String) {
+        if self.variant() == "x22names" {
+            return (r#"Ad <b>min</b> & "co""#.into(), "admin<i>&</i>".into());
+        }
         ("admin".into(), "admin".into())
     }
     fn avatar(&self, size: i64) -> String {

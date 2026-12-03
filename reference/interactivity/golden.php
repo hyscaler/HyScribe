@@ -94,6 +94,12 @@ $cases[] = $ctx( $context, '<textarea data-wp-text="context.text">special</texta
 $cases[] = $ctx( $context, '<p data-wp-text="context.text">a <b data-wp-bind--title="context.text">inner</b> c</p><i data-wp-bind--title="context.one">after</i>' );
 $cases[] = $ctx( $context, '<p data-wp-text="context.text"><p data-wp-text="context.one">nested</p></p>' );
 $cases[] = $ctx( $context, '<svg><text data-wp-text="context.text">in svg</text></svg><i data-wp-text="context.one">x</i>' );
+// Since 7.1.4 a binding on an `object` that could change what it loads is
+// removed, the directive with it.
+$cases[] = $ctx( array( 'u' => 'https://example.test/a.pdf', 'w' => 20 ), '<object data="a.pdf" type="application/pdf" data-wp-bind--data="context.u" data-wp-bind--type="context.u" data-wp-bind--width="context.w" data-wp-bind--Height="context.w">o</object>' );
+$cases[] = $ctx( array( 'u' => 'x' ), '<object data-wp-bind--aria-label="context.u" data-wp-bind--data-x="context.u" data-wp-bind--data-wp-bind--data="context.u" data-wp-bind--class="context.u" data-wp-bind--dir="context.u" data-wp-bind--hidden="context.u" data-wp-bind--id="context.u" data-wp-bind--lang="context.u" data-wp-bind--role="context.u" data-wp-bind--style="context.u" data-wp-bind--tabindex="context.u" data-wp-bind--title="context.u" data-wp-bind--onclick="context.u" data-wp-bind--form="context.u" data-wp-bind--data---u="context.u" data-wp-bind--="context.u">o</object>' );
+$cases[] = $ctx( array( 'u' => 'x' ), '<OBJECT DATA-WP-BIND--DATA="context.u" data-wp-bind--usemap="context.u"></OBJECT><embed data-wp-bind--src="context.u"><div data-wp-bind--data="context.u">d</div>' );
+$cases[] = $ctx( array( 'u' => 'x' ), '<object data-wp-bind--0="context.u">o</object><i data-wp-bind--0="context.u">i</i>' );
 foreach ( $cases as $markup ) {
 	echo bin2hex( $markup ), "\t", bin2hex( wp_interactivity_process_directives( $markup ) ), "\n";
 }

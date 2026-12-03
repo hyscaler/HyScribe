@@ -5,7 +5,7 @@ use hyscribe_testkit::{hs_admin_page, unhex};
 use super::*;
 use crate::appearance::tests::{check, rows};
 use crate::page::Request;
-use crate::tests::{BROWSER, Role, SITE, first_difference, request};
+use crate::tests::{BROWSER, Role, SITE, first_difference, fragments, request};
 
 /// Every case of `reference/admin-page/golden.sh`.
 #[test]
@@ -133,6 +133,39 @@ fn listed_requests_are_php_s() {
         failures[..failures.len().min(3)].join("\n")
     );
     assert_eq!(golden.lines().count(), 34);
+}
+
+/// Addresses with markup, escaped as WordPress 7.1.4 escapes them, by the rows
+/// of `reference/privacy-requests/golden.sh`'s `privacy-requests-escape.tsv`.
+#[test]
+fn addresses_are_escaped_as_php_escapes_them() {
+    let golden = include_str!("../../tests/golden/privacy-requests-escape.tsv");
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let requests = if f[1].starts_with("export") {
+            Requests::Export
+        } else {
+            Requests::Erase
+        };
+        let role = Role(Box::leak(format!("{}:{}", f[0], f[2]).into_boxed_str()));
+        let path = format!("/hs-admin/{}", f[1].trim_end_matches(".php"));
+        let canonical = format!("{SITE}{path}");
+        let request = request(&canonical, &path, &BROWSER);
+        let Some(Answer::Page(page)) =
+            privacy_requests(&role, requests, &RequestsArgs::default(), &request)
+        else {
+            panic!("{}", f[1]);
+        };
+        let ours = fragments(&page, &[("<tr id=\"request-", "</tr>")]);
+        assert!(
+            ours.contains("done&lt;b&gt;&amp;&lt;/b&gt;&quot;&#039;@"),
+            "{}",
+            f[1]
+        );
+        let php = hs_admin_page(&String::from_utf8(unhex(f[3])).unwrap());
+        assert!(ours == php, "{}: {}", f[1], first_difference(&php, &ours));
+    }
+    assert_eq!(golden.lines().count(), 2);
 }
 
 /// A pending request older than a day, which PHP marks failed as the list

@@ -151,7 +151,7 @@ fn matches_php() {
         failures.len(),
         failures[..failures.len().min(3)].join("\n")
     );
-    assert_eq!(golden.lines().count(), 224);
+    assert_eq!(golden.lines().count(), 232);
 }
 
 /// Terms whose parents are missing or loop, as only inconsistent data

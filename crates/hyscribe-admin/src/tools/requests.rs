@@ -3,7 +3,7 @@
 //! `WP_Privacy_Requests_Table` and its export and erasure lists: the views,
 //! the query of `prepare_items()` and the rows.
 
-use hyscribe_kses::{esc_attr, esc_url};
+use hyscribe_kses::{esc_attr, esc_html, esc_url};
 use hyscribe_model::{Post, PostQuery, StatusFilter};
 use hyscribe_phpser::{Value, add_query_arg};
 use hyscribe_render::date::{Zone, format, format_unix, human_time_diff};
@@ -299,8 +299,9 @@ fn column_email(site: &dyn ToolsSite, requests: Requests, file: &str, item: &Pos
     }
     let mailto = esc_url(format!("mailto:{email}").as_bytes());
     format!(
-        "<a href=\"{}\">{email}</a> {}<button type=\"button\" class=\"toggle-row\"><span class=\"screen-reader-text\">Show more details</span></button>",
+        "<a href=\"{}\">{}</a> {}<button type=\"button\" class=\"toggle-row\"><span class=\"screen-reader-text\">Show more details</span></button>",
         text(&mailto),
+        esc_html(&item.title),
         row_actions(&actions, false)
     )
 }
@@ -374,7 +375,7 @@ pub(super) fn rows(
         let (_, label) = PRIVACY_STATI
             .iter()
             .find(|(status, _)| *status == item.status)?;
-        let email = text(&item.title);
+        let email = esc_html(&item.title);
         out.push_str(&format!(
             "<tr id=\"request-{id}\" class=\"status-{}\">",
             esc_attr(item.status.as_bytes())
@@ -402,7 +403,7 @@ pub(super) fn rows(
             if column.primary {
                 out.push_str(&format!(
                     "<th class='{key} column-{key} has-row-actions column-primary{hidden}' data-colname=\"{label_text}\" scope=\"row\" aria-label=\"{}\">{cell}</th>",
-                    esc_attr(email.as_bytes())
+                    esc_attr(&item.title)
                 ));
             } else {
                 out.push_str(&format!(

@@ -164,7 +164,7 @@ fn matches_php() {
         failures.len(),
         failures[..failures.len().min(3)].join("\n")
     );
-    assert_eq!(golden.lines().count(), 2365);
+    assert_eq!(golden.lines().count(), 2509);
 }
 
 /// A held comment shows only to its author, from the link

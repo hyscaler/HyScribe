@@ -133,8 +133,11 @@ fn delimiter_syntax() {
         names("<!-- wp:my-plugin/block_1 /-->"),
         one("my-plugin/block_1")
     );
-    assert_eq!(names("<!--\twp:a\x0b/-->"), one("core/a"));
+    assert_eq!(names("<!--\twp:a\x0c/-->"), one("core/a"));
     for not_a_block in [
+        "<!--\x0bwp:a /-->",
+        "<!-- wp:a\x0b/-->",
+        "<!-- wp:a {}\x0b/-->",
         "<!--wp:a /-->",
         "<!-- wp:A /-->",
         "<!-- wp: a /-->",

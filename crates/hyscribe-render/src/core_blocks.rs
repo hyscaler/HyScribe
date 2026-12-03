@@ -352,6 +352,8 @@ fn comment_date(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
             date::format(&String::from_utf8_lossy(&site_format), &comment.date, zone).into_bytes()
         }
     };
+    // Escaped as WordPress 7.1.5 escapes it.
+    date = esc_html(&date).into_bytes();
     if block.attribute("isLink").is_some_and(|v| !v.is_empty()) {
         date = [
             &b"<a href=\""[..],
@@ -849,7 +851,7 @@ fn post_navigation_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let mut label = Vec::new();
     if let Some(given) = block.attribute("label").filter(|v| !v.is_empty()) {
         label = given.to_php_string();
-        link = label.clone();
+        link = wp_kses_post(&label, &upload_host);
     }
     if block.attribute("showTitle").is_some_and(|v| !v.is_empty()) {
         if block.attribute("linkLabel").is_none_or(Value::is_empty) {

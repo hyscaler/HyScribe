@@ -211,6 +211,7 @@ pub(super) fn activate<'a>(
             {
                 return Err(Stop::Died(Answer::Died(NO_ACCOUNT)));
             }
+            site.account_made(id);
         }
         let approved = marked.and_then(|()| installed::approve(&extension));
         approved.map_err(|_| Error::Refused(UNAPPROVED))?;

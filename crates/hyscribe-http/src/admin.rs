@@ -220,6 +220,9 @@ struct Admin<'a> {
     grace: bool,
     /// The files an action deletes once it is committed.
     files: RefCell<Vec<(Vec<u8>, Vec<u8>)>>,
+    /// The extensions whose database accounts an action made, dropped
+    /// unless it is committed (ADR 0025).
+    made: RefCell<Vec<String>>,
 }
 
 impl<'a> Admin<'a> {
@@ -254,6 +257,7 @@ impl<'a> Admin<'a> {
             grace: false,
             outbox: crate::mail::Outbox::new(Arc::clone(&site.mailer)),
             files: RefCell::default(),
+            made: RefCell::default(),
         }
     }
 

@@ -2056,14 +2056,20 @@ fn plugin_delete_drops_the_account() {
     let name = runtime.block_on(async {
         let writer = hyscribe_db::Writer::open(&root, Mode::Primary).await;
         let accounts = writer.unwrap().unwrap().accounts(&root).await.unwrap();
-        let granted = accounts.grant("hyscribe-test", Ok("p".into()), (&[], &posts, &[]));
+        let read = hyscribe_db::Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: false,
+        };
+        let granted = accounts.grant("hyscribe-test", Ok("first-pw".into()), read);
         granted.await.unwrap();
         accounts.name("hyscribe-test")
     });
     let logs_in = || {
         let account = hyscribe_config::Database {
             user: name.clone(),
-            password: hyscribe_config::Secret::new("p"),
+            password: hyscribe_config::Secret::new("first-pw-aA1"),
             ..root.clone()
         };
         runtime.block_on(hyscribe_db::Db::connect(&account)).is_ok()

@@ -1178,9 +1178,14 @@ pub(crate) async fn account(
     }
     let password = hyscribe_auth::generate_password(64, false);
     let listed = |list: &BTreeSet<String>| list.iter().cloned().collect::<Vec<_>>();
-    let lists = [&tables.own, &tables.read, &tables.write].map(listed);
-    let [own, read, write] = &lists;
-    let granted = accounts.grant(id, password, (own, read, write));
+    let [own, read, write] = [&tables.own, &tables.read, &tables.write].map(listed);
+    let granted = hyscribe_db::Granted {
+        own: &own,
+        read: &read,
+        write: &write,
+        personal: tables.personal,
+    };
+    let granted = accounts.grant(id, password, granted);
     granted.await.map_err(failed)
 }
 

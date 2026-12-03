@@ -96,6 +96,9 @@ pub(crate) enum Access {
     /// An extension's own account (ADR 0025): a writer's session, at most
     /// two connections, each closed after a minute idle.
     Account,
+    /// The one connection that sends an extension account's `KILL QUERY`,
+    /// so a full [`Access::Account`] pool cannot keep the watchdog waiting.
+    Watchdog,
 }
 
 /// `wpdb::set_sql_mode()`'s statement, as a literal, so another can follow
@@ -198,11 +201,12 @@ impl Dialect for MySql {
             .max_connections(match access {
                 Access::Install => 1,
                 Access::Account => 2,
+                Access::Watchdog => 1,
                 _ => 8,
             })
             // Ten minutes, `sqlx`'s default, but for an account's pool.
             .idle_timeout(std::time::Duration::from_secs(match access {
-                Access::Account => 60,
+                Access::Account | Access::Watchdog => 60,
                 _ => 600,
             }))
             // Report an unreachable database soon instead of retrying for 30s.
@@ -212,7 +216,7 @@ impl Dialect for MySql {
                     // `raw_sql()`, which takes the install session's two statements.
                     let set = conn.execute(sqlx::raw_sql(match access {
                         Access::Read => READ_SESSION,
-                        Access::Write | Access::Account => WORDPRESS_SQL_MODE,
+                        Access::Write | Access::Account | Access::Watchdog => WORDPRESS_SQL_MODE,
                         Access::Install => INSTALL_SESSION,
                     }));
                     let set = set.await;

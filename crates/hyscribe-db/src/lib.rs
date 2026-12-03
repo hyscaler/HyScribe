@@ -297,6 +297,9 @@ fn post(row: &Row) -> Result<Post, DbError> {
 pub struct Db {
     pool: sqlx::Pool<Backend>,
     prefix: Prefix,
+    /// Where a statement past its time is killed from: `pool` itself, or an
+    /// extension account's watchdog connection (ADR 0025).
+    killer: sqlx::Pool<Backend>,
 }
 
 impl Db {
@@ -306,6 +309,7 @@ impl Db {
             .await
             .map_err(db_error)?;
         Ok(Db {
+            killer: pool.clone(),
             pool,
             prefix: config.prefix.clone(),
         })
@@ -2623,7 +2627,7 @@ mod people;
 mod statement;
 mod write;
 
-pub use accounts::Accounts;
+pub use accounts::{Accounts, Granted};
 pub use install::{Installer, Rows};
 pub use statement::Column;
 pub use write::{

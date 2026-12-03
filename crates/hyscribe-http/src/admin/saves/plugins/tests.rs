@@ -2458,7 +2458,10 @@ async fn the_extension_s_account_holds_its_grants() {
     let grants = async || {
         let granted = format!(
             "SELECT TABLE_NAME, PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES \
-             WHERE GRANTEE = '''{name}''@''%''' ORDER BY 1, 2"
+             WHERE GRANTEE = '''{name}''@''%''' UNION ALL SELECT TABLE_NAME, \
+             CONCAT(PRIVILEGE_TYPE, ' of ', COUNT(*), ' columns') \
+             FROM information_schema.COLUMN_PRIVILEGES WHERE GRANTEE = '''{name}''@''%''' \
+             GROUP BY TABLE_NAME, PRIVILEGE_TYPE ORDER BY 1, 2"
         );
         let rows = rows_of(&root, &granted).await;
         let row = |row: &Vec<Option<String>>| row.iter().flatten().cloned().collect::<Vec<_>>();
@@ -2469,9 +2472,10 @@ async fn the_extension_s_account_holds_its_grants() {
     };
     // `ext_fields`, written, is not there yet.
     let own = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"];
-    let mut whole = vec!["wp_comments SELECT".to_string()];
+    // Without `[database] personal`, all but the personal columns.
+    let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
     whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
-    whole.push("wp_posts SELECT".to_string());
+    whole.push("wp_posts SELECT of 22 columns".to_string());
 
     assert_eq!(location(&act(&site, "activate").await), done("activate"));
     assert!(exists().await);
@@ -2529,6 +2533,14 @@ async fn the_extension_s_account_holds_its_grants() {
     assert_eq!(unmade, "");
     site = std::sync::Arc::new(reloaded);
     assert!(!exists().await);
+    // An activation that fails after making the account drops it.
+    let approval = folder.join(APPROVED);
+    let _ = std::fs::remove_file(&approval);
+    std::fs::create_dir(&approval).unwrap();
+    let failed = act(&site, "activate").await;
+    assert_ne!(failed.status(), 302);
+    assert!(!exists().await);
+    std::fs::remove_dir(&approval).unwrap();
     // Accounts that cannot log in: the activation stops, and a start leaves
     // the extension's statements failing.
     let unreachable = hyscribe_config::Database {

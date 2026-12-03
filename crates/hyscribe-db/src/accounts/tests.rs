@@ -45,6 +45,24 @@ fn secret(password: &str) -> Secret {
     Secret::new(password)
 }
 
+/// One test at a time makes accounts: one turns a password policy and the
+/// general log on for the whole server.
+static SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A password as the caller draws it.
+fn drawn(password: &str) -> std::io::Result<String> {
+    Ok(password.to_string())
+}
+
+fn granted<'a>(own: &'a [String], read: &'a [String], write: &'a [String]) -> Granted<'a> {
+    Granted {
+        own,
+        read,
+        write,
+        personal: false,
+    }
+}
+
 /// `sql` as the account answers it, the checker passed by.
 async fn unchecked(db: &Db, sql: &str) -> Result<Answer, Unanswered> {
     db.unchecked((sql, &[]), BOUNDS).await
@@ -69,18 +87,19 @@ async fn as_root(accounts: &Accounts, sql: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_main_account_must_create_users_and_grant_on_the_database() {
+    let _server = SERVER.lock().await;
     let admin = rooted().await;
     let fixture = fixture_config();
     let wordpress = writer(&fixture).await.accounts(&fixture).await;
     assert!(wordpress.is_none());
     as_root(
         &admin,
-        "CREATE USER hs_t_nogrant@'%' IDENTIFIED BY 'x'; \
+        "CREATE USER hs_t_nogrant@'%' IDENTIFIED BY 'Strong-pw-1'; \
          GRANT CREATE USER ON *.* TO hs_t_nogrant@'%'; \
          GRANT ALL ON wordpress.* TO hs_t_nogrant@'%'; \
-         CREATE USER hs_t_nocreate@'%' IDENTIFIED BY 'x'; \
+         CREATE USER hs_t_nocreate@'%' IDENTIFIED BY 'Strong-pw-1'; \
          GRANT ALL ON wordpress.* TO hs_t_nocreate@'%' WITH GRANT OPTION; \
-         CREATE USER hs_t_may@'%' IDENTIFIED BY 'x'; \
+         CREATE USER hs_t_may@'%' IDENTIFIED BY 'Strong-pw-1'; \
          GRANT CREATE USER ON *.* TO hs_t_may@'%'; \
          GRANT SELECT, INSERT, UPDATE, DELETE ON wordpress.* TO hs_t_may@'%' WITH GRANT OPTION",
     )
@@ -88,7 +107,7 @@ async fn the_main_account_must_create_users_and_grant_on_the_database() {
     let detected = async |user: &str| {
         let config = Database {
             user: user.into(),
-            password: secret("x"),
+            password: secret("Strong-pw-1"),
             ..fixture_config()
         };
         writer(&config).await.accounts(&config).await
@@ -113,10 +132,11 @@ async fn the_main_account_must_create_users_and_grant_on_the_database() {
 /// files; what it was granted it reads, also through the checker.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_refuses_what_the_account_was_not_granted() {
+    let _server = SERVER.lock().await;
     let accounts = rooted().await;
     let (own, read) = (names(&["hsx_own"]), names(&["posts", "users", "hsx_later"]));
     let granted = accounts
-        .grant("proof", Ok("p1".to_string()), (&own, &read, &[]))
+        .grant("proof", drawn("p1-drawn"), granted(&own, &read, &[]))
         .await;
     granted.unwrap();
     let name = accounts.name("proof");
@@ -129,6 +149,10 @@ async fn the_server_refuses_what_the_account_was_not_granted() {
         .bind(&grantee);
     let mut listed = listed.fetch_all(&accounts.pool).await.unwrap();
     listed.sort();
+    let of = |table: &str| listed.iter().filter(|line| line.starts_with(table)).count();
+    let own = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"];
+    let own = own.map(|privilege| format!("wp_hsx_own {privilege}"));
+    assert_eq!(listed.get(..5), Some(own.as_slice()));
     let users = [
         "ID",
         "display_name",
@@ -137,20 +161,22 @@ async fn the_server_refuses_what_the_account_was_not_granted() {
         "user_registered",
         "user_url",
     ];
-    let mut expected: Vec<String> = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"]
-        .map(|privilege| format!("wp_hsx_own {privilege}"))
-        .into();
-    expected.push("wp_posts SELECT".into());
-    expected.extend(users.map(|column| format!("wp_users.{column} SELECT")));
-    assert_eq!(listed, expected);
+    let users = users.map(|column| format!("wp_users.{column} SELECT"));
+    assert_eq!(listed.get(listed.len() - 6..), Some(users.as_slice()));
+    // `posts` by its 22 columns but `post_password`.
+    assert_eq!((of("wp_posts."), of("wp_posts ")), (22, 0));
+    assert!(listed.contains(&"wp_posts.post_title SELECT".to_string()));
+    assert_eq!(listed.len(), 5 + 22 + 6);
     let db = accounts.db("proof").unwrap();
-    let count = unchecked(&db, "SELECT COUNT(*) > 0 FROM wp_posts").await;
+    let count = unchecked(&db, "SELECT COUNT(ID) > 0 FROM wp_posts").await;
     assert_eq!(count.unwrap().rows, [[Some(b"1".to_vec())]]);
     let user = unchecked(&db, "SELECT ID, user_login FROM wp_users WHERE ID = 1").await;
     let user = user.unwrap().rows;
     assert_eq!(user, [[Some(b"1".to_vec()), Some(b"admin".to_vec())]]);
     for sql in [
         "SELECT user_pass FROM wp_users",
+        "SELECT post_password FROM wp_posts",
+        "SELECT * FROM wp_posts",
         "SELECT * FROM wp_users",
         "SELECT ID FROM wp_users WHERE user_email LIKE '%a%'",
         "SELECT option_value FROM wp_options WHERE option_name = 'auth_key'",
@@ -184,12 +210,13 @@ async fn the_server_refuses_what_the_account_was_not_granted() {
 /// closed and the old password no longer logs in.
 #[tokio::test(flavor = "multi_thread")]
 async fn accounts_follow_activation_approval_deactivation_and_restarts() {
+    let _server = SERVER.lock().await;
     let accounts = rooted().await;
     let name = accounts.name("life");
     let posts = names(&["posts"]);
     let update = "UPDATE wp_posts SET post_title = post_title WHERE ID = 0";
     accounts
-        .grant("life", Ok("p1".to_string()), (&[], &posts, &[]))
+        .grant("life", drawn("p1-drawn"), granted(&[], &posts, &[]))
         .await
         .unwrap();
     assert!(exists(&accounts, &name).await);
@@ -200,7 +227,7 @@ async fn accounts_follow_activation_approval_deactivation_and_restarts() {
     assert_eq!(idle, Some(Duration::from_secs(60)));
     // A changed grant, approved.
     accounts
-        .grant("life", Ok("p2".to_string()), (&[], &[], &posts))
+        .grant("life", drawn("p2-drawn"), granted(&[], &[], &posts))
         .await
         .unwrap();
     let second = accounts.db("life").unwrap();
@@ -209,12 +236,12 @@ async fn accounts_follow_activation_approval_deactivation_and_restarts() {
     // A restart makes it again with a password of its own.
     let restarted = rooted().await;
     restarted
-        .grant("life", Ok("p3".to_string()), (&[], &posts, &[]))
+        .grant("life", drawn("p3-drawn"), granted(&[], &posts, &[]))
         .await
         .unwrap();
     let old = Database {
         user: name.clone(),
-        password: secret("p2"),
+        password: secret("p2-drawn-aA1"),
         read_user: None,
         ..fixture_config()
     };
@@ -230,10 +257,11 @@ async fn accounts_follow_activation_approval_deactivation_and_restarts() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grant_that_fails_leaves_no_account() {
+    let _server = SERVER.lock().await;
     let accounts = rooted().await;
     let long = names(&[&"x".repeat(70)]);
     let failed = accounts
-        .grant("fails", Ok("p".to_string()), (&[], &long, &[]))
+        .grant("fails", drawn("p-drawn"), granted(&[], &long, &[]))
         .await;
     assert!(failed.is_err());
     assert!(accounts.db("fails").is_none());
@@ -242,16 +270,19 @@ async fn a_grant_that_fails_leaves_no_account() {
         pool: accounts.pool.clone(),
         config: Database { port: 1, ..root() },
         host: accounts.host.clone(),
+        mariadb: accounts.mariadb,
         pools: Mutex::default(),
     };
     let posts = names(&["posts"]);
     let refused = unreachable
-        .grant("unreached", Ok("p".to_string()), (&[], &posts, &[]))
+        .grant("unreached", drawn("p-drawn"), granted(&[], &posts, &[]))
         .await;
     assert!(refused.is_err());
     assert!(!exists(&accounts, &accounts.name("unreached")).await);
     let undrawn = Err(std::io::Error::other("no randomness"));
-    let undrawn = accounts.grant("undrawn", undrawn, (&[], &posts, &[])).await;
+    let undrawn = accounts
+        .grant("undrawn", undrawn, granted(&[], &posts, &[]))
+        .await;
     assert_eq!(undrawn.unwrap_err().to_string(), "no randomness");
     let mut conn = accounts.pool.acquire().await.unwrap();
     let unbound = accounts
@@ -260,8 +291,8 @@ async fn a_grant_that_fails_leaves_no_account() {
     assert!(unbound.is_err());
     let _ = sqlx::Connection::close(conn.detach()).await;
     assert_eq!(number(&sqlx::Error::PoolClosed), None);
-    assert!(unreachable.logging_in(Ok("p".into())).await.is_none());
-    let probed = rooted().await.logging_in(Ok("p".into())).await.unwrap();
+    assert!(unreachable.logging_in(drawn("probe")).await.is_none());
+    let probed = rooted().await.logging_in(drawn("probe")).await.unwrap();
     assert!(!exists(&probed, &probed.name("")).await);
     let closed = rooted().await;
     closed.pool.close().await;
@@ -271,6 +302,7 @@ async fn a_grant_that_fails_leaves_no_account() {
 /// Names differ by site and extension and never show a password.
 #[tokio::test(flavor = "multi_thread")]
 async fn names_are_the_site_s_and_the_extension_s() {
+    let _server = SERVER.lock().await;
     let accounts = rooted().await;
     let name = accounts.name("hyscribe-test");
     assert_eq!(name.len(), 24);
@@ -286,6 +318,7 @@ async fn names_are_the_site_s_and_the_extension_s() {
         pool: accounts.pool.clone(),
         config,
         host: accounts.host.clone(),
+        mariadb: accounts.mariadb,
         pools: Mutex::default(),
     };
     let database = other(Database {
@@ -301,9 +334,174 @@ async fn names_are_the_site_s_and_the_extension_s() {
     let posts = names(&["posts"]);
     let password = "a-password-never-shown";
     accounts
-        .grant("shown", Ok(password.to_string()), (&[], &posts, &[]))
+        .grant("shown", drawn(password), granted(&[], &posts, &[]))
         .await
         .unwrap();
     assert!(!format!("{accounts:?}").contains(password));
     accounts.remove("shown").await.unwrap();
+}
+
+/// Without `[database] personal`, the commenters' email, address and
+/// browser and the posts' passwords are refused at the server, read or
+/// written; with it, they are read.
+#[tokio::test(flavor = "multi_thread")]
+async fn personal_columns_need_the_personal_grant() {
+    let _server = SERVER.lock().await;
+    let accounts = rooted().await;
+    let (comments, posts) = (names(&["comments"]), names(&["posts"]));
+    let without = granted(&[], &comments, &posts);
+    accounts
+        .grant("plain", drawn("plain-drawn"), without)
+        .await
+        .unwrap();
+    let db = accounts.db("plain").unwrap();
+    for sql in [
+        "SELECT comment_author_email FROM wp_comments",
+        "SELECT comment_author_IP FROM wp_comments",
+        "SELECT comment_agent FROM wp_comments",
+        "SELECT * FROM wp_comments",
+        "SELECT post_password FROM wp_posts",
+        "UPDATE wp_posts SET post_title = post_password WHERE ID = 0",
+    ] {
+        assert!(refused(&db, sql).await, "{sql}");
+    }
+    let read = unchecked(
+        &db,
+        "SELECT comment_author FROM wp_comments WHERE comment_ID = 1",
+    );
+    assert_eq!(
+        read.await.unwrap().rows,
+        [[Some(b"A WordPress Commenter".to_vec())]]
+    );
+    let written = "UPDATE wp_posts SET post_title = post_title WHERE ID = 0";
+    assert_eq!(unchecked(&db, written).await.unwrap().rows_affected, 0);
+    let with = Granted {
+        personal: true,
+        ..without
+    };
+    accounts
+        .grant("plain", drawn("plain-drawn"), with)
+        .await
+        .unwrap();
+    let db = accounts.db("plain").unwrap();
+    let email = unchecked(
+        &db,
+        "SELECT comment_author_email FROM wp_comments WHERE comment_ID = 1",
+    );
+    assert_eq!(
+        email.await.unwrap().rows,
+        [[Some(b"wapuu@wordpress.example".to_vec())]]
+    );
+    accounts.remove("plain").await.unwrap();
+}
+
+/// Two slow statements fill an account's pool of two; each is still killed
+/// at its time from the account's watchdog connection, which matters on
+/// MySQL, where no server limit ends them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_pool_s_statements_are_killed_at_their_time() {
+    let _server = SERVER.lock().await;
+    let accounts = rooted().await;
+    let posts = names(&["posts"]);
+    accounts
+        .grant("full", drawn("full-drawn"), granted(&[], &posts, &[]))
+        .await
+        .unwrap();
+    let db = accounts.db("full").unwrap();
+    let bounds = Bounds {
+        time: Duration::from_millis(300),
+        ..BOUNDS
+    };
+    let slow = || db.unchecked(("SELECT SLEEP(20)", &[]), bounds);
+    let began = std::time::Instant::now();
+    let (first, second) = tokio::join!(slow(), slow());
+    assert_eq!(
+        (first, second),
+        (Err(Unanswered::TimedOut), Err(Unanswered::TimedOut))
+    );
+    let name = accounts.name("full");
+    let running = "SELECT COUNT(*) FROM information_schema.PROCESSLIST \
+         WHERE USER = ? AND INFO LIKE 'SELECT SLEEP%'";
+    let mut left = 1;
+    for _ in 0..20 {
+        let count = sqlx::query_scalar::<_, i64>(running).bind(&name);
+        left = count.fetch_one(&accounts.pool).await.unwrap();
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(left, 0);
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    accounts.remove("full").await.unwrap();
+}
+
+/// The server's password policy (MySQL's `validate_password`, MariaDB's
+/// `simple_password_check`, each refused by the other engine) takes the
+/// passwords drawn, and the general log holds none of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn passwords_meet_the_policy_and_stay_out_of_the_general_log() {
+    let _server = SERVER.lock().await;
+    let accounts = rooted().await;
+    let quietly = async |sql: &str| {
+        let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()));
+        let _ = accounts.pool.execute(sql).await;
+    };
+    let output = "SELECT @@GLOBAL.log_output";
+    let output: String = sqlx::query_scalar(output)
+        .fetch_one(&accounts.pool)
+        .await
+        .unwrap();
+    quietly("INSTALL COMPONENT 'file://component_validate_password'").await;
+    quietly("INSTALL SONAME 'simple_password_check'").await;
+    as_root(
+        &accounts,
+        "SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 1",
+    )
+    .await;
+    let posts = names(&["posts"]);
+    let password = "logged0nowhere";
+    let made = accounts
+        .grant("policed", drawn(password), granted(&[], &posts, &[]))
+        .await;
+    // Off before the count, whose own text names the password.
+    as_root(&accounts, "SET GLOBAL general_log = 0").await;
+    let logged = "SELECT COUNT(*) FROM mysql.general_log WHERE argument LIKE ?";
+    let logged = sqlx::query_scalar::<_, i64>(logged).bind(format!("%{password}%"));
+    let logged = logged.fetch_one(&accounts.pool).await.unwrap();
+    let restore = format!("SET GLOBAL log_output = '{output}'; TRUNCATE mysql.general_log");
+    as_root(&accounts, &restore).await;
+    quietly("UNINSTALL COMPONENT 'file://component_validate_password'").await;
+    quietly("UNINSTALL SONAME 'simple_password_check'").await;
+    // MariaDB's strict password validation refuses a hash it cannot check.
+    assert_eq!(made.is_ok(), !accounts.mariadb, "{made:?}");
+    assert_eq!(logged, 0);
+    accounts.remove("policed").await.unwrap();
+    // The password itself, as MySQL is sent it, makes an account on MariaDB too.
+    let plain = Accounts {
+        pool: accounts.pool.clone(),
+        config: root(),
+        host: accounts.host.clone(),
+        mariadb: false,
+        pools: Mutex::default(),
+    };
+    plain
+        .grant("sent", drawn("sent-drawn"), granted(&[], &posts, &[]))
+        .await
+        .unwrap();
+    assert!(
+        unchecked(&plain.db("sent").unwrap(), "SELECT ID FROM wp_posts")
+            .await
+            .is_ok()
+    );
+    plain.remove("sent").await.unwrap();
+    let quoted = accounts
+        .grant("quoted", drawn("it's"), granted(&[], &posts, &[]))
+        .await;
+    assert!(quoted.is_err());
+    assert!(!exists(&accounts, &accounts.name("quoted")).await);
 }

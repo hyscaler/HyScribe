@@ -97,7 +97,9 @@ async fn limit(conn: &mut Connection, seconds: f64) {
 /// text, since MySQL's answer to preparing `KILL ?` is one sqlx cannot read.
 async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
     let kill = sqlx::AssertSqlSafe(format!("KILL QUERY {id}"));
-    let _ = sqlx::raw_sql(kill).execute(pool).await;
+    if let Err(err) = sqlx::raw_sql(kill).execute(pool).await {
+        eprintln!("an extension's statement past its time was not killed: {err}");
+    }
 }
 
 /// Reads the answer of `sql` with `params` bound, killing it through `pool`
@@ -357,7 +359,7 @@ impl Db {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = match self.pool.acquire().await {
-            Ok(mut conn) => run(&mut conn, &self.pool, statement, bounds).await,
+            Ok(mut conn) => run(&mut conn, &self.killer, statement, bounds).await,
             Err(err) => Err(unanswered(err)),
         };
         ran.map_err(alone)

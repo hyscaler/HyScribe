@@ -13,6 +13,8 @@ use hyscribe_config::{Database, Secret};
 use sha2::{Digest, Sha256};
 use sqlx::{Executor, Row as _};
 
+use hyscribe_sqlcheck::PERSONAL;
+
 use crate::dialect::{Access, Dialect};
 use crate::{Backend, Connection, Db, DbError, Engine, Writer, db_error};
 
@@ -21,8 +23,8 @@ use crate::{Backend, Connection, Db, DbError, Engine, Writer, db_error};
 const PASSED_ON: [&str; 4] = ["SELECT", "INSERT", "UPDATE", "DELETE"];
 
 /// The main account's host part, which its extensions' accounts take, so
-/// they connect from where it does.
-const HOST: &str = "SELECT SUBSTRING_INDEX(CURRENT_USER(), '@', -1)";
+/// they connect from where it does, and the server's version.
+const HOST: &str = "SELECT SUBSTRING_INDEX(CURRENT_USER(), '@', -1), VERSION()";
 
 /// The main account's privileges, global and on the site's database, each
 /// with whether it may grant it.
@@ -38,8 +40,6 @@ const HELD: &str = "SELECT p.PRIVILEGE_TYPE, p.IS_GRANTABLE FROM (\
 // `QUOTE()` makes a literal of a bound value and a table name goes in
 // backticks, doubled inside. No value is in the text this process sends.
 const DROP: &str = "SET @hs_account = CONCAT('DROP USER IF EXISTS ', QUOTE(?), '@', QUOTE(?))";
-const CREATE: &str = "SET @hs_account = CONCAT('CREATE USER ', QUOTE(?), '@', QUOTE(?), \
-     ' IDENTIFIED BY ', QUOTE(?))";
 const READ: &str = "SET @hs_account = CONCAT('GRANT SELECT ON `', REPLACE(?, '`', '``'), \
      '` TO ', QUOTE(?), '@', QUOTE(?))";
 const WRITE: &str = "SET @hs_account = CONCAT('GRANT SELECT, INSERT, UPDATE, DELETE ON `', \
@@ -49,6 +49,18 @@ const WRITE: &str = "SET @hs_account = CONCAT('GRANT SELECT, INSERT, UPDATE, DEL
 /// table alone.
 const OWN: &str = "SET @hs_account = CONCAT('GRANT SELECT, INSERT, UPDATE, DELETE, CREATE ON `', \
      REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?))";
+/// A table with [`PERSONAL`] columns, without `[database] personal`: its
+/// other columns, listed by the server.
+const READ_COLUMNS: &str = "SET @hs_account = (SELECT CONCAT('GRANT SELECT (', \
+     GROUP_CONCAT(CONCAT('`', REPLACE(COLUMN_NAME, '`', '``'), '`') ORDER BY ORDINAL_POSITION), \
+     ') ON `', REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?)) \
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
+     AND COLUMN_NAME NOT IN (?, ?, ?))";
+const WRITE_COLUMNS: &str = "SET @hs_account = (SELECT CONCAT('GRANT SELECT (', \
+     GROUP_CONCAT(CONCAT('`', REPLACE(COLUMN_NAME, '`', '``'), '`') ORDER BY ORDINAL_POSITION), \
+     '), INSERT, UPDATE, DELETE ON `', REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?)) \
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
+     AND COLUMN_NAME NOT IN (?, ?, ?))";
 /// `users` is read by its columns that are never secret: no password hash,
 /// reset key, email or status.
 const USERS: &str = "SET @hs_account = CONCAT('GRANT SELECT \
@@ -60,6 +72,41 @@ const RUN: &str = "PREPARE hs_account FROM @hs_account; EXECUTE hs_account; \
 /// The server's error for a table that is not there.
 const NO_SUCH_TABLE: u16 = 1146;
 
+/// Added to each password drawn, so it has the upper and lower case
+/// letter, digit and other character MySQL's `validate_password` and
+/// MariaDB's `simple_password_check` ask for.
+const CLASSES: &str = "-aA1";
+
+/// What an extension's `[database]` grant gives, table names without the
+/// prefix.
+#[derive(Clone, Copy, Debug)]
+pub struct Granted<'a> {
+    /// `own`: granted [`OWN`].
+    pub own: &'a [String],
+    /// `read`: `SELECT`.
+    pub read: &'a [String],
+    /// `write`: `SELECT`, `INSERT`, `UPDATE` and `DELETE`.
+    pub write: &'a [String],
+    /// `personal`: without it, `SELECT` leaves out the [`PERSONAL`] columns.
+    pub personal: bool,
+}
+
+/// `text` as a string literal, where it holds only characters that need no
+/// escaping: an account name, a host part or a password HyScribe drew.
+fn literal(text: &str) -> Option<String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._%:/*-".contains(c);
+    text.chars().all(plain).then(|| format!("'{text}'"))
+}
+
+/// One statement making an account: one the server writes from bound
+/// values, or `CREATE USER`, written here from [`literal`]s, so the
+/// password reaches the server only inside the statement it hides in its
+/// logs.
+enum Step {
+    Written(&'static str, Vec<String>),
+    Create(String),
+}
+
 /// The extensions' accounts of one site, and a pool for each.
 #[derive(Debug)]
 pub struct Accounts {
@@ -68,6 +115,9 @@ pub struct Accounts {
     config: Database,
     /// The main account's host part.
     host: String,
+    /// MariaDB, which writes `CREATE USER ... IDENTIFIED BY` to its general
+    /// log as it was sent, where MySQL hides the password.
+    mariadb: bool,
     pools: Mutex<BTreeMap<String, Db>>,
 }
 
@@ -84,6 +134,7 @@ impl Writer {
         let (Ok(host), Ok(held)) = (host, held) else {
             return None;
         };
+        let mariadb = String::from_utf8_lossy(&text(&host, 1)).contains("MariaDB");
         let host = String::from_utf8_lossy(&text(&host, 0)).into_owned();
         let held: Vec<(Vec<u8>, Vec<u8>)> = held
             .iter()
@@ -99,6 +150,7 @@ impl Writer {
             pool: self.pool.clone(),
             config: config.clone(),
             host,
+            mariadb,
             pools: Mutex::default(),
         })
     }
@@ -121,7 +173,13 @@ impl Accounts {
     pub async fn logging_in(self, probe: std::io::Result<String>) -> Option<Accounts> {
         // No extension has an empty id; every site has `posts`.
         let posts = ["posts".to_string()];
-        let logs_in = self.grant("", probe, (&[], &posts, &[])).await;
+        let probed = Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: true,
+        };
+        let logs_in = self.grant("", probe, probed).await;
         let _ = self.remove("").await;
         logs_in.ok().map(|()| self)
     }
@@ -132,10 +190,8 @@ impl Accounts {
     }
 
     /// Makes the extension `id`'s account again with `password` (drawn by
-    /// the caller, so a failed draw makes none), granted
-    /// [`OWN`] on the tables `own` names, `SELECT` on those `read` names
-    /// and `SELECT`, `INSERT`, `UPDATE` and `DELETE` on those `write` names,
-    /// all without the prefix, and nothing else; the account it had is
+    /// the caller, so a failed draw makes none, with [`CLASSES`] added),
+    /// granted what `granted` gives and nothing else; the account it had is
     /// closed and dropped first. A table read or written that is not there
     /// yet is granted at the next start or activation. On a failure it has
     /// none.
@@ -143,33 +199,36 @@ impl Accounts {
         &self,
         id: &str,
         password: std::io::Result<String>,
-        (own, read, write): (&[String], &[String], &[String]),
+        granted: Granted<'_>,
     ) -> Result<(), DbError> {
         let name = self.name(id);
         self.close(id).await;
-        let password = Secret::new(password.map_err(|err| DbError(err.to_string()))?);
+        let password = password.map_err(|err| DbError(err.to_string()))?;
+        let password = Secret::new(format!("{password}{CLASSES}"));
+        // MariaDB takes the `mysql_native_password` hash, so only that is logged.
+        let identified = match self.mariadb {
+            true => format!("*{}", native(password.expose())),
+            false => password.expose().to_string(),
+        };
+        let account = [&name, &self.host, &identified].map(|text| literal(text));
+        let [Some(user), Some(host), Some(secret)] = account else {
+            return Err(DbError("an account name, host or password to quote".into()));
+        };
+        let by = if self.mariadb { "BY PASSWORD" } else { "BY" };
+        let create = format!("CREATE USER {user}@{host} IDENTIFIED {by} {secret}");
         let made = self.on_own(async |conn| {
-            let prefix = self.config.prefix.as_str();
-            let read = read.iter().map(|table| match table.as_str() {
-                "users" => (table, USERS),
-                _ => (table, READ),
-            });
-            let tables = own.iter().map(|table| (table, OWN)).chain(read);
-            let tables = tables.chain(write.iter().map(|table| (table, WRITE)));
-            let account = vec![name.clone(), self.host.clone()];
-            let grants = tables.map(|(table, grant)| {
-                let table = vec![format!("{prefix}{table}")];
-                (grant, [table, account.clone()].concat())
-            });
-            let password = vec![password.expose().to_string()];
-            let made = [
-                (DROP, account.clone()),
-                (CREATE, [account.clone(), password].concat()),
-            ];
-            for (statement, values) in made.into_iter().chain(grants) {
-                match self.account(conn, statement, &values).await {
-                    Err(err) if statement != OWN && number(&err) == Some(NO_SUCH_TABLE) => {}
-                    done => done?,
+            for step in self.steps(&name, granted, create) {
+                let done = match &step {
+                    Step::Written(statement, values) => self.account(conn, statement, values).await,
+                    Step::Create(create) => {
+                        let create = sqlx::raw_sql(sqlx::AssertSqlSafe(create.as_str()));
+                        conn.execute(create).await.map(drop)
+                    }
+                };
+                match (done, &step) {
+                    (Err(err), Step::Written(grant, _))
+                        if *grant != OWN && number(&err) == Some(NO_SUCH_TABLE) => {}
+                    (done, _) => done?,
                 }
             }
             Ok(())
@@ -181,15 +240,22 @@ impl Accounts {
                     password,
                     ..self.config.clone()
                 };
-                let connected = Engine::connect(&account, Access::Account).await;
-                connected.map_err(db_error)
+                let pool = Engine::connect(&account, Access::Account).await;
+                let killer = Engine::connect(&account, Access::Watchdog).await;
+                pool.and_then(|pool| killer.map(|killer| (pool, killer)))
+                    .map_err(db_error)
             }
             Err(err) => Err(err),
         };
         match connected {
-            Ok(pool) => {
+            Ok((pool, killer)) => {
                 let prefix = self.config.prefix.clone();
-                self.pools().insert(id.to_string(), Db { pool, prefix });
+                let db = Db {
+                    pool,
+                    prefix,
+                    killer,
+                };
+                self.pools().insert(id.to_string(), db);
                 Ok(())
             }
             Err(err) => {
@@ -197,6 +263,49 @@ impl Accounts {
                 Err(err)
             }
         }
+    }
+
+    /// The statements that make the account `name` with `create` and give
+    /// it what `granted` gives, in order.
+    fn steps(&self, name: &str, granted: Granted<'_>, create: String) -> Vec<Step> {
+        let account = vec![name.to_string(), self.host.clone()];
+        let prefix = self.config.prefix.as_str();
+        // Padded to the three a statement takes.
+        let hidden = |table: &str| {
+            let columns = PERSONAL.iter().filter(|(of, _)| *of == table);
+            let mut columns: Vec<String> = columns.map(|(_, column)| column.to_string()).collect();
+            let hidden = !granted.personal && !columns.is_empty();
+            columns.resize(3, String::new());
+            hidden.then_some(columns)
+        };
+        let step = |table: &String, plain: &'static str, columns: &'static str| {
+            let full = format!("{prefix}{table}");
+            match (table.as_str(), hidden(table)) {
+                ("users", _) if plain == READ => {
+                    Step::Written(USERS, [vec![full], account.clone()].concat())
+                }
+                (_, Some(hidden)) => {
+                    let values = [vec![full.clone()], account.clone(), vec![full], hidden];
+                    Step::Written(columns, values.concat())
+                }
+                (_, None) => Step::Written(plain, [vec![full], account.clone()].concat()),
+            }
+        };
+        let mut steps = vec![Step::Written(DROP, account.clone()), Step::Create(create)];
+        steps.extend(granted.own.iter().map(|table| step(table, OWN, OWN)));
+        steps.extend(
+            granted
+                .read
+                .iter()
+                .map(|table| step(table, READ, READ_COLUMNS)),
+        );
+        steps.extend(
+            granted
+                .write
+                .iter()
+                .map(|table| step(table, WRITE, WRITE_COLUMNS)),
+        );
+        steps
     }
 
     /// Closes the extension `id`'s pool and drops its account, if it has one.
@@ -209,6 +318,7 @@ impl Accounts {
         let held = self.pools().remove(id);
         if let Some(db) = held {
             db.pool.close().await;
+            db.killer.close().await;
         }
     }
 
@@ -237,7 +347,7 @@ impl Accounts {
     }
 
     /// `work` on a connection of the main account's own, closed after, so
-    /// the password it held in a variable goes with it.
+    /// its session variable goes with it.
     async fn on_own(
         &self,
         work: impl AsyncFnOnce(&mut Connection) -> Result<(), sqlx::Error>,
@@ -251,6 +361,13 @@ impl Accounts {
     fn pools(&self) -> MutexGuard<'_, BTreeMap<String, Db>> {
         self.pools.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// `mysql_native_password`'s hash of `password`: SHA-1 of its SHA-1, in
+/// upper case hex.
+fn native(password: &str) -> String {
+    let twice = sha1::Sha1::digest(sha1::Sha1::digest(password.as_bytes()));
+    twice.iter().map(|b| format!("{b:02X}")).collect()
 }
 
 /// The server's error number of `err`, if it is the server's.

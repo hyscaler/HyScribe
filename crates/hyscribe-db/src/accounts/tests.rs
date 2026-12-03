@@ -498,9 +498,18 @@ async fn passwords_meet_the_policy_and_stay_out_of_the_general_log() {
             .await
             .is_ok()
     );
-    plain.remove("sent").await.unwrap();
-    let quoted = accounts
+    // A quote in a password (MySQL's) or a host part is refused, not sent.
+    let quoted = plain
         .grant("quoted", drawn("it's"), granted(&[], &posts, &[]))
+        .await;
+    assert!(quoted.is_err());
+    plain.remove("sent").await.unwrap();
+    let elsewhere = Accounts {
+        host: "it's".into(),
+        ..plain
+    };
+    let quoted = elsewhere
+        .grant("quoted", drawn("quoted-drawn"), granted(&[], &posts, &[]))
         .await;
     assert!(quoted.is_err());
     assert!(!exists(&accounts, &accounts.name("quoted")).await);

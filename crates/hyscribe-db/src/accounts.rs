@@ -13,7 +13,7 @@ use hyscribe_config::{Database, Secret};
 use sha2::{Digest, Sha256};
 use sqlx::{Executor, Row as _};
 
-use hyscribe_sqlcheck::PERSONAL;
+use hyscribe_sqlcheck::{PERSONAL, SCOPED_CORE};
 
 use crate::dialect::{Access, Dialect};
 use crate::{Backend, Connection, Db, DbError, Engine, Writer, db_error};
@@ -61,17 +61,20 @@ const WRITE_COLUMNS: &str = "SET @hs_account = (SELECT CONCAT('GRANT SELECT (', 
      '), INSERT, UPDATE, DELETE ON `', REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?)) \
      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
      AND COLUMN_NAME NOT IN (?, ?, ?))";
-/// The columns of `posts` that the scope of `users` and `usermeta` reads,
-/// the authors of published posts (ADR 0022's visitor rule).
-const AUTHORS: &str = "SET @hs_account = CONCAT('GRANT SELECT (post_author, post_status, post_type) ON `', \
-     REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?))";
-/// `users` is read by its columns that are never secret: no password hash,
-/// reset key, email or status.
-const USERS: &str = "SET @hs_account = CONCAT('GRANT SELECT \
-     (ID, user_login, user_nicename, user_url, user_registered, display_name) ON `', \
-     REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?))";
 const RUN: &str = "PREPARE hs_account FROM @hs_account; EXECUTE hs_account; \
      DEALLOCATE PREPARE hs_account";
+
+/// Whether the connection is encrypted: a cipher's name, or empty.
+const CIPHER: &str = "SHOW SESSION STATUS LIKE 'Ssl_cipher'";
+
+/// Why MySQL is sent no `CREATE USER`, whose password would cross the
+/// network in clear.
+const IN_CLEAR: &str = "the connection to MySQL is neither TLS nor a local socket, \
+     and CREATE USER would send the account's password in clear";
+
+/// Why MariaDB makes no account with a password check plugin loaded.
+const CHECKED: &str = "MariaDB's password check plugin refuses the password hash \
+     an account is made with, so its password stays out of the server's logs";
 
 /// The server's error for a table that is not there.
 const NO_SUCH_TABLE: u16 = 1146;
@@ -122,6 +125,9 @@ pub struct Accounts {
     /// MariaDB, which writes `CREATE USER ... IDENTIFIED BY` to its general
     /// log as it was sent, where MySQL hides the password.
     mariadb: bool,
+    /// The main account's connection is TLS or a local socket, which the
+    /// password MySQL is sent in `CREATE USER` may cross.
+    secure: bool,
     pools: Mutex<BTreeMap<String, Db>>,
 }
 
@@ -138,6 +144,13 @@ impl Writer {
         let (Ok(host), Ok(held)) = (host, held) else {
             return None;
         };
+        let cipher = sqlx::query(CIPHER).fetch_optional(&self.pool).await;
+        let cipher = cipher
+            .ok()
+            .flatten()
+            .map(|row| text(&row, 1))
+            .unwrap_or_default();
+        let secure = config.socket.is_some() || !cipher.is_empty();
         let mariadb = String::from_utf8_lossy(&text(&host, 1)).contains("MariaDB");
         let host = String::from_utf8_lossy(&text(&host, 0)).into_owned();
         let held: Vec<(Vec<u8>, Vec<u8>)> = held
@@ -155,6 +168,7 @@ impl Writer {
             config: config.clone(),
             host,
             mariadb,
+            secure,
             pools: Mutex::default(),
         })
     }
@@ -174,7 +188,7 @@ impl Accounts {
     /// These accounts, if one made with the password `probe` logs in: MySQL
     /// 8's `caching_sha2_password` refuses a new account's first login
     /// without TLS from a client without RSA, as this one is built.
-    pub async fn logging_in(self, probe: std::io::Result<String>) -> Option<Accounts> {
+    pub async fn logging_in(self, probe: std::io::Result<String>) -> Result<Accounts, String> {
         // No extension has an empty id; every site has `posts`.
         let posts = ["posts".to_string()];
         let probed = Granted {
@@ -185,7 +199,18 @@ impl Accounts {
         };
         let logs_in = self.grant("", probe, probed).await;
         let _ = self.remove("").await;
-        logs_in.ok().map(|()| self)
+        let checked = "SELECT COUNT(*) FROM information_schema.PLUGINS \
+             WHERE PLUGIN_TYPE = 'PASSWORD VALIDATION' AND PLUGIN_STATUS = 'ACTIVE'";
+        match logs_in {
+            Ok(()) => Ok(self),
+            Err(err) => {
+                let checked = sqlx::query_scalar::<_, i64>(checked).fetch_one(&self.pool);
+                Err(match self.mariadb && checked.await.unwrap_or(0) > 0 {
+                    true => CHECKED.to_string(),
+                    false => format!("an account it makes cannot log in: {err}"),
+                })
+            }
+        }
     }
 
     /// The pool of the extension `id`'s account, if it has one.
@@ -207,6 +232,28 @@ impl Accounts {
     ) -> Result<(), DbError> {
         let name = self.name(id);
         self.close(id).await;
+        // A grant cannot hold a row scoped table to its rows: statements on
+        // one run as the main account, under the checker alone.
+        let unscoped = |list: &[String]| -> Vec<String> {
+            let scoped = |table: &&String| SCOPED_CORE.iter().any(|(of, _)| of == table);
+            list.iter()
+                .filter(|table| !scoped(table))
+                .cloned()
+                .collect()
+        };
+        let [own, read, write] = [granted.own, granted.read, granted.write].map(unscoped);
+        if own.is_empty() && read.is_empty() && write.is_empty() {
+            return self.remove(id).await;
+        }
+        if !self.mariadb && !self.secure {
+            return Err(DbError(IN_CLEAR.into()));
+        }
+        let granted = Granted {
+            own: &own,
+            read: &read,
+            write: &write,
+            ..granted
+        };
         let password = password.map_err(|err| DbError(err.to_string()))?;
         let password = Secret::new(format!("{password}{CLASSES}"));
         // MariaDB takes the `mysql_native_password` hash, so only that is logged.
@@ -284,15 +331,12 @@ impl Accounts {
         };
         let step = |table: &String, plain: &'static str, columns: &'static str| {
             let full = format!("{prefix}{table}");
-            match (table.as_str(), hidden(table)) {
-                ("users", _) if plain == READ => {
-                    Step::Written(USERS, [vec![full], account.clone()].concat())
-                }
-                (_, Some(hidden)) => {
+            match hidden(table) {
+                Some(hidden) => {
                     let values = [vec![full.clone()], account.clone(), vec![full], hidden];
                     Step::Written(columns, values.concat())
                 }
-                (_, None) => Step::Written(plain, [vec![full], account.clone()].concat()),
+                None => Step::Written(plain, [vec![full], account.clone()].concat()),
             }
         };
         let mut steps = vec![Step::Written(DROP, account.clone()), Step::Create(create)];
@@ -309,11 +353,6 @@ impl Accounts {
                 .iter()
                 .map(|table| step(table, WRITE, WRITE_COLUMNS)),
         );
-        let mut tables = granted.read.iter().chain(granted.write);
-        if tables.any(|table| table == "users" || table == "usermeta") {
-            let posts = vec![format!("{prefix}posts")];
-            steps.push(Step::Written(AUTHORS, [posts, account].concat()));
-        }
         steps
     }
 

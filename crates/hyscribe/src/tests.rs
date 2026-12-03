@@ -2001,8 +2001,8 @@ fn db_extension_users_decides_the_accounts() {
         ("MODE", "primary"),
     ];
     let guarded = "the checker alone guards extensions' statements\n";
-    let may_not = "wordpress may not create users and grant SELECT, INSERT, UPDATE and DELETE on \
-         wordpress, or an account it makes cannot log in";
+    let may_not =
+        "wordpress may not create users and grant SELECT, INSERT, UPDATE and DELETE on wordpress";
     runtime.block_on(async {
         let on = made(&root).await;
         assert_eq!(on, (Ok(true), "extension database accounts: on\n".into()));
@@ -2109,5 +2109,42 @@ fn plugin_delete_drops_the_account() {
     assert!(logs_in());
     let deleted = delete(&[]);
     assert_eq!((deleted.code, deleted.err.as_str()), (0, ""));
+    assert!(!logs_in());
+    // An update that changes the grants leaves the extension to approve
+    // again and drops its account; one that keeps them leaves both.
+    let install = |version: &str, read: &str| {
+        let text = String::from_utf8(manifest.to_vec()).unwrap();
+        let text = text.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+        let grant = "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]";
+        let text = text.replace(grant, read);
+        let package = hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", text.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ]);
+        let file = home.join(format!("hyscribe-test-{version}.hyx"));
+        std::fs::write(&file, package).unwrap();
+        let args = ["plugin", "install", "--unsigned", file.to_str().unwrap()];
+        let output = run_as(&args, env.clone(), home, USER, child_server());
+        assert_eq!((output.code, output.err.as_str()), (0, ""), "{version}");
+    };
+    let same = "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]";
+    install("0.1.1", same);
+    let found = hyscribe_ext::installed::list(&home.join("plugins")).remove(0);
+    hyscribe_ext::installed::approve(&found).unwrap();
+    runtime.block_on(async {
+        let writer = hyscribe_db::Writer::open(&root, Mode::Primary).await;
+        let accounts = writer.unwrap().unwrap().accounts(&root).await.unwrap();
+        let read = hyscribe_db::Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: false,
+        };
+        let granted = accounts.grant("hyscribe-test", Ok("first-pw".into()), read);
+        granted.await.unwrap();
+    });
+    install("0.1.2", same);
+    assert!(logs_in());
+    install("0.1.3", "read = [\"posts\"]");
     assert!(!logs_in());
 }

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use hyscribe_config::Mode;
-use hyscribe_sqlcheck::{Answer, Bounds, Policy, Prepared, Scopes, Shown, Unanswered, check};
+use hyscribe_sqlcheck::{Answer, Bounds, Policy, Prepared, Scopes, Unanswered, check};
 
 use super::*;
 use crate::tests::fixture_config;
@@ -153,28 +153,18 @@ async fn the_server_refuses_what_the_account_was_not_granted() {
     let own = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"];
     let own = own.map(|privilege| format!("wp_hsx_own {privilege}"));
     assert_eq!(listed.get(..5), Some(own.as_slice()));
-    let users = [
-        "ID",
-        "display_name",
-        "user_login",
-        "user_nicename",
-        "user_registered",
-        "user_url",
-    ];
-    let users = users.map(|column| format!("wp_users.{column} SELECT"));
-    assert_eq!(listed.get(listed.len() - 6..), Some(users.as_slice()));
+    // `users`, row scoped, is granted nothing.
+    assert_eq!(of("wp_users"), 0);
     // `posts` by its 22 columns but `post_password`.
     assert_eq!((of("wp_posts."), of("wp_posts ")), (22, 0));
     assert!(listed.contains(&"wp_posts.post_title SELECT".to_string()));
-    assert_eq!(listed.len(), 5 + 22 + 6);
+    assert_eq!(listed.len(), 5 + 22);
     let db = accounts.db("proof").unwrap();
     let count = unchecked(&db, "SELECT COUNT(ID) > 0 FROM wp_posts").await;
     assert_eq!(count.unwrap().rows, [[Some(b"1".to_vec())]]);
-    let user = unchecked(&db, "SELECT ID, user_login FROM wp_users WHERE ID = 1").await;
-    let user = user.unwrap().rows;
-    assert_eq!(user, [[Some(b"1".to_vec()), Some(b"admin".to_vec())]]);
     for sql in [
         "SELECT user_pass FROM wp_users",
+        "SELECT ID, display_name FROM wp_users",
         "SELECT post_password FROM wp_posts",
         "SELECT * FROM wp_posts",
         "SELECT * FROM wp_users",
@@ -275,6 +265,7 @@ async fn a_grant_that_fails_leaves_no_account() {
         config: Database { port: 1, ..root() },
         host: accounts.host.clone(),
         mariadb: accounts.mariadb,
+        secure: accounts.secure,
         pools: Mutex::default(),
     };
     let posts = names(&["posts"]);
@@ -295,7 +286,7 @@ async fn a_grant_that_fails_leaves_no_account() {
     assert!(unbound.is_err());
     let _ = sqlx::Connection::close(conn.detach()).await;
     assert_eq!(number(&sqlx::Error::PoolClosed), None);
-    assert!(unreachable.logging_in(drawn("probe")).await.is_none());
+    assert!(unreachable.logging_in(drawn("probe")).await.is_err());
     let probed = rooted().await.logging_in(drawn("probe")).await.unwrap();
     assert!(!exists(&probed, &probed.name("")).await);
     let closed = rooted().await;
@@ -323,6 +314,7 @@ async fn names_are_the_site_s_and_the_extension_s() {
         config,
         host: accounts.host.clone(),
         mariadb: accounts.mariadb,
+        secure: accounts.secure,
         pools: Mutex::default(),
     };
     let database = other(Database {
@@ -491,6 +483,7 @@ async fn passwords_meet_the_policy_and_stay_out_of_the_general_log() {
         config: root(),
         host: accounts.host.clone(),
         mariadb: false,
+        secure: accounts.secure,
         pools: Mutex::default(),
     };
     plain
@@ -519,48 +512,102 @@ async fn passwords_meet_the_policy_and_stay_out_of_the_general_log() {
     assert!(!exists(&accounts, &accounts.name("quoted")).await);
 }
 
-/// A scoped read of `users` names `posts` in its scope (the authors of
-/// published posts), which an account granted `users` alone may read.
+/// The row scoped tables are never granted, read or written, whatever the
+/// grant lists: a grant cannot hold their rows to a scope. An extension
+/// granted nothing else has no account at all.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_scoped_read_of_users_runs_on_the_account() {
+async fn row_scoped_tables_are_never_granted() {
     let _server = SERVER.lock().await;
     let accounts = rooted().await;
-    let users = names(&["users"]);
-    let read = granted(&[], &users, &[]);
+    let scoped = names(&[
+        "options",
+        "postmeta",
+        "termmeta",
+        "commentmeta",
+        "usermeta",
+        "users",
+    ]);
+    let comments = [scoped.clone(), names(&["comments"])].concat();
+    let read = granted(&[], &comments, &scoped);
     accounts
         .grant("scoped", drawn("scoped-drawn"), read)
         .await
         .unwrap();
     let db = accounts.db("scoped").unwrap();
-    let (users, none) = (BTreeSet::from(["users".to_string()]), BTreeSet::new());
-    let scopes = Scopes {
-        users: Shown::Authors(0),
-        ..Scopes::default()
-    };
-    let policy = Policy {
-        prefix: "wp_",
-        own: &none,
-        read: &users,
-        write: &none,
-        personal: false,
-        scopes: &scopes,
-    };
-    let sql = "SELECT display_name FROM wp_users ORDER BY ID";
-    let checked = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
-    let shown = db.extension(&checked, BOUNDS).await.unwrap().rows;
-    assert_eq!(shown, [[Some(b"admin".to_vec())]]);
-    assert!(refused(&db, "SELECT post_title FROM wp_posts").await);
-    // `usermeta`'s scope reads the authors too; `options`' does not.
-    let authors = "SELECT post_author FROM wp_posts WHERE post_status = 'publish'";
-    for (table, reads) in [("usermeta", true), ("options", false)] {
-        let tables = names(&[table]);
-        let read = granted(&[], &tables, &[]);
-        accounts
-            .grant("scoped", drawn("scoped-drawn"), read)
-            .await
-            .unwrap();
-        let db = accounts.db("scoped").unwrap();
-        assert_eq!(refused(&db, authors).await, !reads, "{table}");
+    for table in &scoped {
+        assert!(
+            refused(&db, &format!("SELECT * FROM wp_{table}")).await,
+            "{table}"
+        );
+        let update = format!("UPDATE wp_{table} SET {} = {0} WHERE 1 = 0", key(table));
+        assert!(refused(&db, &update).await, "{table}");
     }
-    accounts.remove("scoped").await.unwrap();
+    // Nor `posts`' authors, which a scope of `users` reads as the main account.
+    assert!(refused(&db, "SELECT post_author FROM wp_posts").await);
+    let read = unchecked(
+        &db,
+        "SELECT comment_ID FROM wp_comments WHERE comment_ID = 1",
+    );
+    assert_eq!(read.await.unwrap().rows, [[Some(b"1".to_vec())]]);
+    let only = granted(&[], &scoped, &[]);
+    accounts
+        .grant("scoped", drawn("scoped-drawn"), only)
+        .await
+        .unwrap();
+    assert!(accounts.db("scoped").is_none());
+    assert!(!exists(&accounts, &accounts.name("scoped")).await);
+}
+
+/// A column each row scoped table has.
+fn key(table: &str) -> &'static str {
+    match table {
+        "options" => "option_name",
+        "users" => "ID",
+        _ => "meta_key",
+    }
+}
+
+/// MySQL is never sent a password in clear: without TLS or a local socket
+/// no account is made. MariaDB, sent a hash, is not held to it, but a
+/// password check plugin there refuses the hash, and the probe says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_need_a_safe_way_to_their_password() {
+    let _server = SERVER.lock().await;
+    let accounts = rooted().await;
+    let posts = names(&["posts"]);
+    let open = Accounts {
+        pool: accounts.pool.clone(),
+        config: root(),
+        host: accounts.host.clone(),
+        mariadb: false,
+        secure: false,
+        pools: Mutex::default(),
+    };
+    let sent = open
+        .grant("open", drawn("open-drawn"), granted(&[], &posts, &[]))
+        .await;
+    assert!(
+        sent.unwrap_err()
+            .to_string()
+            .contains("neither TLS nor a local socket")
+    );
+    assert!(!exists(&accounts, &accounts.name("open")).await);
+    let why = open.logging_in(drawn("probe")).await.err().unwrap();
+    assert!(
+        why.starts_with("an account it makes cannot log in: "),
+        "{why}"
+    );
+    let quietly = async |sql: &str| {
+        let sql = sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()));
+        let _ = accounts.pool.execute(sql).await;
+    };
+    quietly("INSTALL SONAME 'simple_password_check'").await;
+    let checked = rooted().await.logging_in(drawn("probe")).await;
+    quietly("UNINSTALL SONAME 'simple_password_check'").await;
+    let why = checked.err().unwrap_or_default();
+    assert_eq!(
+        why.starts_with("MariaDB's password check plugin"),
+        accounts.mariadb,
+        "{why}"
+    );
 }

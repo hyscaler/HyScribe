@@ -2625,14 +2625,11 @@ async fn the_extension_s_account_holds_its_grants() {
     };
     // `ext_fields`, written, is not there yet.
     let own = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"];
-    // Without `[database] personal`, all but the personal columns.
+    // Without `[database] personal`, all but the personal columns; the row
+    // scoped tables (`options`, `postmeta`, `usermeta`, `users`) not at all.
     let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
     whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
-    whole.push("wp_options SELECT".to_string());
-    whole.extend(["DELETE", "INSERT", "SELECT", "UPDATE"].map(|p| format!("wp_postmeta {p}")));
     whole.push("wp_posts SELECT of 22 columns".to_string());
-    whole.push("wp_usermeta SELECT".to_string());
-    whole.push("wp_users SELECT of 6 columns".to_string());
 
     assert_eq!(location(&act(&site, "activate").await), done("activate"));
     assert!(exists().await);
@@ -2654,6 +2651,10 @@ async fn the_extension_s_account_holds_its_grants() {
     let refused = sql(&site, post).await;
     let denied = format!("SELECT command denied to user '{name}'@");
     assert!(refused.contains(&denied), "{refused}");
+    // A row scoped table's statement runs as the main account, checked.
+    let blogname = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+    let scoped = sql(&site, blogname).await;
+    assert!(scoped.contains("HyScribe Default Install"), "{scoped}");
     // A start makes it again, with its grants.
     let writer = site.writer().unwrap();
     let restarted = site.reloaded().await.unwrap();

@@ -282,12 +282,14 @@ pub fn run(ctx: Context<'_>) -> u8 {
                     replace_local,
                 },
         } => refuse_root(euid).and_then(|()| {
-            if registry::is_file(&target) {
+            let installed = if registry::is_file(&target) {
                 install_plugin(&home, &env, Path::new(&target), unsigned).map(Reply::text)
             } else {
                 let asked = registry::Asked::Install(&target);
                 registry::command(&home, &env, &outbound(), asked, allow.allow(replace_local))
-            }
+            };
+            settle_accounts(&home, &env);
+            installed
         }),
         Command::Plugin {
             command:
@@ -299,7 +301,9 @@ pub fn run(ctx: Context<'_>) -> u8 {
                 },
         } => refuse_root(euid).and_then(|()| {
             let asked = registry::Asked::Update(which(check, all, &ids));
-            registry::command(&home, &env, &outbound(), asked, allow.allow(false))
+            let updated = registry::command(&home, &env, &outbound(), asked, allow.allow(false));
+            settle_accounts(&home, &env);
+            updated
         }),
         Command::Plugin {
             command: PluginCommand::Delete { id, keep_data },
@@ -451,6 +455,22 @@ fn uninstall(
         })
     });
     ran.map_err(|why| format!("cannot run {id}'s uninstall: {why}{keep}"))
+}
+
+/// Drops the database accounts of the installed extensions with a
+/// `[database]` grant that need approving, as an update that changed their
+/// grants leaves them (ADR 0025): their next activation makes them again
+/// for the grants approved. Best effort: a start drops them too.
+fn settle_accounts(home: &Path, env: &HashMap<String, String>) {
+    let installed = hyscribe_ext::installed::list(&home.join("plugins"));
+    let unapproved = installed.into_iter().filter(|found| !found.approved);
+    let unapproved = unapproved.filter(|found| !found.manifest.grants.database.is_empty());
+    let ids: Vec<String> = unapproved.map(|found| found.manifest.id).collect();
+    if let (false, Ok(config)) = (ids.is_empty(), configured(home, env)) {
+        for id in ids {
+            let _ = drop_account(&config, &id);
+        }
+    }
 }
 
 /// Drops the extension `id`'s database account where the main account may
@@ -785,20 +805,22 @@ async fn extension_accounts<W: Write + ?Sized>(
     let database = &config.database;
     let (found, why) = match (config.extension_users, writer) {
         (ExtensionUsers::Off, _) => return Ok(None),
-        (_, Some(writer)) => (
-            match writer.accounts(database).await {
-                Some(accounts) => {
-                    let probe = hyscribe_auth::generate_password(64, false);
-                    accounts.logging_in(probe).await
+        (_, Some(writer)) => match writer.accounts(database).await {
+            Some(accounts) => {
+                let probe = hyscribe_auth::generate_password(64, false);
+                match accounts.logging_in(probe).await {
+                    Ok(accounts) => (Some(accounts), String::new()),
+                    Err(why) => (None, why),
                 }
-                None => None,
-            },
-            format!(
-                "{} may not create users and grant SELECT, INSERT, UPDATE and DELETE on {}, \
-                 or an account it makes cannot log in",
-                database.user, database.name
+            }
+            None => (
+                None,
+                format!(
+                    "{} may not create users and grant SELECT, INSERT, UPDATE and DELETE on {}",
+                    database.user, database.name
+                ),
             ),
-        ),
+        },
         (_, None) => (None, "shadow mode makes none".to_string()),
     };
     match (found, config.extension_users) {

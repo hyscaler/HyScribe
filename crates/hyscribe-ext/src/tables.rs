@@ -100,7 +100,7 @@ impl Tables {
             let (digits, _) = name.split_once('_').unwrap_or_default();
             !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
         };
-        if let Some(name) = self.own.iter().find(site) {
+        if let Some(name) = all().find(site) {
             return Err(format!("{name} names a network site's tables"));
         }
         let users = |name: &&String| matches!(name.as_str(), "users" | "usermeta");

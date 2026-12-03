@@ -1143,7 +1143,9 @@ impl hyscribe_ext::Site for Live {
         bounds: Bounds,
     ) -> Result<Rows, Unanswered> {
         if let Through::Own(_, reader, accounts, handle) = &self.0 {
-            let own = accounts.as_ref().map(|accounts| accounts.db(slug));
+            // A row scoped table's rows are the checker's alone to hold.
+            let accounts = accounts.as_ref().filter(|_| !statement.scoped());
+            let own = accounts.map(|accounts| accounts.db(slug));
             let on = match (own, statement.kind()) {
                 (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
                 // DDL, which the main account runs.

@@ -63,7 +63,8 @@ Further fixtures are added only after the default install passes at the current 
 
 ## Reference environment
 
-- Containers: PHP WordPress 7.0 and later (pinned versions), MariaDB and MySQL, WP-CLI
+- Containers: PHP WordPress 7.0 and later (pinned versions), MariaDB and MySQL (both pinned by digest), WP-CLI
+- One golden stays on an older oracle image: `reference/date/zones-golden.sh` records on WordPress 7.1.3's, whose PHP carries tzdata 2026e as `jiff-tzdb` does (7.1.5's carries 2026f); it moves when `jiff-tzdb` does
 - Fixture sites built by scripts, never by hand:
   - default install
   - Theme Unit Test data imported

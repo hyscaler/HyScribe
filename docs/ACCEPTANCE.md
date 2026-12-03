@@ -259,7 +259,7 @@ Ranked by how often a default install user is likely to hit them. Status: Decide
 | 8 | Login: the session expired dialog inside hs-admin, a registration form with an array as `redirect_to`, other POST actions of `/hs-login` | Rare | To do |
 | 9 | Stricter than PHP on purpose: a global styles value with `{` or `}` is dropped, `X-Forwarded-For` only from `TRUSTED_PROXIES`, a request over `REQUEST_TIME_LIMIT` answers 503, registrations capped at 3 an hour per address, redirect hops of embeds and RSS must stay on the allowed hosts, XML-RPC, pingbacks and user enumeration off (author archives turn on with `AUTHOR_ARCHIVES=on`) | Rare, or by design | Deliberate (ADR 0006) |
 | 10 | Image pixel differences: AVIF without sizes, lossless WebP sizes, CMYK and 16 bit images come out as 8 bit RGB, no BMP sizes, GPS data dropped from sizes | Sites with those images | Decided (ADR 0015) |
-| 11 | Multisite refused, WordPress's own `wp-cron.php` and XML-RPC not served, database TLS unsupported | Few default installs | Decided (out of the MVP) |
+| 11 | Multisite refused, WordPress's own `wp-cron.php` and XML-RPC not served, database client certificates unsupported | Few default installs | Decided (out of the MVP) |
 | 12 | Wizard: no new site path, no compatibility scan, no timed test | New installs | To do (the scan is M2) |
 
 Also of note:

@@ -41,8 +41,10 @@ The default is what HyScribe uses when the key is missing or empty. A test in `c
 | `DB_READ_USER` | not set | Optional user granted only `SELECT`. When set, every read and all of shadow mode use it, so a fault in a read cannot write. Without it, reads use `DB_USER` on a read only session |
 | `DB_READ_PASSWORD` | not set | Its password. Setting it without `DB_READ_USER` stops the start |
 | `DB_EXTENSION_USERS` | `auto` | A database account for each active extension with a `[database]` grant, granted its tables alone, which runs its statements outside actions, so the server refuses a table or column the SQL checker should have refused (ADR 0025). `auto` makes them where `DB_USER` holds `CREATE USER` and may grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the database (`WITH GRANT OPTION`) and a probe account it makes can log in (on MySQL 8 that needs `authentication_policy=mysql_native_password`, as HyScribe does not speak `caching_sha2_password`'s first login without TLS), else the start log says the checker alone guards; `on` stops the start without them, shadow mode included; `off` never makes them. The accounts are named `hsx_` and 20 hex digits, at `DB_USER`'s host; their passwords are random, held in memory only and new at every start and activation; deactivation and `hyscribe plugin delete` drop them |
+| `DB_SSL_MODE` | `preferred` | TLS to the database, as MySQL's client names the modes: `preferred` encrypts when the server offers TLS and connects plainly otherwise, `required` refuses a plain connection, `verify-ca` also checks the server's certificate against `DB_SSL_CA` (or the public authorities without it), `verify-identity` also checks it was issued for `DB_HOST`. Only the two verify modes stop a man in the middle |
+| `DB_SSL_CA` | not set | A PEM file of the authorities the server's certificate is checked against. Alone it means `verify-ca`; with `preferred` or `required` it stops the start, as it would check nothing |
 
-TLS to the database server is not supported yet: HyScribe connects over TCP or a Unix socket without TLS.
+HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE`, above): MySQL 8.4's default `caching_sha2_password` sends the password over TLS only.
 
 ### Network
 

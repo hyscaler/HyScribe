@@ -6,9 +6,9 @@
 
 use std::future::Future;
 
-use hyscribe_config::Database;
+use hyscribe_config::{Database, SslMode};
 use sqlx::Executor;
-use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
+use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlSslMode};
 
 use crate::{Bind, Sql, list};
 
@@ -153,10 +153,8 @@ pub(crate) async fn last_save_wins(conn: &mut Connection) -> Result<(), sqlx::Er
 /// repeatable read.
 pub(crate) async fn read_committed(conn: &mut Connection) -> Result<(), sqlx::Error> {
     let logged = "SELECT @@log_bin = 0 OR @@binlog_format <> 'STATEMENT'";
-    let allowed = sqlx::query_scalar::<_, i64>(logged)
-        .fetch_one(&mut *conn)
-        .await;
-    match allowed {
+    let allowed = sqlx::query(logged).fetch_one(&mut *conn).await;
+    match allowed.and_then(|row| crate::integer::<i64, _>(&row, 0)) {
         Ok(1) => conn
             .execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
             .await
@@ -185,7 +183,17 @@ impl Dialect for MySql {
             .database(&config.name)
             .username(user)
             .password(password.expose())
-            .charset(&config.charset);
+            .charset(&config.charset)
+            .ssl_mode(match config.ssl_mode {
+                SslMode::Preferred => MySqlSslMode::Preferred,
+                SslMode::Required => MySqlSslMode::Required,
+                SslMode::VerifyCa => MySqlSslMode::VerifyCa,
+                SslMode::VerifyIdentity => MySqlSslMode::VerifyIdentity,
+            });
+        let options = match &config.ssl_ca {
+            Some(ca) => options.ssl_ca(ca),
+            None => options,
+        };
         MySqlPoolOptions::new()
             .max_connections(match access {
                 Access::Install => 1,

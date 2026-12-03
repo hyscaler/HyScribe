@@ -49,6 +49,16 @@ async fn writer() -> Writer {
         .unwrap()
 }
 
+/// The numbers 1 to 10,000 as `seq`, on MariaDB and MySQL alike.
+macro_rules! numbers {
+    () => {
+        "(WITH d (d) AS (SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 \
+         UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 \
+         UNION ALL SELECT 8 UNION ALL SELECT 9) \
+         SELECT a.d + 10 * b.d + 100 * c.d + 1000 * e.d + 1 AS seq FROM d a, d b, d c, d e) numbers"
+    };
+}
+
 /// The test's own table, made again empty, with `rows` rows numbered from 1.
 async fn log_table(writer: &Writer, rows: u32) {
     sqlx::raw_sql(
@@ -61,9 +71,11 @@ async fn log_table(writer: &Writer, rows: u32) {
     .await
     .unwrap();
     if rows > 0 {
-        sqlx::query(
-            "INSERT INTO wp_hss_log (n, message) SELECT seq, seq FROM seq_1_to_1000 WHERE seq <= ?",
-        )
+        sqlx::query(concat!(
+            "INSERT INTO wp_hss_log (n, message) SELECT seq, seq FROM ",
+            numbers!(),
+            " WHERE seq <= ?"
+        ))
         .bind(rows)
         .execute(&writer.pool)
         .await
@@ -286,11 +298,11 @@ async fn a_truncate_runs_outside_the_action() {
     let count = checked("SELECT COUNT(*) FROM wp_hss_log", &[]);
     let counted = write.extension(&count, BOUNDS).await.unwrap();
     assert_eq!(counted.rows, [[field("0")]]);
-    let limit: f64 = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
+    // MySQL has no such limit to lift.
+    let limit = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
         .fetch_one(&mut *write.tx)
-        .await
-        .unwrap();
-    assert_eq!(limit, 0.0);
+        .await;
+    assert!(limit.map_or(hyscribe_testkit::mysql(), |limit: f64| limit == 0.0));
     drop(write);
     let closed = self::writer().await;
     closed.pool.close().await;
@@ -311,7 +323,8 @@ async fn statements_are_cut_at_their_time() {
     log_table(&writer, 300).await;
     let mut write = writer.begin().await.unwrap();
     let huge = checked(
-        "SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c, wp_hss_log d",
+        "SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c, wp_hss_log d \
+         WHERE a.n + b.n + c.n + d.n > 4",
         &[],
     );
     let short = Bounds {
@@ -419,8 +432,7 @@ async fn failures_before_the_statement() {
         .fetch_one(&mut *write.tx)
         .await
         .unwrap();
-    sqlx::query("KILL ?")
-        .bind(id)
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("KILL {id}")))
         .execute(&writer.pool)
         .await
         .unwrap();
@@ -559,10 +571,12 @@ async fn statement_costs() {
     println!("plain prepared statement: {:?}", started.elapsed() / runs);
     drop(write);
     // 10,000 rows of about 800 bytes: the default caps.
-    sqlx::raw_sql(
+    sqlx::raw_sql(concat!(
         "ALTER TABLE wp_hss_log MODIFY message varchar(800) NOT NULL DEFAULT '', DROP KEY message; \
-         INSERT INTO wp_hss_log (n, message) SELECT seq, REPEAT('x', 790) FROM seq_2_to_10000",
-    )
+         INSERT INTO wp_hss_log (n, message) SELECT seq, REPEAT('x', 790) FROM ",
+        numbers!(),
+        " WHERE seq > 1"
+    ))
     .execute(&writer.pool)
     .await
     .unwrap();

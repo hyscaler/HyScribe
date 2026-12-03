@@ -17,7 +17,9 @@ hyscribe-model.workspace = true
 hyscribe-sqlcheck.workspace = true
 # Extensions' account names (ADR 0025).
 sha2.workspace = true
-sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio"] }
+# TLS when the server offers it: MySQL's default caching_sha2_password sends
+# the password over TLS only, or RSA, whose crate has an open advisory.
+sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls-ring-webpki"] }
 tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]

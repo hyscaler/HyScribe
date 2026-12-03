@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The admin bar on hs-admin's screens: `WP_Admin_Bar` with the nodes core
-//! adds in the admin, for a single site. Everyone here may `read`, as the
-//! admin turns away anyone who may not, so every item has a link; and only
-//! plugins nest groups in groups or menus three deep, so containers and
-//! arrows are left out.
+//! The admin bar: `WP_Admin_Bar` with the nodes core adds on hs-admin's
+//! screens and on the front end, for a single site. Only plugins nest
+//! groups in groups or menus three deep, so containers and arrows are left
+//! out.
 
 use hyscribe_kses::{esc_attr, esc_url, str_contains, wp_strip_all_tags};
 use hyscribe_render::number_format;
 
+pub use crate::look::bar_style;
 use crate::menu::MenuUser;
 
 /// The browser a page is for: its `User-Agent` and `Sec-CH-UA-Mobile`
@@ -68,6 +68,8 @@ struct Meta {
     menu_title: String,
     onclick: &'static str,
     html: String,
+    /// `tabindex`, given.
+    tabindex: Option<i32>,
 }
 
 /// A node: an item, or a group of them.
@@ -196,8 +198,11 @@ impl Bar {
         node.children.iter().filter_map(|&at| self.nodes.get(at))
     }
 
-    /// `_render_group()`, of a group with items.
+    /// `_render_group()`, which leaves out a group without items.
     fn render_group(&self, node: &Node, menu_title: &str, out: &mut String) {
+        if node.children.is_empty() {
+            return;
+        }
         let class = format!(" class=\"{}\"", esc_attr(node.meta.class.trim().as_bytes()));
         let id = esc_attr(format!("wp-admin-bar-{}", node.id).as_bytes());
         if menu_title.is_empty() {
@@ -214,10 +219,14 @@ impl Bar {
         out.push_str("</ul>");
     }
 
-    /// `_render_item()`, of an item with a link.
+    /// `_render_item()`: a link, or without one a `div`.
     fn render_item(&self, node: &Node, out: &mut String) {
         let parent = !node.children.is_empty();
-        let mut aria = String::from(" role=\"menuitem\"");
+        let mut aria = node
+            .meta
+            .tabindex
+            .map_or_else(String::new, |at| format!(" tabindex=\"{at}\""));
+        aria.push_str(" role=\"menuitem\"");
         let mut class = String::new();
         if parent {
             class.push_str("menupop ");
@@ -230,14 +239,20 @@ impl Bar {
             format!(" class=\"{}\"", esc_attr(class.trim().as_bytes()))
         };
         let id = esc_attr(format!("wp-admin-bar-{}", node.id).as_bytes());
-        let href = String::from_utf8_lossy(&esc_url(node.href.as_bytes())).into_owned();
-        out.push_str(&format!(
-            "<li role='group' id='{id}'{class}><a class='ab-item'{aria} href='{href}'"
-        ));
+        let (open, close) = if node.href.is_empty() {
+            (
+                format!("<div class=\"ab-item ab-empty-item\"{aria}"),
+                "</div>",
+            )
+        } else {
+            let href = String::from_utf8_lossy(&esc_url(node.href.as_bytes())).into_owned();
+            (format!("<a class='ab-item'{aria} href='{href}'"), "</a>")
+        };
+        out.push_str(&format!("<li role='group' id='{id}'{class}>{open}"));
         if !node.meta.onclick.is_empty() {
             out.push_str(&format!(" onclick='{}'", node.meta.onclick));
         }
-        out.push_str(&format!(">{}</a>", node.title));
+        out.push_str(&format!(">{}{close}", node.title));
         if parent {
             out.push_str("<div class=\"ab-sub-wrapper\">");
             for group in self.children(node) {
@@ -295,14 +310,11 @@ impl Bar {
         if display_name != login {
             info.push_str(&format!("<span class='username'>{login}</span>"));
         }
-        info.push_str("<span class='display-name edit-profile'>Edit Profile</span>");
-        self.add(
-            "user-info",
-            "user-actions",
-            info,
-            site.admin_url("profile.php"),
-            Meta::default(),
-        );
+        let profile = profile_url(site);
+        if !profile.is_empty() {
+            info.push_str("<span class='display-name edit-profile'>Edit Profile</span>");
+        }
+        self.add("user-info", "user-actions", info, profile, Meta::default());
         self.add(
             "logout",
             "user-actions",
@@ -313,8 +325,9 @@ impl Bar {
     }
 
     /// `wp_admin_bar_site_menu()`: the site's name, with its icon if it has
-    /// one, and Visit Site.
-    fn site_menu(&mut self, site: &dyn BarSite) {
+    /// one, and Visit Site; on the `front` end the Dashboard, Themes and
+    /// Plugins for who may reach them.
+    fn site_menu(&mut self, site: &dyn BarSite, front: bool) {
         let mut blogname = site.blogname();
         if hyscribe_phpser::is_empty_string(blogname.as_bytes()) {
             // `get_home_url()`, which has no trailing slash.
@@ -344,14 +357,55 @@ impl Bar {
             );
             meta.class = "has-site-icon".into();
         }
-        self.add("site-name", "", title, site.home_url(), meta);
-        self.add(
-            "view-site",
-            "site-name",
-            "Visit Site".into(),
-            site.home_url(),
-            Meta::default(),
-        );
+        let read = site.can("read");
+        let href = if front && read {
+            site.admin_url("")
+        } else {
+            site.home_url()
+        };
+        self.add("site-name", "", title, href, meta);
+        if !front {
+            let home = site.home_url();
+            self.add(
+                "view-site",
+                "site-name",
+                "Visit Site".into(),
+                home,
+                Meta::default(),
+            );
+        } else if read {
+            let dashboard = site.admin_url("");
+            self.add(
+                "dashboard",
+                "site-name",
+                "Dashboard".into(),
+                dashboard,
+                Meta::default(),
+            );
+            // wp_admin_bar_appearance_menu(): a block theme supports neither
+            // widgets, menus nor a custom background or header.
+            self.add_group("appearance", "site-name", "");
+            if site.can("switch_themes") {
+                let themes = site.admin_url("themes.php");
+                self.add(
+                    "themes",
+                    "appearance",
+                    "Themes".into(),
+                    themes,
+                    Meta::default(),
+                );
+            }
+            if site.can("activate_plugins") {
+                let plugins = site.admin_url("plugins.php");
+                self.add(
+                    "plugins",
+                    "site-name",
+                    "Plugins".into(),
+                    plugins,
+                    Meta::default(),
+                );
+            }
+        }
     }
 
     /// `wp_admin_bar_command_palette_menu()`, its shortcut as `browser`'s
@@ -450,13 +504,67 @@ impl Bar {
                 .into_owned(),
             ..Meta::default()
         };
+        let profile = profile_url(site);
+        let meta = Meta {
+            tabindex: profile.is_empty().then_some(0),
+            ..meta
+        };
         self.add(
             "my-account",
             "top-secondary",
             format!("{howdy}{avatar}"),
-            site.admin_url("profile.php"),
+            profile,
             meta,
         );
+    }
+
+    /// `wp_admin_bar_search_menu()`, on the front end.
+    fn search_menu(&mut self, site: &dyn BarSite) {
+        let home = String::from_utf8_lossy(&esc_url(site.home_url().as_bytes())).into_owned();
+        let form = format!(
+            "<form action=\"{home}\" method=\"get\" id=\"adminbarsearch\"><input class=\"adminbar-input\" name=\"s\" id=\"adminbar-search\" type=\"text\" value=\"\" maxlength=\"150\" /><label for=\"adminbar-search\" class=\"screen-reader-text\">Search</label><input type=\"submit\" class=\"adminbar-button\" value=\"Search\" /></form>"
+        );
+        let meta = Meta {
+            class: "admin-bar-search".into(),
+            tabindex: Some(-1),
+            ..Meta::default()
+        };
+        self.add("search", "top-secondary", form, String::new(), meta);
+    }
+
+    /// In place of `wp_admin_bar_wp_menu()`'s WordPress logo menu, a
+    /// HyScribe item linked to the Dashboard (ADR 0008).
+    fn hyscribe_item(&mut self, site: &dyn BarSite) {
+        let mark = format!("{ICON}<span class=\"screen-reader-text\">HyScribe Dashboard</span>");
+        self.add("hyscribe", "", mark, site.admin_url(""), Meta::default());
+    }
+
+    /// `WP_Admin_Bar::render()`, for `browser`.
+    fn render(mut self, browser: &Browser) -> String {
+        let root = self.bind();
+        let mobile = if browser.is_mobile() { " mobile" } else { "" };
+        let mut out = format!(
+            "<div id=\"wpadminbar\" class=\"nojq nojs{mobile}\">\n\t\t\t\t\t\t<div class=\"quicklinks\" id=\"wp-toolbar\" role=\"navigation\" aria-label=\"Toolbar\">\n\t\t\t\t",
+        );
+        for group in self
+            .nodes
+            .get(root)
+            .into_iter()
+            .flat_map(|root| self.children(root))
+        {
+            self.render_group(group, "", &mut out);
+        }
+        out.push_str("\t\t\t</div>\n\t\t</div>\n\n\t\t\n");
+        out
+    }
+}
+
+/// `get_edit_profile_url()` for who may `read`, else none.
+fn profile_url(site: &dyn BarSite) -> String {
+    if site.can("read") {
+        site.admin_url("profile.php")
+    } else {
+        String::new()
     }
 }
 
@@ -468,11 +576,8 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str
     // wp_admin_bar_sidebar_toggle().
     let toggle = format!("{ICON}<span class=\"screen-reader-text\">Menu</span>");
     bar.add("menu-toggle", "", toggle, "#".into(), Meta::default());
-    // In place of wp_admin_bar_wp_menu()'s WordPress logo menu, a HyScribe
-    // item linked to the Dashboard (ADR 0008).
-    let mark = format!("{ICON}<span class=\"screen-reader-text\">HyScribe Dashboard</span>");
-    bar.add("hyscribe", "", mark, site.admin_url(""), Meta::default());
-    bar.site_menu(site);
+    bar.hyscribe_item(site);
+    bar.site_menu(site, false);
     bar.command_palette_menu(browser);
     bar.comments_menu(site);
     bar.new_content_menu(site);
@@ -483,21 +588,43 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str
     // wp_admin_bar_add_secondary_groups().
     bar.add_group("top-secondary", "", "ab-top-secondary");
     bar.my_account_item(site);
-    let root = bar.bind();
-    let mobile = if browser.is_mobile() { " mobile" } else { "" };
-    let mut out = format!(
-        "<div id=\"wpadminbar\" class=\"nojq nojs{mobile}\">\n\t\t\t\t\t\t<div class=\"quicklinks\" id=\"wp-toolbar\" role=\"navigation\" aria-label=\"Toolbar\">\n\t\t\t\t",
-    );
-    for group in bar
-        .nodes
-        .get(root)
-        .into_iter()
-        .flat_map(|root| bar.children(root))
-    {
-        bar.render_group(group, "", &mut out);
+    bar.render(browser)
+}
+
+/// What a front end page of a block theme adds to its toolbar.
+pub struct FrontPage<'a> {
+    /// `$_wp_current_template_id`: the block template the page was rendered
+    /// from, as `theme//slug`.
+    pub template: &'a str,
+    /// `wp_admin_bar_edit_menu()`'s item for the queried object, if the
+    /// user may edit it: its label and its edit screen's link.
+    pub edit: Option<(&'a str, String)>,
+}
+
+/// The toolbar of a front end page of a block theme, for `browser`.
+pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> String {
+    let mut bar = Bar::default();
+    bar.my_account_menu(site);
+    bar.hyscribe_item(site);
+    bar.site_menu(site, true);
+    // wp_admin_bar_edit_site_menu().
+    if site.can("edit_theme_options") {
+        let path = format!(
+            "site-editor.php?postType=wp_template&postId={}&canvas=edit",
+            page.template
+        );
+        let href = site.admin_url(&path);
+        bar.add("site-editor", "", "Edit Site".into(), href, Meta::default());
     }
-    out.push_str("\t\t\t</div>\n\t\t</div>\n\n\t\t\n");
-    out
+    bar.comments_menu(site);
+    bar.new_content_menu(site);
+    if let Some((title, href)) = &page.edit {
+        bar.add("edit", "", (*title).into(), href.clone(), Meta::default());
+    }
+    bar.add_group("top-secondary", "", "ab-top-secondary");
+    bar.my_account_item(site);
+    bar.search_menu(site);
+    bar.render(browser)
 }
 
 #[cfg(test)]

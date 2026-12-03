@@ -5,7 +5,6 @@
 use hyscribe_model::{
     CommentOrder, CommentQuery, CommentRow, USER_SEARCH_COLUMNS, User, UserOrder, UserQuery,
 };
-use sqlx::Row as _;
 
 use crate::dialect::Dialect;
 use crate::{
@@ -303,8 +302,7 @@ impl Db {
     /// The `found` of a `COUNT(*)`.
     async fn count(&self, sql: Sql) -> Result<u64, DbError> {
         let row = sql.query(&self.prefix).fetch_one(&self.pool).await;
-        row.and_then(|row| row.try_get::<i64, _>("found"))
-            .map(i64::unsigned_abs)
+        row.and_then(|row| crate::integer(&row, "found"))
             .map_err(db_error)
     }
 }

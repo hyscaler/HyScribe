@@ -169,6 +169,12 @@ criteria = "safe-to-deploy"
 version = "8.0.0"
 notes = "Parser combinators. No build script, proc macros, or filesystem, network, process or environment access. The unsafe code is in traits.rs: get_unchecked on &str at an index find() returned or at the string's end, both char boundaries, so sound. Depends on memchr. lettre parses SMTP replies with it."
 
+[[audits.pin-project-lite]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+delta = "0.2.17 -> 0.2.19"
+notes = "Delta reviewed: macro parsing now rejects PinnedDrop with project_replace, handwritten Drop under a disabled PinnedDrop, PinnedDrop for another type and unknown traits in project(!Unpin); new private marker traits and a compile-time drop detector, no new runtime unsafe; the existing Pin::new_unchecked in the generated drop is moved, not changed."
+
 [[audits.png]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"
 criteria = "safe-to-deploy"

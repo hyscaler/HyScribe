@@ -1005,8 +1005,8 @@ fn columns(state: &mut State, table: &str) -> Result<Vec<Column>, SdkError> {
 
 /// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
 /// `[database]` grant and run within what is left of the call's time, that
-/// time counted as the call's; one cut at its limit ends the call as a
-/// timeout. The server's error is the guest's to read, as `$wpdb` keeps it.
+/// time counted as the call's; one cut at its limit, or one that takes the
+/// call past its budget, ends the call as a timeout. The server's error is the guest's to read, as `$wpdb` keeps it.
 fn query_db(
     state: &mut State,
     pieces: Vec<Fragment>,
@@ -1040,6 +1040,11 @@ fn query_db(
     let began = state.meter.wall();
     let answer = site.statement(&state.slug, &checked, bounds);
     state.meter.charge(state.meter.wall().saturating_sub(began));
+    // The epoch ticker may lag the statement (on macOS it does), so a call
+    // the statement took past its budget ends here, not at the next tick.
+    if state.time_left().is_zero() {
+        return Err(Trap::Interrupt.into());
+    }
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {

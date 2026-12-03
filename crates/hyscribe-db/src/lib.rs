@@ -22,7 +22,7 @@ use hyscribe_model::{
     OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery, TimeCondition,
     USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
 };
-use sqlx::Row as _;
+use sqlx::{Column as _, Row as _, TypeInfo as _};
 
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
@@ -151,13 +151,8 @@ impl<'r> Columns<'r> {
         String::from_utf8_lossy(&self.bytes(name)).into_owned()
     }
 
-    fn unsigned(&mut self, name: &str) -> u64 {
-        let value = self.row.try_get::<u64, _>(name);
-        self.keep(value)
-    }
-
-    fn signed(&mut self, name: &str) -> i64 {
-        let value = self.row.try_get::<i64, _>(name);
+    fn integer<T: std::str::FromStr + Default>(&mut self, name: &str) -> T {
+        let value = integer(self.row, name);
         self.keep(value)
     }
 
@@ -166,33 +161,58 @@ impl<'r> Columns<'r> {
     }
 }
 
+/// An integer column as the text PHP gets for it, whatever integer type and
+/// signedness the server reports (MySQL and MariaDB differ); a value out of
+/// `T`'s range is an error, never wrapped.
+fn integer<T, I>(row: &Row, index: I) -> Result<T, sqlx::Error>
+where
+    T: std::str::FromStr,
+    I: sqlx::ColumnIndex<Row> + fmt::Debug + Copy,
+{
+    let column = row.try_column(index)?;
+    let bytes = row.try_get_unchecked::<&[u8], _>(index)?;
+    let text = statement::text(column.type_info().name(), bytes);
+    std::str::from_utf8(&text)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| sqlx::Error::ColumnDecode {
+            index: format!("{index:?}"),
+            source: format!(
+                "{} is not a {}",
+                String::from_utf8_lossy(&text),
+                std::any::type_name::<T>()
+            )
+            .into(),
+        })
+}
+
 fn term(row: &Row) -> Result<Term, DbError> {
     let mut c = Columns::new(row);
     let term = Term {
-        id: c.unsigned("term_id"),
+        id: c.integer::<u64>("term_id"),
         name: c.bytes("name"),
         slug: c.bytes("slug"),
         description: c.bytes("description"),
-        parent: c.unsigned("parent"),
-        count: c.signed("count").unsigned_abs(),
+        parent: c.integer::<u64>("parent"),
+        count: c.integer::<u64>("count"),
     };
     c.finish(term)
 }
 
 fn term_id(row: &Row) -> Result<u64, DbError> {
     let mut c = Columns::new(row);
-    let id = c.unsigned("term_id");
+    let id = c.integer::<u64>("term_id");
     c.finish(id)
 }
 
 fn date_count(row: &Row) -> Result<DateCount, DbError> {
     let mut c = Columns::new(row);
     let count = DateCount {
-        year: c.signed("y").unsigned_abs(),
-        month: c.signed("m").unsigned_abs(),
-        day: c.signed("d").unsigned_abs(),
-        week: c.signed("w").unsigned_abs(),
-        posts: c.signed("posts").unsigned_abs(),
+        year: c.integer::<u64>("y"),
+        month: c.integer::<u64>("m"),
+        day: c.integer::<u64>("d"),
+        week: c.integer::<u64>("w"),
+        posts: c.integer::<u64>("posts"),
     };
     c.finish(count)
 }
@@ -213,7 +233,7 @@ macro_rules! user_columns {
 fn user(row: &Row) -> Result<User, DbError> {
     let mut c = Columns::new(row);
     let user = User {
-        id: c.unsigned("ID"),
+        id: c.integer::<u64>("ID"),
         display_name: c.bytes("display_name"),
         nicename: c.bytes("user_nicename"),
         login: c.bytes("user_login"),
@@ -229,8 +249,8 @@ fn user(row: &Row) -> Result<User, DbError> {
 fn comment(row: &Row) -> Result<Comment, DbError> {
     let mut c = Columns::new(row);
     let comment = Comment {
-        id: c.unsigned("comment_ID"),
-        post_id: c.unsigned("comment_post_ID"),
+        id: c.integer::<u64>("comment_ID"),
+        post_id: c.integer::<u64>("comment_post_ID"),
         author: c.bytes("comment_author"),
         author_email: c.bytes("comment_author_email"),
         author_url: c.bytes("comment_author_url"),
@@ -239,8 +259,8 @@ fn comment(row: &Row) -> Result<Comment, DbError> {
         date_gmt: c.text("comment_date_gmt"),
         content: c.bytes("comment_content"),
         comment_type: c.bytes("comment_type"),
-        parent: c.unsigned("comment_parent"),
-        user_id: c.unsigned("user_id"),
+        parent: c.integer::<u64>("comment_parent"),
+        user_id: c.integer::<u64>("user_id"),
     };
     c.finish(comment)
 }
@@ -248,8 +268,8 @@ fn comment(row: &Row) -> Result<Comment, DbError> {
 fn post(row: &Row) -> Result<Post, DbError> {
     let mut c = Columns::new(row);
     let post = Post {
-        id: c.unsigned("ID"),
-        author: c.unsigned("post_author"),
+        id: c.integer::<u64>("ID"),
+        author: c.integer::<u64>("post_author"),
         date: c.text("post_date"),
         date_gmt: c.text("post_date_gmt"),
         content: c.bytes("post_content"),
@@ -260,12 +280,12 @@ fn post(row: &Row) -> Result<Post, DbError> {
         name: c.bytes("post_name"),
         modified: c.text("post_modified"),
         modified_gmt: c.text("post_modified_gmt"),
-        parent: c.unsigned("post_parent"),
+        parent: c.integer::<u64>("post_parent"),
         guid: c.bytes("guid"),
-        menu_order: c.signed("menu_order"),
+        menu_order: c.integer::<i64>("menu_order"),
         post_type: c.text("post_type"),
         mime_type: c.text("post_mime_type"),
-        comment_count: c.signed("comment_count"),
+        comment_count: c.integer::<i64>("comment_count"),
         comment_status: c.text("comment_status"),
         ping_status: c.text("ping_status"),
     };
@@ -419,9 +439,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// One option by name, autoloaded or not.
@@ -619,9 +637,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// The comments a comment feed lists, newest first: `post`'s, or
@@ -768,7 +784,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let count = (c.text("post_status"), c.signed("num_posts").unsigned_abs());
+                let count = (c.text("post_status"), c.integer::<u64>("num_posts"));
                 c.finish(count)
             })
             .collect()
@@ -787,9 +803,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// The posts of `post_type` among `ids` neither trashed nor auto-drafts.
@@ -805,9 +819,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// `months_dropdown()`'s months of the posts of `post_type`, newest first:
@@ -838,8 +850,8 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let year = u32::try_from(c.signed("year")).unwrap_or_default();
-                let month = u32::try_from(c.signed("month")).unwrap_or_default();
+                let year = c.integer("year");
+                let month = c.integer("month");
                 c.finish((year, month))
             })
             .collect()
@@ -892,9 +904,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// `WP_User_Query`'s users for a `capability`: those whose capabilities
@@ -944,8 +954,8 @@ impl Db {
             .await
             .map_err(db_error)?;
         let mut c = Columns::new(&row);
-        let counts = ["approved", "moderated", "spam", "trash", "mine"]
-            .map(|name| c.signed(name).unsigned_abs());
+        let counts =
+            ["approved", "moderated", "spam", "trash", "mine"].map(|name| c.integer::<u64>(name));
         c.finish(counts)
     }
 
@@ -1017,9 +1027,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// `get_comment_meta( $id, $key, true )`: the first value stored.
@@ -1159,9 +1167,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// The authors of posts of `post_type`, of any status, as the Export
@@ -1178,7 +1184,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let id = c.unsigned("post_author");
+                let id = c.integer::<u64>("post_author");
                 c.finish(id)
             })
             .collect()
@@ -1224,7 +1230,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let id = c.unsigned("ID");
+                let id = c.integer::<u64>("ID");
                 c.finish(id)
             })
             .collect()
@@ -1244,7 +1250,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let id = c.unsigned("user_id");
+                let id = c.integer::<u64>("user_id");
                 c.finish(id)
             })
             .collect()
@@ -1265,7 +1271,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let value = (c.unsigned("user_id"), c.bytes("meta_value"));
+                let value = (c.integer::<u64>("user_id"), c.bytes("meta_value"));
                 c.finish(value)
             })
             .collect()
@@ -1296,7 +1302,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let counted = (c.unsigned("post_author"), c.signed("found").unsigned_abs());
+                let counted = (c.integer::<u64>("post_author"), c.integer::<u64>("found"));
                 c.finish(counted)
             })
             .collect()
@@ -1325,7 +1331,7 @@ impl Db {
         row.map(|row| {
             let mut c = Columns::new(&row);
             let credentials = Credentials {
-                id: c.unsigned("ID"),
+                id: c.integer::<u64>("ID"),
                 login: c.bytes("user_login"),
                 pass: c.bytes("user_pass"),
                 activation_key: c.bytes("user_activation_key"),
@@ -1568,7 +1574,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let pair = (c.unsigned("term_id"), c.unsigned("object_id"));
+                let pair = (c.integer::<u64>("term_id"), c.integer::<u64>("object_id"));
                 c.finish(pair)
             })
             .collect()
@@ -1591,9 +1597,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// `wp_count_terms()` of `query`: the terms it selects, without its
@@ -1601,9 +1605,7 @@ impl Db {
     pub async fn term_query_count(&self, query: &TermQuery) -> Result<u64, DbError> {
         let sql = term_where(Sql::new("SELECT COUNT(*) AS found"), query);
         let row = sql.query(&self.prefix).fetch_one(&self.pool).await;
-        row.and_then(|row| row.try_get::<i64, _>("found"))
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        row.and_then(|row| integer(&row, "found")).map_err(db_error)
     }
 
     /// How many terms of `taxonomy` have posts.
@@ -1617,9 +1619,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await
             .map_err(db_error)?;
-        row.try_get::<i64, _>("found")
-            .map(i64::unsigned_abs)
-            .map_err(db_error)
+        integer(&row, "found").map_err(db_error)
     }
 
     /// `wp_get_archives()`'s periods of published posts, newest first.
@@ -1683,7 +1683,7 @@ impl Db {
             .await
             .map_err(db_error)?;
         let mut c = Columns::new(&row);
-        let found = c.signed("found") > 0;
+        let found = c.integer::<i64>("found") > 0;
         c.finish(found)
     }
 
@@ -1750,7 +1750,7 @@ impl Db {
             .map_err(db_error)?;
         row.map(|row| {
             let mut c = Columns::new(&row);
-            let month = (c.signed("y").unsigned_abs(), c.signed("m").unsigned_abs());
+            let month = (c.integer::<u64>("y"), c.integer::<u64>("m"));
             c.finish(month)
         })
         .transpose()
@@ -1777,7 +1777,7 @@ impl Db {
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
-                let day = c.signed("d").unsigned_abs();
+                let day = c.integer::<u64>("d");
                 c.finish(day)
             })
             .collect()

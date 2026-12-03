@@ -394,8 +394,13 @@ pub fn body_classes(
             push(format!("author-{id}").as_bytes());
         }
     }
-    if site.viewer().user != 0 {
+    let viewer = site.viewer();
+    if viewer.user != 0 {
         push(b"logged-in");
+    }
+    if viewer.toolbar {
+        push(b"admin-bar");
+        push(b"no-customize-support");
     }
     if crate::core_blocks::logo(site, stylesheet).is_some() {
         push(b"wp-custom-logo");

@@ -311,10 +311,11 @@ fn errors_answer_false_with_the_reason() -> Result<(), Fault> {
 
 /// A statement cut at its limit ends the call as a timeout; the database's
 /// time counts as the call's, so one that takes the call past its budget
-/// ends it too.
+/// ends it too, with the epoch ticker stopped as if it lagged.
 #[test]
 fn database_time_counts_in_the_budget() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
+    loaded.host.stop.store(true, Ordering::Relaxed);
     let query = "SELECT ID FROM wp_posts";
     for asked in ["cut", "slow"] {
         let site = TestSite::new();

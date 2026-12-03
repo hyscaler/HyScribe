@@ -320,6 +320,8 @@ pub struct Viewer {
     pub user: u64,
     /// The post types whose `read_private_posts` capability the user has.
     pub read_private: Vec<String>,
+    /// `is_admin_bar_showing()` on the page.
+    pub toolbar: bool,
 }
 
 impl Viewer {

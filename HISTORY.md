@@ -2,11 +2,35 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-02: A database account per extension
+## 2026-12-03: A database account per extension
 
 - ADR 0025's defence in depth: where the main database user may create users and grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the site's database, each active extension with a `[database]` grant runs its statements outside actions as an account of its own holding its tables alone, so the server refuses what a checker bug would let through. `DB_EXTENSION_USERS`: `auto` (default) falls back to the checker alone with a line in the start log, `on` refuses to start without the accounts, `off` makes none
 - Passwords are random, held in memory only, set again at every start and activation, never logged; the account statements are written by the server from bound values, so no name or password is in the text HyScribe sends
 - Decided while building it: an own table is granted with `CREATE`, as the server stores a grant on a table not made yet only with it; statements in actions, reads included, stay on the action's connection, as a read there must see the action's writes; a start drops the accounts of installed extensions it finds inactive, rather than listing the server's accounts, which needs a privilege the main user need not have; shadow mode makes none
+
+## 2026-12-02: v0.2.1
+
+- The 0.2.1 release, from `main` on the owner's word, after a release rehearsal passed every job over MariaDB and MySQL. Since 0.2.0: MySQL 8.4 runs as MariaDB's equal (issue #1: integers read by the server's type, TLS when the server offers it with `DB_SSL_MODE` and `DB_SSL_CA`, the extension statements' kill fixed on MySQL), the front end's toolbar for a logged in user on a block theme (issue #2), a statement that uses up an extension call's time ends the call at once, and CI builds the release archives alongside its checks and splits coverage four ways
+- The macOS archives are not signed yet
+
+## 2026-12-02: The front end's toolbar (issue #2)
+
+- A logged in user saw no toolbar on the front end, on MariaDB and MySQL alike: it had never been served (the pages matched PHP only for a user who turns "Show Toolbar when viewing site" off). It now shows on a block theme's pages exactly when PHP shows it: the user's `show_admin_bar_front` (missing counts as on), the `show_admin_bar` filter, never on an embed; with the `admin-bar` and `no-customize-support` body classes, `dashicons` and `admin-bar` styles with the bump and print CSS, `hoverintent-js` and `admin-bar` scripts, and the bar on `wp_body_open` with core's front end nodes: the Dashboard, Themes and Plugins under the site's name, Edit Site for the page's template, Comments, New, Edit Post, Page, Media, Category, Tag or User for the queried object, the account menu and the search form, each behind the capability core checks
+- Checked against PHP by `reference/admin-bar/front-golden.sh`: 16 pages as each of the five roles, over the private views' content with the toolbar on, a tag and a post format, one of them as the page for posts (80 pages)
+- A classic theme's pages still print no toolbar (docs/operators/not-supported.md)
+- A failed read of the logged in user left the request a visitor's without a word; it still does, as PHP's failed query finds no user, and is now logged, so a database fault no longer hides as a missing toolbar
+
+## 2026-12-02: MySQL tested as MariaDB's equal
+
+- A site on MySQL 8.4 failed on the posts list: `YEAR()` and `MONTH()` are `INT UNSIGNED` there and signed on MariaDB, and rows were read with sqlx's strict typed getters. Every integer column is now read in one place, by the type the server reports, as the text PHP gets, and converted with a range check; a value out of range is an error, never wrapped
+- Decided (owner): MariaDB and MySQL are tested as equals. `HYSCRIBE_DB_ENGINE=mysql` makes `reference/default-install/db.sh` start MySQL 8.4 (pinned by digest) with the same fixtures, in memory, and the tests run unchanged over it; CI runs the whole suite once per engine, in parallel, and the release waits for both
+- Running the suite over MySQL found more: a fresh MySQL 8.4 server refused HyScribe's login, as `caching_sha2_password` sends the password only over TLS or RSA; `hyscribe-db` now uses TLS when the server offers it (rustls, already a dependency). Decided (owner): TLS when offered, with operator controls as MySQL's client names them, `DB_SSL_MODE` (`preferred` by default, `required`, `verify-ca`, `verify-identity`) and `DB_SSL_CA`; the fixture servers get a certificate made afresh at each `db.sh up`, never committed, for the tests of each mode. The extension statements' watchdog could not kill on MySQL (its answer to a prepared `KILL ?` is one sqlx cannot read), so statements ran past their time there; the kill is sent as text
+- The `dbDelta()` port is matched against PHP over MySQL too (`reference/db/delta-golden.sh` with `HYSCRIBE_DB_ENGINE=mysql`): MySQL refuses a `TEXT` column in a key without a length and writes no integer widths, and PHP's answer follows; the `$wpdb` helpers' golden is recorded over MySQL too, as its error texts differ
+- Rows of equal sort keys come back in another order on MySQL, to PHP as to HyScribe (checked against PHP over MySQL for a search). Twenty tests compare with goldens recorded over MariaDB that hold such ties; the MySQL job leaves them out (`reference/default-install/mysql-skip.list`) until their goldens are recorded over MySQL too
+
+## 2026-12-02: A slow statement ends its call at once
+
+- A database statement that took a call past its budget let the call finish when the epoch ticker lagged the wall clock, as it does on macOS and Windows CI runners, so an extension could outrun its budget with database work. The statement's time was charged, but only the next epoch deadline looked at it; the call now ends as a timeout right after such a statement
 
 ## 2026-12-02: Extensions' SQL statements wired
 

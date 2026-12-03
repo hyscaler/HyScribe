@@ -958,3 +958,67 @@ fn pretty_embed_urls_look_for_a_post_named_embed() {
     let taken = named(vec![post.clone()]);
     assert_eq!(post_embed_html(&taken, &post, (600, 338), "x"), None);
 }
+
+/// A logged in user who shows the toolbar, over the fixture.
+struct Toolbar(Options);
+
+impl Site for Toolbar {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        self.0.home_url()
+    }
+    fn post(&self, id: u64) -> Option<hyscribe_model::Post> {
+        self.0.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        self.0.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
+        self.0.post_meta(id, key)
+    }
+    fn query(&self, query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        self.0.query(query)
+    }
+    fn viewer(&self) -> hyscribe_model::Viewer {
+        hyscribe_model::Viewer {
+            user: 1,
+            toolbar: true,
+            ..hyscribe_model::Viewer::default()
+        }
+    }
+}
+
+/// With the toolbar, `dashicons` and `admin-bar` follow the first inline
+/// style, `admin-bar` with only core's CSS when the site adds none, and its
+/// scripts print before the blocks' in the footer.
+#[test]
+fn the_toolbar_s_styles_and_scripts() {
+    let site = Toolbar(oracle_site());
+    let theme = crate::theme::twentytwentyfive();
+    let request = Request::default();
+    let assets = Assets::default();
+    let head = wp_head(
+        &theme,
+        &site,
+        &request,
+        &assets,
+        &DocumentTitle::of_site("T"),
+    );
+    let head = String::from_utf8(head).unwrap();
+    let dashicons = head.find("id='dashicons-css'").unwrap();
+    let bar = head.find("id='admin-bar-css'").unwrap();
+    assert!(head.find("wp-img-auto-sizes-contain").unwrap() < dashicons && dashicons < bar);
+    assert!(head.contains(
+        "@media print { #wpadminbar { display:none; } }\n/*# sourceURL=admin-bar-inline-css */"
+    ));
+    let assets = Assets {
+        scripts: vec!["comment-reply".into()],
+        ..Assets::default()
+    };
+    let footer = String::from_utf8(wp_footer(&site, &assets)).unwrap();
+    let at = |id: &str| footer.find(&format!("id=\"{id}\"")).unwrap();
+    assert!(at("hoverintent-js-js") < at("admin-bar-js"));
+    assert!(at("admin-bar-js") < at("comment-reply-js"));
+}

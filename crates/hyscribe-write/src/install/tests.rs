@@ -253,7 +253,10 @@ async fn the_install_leaves_what_php_s_does() {
             let table = table.replace("{prefix}", case.prefix);
             let shown = text_of(&mut conn, format!("SHOW CREATE TABLE {table}"), 1).await;
             let wanted = statement.replace("{prefix}", case.prefix);
-            assert_eq!(shown, [Some(wanted)], "{}: {table}", case.name);
+            let mysql = hyscribe_testkit::mysql();
+            let shared = |text: &str| hyscribe_testkit::shared_show_create(text, mysql);
+            let shown: Vec<_> = shown.iter().flatten().map(|text| shared(text)).collect();
+            assert_eq!(shown, [shared(&wanted)], "{}: {table}", case.name);
         }
         // The password works, the chosen one or the generated one.
         let hash = format!("SELECT user_pass FROM {}users", case.prefix);

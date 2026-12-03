@@ -1887,6 +1887,11 @@ fn render_page(
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
     reads.read_as(viewer.clone());
+    // is_admin_bar_showing(), which an embed never shows; a classic theme's
+    // toolbar is not served (docs/operators/not-supported.md).
+    let toolbar = viewer
+        .clone()
+        .filter(|viewer| viewer.toolbar && !request.embed);
     let running = site.running.as_ref();
     let classic = running.and_then(|running| Some((running, running.request.templates()?)));
     // What the extensions' `context` calls read on a block theme's page.
@@ -1913,7 +1918,10 @@ fn render_page(
     } else {
         let candidates = with_page_template(&reads, request, candidates);
         // Every block theme has an index template.
-        let template = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        let (slug, template) = block_template(&site.theme, &reads, &candidates).unwrap_or_default();
+        if toolbar.is_some() {
+            reads.show_toolbar();
+        }
         // The extensions' `context` calls answer over the page (SDK 0.6).
         let theme = running.map(|running| &running.theme);
         if let Some(theme) = theme {
@@ -1931,10 +1939,20 @@ fn render_page(
         let head = wp_head(&site.theme, &reads, request, &assets, title);
         let footer = wp_footer(&reads, &assets);
         extensions_read = theme.map_or(Ok(()), |theme| theme.finish());
+        // wp_admin_bar_render() on wp_body_open.
+        let id = format!("{}//{}", site.theme.slug(), lossy(&slug));
+        let built = toolbar.map(|viewer| admin::toolbar::toolbar(site, &viewer, request, &id));
+        let built = built.transpose();
+        let shown = built.as_ref().ok().and_then(Option::as_ref);
+        let bar = shown.map_or_else(String::new, |bar| {
+            format!("\t\t{}", bar.strip_suffix('\n').unwrap_or(bar))
+        });
+        // A failed read of the toolbar fails the page, as any other.
+        extensions_read = extensions_read.and(built.map(drop));
         layout(
             &lossy(&head),
             &format!(
-                "<body class=\"{}\">\n\n{}\n{}</body>",
+                "<body class=\"{}\">\n{bar}\n{}\n{}</body>",
                 String::from_utf8_lossy(&classes),
                 String::from_utf8_lossy(&html),
                 String::from_utf8_lossy(&footer)

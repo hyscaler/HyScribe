@@ -107,6 +107,23 @@ pub enum ExtensionUsers {
     Off,
 }
 
+/// `DB_SSL_MODE`: how the database connection uses TLS, as MySQL's client
+/// names the modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SslMode {
+    /// `preferred`, the default: TLS when the server offers it, plain
+    /// otherwise; the certificate is not checked.
+    #[default]
+    Preferred,
+    /// `required`: TLS or no connection; the certificate is not checked.
+    Required,
+    /// `verify-ca`: TLS with a certificate signed by `DB_SSL_CA`, or by a
+    /// public authority without it.
+    VerifyCa,
+    /// `verify-identity`: as `verify-ca`, and issued for `DB_HOST`.
+    VerifyIdentity,
+}
+
 /// Database connection settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Database {
@@ -132,6 +149,11 @@ pub struct Database {
     pub prefix: Prefix,
     /// `DB_CHARSET`, default `utf8mb4`.
     pub charset: String,
+    /// `DB_SSL_MODE`, default `preferred`, or `verify-ca` with `DB_SSL_CA`.
+    pub ssl_mode: SslMode,
+    /// `DB_SSL_CA`: the certificate authorities, in a PEM file, the server's
+    /// certificate is checked against.
+    pub ssl_ca: Option<PathBuf>,
 }
 
 impl Database {
@@ -442,6 +464,27 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         return Err(invalid("DB_READ_PASSWORD", "is set without DB_READ_USER"));
     }
     let (host, socket) = db_host(get("DB_HOST").unwrap_or("localhost"))?;
+    let ssl_ca = get("DB_SSL_CA").map(PathBuf::from);
+    let ssl_mode = match (get("DB_SSL_MODE"), &ssl_ca) {
+        // As MySQL's client: a CA alone asks for it to be checked.
+        (None, Some(_)) => SslMode::VerifyCa,
+        (None | Some("preferred"), None) => SslMode::Preferred,
+        (Some("required"), None) => SslMode::Required,
+        (Some("verify-ca"), _) => SslMode::VerifyCa,
+        (Some("verify-identity"), _) => SslMode::VerifyIdentity,
+        (Some("preferred" | "required"), Some(_)) => {
+            return Err(invalid(
+                "DB_SSL_CA",
+                "is checked only with DB_SSL_MODE verify-ca or verify-identity",
+            ));
+        }
+        (Some(_), _) => {
+            return Err(invalid(
+                "DB_SSL_MODE",
+                "must be preferred, required, verify-ca or verify-identity",
+            ));
+        }
+    };
     let database = Database {
         host,
         port: port(get("DB_PORT"), "DB_PORT", 3306)?,
@@ -453,6 +496,8 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         read_password: Secret::new(get("DB_READ_PASSWORD").unwrap_or_default()),
         prefix,
         charset: get("DB_CHARSET").unwrap_or("utf8mb4").to_string(),
+        ssl_mode,
+        ssl_ca,
     };
 
     let server = server(values)?;

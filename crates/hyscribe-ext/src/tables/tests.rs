@@ -74,26 +74,26 @@ fn what_the_lists_refuse() {
             "posts is WordPress's: [database] own names the extension's own",
         ),
         (
-            own(&["sitemeta"]),
-            "sitemeta is WordPress's: [database] own names the extension's own",
+            own(&["usermeta"]),
+            "usermeta is WordPress's: [database] own names the extension's own",
         ),
         (own(&["2_posts"]), "2_posts names a network site's tables"),
         (own(&["12_log"]), "12_log names a network site's tables"),
         (
-            write(&["comments"]),
-            "comments is WordPress's: writing it is not served yet",
+            read(&["sitemeta"]),
+            "sitemeta is a network's table: no extension reads or writes it",
         ),
         (
-            read(&["options"]),
-            "options is WordPress's: reading it is not served yet",
+            write(&["blogs"]),
+            "blogs is a network's table: no extension reads or writes it",
         ),
         (
-            read(&["users"]),
-            "users is WordPress's: reading it is not served yet",
+            write(&["users"]),
+            "users is WordPress's: the [users] and meta interfaces write it",
         ),
         (
-            read(&["usermeta"]),
-            "usermeta is WordPress's: reading it is not served yet",
+            write(&["usermeta"]),
+            "usermeta is WordPress's: the [users] and meta interfaces write it",
         ),
     ];
     for (tables, why) in cases {
@@ -129,10 +129,11 @@ fn what_the_lists_take() {
             "terms",
             "term_taxonomy",
             "term_relationships",
-            "links",
             "woo_orders",
+            "users",
+            "usermeta",
         ]),
-        write: set(&["other_log"]),
+        write: set(&["other_log", "links", "options", "postmeta"]),
         personal: true,
     };
     assert_eq!(tables.check(), Ok(()));
@@ -172,6 +173,7 @@ fn how_the_screen_lists_them() {
             "terms",
             "term_taxonomy",
             "term_relationships",
+            "usermeta",
             "zz",
         ]),
         write: set(&["w"]),
@@ -190,6 +192,7 @@ fn how_the_screen_lists_them() {
             "term_relationships: which terms each post has",
             "term_taxonomy: which taxonomy each term is of",
             "terms: every category, tag and other term",
+            "usermeta: users' meta under the keys [meta] names, of the users the site shows",
             "zz",
         ]
     );

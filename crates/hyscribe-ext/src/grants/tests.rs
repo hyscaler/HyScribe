@@ -150,6 +150,32 @@ fn checks_the_manifest_before_loading() {
     }
 }
 
+/// `users` read by SQL shows public profiles, so it needs `profiles`; the
+/// row scopes follow the options, meta and users grants.
+#[test]
+fn the_row_scopes_follow_the_other_grants() {
+    let mut named = grants();
+    named.database.read.insert("users".into());
+    assert_eq!(named.check(), Ok(()));
+    named.profiles = false;
+    assert_eq!(
+        named.check(),
+        Err("[database] reads users: it needs [users] profiles".into())
+    );
+    let scopes = grants().scopes(Shown::Authors(3));
+    assert!(scopes.options_read.contains("wpcf7"));
+    assert!(scopes.options_read.contains("blogname"));
+    assert_eq!(scopes.options_read.len(), OPEN_OPTIONS.len() + 1);
+    assert_eq!(scopes.options_write, set(&["wpcf7"]));
+    assert_eq!(
+        scopes.meta_read,
+        set(&["_form", "_thumbnail_id", "_yoast_wpseo_*"])
+    );
+    assert_eq!(scopes.meta_write, set(&["_form", "_yoast_wpseo_*"]));
+    assert!(scopes.logins);
+    assert_eq!(scopes.users, Shown::Authors(3));
+}
+
 /// A plugin signs with the schemes its manifest names. WordPress's own
 /// refuse the package when named and are denied even by a set that holds one.
 #[test]
@@ -166,13 +192,23 @@ fn hash_schemes_are_a_plugin_s_own() {
     for scheme in CORE_SCHEMES {
         secrets.extend([format!("{scheme}_key"), format!("{scheme}_salt")]);
     }
+    // Names the options' collation could match to a secret are refused.
+    for option in ["a\u{fa}th_key", "auth\u{1}_key", "auth_key ", "tab\tbed"] {
+        let mut named = self::grants();
+        named.options.insert(option.into());
+        let refused = format!("option {option:?} is not printable ASCII without a trailing space");
+        assert_eq!(named.check(), Err(refused));
+    }
+    // As are recovery mode's keys and the roles, in any case.
+    secrets
+        .extend(["recovery_keys", "wp_user_roles", "AUTH_KEY", "x_User_Roles"].map(String::from));
     for option in &secrets {
         let mut named = self::grants();
         named.options.insert(option.clone());
-        let refused = format!("{option} holds a key or salt: no extension reads or writes it");
+        let refused =
+            format!("{option} holds a key, a salt or the roles: no extension reads or writes it");
         assert_eq!(named.check(), Err(refused));
     }
-    assert_eq!(secrets.len(), SECRET_OPTIONS.len());
     for scheme in CORE_SCHEMES {
         let own = Err(format!("{scheme} is WordPress's own scheme"));
         assert_eq!(grants.hash_scheme(scheme), own);

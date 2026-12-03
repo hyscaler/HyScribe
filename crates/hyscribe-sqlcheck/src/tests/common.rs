@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Kind, Policy, Prepared, Refused, check};
+use crate::{Kind, Policy, Prepared, Refused, Scopes, Shown, check};
 
 fn names(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
@@ -15,17 +15,52 @@ pub fn run_prepared(
     query: &Prepared,
     personal: bool,
 ) -> Result<(Kind, String, Vec<String>), Refused> {
+    run_scoped(query, personal, &scopes())
+}
+
+/// The scopes of an extension granted the options `blogname` and `ext`
+/// (writing `ext`), the meta keys `_ext` and `_ext_*` (`_seen` read only),
+/// sign in names, and the users the site shows its visitors.
+pub fn scopes() -> Scopes {
+    Scopes {
+        options_read: names(&["blogname", "ext", "auth_key"]),
+        options_write: names(&["ext", "AUTH_KEY"]),
+        meta_read: names(&["_ext", "_ext_*", "_seen", "wp_*"]),
+        meta_write: names(&["_ext", "_ext_*"]),
+        logins: true,
+        users: Shown::Authors(0),
+    }
+}
+
+/// [`run_prepared`] with `scopes`.
+pub fn run_scoped(
+    query: &Prepared,
+    personal: bool,
+    scopes: &Scopes,
+) -> Result<(Kind, String, Vec<String>), Refused> {
     let own = names(&["log", "log_meta", "c d"]);
     let read = names(&[
-        "posts", "comments", "terms", "other", "options", "users", "2_posts", "a b",
+        "posts", "comments", "terms", "other", "users", "usermeta", "2_posts", "a b",
     ]);
-    let write = names(&["shared", "links", "hyscribe_state"]);
+    let write = names(&[
+        "shared",
+        "links",
+        "hyscribe_state",
+        "posts",
+        "options",
+        "postmeta",
+        "commentmeta",
+        "termmeta",
+        "users",
+        "usermeta",
+    ]);
     let policy = Policy {
         prefix: "wp_",
         own: &own,
         read: &read,
         write: &write,
         personal,
+        scopes,
     };
     let checked = check(policy, query)?;
     closed_alphabet(checked.sql());

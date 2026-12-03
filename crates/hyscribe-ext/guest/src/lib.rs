@@ -365,8 +365,9 @@ fn fields_round(args: Vec<Value>) -> Answer {
     text(format!("{answered}\t{}", wpdb.last_error))
 }
 
-/// The rows activation writes to the own table in the `rows` state, as
-/// the PHP plugin writes them: with each helper, and a prepared statement.
+/// The rows activation writes in the `rows` state, as the PHP plugin writes
+/// them: to the own table with each helper and a prepared statement, and a
+/// post's meta (ADR 0025's writes to core tables).
 fn log_rows() -> Result<(), String> {
     let table = db::table(LOG).map_err(why)?;
     let mut wpdb = db::Db::default();
@@ -383,6 +384,11 @@ fn log_rows() -> Result<(), String> {
         )),
         wpdb.replace(&table, &row(3, "2026-12-01 10:00:02", "info", "from replace"), &["%d", "%s", "%s", "%s"]),
         wpdb.update(&table, &[("level", "warn".into())], &[("message", "from insert".into())], &[], &[]),
+        wpdb.insert(
+            &db::table("postmeta").map_err(why)?,
+            &[("post_id", Value::Int(1)), ("meta_key", "_ext_sql".into()), ("meta_value", "from sql".into())],
+            &[],
+        ),
     ];
     match wrote.iter().all(Option::is_some) {
         true => Ok(()),
@@ -976,6 +982,60 @@ fn user_meta_route(args: Vec<Value>) -> Answer {
     }
 }
 
+/// `GET /query/scoped?kind=&id=&key=`: the values the options or `meta`
+/// interface answers for the option, or the post's or user's meta, `key`,
+/// none where it refuses, and those a statement over its row scoped table
+/// reads (ADR 0025), with the statement's error; for `users`, the IDs of
+/// the users the statement reads.
+fn scoped(args: Vec<Value>) -> Answer {
+    let request = request(&args);
+    let (kind, key) = (param(request, "kind"), param(request, "key"));
+    let id: u64 = param(request, "id").parse().unwrap_or_default();
+    let (api, statement) = match kind.as_str() {
+        "option" => {
+            let api = options::get(&key).map(|value| value.into_iter().collect());
+            let table = Value::Text(db::table("options").map_err(why)?);
+            let query = "SELECT option_value FROM %i WHERE option_name = %s";
+            (api, db::prepare(query, &[table, Value::Text(key)]))
+        }
+        "users" => {
+            let query = format!("SELECT ID FROM {} ORDER BY ID", db::table("users").map_err(why)?);
+            (Ok(Vec::new()), db::Prepared::from(query))
+        }
+        kind => {
+            let (object, table, column, order) = match kind {
+                "user" => (ObjectKind::User, "usermeta", "user_id", "umeta_id"),
+                _ => (ObjectKind::Post, "postmeta", "post_id", "meta_id"),
+            };
+            let api = meta::get(object, id, &key);
+            let query = format!(
+                "SELECT meta_value FROM %i WHERE {column} = %d AND meta_key = %s ORDER BY {order}"
+            );
+            let table = Value::Text(db::table(table).map_err(why)?);
+            let id = Value::Int(i64::try_from(id).unwrap_or_default());
+            (api, db::prepare(&query, &[table, id, Value::Text(key)]))
+        }
+    };
+    let mut wpdb = db::Db::default();
+    let rows = wpdb.get_col(statement, 0);
+    let text = |value: &Value| match value {
+        Value::Text(text) => json::string(text),
+        _ => "null".into(),
+    };
+    let field = |field: &db::Field| match field {
+        Some(bytes) => json::string(&String::from_utf8_lossy(bytes)),
+        None => "null".into(),
+    };
+    let api: Vec<String> = api.unwrap_or_default().iter().map(text).collect();
+    let rows: Vec<String> = rows.iter().map(field).collect();
+    Ok(Value::Json(format!(
+        "{{\"api\":[{}],\"sql\":[{}],\"error\":{}}}",
+        api.join(","),
+        rows.join(","),
+        json::string(&wpdb.last_error)
+    )))
+}
+
 /// While `ext_hooks` is `usermeta`: how many `_ext_bio` values the `meta`
 /// interface reads of users 1, 701 and 704.
 fn bios() -> String {
@@ -1233,6 +1293,9 @@ fn request(args: &[Value]) -> &str {
 /// and `max_num_pages`.
 fn queried(args: Vec<Value>) -> Answer {
     let case = param(request(&args), "case");
+    if case == "scoped" {
+        return scoped(args);
+    }
     let Some((_, vars)) = QUERIES.iter().find(|(name, _)| *name == case) else {
         return Ok(rest::error("ext_case", "No such case.", 404));
     };

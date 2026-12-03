@@ -114,10 +114,10 @@ fn identifiers_follow_the_name_rule() {
         run_prepared(&query, false).unwrap().1,
         "SELECT `a` FROM `wp_log`"
     );
-    let query = prepare("SELECT a FROM %i", &[text("wp_users")]).unwrap();
+    let query = prepare("SELECT a FROM %i", &[text("wp_sitemeta")]).unwrap();
     assert_eq!(
         run_prepared(&query, false),
-        Err(Refused::Table("wp_users".into()))
+        Err(Refused::Table("wp_sitemeta".into()))
     );
     for bad in ["a b", "", "a`b", "wp_log; DROP", "é"] {
         assert_eq!(

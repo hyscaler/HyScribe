@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{Policy, Prepared, check};
+use hyscribe_sqlcheck::{Policy, Prepared, Scopes, Shown, check};
 use libfuzzer_sys::fuzz_target;
 
 /// Keywords, backticked names, digits, operators, parentheses, commas and
@@ -27,14 +27,32 @@ fuzz_target!(|bytes: &[u8]| {
         return;
     };
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();
-    let (own, read, write): (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) =
-        (names(&["log"]), names(&["posts", "comments"]), names(&["shared"]));
+    let (own, read, write): (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) = (
+        names(&["log"]),
+        names(&["posts", "comments", "users", "usermeta", "termmeta"]),
+        names(&["shared", "options", "postmeta", "commentmeta"]),
+    );
+    // Row scopes over names with quotes, backslashes and LIKE's wildcards.
+    let users = match (flags >> 1) & 3 {
+        0 => Shown::All,
+        1 => Shown::Authors(2),
+        _ => Shown::Me(u64::from(flags)),
+    };
+    let scopes = Scopes {
+        options_read: names(&["blogname", "o'k", "a\\b"]),
+        options_write: names(&["o'k"]),
+        meta_read: names(&["_k", "_p_%*", "x\\"]),
+        meta_write: names(&["_k"]),
+        logins: flags & 8 == 8,
+        users,
+    };
     let policy = Policy {
         prefix: "wp_",
         own: &own,
         read: &read,
         write: &write,
         personal: flags & 1 == 1,
+        scopes: &scopes,
     };
     let Ok(query) = Prepared::raw(text) else {
         return;

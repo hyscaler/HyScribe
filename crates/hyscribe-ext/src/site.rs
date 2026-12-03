@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use hyscribe_phpser::Value;
-use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Unanswered};
+use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Shown, Unanswered};
 use wasmtime::component::{ComponentType, Lift};
 
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
@@ -346,6 +346,9 @@ pub trait Site: Send + Sync {
     /// Whether the `meta` interface reads user `id`'s meta for who asks: a
     /// user hidden from them reads as one with no meta (ADR 0022).
     fn shows_user_meta(&self, id: u64) -> Result<bool, String>;
+    /// The users who asks may see (ADR 0022's visitor rule), which the
+    /// `users` and `usermeta` tables' row scopes show (ADR 0025).
+    fn shown_users(&self) -> Result<Shown, String>;
     /// Whether a post type is public, so any extension may read it.
     fn public_post_type(&self, post_type: &str) -> bool;
     /// `new WP_Query( $args )`; its post types are checked already.

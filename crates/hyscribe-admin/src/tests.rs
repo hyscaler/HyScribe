@@ -223,8 +223,7 @@ pub fn first_difference(php: &str, ours: &str) -> String {
 pub fn options() -> &'static HashMap<String, Vec<u8>> {
     static OPTIONS: OnceLock<HashMap<String, Vec<u8>>> = OnceLock::new();
     OPTIONS.get_or_init(|| {
-        let version = hyscribe_testkit::default_install_versions().pop().unwrap();
-        let dump = hyscribe_testkit::default_install(&version).unwrap();
+        let dump = hyscribe_testkit::default_install(hyscribe_testkit::TEST_INSTALL).unwrap();
         dump.table("wp_options")
             .filter_map(|row| match (&row[1], &row[2]) {
                 (SqlValue::Text(name), SqlValue::Text(value)) => {
@@ -2198,7 +2197,7 @@ impl crate::site_health::HealthSite for Role {
     }
     fn database_server(&self) -> (String, String) {
         (
-            "11.8.9-MariaDB-ubu2404".into(),
+            "11.8.10-MariaDB-ubu2404".into(),
             "utf8mb4_unicode_520_ci".into(),
         )
     }

@@ -310,6 +310,10 @@ pub fn fixture_path(relative: &str) -> PathBuf {
         .join(relative)
 }
 
+/// The version of the default install the test databases hold (`db.sh up`);
+/// later releases run over it as a site upgraded in place.
+pub const TEST_INSTALL: &str = "7.1.3";
+
 /// WordPress versions that have a default install fixture, sorted.
 pub fn default_install_versions() -> Vec<String> {
     let mut versions: Vec<String> = std::fs::read_dir(fixture_path("default-install"))

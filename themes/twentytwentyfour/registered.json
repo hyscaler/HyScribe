@@ -996,23 +996,23 @@
         }
     ],
     "template_files": [
-        "archive",
         "404",
-        "page-with-sidebar",
-        "search",
+        "archive",
+        "home",
         "index",
-        "single",
         "page-no-title",
-        "single-with-sidebar",
         "page-wide",
+        "page-with-sidebar",
         "page",
-        "home"
+        "search",
+        "single-with-sidebar",
+        "single"
     ],
     "part_files": [
-        "sidebar",
-        "header",
         "footer",
-        "post-meta"
+        "header",
+        "post-meta",
+        "sidebar"
     ],
     "theme_features": [
         "core-block-patterns",
@@ -1056,23 +1056,23 @@
                 "icon": "footer"
             },
             {
-                "name": "instance_sidebar",
-                "title": "Sidebar",
+                "name": "instance_footer",
+                "title": "Footer",
                 "description": "1",
                 "attributes": {
-                    "slug": "sidebar",
+                    "slug": "footer",
                     "theme": "twentytwentyfour",
-                    "area": "uncategorized"
+                    "area": "footer"
                 },
                 "scope": [
                     "inserter"
                 ],
-                "icon": "layout",
+                "icon": "footer",
                 "example": {
                     "attributes": {
-                        "slug": "sidebar",
+                        "slug": "footer",
                         "theme": "twentytwentyfour",
-                        "area": "uncategorized"
+                        "area": "footer"
                     }
                 }
             },
@@ -1098,27 +1098,6 @@
                 }
             },
             {
-                "name": "instance_footer",
-                "title": "Footer",
-                "description": "1",
-                "attributes": {
-                    "slug": "footer",
-                    "theme": "twentytwentyfour",
-                    "area": "footer"
-                },
-                "scope": [
-                    "inserter"
-                ],
-                "icon": "footer",
-                "example": {
-                    "attributes": {
-                        "slug": "footer",
-                        "theme": "twentytwentyfour",
-                        "area": "footer"
-                    }
-                }
-            },
-            {
                 "name": "instance_post-meta",
                 "title": "Post Meta",
                 "description": "1",
@@ -1134,6 +1113,27 @@
                 "example": {
                     "attributes": {
                         "slug": "post-meta",
+                        "theme": "twentytwentyfour",
+                        "area": "uncategorized"
+                    }
+                }
+            },
+            {
+                "name": "instance_sidebar",
+                "title": "Sidebar",
+                "description": "1",
+                "attributes": {
+                    "slug": "sidebar",
+                    "theme": "twentytwentyfour",
+                    "area": "uncategorized"
+                },
+                "scope": [
+                    "inserter"
+                ],
+                "icon": "layout",
+                "example": {
+                    "attributes": {
+                        "slug": "sidebar",
                         "theme": "twentytwentyfour",
                         "area": "uncategorized"
                     }

@@ -1674,7 +1674,7 @@ async fn a_child_theme_s_files_match_php() {
 async fn theme_files_match_php() {
     let site = fixture_site(None).await;
     let goldens = [
-        (include_str!("../tests/golden/theme-files.tsv"), 136),
+        (include_str!("../tests/golden/theme-files.tsv"), 137),
         (
             include_str!("../tests/golden/theme-files-twentytwentyfour.tsv"),
             49,

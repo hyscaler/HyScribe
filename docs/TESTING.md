@@ -53,6 +53,7 @@ Coverage tools cannot instrument code running inside the WebAssembly sandbox wel
 The first fixture, and the first thing every layer is tested against, is a plain WordPress install with nothing changed: what `wp-admin/install.php` produces for a site title, an admin user and an email, with the bundled default theme, the sample post, the sample page, the sample comment and the bundled plugins left inactive.
 
 - Built by `reference/default-install/build.sh` for each pinned WordPress version (7.0.x and the latest 7.x), dumped to `fixtures/default-install/<version>/`
+- The tests and the PHP oracle (WordPress 7.1.5) run on the 7.1.3 install and its Theme Test Data, upgraded in place: no 7.1.4 or 7.1.5 upgrade routine changes a row, so `fixtures/default-install/7.1.5` only checks the `db_version`
 - **Read:** HyScribe reads every row of the dump; every serialized option and meta value round trips byte for byte (M1 exit)
 - **Install:** HyScribe's new-site install, given the same answers, produces the same database as WordPress's installer, ignoring only values WordPress randomizes (salts, password hashes, timestamps, the cron schedule) (M2 exit)
 - **Serve:** the front page, the sample post, the sample page, archives, feeds and `wp-login.php` match PHP WordPress (M3 exit)

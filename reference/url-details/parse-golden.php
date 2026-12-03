@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Oracle for hyscribe-rest's url-details parser: the private methods of
-// WP_REST_URL_Details_Controller from a WordPress 7.1.3 tree, called by
+// WP_REST_URL_Details_Controller from a WordPress 7.1.5 tree, called by
 // reflection on pages built from the snippets below, with the charset UTF-8.
 // Lines are hex(page)<TAB>hex(url)<TAB>hex(title)<TAB>hex(icon)<TAB>hex(description)<TAB>hex(image).
 //   php parse-golden.php <wordpress> > crates/hyscribe-rest/tests/golden/url-details-parse.tsv

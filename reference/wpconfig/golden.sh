@@ -10,7 +10,7 @@ set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
 CLI_IMAGE="${CLI_IMAGE:-wordpress:cli-php8.4}"
-WP_VERSION="${WP_VERSION:-7.1.3}"
+WP_VERSION="${WP_VERSION:-7.1.5}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 "$DOCKER" run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT:/repo" "$CLI_IMAGE" sh -euc "

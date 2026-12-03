@@ -11471,69 +11471,6 @@
                     "icon": "footer"
                 },
                 {
-                    "name": "instance_sidebar",
-                    "title": "Sidebar",
-                    "description": "1",
-                    "attributes": {
-                        "slug": "sidebar",
-                        "theme": "twentytwentyfive",
-                        "area": "uncategorized"
-                    },
-                    "scope": [
-                        "inserter"
-                    ],
-                    "icon": "layout",
-                    "example": {
-                        "attributes": {
-                            "slug": "sidebar",
-                            "theme": "twentytwentyfive",
-                            "area": "uncategorized"
-                        }
-                    }
-                },
-                {
-                    "name": "instance_header",
-                    "title": "Header",
-                    "description": "1",
-                    "attributes": {
-                        "slug": "header",
-                        "theme": "twentytwentyfive",
-                        "area": "header"
-                    },
-                    "scope": [
-                        "inserter"
-                    ],
-                    "icon": "header",
-                    "example": {
-                        "attributes": {
-                            "slug": "header",
-                            "theme": "twentytwentyfive",
-                            "area": "header"
-                        }
-                    }
-                },
-                {
-                    "name": "instance_footer-newsletter",
-                    "title": "Footer Newsletter",
-                    "description": "1",
-                    "attributes": {
-                        "slug": "footer-newsletter",
-                        "theme": "twentytwentyfive",
-                        "area": "footer"
-                    },
-                    "scope": [
-                        "inserter"
-                    ],
-                    "icon": "footer",
-                    "example": {
-                        "attributes": {
-                            "slug": "footer-newsletter",
-                            "theme": "twentytwentyfive",
-                            "area": "footer"
-                        }
-                    }
-                },
-                {
                     "name": "instance_footer-columns",
                     "title": "Footer Columns",
                     "description": "1",
@@ -11555,23 +11492,23 @@
                     }
                 },
                 {
-                    "name": "instance_vertical-header",
-                    "title": "Vertical site header",
+                    "name": "instance_footer-newsletter",
+                    "title": "Footer Newsletter",
                     "description": "1",
                     "attributes": {
-                        "slug": "vertical-header",
+                        "slug": "footer-newsletter",
                         "theme": "twentytwentyfive",
-                        "area": "header"
+                        "area": "footer"
                     },
                     "scope": [
                         "inserter"
                     ],
-                    "icon": "header",
+                    "icon": "footer",
                     "example": {
                         "attributes": {
-                            "slug": "vertical-header",
+                            "slug": "footer-newsletter",
                             "theme": "twentytwentyfive",
-                            "area": "header"
+                            "area": "footer"
                         }
                     }
                 },
@@ -11612,6 +11549,69 @@
                     "example": {
                         "attributes": {
                             "slug": "header-large-title",
+                            "theme": "twentytwentyfive",
+                            "area": "header"
+                        }
+                    }
+                },
+                {
+                    "name": "instance_header",
+                    "title": "Header",
+                    "description": "1",
+                    "attributes": {
+                        "slug": "header",
+                        "theme": "twentytwentyfive",
+                        "area": "header"
+                    },
+                    "scope": [
+                        "inserter"
+                    ],
+                    "icon": "header",
+                    "example": {
+                        "attributes": {
+                            "slug": "header",
+                            "theme": "twentytwentyfive",
+                            "area": "header"
+                        }
+                    }
+                },
+                {
+                    "name": "instance_sidebar",
+                    "title": "Sidebar",
+                    "description": "1",
+                    "attributes": {
+                        "slug": "sidebar",
+                        "theme": "twentytwentyfive",
+                        "area": "uncategorized"
+                    },
+                    "scope": [
+                        "inserter"
+                    ],
+                    "icon": "layout",
+                    "example": {
+                        "attributes": {
+                            "slug": "sidebar",
+                            "theme": "twentytwentyfive",
+                            "area": "uncategorized"
+                        }
+                    }
+                },
+                {
+                    "name": "instance_vertical-header",
+                    "title": "Vertical site header",
+                    "description": "1",
+                    "attributes": {
+                        "slug": "vertical-header",
+                        "theme": "twentytwentyfive",
+                        "area": "header"
+                    },
+                    "scope": [
+                        "inserter"
+                    ],
+                    "icon": "header",
+                    "example": {
+                        "attributes": {
+                            "slug": "vertical-header",
                             "theme": "twentytwentyfive",
                             "area": "header"
                         }

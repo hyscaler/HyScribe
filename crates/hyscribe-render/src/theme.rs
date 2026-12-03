@@ -202,7 +202,7 @@ pub const POST_FORMATS: [&str; 10] = [
     "standard", "aside", "audio", "chat", "gallery", "image", "link", "quote", "status", "video",
 ];
 
-/// The default theme, Twenty Twenty-Five, as bundled with WordPress 7.1.3.
+/// The default theme, Twenty Twenty-Five, as bundled with WordPress 7.1.5.
 pub fn twentytwentyfive() -> Theme {
     load(DEFAULT, None)
 }

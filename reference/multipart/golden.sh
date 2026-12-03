@@ -10,7 +10,7 @@
 # Needs only the image: no database, nothing written but the golden.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
-IMAGE="${WORDPRESS_IMAGE:-wordpress:7.1.3-php8.4-apache}"
+IMAGE="${WORDPRESS_IMAGE:-wordpress:7.1.5-php8.4-apache}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/reference/multipart"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/multipart.tsv"

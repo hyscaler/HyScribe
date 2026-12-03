@@ -35,8 +35,8 @@ done
 for handle in $(php -r '$d = json_decode( file_get_contents( $argv[1] ), true ); echo implode( " ", array_keys( $d["scripts"] ) );' "$DEPS"); do
   record load-scripts "load=$handle"
 done
-LOGIN_STYLES='c=0&dir=ltr&load%5Bchunk_0%5D=dashicons,buttons,forms,l10n,wp-base-styles,wp-tooltip,login&ver=7.1.3'
-LOGIN_SCRIPTS='c=0&load%5Bchunk_0%5D=clipboard,jquery-core,jquery-migrate,zxcvbn-async,wp-hooks&ver=7.1.3'
+LOGIN_STYLES='c=0&dir=ltr&load%5Bchunk_0%5D=dashicons,buttons,forms,l10n,wp-base-styles,wp-tooltip,login&ver=7.1.5'
+LOGIN_SCRIPTS='c=0&load%5Bchunk_0%5D=clipboard,jquery-core,jquery-migrate,zxcvbn-async,wp-hooks&ver=7.1.5'
 for query in "$LOGIN_STYLES" 'load%5Bchunk_1%5D=login&load%5Bchunk_0%5D=dashicons' 'load%5B1%5D=forms&load%5B0%5D=buttons,' 'load=buttons,buttons,%3Cscript%3E,login' 'load=nope' 'load=' '' 'dir=rtl&load=dashicons,login,colors' 'load%5Bb%5D=login&load%5B0%5D=forms&load%5Ba%5D=buttons'; do
   record load-styles "$query"
 done

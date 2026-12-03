@@ -43,12 +43,12 @@ pub struct Get {
 
 impl Get {
     /// WordPress's defaults: 5 seconds, the whole body, and the user agent
-    /// `WordPress/7.1.3; <home>`.
+    /// `WordPress/7.1.5; <home>`.
     pub fn new(site: &dyn Site) -> Get {
         Get {
             timeout: 5,
             limit: None,
-            user_agent: [&b"WordPress/7.1.3; "[..], &site.home_url()].concat(),
+            user_agent: [&b"WordPress/7.1.5; "[..], &site.home_url()].concat(),
             redirects: Redirects::Any,
         }
     }

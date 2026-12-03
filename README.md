@@ -136,7 +136,7 @@ No dates: each step ships when its checks against PHP WordPress pass. The plan i
 | --- | --- | --- |
 | 1 | Classic themes: Hello Elementor, then Twenty Twenty-One with nav menus, widget areas, theme mods and the Customizer | 🚧 |
 | 2 | Installing themes | 🔜 |
-| 3 | The rest of the plugin SDK: plugins that need their own arbitrary SQL beyond the grants above, and a database account per extension (admin pages and the settings API are in SDK 0.4, REST routes in 0.5, uploads and plugins' own tables in 0.7) | 🚧 |
+| 3 | The rest of the plugin SDK: plugins that need their own arbitrary SQL beyond the grants above, and a database account per extension (admin pages and the settings API are in SDK 0.4, REST routes in 0.5, uploads in 0.6, plugins' own tables in 0.7) | 🚧 |
 | 4 | Ports of three reference plugins: Contact Form 7, Yoast SEO, Elementor (its front end, then its editor) | 🔜 |
 | 5 | A security review of the extension runtime, and the MVP's checks rerun with each theme and plugin | 🔜 |
 | 6 | The hosted registry's keys and address, so install by name and update checks work | 🔜 |

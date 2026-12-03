@@ -729,7 +729,10 @@ impl hyscribe_ext::Site for Live {
         let Some(Outbound(Some(client), home, handle)) = &self.1 else {
             return Err(NO_FETCHES.into());
         };
-        let mut args = Args::new(format!("WordPress/7.1.5; {home}"));
+        let mut args = Args::new(format!(
+            "{}{home}",
+            hyscribe_render::outbound::user_agent_prefix()
+        ));
         args.timeout = std::time::Duration::from_secs(request.timeout.into());
         let outgoing = hyscribe_fetch::Outgoing {
             method: &request.method,

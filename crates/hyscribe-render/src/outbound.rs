@@ -16,6 +16,11 @@ use crate::site::Site;
 /// and the feed is unreachable, and nothing is cached.
 pub const NOT_ALLOWED: &[u8] = b"A redirect left the allowed hosts.";
 
+/// `WordPress/<version>; `, the start of WordPress's user agent before the home URL.
+pub fn user_agent_prefix() -> String {
+    format!("WordPress/{}; ", crate::head::WP_VERSION.trim())
+}
+
 /// Where a fetch's redirects may lead.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Redirects {
@@ -43,12 +48,12 @@ pub struct Get {
 
 impl Get {
     /// WordPress's defaults: 5 seconds, the whole body, and the user agent
-    /// `WordPress/7.1.5; <home>`.
+    /// `WordPress/<version>; <home>`.
     pub fn new(site: &dyn Site) -> Get {
         Get {
             timeout: 5,
             limit: None,
-            user_agent: [&b"WordPress/7.1.5; "[..], &site.home_url()].concat(),
+            user_agent: [user_agent_prefix().as_bytes(), &site.home_url()].concat(),
             redirects: Redirects::Any,
         }
     }

@@ -646,3 +646,11 @@ async fn a_table_s_columns_as_show_full_columns_lists_them() {
     assert!(!closed.0.contains("doesn't exist"), "{closed}");
     drop_log_table(&writer).await;
 }
+
+/// A kill the server cannot be sent is logged, and the call goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_that_cannot_be_sent_is_logged() {
+    let writer = writer().await;
+    writer.pool.close().await;
+    kill(&writer.pool, 1).await;
+}

@@ -36,7 +36,7 @@ Coverage tools cannot instrument code running inside the WebAssembly sandbox wel
 
 ### How coverage is measured
 
-- Command: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/' --fail-under-lines 100 --fail-under-regions 100` (CI runs the same tests in four shards and applies the gate to their merged profiles, which gives the same figure)
+- Command: `cargo llvm-cov --workspace --ignore-filename-regex '/tests/' --fail-under-lines 100 --fail-under-regions 100` (CI runs the same tests in six shards and applies the gate to their merged profiles, which gives the same figure)
 - Measured: everything under `crates/*/src/`, including the binary's `main.rs` (covered by running the real binary from integration tests)
 - Not measured: `crates/*/tests/` (integration tests, whose only unexecuted code is failure reporting) and `fuzz/`
 - Each crate's own unit tests must cover that crate fully. llvm-cov rates a function by its best compiled copy rather than merging copies, so coverage reached only through another crate's tests does not count

@@ -8,9 +8,13 @@
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, HeaderValue, header};
+use hyscribe_admin::assets::Urls;
+use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_auth::caps::{User as Capabilities, post_status_flags, post_type_cap};
+use hyscribe_db::DbError;
 use hyscribe_model::{Post, PostQuery};
 use hyscribe_phpser::Value;
+use hyscribe_render::site::LoggedIn;
 use tokio::runtime::Handle;
 
 use crate::login::{LoginReads, cookies};
@@ -130,6 +134,30 @@ impl Viewer {
         let id = Value::Int(i64::try_from(id).unwrap_or(i64::MAX));
         let can = self.caps.has_cap(&reads, cap, &[id]);
         can && reads.reads.finish().is_ok()
+    }
+
+    /// What `comment_form()` shows them, by their `name`, on a page whose
+    /// global post is `post_id`, now; the error of a read that failed.
+    pub(crate) fn logged_in(
+        &self,
+        site: &Site,
+        handle: Handle,
+        name: Vec<u8>,
+        post_id: u64,
+    ) -> Result<LoggedIn, DbError> {
+        let mut reads = LoginReads::new(site, handle, now());
+        reads.act_as(self.seen.user, self.token.clone());
+        let nonce = |action: &str| LoginSite::nonce(&reads, action);
+        let unfiltered = self.caps.has_cap(&reads, "unfiltered_html", &[]);
+        let unfiltered = unfiltered.then(|| nonce(&format!("unfiltered-html-comment_{post_id}")));
+        let logged_in = LoggedIn {
+            name,
+            profile: Urls::admin_url(&reads, "profile.php").into_bytes(),
+            login: LoginSite::login_url(&reads, "").into_bytes(),
+            logout_nonce: nonce("log-out"),
+            unfiltered_html: unfiltered,
+        };
+        reads.reads.finish().map(|()| logged_in)
     }
 
     /// [`Viewer::can_now`] from the runtime.

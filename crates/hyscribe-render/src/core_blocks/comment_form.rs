@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The post comments form block with `comment_form()`, for a visitor who
-//! is not logged in, its fields filled from the commenter cookies.
+//! The post comments form block with `comment_form()`: a visitor's fields
+//! filled from the commenter cookies, or a logged in user's greeting.
 
 use hyscribe_kses::{esc_attr, esc_url};
 use hyscribe_model::{Comment, Post};
-use hyscribe_phpser::{is_empty_string, remove_query_arg};
+use hyscribe_phpser::{is_empty_string, remove_query_arg, urlencode};
 
 use super::{Block, Context, align_link_classes, comment_author, comments_open, wp_login_url};
+use crate::site::LoggedIn;
 use crate::template::replace;
 
 const REQUIRED: &str = " <span class=\"required\">*</span>";
+
+/// `wp_required_field_message()`, after a space.
+const REQUIRED_TEXT: &str = " <span class=\"required-field-message\">Required fields are marked <span class=\"required\">*</span></span>";
 
 /// How a comment form looks: the reply title and its wrapper, and the
 /// submit field's classes, which a block theme's filters change.
@@ -120,36 +124,92 @@ fn comment_form(context: &Context<'_>, post: &Post, look: &Look<'_>) -> Vec<u8> 
         ));
     }
     form.push_str(look.title_after);
-    if truthy("comment_registration") {
+    // wp_comment_form_unfiltered_html_nonce() reads the global post.
+    let global = context.global_post().map_or(0, |post| post.id);
+    let user = context.site.logged_in(global);
+    if user.is_none() && truthy("comment_registration") {
         let login = wp_login_url(context, &context.permalink(post));
         form.push_str(&format!(
             "<p class=\"must-log-in\">You must be <a href=\"{}\">logged in</a> to post a comment.</p>",
             String::from_utf8_lossy(&login)
         ));
     } else {
-        form.push_str(&fields(
-            context,
-            post,
-            reply.as_ref(),
-            truthy("require_name_email"),
-            truthy("show_comments_cookies_opt_in"),
-            look,
-        ));
+        let visitor = Visitor {
+            required: truthy("require_name_email"),
+            cookies: truthy("show_comments_cookies_opt_in"),
+        };
+        let who = user.as_ref().ok_or(visitor);
+        form.push_str(&fields(context, post, reply.as_ref(), who, look));
     }
     form.push_str("\t</div><!-- #respond -->\n\t");
     form.into_bytes()
 }
 
-/// The `<form>`, with the notes, the fields and the submit field.
+/// What a visitor's form asks: whether the name and email are required,
+/// and whether it offers to save them in cookies.
+struct Visitor {
+    required: bool,
+    cookies: bool,
+}
+
+/// The `<form>`, with the notes or the logged in user's greeting, the
+/// fields, the submit field and what the `comment_form` action prints.
 fn fields(
     context: &Context<'_>,
     post: &Post,
     reply: Option<&Comment>,
-    required: bool,
-    cookies: bool,
+    who: Result<&LoggedIn, Visitor>,
     look: &Look<'_>,
 ) -> String {
-    let (indicator, attribute) = if required {
+    let action = esc_url(&context.site_url(b"/wp-comments-post.php"));
+    let mut form = format!(
+        "<form action=\"{}\" method=\"post\" id=\"commentform\" class=\"comment-form\">",
+        String::from_utf8_lossy(&action)
+    );
+    match &who {
+        Ok(user) => form.push_str(&logged_in_as(context, post, user)),
+        Err(_) => form.push_str(&format!("<p class=\"comment-notes\"><span id=\"email-notes\">Your email address will not be published.</span>{REQUIRED_TEXT}</p>")),
+    }
+    form.push_str(&format!(
+        "<p class=\"comment-form-comment\"><label for=\"comment\">Comment{REQUIRED}</label> <textarea id=\"comment\" name=\"comment\" cols=\"45\" rows=\"8\" maxlength=\"65525\" required></textarea></p>"
+    ));
+    if let Err(visitor) = &who {
+        form.push_str(&visitor_fields(context, visitor));
+    }
+    // The submit field, with get_comment_id_fields().
+    form.push_str(&format!(
+        "<p class=\"{}\"><input name=\"submit\" type=\"submit\" id=\"submit\" class=\"{}\" value=\"Post Comment\" /> <input type='hidden' name='comment_post_ID' value='{}' id='comment_post_ID' />\n<input type='hidden' name='comment_parent' id='comment_parent' value='{}' />\n</p>",
+        look.submit_field,
+        look.submit_class,
+        post.id,
+        reply.map_or(0, |comment| comment.id)
+    ));
+    // wp_comment_form_unfiltered_html_nonce()
+    if let Some(nonce) = who.ok().and_then(|user| user.unfiltered_html.as_ref()) {
+        form.push_str(&format!("<input type=\"hidden\" id=\"_wp_unfiltered_html_comment_disabled\" name=\"_wp_unfiltered_html_comment_disabled\" value=\"{nonce}\" /><script>\n(function(){{if(window===window.parent){{document.getElementById('_wp_unfiltered_html_comment_disabled').name='_wp_unfiltered_html_comment';}}}})();\n//# sourceURL=wp_comment_form_unfiltered_html_nonce\n</script>\n"));
+    }
+    form.push_str("</form>");
+    form
+}
+
+/// The `logged_in_as` argument: the user's name and the links to their
+/// profile and to log out, back to the post.
+fn logged_in_as(context: &Context<'_>, post: &Post, user: &LoggedIn) -> String {
+    // wp_logout_url(), as wp_nonce_url() escapes it.
+    let redirect = urlencode(&context.permalink(post));
+    format!(
+        "<p class=\"logged-in-as\">Logged in as {}. <a href=\"{}\">Edit your profile</a>. <a href=\"{}?action=logout&amp;redirect_to={}&amp;_wpnonce={}\">Log out?</a>{REQUIRED_TEXT}</p>",
+        String::from_utf8_lossy(&user.name),
+        String::from_utf8_lossy(&user.profile),
+        String::from_utf8_lossy(&user.login),
+        String::from_utf8_lossy(&redirect),
+        user.logout_nonce
+    )
+}
+
+/// The author, email and URL fields, and the cookies consent.
+fn visitor_fields(context: &Context<'_>, visitor: &Visitor) -> String {
+    let (indicator, attribute) = if visitor.required {
         (REQUIRED, " required")
     } else {
         ("", "")
@@ -162,15 +222,7 @@ fn fields(
     } else {
         " checked"
     };
-    let action = esc_url(&context.site_url(b"/wp-comments-post.php"));
-    let mut form = format!(
-        "<form action=\"{}\" method=\"post\" id=\"commentform\" class=\"comment-form\">",
-        String::from_utf8_lossy(&action)
-    );
-    form.push_str("<p class=\"comment-notes\"><span id=\"email-notes\">Your email address will not be published.</span> <span class=\"required-field-message\">Required fields are marked <span class=\"required\">*</span></span></p>");
-    form.push_str(&format!(
-        "<p class=\"comment-form-comment\"><label for=\"comment\">Comment{REQUIRED}</label> <textarea id=\"comment\" name=\"comment\" cols=\"45\" rows=\"8\" maxlength=\"65525\" required></textarea></p>"
-    ));
+    let mut form = String::new();
     form.push_str(&format!(
         "<p class=\"comment-form-author\"><label for=\"author\">Name{indicator}</label> <input id=\"author\" name=\"author\" type=\"text\" value=\"{author}\" size=\"30\" maxlength=\"245\" autocomplete=\"name\"{attribute} /></p>\n"
     ));
@@ -178,17 +230,9 @@ fn fields(
         "<p class=\"comment-form-email\"><label for=\"email\">Email{indicator}</label> <input id=\"email\" name=\"email\" type=\"email\" value=\"{email}\" size=\"30\" maxlength=\"100\" aria-describedby=\"email-notes\" autocomplete=\"email\"{attribute} /></p>\n"
     ));
     form.push_str(&format!("<p class=\"comment-form-url\"><label for=\"url\">Website</label> <input id=\"url\" name=\"url\" type=\"url\" value=\"{url}\" size=\"30\" maxlength=\"200\" autocomplete=\"url\" /></p>\n"));
-    if cookies {
+    if visitor.cookies {
         form.push_str(&format!("<p class=\"comment-form-cookies-consent\"><input id=\"wp-comment-cookies-consent\" name=\"wp-comment-cookies-consent\" type=\"checkbox\" value=\"yes\"{checked} /> <label for=\"wp-comment-cookies-consent\">Save my name, email, and website in this browser for the next time I comment.</label></p>\n"));
     }
-    // The submit field, with get_comment_id_fields().
-    form.push_str(&format!(
-        "<p class=\"{}\"><input name=\"submit\" type=\"submit\" id=\"submit\" class=\"{}\" value=\"Post Comment\" /> <input type='hidden' name='comment_post_ID' value='{}' id='comment_post_ID' />\n<input type='hidden' name='comment_parent' id='comment_parent' value='{}' />\n</p></form>",
-        look.submit_field,
-        look.submit_class,
-        post.id,
-        reply.map_or(0, |comment| comment.id)
-    ));
     form
 }
 
@@ -206,3 +250,6 @@ fn reply_to(context: &Context<'_>, post: &Post) -> Option<Comment> {
         .comment(u64::try_from(id).ok()?)
         .filter(|comment| comment.post_id == post.id)
 }
+
+#[cfg(test)]
+mod tests;

@@ -2899,3 +2899,50 @@ fn shown(answer: Result<Value, String>) -> String {
         other => format!("{other:?}"),
     }
 }
+
+/// Twenty Twenty-One's `comment_form()` as each role sees it is PHP's
+/// (`reference/comment-form/golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_comment_form_greets_the_user() {
+    use crate::tests::comment_form::{as_php, cookies, form_of, form_site, golden, verifies};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = crate::tests::private_views::database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let lines = golden(true);
+    for line in &lines {
+        let site = form_site(&db, dir.path(), line.options).await;
+        let cookie = cookies(&site, line.role).await;
+        let mut headers = axum::http::HeaderMap::new();
+        if !cookie.is_empty() {
+            headers.insert(axum::http::header::COOKIE, cookie.parse().unwrap());
+        }
+        let viewer = crate::viewer::current(&site, &headers, false).await;
+        assert_eq!(viewer.is_some(), line.role != "visitor");
+        let (request, _, _) = page_of(&site, &line.path).await.unwrap();
+        let on = Arc::clone(&site);
+        let form = tokio::task::spawn_blocking(move || {
+            let theme = Theme::default();
+            theme.view_as(viewer);
+            theme.begin((&on, &request), &[], (&untitled(), None));
+            let args = array(&[
+                ("title_reply", text("Leave a comment")),
+                (
+                    "title_reply_before",
+                    text("<h2 id=\"reply-title\" class=\"comment-reply-title\">"),
+                ),
+                ("title_reply_after", text("</h2>")),
+            ]);
+            let form = told(&theme, ThemeCall::Print("comment_form".into(), vec![args]));
+            assert!(theme.end(Ok(Vec::new())).is_ok());
+            form
+        })
+        .await
+        .unwrap();
+        let (ours, nonces) = as_php(form_of(&String::from_utf8(form).unwrap()));
+        for (nonce, action) in &nonces {
+            assert!(verifies(&site, &cookie, nonce, action).await, "{action}");
+        }
+        assert_eq!(ours, line.form, "{} {}", line.role, line.options);
+    }
+    assert_eq!(lines.len(), 18);
+}

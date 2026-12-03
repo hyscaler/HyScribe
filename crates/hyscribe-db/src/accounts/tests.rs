@@ -223,6 +223,9 @@ async fn accounts_follow_activation_approval_deactivation_and_restarts() {
     let first = accounts.db("life").unwrap();
     assert!(refused(&first, update).await);
     assert_eq!(first.pool.options().get_max_connections(), 2);
+    assert_eq!(first.killer.options().get_max_connections(), 1);
+    let idle = first.killer.options().get_idle_timeout();
+    assert_eq!(idle, Some(Duration::from_secs(60)));
     let idle = first.pool.options().get_idle_timeout();
     assert_eq!(idle, Some(Duration::from_secs(60)));
     // A changed grant, approved.

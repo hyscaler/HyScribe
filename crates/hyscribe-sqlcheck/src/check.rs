@@ -575,8 +575,9 @@ impl Walk<'_> {
             .any(|ident| self.scoped(&ident.value).is_some())
     }
 
-    /// The conditions of `selection` a scoped table of `from` takes into its
-    /// derived table, beside its scope, so the server can use its indexes:
+    /// The conditions of `selection` a scoped table of `from`, but one an
+    /// outer join pads, takes into its derived table, beside its scope, so
+    /// the server can use its indexes:
     /// conjuncts at the top of `selection` that compare one of its columns
     /// with constants, which can neither fail nor take a time that depends
     /// on the rows the scope drops. Each is also kept where it stands.
@@ -585,12 +586,24 @@ impl Walk<'_> {
         from: &[TableWithJoins],
         selection: Option<&Expr>,
     ) -> Vec<(String, scope::Copied)> {
-        let relations: Vec<(String, &'static str)> = from
-            .iter()
-            .flat_map(|table| {
-                std::iter::once(&table.relation)
-                    .chain(table.joins.iter().map(|join| &join.relation))
-            })
+        // A table an outer join pads with NULL takes none: a condition
+        // filters it otherwise inside the join than in `WHERE`.
+        let mut inner = Vec::new();
+        for table in from {
+            let mut kept = vec![&table.relation];
+            for join in &table.joins {
+                match join.join_operator {
+                    JoinOperator::Left(_) | JoinOperator::LeftOuter(_) => {}
+                    JoinOperator::Right(_) | JoinOperator::RightOuter(_) => {
+                        kept = vec![&join.relation];
+                    }
+                    _ => kept.push(&join.relation),
+                }
+            }
+            inner.extend(kept);
+        }
+        let relations: Vec<(String, &'static str)> = inner
+            .into_iter()
             .filter_map(|factor| {
                 let TableFactor::Table { name, .. } = factor else {
                     return None;

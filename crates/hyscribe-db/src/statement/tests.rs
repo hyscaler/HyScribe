@@ -535,6 +535,53 @@ async fn the_statements_corpus_gives_php_s_rows() {
     assert_eq!(ran, golden.lines().count());
 }
 
+/// WordPress's posts without a meta key, through an outer join of the
+/// scoped meta table: the extension's statement answers what the same SQL
+/// answers without scopes, its read and its write, as the key is granted.
+#[tokio::test]
+async fn posts_without_a_meta_key_answer_as_without_scopes() {
+    use sqlx::Row as _;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let without = "SELECT p.ID FROM wp_posts p LEFT JOIN wp_postmeta pm ON pm.post_id = p.ID \
+                   AND pm.meta_key = '_wp_page_template' WHERE pm.post_id IS NULL ORDER BY p.ID";
+    let plain: Vec<u64> = sqlx::raw_sql(sqlx::AssertSqlSafe(without.to_owned()))
+        .fetch_all(&writer.pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<u64, _>(0))
+        .collect();
+    assert!(!plain.is_empty());
+    let checked = scoped(without).unwrap();
+    assert!(
+        !checked.sql().contains("`post_id` IS NULL)) LIMIT"),
+        "{}",
+        checked.sql()
+    );
+    let wide = Bounds {
+        rows: 10_000,
+        ..BOUNDS
+    };
+    let answer = db.extension(&checked, wide).await.unwrap();
+    let scoped_ids: Vec<u64> = answer
+        .rows
+        .iter()
+        .filter_map(|row| row.first().cloned().flatten())
+        .filter_map(|id| String::from_utf8(id).ok()?.parse().ok())
+        .collect();
+    assert_eq!(scoped_ids, plain);
+    // The write over them: the same rows, in an action rolled back after.
+    let update = format!(
+        "UPDATE wp_posts SET menu_order = menu_order + 1 WHERE ID IN (SELECT ID FROM ({without}) AS x)"
+    );
+    let checked = scoped(&update).unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let answer = write.extension(&checked, wide).await.unwrap();
+    assert_eq!(answer.rows_affected, u64::try_from(plain.len()).unwrap());
+}
+
 /// A number against a text column stays out of the scope's derived table:
 /// in a strict write the server fails on text it cannot read as a number,
 /// so comparing it with the rows the scope drops would tell them apart.
@@ -773,7 +820,7 @@ fn scoped(sql: &str) -> Result<CheckedStatement, hyscribe_sqlcheck::Refused> {
     let names =
         |list: &[&str]| -> BTreeSet<String> { list.iter().map(|n| n.to_string()).collect() };
     let read = names(&["posts", "options", "users", "usermeta", "postmeta"]);
-    let write = names(&["options", "postmeta"]);
+    let write = names(&["options", "postmeta", "posts"]);
     let own = names(&["hss_log"]);
     let scopes = Scopes {
         options_read: names(&["blogname", "blogdescription", "AUTH_KEY", "wp_user_roles"]),

@@ -393,6 +393,35 @@ fn constant_comparisons_are_copied_into_the_scope() {
     );
 }
 
+/// A table an outer join pads with `NULL` takes no condition, as `WHERE`
+/// filters the padded rows: posts without a meta key stay so.
+#[test]
+fn an_outer_join_s_padded_table_takes_no_condition() {
+    let plain = first_scope("SELECT 1 FROM wp_postmeta pm");
+    for sql in [
+        "SELECT p.ID FROM wp_posts p LEFT JOIN wp_postmeta pm ON pm.post_id = p.ID AND pm.meta_key = 'k' \
+         WHERE pm.post_id IS NULL",
+        "SELECT p.ID FROM wp_posts p LEFT OUTER JOIN wp_postmeta pm ON pm.post_id = p.ID WHERE pm.meta_id = 1",
+        "SELECT p.ID FROM wp_postmeta pm RIGHT JOIN wp_posts p ON pm.post_id = p.ID WHERE pm.post_id IS NULL",
+        "SELECT p.ID FROM wp_postmeta pm JOIN wp_log l ON 1 RIGHT OUTER JOIN wp_posts p ON 1 WHERE pm.post_id = 1",
+    ] {
+        assert_eq!(first_scope(sql), plain, "{sql}");
+    }
+    let (printed, _) = accepted(
+        "UPDATE wp_posts SET menu_order = 1 WHERE ID IN (SELECT p.ID FROM wp_posts p \
+         LEFT JOIN wp_postmeta pm ON pm.post_id = p.ID WHERE pm.post_id IS NULL)",
+    );
+    assert!(printed.contains(&format!("{plain} LIMIT")), "{printed}");
+    // An inner join, or the right side of a RIGHT join, still takes it.
+    for sql in [
+        "SELECT p.ID FROM wp_posts p JOIN wp_postmeta pm ON pm.post_id = p.ID WHERE pm.post_id = 1",
+        "SELECT p.ID FROM wp_posts p RIGHT JOIN wp_postmeta pm ON pm.post_id = p.ID WHERE pm.post_id = 1",
+        "SELECT p.ID FROM wp_posts p LEFT JOIN wp_log l ON 1 JOIN wp_postmeta pm ON 1 WHERE pm.post_id = 1",
+    ] {
+        assert!(first_scope(sql).ends_with(" AND (`post_id` = 1))"), "{sql}");
+    }
+}
+
 /// Every other shape stays outside the derived table.
 #[test]
 fn other_conditions_stay_outside_the_scope() {

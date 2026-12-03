@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-04: Escaping and parsing as WordPress 7.1.5
+
+- The block parser, kses, Interactivity bindings, shortcode attributes, the comments pagination, post navigation, Comment Date and playlist blocks, and user names and request addresses in the toolbar, the users screens and the privacy requests list now escape and parse as WordPress 7.1.4 and 7.1.5 do, each checked against PHP 7.1.5
+- Admin goldens whose pages carry WordPress's version record the changed fragments (`reference/admin-page/fragments.php`) until the whole pages are recorded over 7.1.5
+
 ## 2026-12-03: The comment form greets a logged in user (issue #3)
 
 - A logged in user got a visitor's comment form (name, email, website and the cookies box), and with "Users must be registered and logged in to comment" on was told to log in. The form now follows PHP's `comment_form()` for a logged in user: the `logged-in-as` note with the profile and log out links, no visitor fields, the form where registration is required, and the unfiltered HTML nonce for a user allowed it (none under `DISALLOW_UNFILTERED_HTML`), on block themes and the classic `comment_form` tag alike

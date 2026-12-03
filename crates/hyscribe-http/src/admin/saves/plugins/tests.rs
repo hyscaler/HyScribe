@@ -2187,9 +2187,13 @@ async fn the_extension_s_shortcode_and_styles_reach_page_views() {
 }
 
 /// The delta golden's `SHOW CREATE TABLE` of the test extension's table, as
-/// the plugin it stands in for makes it with PHP's `dbDelta()`.
+/// the plugin it stands in for makes it with PHP's `dbDelta()`, over the
+/// fixture's engine.
 fn php_log_table() -> String {
-    let golden = include_str!("../../../../../hyscribe-db/tests/golden/delta.tsv");
+    let golden = [
+        include_str!("../../../../../hyscribe-db/tests/golden/delta.tsv"),
+        include_str!("../../../../../hyscribe-db/tests/golden/delta-mysql.tsv"),
+    ][usize::from(hyscribe_testkit::mysql())];
     let row = golden.lines().find(|line| line.starts_with("ext-log\t1\t"));
     let hex = row.unwrap().rsplit('\t').next().unwrap();
     String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap()
@@ -2493,7 +2497,10 @@ async fn the_extension_s_statements_run_end_to_end() {
     );
     // The helpers answer and write what PHP's do over the column character
     // sets and lengths of `reference/db/fields.sql` (`fields-golden.sh`).
-    let golden = include_str!("../../../../tests/golden/db-fields.tsv");
+    let golden = [
+        include_str!("../../../../tests/golden/db-fields.tsv"),
+        include_str!("../../../../tests/golden/db-fields-mysql.tsv"),
+    ][usize::from(hyscribe_testkit::mysql())];
     let cases = include_str!("../../../../../../reference/db/fields.list");
     let create = include_str!("../../../../../../reference/db/fields.sql");
     for case in cases.lines().filter(|line| !line.starts_with('#')) {

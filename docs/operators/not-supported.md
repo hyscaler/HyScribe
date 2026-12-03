@@ -15,13 +15,13 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 - **Multisite:** refused at start
 - **XML-RPC, `wp-cron.php` and WordPress's other PHP files:** not served
 - **A POST to a front end page:** answered 405
-- **Database TLS:** not supported
+- **Database client certificates:** not supported; TLS is used when the server offers it, and `DB_SSL_MODE` and `DB_SSL_CA` require it or check the server's certificate
 
 ## Front end
 
 - `?rest_route=` given as an array answers 501
 - Attachment pages asked for by their name are not routed yet
-- A logged in user sees private posts, drafts and previews as PHP WordPress shows them, but the site prints neither the toolbar, the comment form nor the comment edit links of a logged in user: their pages match PHP WordPress for a user whose profile turns the toolbar off (Show Toolbar when viewing site) on a post without comments and with comments closed
+- A logged in user sees private posts, drafts and previews as PHP WordPress shows them, and the toolbar on a block theme's pages as PHP WordPress shows it, but a classic theme's pages print no toolbar, and the site prints neither the comment form nor the comment edit links of a logged in user: their pages match PHP WordPress on a post without comments and with comments closed, on a classic theme for a user whose profile turns the toolbar off (Show Toolbar when viewing site)
 - Author archives are off unless `AUTHOR_ARCHIVES=on` ([configuration.md](configuration.md)); with it on, an author combined with any query var but `paged` and `feed`, such as a search, a date, a term or a post (`?author=1&s=x`, `?author=1&m=2026`, `?author=1&cat=1`, `?p=1&author=1`), still answers 404, and a classic theme's `is_author()` naming an author answers 501
 - The query pagination block's links under pretty permalinks use `?paged=N` where WordPress links `/page/N/`, on every archive
 

@@ -76,7 +76,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       HYSCRIBE_DB_CONTAINER: ci-image-db-${{ github.run_id }}
       HYSCRIBE_REF_NETWORK: ci-image-ref-${{ github.run_id }}
-      HYSCRIBE_DB_PORT: "28994"
+      HYSCRIBE_DB_PORT: "28998"
       HYSCRIBE_IMAGE: ci-image:${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

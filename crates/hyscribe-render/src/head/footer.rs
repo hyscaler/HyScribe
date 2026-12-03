@@ -60,10 +60,34 @@ pub(crate) fn footer_scripts(site: &dyn Site, assets: &Assets) -> Vec<u8> {
         .map(|at| (at, mediaelement_scripts(&siteurl, &assets.scripts)));
     let mut printed: Vec<(usize, Vec<u8>)> = reply.into_iter().chain(media).collect();
     printed.sort_by_key(|(at, _)| *at);
+    if site.viewer().toolbar {
+        out.extend(toolbar_scripts(&siteurl));
+    }
     out.extend(printed.into_iter().flat_map(|(_, script)| script));
     out.extend(site.extension_scripts(true, &assets.scripts));
     out.extend(emoji_detection_script(&siteurl));
     out
+}
+
+/// `admin-bar`, enqueued as the toolbar is set up, before any block's
+/// script, after `hoverintent-js`, which it depends on.
+fn toolbar_scripts(siteurl: &str) -> Vec<u8> {
+    let version = WP_VERSION.trim();
+    [
+        ("hoverintent-js-js", "hoverintent-js.min.js", "2.2.1"),
+        ("admin-bar-js", "admin-bar.min.js", version),
+    ]
+    .into_iter()
+    .flat_map(|(id, file, version)| {
+        let url = format!("{siteurl}/wp-includes/js/{file}?ver={version}");
+        let src = esc_url_raw(url.as_bytes());
+        tag(
+            b"script",
+            &[(b"id", Some(id.as_bytes())), (b"src", Some(&src))],
+            None,
+        )
+    })
+    .collect()
 }
 
 /// The `comment-reply` script's tag.

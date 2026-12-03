@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "clap",
@@ -1089,7 +1089,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-admin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-assets",
  "hyscribe-auth",
@@ -1104,14 +1104,14 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-assets"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sha2 0.11.1",
 ]
 
 [[package]]
 name = "hyscribe-auth"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake2",
  "blowfish",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-config"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dotenvy",
  "proptest",
@@ -1133,10 +1133,13 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-db"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "futures-util",
  "hyscribe-config",
  "hyscribe-model",
+ "hyscribe-phpser",
+ "hyscribe-sqlcheck",
  "hyscribe-testkit",
  "sqlx",
  "tokio",
@@ -1144,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-ext"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -1163,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-fetch"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -1180,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-html"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-kses",
  "hyscribe-testkit",
@@ -1189,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-http"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "httpdate",
@@ -1222,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-image"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "color_quant",
  "gif",
@@ -1239,14 +1242,14 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-kses"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-testkit",
 ]
 
 [[package]]
 name = "hyscribe-mail"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-config",
  "hyscribe-fetch",
@@ -1264,14 +1267,14 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-model"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-phpser",
 ]
 
 [[package]]
 name = "hyscribe-phpser"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-testkit",
  "proptest",
@@ -1279,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-registry"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-ext",
  "hyscribe-fetch",
@@ -1291,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-render"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-html",
  "hyscribe-kses",
@@ -1308,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-rest"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-auth",
  "hyscribe-fetch",
@@ -1323,7 +1326,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-sdk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "askama",
  "dlmalloc",
@@ -1332,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-service"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rustix",
  "signal-hook",
@@ -1342,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-sqlcheck"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-phpser",
  "proptest",
@@ -1351,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-testkit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -1368,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-theme-json"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-kses",
  "hyscribe-phpser",
@@ -1377,7 +1380,7 @@ dependencies = [
 
 [[package]]
 name = "hyscribe-write"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hyscribe-auth",
  "hyscribe-config",
@@ -1786,9 +1789,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "png"
@@ -2302,6 +2305,7 @@ dependencies = [
  "log",
  "memchr",
  "percent-encoding",
+ "rustls",
  "serde",
  "sha2 0.10.9",
  "smallvec",
@@ -2310,6 +2314,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]

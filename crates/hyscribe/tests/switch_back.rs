@@ -471,8 +471,11 @@ fn writes_for_php_to_read() {
                     .unwrap_or_else(|_| "hyscribe-default-install-db".into());
                 let db =
                     std::env::var("HYSCRIBE_TEST_DB_NAME").unwrap_or_else(|_| "wordpress".into());
+                // The engine names its client: `mariadb` or `mysql`.
+                let client =
+                    std::env::var("HYSCRIBE_DB_ENGINE").unwrap_or_else(|_| "mariadb".into());
                 let out = Command::new(docker)
-                    .args(["exec", &container, "mariadb", "-uroot", "-preference-only"])
+                    .args(["exec", &container, &client, "-uroot", "-preference-only"])
                     .args(["-N", "-B", &db, "-e", &path.replace("%port%", &host_port())])
                     .output()
                     .unwrap();

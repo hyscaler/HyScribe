@@ -376,6 +376,7 @@ impl crate::site::Site for LoggedIn {
         hyscribe_model::Viewer {
             user: self.user,
             read_private: vec!["post".into()],
+            ..hyscribe_model::Viewer::default()
         }
     }
 }

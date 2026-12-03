@@ -31,14 +31,14 @@ pub struct TermRow {
 fn term_row(row: &Row) -> Result<TermRow, DbError> {
     let mut c = Columns::new(row);
     let term = TermRow {
-        term_id: c.unsigned("term_id"),
+        term_id: c.integer::<u64>("term_id"),
         name: c.bytes("name"),
         slug: c.bytes("slug"),
-        term_group: c.signed("term_group"),
-        term_taxonomy_id: c.unsigned("term_taxonomy_id"),
+        term_group: c.integer::<i64>("term_group"),
+        term_taxonomy_id: c.integer::<u64>("term_taxonomy_id"),
         description: c.bytes("description"),
-        parent: c.unsigned("parent"),
-        count: c.signed("count"),
+        parent: c.integer::<u64>("parent"),
+        count: c.integer::<i64>("count"),
     };
     c.finish(term)
 }
@@ -46,7 +46,7 @@ fn term_row(row: &Row) -> Result<TermRow, DbError> {
 /// Two unsigned columns of a row.
 fn pair(row: &Row, first: &str, second: &str) -> Result<(u64, u64), DbError> {
     let mut c = Columns::new(row);
-    let pair = (c.unsigned(first), c.unsigned(second));
+    let pair = (c.integer::<u64>(first), c.integer::<u64>(second));
     c.finish(pair)
 }
 

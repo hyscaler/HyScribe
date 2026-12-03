@@ -96,6 +96,8 @@ fn the_admin_bar_is_php_s() {
 
 /// A site and user as a test needs them.
 struct Fake {
+    read: bool,
+    every: bool,
     blogname: &'static str,
     names: (&'static str, &'static str),
     moderated: u64,
@@ -104,7 +106,10 @@ struct Fake {
 
 impl MenuUser for Fake {
     fn can(&self, cap: &str) -> bool {
-        matches!(cap, "read" | "edit_posts")
+        match cap {
+            "read" => self.read,
+            cap => self.every || cap == "edit_posts",
+        }
     }
     fn moderated_comments(&self) -> u64 {
         self.moderated
@@ -144,6 +149,8 @@ impl BarSite for Fake {
 
 fn fake() -> Fake {
     Fake {
+        read: true,
+        every: false,
         blogname: "Site",
         names: ("Ann", "ann"),
         moderated: 1,
@@ -273,4 +280,50 @@ fn orphans_are_left_out() {
             .get(root)
             .is_some_and(|root| root.children.is_empty())
     );
+}
+
+/// On the front end, the site's name leads to the Dashboard and the search
+/// form ends the bar; a user who may not `read` has neither the Dashboard
+/// nor a profile, the account item then reached by its `tabindex`.
+#[test]
+fn front_bars() {
+    let page = FrontPage {
+        template: "theme//index",
+        edit: None,
+    };
+    let bar = front_bar(&fake(), &agent(b""), &page);
+    assert!(bar.contains("id='wp-admin-bar-dashboard'"));
+    assert!(!bar.contains("site-editor") && !bar.contains("wp-admin-bar-themes"));
+    assert!(bar.contains("<span class='display-name edit-profile'>"));
+    assert!(bar.ends_with("</form></div></li></ul>\t\t\t</div>\n\t\t</div>\n\n\t\t\n"));
+    let reader = Fake {
+        read: false,
+        ..fake()
+    };
+    let bar = front_bar(&reader, &agent(b""), &page);
+    assert!(!bar.contains("wp-admin-bar-dashboard"));
+    assert!(!bar.contains("edit-profile"));
+    assert!(bar.contains("<li role='group' id='wp-admin-bar-site-name'><a class='ab-item' role=\"menuitem\" href='https://www.example.test/'>"));
+    assert!(bar.contains("<li role='group' id='wp-admin-bar-my-account' class=\"menupop\"><div class=\"ab-item ab-empty-item\" tabindex=\"0\" role=\"menuitem\" aria-expanded=\"false\">Howdy,"));
+    // Who may do everything also has Themes, Plugins, Edit Site for the
+    // page's template, and the edit item given.
+    let admin = Fake {
+        every: true,
+        ..fake()
+    };
+    let page = FrontPage {
+        template: "theme//single",
+        edit: Some((
+            "Edit Post",
+            "https://www.example.test/hs-admin/post?post=1&action=edit".into(),
+        )),
+    };
+    let bar = front_bar(&admin, &agent(b""), &page);
+    for item in ["themes", "plugins"] {
+        assert!(bar.contains(&format!("id='wp-admin-bar-{item}'")), "{item}");
+    }
+    assert!(bar.contains(
+        "site-editor?postType=wp_template&#038;postId=theme//single&#038;canvas=edit'>Edit Site</a>"
+    ));
+    assert!(bar.contains("id='wp-admin-bar-edit'><a class='ab-item' role=\"menuitem\" href='https://www.example.test/hs-admin/post?post=1&#038;action=edit'>Edit Post</a>"));
 }

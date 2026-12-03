@@ -37,9 +37,14 @@ pub fn names_term(terms: &[Term], name: &[u8]) -> bool {
         .any(|term| term.name.eq_ignore_ascii_case(name))
 }
 
-/// `resolve_block_template()`'s template's content for a visitor, as
-/// `locate_block_template()` takes it: an emptied one shows its file.
-pub fn block_template(theme: &Theme, site: &dyn Site, candidates: &[String]) -> Option<Vec<u8>> {
+/// `resolve_block_template()`'s template for a visitor: its slug, and its
+/// content as `locate_block_template()` takes it, where an emptied one
+/// shows its file.
+pub fn block_template(
+    theme: &Theme,
+    site: &dyn Site,
+    candidates: &[String],
+) -> Option<(Vec<u8>, Vec<u8>)> {
     let slugs: Vec<&[u8]> = candidates.iter().map(String::as_bytes).collect();
     let mut unique = slugs.clone();
     unique.sort_unstable();
@@ -52,7 +57,13 @@ pub fn block_template(theme: &Theme, site: &dyn Site, candidates: &[String]) -> 
         .iter()
         .filter(|slug| !posts.iter().any(|post| post.name == slug.as_bytes()))
         .filter_map(|slug| theme.template(std::slice::from_ref(slug)))
-        .map(|(slug, content)| (priority(slug.as_bytes()), content.to_vec()))
+        .map(|(slug, content)| {
+            (
+                priority(slug.as_bytes()),
+                slug.into_bytes(),
+                content.to_vec(),
+            )
+        })
         .collect::<Vec<_>>();
     let customised = posts.into_iter().map(|post| {
         let file = theme.template(&[String::from_utf8_lossy(&post.name).into_owned()]);
@@ -60,11 +71,11 @@ pub fn block_template(theme: &Theme, site: &dyn Site, candidates: &[String]) -> 
             Some((_, file)) if is_empty_string(&post.content) => file.to_vec(),
             _ => post.content,
         };
-        (priority(&post.name), content)
+        (priority(&post.name), post.name, content)
     });
     // The first of those of the highest priority, as PHP's sort is stable.
-    let first = customised.chain(files).min_by_key(|(at, _)| *at);
-    first.map(|(_, content)| content)
+    let first = customised.chain(files).min_by_key(|(at, ..)| *at);
+    first.map(|(_, slug, content)| (slug, content))
 }
 
 /// The template part `slug` the site has: its published post for the

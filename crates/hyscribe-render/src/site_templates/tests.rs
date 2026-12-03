@@ -167,7 +167,9 @@ fn candidates(slugs: &[&str]) -> Vec<String> {
 fn saved_templates_take_the_place_of_files() {
     let theme = twentytwentyfive();
     let file = |slug: &str| theme.template(&[slug.into()]).unwrap().1.to_vec();
-    let found = |site: &Saved, slugs: &[&str]| block_template(&theme, site, &candidates(slugs));
+    let template = |site: &Saved, slugs: &[&str]| block_template(&theme, site, &candidates(slugs));
+    let found = |site: &Saved, slugs: &[&str]| template(site, slugs).map(|(_, content)| content);
+    let slug = |site: &Saved, slugs: &[&str]| template(site, slugs).map(|(slug, _)| slug);
     let site = Saved(vec![
         (
             saved(5, "wp_template", "archive", ""),
@@ -209,6 +211,9 @@ fn saved_templates_take_the_place_of_files() {
     assert_eq!(found(&site, &["home", "index"]), Some(file("home")));
     // The slug asked for as `Single` finds `single`, which takes priority.
     assert_eq!(found(&site, &["Single", "home"]), Some(b"single".to_vec()));
+    // Its slug is the post's, and a file's its own.
+    assert_eq!(slug(&site, &["Single", "home"]), Some(b"single".to_vec()));
+    assert_eq!(slug(&site, &["page", "home"]), Some(b"page".to_vec()));
     assert_eq!(found(&site, &["archive", "index"]), Some(file("archive")));
     assert_eq!(found(&site, &["blank", "index"]), Some(b"0".to_vec()));
     assert_eq!(found(&site, &["page", "home"]), Some(file("page")));

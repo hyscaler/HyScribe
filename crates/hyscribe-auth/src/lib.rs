@@ -100,30 +100,13 @@ pub fn check_password(password: &[u8], hash: &[u8]) -> bool {
 }
 
 /// `wp_password_needs_rehash()`: anything but a `$wp` bcrypt hash of
-/// `$2y$` at cost 12.
+/// `$2y$` at cost 12. PHP 8.4.28 reads the cost as exactly two digits
+/// followed by `$`, so any other spelling of it needs a rehash.
 pub fn password_needs_rehash(hash: &[u8]) -> bool {
     let Some(bcrypt) = hash.strip_prefix(b"$wp") else {
         return true;
     };
-    let Some(cost) = bcrypt.strip_prefix(b"$2y$").filter(|_| bcrypt.len() == 60) else {
-        return true;
-    };
-    // `sscanf( "$2y$%ld$" )`. When it reads no number PHP compares an
-    // uninitialized cost, which matched in every recorded run.
-    let mut rest = cost
-        .iter()
-        .skip_while(|b| b" \t\n\x0b\x0c\r".contains(b))
-        .peekable();
-    let negative = rest.next_if_eq(&&b'-').is_some();
-    if !negative {
-        rest.next_if_eq(&&b'+');
-    }
-    let (mut value, mut digits) = (0u32, 0);
-    for b in rest.take_while(|b| b.is_ascii_digit()) {
-        value = value.saturating_mul(10).saturating_add(u32::from(b - b'0'));
-        digits += 1;
-    }
-    digits > 0 && (negative || value != COST)
+    bcrypt.len() != 60 || !bcrypt.starts_with(format!("$2y${COST:02}$").as_bytes())
 }
 
 /// `base64_encode( hash_hmac( 'sha384', $password, 'wp-sha384', true ) )`.

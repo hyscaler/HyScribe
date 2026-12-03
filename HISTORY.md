@@ -6,6 +6,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - HyScribe moves from WordPress 7.1.3 to 7.1.5: the release it serves `wp-includes` and `wp-admin` from (with 7.1.5's editor and Interactivity scripts), the `wordpress/` export, the version it reports and the PHP oracle every golden is recorded from
 - The test databases stay the 7.1.3 install and its Theme Test Data, upgraded in place, as no 7.1.4 or 7.1.5 upgrade routine changes rows; `fixtures/default-install/7.1.5` joins the `db_version` check (61833 throughout)
+- A password hash whose bcrypt cost is not exactly two digits now needs a rehash, as PHP 8.4.28 (the 7.1.5 image's) reads it; MariaDB 11.8.10 is pinned by digest so goldens no longer move with the image
 
 ## 2026-12-04: Escaping and parsing as WordPress 7.1.5
 

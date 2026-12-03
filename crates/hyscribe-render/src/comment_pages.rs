@@ -6,7 +6,7 @@
 //! Not ported: the previous link outside a post, which counts every post's
 //! comments.
 
-use hyscribe_kses::esc_url;
+use hyscribe_kses::{esc_html, esc_url};
 use hyscribe_model::Comment;
 use hyscribe_phpser::{Value, add_query_arg, is_empty_string};
 
@@ -203,13 +203,15 @@ impl Renderer<'_> {
         paging(site, self.context.request, listed(site, &all).len())
     }
 
-    /// The `label` attribute of `name`, or `default` when it is empty.
+    /// The `label` attribute of `name`, or `default` when it is empty,
+    /// escaped as WordPress 7.1.4 escapes it.
     fn label(&self, name: &str, block: &Block, default: &[u8]) -> Vec<u8> {
         let parsed = block.attrs.as_deref().unwrap_or_default();
-        prepared(name, parsed)
+        let label = prepared(name, parsed)
             .get_str("label")
             .filter(|label| !label.is_empty())
-            .map_or_else(|| default.to_vec(), Value::to_php_string)
+            .map_or_else(|| default.to_vec(), Value::to_php_string);
+        esc_html(&label).into_bytes()
     }
 
     /// `get_comments_pagination_arrow()`.

@@ -71,6 +71,7 @@ struct Entry {
     value: Value,
     suffix: Option<Vec<u8>>,
     unique_id: Option<Vec<u8>>,
+    attribute_name: Vec<u8>,
 }
 
 /// `process_directives()`: the markup with its directives applied, or as
@@ -242,11 +243,19 @@ impl Directives {
 
     /// `data_wp_bind_processor()`.
     fn bind(&self, p: &mut TagProcessor) {
+        let object = p.get_tag().as_deref() == Some(b"OBJECT");
         for entry in self.entries(p, b"bind") {
             let Some(suffix) = entry.suffix.as_ref().filter(|_| entry.unique_id.is_none()) else {
                 continue;
             };
-            if suffix.is_empty() || suffix.starts_with(b"on") {
+            if suffix.is_empty() {
+                continue;
+            }
+            if object && !is_bindable_object_attribute(suffix) {
+                p.remove_attribute(&entry.attribute_name);
+                continue;
+            }
+            if suffix.starts_with(b"on") {
                 continue;
             }
             let result = match self.evaluate(&entry) {
@@ -361,6 +370,7 @@ impl Directives {
                     value,
                     suffix,
                     unique_id,
+                    attribute_name: name.clone(),
                 })
             })
             .collect();
@@ -598,6 +608,28 @@ fn entries_weight(entries: &[(Key, Value)]) -> usize {
             key + weight(value)
         })
         .sum()
+}
+
+/// `is_bindable_object_attribute()` (WordPress 7.1.4): an attribute a
+/// binding may change on an `object`, as none of these change what it loads.
+fn is_bindable_object_attribute(name: &[u8]) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with(b"aria-")
+        || (name.starts_with(b"data-") && !name.starts_with(b"data-wp-"))
+        || [
+            &b"class"[..],
+            b"dir",
+            b"height",
+            b"hidden",
+            b"id",
+            b"lang",
+            b"role",
+            b"style",
+            b"tabindex",
+            b"title",
+            b"width",
+        ]
+        .contains(&name.as_slice())
 }
 
 /// `array_replace_recursive()`, finding each key through an index.

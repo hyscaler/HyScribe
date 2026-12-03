@@ -150,7 +150,17 @@ array_push(
 	"<!-- wp:p {\"a\":\"\\u003cscript\\u003e\"} --->x\n<!-- /wp:p --->",
 	'<p title="&gt;&lt;&amp;">x</p>',
 	"<!-- a\n--->",
-	'<!-- wp:group --><div><!-- wp:paragraph {"x":"<b>y</b>"} --><p>a</p><!-- /wp:paragraph --></div><!-- /wp:group -->'
+	'<!-- wp:group --><div><!-- wp:paragraph {"x":"<b>y</b>"} --><p>a</p><!-- /wp:paragraph --></div><!-- /wp:group -->',
+	// Since 7.1.4 the block parser's spaces leave out \v, and a binding of
+	// an attribute whose value KSES restricts on the element is dropped.
+	"<!-- wp:paragraph\x0b{\"x\":\"<script>\"} --><p>a</p><!-- /wp:paragraph -->",
+	"<!--\x0bwp:paragraph {\"x\":\"<b>y</b>\"} /-->",
+	"<!-- wp:paragraph {\"x\":\"<b>y</b>\"}\x0b/-->",
+	"<object data=\"$pdf\" type=\"application/pdf\" data-wp-bind--data=\"state.u\" data-wp-bind--type=\"state.t\" data-wp-bind--width=\"state.w\" data-wp-bind--class=\"state.c\"></object>",
+	"<object data=\"$pdf\" type=\"application/pdf\" data-wp-bind--data-x=\"state.x\" data-wp-bind--data-wp-bind--data=\"state.y\" data-wp-bind--aria-label=\"state.a\" data-wp-bind--onclick=\"state.o\"></object>",
+	"<object data=\"$pdf\" type=\"application/pdf\" data-wp-bind--data---u=\"state.u\" data-wp-bind--width---u=\"state.w\" data-wp-bind--=\"state.e\" DATA-WP-BIND--TYPE=\"state.t\"></object>",
+	'<a href="/x" download data-wp-bind--href="state.h" data-wp-bind--download="state.d">x</a>',
+	'<p data-wp-bind--style="state.s" data-wp-bind--hidden="state.h">x</p>'
 );
 
 $fragments = array( '<', '>', '</', '<!--', '-->', '--->', '<!', 'a', 'p', 'div', 'script', 'object', ' ', '=', '"', "'", '\\"', "\n", 'href', 'style', 'title', 'javascript:', 'color:red', '&', '&amp;', 'data-x', '/', 'b', '<!-- wp:paragraph ', '<!-- /wp:paragraph -->', '{"a":"<b>"}', '/-->', 'onerror', 'x', "\x00", '\\0', 'é' );

@@ -373,7 +373,8 @@ impl Parser<'_> {
     }
 
     /// Matches the delimiter regex at `start`, which holds `<!--`:
-    /// `<!--\s+(/)?wp:([a-z][a-z0-9_-]*/)?([a-z][a-z0-9_-]*)\s+(ATTRS)?(/)?-->`
+    /// `<!--\s+(/)?wp:([a-z][a-z0-9_-]*/)?([a-z][a-z0-9_-]*)\s+(ATTRS)?(/)?-->`,
+    /// `\s` being `[ \t\f\r\n]`
     fn delimiter(&mut self, start: usize) -> Option<Token> {
         let doc = self.doc;
         let at = |i: usize| doc.get(i).copied();
@@ -489,9 +490,10 @@ fn terminator(doc: &[u8], i: usize) -> Option<usize> {
     (tail.starts_with(b"-->") || tail.starts_with(b"/-->")).then_some(end)
 }
 
-/// After one or more PCRE `\s` characters at `i`, or `None` if there is none.
+/// After one or more of the parser's spaces at `i`, or `None` if there is
+/// none: `[ \t\f\r\n]` since WordPress 7.1.4, without the vertical tab.
 fn after_space(doc: &[u8], i: usize) -> Option<usize> {
-    let spaces = run(doc, i, is_pcre_space);
+    let spaces = run(doc, i, |b| b != 0x0b && is_pcre_space(b));
     (spaces > 0).then_some(i + spaces)
 }
 

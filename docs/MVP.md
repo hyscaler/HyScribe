@@ -22,9 +22,9 @@ The minimum viable product, and the work between today and it. It cuts across th
 
 **Right after the MVP:** themes (phase 10, from M7) and plugins with the extension runtime (phase 11, from M6), added to this road map on 2026-11-18. They do not hold up the MVP's acceptance (phase 9); the plugin work starts now, alongside the MVP's last phases, and their own acceptance is 11.6.
 
-## Where it stands (2026-11-19)
+## Where it stands (2026-12-03)
 
-The acceptance run of 2026-11-19 ([ACCEPTANCE.md](ACCEPTANCE.md)) found S1, S2, S3, S7 and S8 met on the default install, and S4 met for an existing site; what is left is in its gap table.
+The MVP was met on 2026-11-20 and first released as v0.1.0 (2026-11-26); the latest release is v0.2.1 (2026-12-03). The table below is the state at the acceptance run of 2026-11-19 ([ACCEPTANCE.md](ACCEPTANCE.md)), which found S1, S2, S3, S7 and S8 met on the default install, and S4 met for an existing site; what is left is in its gap table.
 
 | Area | State |
 | --- | --- |
@@ -35,7 +35,7 @@ The acceptance run of 2026-11-19 ([ACCEPTANCE.md](ACCEPTANCE.md)) found S1, S2, 
 | REST API, block editor, media, site editor | The REST routes and their writes, the block editor and site editor saves and uploads of every type PHP's default list allows are in; media trash, PDF previews and the metadata of some audio and video formats answer 501 |
 | Cron, email, setup wizard | Cron in the service (six core jobs), SMTP mail (ADR 0016) and the wizard for an existing site are in; the wizard's new site path and the compatibility scan are not |
 | Security limits | Trusted proxies, request time limit, registration cap, outbound allowlists and global styles braces |
-| Themes and plugins | Phases 10 and 11, planned 2026-11-20; every page renders with Twenty Twenty-Five and no plugin runs |
+| Themes and plugins | Phases 10 and 11, planned 2026-11-20, are under way: the block themes Twenty Twenty-Two to Twenty-Five are built in, the extension runtime ships in v0.2.1 (SDK 0.7), and no popular plugin is ported yet; classic themes are under way. HyScribe supports only a standard WordPress database with no plugins |
 
 ## Phases
 

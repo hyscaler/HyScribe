@@ -43,16 +43,25 @@ esac
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/release" "$work/context"
+# The release workflow's attestation: release-publish.yml signs from 0.2.1 on,
+# release.yml signed the releases before it.
+attested() {
+  local signer
+  for signer in release-publish.yml release.yml; do
+    gh attestation verify "$1" --repo "$repo" --signer-workflow "$repo/.github/workflows/$signer" \
+      --source-ref "refs/tags/$tag" >/dev/null 2>&1 && return 0
+  done
+  echo "$1 carries no build attestation of the release workflow for $tag" >&2
+  return 1
+}
 gh release download "$tag" --repo "$repo" --dir "$work/release" --pattern SHA256SUMS.txt
-gh attestation verify "$work/release/SHA256SUMS.txt" --repo "$repo" \
-  --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" >/dev/null
+attested "$work/release/SHA256SUMS.txt"
 sums=()
 for platform in ${platforms//,/ }; do
   arch=${platform#linux/}
   file="hyscribe_${version}_linux_$arch.tar.gz"
   gh release download "$tag" --repo "$repo" --dir "$work/release" --pattern "$file"
-  gh attestation verify "$work/release/$file" --repo "$repo" \
-    --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" >/dev/null
+  attested "$work/release/$file"
   line="$(grep -E "^[0-9a-f]{64}  $file\$" "$work/release/SHA256SUMS.txt")" || { echo "$file is not in SHA256SUMS.txt" >&2; exit 1; }
   (cd "$work/release" && sha256sum --quiet -c - <<< "$line")
   sum=${line%% *}

@@ -627,6 +627,9 @@ $navigation_blocks = array(
 	'<!-- wp:post-navigation-link {"taxonomy":"link_category"} /-->',
 	'<!-- wp:post-navigation-link {"taxonomy":"wp_template_part_area"} /-->',
 	'<!-- wp:post-navigation-link {"taxonomy":"wp_pattern_category"} /-->',
+	// Since 7.1.4 a label without the title goes through wp_kses_post().
+	'<!-- wp:post-navigation-link {"type":"previous","label":"<b>Older</b><script>x</script><img src=x onerror=y>"} /-->',
+	'<!-- wp:post-navigation-link {"label":"<a href=\\"javascript:x\\">Newer</a> &","arrow":"arrow"} /-->',
 );
 wp_cache_set( 1010, (object) array( 'ID' => 1010, 'post_author' => '1', 'post_date' => '2026-01-01 00:00:00', 'post_date_gmt' => '2026-01-01 00:00:00', 'post_content' => '', 'post_title' => 'Template', 'post_excerpt' => '', 'post_status' => 'publish', 'comment_status' => 'closed', 'ping_status' => 'closed', 'post_password' => '', 'post_name' => 'template', 'to_ping' => '', 'pinged' => '', 'post_modified' => '2026-01-01 00:00:00', 'post_modified_gmt' => '2026-01-01 00:00:00', 'post_content_filtered' => '', 'post_parent' => 0, 'guid' => '', 'menu_order' => 0, 'post_type' => 'wp_template', 'post_mime_type' => '', 'comment_count' => '0', 'filter' => 'raw' ), 'posts' );
 foreach ( array( 1011 => 'nav_menu_item', 1012 => 'link', 1013 => 'wp_template_part' ) as $id => $type ) {

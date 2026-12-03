@@ -72,8 +72,8 @@ static USER_DESCRIPTION: LazyLock<AllowedHtml> = LazyLock::new(|| {
         "../../../wordpress/wp-includes/kses-data.json"
     ));
     let link = allowed.0.entry(b"a".to_vec()).or_default();
-    link.insert(b"rel".to_vec(), Vec::new());
-    link.insert(b"target".to_vec(), Vec::new());
+    link.insert(b"rel".to_vec(), Rules::ANY);
+    link.insert(b"target".to_vec(), Rules::ANY);
     allowed
 });
 
@@ -84,7 +84,7 @@ static COMMENT: LazyLock<AllowedHtml> = LazyLock::new(|| {
         "../../../wordpress/wp-includes/kses-data.json"
     ));
     let span = tags.0.entry(b"span".to_vec()).or_default();
-    span.insert(b"class".to_vec(), Vec::new());
+    span.insert(b"class".to_vec(), Rules::ANY);
     tags
 });
 
@@ -100,8 +100,30 @@ enum Check {
     Unported,
 }
 
+/// One attribute's entry in an `$allowed_html` element.
+struct Rules {
+    checks: Vec<Check>,
+    /// Truthy and not an array: any value goes.
+    any_value: bool,
+    /// An array with a limit other than `required` and `valueless`, which
+    /// restricts the value itself.
+    restricts: bool,
+}
+
+impl Rules {
+    /// `true`.
+    const ANY: Rules = Rules {
+        checks: Vec::new(),
+        any_value: true,
+        restricts: false,
+    };
+}
+
+/// An element's allowed attributes.
+type Attributes = BTreeMap<Vec<u8>, Rules>;
+
 /// An `$allowed_html` array: tag names, each with its allowed attributes.
-pub(crate) struct AllowedHtml(BTreeMap<Vec<u8>, BTreeMap<Vec<u8>, Vec<Check>>>);
+pub(crate) struct AllowedHtml(BTreeMap<Vec<u8>, Attributes>);
 
 /// `isset( wp_kses_allowed_html( 'post' )[ $tag ] )`.
 pub(crate) fn post_allows(tag: &[u8]) -> bool {
@@ -117,7 +139,7 @@ impl AllowedHtml {
         let attributes = |spec: Value| match spec {
             Value::Array(attributes) => attributes
                 .into_iter()
-                .map(|(name, spec)| (name.to_php_string(), checks(spec)))
+                .map(|(name, spec)| (name.to_php_string(), rules(spec)))
                 .collect(),
             _ => BTreeMap::new(),
         };
@@ -126,6 +148,18 @@ impl AllowedHtml {
                 .map(|(tag, spec)| (tag.to_php_string(), attributes(spec)))
                 .collect(),
         )
+    }
+}
+
+/// One attribute entry.
+fn rules(spec: Value) -> Rules {
+    let restricts = matches!(&spec, Value::Array(limits) if limits.iter().any(|(name, _)| {
+        !matches!(name.to_php_string().to_ascii_lowercase().as_slice(), b"required" | b"valueless")
+    }));
+    Rules {
+        any_value: !matches!(spec, Value::Array(_)) && !spec.is_empty(),
+        restricts,
+        checks: checks(spec),
     }
 }
 
@@ -404,19 +438,14 @@ impl Kses<'_> {
     }
 
     /// `wp_kses_attr()`.
-    fn attr(
-        &self,
-        element: &[u8],
-        attributes: &[u8],
-        allowed: &BTreeMap<Vec<u8>, Vec<Check>>,
-    ) -> Vec<u8> {
+    fn attr(&self, element: &[u8], attributes: &[u8], allowed: &Attributes) -> Vec<u8> {
         let xhtml_slash: &[u8] = match attributes.iter().rposition(|&b| !is_pcre_space(b)) {
             Some(last) if attributes.get(last) == Some(&b'/') => b" /",
             _ => b"",
         };
         let mut required: BTreeSet<&[u8]> = allowed
             .iter()
-            .filter(|(_, checks)| checks.iter().any(|c| matches!(c, Check::Required)))
+            .filter(|(_, rules)| rules.checks.iter().any(|c| matches!(c, Check::Required)))
             .map(|(name, _)| name.as_slice())
             .collect();
         let stripped = if xhtml_slash.is_empty() {
@@ -445,20 +474,12 @@ impl Kses<'_> {
     }
 
     /// `wp_kses_attr_check()`: the attribute as it may stay, or `None`.
-    fn attr_check(
-        &self,
-        attribute: &Hair,
-        allowed: &BTreeMap<Vec<u8>, Vec<Check>>,
-    ) -> Option<Vec<u8>> {
+    fn attr_check(&self, attribute: &Hair, allowed: &Attributes) -> Option<Vec<u8>> {
         let name = attribute.name.as_slice();
-        let checks = allowed.get(name).or_else(|| {
-            let suffix = name.strip_prefix(b"data-")?;
-            let valid = !suffix.is_empty()
-                && suffix.iter().all(|&b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
-                });
-            allowed.get(&b"data-*"[..]).filter(|_| valid)
-        })?;
+        let rules = allowed.get(name).or_else(|| data_rules(name, allowed))?;
+        if binds_restricted_value(name, allowed) {
+            return None;
+        }
         let mut value = attribute.value.clone();
         let mut whole = attribute.whole.clone();
         if name == b"style" {
@@ -475,7 +496,8 @@ impl Kses<'_> {
                 value = encoded;
             }
         }
-        checks
+        rules
+            .checks
             .iter()
             .all(|check| self.check_attr_val(check, &value, attribute.valueless))
             .then_some(whole)
@@ -683,6 +705,38 @@ pub(crate) struct Hair {
     pub(crate) value: Vec<u8>,
     pub(crate) whole: Vec<u8>,
     valueless: bool,
+}
+
+/// The `data-*` entry for a `data-` attribute named `/^data-[a-z0-9_-]+$/`.
+fn data_rules<'a>(name: &[u8], allowed: &'a Attributes) -> Option<&'a Rules> {
+    let suffix = name.strip_prefix(b"data-")?;
+    let valid = !suffix.is_empty()
+        && suffix
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+    allowed.get(&b"data-*"[..]).filter(|_| valid)
+}
+
+/// `_wp_kses_directive_binds_value_restricted_attribute()` (7.1.4): a binding, on an
+/// element whose values KSES restricts, of an attribute not allowed there with any value.
+fn binds_restricted_value(name: &[u8], allowed: &Attributes) -> bool {
+    let Some(bound) = name.strip_prefix(b"data-wp-bind--") else {
+        return false;
+    };
+    if !allowed.values().any(|rules| rules.restricts) {
+        return false;
+    }
+    // The name before a unique ID is checked too.
+    let before_id = find(bound, 0, b"---").and_then(|at| bound.get(..at));
+    [Some(bound), before_id]
+        .into_iter()
+        .flatten()
+        .any(|attribute| {
+            !allowed
+                .get(attribute)
+                .or_else(|| data_rules(attribute, allowed))
+                .is_some_and(|rules| rules.any_value)
+        })
 }
 
 /// `wp_kses_hair()`: the attributes as the HTML API reads them, URLs

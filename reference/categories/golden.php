@@ -76,6 +76,9 @@ $cases = array(
 	widget( array( 'dropdown' => 1 ) ),
 	widget( array( 'dropdown' => 1, 'hierarchical' => 1, 'count' => 1, 'title' => 'Pick "one"' ) ),
 	widget( array( 'title' => '0', 'dropdown' => '0', 'count' => '0' ) ),
+	// Since 7.1.4 the dropdown's label is an argument of sprintf(), never
+	// part of its format.
+	block( array( 'displayAsDropdown' => true, 'label' => '50% <b>off</b> %s %1$s %2$s %%' ) ),
 );
 
 $state = array();

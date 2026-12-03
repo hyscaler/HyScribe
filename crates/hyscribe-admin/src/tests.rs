@@ -219,6 +219,24 @@ pub fn first_difference(php: &str, ours: &str) -> String {
     format!("\n  php:  {:?}\n  ours: {:?}", near(php), near(ours))
 }
 
+/// What `reference/admin-page/fragments.php` keeps of a page: each part
+/// from a start marker through the next end marker, pair by pair.
+pub fn fragments(page: &str, pairs: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (start, end) in pairs {
+        let mut at = 0;
+        while let Some(from) = page.get(at..).and_then(|rest| rest.find(start)) {
+            let from = at + from;
+            let Some(to) = page.get(from..).and_then(|rest| rest.find(end)) else {
+                break;
+            };
+            at = from + to + end.len();
+            out.push_str(page.get(from..at).unwrap_or_default());
+        }
+    }
+    out
+}
+
 /// The default install's options.
 pub fn options() -> &'static HashMap<String, Vec<u8>> {
     static OPTIONS: OnceLock<HashMap<String, Vec<u8>>> = OnceLock::new();
@@ -324,7 +342,7 @@ impl Role {
 
     /// A variant of `reference/privacy-requests/golden.sh`, over its content.
     fn j9_requests(&self) -> bool {
-        ["j9req", "j9hidden", "j9pp", "j9trash"].contains(&self.variant())
+        ["j9req", "j9hidden", "j9pp", "j9trash", "x22req"].contains(&self.variant())
     }
 
     /// A `j9` variant of `reference/attachment-edit/golden.sh`, all of
@@ -587,7 +605,7 @@ impl Role {
 
     /// A user other than 1 in a `reference/user-edit/golden.sh` variant.
     fn other_user(&self, id: u64) -> Option<crate::users::ListedUser> {
-        let users = crate::users::content::users(self.edited());
+        let users = self.content_users(self.edited());
         users
             .into_iter()
             .find(|listed| listed.user.id == id && id != 1)
@@ -617,7 +635,23 @@ impl Role {
 
     /// A variant of `reference/users-list/golden.sh` over its content.
     fn users_content(&self) -> bool {
-        ["users", "upaged", "uhidden"].contains(&self.variant())
+        ["users", "upaged", "uhidden", "x22esc"].contains(&self.variant())
+    }
+
+    /// The users of `reference/users-list/content.sql`, or user 1 alone,
+    /// with the markup the `x22esc` and `u3x22` variants give their names.
+    fn content_users(&self, content: bool) -> Vec<crate::users::ListedUser> {
+        let mut users = crate::users::content::users(content);
+        for listed in &mut users {
+            let user = &mut listed.user;
+            match (self.variant(), user.id) {
+                ("x22esc", 601) => user.login = br#"editor1<b>"'&amp;</b>"#.to_vec(),
+                ("x22esc", 602) => user.login = b"author1<i>&</i>".to_vec(),
+                ("u3x22", 601) => user.display_name = br#"Ed <b>Itor</b> & "co""#.to_vec(),
+                _ => {}
+            }
+        }
+        users
     }
 
     /// A variant of `reference/comments-list/golden.sh` over its content.
@@ -692,6 +726,12 @@ impl Role {
         let mut posts = crate::posts::content::posts(self.listing(), self.variant() == "empty");
         if self.j9_requests() {
             posts.extend(crate::tools::content::posts());
+            // Addresses with markup in `x22req`.
+            for post in &mut posts {
+                if self.variant() == "x22req" && [863, 873].contains(&post.id) {
+                    post.title = br#"done<b>&</b>"'@example.test"#.to_vec();
+                }
+            }
         }
         // A pending request modified a day before the clock and two.
         let modified = match self.variant() {
@@ -1228,7 +1268,7 @@ impl crate::users::UsersSite for Role {
     }
     /// Those of the listed users who have any on the site.
     fn all_capabilities(&self) -> Vec<Vec<u8>> {
-        crate::users::content::users(self.users_content())
+        self.content_users(self.users_content())
             .into_iter()
             .map(|listed| listed.capabilities)
             .filter(|caps| !caps.is_empty())
@@ -1241,7 +1281,8 @@ impl crate::users::UsersSite for Role {
         query: &crate::users::UserQuery<'_>,
     ) -> (Vec<crate::users::ListedUser>, u64) {
         let lower = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_lowercase();
-        let mut found: Vec<_> = crate::users::content::users(self.users_content())
+        let mut found: Vec<_> = self
+            .content_users(self.users_content())
             .into_iter()
             .filter(|listed| {
                 let user = &listed.user;
@@ -1294,7 +1335,7 @@ impl crate::users::UsersSite for Role {
     /// Those with capabilities naming none of the roles.
     fn users_without_role(&self, regex: &str) -> Vec<u64> {
         let roles: Vec<&str> = regex.split('|').collect();
-        crate::users::content::users(self.users_content())
+        self.content_users(self.users_content())
             .into_iter()
             .filter(|listed| {
                 let caps = String::from_utf8_lossy(&listed.capabilities).to_lowercase();
@@ -1308,7 +1349,7 @@ impl crate::users::UsersSite for Role {
     }
     /// Those with posts.
     fn owns_content(&self, id: u64) -> bool {
-        crate::users::content::users(self.users_content())
+        self.content_users(self.users_content())
             .iter()
             .any(|listed| listed.user.id == id && listed.posts > 0)
     }
@@ -1419,7 +1460,7 @@ impl crate::profile::ProfileSite for Role {
     }
     fn sessions(&self, id: u64) -> usize {
         match (self.variant(), id) {
-            ("psessions1", 1) | ("u3sessions", 601) => 1,
+            ("psessions1", 1) | ("u3sessions" | "u3x22", 601) => 1,
             ("psessions2" | "psslsessions2", 1) => 2,
             _ => 0,
         }
@@ -2000,7 +2041,7 @@ impl crate::posts::PostsSite for Role {
             return crate::media::content::user(id);
         }
         let listed = || {
-            let users = crate::users::content::users(self.users_content());
+            let users = self.content_users(self.users_content());
             users
                 .into_iter()
                 .map(|listed| listed.user)

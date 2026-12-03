@@ -96,9 +96,15 @@ function block_cases( $wordpress ) {
 		'<!-- wp: a /-->',
 		'<!-- wp:a  /-->',
 		"<!-- wp:a {\"long\":\"" . str_repeat( 'x', 5000 ) . "\"} /-->",
-		// PCRE's \s includes \v and \f, which end up in the attributes JSON.
+		// Since 7.1.4 the parser's spaces are [ \t\f\r\n]: \f ends up in the
+		// attributes JSON, \v is no space.
 		"<!-- wp:a {\"x\":1}\x0c/-->",
 		"<!-- wp:a {\"x\":1}\x0b -->y<!-- /wp:a -->",
+		"<!-- wp:a {\"x\":1} \x0b/-->",
+		"<!-- wp:a\x0b{\"x\":1} /-->",
+		"<!--\x0b/wp:a -->",
+		"<!-- wp:a -->y<!--\x0b/wp:a -->z<!-- /wp:a -->",
+		"<!--\x0c\x0cwp:a\x0c\x0c/-->",
 		"<!-- wp:a {\"x\":1}\r\n -->y<!-- /wp:a -->",
 		str_repeat( '<!-- wp:a {"x":', 50 ) . 'tail',
 	);

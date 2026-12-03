@@ -27,6 +27,13 @@ $markups = array(
 	$playlist( new stdClass(), $track( $bare ), '<div class="no-figure">' ),
 	$playlist( new stdClass(), $track( $bare ) . $track( $full ), "<figure\nclass=\"wp-block-playlist x\" data-a='>'>" ),
 	$playlist( new stdClass(), '<p>no tracks</p>' ),
+	// Since 7.1.4 the player goes after the first figure tag, not the
+	// first text a regex took for one.
+	$playlist( new stdClass(), $track( $bare ), '<div title="<figure>"><figure class="wp-block-playlist">' ),
+	$playlist( new stdClass(), $track( $bare ), '<!-- <figure> --><figure class="wp-block-playlist">' ),
+	$playlist( new stdClass(), $track( $bare ), '<figcaption>c</figcaption><figure class="wp-block-playlist">' ),
+	$playlist( new stdClass(), $track( $bare ), '<FIGURE class="wp-block-playlist" title=\'a>b\'>' ),
+	$playlist( new stdClass(), $track( $bare ), '<textarea><figure></textarea><figure>' ),
 	$track( $full ),
 	$track( array( 'id' => 0, 'title' => 'Zero' ) ),
 	$track( array( 'id' => 3, 'className' => 'c', 'style' => array( 'color' => array( 'text' => '#123' ) ) ) ),

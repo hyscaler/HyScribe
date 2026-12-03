@@ -118,3 +118,14 @@ for variant in u3sslapps; do
   record "$variant" administrator 'profile.php?user_id=601'
 done
 wc -l "$OUT"
+# A display name with markup in the u3x22 variant, which WordPress 7.1.4
+# escapes, as fragments by reference/admin-page/fragments.php into
+# user-edit-escape.tsv (the rest of the page carries the WordPress version):
+# the display name choices and the sessions row.
+echo "UPDATE wp_users SET display_name = 'Ed <b>Itor</b> & \"co\"' WHERE ID = 601;" | sql
+OUT=$(mktemp)
+record u3x22 administrator 'user-edit.php?user_id=601'
+php "$ROOT/reference/admin-page/fragments.php" "$OUT" '<select name="display_name"' '</select>' \
+  '<tr class="user-sessions-wrap' '</tr>' > "$ROOT/crates/hyscribe-admin/tests/golden/user-edit-escape.tsv"
+rm -f "$OUT"
+wc -l "$ROOT/crates/hyscribe-admin/tests/golden/user-edit-escape.tsv"

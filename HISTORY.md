@@ -2,10 +2,15 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-03: WordPress 7.1.5
+## 2026-12-04: WordPress 7.1.5
 
 - HyScribe moves from WordPress 7.1.3 to 7.1.5: the release it serves `wp-includes` and `wp-admin` from (with 7.1.5's editor and Interactivity scripts), the `wordpress/` export, the version it reports and the PHP oracle every golden is recorded from
 - The test databases stay the 7.1.3 install and its Theme Test Data, upgraded in place, as no 7.1.4 or 7.1.5 upgrade routine changes rows; `fixtures/default-install/7.1.5` joins the `db_version` check (61833 throughout)
+
+## 2026-12-04: Escaping and parsing as WordPress 7.1.5
+
+- The block parser, kses, Interactivity bindings, shortcode attributes, the comments pagination, post navigation, Comment Date and playlist blocks, and user names and request addresses in the toolbar, the users screens and the privacy requests list now escape and parse as WordPress 7.1.4 and 7.1.5 do, each checked against PHP 7.1.5
+- Admin goldens whose pages carry WordPress's version record the changed fragments (`reference/admin-page/fragments.php`) until the whole pages are recorded over 7.1.5
 
 ## 2026-12-03: The comment form greets a logged in user (issue #3)
 

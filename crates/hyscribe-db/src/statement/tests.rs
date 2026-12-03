@@ -535,6 +535,69 @@ async fn the_statements_corpus_gives_php_s_rows() {
     assert_eq!(ran, golden.lines().count());
 }
 
+/// What a row scope costs, for ADR 0025's record: a read and a write of
+/// one post's meta over 100,000 rows of a prefix the grant names, scoped
+/// and as the plain statement, in an action rolled back after.
+/// `cargo test --release -p hyscribe-db -- --ignored --nocapture scope_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn scope_costs() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let names =
+        |list: &[&str]| -> BTreeSet<String> { list.iter().map(|n| n.to_string()).collect() };
+    let (tables, none) = (names(&["postmeta"]), BTreeSet::new());
+    let scopes = Scopes {
+        meta_read: names(&["_hss_*"]),
+        meta_write: names(&["_hss_*"]),
+        ..Scopes::default()
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &none,
+        write: &tables,
+        personal: false,
+        scopes: &scopes,
+    };
+    let mut write = writer.begin().await.unwrap();
+    sqlx::raw_sql(concat!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         SELECT seq % 1000 + 1000000, CONCAT('_hss_', seq + 10000 * t.k), 'value' FROM ",
+        numbers!(),
+        ", (SELECT 0 AS k UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 \
+         UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) t"
+    ))
+    .execute(&mut *write.tx)
+    .await
+    .unwrap();
+    let runs = 20;
+    for sql in [
+        "SELECT meta_value FROM wp_postmeta WHERE post_id = 1000001",
+        "UPDATE wp_postmeta SET meta_value = 'w' WHERE post_id = 1000001",
+    ] {
+        let statement = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
+        let started = std::time::Instant::now();
+        let rows = Bounds {
+            rows: 10_000,
+            ..BOUNDS
+        };
+        for _ in 0..runs {
+            write.extension(&statement, rows).await.unwrap();
+        }
+        println!("scoped: {:?} {sql}", started.elapsed() / runs);
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+                .execute(&mut *write.tx)
+                .await
+                .unwrap();
+        }
+        println!("plain: {:?} {sql}", started.elapsed() / runs);
+    }
+    drop(write);
+}
+
 /// What a statement costs on the fixture, for ADR 0025's record: the
 /// checker, the session round trips around a statement, and an answer at
 /// the default caps. `cargo test --release -p hyscribe-db -- --ignored
@@ -692,6 +755,14 @@ async fn told(db: &Db, sql: &str, time: Duration) -> String {
     }
 }
 
+/// Predicates that fail, or run long, when `{guess}` holds.
+const ORACLES: [&str; 4] = [
+    "IF({guess}, (SELECT n FROM wp_hss_log), 1) = 1",
+    "IF({guess}, (SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c), 1) > 0",
+    "'x' REGEXP IF({guess}, '(', 'x')",
+    "JSON_EXTRACT(IF({guess}, '{', '{}'), '$') IS NULL",
+];
+
 /// The error and time oracles of the security review: an extension's
 /// predicate that fails or runs long on a row its scope leaves out would
 /// tell that row's value a bit at a time. Each answers the same whether the
@@ -716,13 +787,7 @@ async fn no_error_or_time_oracle_reads_past_a_scope() {
     ];
     let mut told_apart = Vec::new();
     for (table, row, value) in secrets {
-        let oracles = [
-            "IF({guess}, (SELECT n FROM wp_hss_log), 1) = 1",
-            "IF({guess}, (SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c), 1) > 0",
-            "'x' REGEXP IF({guess}, '(', 'x')",
-            "JSON_EXTRACT(IF({guess}, '{', '{}'), '$') IS NULL",
-        ];
-        for oracle in oracles {
+        for oracle in ORACLES {
             let mut answers = Vec::new();
             for letter in ["a", "z"] {
                 let guess = format!("LEFT({value}, 1) = '{letter}'");
@@ -735,30 +800,78 @@ async fn no_error_or_time_oracle_reads_past_a_scope() {
             }
         }
     }
-    // A write's own condition, beside the scope the write keeps to.
-    let mut write = writer.begin().await.unwrap();
-    let mut answers = Vec::new();
-    for letter in ["a", "z"] {
-        let sql = format!(
-            "UPDATE wp_options o SET o.option_value = o.option_value WHERE o.option_name = 'wp_user_roles' \
-             AND IF(LEFT(o.option_value, 1) = '{letter}', (SELECT n FROM wp_hss_log), 1) = 1"
-        );
-        let checked = scoped(&sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
-        answers.push(match write.extension(&checked, BOUNDS).await {
-            Ok(answer) => format!("affected {}", answer.rows_affected),
-            Err(other) => format!("{other:?}"),
-        });
+    // A write's own condition, which runs on the scope's rows only: each
+    // statement in an action of its own, rolled back.
+    let writes = [
+        (
+            "UPDATE wp_options o SET o.autoload = o.autoload WHERE",
+            "o.option_name = 'wp_user_roles'",
+            "o.option_value",
+        ),
+        (
+            "DELETE FROM wp_options WHERE",
+            "option_name = 'wp_user_roles'",
+            "option_value",
+        ),
+        (
+            "UPDATE wp_usermeta m SET m.meta_value = m.meta_value WHERE",
+            "m.user_id = 1 AND m.meta_key = 'wp_capabilities'",
+            "m.meta_value",
+        ),
+        (
+            "DELETE FROM wp_usermeta WHERE",
+            "user_id = 1 AND meta_key = 'wp_capabilities'",
+            "meta_value",
+        ),
+    ];
+    for (statement, row, value) in writes {
+        for oracle in ORACLES {
+            let mut answers = Vec::new();
+            for letter in ["a", "z"] {
+                let guess = format!("LEFT({value}, 1) = '{letter}'");
+                let sql = format!(
+                    "{statement} {row} AND {}",
+                    oracle.replace("{guess}", &guess)
+                );
+                let Ok(checked) = scoped(&sql) else {
+                    answers.push("refused".to_string());
+                    continue;
+                };
+                let mut write = writer.begin().await.unwrap();
+                let bounds = Bounds {
+                    time: Duration::from_millis(300),
+                    ..BOUNDS
+                };
+                answers.push(match write.extension(&checked, bounds).await {
+                    Ok(answer) => format!("affected {}", answer.rows_affected),
+                    Err(Unanswered::Server(_)) => "an error".into(),
+                    Err(other) => format!("{other:?}"),
+                });
+            }
+            if answers[0] != answers[1] {
+                told_apart.push(format!("{statement}: {oracle}: {answers:?}"));
+            }
+        }
     }
-    if answers[0] != answers[1] {
-        told_apart.push(format!("UPDATE wp_options: {answers:?}"));
-    }
-    drop(write);
     drop_log_table(&writer).await;
     assert_eq!(told_apart, Vec::<String>::new());
     // The engine materializes the scope's table rather than merge it.
     use sqlx::Row as _;
     let checked =
         scoped("SELECT o.option_name FROM wp_options o WHERE o.option_value = 'x'").unwrap();
+    let explain = format!("EXPLAIN {}", checked.sql());
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(explain));
+    for param in checked.params() {
+        query = query.bind(param.as_str());
+    }
+    let plan = query.fetch_all(&writer.pool).await.unwrap();
+    let kinds: Vec<Vec<u8>> = plan
+        .iter()
+        .map(|row| row.try_get_unchecked::<Vec<u8>, _>("select_type").unwrap())
+        .collect();
+    assert!(kinds.iter().any(|kind| kind == b"DERIVED"), "{kinds:?}");
+    // And a write's rows are chosen from it, the table written beside it.
+    let checked = scoped("DELETE FROM wp_options WHERE option_value = 'x'").unwrap();
     let explain = format!("EXPLAIN {}", checked.sql());
     let mut query = sqlx::query(sqlx::AssertSqlSafe(explain));
     for param in checked.params() {

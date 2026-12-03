@@ -9,9 +9,11 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use sqlparser::ast::helpers::attached_token::AttachedToken;
 use sqlparser::ast::{
     BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList,
-    FunctionArguments, Ident, InTarget, ObjectName, Query, Statement, Value,
+    FunctionArguments, GroupByExpr, Ident, InTarget, ObjectName, Query, Select, SelectFlavor,
+    SelectItem, SetExpr, Statement, TableAlias, TableFactor, TableWithJoins, Value,
 };
 
 use crate::{Policy, Prepared, Refused, Scopes, Shown, lex, secret_option};
@@ -301,7 +303,12 @@ fn query(sql: &str) -> Result<Query, Refused> {
 
 /// The derived table that stands for the scoped table `table` (without the
 /// prefix) in a read: its granted rows and columns, and its values.
-pub(crate) fn derived(policy: Policy<'_>, table: &str) -> Result<(Query, Vec<String>), Refused> {
+/// With `writing`, the rows a write may change, by the write grants.
+pub(crate) fn derived(
+    policy: Policy<'_>,
+    table: &str,
+    writing: bool,
+) -> Result<(Query, Vec<String>), Refused> {
     let (prefix, scopes) = (policy.prefix, policy.scopes);
     let mut template = Template::default();
     let key = |name: &str| Expr::Identifier(Ident::with_quote('`', name));
@@ -316,18 +323,26 @@ pub(crate) fn derived(policy: Policy<'_>, table: &str) -> Result<(Query, Vec<Str
         }
         Some(layout) => {
             let condition = match table {
-                "options" => template
-                    .options(&key("option_name"), &scopes.options_read)
-                    .to_string(),
+                "options" => {
+                    let names = match writing {
+                        true => &scopes.options_write,
+                        false => &scopes.options_read,
+                    };
+                    template.options(&key("option_name"), names).to_string()
+                }
                 "usermeta" => {
                     let keys = template.keys(&key("meta_key"), &scopes.meta_read);
                     let open = template.not_secret("`meta_key`");
                     let users = template.users("`user_id`", scopes.users, prefix);
                     format!("({keys} AND {open} AND {users})")
                 }
-                _ => template
-                    .keys(&key("meta_key"), &scopes.meta_read)
-                    .to_string(),
+                _ => {
+                    let keys = match writing {
+                        true => &scopes.meta_write,
+                        false => &scopes.meta_read,
+                    };
+                    template.keys(&key("meta_key"), keys).to_string()
+                }
             };
             (layout.columns.to_vec(), condition)
         }
@@ -344,22 +359,70 @@ pub(crate) fn derived(policy: Policy<'_>, table: &str) -> Result<(Query, Vec<Str
     Ok((query(&sql)?, template.values))
 }
 
-/// The condition an `UPDATE` or `DELETE` of the scoped table `table` adds
-/// for the relation `name`: the rows it writes. None for a table without
-/// one, `users` and `usermeta`, which no statement writes.
-pub(crate) fn written(policy: Policy<'_>, table: &str, name: &str) -> Option<(Expr, Vec<String>)> {
-    let layout = layout(table).filter(|_| table != "usermeta")?;
-    let scopes = policy.scopes;
-    let column = Expr::CompoundIdentifier(vec![
-        Ident::with_quote('`', name),
-        Ident::with_quote('`', layout.key),
-    ]);
-    let mut template = Template::default();
-    let condition = match table {
-        "options" => template.options(&column, &scopes.options_write),
-        _ => template.keys(&column, &scopes.meta_write),
+/// The rows a single-table `UPDATE` or `DELETE` writes: `SELECT <column>
+/// FROM <table> AS <name> WHERE <own>`, where the checker reads `<table>` as
+/// its write scope's derived table, so `<own>` runs on the scope's rows only.
+pub(crate) fn chosen(table: &str, name: &str, column: Expr, own: Option<Expr>) -> Query {
+    let alias = (name != table).then(|| TableAlias {
+        explicit: true,
+        name: Ident::with_quote('`', name),
+        columns: Vec::new(),
+        at: None,
+    });
+    let relation = TableFactor::Table {
+        name: ObjectName::from(vec![Ident::with_quote('`', table)]),
+        alias,
+        args: None,
+        with_hints: Vec::new(),
+        version: None,
+        with_ordinality: false,
+        partitions: Vec::new(),
+        json_path: None,
+        sample: None,
+        index_directives: Vec::new(),
+        inheritance: None,
     };
-    Some((condition, template.values))
+    let select = Select {
+        select_token: AttachedToken::empty(),
+        optimizer_hints: Vec::new(),
+        distinct: None,
+        select_modifiers: None,
+        top: None,
+        top_before_distinct: false,
+        projection: vec![SelectItem::UnnamedExpr(column)],
+        exclude: None,
+        into: None,
+        from: vec![TableWithJoins {
+            relation,
+            joins: Vec::new(),
+        }],
+        lateral_views: Vec::new(),
+        prewhere: None,
+        selection: own,
+        connect_by: Vec::new(),
+        group_by: GroupByExpr::Expressions(Vec::new(), Vec::new()),
+        cluster_by: Vec::new(),
+        distribute_by: Vec::new(),
+        sort_by: Vec::new(),
+        having: None,
+        named_window: Vec::new(),
+        qualify: None,
+        window_before_qualify: false,
+        value_table_mode: None,
+        flavor: SelectFlavor::Standard,
+    };
+    Query {
+        with: None,
+        body: Box::new(SetExpr::Select(Box::new(select))),
+        order_by: None,
+        limit_clause: None,
+        fetch: None,
+        locks: Vec::new(),
+        for_clause: None,
+        settings: None,
+        format_clause: None,
+        pipe_operators: Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -392,16 +455,5 @@ mod tests {
             query("DELETE FROM t").map(drop),
             refused("a row scope that is not a query: DELETE FROM t")
         );
-        let (none, scopes) = (std::collections::BTreeSet::new(), Scopes::default());
-        let policy = Policy {
-            prefix: "wp_",
-            own: &none,
-            read: &none,
-            write: &none,
-            personal: false,
-            scopes: &scopes,
-        };
-        assert_eq!(written(policy, "users", "u"), None);
-        assert_eq!(written(policy, "usermeta", "u"), None);
     }
 }

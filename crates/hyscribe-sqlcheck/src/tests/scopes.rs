@@ -282,7 +282,12 @@ fn no_name_granted_is_no_row() {
         false,
         &scopes,
     );
-    assert_eq!(written.unwrap().1, "DELETE FROM `wp_postmeta` WHERE FALSE");
+    assert!(
+        written
+            .unwrap()
+            .1
+            .contains("FROM `wp_postmeta` WHERE FALSE LIMIT"),
+    );
 }
 
 /// Expressions that fail per row are refused where they could fail on a
@@ -351,105 +356,101 @@ fn a_scope_takes_no_index_hint() {
     );
 }
 
+/// `IN (SELECT <name>.<id> FROM (<write scope>) AS <name> WHERE <own>)`.
+fn chosen(name: &str, id: &str, scope: &str, own: &str) -> String {
+    let filter = match own {
+        "" => String::new(),
+        own => format!(" WHERE {own}"),
+    };
+    format!(
+        "(`{name}`.`{id}` IN (SELECT `{name}`.`{id}` FROM ({scope} LIMIT 18446744073709551615) AS `{name}`{filter}))"
+    )
+}
+
 #[test]
-fn writes_add_the_scope_of_each_table_written() {
-    let options = names("`wp_options`.`option_name`", 1, 0);
+fn writes_choose_their_rows_from_the_scope_first() {
     // `AUTH_KEY` in the grant is a secret in any case.
+    let options = format!(
+        "SELECT {OPTION_COLUMNS} FROM `wp_options` WHERE {}",
+        names("`option_name`", 1, 0)
+    );
     assert_eq!(
         run(
-            "UPDATE wp_options SET option_value = 'v' WHERE option_name = 'ext'",
+            "UPDATE wp_options SET option_value = 'v' WHERE option_name = 'ext' ORDER BY option_id LIMIT 1",
             false
         ),
         Ok((
             Kind::Update,
             format!(
-                "UPDATE `wp_options` SET `option_value` = ? WHERE ({options} AND (`option_name` = ?))"
+                "UPDATE `wp_options` SET `option_value` = ? WHERE {} ORDER BY `option_id` LIMIT 1",
+                chosen("wp_options", "option_id", &options, "(`option_name` = ?)")
             ),
             strings(&["v", "ext", "657874", "ext"]),
         ))
     );
-    let meta = names("`wp_postmeta`.`meta_key`", 1, 1);
+    let meta = format!(
+        "SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM `wp_postmeta` WHERE {}",
+        names("`meta_key`", 1, 1)
+    );
     assert_eq!(
         run("DELETE FROM wp_postmeta", false),
         Ok((
             Kind::Delete,
-            format!("DELETE FROM `wp_postmeta` WHERE {meta}"),
+            format!(
+                "DELETE FROM `wp_postmeta` WHERE {}",
+                chosen("wp_postmeta", "meta_id", &meta, "")
+            ),
             strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"]),
         ))
     );
-    // The table written keeps its name for the scope; another reference
-    // to it, in a subquery or read beside it, is its derived table.
-    let (sql, _) = accepted(
-        "UPDATE wp_postmeta m JOIN wp_postmeta r ON r.post_id = m.post_id SET m.meta_value = r.meta_value \
-         WHERE m.meta_id IN (SELECT meta_id FROM (SELECT meta_id FROM wp_postmeta) x)",
-    );
-    assert!(
-        sql.starts_with("UPDATE `wp_postmeta` AS `m` JOIN (SELECT"),
-        "{sql}"
-    );
-    assert!(sql.contains(") AS `r` ON"), "{sql}");
-    assert!(
-        sql.contains("FROM (SELECT `meta_id` FROM (SELECT `meta_id`, `post_id`"),
-        "{sql}"
-    );
-    assert!(
-        sql.contains(&format!("WHERE ({} AND", names("`m`.`meta_key`", 1, 1))),
-        "{sql}"
-    );
-    let (sql, _) = accepted("DELETE m FROM wp_postmeta m JOIN wp_posts p ON p.ID = m.post_id");
-    assert!(
-        sql.ends_with(&format!("WHERE {}", names("`m`.`meta_key`", 1, 1))),
-        "{sql}"
-    );
-    let (sql, _) = accepted("DELETE FROM wp_commentmeta USING wp_commentmeta JOIN wp_comments c");
-    assert!(
-        sql.ends_with(&format!(
-            "WHERE {}",
-            names("`wp_commentmeta`.`meta_key`", 1, 1)
-        )),
-        "{sql}"
-    );
-    // Two tables written, each scoped, in the order of their values.
+    // By its alias; a subquery over the same table is a read's scope.
     let (sql, values) = accepted(
-        "UPDATE wp_options o JOIN wp_termmeta t ON 1 SET o.option_value = 'a', t.meta_value = 'b'",
+        "UPDATE wp_postmeta m SET m.meta_value = 'x' WHERE m.post_id IN (SELECT post_id FROM wp_postmeta)",
     );
-    assert!(
-        sql.ends_with(&format!(
-            "WHERE ({} AND {})",
-            names("`o`.`option_name`", 1, 0),
-            names("`t`.`meta_key`", 1, 1)
-        )),
-        "{sql}"
+    assert!(sql.starts_with("UPDATE `wp_postmeta` AS `m` SET `m`.`meta_value` = ? WHERE (`m`.`meta_id` IN (SELECT `m`.`meta_id` FROM (SELECT"), "{sql}");
+    let read = format!(
+        "AS `m` WHERE (`m`.`post_id` IN (SELECT `post_id` FROM (SELECT `meta_id`, `post_id`, `meta_key`, \
+         `meta_value` FROM `wp_postmeta` WHERE {} LIMIT 18446744073709551615) AS `wp_postmeta`))))",
+        names("`meta_key`", 2, 2)
     );
-    assert_eq!(values[2..4], strings(&["ext", "657874"]));
-    // The table written is found by its alias, after a subquery, and
-    // whichever table it follows.
-    for (sql, qualifier) in [
-        (
-            "UPDATE wp_options o SET o.option_value = 'x'",
-            "`o`.`option_name`",
-        ),
-        (
-            "UPDATE wp_log l JOIN (SELECT 1 AS a) d ON 1 JOIN wp_options m ON 1 SET m.option_value = 'x'",
-            "`m`.`option_name`",
-        ),
-        (
-            "DELETE m FROM wp_posts p JOIN wp_options m ON m.option_value = p.ID",
-            "`m`.`option_name`",
-        ),
+    assert!(sql.ends_with(&read), "{sql}");
+    // The write scope's values, then the read scope's.
+    assert_eq!(
+        values[1..5],
+        strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"])
+    );
+    assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
+    // A table that is not scoped is written as it was.
+    assert_eq!(
+        accepted("DELETE FROM wp_log WHERE a = 1").0,
+        "DELETE FROM `wp_log` WHERE (`a` = 1)"
+    );
+}
+
+#[test]
+fn a_write_of_several_tables_touches_no_scoped_one() {
+    let several = not_allowed("a multiple-table UPDATE or DELETE of a row scoped table");
+    for sql in [
+        "UPDATE wp_postmeta m JOIN wp_postmeta r ON r.post_id = m.post_id SET m.meta_value = r.meta_value",
+        "UPDATE wp_posts p JOIN wp_options o ON 1 SET p.post_title = o.option_value",
+        "UPDATE wp_log l JOIN (SELECT 1 AS a) d ON 1 JOIN wp_options m ON 1 SET m.option_value = 'x'",
+        "DELETE m FROM wp_postmeta m JOIN wp_posts p ON p.ID = m.post_id",
+        "DELETE m FROM wp_postmeta m",
+        "DELETE FROM wp_commentmeta USING wp_commentmeta JOIN wp_comments c",
+        "DELETE FROM wp_log USING wp_log JOIN wp_options",
+        "DELETE FROM wp_log, wp_termmeta",
     ] {
-        let (printed, _) = accepted(sql);
-        assert!(
-            printed.ends_with(&format!("WHERE {}", names(qualifier, 1, 0))),
-            "{printed}"
-        );
+        assert_eq!(run(sql, false), Err(several.clone()), "{sql}");
     }
-    // A table read beside the one written, not the one written, is scoped
-    // as a read.
-    let (sql, _) =
-        accepted("UPDATE wp_posts p JOIN wp_options o ON 1 SET p.post_title = o.option_value");
-    assert!(sql.contains(") AS `o` ON 1 SET"), "{sql}");
-    assert!(!sql.contains("WHERE ((`o`"), "{sql}");
+    // Several tables none of them scoped, or a scoped one read in a
+    // subquery, are written as before.
+    assert!(
+        run(
+            "UPDATE wp_log l JOIN wp_shared s ON 1 SET s.a = (SELECT 1 FROM wp_options LIMIT 1)",
+            false
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -462,7 +463,6 @@ fn writes_never_move_a_row_out_of_its_scope() {
         "UPDATE wp_postmeta SET post_id = 2",
         "UPDATE wp_postmeta SET meta_id = 2",
         "UPDATE wp_termmeta SET term_id = 2",
-        "UPDATE wp_commentmeta c JOIN wp_log l SET c.comment_id = 2",
     ] {
         assert_eq!(run(sql, false), Err(moved.clone()), "{sql}");
     }
@@ -485,10 +485,7 @@ fn writes_never_move_a_row_out_of_its_scope() {
             "INSERT INTO wp_usermeta (user_id, meta_key) VALUES (1, '_ext')",
             "wp_usermeta",
         ),
-        (
-            "UPDATE wp_log l JOIN wp_users u SET u.user_pass = ''",
-            "wp_users",
-        ),
+        ("UPDATE wp_users u SET u.user_pass = ''", "wp_users"),
     ] {
         assert_eq!(run(sql, false), Err(Refused::Table(table.into())), "{sql}");
     }

@@ -217,9 +217,11 @@ struct Walk<'a> {
     scoping: bool,
     /// How deep in subqueries the walk is: 0 in the statement itself.
     level: usize,
-    /// The relations an `UPDATE` or `DELETE` writes, by the names they are
-    /// visible by: kept as tables, their scopes added to `WHERE`.
+    /// The relation a single-table `UPDATE` or `DELETE` writes, by the name
+    /// it is visible by: kept as a table, its rows chosen from its scope.
     targets: Vec<String>,
+    /// The next scoped table read is a write's: its write scope, all columns.
+    writing: bool,
 }
 
 fn not_allowed(what: &str) -> Refused {
@@ -277,6 +279,7 @@ pub(crate) fn statement(
         scoping: false,
         level: 0,
         targets: Vec::new(),
+        writing: false,
     };
     let (kind, sql) = match statement {
         Statement::Query(query) => (Kind::Select, walk.query(query)?),
@@ -471,14 +474,6 @@ fn assigned(assignment: &Assignment) -> Vec<&str> {
     }
 }
 
-/// The qualifier of the column an assignment sets.
-fn qualifier(assignment: &Assignment) -> Option<String> {
-    match assigned(assignment)[..] {
-        [qualifier, _] => Some(qualifier.to_owned()),
-        _ => None,
-    }
-}
-
 /// A string literal, its parentheses aside.
 fn literal(expr: &Expr) -> Option<&str> {
     match expr {
@@ -545,6 +540,19 @@ impl Walk<'_> {
             .iter()
             .find(|(scoped, _)| *scoped == name)
             .map(|(scoped, _)| *scoped)
+    }
+
+    /// Whether a `FROM` list names a row scoped table at its top.
+    fn touches(&self, list: &[TableWithJoins]) -> bool {
+        let factors = list.iter().flat_map(|table| {
+            std::iter::once(&table.relation).chain(table.joins.iter().map(|join| &join.relation))
+        });
+        factors
+            .filter_map(|factor| match factor {
+                TableFactor::Table { name, .. } => name.0.last().and_then(ObjectNamePart::as_ident),
+                _ => None,
+            })
+            .any(|ident| self.scoped(&ident.value).is_some())
     }
 
     /// `table` checked against the grants for `access`.
@@ -996,7 +1004,8 @@ impl Walk<'_> {
         rels: &mut Vec<Rel>,
         using: bool,
     ) -> R {
-        let (mut subquery, values) = scope::derived(self.policy, scoped)?;
+        let writing = std::mem::take(&mut self.writing);
+        let (mut subquery, values) = scope::derived(self.policy, scoped, writing)?;
         self.pending.extend(values);
         self.scoping = true;
         let body = self.query(&mut subquery);
@@ -1032,29 +1041,28 @@ impl Walk<'_> {
         Ok(format!("({body}) AS {name}"))
     }
 
-    /// Adds to `selection` the scope of each relation in `rels` that the
-    /// statement writes, before the extension's own condition.
-    fn scope_writes(&mut self, rels: &[Rel], targets: &[String], selection: &mut Option<Expr>) {
-        let mut scopes = Vec::new();
-        for rel in rels.iter().filter(|rel| targets.contains(&rel.name)) {
-            let scoped = rel.table.as_deref().and_then(|table| self.scoped(table));
-            let written = scoped.and_then(|scoped| scope::written(self.policy, scoped, &rel.name));
-            if let Some((condition, values)) = written {
-                self.pending.extend(values);
-                scopes.push(condition);
-            }
-        }
-        // Walked left first, so in the order of their values.
-        for condition in scopes.into_iter().rev() {
-            *selection = Some(match selection.take() {
-                None => condition,
-                Some(own) => Expr::BinaryOp {
-                    left: Box::new(condition),
-                    op: BinaryOperator::And,
-                    right: Box::new(own),
-                },
-            });
-        }
+    /// The rows a single-table `UPDATE` or `DELETE` of a row scoped table
+    /// writes, chosen first from its materialized write scope: `selection`
+    /// becomes `<rel>.<id> IN (SELECT <rel>.<id> FROM <table> AS <rel> WHERE
+    /// <selection>)`, its inner table the scope's derived table, so the
+    /// extension's condition only ever runs on the scope's rows.
+    fn chosen(&mut self, rel: &Rel, selection: &mut Option<Expr>) {
+        let scoped = rel.table.as_deref().and_then(|table| self.scoped(table));
+        let Some((table, id)) = rel.table.clone().zip(scoped.and_then(scope::id)) else {
+            return;
+        };
+        let column = Expr::CompoundIdentifier(vec![
+            Ident::with_quote('`', rel.name.as_str()),
+            Ident::with_quote('`', id),
+        ]);
+        let subquery = scope::chosen(&table, &rel.name, column.clone(), selection.take());
+        *selection = Some(Expr::In {
+            expr: Box::new(column),
+            target: InTarget::Subquery(Box::new(subquery)),
+            negated: false,
+            global: false,
+        });
+        self.writing = true;
     }
 
     fn index_hint(&mut self, directive: &mut TableIndexDirective) -> R {
@@ -1782,10 +1790,14 @@ impl Walk<'_> {
             "an UPDATE clause of another dialect",
         )?;
         let one_table = table.joins.is_empty();
-        let targets: Vec<String> = match one_table {
-            true => visible(&table.relation).into_iter().collect(),
-            false => assignments.iter().filter_map(qualifier).collect(),
-        };
+        need(
+            one_table || !self.touches(std::slice::from_ref(table)),
+            "a multiple-table UPDATE or DELETE of a row scoped table",
+        )?;
+        let targets: Vec<String> = visible(&table.relation)
+            .into_iter()
+            .filter(|_| one_table)
+            .collect();
         let mut rels = Vec::new();
         self.targets.clone_from(&targets);
         let tables = self.joined(table, &mut rels);
@@ -1816,8 +1828,8 @@ impl Walk<'_> {
             }
             sets.push(sql);
         }
-        if self.checking() {
-            self.scope_writes(&rels, &targets, selection);
+        if let (true, [rel]) = (self.checking(), rels.as_slice()) {
+            self.chosen(rel, selection);
         }
         let mut sql = format!("UPDATE {tables} SET {}", sets.join(", "));
         sql += &self.tail(selection, order_by, limit)?;
@@ -1879,17 +1891,20 @@ impl Walk<'_> {
         )?;
         let (FromTable::WithFromKeyword(list) | FromTable::WithoutKeyword(list)) = from;
         let mut list = std::mem::take(list);
-        let named = |name: &ObjectName| match name.0.as_slice() {
-            [ObjectNamePart::Identifier(ident)] => Some(ident.value.clone()),
-            _ => None,
-        };
-        let written: Vec<String> = match (using.is_some(), tables.is_empty()) {
-            (false, false) => tables.iter().filter_map(named).collect(),
-            _ => list
-                .iter()
-                .filter_map(|table| visible(&table.relation))
-                .collect(),
-        };
+        let one_table = using.is_none()
+            && tables.is_empty()
+            && list.len() == 1
+            && list.iter().all(|table| table.joins.is_empty());
+        let touched = self.touches(&list) || using.as_deref().is_some_and(|u| self.touches(u));
+        need(
+            one_table || !touched,
+            "a multiple-table UPDATE or DELETE of a row scoped table",
+        )?;
+        let written: Vec<String> = list
+            .iter()
+            .filter_map(|table| visible(&table.relation))
+            .filter(|_| one_table)
+            .collect();
         self.targets.clone_from(&written);
         let mut rels = Vec::new();
         let mut joined = |walk: &mut Self, list: &mut [TableWithJoins]| -> R {
@@ -1945,8 +1960,8 @@ impl Walk<'_> {
                 }
             }
         }
-        if self.checking() {
-            self.scope_writes(&rels, &written, selection);
+        if let (true, [rel]) = (self.checking() && !written.is_empty(), rels.as_slice()) {
+            self.chosen(rel, selection);
         }
         Ok(sql + &self.tail(selection, order_by, limit)?)
     }

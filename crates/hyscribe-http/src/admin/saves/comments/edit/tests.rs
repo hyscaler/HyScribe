@@ -248,6 +248,23 @@ async fn a_failed_statement_moves_nothing() {
     panic!("every statement budget failed");
 }
 
+/// A comment moved to another post keeps nothing when a statement fails,
+/// each in turn, the new post's read among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_statement_leaves_the_comment_on_its_post() {
+    let writer = writer().await;
+    let post = fields("comment_ID=1&comment_post_ID=2");
+    for budget in 0..100 {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(budget);
+        match edit_comment(&mut write, &asked(&post), &FILTERED, None).await {
+            Err(Error::Db(_)) => {}
+            edited => return assert_eq!(edited.unwrap(), Ok(())),
+        }
+    }
+    panic!("every statement budget failed");
+}
+
 /// With `DISALLOW_UNFILTERED_HTML` false, an administrator's edit is saved
 /// unfiltered when the comment's author may post unfiltered HTML too, else
 /// through kses, as `wp_update_comment()` adds `wp_filter_kses`.

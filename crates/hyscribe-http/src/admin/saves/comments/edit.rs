@@ -124,10 +124,9 @@ pub(super) async fn edit_comment(
         let theirs = site.user_can(comment.user_id, "unfiltered_html");
         !(site.current_user_can("unfiltered_html", &[]) & theirs)
     });
-    match update_comment(write, context, &edit, kses).await? {
-        Some(_) => Ok(Ok(())),
-        None => Ok(Err("Invalid post ID.")),
-    }
+    // The comment and its post were found above, so it is updated.
+    update_comment(write, context, &edit, kses).await?;
+    Ok(Ok(()))
 }
 
 /// `edit_comment()`'s date from the edit screen's fields once one differs

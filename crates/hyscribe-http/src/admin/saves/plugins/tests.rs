@@ -2648,7 +2648,7 @@ async fn the_extension_s_account_holds_its_grants() {
     assert_eq!(left, [[Some("0".to_string())]]);
     raw_sql(
         &root,
-        &format!("REVOKE SELECT ON wp_posts FROM '{name}'@'%'"),
+        &format!("REVOKE SELECT (ID) ON wp_posts FROM '{name}'@'%'"),
     )
     .await;
     let refused = sql(&site, post).await;

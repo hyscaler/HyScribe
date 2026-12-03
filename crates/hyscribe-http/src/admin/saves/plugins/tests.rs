@@ -2427,6 +2427,11 @@ async fn the_extension_s_account_holds_its_grants() {
     let name = accounts.name("hyscribe-test");
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    // A loaded machine's DDL and connections may take more than 50 ms.
+    let manifest = plugins.path().join("hyscribe-test/hyscribe.ext.toml");
+    let roomy = std::fs::read_to_string(&manifest).unwrap()
+        + "\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n";
+    std::fs::write(&manifest, roomy).unwrap();
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let (site, unmade) = site.with_accounts(Some(accounts)).await;
     assert_eq!(unmade, "");

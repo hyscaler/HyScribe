@@ -179,7 +179,6 @@ impl Accounts {
                 let account = Database {
                     user: name.clone(),
                     password,
-                    read_user: None,
                     ..self.config.clone()
                 };
                 let connected = Engine::connect(&account, Access::Account).await;

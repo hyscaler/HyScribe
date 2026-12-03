@@ -547,8 +547,8 @@ async fn a_scoped_read_of_users_runs_on_the_account() {
     };
     let sql = "SELECT display_name FROM wp_users ORDER BY ID";
     let checked = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
-    let names = db.extension(&checked, BOUNDS).await.unwrap().rows;
-    assert_eq!(names, [[Some(b"admin".to_vec())]]);
+    let shown = db.extension(&checked, BOUNDS).await.unwrap().rows;
+    assert_eq!(shown, [[Some(b"admin".to_vec())]]);
     assert!(refused(&db, "SELECT post_title FROM wp_posts").await);
     // `usermeta`'s scope reads the authors too; `options`' does not.
     let authors = "SELECT post_author FROM wp_posts WHERE post_status = 'publish'";

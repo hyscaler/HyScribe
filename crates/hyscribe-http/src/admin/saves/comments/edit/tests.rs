@@ -3,8 +3,10 @@
 //! `edit_comment()`'s checks and fields on the fixture, each test's writes
 //! rolled back.
 
-use hyscribe_db::CommentFields;
+use hyscribe_db::{Connection, PostFields};
 use hyscribe_phpser::Key;
+use hyscribe_testkit::fixture_database;
+use hyscribe_testkit::writes::check_writes;
 
 use super::*;
 use crate::admin::saves::tests::unfiltered::Unfiltered;
@@ -12,9 +14,14 @@ use crate::admin::saves::tests::{fields, writer};
 
 const MOVED: &str = "The comment cannot be moved there because it or its replies would exceed the maximum threading depth.";
 const INVALID: &str = "Invalid parent comment.";
+const TYPE: &str = "The comment type cannot be changed.";
+const MOVE: &str = "Sorry, you are not allowed to move this comment to that post.";
 
 /// A site whose comment authors may not post unfiltered HTML.
-const FILTERED: Unfiltered = Unfiltered { authors: false };
+const FILTERED: Unfiltered = Unfiltered {
+    authors: false,
+    denied: &[],
+};
 
 /// The request posting `query` as user 1.
 fn asked(post: &[(Key, Value)]) -> Asked<'_> {
@@ -69,7 +76,8 @@ async fn new_parents_are_checked_as_php_checks_them() {
     let id = |n: u64| i64::try_from(n).unwrap();
     let check = async |w: &mut Write<'_>, comment: i64, parent: i64, approved: Option<&[u8]>| {
         let found = w.comment(comment.unsigned_abs()).await.unwrap().unwrap();
-        parent_error(w, (comment, &found), parent, approved)
+        let post = found.post_id;
+        parent_error(w, (comment, &found, post), parent, approved)
             .await
             .unwrap()
     };
@@ -92,6 +100,10 @@ async fn new_parents_are_checked_as_php_checks_them() {
         assert_eq!(check(w, b, parent, None).await, Some(INVALID), "{parent}");
     }
     assert_eq!(check(w, b, id(held), Some(b"0")).await, None);
+    // Moved to post 2 with it, the comment there may be its parent.
+    let found = w.comment(b.unsigned_abs()).await.unwrap().unwrap();
+    let moved = parent_error(w, (b, &found, 2), id(other), None).await;
+    assert_eq!(moved.unwrap(), None);
     assert_eq!(check(w, b, id(held), Some(b"approve")).await, Some(INVALID));
     let own = "A comment cannot be a reply to one of its own replies.";
     assert_eq!(check(w, 1, b, None).await, Some(own));
@@ -177,7 +189,6 @@ async fn odd_requests_save_nothing() {
     for query in [
         "comment_ID=1&comment_meta[k]=v",
         "comment_ID=1&newcomment_author[]=x",
-        "comment_ID=1&comment_post_ID=1a",
         "comment_ID=1&user_id=-1",
         "comment_ID=1&comment_author[]=x",
         "comment_ID=1&comment_karma[]=1",
@@ -188,7 +199,6 @@ async fn odd_requests_save_nothing() {
         "comment_ID=1&edit_date=1&aa=x",
         "comment_ID=1&content[]=x",
         "comment_ID=1&comment_agent[]=x",
-        "comment_ID=1&comment_type[]=x",
         "comment_ID=1&comment_date[]=x",
     ] {
         let post = fields(query);
@@ -247,7 +257,10 @@ async fn unfiltered_html_needs_both_the_user_and_the_author() {
     let mut write = writer.begin().await.unwrap();
     let post = fields("comment_ID=1&content=%3Cscript%3Ex%3C%2Fscript%3E+%3Cb%3Ey%3C%2Fb%3E");
     for (authors, saved) in [(true, "<script>x</script> <b>y</b>"), (false, "x <b>y</b>")] {
-        let site = Unfiltered { authors };
+        let site = Unfiltered {
+            authors,
+            denied: &[],
+        };
         edit_comment(&mut write, &asked(&post), &site, None)
             .await
             .unwrap()
@@ -255,4 +268,108 @@ async fn unfiltered_html_needs_both_the_user_and_the_author() {
         let comment = write.comment(1).await.unwrap().unwrap();
         assert_eq!(comment.content, saved.as_bytes(), "{authors}");
     }
+}
+
+/// A site that lacks `denied`, an administrator's otherwise.
+fn lacking(denied: &'static [&'static str]) -> Unfiltered {
+    Unfiltered {
+        authors: false,
+        denied,
+    }
+}
+
+/// The type cannot change and a move needs the new post's permissions, as
+/// the write oracle's `admin-comment-edited-moved` has PHP refuse them
+/// before it moves comment 1 to page 2.
+#[tokio::test(flavor = "multi_thread")]
+async fn types_and_moves_are_refused_as_php_refuses_them() {
+    let writer = writer().await;
+    let lacking = lacking(&["edit_post", "moderate_comments"]);
+    let action = async |conn: &mut Connection, ()| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        for (site, query, message) in [
+            (&FILTERED, "comment_type=pingback", TYPE),
+            (&FILTERED, "comment_type[]=comment", TYPE),
+            (&FILTERED, "comment_post_ID=999999999", "Invalid post ID."),
+            (&FILTERED, "comment_post_ID=x", "Invalid post ID."),
+            (&FILTERED, "comment_post_ID=-2", "Invalid post ID."),
+            (&lacking, "comment_post_ID=2", MOVE),
+            (&lacking, "comment_post_ID=2&comment_type=note", TYPE),
+        ] {
+            let post = fields(&format!("comment_ID=1&{query}"));
+            let edited = edit_comment(&mut write, &asked(&post), site, None).await;
+            assert_eq!(edited.unwrap(), Err(message), "{query}");
+        }
+        let moved = fields("comment_ID=1&comment_post_ID=2&comment_type=comment&content=Moved.");
+        let edited = edit_comment(&mut write, &asked(&moved), &FILTERED, None).await;
+        assert_eq!(edited.unwrap(), Ok(()));
+        write.commit().await.map_err(|err| err.to_string())
+    };
+    let setup = async |_: &mut Connection| Ok(());
+    let db = fixture_database();
+    let report = check_writes(&db, "admin-comment-edited-moved", setup, action);
+    report.await.unwrap();
+}
+
+/// A comment moves where the user may edit the post or moderate, and a
+/// note only to a post the user may edit and read, of a type with notes,
+/// not in the Trash; a type sent as stored, slashed, is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn moves_follow_the_new_post_s_permissions() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let w = &mut write;
+    let hello = w.post(1).await.unwrap().unwrap();
+    let post = |post_type: &str, status: &str| PostFields {
+        post_type: post_type.into(),
+        status: status.into(),
+        ..hello.clone()
+    };
+    let trashed = w.insert_post(&post("post", "trash")).await.unwrap();
+    let media = w.insert_post(&post("attachment", "inherit")).await.unwrap();
+    let note = CommentFields {
+        comment_type: "note".into(),
+        ..reply(0, "1")
+    };
+    let note = w.insert_comment(&note).await.unwrap();
+    let quoted = CommentFields {
+        comment_type: "it's".into(),
+        ..reply(0, "1")
+    };
+    let quoted = w.insert_comment(&quoted).await.unwrap();
+    let edit = async |w: &mut Write<'_>, site: &Unfiltered, comment: u64, query: &str| {
+        let post = fields(&format!("comment_ID={comment}&{query}"));
+        let edited = edit_comment(w, &asked(&post), site, None).await.unwrap();
+        (edited, w.comment(comment).await.unwrap().unwrap().post_id)
+    };
+    let all = &FILTERED;
+    assert_eq!(edit(w, all, 1, "comment_post_ID=1a").await, (Ok(()), 1));
+    let moderating = lacking(&["edit_post"]);
+    assert_eq!(
+        edit(w, &moderating, 1, "comment_post_ID=2").await,
+        (Ok(()), 2)
+    );
+    let editing = lacking(&["moderate_comments"]);
+    assert_eq!(edit(w, &editing, 1, "comment_post_ID=1").await, (Ok(()), 1));
+    let unsupported = "Sorry, this post type does not support notes.";
+    for (site, query, answer, on) in [
+        (&lacking(&["edit_post"]), "comment_post_ID=2", Err(MOVE), 1),
+        (
+            all,
+            format!("comment_post_ID={media}").as_str(),
+            Err(unsupported),
+            1,
+        ),
+        (
+            all,
+            format!("comment_post_ID={trashed}").as_str(),
+            Err(MOVE),
+            1,
+        ),
+        (&lacking(&["read_post"]), "comment_post_ID=2", Err(MOVE), 1),
+        (all, "comment_post_ID=2&comment_type=note", Ok(()), 2),
+    ] {
+        assert_eq!(edit(w, site, note, query).await, (answer, on), "{query}");
+    }
+    assert_eq!(edit(w, all, quoted, "comment_type=it's").await.0, Err(TYPE));
 }

@@ -47,3 +47,6 @@ POST	/index.php?rest_route=/wp/v2/pages/2&_locale=user	json,restore,put	{"id":2,
 POST	/index.php?rest_route=/wp/v2/pages/9607&_locale=user	json,restore,put	{"id":9607,"template":"page-no-title","content":"<!-- wp:paragraph -->\n<p>Above the others.</p>\n<!-- /wp:paragraph -->"}
 POST	/index.php?rest_route=/wp/v2/posts/1&_locale=user	json,restore,override
 POST	/index.php?rest_route=/wp/v2/pages/9607&_locale=user	json,restore,override
+POST	/index.php?rest_route=/wp/v2/posts/9600&_locale=user	json,restore,put	{"id":9600,"title":"Kept by its author","author":999}
+POST	/index.php?rest_route=/wp/v2/posts/9600&_locale=user	json,restore,put	{"id":9600,"author":998}
+POST	/index.php?rest_route=/wp/v2/posts/9603&_locale=user	json,restore,put	{"id":9603,"author":999}

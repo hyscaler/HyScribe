@@ -65,6 +65,7 @@ $cases  = array(
 	'comments_notify'              => array( '1', null, array( 'a' ) ),
 	'image_default_link_type'      => array( null ),
 	'close_comments_for_old_posts' => array( '1' ),
+	'show_on_front'                => array( 'page', 'posts', 'Page', 'page ', '', null, 'x', array( 'page' ) ),
 );
 
 foreach ( $cases as $option => $values ) {

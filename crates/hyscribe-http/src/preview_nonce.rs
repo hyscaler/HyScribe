@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use hyscribe_admin::die::page;
 use hyscribe_phpser::{Value, isset, parse_str};
+use hyscribe_rest::is_json_media_type;
 use tokio::runtime::Handle;
 
 use crate::login::{LoginReads, cookies, joined, nocache, response};
@@ -145,40 +146,6 @@ fn joined_values(headers: &HeaderMap, name: header::HeaderName) -> Vec<u8> {
 fn content_type(headers: &HeaderMap) -> Vec<u8> {
     let kind = headers.get(header::CONTENT_TYPE);
     kind.map_or(Vec::new(), |kind| kind.as_bytes().to_vec())
-}
-
-/// `wp_is_json_media_type()`: `/(^|\s|,)application\/([\w!#\$&-\^\.\+]+\+)?json(\+oembed)?($|\s|;|,)/i`.
-fn is_json_media_type(media: &[u8]) -> bool {
-    let media = media.to_ascii_lowercase();
-    (0..media.len()).any(|start| {
-        let (head, tail) = media.split_at(start);
-        let boundary = head.last().is_none_or(|b| *b == b',' || space(*b));
-        boundary && tail.strip_prefix(b"application/").is_some_and(json_tail)
-    })
-}
-
-/// PCRE's `\s`.
-fn space(byte: u8) -> bool {
-    byte.is_ascii_whitespace() || byte == 0x0b
-}
-
-/// What follows `application/`: an optional `<token>+` prefix, `json`, an
-/// optional `+oembed`, and the end, a space, `;` or `,`.
-fn json_tail(rest: &[u8]) -> bool {
-    let token =
-        |b: &u8| b.is_ascii_alphanumeric() || b"_!#$.+".contains(b) || (0x26..=0x5e).contains(b);
-    let plain = |s: &[u8]| {
-        let s = s.strip_prefix(b"json")?;
-        let s = s.strip_prefix(b"+oembed").unwrap_or(s);
-        let end = s.first().is_none_or(|b| b";,".contains(b) || space(*b));
-        end.then_some(())
-    };
-    let prefixed = rest
-        .iter()
-        .enumerate()
-        .take_while(|(_, b)| token(b))
-        .any(|(i, b)| i > 0 && *b == b'+' && plain(rest.split_at(i + 1).1).is_some());
-    plain(rest).is_some() || prefixed
 }
 
 /// `wp_is_xml_request()`.

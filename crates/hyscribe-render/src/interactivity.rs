@@ -248,7 +248,7 @@ impl Directives {
             let Some(suffix) = entry.suffix.as_ref().filter(|_| entry.unique_id.is_none()) else {
                 continue;
             };
-            if suffix.is_empty() {
+            if is_empty_string(suffix) {
                 continue;
             }
             if object && !is_bindable_object_attribute(suffix) {

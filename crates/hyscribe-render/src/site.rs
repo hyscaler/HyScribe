@@ -27,6 +27,12 @@ pub trait Site {
         Viewer::default()
     }
 
+    /// The logged in user as `comment_form()` shows them on a page whose
+    /// global post is `post_id`; none for a visitor.
+    fn logged_in(&self, _post_id: u64) -> Option<LoggedIn> {
+        None
+    }
+
     /// The CSS of the toolbar's HyScribe item (ADR 0008), which follows the
     /// `admin-bar` stylesheet.
     fn toolbar_style(&self) -> String {
@@ -309,6 +315,22 @@ pub struct Request {
     /// The query vars: `$_GET` with what the path gives under pretty
     /// permalinks.
     pub vars: Value,
+}
+
+/// A logged in user as `comment_form()` shows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoggedIn {
+    /// Their `display_name`.
+    pub name: Vec<u8>,
+    /// `get_edit_user_link()`: their profile screen.
+    pub profile: Vec<u8>,
+    /// `site_url( 'wp-login.php', 'login' )`.
+    pub login: Vec<u8>,
+    /// `wp_create_nonce( 'log-out' )`.
+    pub logout_nonce: String,
+    /// `wp_create_nonce( "unfiltered-html-comment_$post_id" )`, for a user
+    /// who may post unfiltered HTML.
+    pub unfiltered_html: Option<String>,
 }
 
 /// `wp_get_current_commenter()`: the name, email and URL in the commenter

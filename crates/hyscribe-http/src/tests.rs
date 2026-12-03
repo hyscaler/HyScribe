@@ -4252,6 +4252,7 @@ async fn a_write_cut_off_by_the_time_limit_rolls_back() {
 }
 
 pub(crate) mod classic;
+pub(crate) mod comment_form;
 pub(crate) mod private_views;
 mod toolbar;
 

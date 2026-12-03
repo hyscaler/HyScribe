@@ -16,7 +16,7 @@ use hyscribe_model::{
 };
 use hyscribe_phpser::Value;
 use hyscribe_render::outbound::{Get, Response};
-use hyscribe_render::site::Site as RenderSite;
+use hyscribe_render::site::{LoggedIn, Site as RenderSite};
 use hyscribe_write::posts::custom_css_none_kept;
 use tokio::runtime::Handle;
 
@@ -216,6 +216,20 @@ impl RenderSite for Reads<'_> {
         }
     }
 
+    fn logged_in(&self, post_id: u64) -> Option<LoggedIn> {
+        let viewer = self.viewer.as_deref()?;
+        let user = RenderSite::user(self, viewer.seen.user)?;
+        let found = viewer.logged_in(self.site, self.handle.clone(), user.display_name, post_id);
+        // A failed read fails the page, as any other.
+        match found {
+            Ok(found) => Some(found),
+            Err(err) => {
+                self.error.borrow_mut().get_or_insert(err);
+                None
+            }
+        }
+    }
+
     fn toolbar_style(&self) -> String {
         let siteurl = self.site.option("siteurl");
         let admin_url =
@@ -344,3 +358,6 @@ impl RenderSite for Reads<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

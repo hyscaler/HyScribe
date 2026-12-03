@@ -19,13 +19,16 @@
 # what it runs, from its own checkout), so the coverage shards, fuzz,
 # checks, package, the two switch-back jobs and screenshots all start when a
 # runner is free, and one run reports every gate. The coverage gate is
-# four shard jobs, each running a quarter of the workspace's tests with its
+# six shard jobs, each running a sixth of the workspace's tests with its
 # profiles kept, and the coverage-report job, which waits for them, merges
-# the profiles and applies the 100% gate (scripts/ci-coverage.sh). A runner
+# the profiles and applies the 100% gate (scripts/ci-coverage.sh). The
+# longest jobs (coverage, mysql, fuzz) ask for the hyscribe-heavy label,
+# which only the runners on machines without other projects' builds carry,
+# so a loaded machine takes the short jobs only. A runner
 # takes one job at a time, and what a job starts on its machine is its own
 # by name: its containers and network carry the run's id and the job's own
 # name (a coverage shard's number too), and no two jobs (or workflows)
-# share a fixture port (coverage shards 28981 to 28984, mysql 28999, package 28992,
+# share a fixture port (coverage shards 28981 to 28984, 28989 and 28990, mysql shards 28985 to 28988, package 28992,
 # release 28993, switch-back 28994 with PHP on 8094, screenshots 28995 and 28996,
 # switch-back-ttd 28997 with PHP on 8097, the image job 28998), so only a
 # leftover could collide, and every job removes its containers when it ends,
@@ -73,17 +76,17 @@ env:
   RUSTC_WRAPPER: sccache
   # The shards of the coverage job (its matrix lists as many); the merge
   # fails when this and the shards that ran differ.
-  COVERAGE_SHARDS: "4"
+  COVERAGE_SHARDS: "6"
 
 jobs:
   coverage:
-    # One of four shards of the coverage gate: the whole workspace is built
+    # One of six shards of the coverage gate: the whole workspace is built
     # as for a single run, and this shard runs its share of the tests
     # (scripts/ci-coverage.sh). The coverage-report job below merges the
     # profiles and applies the 100% gate. Each shard has its own fixture
     # database on its own port.
     name: coverage ${{ matrix.shard }}
-    runs-on: [self-hosted, hyscribe]
+    runs-on: [self-hosted, hyscribe, hyscribe-heavy]
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +95,8 @@ jobs:
           - { shard: 2, port: 28982 }
           - { shard: 3, port: 28983 }
           - { shard: 4, port: 28984 }
+          - { shard: 5, port: 28989 }
+          - { shard: 6, port: 28990 }
     container:
       image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
       env:
@@ -203,11 +208,22 @@ jobs:
           path: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/target/lcov.info
 
   mysql:
-    # The whole suite over MySQL 8.4, beside the coverage job's MariaDB run:
-    # both engines are supported as equals. The tests named in
+    # One of four shards of the whole suite over MySQL 8.4, beside the
+    # coverage job's MariaDB run: both engines are supported as equals
+    # (scripts/ci-mysql.sh). The tests named in
     # reference/default-install/mysql-skip.list compare with PHP goldens
     # recorded over MariaDB where MySQL breaks ties of equal rows its own way.
-    runs-on: [self-hosted, hyscribe]
+    # Each shard has its own fixture database on its own port.
+    name: mysql ${{ matrix.shard }}
+    runs-on: [self-hosted, hyscribe, hyscribe-heavy]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: 1, port: 28985 }
+          - { shard: 2, port: 28986 }
+          - { shard: 3, port: 28987 }
+          - { shard: 4, port: 28988 }
     container:
       image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
       env:
@@ -230,11 +246,11 @@ jobs:
         working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
     timeout-minutes: 90
     env:
-      HYSCRIBE_DB_CONTAINER: ci-mysql-db-${{ github.run_id }}
-      HYSCRIBE_REF_NETWORK: ci-mysql-ref-${{ github.run_id }}
+      HYSCRIBE_DB_CONTAINER: ci-mysql-${{ matrix.shard }}-db-${{ github.run_id }}
+      HYSCRIBE_REF_NETWORK: ci-mysql-${{ matrix.shard }}-ref-${{ github.run_id }}
       HYSCRIBE_DB_ENGINE: mysql
-      HYSCRIBE_DB_PORT: "28999"
-      HYSCRIBE_TEST_DB_PORT: "28999"
+      HYSCRIBE_DB_PORT: ${{ matrix.port }}
+      HYSCRIBE_TEST_DB_PORT: ${{ matrix.port }}
       HYSCRIBE_CI_FIXTURES: ${{ vars.HYSCRIBE_CI_FIXTURES }}
       # The fixture database takes a few test connections at a time.
       RUST_TEST_THREADS: "4"
@@ -258,15 +274,10 @@ jobs:
           test -f target/fixtures/theme-test-data/7.1.3/database.sql
       - name: Default install fixture in MySQL
         run: |
-          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" 28999=db:3306
+          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" "$HYSCRIBE_DB_PORT=db:3306"
           reference/default-install/db.sh up
       - name: Tests
-        run: |
-          skips=()
-          while read -r test; do
-            case $test in ''|'#'*) ;; *) skips+=(--skip "$test") ;; esac
-          done < reference/default-install/mysql-skip.list
-          scripts/ci-as-user.sh cargo test --workspace -- --exact "${skips[@]}"
+        run: scripts/ci-as-user.sh scripts/ci-mysql.sh ${{ matrix.shard }} 4
       - name: Remove the fixture containers
         if: always()
         run: |
@@ -275,7 +286,7 @@ jobs:
 
   fuzz:
     # With the tests, the longest job: listed early so it starts early.
-    runs-on: [self-hosted, hyscribe]
+    runs-on: [self-hosted, hyscribe, hyscribe-heavy]
     container:
       image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
       env:

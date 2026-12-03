@@ -145,35 +145,35 @@ fn table_names_compare_byte_for_byte() {
 
 #[test]
 fn every_way_to_name_an_ungranted_table_is_refused() {
-    let users = Refused::Table("wp_usermeta".into());
+    let secret = Refused::Table("wp_secret".into());
     for sql in [
-        "SELECT 1 FROM wp_usermeta",
-        "SELECT (SELECT meta_value FROM wp_usermeta LIMIT 1) FROM wp_log",
-        "SELECT a FROM wp_log WHERE a IN (SELECT user_id FROM wp_usermeta)",
-        "SELECT a FROM wp_log WHERE EXISTS (SELECT 1 FROM wp_usermeta)",
-        "SELECT a FROM wp_log GROUP BY a HAVING COUNT(*) > (SELECT COUNT(*) FROM wp_usermeta)",
-        "SELECT a FROM wp_log ORDER BY (SELECT 1 FROM wp_usermeta)",
-        "SELECT a FROM wp_log LIMIT 1 OFFSET 0 UNION SELECT meta_value FROM wp_usermeta",
-        "SELECT d.x FROM (SELECT meta_value AS x FROM wp_usermeta) d",
-        "WITH c AS (SELECT * FROM wp_usermeta) SELECT * FROM c",
-        "SELECT a FROM wp_log JOIN wp_usermeta ON 1",
-        "SELECT a FROM wp_log, wp_usermeta",
-        "SELECT CONCAT(a, (SELECT 1 FROM wp_usermeta)) FROM wp_log",
-        "SELECT CASE WHEN EXISTS (SELECT 1 FROM wp_usermeta) THEN 1 END",
-        "INSERT INTO wp_log (a) SELECT meta_value FROM wp_usermeta",
-        "INSERT INTO wp_log (a) VALUES ((SELECT 1 FROM wp_usermeta))",
-        "INSERT INTO wp_log SET a = (SELECT 1 FROM wp_usermeta)",
-        "INSERT INTO wp_log VALUES (1) ON DUPLICATE KEY UPDATE a = (SELECT 1 FROM wp_usermeta)",
-        "UPDATE wp_log l JOIN wp_usermeta m ON 1 SET l.a = m.meta_value",
-        "UPDATE wp_log SET a = (SELECT meta_value FROM wp_usermeta)",
-        "DELETE l FROM wp_log l JOIN wp_usermeta m ON 1",
-        "DELETE FROM wp_log USING wp_log JOIN wp_usermeta",
-        "DELETE FROM wp_log WHERE a IN (SELECT 1 FROM wp_usermeta)",
-        "SELECT MATCH (a) AGAINST ((SELECT 1 FROM wp_usermeta)) FROM wp_log",
+        "SELECT 1 FROM wp_secret",
+        "SELECT (SELECT meta_value FROM wp_secret LIMIT 1) FROM wp_log",
+        "SELECT a FROM wp_log WHERE a IN (SELECT user_id FROM wp_secret)",
+        "SELECT a FROM wp_log WHERE EXISTS (SELECT 1 FROM wp_secret)",
+        "SELECT a FROM wp_log GROUP BY a HAVING COUNT(*) > (SELECT COUNT(*) FROM wp_secret)",
+        "SELECT a FROM wp_log ORDER BY (SELECT 1 FROM wp_secret)",
+        "SELECT a FROM wp_log LIMIT 1 OFFSET 0 UNION SELECT meta_value FROM wp_secret",
+        "SELECT d.x FROM (SELECT meta_value AS x FROM wp_secret) d",
+        "WITH c AS (SELECT * FROM wp_secret) SELECT * FROM c",
+        "SELECT a FROM wp_log JOIN wp_secret ON 1",
+        "SELECT a FROM wp_log, wp_secret",
+        "SELECT CONCAT(a, (SELECT 1 FROM wp_secret)) FROM wp_log",
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM wp_secret) THEN 1 END",
+        "INSERT INTO wp_log (a) SELECT meta_value FROM wp_secret",
+        "INSERT INTO wp_log (a) VALUES ((SELECT 1 FROM wp_secret))",
+        "INSERT INTO wp_log SET a = (SELECT 1 FROM wp_secret)",
+        "INSERT INTO wp_log VALUES (1) ON DUPLICATE KEY UPDATE a = (SELECT 1 FROM wp_secret)",
+        "UPDATE wp_log l JOIN wp_secret m ON 1 SET l.a = m.meta_value",
+        "UPDATE wp_log SET a = (SELECT meta_value FROM wp_secret)",
+        "DELETE l FROM wp_log l JOIN wp_secret m ON 1",
+        "DELETE FROM wp_log USING wp_log JOIN wp_secret",
+        "DELETE FROM wp_log WHERE a IN (SELECT 1 FROM wp_secret)",
+        "SELECT MATCH (a) AGAINST ((SELECT 1 FROM wp_secret)) FROM wp_log",
     ] {
         let refusal = refused(sql);
         assert!(
-            refusal == users || matches!(refusal, Refused::Invalid(_)),
+            refusal == secret || matches!(refusal, Refused::Invalid(_)),
             "{sql}: {refusal:?}"
         );
     }
@@ -200,8 +200,8 @@ fn every_way_to_name_an_ungranted_table_is_refused() {
     );
     // A WITH name or alias cannot pose as a granted table.
     for sql in [
-        "WITH wp_posts AS (SELECT * FROM wp_usermeta) SELECT * FROM wp_posts",
-        "SELECT wp_usermeta.meta_value FROM wp_log AS wp_usermeta",
+        "WITH wp_posts AS (SELECT * FROM wp_secret) SELECT * FROM wp_posts",
+        "SELECT wp_secret.meta_value FROM wp_log AS wp_secret",
     ] {
         assert_eq!(
             refused(sql),
@@ -212,26 +212,16 @@ fn every_way_to_name_an_ungranted_table_is_refused() {
 }
 
 #[test]
-fn secret_and_scoped_tables_are_refused_whatever_the_grant() {
-    // The test grants read `options` and `users`: row scopes are not built,
-    // so they stay out of reach, with their secret columns and rows.
+fn state_and_network_tables_are_refused_whatever_the_grant() {
     for (sql, table) in [
-        ("SELECT user_pass FROM wp_users", "wp_users"),
-        ("SELECT * FROM wp_users", "wp_users"),
-        (
-            "SELECT ID FROM wp_posts WHERE post_author IN (SELECT ID FROM wp_users WHERE user_pass LIKE '$P$%')",
-            "wp_users",
-        ),
-        (
-            "SELECT option_value FROM wp_options WHERE option_name = 'auth_key'",
-            "wp_options",
-        ),
         ("SELECT 1 FROM wp_hyscribe_state", "wp_hyscribe_state"),
         (
             "INSERT INTO wp_hyscribe_state VALUES (1)",
             "wp_hyscribe_state",
         ),
         ("SELECT 1 FROM wp_2_posts", "wp_2_posts"),
+        ("SELECT 1 FROM wp_sitemeta", "wp_sitemeta"),
+        ("SELECT 1 FROM wp_blogs", "wp_blogs"),
     ] {
         assert_eq!(refused(sql), Refused::Table(table.into()), "{sql}");
     }

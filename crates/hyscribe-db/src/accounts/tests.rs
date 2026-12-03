@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use hyscribe_config::Mode;
-use hyscribe_sqlcheck::{Answer, Bounds, Policy, Prepared, Unanswered, check};
+use hyscribe_sqlcheck::{Answer, Bounds, Policy, Prepared, Scopes, Shown, Unanswered, check};
 
 use super::*;
 use crate::tests::fixture_config;
@@ -196,6 +196,7 @@ async fn the_server_refuses_what_the_account_was_not_granted() {
         read: &posts,
         write: &none,
         personal: false,
+        scopes: &Scopes::default(),
     };
     let sql = "SELECT post_title FROM wp_posts WHERE ID = 1";
     let checked = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
@@ -516,4 +517,50 @@ async fn passwords_meet_the_policy_and_stay_out_of_the_general_log() {
         .await;
     assert!(quoted.is_err());
     assert!(!exists(&accounts, &accounts.name("quoted")).await);
+}
+
+/// A scoped read of `users` names `posts` in its scope (the authors of
+/// published posts), which an account granted `users` alone may read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scoped_read_of_users_runs_on_the_account() {
+    let _server = SERVER.lock().await;
+    let accounts = rooted().await;
+    let users = names(&["users"]);
+    let read = granted(&[], &users, &[]);
+    accounts
+        .grant("scoped", drawn("scoped-drawn"), read)
+        .await
+        .unwrap();
+    let db = accounts.db("scoped").unwrap();
+    let (users, none) = (BTreeSet::from(["users".to_string()]), BTreeSet::new());
+    let scopes = Scopes {
+        users: Shown::Authors(0),
+        ..Scopes::default()
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &users,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let sql = "SELECT display_name FROM wp_users ORDER BY ID";
+    let checked = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
+    let names = db.extension(&checked, BOUNDS).await.unwrap().rows;
+    assert_eq!(names, [[Some(b"admin".to_vec())]]);
+    assert!(refused(&db, "SELECT post_title FROM wp_posts").await);
+    // `usermeta`'s scope reads the authors too; `options`' does not.
+    let authors = "SELECT post_author FROM wp_posts WHERE post_status = 'publish'";
+    for (table, reads) in [("usermeta", true), ("options", false)] {
+        let tables = names(&[table]);
+        let read = granted(&[], &tables, &[]);
+        accounts
+            .grant("scoped", drawn("scoped-drawn"), read)
+            .await
+            .unwrap();
+        let db = accounts.db("scoped").unwrap();
+        assert_eq!(refused(&db, authors).await, !reads, "{table}");
+    }
+    accounts.remove("scoped").await.unwrap();
 }

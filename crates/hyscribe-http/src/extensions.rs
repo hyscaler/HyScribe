@@ -15,7 +15,9 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
 use hyscribe_db::{Accounts, Db, DbError, PostFields, Write, Writer};
-use hyscribe_ext::sql::{Answer as Rows, Bounds, CheckedStatement, Kind, Unanswered};
+use hyscribe_ext::sql::{
+    Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
+};
 use hyscribe_ext::{
     Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
     Superglobals, Unmade,
@@ -839,13 +841,13 @@ impl hyscribe_ext::Site for Live {
     /// hs-admin screen or in a REST route; else only a user the site shows
     /// its visitors, as the `[users]` reads answer (ADR 0022).
     fn shows_user_meta(&self, id: u64) -> Result<bool, String> {
-        let (user, lists_users) = self.reader()?;
-        if lists_users || (user != 0 && user == id) {
+        let me = match self.shown_users()? {
+            Readers::All => return Ok(true),
+            Readers::Me(me) => return Ok(me != 0 && me == id),
+            Readers::Authors(me) => me,
+        };
+        if me != 0 && me == id {
             return Ok(true);
-        }
-        let shown = self.4.shown;
-        if shown.author_archives || !shown.public_users {
-            return Ok(shown.author_archives);
         }
         let query = PostQuery {
             post_types: reads::LINKED.map(String::from).to_vec(),
@@ -855,6 +857,18 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.count_query_posts(&query).await.map(|n| n > 0) })
         }))
+    }
+
+    fn shown_users(&self) -> Result<Readers, String> {
+        let (user, lists_users) = self.reader()?;
+        let shown = self.4.shown;
+        Ok(
+            match (lists_users || shown.author_archives, shown.public_users) {
+                (true, _) => Readers::All,
+                (false, true) => Readers::Authors(user),
+                (false, false) => Readers::Me(user),
+            },
+        )
     }
 
     fn public_post_type(&self, post_type: &str) -> bool {

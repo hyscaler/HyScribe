@@ -293,21 +293,27 @@ fn grants_decide_reads_writes_and_truncates() {
         );
     }
     for unread in [
-        "wp_options",
-        "wp_users",
+        "wp_sitemeta",
+        "wp_blogs",
         "wp_2_posts",
         "wp_hyscribe_state",
-        "wp_postmeta",
         "posts",
         "xwp_posts",
         "WP_POSTS",
     ] {
         refuses(&format!("SELECT 1 FROM {unread}"), table(unread));
     }
-    // Whole core tables are read only, granted to write or not.
-    refuses("INSERT INTO wp_links VALUES (1)", table("wp_links"));
-    refuses("UPDATE wp_posts SET a = 1", table("wp_posts"));
+    // Whole core tables are written where granted, never truncated.
+    accepts(
+        "INSERT INTO wp_links VALUES (1)",
+        Kind::Insert,
+        "INSERT INTO `wp_links` VALUES (1)",
+        &[],
+    );
+    refuses("UPDATE wp_comments SET a = 1", table("wp_comments"));
     refuses("DELETE FROM wp_other", table("wp_other"));
+    refuses("TRUNCATE wp_posts", table("wp_posts"));
+    refuses("TRUNCATE wp_options", table("wp_options"));
     refuses("TRUNCATE wp_shared", table("wp_shared"));
     refuses("TRUNCATE wp_links", table("wp_links"));
     accepts(

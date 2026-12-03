@@ -155,6 +155,9 @@ impl Site for Empty {
     fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
         Ok(false)
     }
+    fn shown_users(&self) -> Result<hyscribe_ext::sql::Shown, String> {
+        Ok(hyscribe_ext::sql::Shown::Me(0))
+    }
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Err("read only".into())
     }

@@ -5,6 +5,9 @@
 
 use std::collections::BTreeSet;
 
+pub(crate) use hyscribe_sqlcheck::secret_user_meta;
+use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
+
 use crate::Tables;
 
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
@@ -156,19 +159,6 @@ const PREFIXED: [(&str, bool); 4] = [
 /// `wp_salt()`'s own schemes: their hashes mint login cookies and nonces.
 const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
 
-/// The options that hold the keys and salts `wp_salt()` signs with.
-const SECRET_OPTIONS: [&str; 9] = [
-    "secret_key",
-    "auth_key",
-    "secure_auth_key",
-    "logged_in_key",
-    "nonce_key",
-    "auth_salt",
-    "secure_auth_salt",
-    "logged_in_salt",
-    "nonce_salt",
-];
-
 /// The user meta of a public profile, which `[users] profiles` grants: the
 /// biography and the contact methods Yoast SEO 28.9 adds (core adds none).
 const PROFILE_META: [&str; 11] = [
@@ -184,14 +174,6 @@ const PROFILE_META: [&str; 11] = [
     "wikipedia",
     "youtube",
 ];
-
-/// User meta no grant serves: a user's sessions, application passwords and
-/// roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix.
-pub(crate) fn secret_user_meta(key: &str) -> bool {
-    matches!(key, "session_tokens" | "_application_passwords")
-        || key.ends_with("capabilities")
-        || key.ends_with("user_level")
-}
 
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
@@ -315,13 +297,19 @@ impl Grants {
                 "{role} is WordPress's own role: [roles] names its own"
             ));
         }
-        if let Some(option) = self
-            .options
-            .iter()
-            .find(|option| SECRET_OPTIONS.contains(&option.as_str()))
-        {
+        // The option names' collation ignores case, accents, control
+        // characters and trailing spaces: only case is left to compare.
+        let plain = |name: &&String| {
+            name.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && !name.ends_with(' ')
+        };
+        if let Some(option) = self.options.iter().find(|option| !plain(option)) {
             return Err(format!(
-                "{option} holds a key or salt: no extension reads or writes it"
+                "option {option:?} is not printable ASCII without a trailing space"
+            ));
+        }
+        if let Some(option) = self.options.iter().find(|option| secret_option(option)) {
+            return Err(format!(
+                "{option} holds a key, a salt or the roles: no extension reads or writes it"
             ));
         }
         if let Some(scheme) = self
@@ -333,7 +321,24 @@ impl Grants {
                 "{scheme} is WordPress's own scheme: [capabilities] hash_schemes names its own"
             ));
         }
+        if self.database.read.contains("users") && !self.profiles {
+            return Err("[database] reads users: it needs [users] profiles".into());
+        }
         self.database.check()
+    }
+
+    /// What the row scoped tables show of the options, meta and users
+    /// these grants read and write, `users` the users the reader sees.
+    pub(crate) fn scopes(&self, users: Shown) -> Scopes {
+        let open = OPEN_OPTIONS.iter().map(|name| (*name).to_owned());
+        Scopes {
+            options_read: self.options.iter().cloned().chain(open).collect(),
+            options_write: self.options.clone(),
+            meta_read: self.meta.union(&self.read_meta).cloned().collect(),
+            meta_write: self.meta.clone(),
+            logins: self.logins,
+            users,
+        }
     }
 
     /// An action or filter callback on `hook`.
@@ -522,14 +527,6 @@ impl Grants {
 pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
-}
-
-/// Whether `grants` names `name`, or a prefix of it ending in `*`.
-fn named(grants: &BTreeSet<String>, name: &str) -> bool {
-    grants.iter().any(|grant| match grant.strip_suffix('*') {
-        Some(prefix) => name.starts_with(prefix),
-        None => grant == name,
-    })
 }
 
 fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {

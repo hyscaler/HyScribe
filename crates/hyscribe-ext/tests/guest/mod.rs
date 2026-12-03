@@ -130,6 +130,9 @@ impl Site for Quiet {
     fn shows_user_meta(&self, _: u64) -> Result<bool, String> {
         Ok(false)
     }
+    fn shown_users(&self) -> Result<hyscribe_ext::sql::Shown, String> {
+        Ok(hyscribe_ext::sql::Shown::Me(0))
+    }
     fn public_post_type(&self, _: &str) -> bool {
         false
     }
@@ -289,8 +292,8 @@ pub fn grants() -> Grants {
         hash_schemes: names("ext_scheme"),
         database: hyscribe_ext::Tables {
             own: names("ext_log"),
-            read: names("posts comments"),
-            write: names("ext_fields"),
+            read: names("posts comments options usermeta users"),
+            write: names("ext_fields postmeta"),
             ..hyscribe_ext::Tables::default()
         },
     }

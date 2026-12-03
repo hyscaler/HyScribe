@@ -61,6 +61,10 @@ const WRITE_COLUMNS: &str = "SET @hs_account = (SELECT CONCAT('GRANT SELECT (', 
      '), INSERT, UPDATE, DELETE ON `', REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?)) \
      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? \
      AND COLUMN_NAME NOT IN (?, ?, ?))";
+/// The columns of `posts` that the scope of `users` and `usermeta` reads,
+/// the authors of published posts (ADR 0022's visitor rule).
+const AUTHORS: &str = "SET @hs_account = CONCAT('GRANT SELECT (post_author, post_status, post_type) ON `', \
+     REPLACE(?, '`', '``'), '` TO ', QUOTE(?), '@', QUOTE(?))";
 /// `users` is read by its columns that are never secret: no password hash,
 /// reset key, email or status.
 const USERS: &str = "SET @hs_account = CONCAT('GRANT SELECT \
@@ -305,6 +309,11 @@ impl Accounts {
                 .iter()
                 .map(|table| step(table, WRITE, WRITE_COLUMNS)),
         );
+        let mut tables = granted.read.iter().chain(granted.write);
+        if tables.any(|table| table == "users" || table == "usermeta") {
+            let posts = vec![format!("{prefix}posts")];
+            steps.push(Step::Written(AUTHORS, [posts, account].concat()));
+        }
         steps
     }
 

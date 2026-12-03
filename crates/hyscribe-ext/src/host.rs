@@ -150,6 +150,8 @@ pub(crate) struct State {
     budget: Times,
     /// The site's table prefix, once a statement asked for it.
     pub(crate) prefix: Option<String>,
+    /// The users who asks may see, once a statement over their rows asked.
+    pub(crate) readers: Option<hyscribe_sqlcheck::Shown>,
     /// The rows and bytes a statement may answer (`[limits]`).
     pub(crate) answers: (usize, usize),
     /// Whether the extension ran a statement, after which `db.delta`
@@ -184,6 +186,7 @@ impl State {
             meter: Meter::new(clock),
             budget: Times::default(),
             prefix: None,
+            readers: None,
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
             queried: false,
             stalled: false,

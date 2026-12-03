@@ -31,6 +31,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-02: A slow statement ends its call at once
 
 - A database statement that took a call past its budget let the call finish when the epoch ticker lagged the wall clock, as it does on macOS and Windows CI runners, so an extension could outrun its budget with database work. The statement's time was charged, but only the next epoch deadline looked at it; the call now ends as a timeout right after such a statement
+## 2026-12-03: The row scopes filter before an extension's expressions
+
+- A security review found that the engines merge a scope's derived table into the query, so an extension's predicate that fails or runs long on rows the scope drops told their values apart; confirmed on the fixture over MariaDB and MySQL against the roles option and a user's capabilities
+- Fixed (ADR 0025 amendment): each scope's table ends with a `LIMIT` no engine merges or pushes conditions past, a `REGEXP` pattern must be a literal, JSON functions are refused beside a scoped table, index hints are refused on scoped tables written; `mailserver_pass` is a secret option
+- Decided (lead): writes to scoped tables choose their rows from the materialized scope before the extension's condition runs, and multiple-table writes naming a scoped table are refused; the cost was measured on 100,000 meta rows (ADR 0025 amendment); the first measure (a write of 711 ms on MariaDB) was too slow, so the extension's comparisons of a scoped column with constants are copied into the scope, bringing it under a millisecond
+
+## 2026-12-02: Row scopes and writes to core tables for extensions
+
+- ADR 0025's round 2, first part (amendment): `options`, the meta tables, `users` and `usermeta` read by an extension's SQL as derived tables of the rows and columns its options, meta and users grants give, the users those of the visitor rule; the secrets in no scope; `posts`, `comments`, the term tables and `links` written as granted, `options` and the meta tables within their write scopes, `users` and `usermeta` never by SQL
+- Names match a grant by their bytes (`HEX()` beside each name condition), since the tables' collation ignores case, accents, control characters and trailing spaces; `HEX` joins the function list
+- Decided while building it: `REPLACE` and `ON DUPLICATE KEY UPDATE` into a scoped table are refused; an option grant must be printable ASCII without a trailing space and the secret options compare without case, which also closes a grant such as `AUTH_KEY` reading the salt through `options.get`; reading `users` needs `[users] profiles`
+- Proven against the interfaces: a scoped statement reads what `options.get` and `meta.get` answer, as each role and a visitor, over the fixture; the attack suite runs on the fixture
 
 ## 2026-12-02: Extensions' SQL statements wired
 

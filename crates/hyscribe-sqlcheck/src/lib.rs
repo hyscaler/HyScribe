@@ -12,6 +12,7 @@
 mod check;
 mod lex;
 mod prepare;
+mod scope;
 
 use std::collections::BTreeSet;
 use std::panic::AssertUnwindSafe;
@@ -28,8 +29,8 @@ pub const MAX_TEXT: usize = 256 * 1024;
 /// The largest total size of a statement's values, in bytes.
 pub const MAX_VALUES: usize = 16 * 1024 * 1024;
 
-/// Core tables an extension may read whole when granted, and what reading
-/// one shows, for the Plugins screen; it writes them in a later round.
+/// Core tables an extension reads and writes whole when granted, and what
+/// reading one shows, for the Plugins screen.
 pub const WHOLE_CORE: [(&str, &str); 6] = [
     ("posts", "every post, drafts and private posts included"),
     ("comments", "every comment, held and spam ones included"),
@@ -39,15 +40,29 @@ pub const WHOLE_CORE: [(&str, &str); 6] = [
     ("links", "the link manager's links"),
 ];
 
-/// Core tables whose rows other grants govern (ADR 0025's row scopes, a
-/// later round), and multisite's network tables: refused whatever the grants.
-pub const SCOPED_CORE: [&str; 13] = [
-    "options",
-    "postmeta",
-    "termmeta",
-    "commentmeta",
-    "users",
-    "usermeta",
+/// Core tables an extension reads only in the rows and columns its other
+/// grants cover (ADR 0025's row scopes), and what reading one shows, for
+/// the Plugins screen.
+pub const SCOPED_CORE: [(&str, &str); 6] = [
+    (
+        "options",
+        "the options [capabilities] options names, and the site's name, addresses and formats",
+    ),
+    ("postmeta", "posts' meta under the keys [meta] names"),
+    ("termmeta", "terms' meta under the keys [meta] names"),
+    ("commentmeta", "comments' meta under the keys [meta] names"),
+    (
+        "users",
+        "the public profiles [users] grants, of the users the site shows",
+    ),
+    (
+        "usermeta",
+        "users' meta under the keys [meta] names, of the users the site shows",
+    ),
+];
+
+/// Multisite's network tables: refused whatever the grants.
+pub const NETWORK_CORE: [&str; 7] = [
     "blogs",
     "blogmeta",
     "site",
@@ -56,6 +71,90 @@ pub const SCOPED_CORE: [&str; 13] = [
     "registration_log",
     "blog_versions",
 ];
+
+/// Options no grant reads or writes: the keys and salts `wp_salt()` signs
+/// with, recovery mode's keys and the post by mail account's password;
+/// `{prefix}user_roles` by [`secret_option`].
+pub const SECRET_OPTIONS: [&str; 11] = [
+    "secret_key",
+    "auth_key",
+    "secure_auth_key",
+    "logged_in_key",
+    "nonce_key",
+    "auth_salt",
+    "secure_auth_salt",
+    "logged_in_salt",
+    "nonce_salt",
+    "recovery_keys",
+    "mailserver_pass",
+];
+
+/// Whether no grant reads or writes the option `name`: a [`SECRET_OPTIONS`]
+/// name or the roles of any table prefix, compared without case, as the
+/// option names' collation compares them.
+pub fn secret_option(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    SECRET_OPTIONS.contains(&name.as_str()) || name.ends_with("user_roles")
+}
+
+/// User meta no grant serves: a user's sessions, application passwords and
+/// roles, `{$prefix}capabilities` and `{$prefix}user_level` of any prefix.
+pub fn secret_user_meta(key: &str) -> bool {
+    matches!(key, "session_tokens" | "_application_passwords")
+        || key.ends_with("capabilities")
+        || key.ends_with("user_level")
+}
+
+/// Whether `grants` names `key`, or a prefix of it ending in `*`.
+pub fn named(grants: &BTreeSet<String>, key: &str) -> bool {
+    grants.iter().any(|grant| match grant.strip_suffix('*') {
+        Some(prefix) => key.starts_with(prefix),
+        None => grant == key,
+    })
+}
+
+/// The users a reader may see (ADR 0022's visitor rule), by their IDs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Every user: the reader may list users, or author archives are on.
+    All,
+    /// The reader, and the authors of published posts.
+    Authors(u64),
+    /// The reader alone; none for a visitor, user 0.
+    Me(u64),
+}
+
+/// The rows and columns of the row scoped tables an extension reads and
+/// writes, from its grants beside `[database]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scopes {
+    /// The options it reads: those it names and those every extension reads.
+    pub options_read: BTreeSet<String>,
+    /// The options it writes: those it names.
+    pub options_write: BTreeSet<String>,
+    /// The meta keys it reads (`[meta] keys` and `read`), names or prefixes
+    /// ending in `*`.
+    pub meta_read: BTreeSet<String>,
+    /// The meta keys it writes (`[meta] keys`).
+    pub meta_write: BTreeSet<String>,
+    /// `[users] logins`: users' sign in names.
+    pub logins: bool,
+    /// The users it sees, their profiles and their meta.
+    pub users: Shown,
+}
+
+impl Default for Scopes {
+    fn default() -> Self {
+        Scopes {
+            options_read: BTreeSet::new(),
+            options_write: BTreeSet::new(),
+            meta_read: BTreeSet::new(),
+            meta_write: BTreeSet::new(),
+            logins: false,
+            users: Shown::Me(0),
+        }
+    }
+}
 
 /// Columns of the whole core tables readable only with `[database] personal`,
 /// with their tables: commenters' addresses and browsers, posts' passwords.
@@ -81,6 +180,8 @@ pub struct Policy<'a> {
     pub write: &'a BTreeSet<String>,
     /// Whether it may read the [`PERSONAL`] columns.
     pub personal: bool,
+    /// The rows and columns of the [`SCOPED_CORE`] tables.
+    pub scopes: &'a Scopes,
 }
 
 /// Why a statement was refused.
@@ -96,6 +197,9 @@ pub enum Refused {
     Table(String),
     /// A personal column, without `[database] personal`.
     Personal(String),
+    /// A column of `users` its scope leaves out: a secret, or the sign in
+    /// name without `[users] logins`.
+    Secret(String),
     /// The printed statement did not parse back to the checked tree: a
     /// checker bug; nothing runs.
     RoundTrip,
@@ -217,6 +321,7 @@ pub fn check(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, R
         policy.write.clone(),
     );
     let (prefix, personal, query) = (policy.prefix.to_owned(), policy.personal, query.clone());
+    let scopes = policy.scopes.clone();
     let (answer, answered) = sync_channel(1);
     let job: Job = Box::new(move || {
         let (own, read, write) = &lists;
@@ -226,6 +331,7 @@ pub fn check(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, R
             read,
             write,
             personal,
+            scopes: &scopes,
         };
         // A panic is a checker bug: the statement is refused and the worker lives on.
         let checked = std::panic::catch_unwind(AssertUnwindSafe(|| checked(policy, &query)));

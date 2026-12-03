@@ -47,7 +47,7 @@
  *   `parse_request` and `template_redirect`, with core's sitemaps off
  * - while `ext_hooks` is `table`, activation makes its own table with
  *   `dbDelta()` (SDK 0.7); while it is `rows`, it also writes three rows
- *   with `$wpdb`'s helpers and a prepared statement
+ *   with `$wpdb`'s helpers and a prepared statement, and a post's meta
  */
 
 register_activation_hook(
@@ -105,7 +105,8 @@ function hyscribe_test_log_table() {
 	);
 }
 
-// The rows activation writes in the `rows` state, as the extension writes them.
+// The rows activation writes in the `rows` state, as the extension writes
+// them: to its own table, and a post's meta.
 function hyscribe_test_log_rows() {
 	global $wpdb;
 	$table = $wpdb->prefix . 'ext_log';
@@ -129,6 +130,14 @@ function hyscribe_test_log_rows() {
 		array( '%d', '%s', '%s', '%s' )
 	);
 	$wpdb->update( $table, array( 'level' => 'warn' ), array( 'message' => 'from insert' ) );
+	$wpdb->insert(
+		$wpdb->postmeta,
+		array(
+			'post_id'    => 1,
+			'meta_key'   => '_ext_sql',
+			'meta_value' => 'from sql',
+		)
+	);
 }
 
 // `determine_locale()`, then what switching to it, to a language that is

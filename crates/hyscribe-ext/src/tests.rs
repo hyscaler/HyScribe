@@ -231,6 +231,18 @@ impl Site for TestSite {
         }
     }
 
+    /// User 1 and the authors of published posts; asking fails while
+    /// `ext_sql` is `users`.
+    fn shown_users(&self) -> Result<sql::Shown, String> {
+        let asked = self.option("ext_sql").map(|asked| asked.to_php_string());
+        fails(if asked.as_deref() == Some(b"users") {
+            "fail"
+        } else {
+            ""
+        })?;
+        Ok(sql::Shown::Authors(1))
+    }
+
     fn add_meta(
         &self,
         kind: ObjectKind,
@@ -2231,10 +2243,11 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     // The sign in names alone grant nothing; the extension's own meta
     // needs no profiles.
     let no_profiles = denied("[users] profiles is not in the manifest");
-    let without_profiles = Grants {
+    let mut without_profiles = Grants {
         profiles: false,
         ..grants()
     };
+    without_profiles.database.read.remove("users");
     let expected = joined(vec![
         vec![no_profiles.clone(); 8],
         vec![unlisted("")],

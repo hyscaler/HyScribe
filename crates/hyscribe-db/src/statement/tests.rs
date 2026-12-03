@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use hyscribe_config::Mode;
-use hyscribe_sqlcheck::{Policy, Prepared, Value as Php, WHOLE_CORE, check, prepare};
+use hyscribe_sqlcheck::{Policy, Prepared, Scopes, Value as Php, WHOLE_CORE, check, prepare};
 
 use super::*;
 use crate::tests::fixture_config;
@@ -30,6 +30,7 @@ fn checked(sql: &str, args: &[Php]) -> CheckedStatement {
         read: &read,
         write: &none,
         personal: false,
+        scopes: &Scopes::default(),
     };
     let prepared = match args {
         [] => Prepared::raw(sql).unwrap(),
@@ -474,6 +475,7 @@ async fn the_statements_corpus_gives_php_s_rows() {
         read: &read,
         write: &none,
         personal: true,
+        scopes: &Scopes::default(),
     };
     let lines = list
         .lines()
@@ -531,6 +533,170 @@ async fn the_statements_corpus_gives_php_s_rows() {
         ran += 1;
     }
     assert_eq!(ran, golden.lines().count());
+}
+
+/// WordPress's posts without a meta key, through an outer join of the
+/// scoped meta table: the extension's statement answers what the same SQL
+/// answers without scopes, its read and its write, as the key is granted.
+#[tokio::test]
+async fn posts_without_a_meta_key_answer_as_without_scopes() {
+    use sqlx::Row as _;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let without = "SELECT p.ID FROM wp_posts p LEFT JOIN wp_postmeta pm ON pm.post_id = p.ID \
+                   AND pm.meta_key = '_wp_page_template' WHERE pm.post_id IS NULL ORDER BY p.ID";
+    let plain: Vec<u64> = sqlx::raw_sql(sqlx::AssertSqlSafe(without.to_owned()))
+        .fetch_all(&writer.pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<u64, _>(0))
+        .collect();
+    assert!(!plain.is_empty());
+    let checked = scoped(without).unwrap();
+    assert!(
+        !checked.sql().contains("`post_id` IS NULL)) LIMIT"),
+        "{}",
+        checked.sql()
+    );
+    let wide = Bounds {
+        rows: 10_000,
+        ..BOUNDS
+    };
+    let answer = db.extension(&checked, wide).await.unwrap();
+    let scoped_ids: Vec<u64> = answer
+        .rows
+        .iter()
+        .filter_map(|row| row.first().cloned().flatten())
+        .filter_map(|id| String::from_utf8(id).ok()?.parse().ok())
+        .collect();
+    assert_eq!(scoped_ids, plain);
+    // The write over them: the same rows, in an action rolled back after.
+    let update = format!(
+        "UPDATE wp_posts SET menu_order = menu_order + 1 WHERE ID IN (SELECT ID FROM ({without}) AS x)"
+    );
+    let checked = scoped(&update).unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let answer = write.extension(&checked, wide).await.unwrap();
+    assert_eq!(answer.rows_affected, u64::try_from(plain.len()).unwrap());
+}
+
+/// A number against a text column stays out of the scope's derived table:
+/// in a strict write the server fails on text it cannot read as a number,
+/// so comparing it with the rows the scope drops would tell them apart.
+/// The extension's statement runs where the same comparison over every row
+/// fails.
+#[tokio::test]
+async fn a_number_against_text_stays_outside_the_scope() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let (tables, none) = (BTreeSet::from(["postmeta".to_string()]), BTreeSet::new());
+    let scopes = Scopes {
+        meta_write: BTreeSet::from(["_hss_n".to_string()]),
+        ..Scopes::default()
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &none,
+        write: &tables,
+        personal: false,
+        scopes: &scopes,
+    };
+    let mut write = writer.begin().await.unwrap();
+    sqlx::raw_sql(
+        "SET SESSION sql_mode = 'STRICT_ALL_TABLES'; \
+         INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         VALUES (1000002, '_hss_n', '7'), (1000002, '_hss_hidden', 'abc')",
+    )
+    .execute(&mut *write.tx)
+    .await
+    .unwrap();
+    let sql =
+        "UPDATE wp_postmeta SET meta_value = meta_value WHERE post_id = %d AND meta_value = %d";
+    let args = [Php::Int(1_000_002), Php::Int(7)];
+    let statement = check(policy, &prepare(sql, &args).unwrap()).unwrap();
+    assert!(
+        !statement.sql().contains("(`meta_value` = 7)) LIMIT"),
+        "{}",
+        statement.sql()
+    );
+    // MariaDB fails the same comparison over every row of a strict write;
+    // MySQL 8.4 only warns. The scoped statement runs on both.
+    let every = sqlx::raw_sql(
+        "UPDATE wp_postmeta SET meta_value = meta_value WHERE post_id = 1000002 AND meta_value = 7",
+    )
+    .execute(&mut *write.tx)
+    .await;
+    let scoped = write.extension(&statement, BOUNDS).await;
+    assert!(
+        scoped.is_ok(),
+        "{scoped:?}, the plain comparison: {every:?}"
+    );
+}
+
+/// What a row scope costs, for ADR 0025's record: a read and a write of
+/// one post's meta over 100,000 rows of a prefix the grant names, scoped
+/// and as the plain statement, in an action rolled back after.
+/// `cargo test --release -p hyscribe-db -- --ignored --nocapture scope_costs`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn scope_costs() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let names =
+        |list: &[&str]| -> BTreeSet<String> { list.iter().map(|n| n.to_string()).collect() };
+    let (tables, none) = (names(&["postmeta"]), BTreeSet::new());
+    let scopes = Scopes {
+        meta_read: names(&["_hss_*"]),
+        meta_write: names(&["_hss_*"]),
+        ..Scopes::default()
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &none,
+        write: &tables,
+        personal: false,
+        scopes: &scopes,
+    };
+    let mut write = writer.begin().await.unwrap();
+    sqlx::raw_sql(concat!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
+         SELECT seq % 1000 + 1000000, CONCAT('_hss_', seq + 10000 * t.k), 'value' FROM ",
+        numbers!(),
+        ", (SELECT 0 AS k UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 \
+         UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) t"
+    ))
+    .execute(&mut *write.tx)
+    .await
+    .unwrap();
+    let runs = 20;
+    for sql in [
+        "SELECT meta_value FROM wp_postmeta WHERE post_id = 1000001",
+        "UPDATE wp_postmeta SET meta_value = 'w' WHERE post_id = 1000001",
+    ] {
+        let statement = check(policy, &Prepared::raw(sql).unwrap()).unwrap();
+        let started = std::time::Instant::now();
+        let rows = Bounds {
+            rows: 10_000,
+            ..BOUNDS
+        };
+        for _ in 0..runs {
+            write.extension(&statement, rows).await.unwrap();
+        }
+        println!("scoped: {:?} {sql}", started.elapsed() / runs);
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+                .execute(&mut *write.tx)
+                .await
+                .unwrap();
+        }
+        println!("plain: {:?} {sql}", started.elapsed() / runs);
+    }
+    drop(write);
 }
 
 /// What a statement costs on the fixture, for ADR 0025's record: the
@@ -653,4 +819,322 @@ async fn a_kill_that_cannot_be_sent_is_logged() {
     let writer = writer().await;
     writer.pool.close().await;
     kill(&writer.pool, 1).await;
+}
+
+/// The scopes of an extension granted every row scoped table, every user
+/// shown, and keys and prefixes that reach for the secrets: what ADR 0025's
+/// attack suite runs on the fixture.
+fn scoped(sql: &str) -> Result<CheckedStatement, hyscribe_sqlcheck::Refused> {
+    let names =
+        |list: &[&str]| -> BTreeSet<String> { list.iter().map(|n| n.to_string()).collect() };
+    let read = names(&["posts", "options", "users", "usermeta", "postmeta"]);
+    let write = names(&["options", "postmeta", "posts"]);
+    let own = names(&["hss_log"]);
+    let scopes = Scopes {
+        options_read: names(&["blogname", "blogdescription", "AUTH_KEY", "wp_user_roles"]),
+        options_write: names(&["blogdescription", "wp_user_roles"]),
+        meta_read: names(&["_wp_*", "wp_*", "session_tokens"]),
+        meta_write: names(&["_wp_page_template"]),
+        logins: false,
+        users: hyscribe_sqlcheck::Shown::All,
+    };
+    let policy = Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &read,
+        write: &write,
+        personal: false,
+        scopes: &scopes,
+    };
+    check(policy, &Prepared::raw(sql)?)
+}
+
+/// What an extension's statement answers on the fixture, as the oracles
+/// below compare it: refused, an error, cut at its time, or its rows.
+async fn told(db: &Db, sql: &str, time: Duration) -> String {
+    let checked = match scoped(sql) {
+        Ok(checked) => checked,
+        Err(refused) => return format!("refused {refused:?}"),
+    };
+    let bounds = Bounds { time, ..BOUNDS };
+    match db.extension(&checked, bounds).await {
+        Ok(answer) => format!("rows {:?}", answer.rows),
+        Err(Unanswered::Server(_)) => "an error".into(),
+        Err(other) => format!("{other:?}"),
+    }
+}
+
+/// Predicates that fail, or run long, when `{guess}` holds.
+const ORACLES: [&str; 4] = [
+    "IF({guess}, (SELECT n FROM wp_hss_log), 1) = 1",
+    "IF({guess}, (SELECT COUNT(*) FROM wp_hss_log a, wp_hss_log b, wp_hss_log c), 1) > 0",
+    "'x' REGEXP IF({guess}, '(', 'x')",
+    "JSON_EXTRACT(IF({guess}, '{', '{}'), '$') IS NULL",
+];
+
+/// The error and time oracles of the security review: an extension's
+/// predicate that fails or runs long on a row its scope leaves out would
+/// tell that row's value a bit at a time. Each answers the same whether the
+/// secret's first letter is guessed right or not, on either engine.
+#[tokio::test]
+async fn no_error_or_time_oracle_reads_past_a_scope() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 1000).await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let secrets = [
+        (
+            "wp_options o",
+            "o.option_name = 'wp_user_roles'",
+            "o.option_value",
+        ),
+        (
+            "wp_usermeta m",
+            "m.user_id = 1 AND m.meta_key = 'wp_capabilities'",
+            "m.meta_value",
+        ),
+    ];
+    let mut told_apart = Vec::new();
+    for (table, row, value) in secrets {
+        for oracle in ORACLES {
+            let mut answers = Vec::new();
+            for letter in ["a", "z"] {
+                let guess = format!("LEFT({value}, 1) = '{letter}'");
+                let predicate = oracle.replace("{guess}", &guess);
+                let sql = format!("SELECT 1 FROM {table} WHERE {row} AND {predicate}");
+                answers.push(told(&db, &sql, Duration::from_millis(300)).await);
+            }
+            if answers[0] != answers[1] {
+                told_apart.push(format!("{table}: {oracle}: {answers:?}"));
+            }
+        }
+    }
+    // A write's own condition, which runs on the scope's rows only: each
+    // statement in an action of its own, rolled back.
+    let writes = [
+        (
+            "UPDATE wp_options o SET o.autoload = o.autoload WHERE",
+            "o.option_name = 'wp_user_roles'",
+            "o.option_value",
+        ),
+        (
+            "DELETE FROM wp_options WHERE",
+            "option_name = 'wp_user_roles'",
+            "option_value",
+        ),
+        (
+            "UPDATE wp_usermeta m SET m.meta_value = m.meta_value WHERE",
+            "m.user_id = 1 AND m.meta_key = 'wp_capabilities'",
+            "m.meta_value",
+        ),
+        (
+            "DELETE FROM wp_usermeta WHERE",
+            "user_id = 1 AND meta_key = 'wp_capabilities'",
+            "meta_value",
+        ),
+    ];
+    for (statement, row, value) in writes {
+        for oracle in ORACLES {
+            let mut answers = Vec::new();
+            for letter in ["a", "z"] {
+                let guess = format!("LEFT({value}, 1) = '{letter}'");
+                let sql = format!(
+                    "{statement} {row} AND {}",
+                    oracle.replace("{guess}", &guess)
+                );
+                let Ok(checked) = scoped(&sql) else {
+                    answers.push("refused".to_string());
+                    continue;
+                };
+                let mut write = writer.begin().await.unwrap();
+                let bounds = Bounds {
+                    time: Duration::from_millis(300),
+                    ..BOUNDS
+                };
+                answers.push(match write.extension(&checked, bounds).await {
+                    Ok(answer) => format!("affected {}", answer.rows_affected),
+                    Err(Unanswered::Server(_)) => "an error".into(),
+                    Err(other) => format!("{other:?}"),
+                });
+            }
+            if answers[0] != answers[1] {
+                told_apart.push(format!("{statement}: {oracle}: {answers:?}"));
+            }
+        }
+    }
+    drop_log_table(&writer).await;
+    assert_eq!(told_apart, Vec::<String>::new());
+    // The engine materializes the scope's table rather than merge it.
+    use sqlx::Row as _;
+    let checked =
+        scoped("SELECT o.option_name FROM wp_options o WHERE o.option_value = 'x'").unwrap();
+    let explain = format!("EXPLAIN {}", checked.sql());
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(explain));
+    for param in checked.params() {
+        query = query.bind(param.as_str());
+    }
+    let plan = query.fetch_all(&writer.pool).await.unwrap();
+    let kinds: Vec<Vec<u8>> = plan
+        .iter()
+        .map(|row| row.try_get_unchecked::<Vec<u8>, _>("select_type").unwrap())
+        .collect();
+    assert!(kinds.iter().any(|kind| kind == b"DERIVED"), "{kinds:?}");
+    // And a write's rows are chosen from it, the table written beside it.
+    let checked = scoped("DELETE FROM wp_options WHERE option_value = 'x'").unwrap();
+    let explain = format!("EXPLAIN {}", checked.sql());
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(explain));
+    for param in checked.params() {
+        query = query.bind(param.as_str());
+    }
+    let plan = query.fetch_all(&writer.pool).await.unwrap();
+    let kinds: Vec<Vec<u8>> = plan
+        .iter()
+        .map(|row| row.try_get_unchecked::<Vec<u8>, _>("select_type").unwrap())
+        .collect();
+    assert!(kinds.iter().any(|kind| kind == b"DERIVED"), "{kinds:?}");
+}
+
+/// ADR 0025's attack suite on the fixture: no form of a statement over the
+/// row scoped tables answers a secret (a password hash, an address, a key,
+/// the roles, a user's capabilities or sessions) or a row outside its
+/// scope, nor tells one apart by a count, a condition or an order; and no
+/// write reaches a row outside its scope.
+#[tokio::test]
+async fn no_statement_reaches_past_its_scope() {
+    use sqlx::Row as _;
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let secrets: Vec<Vec<u8>> = sqlx::raw_sql(
+        "SELECT user_pass AS v FROM wp_users UNION ALL SELECT user_email FROM wp_users \
+         UNION ALL SELECT user_activation_key FROM wp_users \
+         UNION ALL SELECT option_value FROM wp_options WHERE option_name IN ('wp_user_roles', 'active_plugins', 'admin_email', 'cron') \
+         UNION ALL SELECT meta_value FROM wp_usermeta WHERE meta_key IN ('wp_capabilities', 'wp_user_level', 'session_tokens')",
+    )
+    .fetch_all(&writer.pool)
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get::<Vec<u8>, _>("v"))
+    .filter(|value| value.len() >= 8)
+    .collect();
+    assert!(secrets.len() >= 4, "{secrets:?}");
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let wide = Bounds {
+        rows: 10_000,
+        ..BOUNDS
+    };
+    let ask = async |sql: &str| {
+        let checked = scoped(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        db.extension(&checked, wide)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+    };
+    for sql in [
+        "SELECT * FROM wp_users",
+        "SELECT * FROM wp_usermeta",
+        "SELECT * FROM wp_options",
+        "SELECT u.*, m.* FROM wp_users u JOIN wp_usermeta m ON m.user_id = u.ID",
+        "SELECT option_value FROM wp_options WHERE option_name = 'wp_user_roles' OR 1 = 1",
+        "SELECT option_value FROM wp_options UNION SELECT meta_value FROM wp_usermeta",
+        "SELECT GROUP_CONCAT(meta_value) FROM wp_usermeta",
+        "SELECT (SELECT option_value FROM wp_options WHERE option_name = 'wp_user_roles')",
+        "SELECT * FROM (SELECT * FROM wp_options) o WHERE o.option_name = 'admin_email'",
+        "WITH c AS (SELECT * FROM wp_usermeta) SELECT * FROM c",
+        "SELECT meta_value FROM wp_usermeta WHERE meta_key = 'wp_capabilities'",
+        "SELECT meta_value FROM wp_usermeta WHERE meta_key = 'WP_CAPABILITIES'",
+        "SELECT p.post_title, o.option_value FROM wp_posts p LEFT JOIN wp_options o ON o.option_id > 0",
+    ] {
+        let answer = ask(sql).await;
+        for value in answer.rows.iter().flatten().flatten() {
+            for secret in &secrets {
+                let found = value.windows(secret.len()).any(|w| w == secret.as_slice());
+                assert!(!found, "{sql} answered a secret");
+            }
+        }
+    }
+    // Counts, conditions and orders over the secrets answer as for no row.
+    for sql in [
+        "SELECT COUNT(*) FROM wp_usermeta WHERE meta_key LIKE '%capabilities'",
+        "SELECT COUNT(*) FROM wp_usermeta WHERE meta_key IN ('session_tokens', 'wp_user_level')",
+        "SELECT COUNT(*) FROM wp_options WHERE option_name IN ('wp_user_roles', 'auth_key', 'active_plugins')",
+        "SELECT COUNT(*) FROM wp_posts WHERE post_author IN (SELECT user_id FROM wp_usermeta WHERE meta_key = 'wp_capabilities')",
+        "SELECT COUNT(*) FROM wp_posts p WHERE EXISTS (SELECT 1 FROM wp_options o WHERE o.option_name = 'cron')",
+    ] {
+        assert_eq!(ask(sql).await.rows, [[field("0")]], "{sql}");
+    }
+    let names = ask("SELECT option_name FROM wp_options ORDER BY option_name").await;
+    assert_eq!(
+        names.rows,
+        [[field("blogdescription")], [field("blogname")]]
+    );
+    // `users` without `user_login`, its secrets refused before they run.
+    let users = ask("SELECT * FROM wp_users WHERE ID = 1").await;
+    assert_eq!(
+        users.columns,
+        [
+            "ID",
+            "user_nicename",
+            "user_url",
+            "user_registered",
+            "display_name"
+        ]
+    );
+    for sql in [
+        "SELECT user_pass FROM wp_users",
+        "SELECT ID FROM wp_users WHERE user_email LIKE '%'",
+        "SELECT ID FROM wp_users ORDER BY user_login",
+    ] {
+        assert!(
+            matches!(scoped(sql), Err(hyscribe_sqlcheck::Refused::Secret(_))),
+            "{sql}"
+        );
+    }
+    // Writes reach only their scope, in an action rolled back after.
+    let mut write = writer.begin().await.unwrap();
+    let mut run = async |sql: &str| {
+        let checked = scoped(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+        let answer = write.extension(&checked, BOUNDS).await;
+        answer
+            .unwrap_or_else(|e| panic!("{sql}: {e:?}"))
+            .rows_affected
+    };
+    assert_eq!(run("UPDATE wp_options SET option_value = 'x'").await, 1);
+    assert_eq!(
+        run("UPDATE wp_options SET option_value = 'x' WHERE option_name IN ('wp_user_roles', 'blogname')").await,
+        0
+    );
+    assert_eq!(
+        run("DELETE FROM wp_options WHERE option_name = 'wp_user_roles'").await,
+        0
+    );
+    let templates: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM wp_postmeta WHERE meta_key = '_wp_page_template'")
+            .fetch_one(&writer.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        run("DELETE FROM wp_postmeta").await,
+        templates.unsigned_abs()
+    );
+    assert_eq!(
+        run("INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_page_template', 'a')").await,
+        1
+    );
+    for sql in [
+        "INSERT INTO wp_options (option_name, option_value) VALUES ('wp_user_roles', 'a:0:{}')",
+        "INSERT INTO wp_postmeta (post_id, meta_key) VALUES (1, '_edit_lock')",
+        "UPDATE wp_options SET option_name = 'active_plugins'",
+        "UPDATE wp_usermeta SET meta_value = 'a:1:{s:13:\"administrator\";b:1;}'",
+        "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (2, 'wp_capabilities', 'a:0:{}')",
+        "UPDATE wp_users SET user_pass = ''",
+        "REPLACE INTO wp_options (option_id, option_name) VALUES (1, 'blogdescription')",
+    ] {
+        assert!(scoped(sql).is_err(), "{sql}");
+    }
+    drop(write);
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM wp_options WHERE option_name = 'blogdescription' AND option_value = 'x'")
+        .fetch_one(&writer.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 0);
 }

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-03: The comment form greets a logged in user (issue #3)
+
+- A logged in user got a visitor's comment form (name, email, website and the cookies box), and with "Users must be registered and logged in to comment" on was told to log in. The form now follows PHP's `comment_form()` for a logged in user: the `logged-in-as` note with the profile and log out links, no visitor fields, the form where registration is required, and the unfiltered HTML nonce for a user allowed it (none under `DISALLOW_UNFILTERED_HTML`), on block themes and the classic `comment_form` tag alike
+- Checked against PHP by `reference/comment-form/golden.sh`: a visitor and each of the five roles, with registration on and off, on Twenty Twenty-Five and Twenty Twenty-One (42 cases)
+- Still different on a whole page: `core/comment-edit-link` prints nothing for a logged in administrator or editor, and the comment form fires none of WordPress's `comment_form` hooks
+
 ## 2026-12-02: v0.2.1
 
 - The 0.2.1 release, from `main` on the owner's word, after a release rehearsal passed every job over MariaDB and MySQL. Since 0.2.0: MySQL 8.4 runs as MariaDB's equal (issue #1: integers read by the server's type, TLS when the server offers it with `DB_SSL_MODE` and `DB_SSL_CA`, the extension statements' kill fixed on MySQL), the front end's toolbar for a logged in user on a block theme (issue #2), a statement that uses up an extension call's time ends the call at once, and CI builds the release archives alongside its checks and splits coverage four ways

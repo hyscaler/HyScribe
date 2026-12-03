@@ -33,8 +33,10 @@ for i in "${!names[@]}"; do
 done
 echo "mysql shard $k of $n: ${#mine[@]} of ${#names[@]} tests (${skipped} in mysql-skip.list)"
 # A name in the skip list that no longer names a test is a stale entry.
+declare -A known=()
+for name in "${names[@]}"; do known[$name]=1; done
 for test in "${!skip[@]}"; do
-  printf '%s\n' "${names[@]}" | grep -qxF -- "$test" || { echo "mysql-skip.list names no test: $test" >&2; exit 1; }
+  [ -n "${known[$test]:-}" ] || { echo "mysql-skip.list names no test: $test" >&2; exit 1; }
 done
 test "${#mine[@]}" -gt 0
 cargo test --workspace -- --exact "${mine[@]}"

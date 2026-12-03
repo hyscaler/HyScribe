@@ -6,7 +6,7 @@ use hyscribe_testkit::{hs_admin_page, unhex};
 use super::*;
 use crate::admin_bar::Browser;
 use crate::page::REMOVABLE;
-use crate::tests::{BROWSER, Role, SITE, first_difference, request_at};
+use crate::tests::{BROWSER, Role, SITE, first_difference, fragments, request_at};
 
 const CHROME: &[u8] = b"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 const CHROME136: &[u8] = b"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
@@ -113,6 +113,39 @@ fn edit_and_add_pages_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A display name with markup, escaped as WordPress 7.1.4 escapes it, by the
+/// fragments of `reference/user-edit/golden.sh`'s `user-edit-escape.tsv`.
+#[test]
+fn display_names_are_escaped_as_php_escapes_them() {
+    let golden = include_str!("../../tests/golden/user-edit-escape.tsv");
+    let f: Vec<&str> = golden.trim_end().split('\t').collect();
+    assert_eq!(
+        f[..3],
+        ["u3x22", "user-edit.php?user_id=601", "administrator"]
+    );
+    let role = Role("u3x22:administrator");
+    let path = "/hs-admin/user-edit?user_id=601";
+    let (site, canonical) = (role.site(), format!("{SITE}{path}"));
+    let request = request_at(&site, &canonical, path, &BROWSER);
+    let args = EditArgs {
+        user_id: Some("601".into()),
+        ..EditArgs::default()
+    };
+    let Answer::Page(page) = user_edit(&role, &args, &request).unwrap() else {
+        panic!("no page");
+    };
+    let ours = fragments(
+        &page,
+        &[
+            ("<select name=\"display_name\"", "</select>"),
+            ("<tr class=\"user-sessions-wrap", "</tr>"),
+        ],
+    );
+    assert!(ours.contains("Log Ed &lt;b&gt;Itor&lt;/b&gt; &amp; &quot;co&quot; out"));
+    let php = hs_admin_page(&String::from_utf8(unhex(f[3])).unwrap());
+    assert!(ours == php, "{}", first_difference(&php, &ours));
 }
 
 /// A pending change shows unless it is to the current address, an address

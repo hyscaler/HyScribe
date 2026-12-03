@@ -26,6 +26,13 @@ $hyscribe_meta = array(
 			),
 		),
 	),
+	'u3x22'      => array(
+		601 => array(
+			'session_tokens' => array(
+				'a' => array( 'expiration' => 4102444800 ),
+			),
+		),
+	),
 	'u3caps'     => array(
 		601 => array(
 			'wp_capabilities' => array(

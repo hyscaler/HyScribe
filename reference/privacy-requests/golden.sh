@@ -80,3 +80,16 @@ for query in 'orderby=requester' 'orderby=requester&order=desc' 'orderby=request
   record default "export-personal-data.php?$query" administrator
 done
 wc -l "$OUT"
+# Requests whose addresses hold markup, which WordPress 7.1.4 escapes, in the
+# x22req variant: the rows, kept as fragments by
+# reference/admin-page/fragments.php into privacy-requests-escape.tsv, as the
+# rest of these pages carries the WordPress version.
+echo "UPDATE wp_posts SET post_title = 'done<b>&</b>\"''@example.test' WHERE ID IN (863, 873);" | sql
+OUT=$(mktemp)
+for screen in export-personal-data.php erase-personal-data.php; do
+  record x22req "$screen" administrator
+done
+php "$ROOT/reference/admin-page/fragments.php" "$OUT" '<tr id="request-' '</tr>' \
+  > "$ROOT/crates/hyscribe-admin/tests/golden/privacy-requests-escape.tsv"
+rm -f "$OUT"
+wc -l "$ROOT/crates/hyscribe-admin/tests/golden/privacy-requests-escape.tsv"

@@ -84,3 +84,17 @@ for query in 'users[]=601&users[]=1' user=604 user=1 'users[]=605&users[]=607&er
 done
 rm -f "$TMP.head"
 wc -l "$OUT"
+# Logins with markup, which WordPress 7.1.4 escapes, in the x22esc variant:
+# the list's rows and the deletion's confirmation, kept as fragments by
+# reference/admin-page/fragments.php into users-escape.tsv, as the rest of
+# these pages carries the WordPress version.
+echo "UPDATE wp_users SET user_login = 'editor1<b>\"''&amp;</b>' WHERE ID = 601;
+  UPDATE wp_users SET user_login = 'author1<i>&</i>' WHERE ID = 602;" | sql
+OUT=$(mktemp)
+record x22esc administrator ''
+record x22esc administrator '?action=delete&users[]=601&users[]=602&_wpnonce=%nonce%'
+php "$ROOT/reference/admin-page/fragments.php" "$OUT" '<div class="wrap">' '</div><!-- .wrap -->' \
+  > "$ROOT/crates/hyscribe-admin/tests/golden/users-escape.tsv"
+rm -f "$OUT"
+wc -l "$ROOT/crates/hyscribe-admin/tests/golden/users-escape.tsv"
+rm -f "$TMP.head"

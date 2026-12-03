@@ -5,7 +5,7 @@
 //! groups in groups or menus three deep, so containers and arrows are left
 //! out.
 
-use hyscribe_kses::{esc_attr, esc_url, str_contains, wp_strip_all_tags};
+use hyscribe_kses::{esc_attr, esc_html, esc_url, str_contains, wp_strip_all_tags};
 use hyscribe_render::number_format;
 
 pub use crate::look::bar_style;
@@ -306,9 +306,15 @@ impl Bar {
         let (display_name, login) = site.names();
         self.add_group("user-actions", "my-account", "");
         let mut info = site.avatar(64);
-        info.push_str(&format!("<span class='display-name'>{display_name}</span>"));
+        info.push_str(&format!(
+            "<span class='display-name'>{}</span>",
+            esc_html(display_name.as_bytes())
+        ));
         if display_name != login {
-            info.push_str(&format!("<span class='username'>{login}</span>"));
+            info.push_str(&format!(
+                "<span class='username'>{}</span>",
+                esc_html(login.as_bytes())
+            ));
         }
         let profile = profile_url(site);
         if !profile.is_empty() {
@@ -492,7 +498,10 @@ impl Bar {
     /// the profile.
     fn my_account_item(&mut self, site: &dyn BarSite) {
         let (display_name, _) = site.names();
-        let howdy = format!("Howdy, <span class=\"display-name\">{display_name}</span>");
+        let howdy = format!(
+            "Howdy, <span class=\"display-name\">{}</span>",
+            esc_html(display_name.as_bytes())
+        );
         let avatar = site.avatar(28);
         let meta = Meta {
             class: if avatar.is_empty() {

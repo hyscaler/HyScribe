@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-04: Save actions for extensions
+
+- hyscribe-write fires WordPress 7.1.5's save actions to extensions (`save_post`, `wp_insert_post`, `wp_after_insert_post`, the status transitions, trash and delete actions, `clean_post_cache`, the term, comment, meta and option actions) at PHP's points, in its order and with its arguments, inside the write's transaction: a callback's database calls run in the firing write and roll back with it
+- Secrets never reach a callback: no action for key, salt and secret options or for session, password and role user meta, and passwords, activation keys and commenters' addresses are removed from the arguments
+- Checked by `reference/save-hooks/golden.sh` (42 cases), also with every statement budget while an extension listens
+
 ## 2026-12-04: Authorization and sanitizing as WordPress 7.1.5
 
 - REST comment, post and template author changes, a note's edit rights, the admin comment edit's post moves and type, `show_on_front` and the JSON media type check now follow WordPress 7.1.5, each checked against PHP 7.1.5; the JSON media type check is one port used by every caller

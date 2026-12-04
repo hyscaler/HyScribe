@@ -227,7 +227,7 @@ impl Settings {
 
     /// The settings of the process's environment, for a process that never
     /// called [`configure`]: off unless `OBJECT_CACHE` asks for it.
-    fn environment() -> Settings {
+    pub fn environment() -> Settings {
         let keys = std::env::vars().filter(|(key, _)| key.starts_with("OBJECT_CACHE"));
         let config = hyscribe_config::object_cache(&keys.collect());
         let off = ObjectCache {
@@ -241,6 +241,13 @@ impl Settings {
 
 /// The settings sites made from now on take.
 static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
+
+/// The settings [`configure`] set, else the environment's.
+fn process() -> Settings {
+    lock(&SETTINGS)
+        .clone()
+        .unwrap_or_else(Settings::environment)
+}
 
 /// Sets how the object cache runs, for the sites made before (the setup
 /// wizard's) as for those to come.
@@ -557,10 +564,9 @@ impl Site {
     /// [`configure`] set, else the environment's.
     pub(crate) fn of(config: &Database) -> Arc<Site> {
         let mut sites = lock(&SITES);
-        let site = sites.entry(key(config)).or_insert_with(|| {
-            let settings = lock(&SETTINGS).clone();
-            Arc::new(Site::new(settings.unwrap_or_else(Settings::environment)))
-        });
+        let site = sites
+            .entry(key(config))
+            .or_insert_with(|| Arc::new(Site::new(process())));
         Arc::clone(site)
     }
 
@@ -621,6 +627,12 @@ impl Site {
 
     fn settings(&self) -> RwLockReadGuard<'_, Settings> {
         self.settings.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs with `settings`, `None` for the process's, holding nothing kept
+    /// before.
+    pub(crate) fn configure(&self, settings: Option<Settings>) {
+        self.reset(settings.unwrap_or_else(process));
     }
 
     /// Runs with `settings` from now on, holding nothing kept before.

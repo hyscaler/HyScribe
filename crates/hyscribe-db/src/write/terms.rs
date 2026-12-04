@@ -5,7 +5,8 @@
 //! and the term counts.
 
 use super::{Query, Table, Write};
-use crate::{Bind, Columns, DbError, Row, Sql, ids_or_none, list};
+use crate::record::Record;
+use crate::{Bind, Columns, DbError, Sql, ids_or_none, list};
 
 /// A term in a taxonomy, as the term functions read it inside an action.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub struct TermRow {
     pub count: i64,
 }
 
-fn term_row(row: &Row) -> Result<TermRow, DbError> {
+fn term_row(row: &Record) -> Result<TermRow, DbError> {
     let mut c = Columns::new(row);
     let term = TermRow {
         term_id: c.integer::<u64>("term_id"),
@@ -44,7 +45,7 @@ fn term_row(row: &Row) -> Result<TermRow, DbError> {
 }
 
 /// Two unsigned columns of a row.
-fn pair(row: &Row, first: &str, second: &str) -> Result<(u64, u64), DbError> {
+fn pair(row: &Record, first: &str, second: &str) -> Result<(u64, u64), DbError> {
     let mut c = Columns::new(row);
     let pair = (c.integer::<u64>(first), c.integer::<u64>(second));
     c.finish(pair)

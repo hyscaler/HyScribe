@@ -105,7 +105,6 @@ fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
     saves_with(&[]);
     let home = tempfile::tempdir().unwrap();
     let config = primary(&[]);
-    hyscribe_testkit::cache::on();
     crate::object_cache(&config, home.path(), true);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -122,7 +121,7 @@ fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
     assert!(stamp.exists());
     assert_ne!(runtime.block_on(cron()), before);
     assert!(db.cache_stats().misses > misses);
-    hyscribe_db::cache::configure(hyscribe_testkit::cache::settings(None));
+    hyscribe_db::cache::configure(hyscribe_db::cache::Settings::environment());
 }
 
 #[test]

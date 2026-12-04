@@ -52,7 +52,10 @@ async fn run(
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
     let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
-    let id: u64 = match id.await.and_then(|row| crate::integer(&row, 0)) {
+    let id: u64 = match id
+        .await
+        .and_then(|row| crate::integer(&crate::Record::of(&row), 0))
+    {
         Ok(id) => id,
         Err(err) => return Err(unanswered(err)),
     };

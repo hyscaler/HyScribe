@@ -709,6 +709,7 @@ async fn a_row_without_the_columns_fails_to_decode() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
+    let row = Record::of(&row);
     assert!(post(&row).is_err());
     assert!(date_count(&row).is_err());
     assert!(term_id(&row).is_err());
@@ -755,6 +756,7 @@ async fn integers_decode_whatever_type_the_server_reports() {
     .fetch_one(&db.pool)
     .await
     .unwrap();
+    let row = Record::of(&row);
     assert_eq!(integer::<u32>(&row, "y").unwrap(), 2026);
     assert_eq!(integer::<i64>(&row, "minus").unwrap(), -1);
     let wrapped = integer::<u64>(&row, "minus").unwrap_err().to_string();

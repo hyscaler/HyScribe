@@ -4,7 +4,6 @@
 //! `delete_metadata()` and `delete_metadata_by_mid()`), for the four meta tables.
 
 use super::{Named, Table, Write};
-use sqlx::Row as _;
 
 use crate::{Columns, DbError, Sql, ids_or_none, list};
 
@@ -276,7 +275,10 @@ impl Write<'_> {
             .map(|row| {
                 let mut c = Columns::new(row);
                 let key = c.bytes("meta_key");
-                let value = c.keep(row.try_get_unchecked::<Option<Vec<u8>>, _>("meta_value"));
+                let value = row
+                    .cell("meta_value")
+                    .map(|(_, value)| value.map(<[u8]>::to_vec));
+                let value = c.keep(value);
                 c.finish((key, value))
             })
             .collect()

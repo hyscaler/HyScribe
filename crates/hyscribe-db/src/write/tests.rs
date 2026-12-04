@@ -8,6 +8,7 @@ use crate::Db;
 use crate::dialect::WORDPRESS_SQL_MODE;
 use crate::tests::fixture_config;
 use hyscribe_config::Secret;
+use sqlx::Row as _;
 
 /// `db` loaded afresh with the default install. The testkit's flush reaches
 /// its own build of this crate, so this one's cache is emptied here.

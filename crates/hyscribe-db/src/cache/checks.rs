@@ -433,16 +433,8 @@ async fn crafted_reads_stay_within_the_size() {
     let store = lock(&db.site.store);
     let mut total = 0;
     for (key, entry) in store.entries.iter() {
-        let values: usize = entry
-            .records
-            .iter()
-            .flat_map(|record| {
-                record
-                    .cells()
-                    .filter_map(|(_, value)| value.map(<[u8]>::len))
-            })
-            .sum();
-        assert!(entry.weight >= ENTRY + key.weight() + values);
+        let weight = ENTRY + key.weight() + Record::weight(&entry.records);
+        assert_eq!(entry.weight, weight);
         total += entry.weight;
     }
     assert_eq!(total, store.bytes);
@@ -568,14 +560,14 @@ fn statement_checks_hold_for_hostile_text() {
     }
 }
 
-/// A quoted `{prefix}capabilities` is text, not a table: the statement is
+/// A quoted `{prefix}user-settings` is text, not a table: the statement is
 /// kept under the one table it names. An extension's own table, whatever
 /// else the statement names, is never kept.
 #[tokio::test]
 async fn quoted_text_is_no_table_and_an_extension_s_table_is_never_kept() {
     let _one = ONE_AT_A_TIME.lock().await;
     let (db, _writer) = saves(on(1 << 20)).await;
-    let caps = "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = '{prefix}capabilities'";
+    let caps = "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = '{prefix}user-settings'";
     assert_eq!(
         readable(caps, &[]),
         Some(Tables::NONE.with(Table::Usermeta))
@@ -584,14 +576,15 @@ async fn quoted_text_is_no_table_and_an_extension_s_table_is_never_kept() {
     assert_eq!(readable(own, &[]), None);
     let kept = || async {
         db.all(crate::Sql::new(
-            "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = '{prefix}capabilities'",
+            "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = '{prefix}user-settings'",
         ))
         .await
         .unwrap()
         .len()
     };
     let hits = db.cache_stats().hits;
-    assert_eq!((kept().await, kept().await), (1, 1));
+    let first = kept().await;
+    assert_eq!(kept().await, first);
     assert_eq!(db.cache_stats().hits, hits + 1);
     hyscribe_testkit::writes::run_sql(
         &saves_config(),

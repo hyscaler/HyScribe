@@ -5,10 +5,11 @@
 
 use super::{PostFields, Table, Write};
 use crate::dialect::Dialect;
-use crate::{Bind, Columns, DbError, Engine, Row, Sql, count_sql, date_column, posts_sql, sticky};
+use crate::record::Record;
+use crate::{Bind, Columns, DbError, Engine, Sql, count_sql, date_column, posts_sql, sticky};
 use hyscribe_model::{Post, PostQuery};
 
-fn post_fields(row: &Row) -> Result<PostFields, DbError> {
+fn post_fields(row: &Record) -> Result<PostFields, DbError> {
     let mut c = Columns::new(row);
     let post = PostFields {
         author: c.integer::<u64>("post_author"),

@@ -70,12 +70,14 @@ fn db_error(err: sqlx::Error) -> DbError {
     DbError(err.to_string())
 }
 
-/// `date` as text under its own name.
+/// `date` as text, named `<date>_text`: under the column's own name, an
+/// `ORDER BY` of the column would sort the text instead, past its index.
 fn date_column(sql: &mut Sql, date: &'static str) {
     sql.push(", ");
     Engine::date_text(sql, date);
     sql.push(" AS ");
     sql.push(date);
+    sql.push("_text");
 }
 
 /// `SELECT` the `{prefix}comments` columns [`Comment`] reads, then `rest`.
@@ -108,7 +110,7 @@ fn select_posts(rest: &'static str) -> Sql {
     }
     sql.push(", ");
     Engine::integer(&mut sql, |sql| sql.push("menu_order"));
-    sql.push(" AS menu_order");
+    sql.push(" AS menu_order_int");
     sql.push(rest);
     sql
 }
@@ -255,8 +257,8 @@ fn comment(row: &Row) -> Result<Comment, DbError> {
         author_email: c.bytes("comment_author_email"),
         author_url: c.bytes("comment_author_url"),
         author_ip: c.bytes("comment_author_IP"),
-        date: c.text("comment_date"),
-        date_gmt: c.text("comment_date_gmt"),
+        date: c.text("comment_date_text"),
+        date_gmt: c.text("comment_date_gmt_text"),
         content: c.bytes("comment_content"),
         comment_type: c.bytes("comment_type"),
         parent: c.integer::<u64>("comment_parent"),
@@ -270,19 +272,19 @@ fn post(row: &Row) -> Result<Post, DbError> {
     let post = Post {
         id: c.integer::<u64>("ID"),
         author: c.integer::<u64>("post_author"),
-        date: c.text("post_date"),
-        date_gmt: c.text("post_date_gmt"),
+        date: c.text("post_date_text"),
+        date_gmt: c.text("post_date_gmt_text"),
         content: c.bytes("post_content"),
         title: c.bytes("post_title"),
         excerpt: c.bytes("post_excerpt"),
         status: c.text("post_status"),
         password: c.bytes("post_password"),
         name: c.bytes("post_name"),
-        modified: c.text("post_modified"),
-        modified_gmt: c.text("post_modified_gmt"),
+        modified: c.text("post_modified_text"),
+        modified_gmt: c.text("post_modified_gmt_text"),
         parent: c.integer::<u64>("post_parent"),
         guid: c.bytes("guid"),
-        menu_order: c.integer::<i64>("menu_order"),
+        menu_order: c.integer::<i64>("menu_order_int"),
         post_type: c.text("post_type"),
         mime_type: c.text("post_mime_type"),
         comment_count: c.integer::<i64>("comment_count"),

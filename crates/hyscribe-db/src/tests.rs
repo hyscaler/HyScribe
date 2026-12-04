@@ -2656,3 +2656,25 @@ async fn emitted_sql_is_portable() {
     }
     assert!(emitted.iter().any(|sql| sql.contains("/* dialect */")));
 }
+
+/// A post's and a comment's texts of dates are not named as their columns,
+/// so an `ORDER BY post_date` sorts the column, along its index.
+#[test]
+fn texts_are_not_named_as_their_columns() {
+    let posts = select_posts("").text;
+    let comments = select_comments("").text;
+    for (sql, column) in [
+        (&posts, "post_date"),
+        (&posts, "post_date_gmt"),
+        (&posts, "post_modified"),
+        (&posts, "post_modified_gmt"),
+        (&posts, "menu_order"),
+        (&comments, "comment_date"),
+        (&comments, "comment_date_gmt"),
+    ] {
+        let named = sql
+            .split(", ")
+            .any(|field| field.ends_with(&format!(" AS {column}")));
+        assert!(!named, "{column} in {sql}");
+    }
+}

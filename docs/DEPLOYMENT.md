@@ -82,7 +82,7 @@ Everything needed to serve a site, embedded at build time:
 - HTTP server, setup wizard (terminal and browser), admin interface
 - WordPress `wp-includes` scripts, styles and block library assets that themes and content reference
 - A default block theme, so a fresh site renders without downloading anything
-- Extension runtime (wasmtime): planned, M6
+- Extension runtime (wasmtime)
 
 Runtime dependencies: none, other than a reachable MySQL or MariaDB server. The test suite runs over both: MariaDB 11.8 and MySQL 8.4, the images `reference/default-install/db.sh` pins.
 
@@ -106,7 +106,7 @@ hyscribe/
   run/                        hyscribe.pid
 ```
 
-Planned, each created by the feature that needs it once that feature is built:
+Created by the feature that needs it:
 
 ```
 hyscribe/
@@ -178,20 +178,13 @@ Everything, including `uploads/`, is in `hyscribe/`. The wizard records `upload_
 ./hyscribe plugin delete <id>    remove plugins/<id>/ and its kept packages; refused while the plugin is active
 ```
 
-Planned, not in the binary yet:
-
-```
-./hyscribe doctor                re-run the compatibility scan (M2)
-./hyscribe theme install <file|slug>    unpack into themes/<slug>/ (M6)
-```
-
 - The running server holds an exclusive lock on `run/hyscribe.pid` (on Windows on `run/hyscribe.lock` beside it). Holding the lock is what "running" means, so a pid file left by a crash never blocks a start, and `stop` only signals the pid written by the lock holder. The server writes its pid when it takes the lock and a `listening` line once it accepts connections; until then `status` says `starting (pid N)`
 - `setup`, `start`, `service start`, `service restart`, `plugin install` and `plugin delete` refuse to run as root
 - `service start` reports `started` only once the server listens (the site, or the setup wizard in setup mode), waiting up to 30 seconds. If the server exits first, or does not listen in time (it is then stopped), it says so with the last log lines, which give the reason, and exits with 1
 - `logs/hyscribe.log` is rotated at `service start` once it reaches 10 MiB, keeping `hyscribe.log.1` to `hyscribe.log.5`; `log -f` follows until the server stops
 - `run/`, `logs/` and `sessions/` are created with mode `0700`, the pid file, logs and session files with `0600` (on Windows with the folder's permissions: see [Windows](#windows))
 
-The service does not start at boot by itself. Add `@reboot /path/to/hyscribe service start` to the crontab, or use the container image with a restart policy. A generated systemd unit is under consideration. On macOS nothing is provided either; a launchd job is the system's way. On Windows a scheduled task does it.
+The service does not start at boot by itself. Add `@reboot /path/to/hyscribe service start` to the crontab, or use the container image with a restart policy. On macOS nothing is provided either; a launchd job is the system's way. On Windows a scheduled task does it.
 
 ## Setup modes
 

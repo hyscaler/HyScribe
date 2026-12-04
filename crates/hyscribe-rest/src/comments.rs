@@ -215,7 +215,7 @@ fn items_permission(context: &Context, params: &Params) -> Result<(), RestError>
 
 /// `check_post_type_supports_notes()`: the post type's `editor` support
 /// with notes, which no post type shown in REST has on its own.
-fn supports_notes(post_type: &str) -> bool {
+pub fn supports_notes(post_type: &str) -> bool {
     crate::types::supports(post_type, "editor")
         .and_then(Value::as_array)
         .is_some_and(|items| {
@@ -358,8 +358,21 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
 
 /// `check_edit_permission()`.
 fn can_edit(context: &Context, comment: &Comment) -> bool {
+    // A note needs edit access to its post, as WordPress 7.1.5 has it.
+    let note = comment.comment_type.eq_ignore_ascii_case(b"note");
     context.user != 0
-        && (context.can("moderate_comments") || context.can_for("edit_comment", comment.id))
+        && ((!note && context.can("moderate_comments"))
+            || context.can_for("edit_comment", comment.id))
+}
+
+/// `check_assign_author_permission()`.
+fn may_assign(context: &Context, author: i64) -> bool {
+    context.can("moderate_comments") && context.is_member(author)
+}
+
+fn invalid_author(context: &Context) -> RestError {
+    let message = "Sorry, you are not allowed to edit 'author' for comments.";
+    context.forbidden("rest_comment_invalid_author", message)
 }
 
 /// `update_item_permissions_check()`.
@@ -369,6 +382,12 @@ fn edit_permission(context: &Context, params: &Params) -> Result<(), RestError> 
     if !can_edit(context, comment) {
         let message = "Sorry, you are not allowed to edit this comment.";
         return Err(context.forbidden("rest_cannot_edit", message));
+    }
+    // Reassigning copies the new author's email address onto the comment.
+    let author = params.get("author").map(Value::to_int);
+    let known = [comment.user_id, context.user].map(|id| i64::try_from(id).ok());
+    if author.is_some_and(|author| !known.contains(&Some(author)) && !may_assign(context, author)) {
+        return Err(invalid_author(context));
     }
     match params.get("post").map(Value::to_int) {
         Some(post) if post != i64::try_from(comment.post_id).unwrap_or(i64::MAX) => {
@@ -442,10 +461,9 @@ fn create_permission(context: &Context, params: &Params) -> Result<(), RestError
     }
     // The collection's `author` is a list, never the user's ID.
     let user = Value::Int(i64::try_from(context.user).unwrap_or_default());
-    let others = params.get("author").is_some_and(|author| *author != user);
-    if others && !context.can("moderate_comments") {
-        let message = "Sorry, you are not allowed to edit 'author' for comments.";
-        return Err(context.forbidden("rest_comment_invalid_author", message));
+    let author = params.get("author").filter(|author| **author != user);
+    if author.is_some_and(|author| !may_assign(context, author.to_int())) {
+        return Err(invalid_author(context));
     }
     // Given, an address that is not the request's own.
     let foreign = params

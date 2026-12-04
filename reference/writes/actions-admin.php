@@ -202,6 +202,54 @@ return array(
 			eval( $admin_case( 'comment.php', 'editedcomment' ) );
 		},
 	),
+	// edit_comment()'s refusals of a type change and of moves of comment 1,
+	// the user at first without edit_post on page 2 and moderate_comments,
+	// which write nothing, then comment.php's Update moving it to page 2.
+	'admin-comment-edited-moved' => array(
+		'action' => function () use ( $admin_case ) {
+			$denied = array();
+			add_filter(
+				'map_meta_cap',
+				function ( $caps, $cap, $user, $args ) use ( &$denied ) {
+					$denies = in_array( $cap, $denied, true ) && ( 'edit_post' !== $cap || 2 === (int) ( $args[0] ?? 0 ) );
+					return $denies ? array( 'do_not_allow' ) : $caps;
+				},
+				10,
+				4
+			);
+			$lacking = array( 'edit_post', 'moderate_comments' );
+			$cases   = array(
+				array( array(), array( 'comment_type' => 'pingback' ), 'The comment type cannot be changed.' ),
+				array( array(), array( 'comment_type' => array( 'comment' ) ), 'The comment type cannot be changed.' ),
+				array( array(), array( 'comment_post_ID' => '999999999' ), 'Invalid post ID.' ),
+				array( array(), array( 'comment_post_ID' => 'x' ), 'Invalid post ID.' ),
+				array( array(), array( 'comment_post_ID' => '-2' ), 'Invalid post ID.' ),
+				array( $lacking, array( 'comment_post_ID' => '2' ), 'Sorry, you are not allowed to move this comment to that post.' ),
+				array( $lacking, array( 'comment_post_ID' => '2', 'comment_type' => 'note' ), 'The comment type cannot be changed.' ),
+			);
+			foreach ( $cases as list( $caps, $post, $message ) ) {
+				$denied = $caps;
+				$_POST  = wp_slash( array( 'comment_ID' => '1' ) + $post );
+				$result = edit_comment();
+				$got    = is_wp_error( $result ) ? $result->get_error_message() : 'saved';
+				if ( $got !== $message ) {
+					throw new Exception( $got );
+				}
+			}
+			$denied   = array();
+			$_POST    = array(
+				'action'          => 'editedcomment',
+				'comment_ID'      => '1',
+				'comment_post_ID' => '2',
+				'comment_type'    => 'comment',
+				'content'         => 'Moved.',
+				'_wpnonce'        => wp_create_nonce( 'update-comment_1' ),
+			);
+			$_REQUEST = $_POST;
+			$_POST    = wp_slash( $_POST );
+			eval( $admin_case( 'comment.php', 'editedcomment' ) );
+		},
+	),
 	// The list's Trash of comment 1, through admin-ajax.php.
 	'admin-comment-ajax-trash'  => array(
 		'action' => function () use ( $admin_ajax ) {

@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-04: Authorization and sanitizing as WordPress 7.1.5
+
+- REST comment, post and template author changes, a note's edit rights, the admin comment edit's post moves and type, `show_on_front` and the JSON media type check now follow WordPress 7.1.5, each checked against PHP 7.1.5; the JSON media type check is one port used by every caller
+
 ## 2026-12-04: Escaping and parsing as WordPress 7.1.5
 
 - The block parser, kses, Interactivity bindings, shortcode attributes, the comments pagination, post navigation, Comment Date and playlist blocks, and user names and request addresses in the toolbar, the users screens and the privacy requests list now escape and parse as WordPress 7.1.4 and 7.1.5 do, each checked against PHP 7.1.5
@@ -1405,7 +1409,7 @@ ADR 0023 was accepted as proposed: askama templates compiled into each theme's c
 
 ## 2026-11-13: The MVP roadmap
 
-- [docs/MVP.md](docs/MVP.md) defines the MVP as replacing PHP WordPress for a default install day to day, and plans it in nine phases of work packages, with what can be built side by side and the decisions each phase needs
+- The MVP plan defines the MVP as replacing PHP WordPress for a default install day to day, and plans it in nine phases of work packages, with what can be built side by side and the decisions each phase needs
 
 ## 2026-11-13: The profile
 

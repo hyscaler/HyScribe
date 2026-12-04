@@ -455,13 +455,12 @@ pub(crate) fn content_type(header: Option<&[u8]>) -> Option<Vec<u8>> {
     value.contains(&b'/').then(|| php_trim(&value).to_vec())
 }
 
-/// `wp_is_json_media_type()`: `application/json`, or a `+json` subtype,
-/// with `+oembed` or not, after the start, white space or a comma.
-pub(crate) fn is_json(media: &[u8]) -> bool {
-    // PCRE's `\s`, and its class `[\w!#\$&-\^\.\+]`.
+/// `wp_is_json_media_type()` of WordPress 7.1.5: `application/json`, or a
+/// `+json` subtype, with `+oembed` or not, after the start, white space or a comma.
+pub fn is_json_media_type(media: &[u8]) -> bool {
+    // PCRE's `\s`, and its class `[\w!#\$&\-\^\.\+]`.
     let space = |b: u8| matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
-    let class =
-        |b: u8| b.is_ascii_alphanumeric() || b"_!#$.+".contains(&b) || (b'&'..=b'^').contains(&b);
+    let class = |b: u8| b.is_ascii_alphanumeric() || b"_!#$&-^.+".contains(&b);
     let ends = |rest: &[u8]| {
         rest.first()
             .is_none_or(|&b| space(b) || b == b';' || b == b',')

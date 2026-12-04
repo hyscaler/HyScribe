@@ -4,8 +4,8 @@
 //! `$_POST['comment_ID']` saved from the edit screen or Quick Edit.
 
 use hyscribe_admin::actions::Asked;
-use hyscribe_db::Write;
-use hyscribe_phpser::Value;
+use hyscribe_db::{CommentFields, Write};
+use hyscribe_phpser::{Value, addslashes};
 use hyscribe_write::Error;
 use hyscribe_write::comments::{CommentEdit, Context, update_comment};
 
@@ -66,20 +66,37 @@ pub(super) async fn edit_comment(
         Ok(id) => write.comment(id).await?,
         Err(_) => None,
     };
-    let parent = asked.post("comment_parent").map(Value::to_int);
-    if let (Some(parent), Some(found)) = (parent, &comment)
-        && let Some(invalid) = parent_error(write, (id, found), parent, approved.as_deref()).await?
-    {
-        return Ok(Err(invalid));
-    }
     let Some(comment) = comment else {
         return Ok(Err("Invalid comment ID."));
     };
+    // The type cannot change (WordPress 7.1.5); PHP compares the slashed `$_POST`.
+    let given_type = asked.post("comment_type");
+    if given_type.is_some_and(|given| {
+        given.as_bytes().map(addslashes).as_deref() != Some(comment.comment_type.as_bytes())
+    }) {
+        return Ok(Err("The comment type cannot be changed."));
+    }
+    // Moving the comment to another post is checked against that post.
+    let mut post_id = comment.post_id;
+    let target = asked.post("comment_post_ID").map(Value::to_int);
+    if let Some(target) = target.filter(|&target| u64::try_from(target) != Ok(post_id)) {
+        if let Some(refused) = target_error(write, site, &comment, target).await? {
+            return Ok(Err(refused));
+        }
+        post_id = target.unsigned_abs();
+    }
+    let parent = asked.post("comment_parent").map(Value::to_int);
+    if let Some(parent) = parent
+        && let Some(invalid) =
+            parent_error(write, (id, &comment, post_id), parent, approved.as_deref()).await?
+    {
+        return Ok(Err(invalid));
+    }
     let id = id.unsigned_abs();
     let text = |bytes: Vec<u8>| text(&bytes);
     let edit = CommentEdit {
         id,
-        post_id: unsigned(asked, "comment_post_ID")?,
+        post_id: target.map(|_| post_id),
         author: renamed(asked, "newcomment_author", "comment_author")?,
         author_email: renamed(asked, "newcomment_author_email", "comment_author_email")?,
         author_url: renamed(asked, "newcomment_author_url", "comment_author_url")?,
@@ -92,7 +109,7 @@ pub(super) async fn edit_comment(
         karma: number(asked, "comment_karma")?,
         approved: approved.map(text),
         agent: field(asked, "comment_agent")?,
-        comment_type: field(asked, "comment_type")?.map(text),
+        comment_type: given_type.map(|_| comment.comment_type.clone()),
         parent: parent.map(i64::unsigned_abs),
         user_id: unsigned(asked, "user_id")?,
     };
@@ -107,10 +124,9 @@ pub(super) async fn edit_comment(
         let theirs = site.user_can(comment.user_id, "unfiltered_html");
         !(site.current_user_can("unfiltered_html", &[]) & theirs)
     });
-    match update_comment(write, context, &edit, kses).await? {
-        Some(_) => Ok(Ok(())),
-        None => Ok(Err("Invalid post ID.")),
-    }
+    // The comment and its post were found above, so it is updated.
+    update_comment(write, context, &edit, kses).await?;
+    Ok(Ok(()))
 }
 
 /// `edit_comment()`'s date from the edit screen's fields once one differs
@@ -164,11 +180,46 @@ fn edited_date(asked: &Asked) -> Result<Option<String>, Error> {
     }
 }
 
-/// `edit_comment()`'s checks of a new parent: `None` when it may be the
-/// comment's parent, else the error's message.
+/// `_wp_check_comment_target_post()`: `None` when the user may move the
+/// comment to the post `target`, else the error's message.
+async fn target_error(
+    write: &mut Write<'_>,
+    site: &dyn Acting,
+    comment: &CommentFields,
+    target: i64,
+) -> Result<Option<&'static str>, Error> {
+    // A negative ID, like 0, finds no post.
+    let found = match u64::try_from(target) {
+        Ok(target) => write.post(target).await?,
+        Err(_) => None,
+    };
+    let Some(post) = found else {
+        return Ok(Some("Invalid post ID."));
+    };
+    let target = [Value::Int(target)];
+    let can = |cap: &str, args: &[Value]| read(|| site.current_user_can(cap, args));
+    let note = comment.comment_type.eq_ignore_ascii_case("note");
+    let refused = Some("Sorry, you are not allowed to move this comment to that post.");
+    if !can("edit_post", &target) && (note || !can("moderate_comments", &[])) {
+        return Ok(refused);
+    }
+    if !note {
+        return Ok(None);
+    }
+    if !hyscribe_rest::supports_notes(&post.post_type) {
+        return Ok(Some("Sorry, this post type does not support notes."));
+    }
+    if post.status == "trash" || !can("read_post", &target) {
+        return Ok(refused);
+    }
+    Ok(None)
+}
+
+/// `edit_comment()`'s checks of a new parent for the comment on `post`:
+/// `None` when it may be the comment's parent, else the error's message.
 async fn parent_error(
     write: &mut Write<'_>,
-    (id, comment): (i64, &hyscribe_db::CommentFields),
+    (id, comment, post): (i64, &CommentFields, u64),
     parent: i64,
     approved: Option<&[u8]>,
 ) -> Result<Option<&'static str>, Error> {
@@ -194,7 +245,7 @@ async fn parent_error(
     };
     let status = comment_status(&found.approved);
     let approved = approved.map_or(comment.approved.as_bytes(), |a| a);
-    if found.post_id != comment.post_id
+    if found.post_id != post
         || found.comment_type != comment.comment_type
         || matches!(status, Some("spam" | "trash"))
         || matches!(approved, b"1" | b"approve") && status != Some("approved")

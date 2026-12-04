@@ -5,7 +5,7 @@
 
 ## Context
 
-The MVP ([MVP.md](../MVP.md), phase 2) needs the admin to save posts, terms, comments, users and options. ADR 0010 gives HyScribe a writer that exists only in primary mode, with one reviewed method per ported write. The admin's actions write several rows each (a post with its meta, term relationships and counts), PHP WordPress takes no transactions, and PHP WordPress, WP-CLI or a cron job of another install may still write to the same database while HyScribe runs.
+The MVP (phase 2 of the MVP plan) needs the admin to save posts, terms, comments, users and options. ADR 0010 gives HyScribe a writer that exists only in primary mode, with one reviewed method per ported write. The admin's actions write several rows each (a post with its meta, term relationships and counts), PHP WordPress takes no transactions, and PHP WordPress, WP-CLI or a cron job of another install may still write to the same database while HyScribe runs.
 
 ## Decision
 
@@ -15,7 +15,7 @@ The MVP ([MVP.md](../MVP.md), phase 2) needs the admin to save posts, terms, com
 - No extra locking beyond what PHP does: concurrent edits behave as they do in PHP, the last save wins, and the editor's post lock is the `_edit_lock` meta PHP uses
 - HyScribe keeps no cache of writable state across requests, so a change PHP makes is seen on the next request
 - Writes need transactional tables: the setup wizard and the start of primary mode check the engine of the tables an action writes, and refuse writes to a table on any engine other than InnoDB (MyISAM, Aria, MEMORY) with a message saying how to convert it, rather than write without the all or nothing guarantee
-- Every action checks its nonce and capabilities as PHP does before the transaction starts, and the write oracle ([MVP.md](../MVP.md), 2.3) compares each action's rows with PHP's before it ships
+- Every action checks its nonce and capabilities as PHP does before the transaction starts, and the write oracle (MVP plan, 2.3) compares each action's rows with PHP's before it ships
 
 ## Consequences
 

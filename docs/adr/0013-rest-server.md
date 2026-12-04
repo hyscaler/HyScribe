@@ -5,7 +5,7 @@
 
 ## Context
 
-The block and site editors read and write through the REST API (docs/MVP.md, phase 4). WordPress serves it from `WP_REST_Server`: `rest_api_loaded()` takes any request whose `rest_route` query var is set (from `?rest_route=`, or from the `/wp-json/` rewrite rules under pretty permalinks), authenticates it, matches it against the registered routes, checks the route's arguments against their JSON schemas and calls the endpoint's permission check and callback. About 130 routes in 5 namespaces are registered on a default install, and each route answers in the `view`, `embed` and `edit` contexts differently for each role. The routes arrive over several work packages, and writes wait for phase 2.
+The block and site editors read and write through the REST API (phase 4 of the MVP plan). WordPress serves it from `WP_REST_Server`: `rest_api_loaded()` takes any request whose `rest_route` query var is set (from `?rest_route=`, or from the `/wp-json/` rewrite rules under pretty permalinks), authenticates it, matches it against the registered routes, checks the route's arguments against their JSON schemas and calls the endpoint's permission check and callback. About 130 routes in 5 namespaces are registered on a default install, and each route answers in the `view`, `embed` and `edit` contexts differently for each role. The routes arrive over several work packages, and writes wait for phase 2.
 
 ## Decision
 

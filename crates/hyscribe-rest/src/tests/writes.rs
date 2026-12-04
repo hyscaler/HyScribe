@@ -13,7 +13,7 @@ use hyscribe_render::theme::Theme;
 
 use super::posts::Oracle;
 use super::site;
-use crate::request::{content_type, is_json};
+use crate::request::{content_type, is_json_media_type};
 use crate::*;
 
 /// The default install with the extra posts, as `role` sees it.
@@ -1129,7 +1129,7 @@ fn bodies_are_read_as_php_reads_them() {
     );
 }
 
-/// `get_content_type()` and `wp_is_json_media_type()`.
+/// `get_content_type()`, and `wp_is_json_media_type()` as PHP answers it.
 #[test]
 fn json_types_are_php_s() {
     assert_eq!(content_type(None), None);
@@ -1140,20 +1140,15 @@ fn json_types_are_php_s() {
         Some(&b"text/plain"[..])
     );
     assert_eq!(content_type(Some(b";a/b")).as_deref(), Some(&b";a/b"[..]));
-    for (media, json) in [
-        ("application/json", true),
-        ("x, application/vnd.api+json;", true),
-        ("application/a+b+json+oembed", true),
-        ("application/json+oembed,", true),
-        ("a,application/a-b+json", true),
-        ("application/+json", false),
-        ("xapplication/json", false),
-        ("application/jsonx", false),
-        ("application/a~+json", false),
-        ("text/plain", false),
-    ] {
-        assert_eq!(is_json(media.as_bytes()), json, "{media}");
+    // `reference/json-media/golden.sh`: WordPress 7.1.5's answers.
+    let golden = include_str!("../../tests/golden/json-media.tsv");
+    for row in golden.lines() {
+        let (media, json) = row.split_once('\t').unwrap();
+        let media = hyscribe_testkit::unhex(media);
+        let php = json == "1";
+        assert_eq!(is_json_media_type(&media), php, "{media:?}");
     }
+    assert_eq!(golden.lines().count(), 62);
 }
 
 fn text_value(text: &str) -> Value {

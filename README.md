@@ -42,6 +42,71 @@ PHP2Shell (October 2026) showed that every WordPress site can be compromised thr
 | **Checked against WordPress** | PHP WordPress is the test oracle: pages, REST answers and database writes are compared with what PHP produces |
 | **A way back** | PHP WordPress can read everything HyScribe wrote. A test suite proves it on every release |
 
+## Plugins: the extension SDK
+
+HyScribe runs plugins written in Rust against `hyscribe-sdk` and compiled to sandboxed WebAssembly components. WordPress's PHP plugins never run as they are, and HyScribe supports only a standard WordPress database with no plugins installed. A plugin is a port to this SDK.
+
+What is in the latest release, [v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) with SDK 0.7, and what is merged on the development branch only:
+
+- **WordPress's names:** hooks keep their WordPress names and argument order. `hooks::on_filter` is `add_filter`, `shortcodes::register` is `add_shortcode`, and the rest of the SDK follows the same pattern (`options`, `meta`, `query`, `rest`, `admin`, `assets`, `mail`, `cron` and more). The table is in [docs/EXTENSIONS.md](docs/EXTENSIONS.md)
+- **Deny by default:** a plugin's manifest, `hyscribe.ext.toml`, lists what it asks for, and an administrator approves it on the Plugins screen. Grants cover hooks, options, post types, meta keys, taxonomies, REST namespaces, transients, roles, outbound HTTP hosts, mail, folders for attachments, the client's address, users' profiles and logins, and database tables. A call outside the grants is refused
+- **Limits:** each call and each request has a CPU time budget, and each plugin has a memory limit. A plugin that goes over is stopped and, if it keeps failing, disabled. The defaults and ceilings are in [ADR 0022](docs/adr/0022-extension-host.md)
+- **What a plugin can do:** hook the front end, filter `the_content`, add to the head, register shortcodes, blocks and post types, serve REST routes, add admin pages and settings with the settings API, enqueue scripts and styles, send mail, and read posts, terms, users and options within its grants. It can keep its own database tables, created through a port of `dbDelta()` and used through a guarded `$wpdb` that checks every statement against its grants ([ADR 0025](docs/adr/0025-database-access-for-extensions.md))
+- **Signed packages:** a plugin ships as a `.hyx` package with a signature. `hyscribe plugin install <file>` checks the signature, and `hyscribe plugin install <name>`, `hyscribe plugin update` and `hyscribe plugin delete <id>` work from the hosted registry and the installed folder ([ADR 0024](docs/adr/0024-registry-and-package-signing.md)). On the development branch, extensions also read and write WordPress's options, meta tables and users within their grants
+- **Your licence:** the SDK is Apache-2.0 OR MIT, so a plugin author chooses the plugin's licence. HyScribe itself stays AGPL-3.0-or-later
+
+A plugin that adds a filter and a shortcode, in the shape of the test extension in [crates/hyscribe-ext/guest](crates/hyscribe-ext/guest):
+
+```rust
+#![no_std]
+extern crate alloc;
+use alloc::{format, string::{String, ToString}, vec::Vec};
+use hyscribe_sdk::{Plugin, Value, hooks, shortcodes};
+
+hyscribe_sdk::callbacks! {
+    enum Callback {
+        Content => content,
+        Hello => hello,
+    }
+}
+
+fn content(args: Vec<Value>) -> Result<Value, String> {
+    match args.into_iter().next() {
+        Some(Value::Text(text)) => Ok(Value::Text(format!("{text}<!-- seen -->"))),
+        other => Ok(other.unwrap_or(Value::Null)),
+    }
+}
+
+fn hello(_args: Vec<Value>) -> Result<Value, String> {
+    Ok(Value::Text("<b>Hello</b>".to_string()))
+}
+
+struct Mine;
+
+impl Plugin for Mine {
+    fn init() -> Result<(), String> {
+        hooks::on_filter("the_content", Callback::Content, 10, 1).map_err(|e| format!("{e:?}"))?;
+        shortcodes::register("hello", Callback::Hello).map_err(|e| format!("{e:?}"))
+    }
+    fn activate() -> Result<(), String> { Ok(()) }
+    fn deactivate() -> Result<(), String> { Ok(()) }
+    fn invoke(callback: u32, args: Vec<Value>) -> Result<Value, String> {
+        Callback::invoke(callback, args)
+    }
+}
+
+hyscribe_sdk::plugin!(Mine);
+```
+
+Its manifest names the `the_content` filter under `[hooks] filters` and `hello` under `shortcodes`; [crates/hyscribe-ext/guest/hyscribe.ext.toml](crates/hyscribe-ext/guest/hyscribe.ext.toml) is a complete manifest. Build for the `wasm32-wasip2` target:
+
+```
+rustup target add wasm32-wasip2
+crates/hyscribe-ext/guest/build.sh    # builds the test extension and prints the path of its .wasm
+```
+
+For your own plugin, `cargo build --release --target wasm32-wasip2` on a crate with `crate-type = ["cdylib"]` and a dependency on `hyscribe-sdk` does the same. [docs/EXTENSIONS.md](docs/EXTENSIONS.md) has the manifest, the package format and the SDK surface. The design is in [ADR 0002](docs/adr/0002-wasm-extension-runtime.md), [ADR 0022](docs/adr/0022-extension-host.md), [ADR 0024](docs/adr/0024-registry-and-package-signing.md) and [ADR 0025](docs/adr/0025-database-access-for-extensions.md).
+
 ## What it can do
 
 [v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) (2026-12-03) is the current release; it follows v0.2.0 (2026-12-02) and v0.1.0 (2026-11-26, the first). v0.2.0 added archives for macOS and Windows, a container image, the extension SDK with sandboxed grants and CPU time limits, database access for extensions with their own tables, and uploads up to `UPLOAD_MAX_SIZE`. v0.2.1 supports MySQL 8.4 as MariaDB's equal, with TLS to the database, and shows the toolbar to a logged in user on block themes. On the default WordPress install it drops in against the same database, serves it, writes to it through hs-admin and the REST API with the same checks as PHP, and hands it back to PHP WordPress with no check failing. The acceptance runs are recorded in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).

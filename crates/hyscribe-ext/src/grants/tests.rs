@@ -37,6 +37,8 @@ fn grants() -> Grants {
             write: set(&["shared_log"]),
             personal: true,
         },
+        cookies: set(&[]),
+        plugin_file: None,
     }
 }
 

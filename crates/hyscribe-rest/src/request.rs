@@ -486,25 +486,3 @@ pub(crate) fn is_json(media: &[u8]) -> bool {
         })
     })
 }
-
-/// `array_merge( $first, $second )`: string keys of `second` replace
-/// `first`'s, integer keys are numbered afresh.
-pub(crate) fn array_merge(
-    first: Vec<(Key, Value)>,
-    second: Vec<(Key, Value)>,
-) -> Vec<(Key, Value)> {
-    let mut merged: Vec<(Key, Value)> = Vec::new();
-    let mut next = 0;
-    for (key, value) in first.into_iter().chain(second) {
-        if let Key::Int(_) = key {
-            merged.push((Key::Int(next), value));
-            next += 1;
-            continue;
-        }
-        match merged.iter_mut().find(|(known, _)| *known == key) {
-            Some((_, held)) => *held = value,
-            None => merged.push((key, value)),
-        }
-    }
-    merged
-}

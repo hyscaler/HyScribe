@@ -24,9 +24,11 @@ use hyscribe_sdk::bindings::hyscribe::sdk::query as raw_query;
 use hyscribe_sdk::bindings::hyscribe::sdk::types::ValueKind;
 use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
+use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, db, format,
     hooks, http, i18n, json, meta, options, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
+    urls,
 };
 
 hyscribe_sdk::callbacks! {
@@ -130,6 +132,19 @@ hyscribe_sdk::callbacks! {
         Db => db_round,
         Sql => sql_round,
         Fields => fields_round,
+        BasicsRoute => basics_route,
+        AdminEnqueue => admin_enqueue,
+        AdminHead => admin_head,
+        AdminNotices => admin_notices,
+        AllAdminNotices => all_admin_notices,
+        AdminFooter => admin_footer,
+        ActionLinks => action_links,
+        RowMeta => row_meta,
+        AjaxPing => ajax_ping,
+        AjaxRefuse => ajax_refuse,
+        AjaxEcho => ajax_echo,
+        AjaxNonce => ajax_nonce,
+        AjaxDie => ajax_die,
     }
 }
 
@@ -515,10 +530,162 @@ fn scripts(_: Vec<Value>) -> Answer {
         assets::register(&rtl)?;
         assets::register(&style("ext-print", "css/print.css", &[], None, "print"))?;
         assets::enqueue(AssetKind::Style, "ext-style")?;
-        assets::enqueue(AssetKind::Style, "ext-print")
+        assets::enqueue(AssetKind::Style, "ext-print")?;
+        let url = json::string(&urls::home_url("/", None)?);
+        let data = format!("{{\"url\":{url},\"n\":3,\"on\":true,\"html\":\"&amp; <b>\",\"list\":[1,2]}}");
+        assets::localize("ext-app", "extData", &data)?;
+        register("ext-gone", "js/gone.js", &[], Some("1.0"), false)?;
+        assets::enqueue(script, "ext-gone")?;
+        assets::dequeue(script, "ext-gone")?;
+        assets::deregister(script, "ext-gone")?;
+        assets::dequeue(AssetKind::Style, "ext-print")?;
+        let style = AssetKind::Style;
+        let asked = [
+            (script, "ext-app", "enqueued"),
+            (script, "ext-lib", "enqueued"),
+            (script, "jquery-core", "enqueued"),
+            (script, "ext-gone", "registered"),
+            (script, "ext-app", "registered"),
+            (script, "ext-app", "done"),
+            (style, "ext-style", "enqueued"),
+            (style, "ext-print", "enqueued"),
+            (style, "ext-style-rtl", "registered"),
+        ];
+        let mut is = String::new();
+        for (kind, handle, status) in asked {
+            is.push(if assets::is(kind, handle, status)? { '1' } else { '0' });
+        }
+        assets::add_inline(script, "ext-app", &format!("var extIs = \"{is}\";"), false)
     };
     run().map_err(why)?;
     Ok(Value::Null)
+}
+
+/// Whether the admin hooks are on: `ext_hooks` is `admin` (SDK 0.8).
+fn admin_on() -> bool {
+    switched().as_deref() == Some("admin")
+}
+
+/// `admin_enqueue_scripts`: a stylesheet and a footer script of its own.
+fn admin_enqueue(_: Vec<Value>) -> Answer {
+    if !admin_on() {
+        return Ok(Value::Null);
+    }
+    let asset = |kind, handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: src.into(),
+        deps: deps.iter().map(|dep| (*dep).into()).collect(),
+        version: Some("1.0".into()),
+        placement: placement.into(),
+    };
+    let run = || -> Result<(), SdkError> {
+        assets::register(&asset(AssetKind::Style, "ext-admin", "css/admin.css", &[], "all"))?;
+        assets::enqueue(AssetKind::Style, "ext-admin")?;
+        assets::register(&asset(AssetKind::Script, "ext-admin", "js/admin.js", &["jquery"], "true"))?;
+        assets::enqueue(AssetKind::Script, "ext-admin")
+    };
+    run().map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// Prints `markup` while the admin hooks are on.
+fn admin_print(markup: String) -> Answer {
+    Ok(if admin_on() { Value::Text(markup) } else { Value::Null })
+}
+
+fn admin_head(_: Vec<Value>) -> Answer {
+    let done = hooks::did_action("admin_enqueue_scripts");
+    admin_print(format!("<meta name=\"ext-admin-head\" content=\"{done}\">\n"))
+}
+
+fn admin_notices(_: Vec<Value>) -> Answer {
+    let admin = context::is_admin().map_err(why)?;
+    admin_print(format!("<div class=\"notice notice-info\"><p>HyScribe Test notice, admin {admin}.</p></div>\n"))
+}
+
+fn all_admin_notices(_: Vec<Value>) -> Answer {
+    admin_print("<div class=\"notice\"><p>HyScribe Test, all notices.</p></div>\n".into())
+}
+
+fn admin_footer(_: Vec<Value>) -> Answer {
+    let init = hooks::did_action("admin_init");
+    admin_print(format!("<div id=\"ext-admin-footer\">{init}</div>\n"))
+}
+
+/// `plugin_action_links_{$plugin_file}`: a settings link first.
+fn action_links(args: Vec<Value>) -> Answer {
+    let first = args.into_iter().next().unwrap_or(Value::Null);
+    let (true, Value::Json(links)) = (admin_on(), &first) else {
+        return Ok(first);
+    };
+    let url = urls::admin_url("options-general.php?page=hyscribe-test", None).map_err(why)?;
+    let link = json::string(&format!("<a href=\"{}\">Settings</a>", format::esc_url(&url, None).map_err(why)?));
+    let rest = links.strip_prefix('{').unwrap_or("}");
+    let comma = if rest == "}" { "" } else { "," };
+    Ok(Value::Json(format!("{{\"settings\":{link}{comma}{rest}")))
+}
+
+/// `plugin_row_meta`: a link to the docs on its own row.
+fn row_meta(args: Vec<Value>) -> Answer {
+    let mut args = args.into_iter();
+    let (meta, file) = (args.next().unwrap_or(Value::Null), args.next());
+    let own = urls::plugin_basename().map_err(why)?;
+    match (&meta, file) {
+        (Value::Json(listed), Some(Value::Text(file))) if admin_on() && file == own => {
+            let docs = json::string("<a href=\"https://hyscribe.com/docs/\">Docs</a>");
+            let head = listed.strip_suffix(']').unwrap_or("[");
+            let comma = if head == "[" { "" } else { "," };
+            Ok(Value::Json(format!("{head}{comma}{docs}]")))
+        }
+        _ => Ok(meta),
+    }
+}
+
+/// `wp_ajax_ext_ping`: the form, the user, and whether it is the admin's
+/// Ajax request.
+fn ajax_ping(_: Vec<Value>) -> Answer {
+    let post = superglobals::post().map_err(why)?;
+    let user = auth::current_user();
+    let ajax = context::wp_doing_ajax().map_err(why)?;
+    let admin = context::is_admin().map_err(why)?;
+    let data = format!("{{\"post\":{post},\"user\":{user},\"ajax\":{ajax},\"admin\":{admin}}}");
+    hyscribe_sdk::ajax::wp_send_json_success(Some(&data), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// `wp_ajax_nopriv_ext_ping`: visitors are asked to log in.
+fn ajax_refuse(_: Vec<Value>) -> Answer {
+    let login = urls::wp_login_url("", false).map_err(why)?;
+    let data = json::object(&[("login", &json::string(&login))]);
+    hyscribe_sdk::ajax::wp_send_json_error(Some(&data), Some(401)).map_err(why)?;
+    Ok(Value::Null)
+}
+
+fn ajax_echo(_: Vec<Value>) -> Answer {
+    Ok(Value::Text("pong".into()))
+}
+
+fn ajax_nonce(_: Vec<Value>) -> Answer {
+    if hyscribe_sdk::ajax::check_ajax_referer("wp_rest", None).map_err(why)?.is_some() {
+        hyscribe_sdk::ajax::wp_send_json("{\"ok\":1}", None).map_err(why)?;
+    }
+    Ok(Value::Null)
+}
+
+fn ajax_die(_: Vec<Value>) -> Answer {
+    hyscribe_sdk::ajax::wp_die("Nope", 403).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// User meta of its own, as the PHP plugin writes it on activation.
+fn write_user_meta() -> Result<(), SdkError> {
+    use hyscribe_sdk::users::{add_user_meta, delete_user_meta, update_user_meta};
+    update_user_meta(1, "_ext_note", &"Updated".into())?;
+    add_user_meta(1, "_ext_bio", &"One".into(), false)?;
+    add_user_meta(1, "_ext_bio", &"Two".into(), false)?;
+    add_user_meta(1, "_ext_bio", &"Three".into(), true)?;
+    delete_user_meta(1, "_ext_bio", Some(&"One".into())).map(drop)
 }
 
 /// The head hooks are on while `ext_hooks` is `head`, `title` or `remove`.
@@ -867,6 +1034,21 @@ fn context_classes() -> Vec<String> {
         ("is_rtl", context::is_rtl()),
         ("in_the_loop", context::in_the_loop()),
         ("is_feed", context::is_feed()),
+        ("is_attachment", context::is_attachment()),
+        ("is_date", context::is_date()),
+        ("is_day", context::is_day()),
+        ("is_month", context::is_month()),
+        ("is_year", context::is_year()),
+        ("is_time", context::is_time()),
+        ("is_embed", context::is_embed()),
+        ("is_preview", context::is_preview()),
+        ("is_privacy", context::is_privacy_policy()),
+        ("is_tax", context::is_tax()),
+        ("is_page_template", context::is_page_template()),
+        ("is_admin", context::is_admin()),
+        ("doing_ajax", context::wp_doing_ajax()),
+        ("logged_in", context::is_user_logged_in()),
+        ("is_ssl", context::is_ssl()),
         ("supports_html5", context::current_theme_supports("html5", &[])),
         ("supports_html5_script", context::current_theme_supports("html5", &["script"])),
         ("supports_html5_nope", context::current_theme_supports("html5", &["nope"])),
@@ -963,6 +1145,152 @@ fn context_route(_: Vec<Value>) -> Answer {
     }
     let fields: Vec<(&str, &str)> = answered.iter().map(|(n, v)| (*n, v.as_str())).collect();
     Ok(Value::Json(json::object(&fields)))
+}
+
+/// `GET /basics/<part>`: what SDK 0.8's WordPress basics answer, a group
+/// a request, as the plugin it stands in for answers them.
+fn basics_route(args: Vec<Value>) -> Answer {
+    let fields = match param(request(&args), "part").as_str() {
+        "urls" => basic_urls(),
+        "request" => basic_request(),
+        "context" => basic_context(),
+        "site" => basic_site(),
+        "users" => basic_users(),
+        _ => return Ok(rest::error("ext_part", "No such part.", 404)),
+    };
+    let mut answered = Vec::new();
+    for (name, answer) in fields {
+        answered.push((name, answer.map_err(why)?));
+    }
+    let fields: Vec<(&str, &str)> = answered.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    Ok(Value::Json(json::object(&fields)))
+}
+
+/// A basics group: each name and its answer as JSON.
+type Basics = Vec<(&'static str, Result<String, SdkError>)>;
+
+fn quoted(answer: Result<String, SdkError>) -> Result<String, SdkError> {
+    answer.map(|text| json::string(&text))
+}
+
+fn basic_urls() -> Basics {
+    vec![
+        ("site", quoted(urls::site_url("", None))),
+        ("site_path", quoted(urls::site_url("x.php?a=1", None))),
+        ("site_relative", quoted(urls::site_url("/x/", Some("relative")))),
+        ("site_https", quoted(urls::site_url("x", Some("https")))),
+        ("home_relative", quoted(urls::home_url("/a/", Some("relative")))),
+        ("home_zero", quoted(urls::home_url("0", None))),
+        ("admin", quoted(urls::admin_url("", None))),
+        ("admin_page", quoted(urls::admin_url("options-general.php?page=hyscribe-test", None))),
+        ("admin_ajax", quoted(urls::admin_url("admin-ajax.php", Some("relative")))),
+        ("network_admin", quoted(urls::network_admin_url("edit.php", None))),
+        ("self_admin", quoted(urls::self_admin_url("/profile.php", None))),
+        ("network_site", quoted(urls::network_site_url("x.php", None))),
+        ("network_home", quoted(urls::network_home_url("", None))),
+        ("includes", quoted(urls::includes_url("js/jquery/jquery.js", None))),
+        ("content", quoted(urls::content_url(""))),
+        ("content_path", quoted(urls::content_url("/uploads/x.png"))),
+        ("rest", quoted(urls::rest_url("ext/v1/basics"))),
+        ("plugins", quoted(urls::plugins_url("js/a.js"))),
+        ("plugins_bare", quoted(urls::plugins_url(""))),
+        ("plugin_dir", quoted(urls::plugin_dir_url())),
+        ("basename", quoted(urls::plugin_basename())),
+        ("login", quoted(urls::wp_login_url("", false))),
+        ("login_back", quoted(urls::wp_login_url("http://127.0.0.1:8081/?p=1&x=a b", true))),
+        ("register", quoted(urls::wp_registration_url())),
+        ("lost", quoted(urls::wp_lostpassword_url("/back/"))),
+    ]
+}
+
+/// A cookie's value as JSON, null when it is not set.
+fn cookie_json(name: &str) -> Result<String, SdkError> {
+    let value = superglobals::cookie(name)?;
+    Ok(value.map_or("null".into(), |value| json::string(&String::from_utf8_lossy(&value))))
+}
+
+fn basic_context() -> Basics {
+    let is = |answer: Result<bool, SdkError>| answer.map(|is| is.to_string());
+    let can = |cap: &str, args: &[Value]| Ok(auth::can(cap, args).to_string());
+    vec![
+        ("is_admin", is(context::is_admin())),
+        ("is_blog_admin", is(context::is_blog_admin())),
+        ("network_admin", is(context::is_network_admin())),
+        ("multisite", is(context::is_multisite())),
+        ("doing_ajax", is(context::wp_doing_ajax())),
+        ("doing_cron", is(context::wp_doing_cron())),
+        ("logged_in", is(context::is_user_logged_in())),
+        ("user", Ok(auth::current_user().to_string())),
+        ("edit_posts", can("edit_posts", &[])),
+        ("manage_options", can("manage_options", &[])),
+        ("edit_post_1", can("edit_post", &[Value::Int(1)])),
+        ("is_ssl", is(context::is_ssl())),
+    ]
+}
+
+fn basic_site() -> Basics {
+    let shows = [
+        "name", "description", "wpurl", "url", "charset", "html_type", "language", "text_direction", "rss2_url",
+        "atom_url", "comments_rss2_url", "pingback_url", "stylesheet_url", "stylesheet_directory", "template_url",
+    ];
+    let mut info = Vec::new();
+    for show in shows {
+        match site_info::get_bloginfo(show) {
+            Ok(text) => info.push((show, json::string(&text))),
+            Err(e) => return vec![("info", Err(e))],
+        }
+    }
+    let info: Vec<(&str, &str)> = info.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let option = |name: &str| match options::get(name) {
+        Ok(Some(Value::Text(text))) => Ok(json::string(&text)),
+        Ok(other) => Ok(format!("{other:?}")),
+        Err(e) => Err(e),
+    };
+    let json_of = |value: Result<Value, SdkError>| match value {
+        Ok(Value::Json(json)) => Ok(json),
+        Ok(other) => Ok(format!("{other:?}")),
+        Err(e) => Err(e),
+    };
+    vec![
+        ("info", Ok(json::object(&info))),
+        ("name_display", quoted(site_info::get_bloginfo_display("name"))),
+        ("active", site_info::is_plugin_active("akismet/akismet.php").map(|is| is.to_string())),
+        ("inactive", site_info::is_plugin_inactive("akismet/akismet.php").map(|is| is.to_string())),
+        ("theme", json_of(site_info::wp_get_theme())),
+        ("locale", quoted(context::get_locale())),
+        ("determined", quoted(context::determine_locale())),
+        ("per_page", option("posts_per_page")),
+        ("on_front", option("show_on_front")),
+        ("structure", option("permalink_structure")),
+    ]
+}
+
+fn basic_users() -> Basics {
+    let json_of = |value: Result<Value, SdkError>| match value? {
+        Value::Json(json) => Ok(json),
+        Value::Bool(is) => Ok(is.to_string()),
+        other => Ok(format!("{other:?}")),
+    };
+    let drawn = hyscribe_sdk::users::wp_rand(1, 3).map(|n| (1..=3).contains(&n).to_string());
+    vec![
+        ("current", json_of(hyscribe_sdk::users::wp_get_current_user())),
+        ("id", Ok(hyscribe_sdk::users::get_current_user_id().to_string())),
+        ("by_id", json_of(hyscribe_sdk::users::get_user_by_id(1))),
+        ("by_none", json_of(hyscribe_sdk::users::get_user_by_id(99999))),
+        ("rand", hyscribe_sdk::users::wp_rand(5, 5).map(|n| n.to_string())),
+        ("drawn", drawn),
+    ]
+}
+
+fn basic_request() -> Basics {
+    vec![
+        ("get", superglobals::get()),
+        ("post", superglobals::post()),
+        ("request", superglobals::request()),
+        ("pref", cookie_json("ext_pref")),
+        ("c_1", cookie_json("ext_c_1")),
+        ("is_ssl", context::is_ssl().map(|is| is.to_string())),
+    ]
 }
 
 /// `GET /user-meta/<id>`: the user's `_ext_bio` values as the `meta`
@@ -1106,6 +1434,14 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::server("SERVER_NAME"),
         &superglobals::server("HTTP_HOST"),
         &superglobals::server("HTTPS"),
+        &superglobals::get(),
+        &superglobals::request(),
+        &superglobals::cookie("ext_pref"),
+        &superglobals::cookie("ext_c_9"),
+        &superglobals::cookie("wp-settings-1"),
+        &superglobals::cookie("other"),
+        &context::get("check_admin_referer", &["a".into(), "n".into()]),
+        &context::get("check_ajax_referer", &["a".into(), Value::Bool(false)]),
     ])
 }
 
@@ -2136,6 +2472,13 @@ fn assets_round(_: Vec<Value>) -> Answer {
         &assets::add_data(AssetKind::Style, "fail", "rtl", "replace"),
         &assets::set_script_translations("ext-app", "hyscribe-test", Some("languages")),
         &assets::set_script_translations("fail", "hyscribe-test", None),
+        &assets::localize("ext-app", "extData", "{\"a\":1}"),
+        &assets::localize("ext-app", "1st", "{}"),
+        &assets::localize("ext-app", "extData", "\"text\""),
+        &assets::dequeue(AssetKind::Style, "ext-app"),
+        &assets::deregister(AssetKind::Script, "ext-app"),
+        &assets::is(AssetKind::Script, "ext-a", "registered"),
+        &assets::is(AssetKind::Script, "fail", "enqueued"),
     ])
 }
 
@@ -2461,7 +2804,7 @@ fn routes() -> Result<(), SdkError> {
     );
     let value = r#"{"value":{"type":"string"}}"#;
     let (open, echo) = (Cb::Permission, Cb::Route);
-    let each: [(&str, &[&str], Cb, Cb, &str); 15] = [
+    let each: [(&str, &[&str], Cb, Cb, &str); 16] = [
         ("/items", &["GET", "POST"], open, echo, items),
         ("/items/(?P<id>\\d+)", &["GET"], open, echo, id),
         ("/items/(?P<id>\\d+)", &["DELETE"], Cb::Editor, echo, id),
@@ -2476,6 +2819,7 @@ fn routes() -> Result<(), SdkError> {
         ("/mail", &["POST"], open, Cb::Mailed, "{}"),
         ("/form", &["POST"], open, Cb::Form, "{}"),
         ("/context", &["GET"], open, Cb::ContextRoute, "{}"),
+        ("/basics/(?P<part>[a-z]+)", &["GET", "POST"], open, Cb::BasicsRoute, "{}"),
         ("/user-meta/(?P<id>\\d+)", &["GET"], open, Cb::UserMetaRoute, "{}"),
     ];
     for (path, methods, permission, callback, args) in each {
@@ -2525,6 +2869,28 @@ impl Plugin for Guest {
         }
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;
+        for (hook, callback) in [
+            ("admin_enqueue_scripts", Cb::AdminEnqueue),
+            ("admin_head", Cb::AdminHead),
+            ("admin_notices", Cb::AdminNotices),
+            ("all_admin_notices", Cb::AllAdminNotices),
+            ("admin_footer", Cb::AdminFooter),
+        ] {
+            hooks::on_action(hook, callback, 10, 1).map_err(why)?;
+        }
+        hooks::on_filter("plugin_action_links_hyscribe-test/hyscribe-test.php", Cb::ActionLinks, 10, 1)
+            .map_err(why)?;
+        hooks::on_filter("plugin_row_meta", Cb::RowMeta, 10, 2).map_err(why)?;
+        for (hook, callback) in [
+            ("wp_ajax_ext_ping", Cb::AjaxPing),
+            ("wp_ajax_nopriv_ext_ping", Cb::AjaxRefuse),
+            ("wp_ajax_ext_echo", Cb::AjaxEcho),
+            ("wp_ajax_nopriv_ext_echo", Cb::AjaxEcho),
+            ("wp_ajax_ext_nonce", Cb::AjaxNonce),
+            ("wp_ajax_ext_die", Cb::AjaxDie),
+        ] {
+            hooks::on_action(hook, callback, 10, 1).map_err(why)?;
+        }
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
@@ -2566,6 +2932,7 @@ impl Plugin for Guest {
                         let answered = Value::Text(locales().map_err(why)?);
                         options::add("ext_locale", &answered, None).map(drop).map_err(why)
                     }
+                    Some("usermeta-write") => write_user_meta().map_err(why),
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // A statement first holds what `dbDelta()` would wait on.

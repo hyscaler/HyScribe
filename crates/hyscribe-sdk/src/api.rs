@@ -446,6 +446,29 @@ pub mod assets {
     ) -> Result<bool, SdkError> {
         wit::set_script_translations(handle, domain, path)
     }
+
+    /// `wp_localize_script( $handle, $object_name, $l10n )` (SDK 0.8), `l10n`
+    /// a JSON object: false for a script not registered.
+    pub fn localize(handle: &str, object_name: &str, l10n: &str) -> Result<bool, SdkError> {
+        wit::localize(handle, object_name, l10n)
+    }
+
+    /// `wp_dequeue_script( $handle )` or `wp_dequeue_style()` (SDK 0.8).
+    pub fn dequeue(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        wit::dequeue(kind, handle)
+    }
+
+    /// `wp_deregister_script( $handle )` or `wp_deregister_style()` (SDK
+    /// 0.8) of a handle an extension registered.
+    pub fn deregister(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        wit::deregister(kind, handle)
+    }
+
+    /// `wp_script_is( $handle, $status )` or `wp_style_is()` (SDK 0.8):
+    /// `registered`, `enqueued`, `to_do` or `done`.
+    pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
+        wit::is(kind, handle, status)
+    }
 }
 
 /// `wp_schedule_event()` and friends, for hooks the manifest declares.
@@ -681,6 +704,23 @@ pub mod superglobals {
     /// none for any other name, as `is_uploaded_file()` refuses it.
     pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
         wit::uploaded(tmp_name)
+    }
+
+    /// `wp_unslash( $_GET )` as JSON (SDK 0.8).
+    pub fn get() -> Result<String, SdkError> {
+        wit::get()
+    }
+
+    /// `wp_unslash( $_REQUEST )` as JSON (SDK 0.8): `$_GET` and `$_POST` as
+    /// `array_merge()` joins them.
+    pub fn request() -> Result<String, SdkError> {
+        wit::request()
+    }
+
+    /// `$_COOKIE[ $name ]` (SDK 0.8) of a cookie the manifest's `[request]
+    /// cookies` names, never one of WordPress's own: none when it is not set.
+    pub fn cookie(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::cookie(name)
     }
 }
 
@@ -1166,7 +1206,10 @@ pub mod context {
 
     conditionals! {
         is_front_page, is_home, is_single, is_page, is_archive, is_category, is_tag,
-        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed,
+        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_ssl,
+        is_attachment, is_date, is_day, is_month, is_year, is_time, is_embed, is_preview,
+        is_privacy_policy, is_tax, is_page_template, is_admin, is_blog_admin, is_network_admin,
+        is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in,
     }
 
     /// `current_theme_supports( $feature, ...$args )`.

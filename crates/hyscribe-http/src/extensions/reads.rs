@@ -18,7 +18,7 @@ use crate::admin::object;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
-pub(super) const NAMES: [&str; 12] = [
+pub(super) const NAMES: [&str; 13] = [
     "get_permalink",
     "get_post_field",
     "get_term_link",
@@ -28,6 +28,7 @@ pub(super) const NAMES: [&str; 12] = [
     "get_user_meta",
     "count_user_posts",
     "get_users",
+    "get_user_by",
     "get_the_terms",
     "get_term",
     "get_terms",
@@ -118,6 +119,13 @@ pub(super) fn answer(
             };
             let count = reads.wait(site.db.count_posts(&query));
             Value::String(count.to_string().into_bytes())
+        }
+        // By ID only: the other fields are not served.
+        ("get_user_by", [Value::String(field), id]) if field.eq_ignore_ascii_case(b"id") => {
+            match public_user((site, reads), positive(id)?) {
+                Some(user) => public_profile(&user),
+                None => Value::Bool(false),
+            }
         }
         ("get_users", [Value::Array(asked)]) => {
             let query = user_query(asked, readable)?;

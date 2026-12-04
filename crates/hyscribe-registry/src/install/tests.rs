@@ -342,7 +342,7 @@ async fn updates_check_and_install_the_newest() {
     let check = test.update(Update::Check, allow).await.unwrap();
     assert_eq!(
         check,
-        "hyscribe-test 0.1.0 is installed; 0.2.0 is available (SDK 0.7): `hyscribe plugin update hyscribe-test`\n"
+        "hyscribe-test 0.1.0 is installed; 0.2.0 is available (SDK 0.8): `hyscribe plugin update hyscribe-test`\n"
     );
     let ids = ["hyscribe-test".to_string(), "other".to_string()];
     let updated = test.update(Update::Ids(&ids), allow).await.unwrap_err();
@@ -374,7 +374,7 @@ async fn offers_go_to_the_registry_s_plugins_only() {
     let index = index.unwrap().unwrap();
     let plugins = installed::list(&test.folder.path().join("plugins"));
     let offered = offer(&plugins[0], &index);
-    assert_eq!(offered, Some(&("0.7".to_string(), "0.2.0".to_string())));
+    assert_eq!(offered, Some(&("0.8".to_string(), "0.2.0".to_string())));
     let mut origin = test.origin();
     origin.signer = origin.signer.map(|(_, key)| (Signer::Trusted, key));
     origin::write(&plugins[0].folder, &origin).unwrap();

@@ -115,6 +115,19 @@ pub struct Asset {
     pub placement: String,
 }
 
+/// A call of SDK 0.8's asset helpers (`assets`), its arguments checked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssetCall {
+    /// `wp_localize_script( $handle, $object_name, $l10n )`: answers a boolean.
+    Localize(String, String, Value),
+    /// `wp_dequeue_script()` or `wp_dequeue_style()`.
+    Dequeue(AssetKind, String),
+    /// `wp_deregister_script()` or `wp_deregister_style()`.
+    Deregister(AssetKind, String),
+    /// `wp_script_is( $handle, $status )` or the style's: answers a boolean.
+    Is(AssetKind, String, String),
+}
+
 /// A role's capabilities, each granted or denied (`roles.capability`).
 pub type Caps = Vec<(String, bool)>;
 
@@ -144,8 +157,15 @@ pub struct Superglobals {
     /// `$_SERVER`'s `REMOTE_ADDR`, `HTTP_USER_AGENT`, `HTTP_REFERER`,
     /// `SERVER_NAME`, `HTTP_HOST` and `HTTPS`, those that are set.
     pub server: Vec<(String, Vec<u8>)>,
+    /// `wp_unslash( $_GET )` (SDK 0.8).
+    pub get: Value,
     /// `wp_unslash( $_POST )`.
     pub post: Value,
+    /// `wp_unslash( $_REQUEST )`: `$_GET` and `$_POST` as `array_merge()`
+    /// joins them (SDK 0.8).
+    pub request: Value,
+    /// `$_COOKIE`, each name's first value, both decoded (SDK 0.8).
+    pub cookies: Vec<(Vec<u8>, Vec<u8>)>,
     /// `$_FILES`.
     pub files: Value,
 }
@@ -411,6 +431,8 @@ pub trait Site: Send + Sync {
         handle: &str,
         data: (&str, &str),
     ) -> Result<bool, String>;
+    /// An asset helper of SDK 0.8, answered as a PHP value.
+    fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
     fn set_script_translations(
         &self,

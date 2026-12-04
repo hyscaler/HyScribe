@@ -443,6 +443,19 @@ impl Site for TestSite {
         Ok(true)
     }
 
+    /// Notes the helper; `wp_script_is()` is true for `ext-a`, a handle
+    /// named `fail` fails.
+    fn asset_call(&self, call: &hyscribe_ext::AssetCall) -> Result<Value, String> {
+        self.note(format!("asset {call:?}"));
+        match call {
+            hyscribe_ext::AssetCall::Is(_, handle, _) => {
+                fails(handle)?;
+                Ok(Value::Bool(handle == "ext-a"))
+            }
+            _ => Ok(Value::Bool(true)),
+        }
+    }
+
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String> {
         self.note(format!("theme {stylesheet} {call:?}"));
         let bytes = Value::String(vec![0xff]);
@@ -751,7 +764,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.7",
+            sdk: "0.8",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -820,7 +833,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 77);
+    assert_eq!(extension.hooks().len(), 90);
     assert_eq!(
         extension.hooks().get(64),
         Some(&Hook {
@@ -870,6 +883,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/mail",
             "/ext/v1/form",
             "/ext/v1/context",
+            "/ext/v1/basics/(?P<part>[a-z]+)",
             "/ext/v1/user-meta/(?P<id>\\d+)",
         ]
     );
@@ -1129,6 +1143,11 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
         failed,
         "Ok(true)",
         failed,
+        "Ok(true)",
+        r#"Err(SdkError::Invalid("1st is not a JavaScript name"))"#,
+        r#"Err(SdkError::Invalid("$l10n is a JSON object or array"))"#,
+        "Ok(()) Ok(()) Ok(true)",
+        failed,
     ];
     assert_eq!(round(&request, "ext_assets"), assets.join(" "));
     let logged = site.logged();
@@ -1262,7 +1281,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 15);
+    assert_eq!(routes.len(), 16);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
@@ -1403,7 +1422,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1414,7 +1433,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1457,7 +1476,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     let off = [
         init,
         init,
-        &denied(front),
+        &denied("parse_request or template_redirect or wp_ajax_*"),
         &denied(front),
         &denied("template_redirect"),
     ];
@@ -1746,7 +1765,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1785,7 +1804,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1819,7 +1838,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -1833,7 +1852,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.7.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.8.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -1880,7 +1899,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.7.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.8.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
@@ -2023,7 +2042,17 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
             ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
             ("HTTP_HOST".into(), b"a.test:8080".to_vec()),
         ],
+        get: Value::Array(vec![(key("g"), text("1"))]),
         post: Value::Array(vec![(key("a"), text("it's"))]),
+        request: Value::Array(vec![
+            (key("g"), text("1")),
+            (key("a"), text("it's")),
+            (key("n"), text("nonce-a")),
+        ]),
+        cookies: vec![
+            (b"ext_pref".to_vec(), b"dark".to_vec()),
+            (b"wp-settings-1".to_vec(), b"x".to_vec()),
+        ],
         files: Value::Array(vec![(key("f"), file)]),
     });
     let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
@@ -2039,6 +2068,13 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         "Ok(None)".into(),
         bytes("a.test:8080"),
         "Ok(None)".into(),
+        r#"Ok("{\"g\":\"1\"}")"#.into(),
+        r#"Ok("{\"g\":\"1\",\"a\":\"it's\",\"n\":\"nonce-a\"}")"#.into(),
+        bytes("dark"),
+        "Ok(None)".into(),
+        r#"Err(SdkError::Denied("cookie wp-settings-1 is not in the manifest's [request] cookies"))"#.into(),
+        r#"Err(SdkError::Denied("cookie other is not in the manifest's [request] cookies"))"#.into(),
+        "Ok(Int(1)) Ok(Bool(false))".into(),
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
@@ -2069,8 +2105,8 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None)",
-        expected[3], expected[6]
+        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false))",
+        expected[3], expected[6], expected[15], expected[16]
     );
     assert_eq!(round(&request, "ext_superglobals"), expected);
     *held(&site.superglobals) = Arc::new(Superglobals {
@@ -2098,11 +2134,12 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
             client: false,
+            cookies: std::collections::BTreeSet::new(),
             ..grants()
         },
         limits: Limits::default(),
@@ -2114,6 +2151,11 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let denied = r#"Err(SdkError::Denied("[request] client is not in the manifest"))"#;
     let invalid = r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#;
     let hello = format!("Some({:?})", b"hello");
+    let cookie = |name: &str| {
+        format!(
+            "Err(SdkError::Denied(\"cookie {name} is not in the manifest's [request] cookies\"))"
+        )
+    };
     let expected = [
         denied,
         denied,
@@ -2126,6 +2168,13 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         denied,
         denied,
         denied,
+        r#"Ok("null")"#,
+        r#"Ok("null")"#,
+        &cookie("ext_pref"),
+        &cookie("ext_c_9"),
+        &cookie("wp-settings-1"),
+        &cookie("other"),
+        "Ok(Bool(false)) Ok(Bool(false))",
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     Ok(())
@@ -2137,7 +2186,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants,

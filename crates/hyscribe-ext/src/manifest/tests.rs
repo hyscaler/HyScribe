@@ -25,7 +25,7 @@ fn reads_the_test_extensions_manifest() {
     assert_eq!(manifest.kind, Kind::Plugin);
     assert_eq!(manifest.id, "hyscribe-test");
     assert_eq!(manifest.version, "0.1.0");
-    assert_eq!(manifest.sdk, "0.7");
+    assert_eq!(manifest.sdk, "0.8");
     assert_eq!(
         manifest.replaces.as_deref(),
         Some("hyscribe-test/hyscribe-test.php")
@@ -48,7 +48,11 @@ fn reads_the_test_extensions_manifest() {
 #[test]
 fn the_smallest_manifest_grants_nothing() {
     let manifest = Manifest::parse(plugin("").as_bytes()).unwrap();
-    assert_eq!(manifest.grants, Grants::default());
+    let own = Grants {
+        plugin_file: Some("demo/demo.php".into()),
+        ..Grants::default()
+    };
+    assert_eq!(manifest.grants, own);
     assert_eq!(manifest.description, "");
     assert_eq!(manifest.replaces_versions, None);
     assert_eq!(manifest.compatibility, None);
@@ -108,7 +112,7 @@ fn refuses_what_the_format_does_not_allow() {
             "version must be a valid",
         ),
         (
-            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.8'\n",
+            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.9'\n",
             "sdk must be",
         ),
     ];

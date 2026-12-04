@@ -11,7 +11,7 @@ use hyscribe_ext::installed::APPROVED;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
-use hyscribe_write::options::{Autoload, Meta, update_metadata, update_option};
+use hyscribe_write::options::{Autoload, Meta, delete_option, update_metadata, update_option};
 
 use super::super::handler;
 use super::super::tests::unread::Unread;
@@ -251,6 +251,24 @@ async fn an_activation_signing_stores_the_secret_key_as_php() {
     let hash = (&[][..], None, Some("hash"));
     let activate = (b"activate".as_slice(), "activate");
     case(&writer, "activate-hash", hash, activate, Some(dir.path())).await;
+}
+
+/// An activation writing user meta of its own (SDK 0.8) writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_writes_user_meta_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let usermeta = (&[][..], None, Some("usermeta-write"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-usermeta",
+        usermeta,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
 }
 
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
@@ -1272,10 +1290,11 @@ async fn the_extension_s_admin_pages_are_php_s() {
     for asked_as in ["administrator", "editor"] {
         crate::admin::media::tests::as_role(&config, asked_as).await;
         for line in golden.lines() {
-            let [_, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..]
+            else {
                 panic!("{line}");
             };
-            if role != asked_as {
+            if role != asked_as || variant != "x14page" {
                 continue;
             }
             seen += 1;
@@ -1289,6 +1308,30 @@ async fn the_extension_s_admin_pages_are_php_s() {
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
     assert_eq!(seen, 10);
+    // The admin hooks (SDK 0.8): its head, notices, footer, assets and
+    // the Plugins screen's links, on its page and core's screens.
+    let mut write = writer.begin().await.unwrap();
+    let admin = Value::String(b"admin".to_vec());
+    update_option(&mut write, "ext_hooks", &admin, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    for line in golden.lines().filter(|line| line.starts_with("x28admin\t")) {
+        let [_, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{path}");
+        same(&compared(&php), &compared(&page_of(response).await), path);
+        seen += 1;
+    }
+    assert_eq!(seen, 13);
+    let mut write = writer.begin().await.unwrap();
+    delete_option(&mut write, "ext_hooks").await.unwrap();
+    write.commit().await.unwrap();
     // A page no active extension has, and one asked with more, are not served.
     for asked in [
         "/hs-admin/admin?page=nope",
@@ -1375,7 +1418,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
     let golden = include_str!("../../../../../hyscribe-rest/tests/golden/extension.tsv");
     let mut seen = 0;
     for case in hyscribe_testkit::rest_cases(golden) {
-        if case.flag("pretty") {
+        if case.flag("pretty") || basics(&case) {
             continue;
         }
         let visitor = case.who == "visitor";
@@ -1486,6 +1529,67 @@ async fn the_extension_s_rest_routes_are_php_s() {
     );
 }
 
+/// Whether `case` is of SDK 0.8's basics: its REST groups and its Ajax
+/// actions, which answer for each role's own user.
+fn basics(case: &hyscribe_testkit::RestCase) -> bool {
+    case.target.contains("/ext/v1/basics/") || case.target.contains("/admin-ajax.php")
+}
+
+/// `case` as `who` logs in with `cookies`, sending their `nonce`, as the
+/// oracle was asked: PHP's status, headers and body, the site's URLs under
+/// hs-admin's and the login screen's paths.
+async fn basics_are_php_s(
+    site: &std::sync::Arc<crate::Site>,
+    case: &hyscribe_testkit::RestCase,
+    (cookies, nonce): (&str, &str),
+) {
+    let target = case.target.replace("%nonce%", nonce);
+    let mut request = axum::http::Request::builder()
+        .method(case.method.as_str())
+        .uri(&target)
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+    if !cookies.is_empty() {
+        request = request
+            .header(axum::http::header::COOKIE, cookies)
+            .header("x-wp-nonce", nonce);
+    }
+    let flags = [
+        ("form", "content-type", "application/x-www-form-urlencoded"),
+        (
+            "cookie",
+            "cookie",
+            "ext_pref=dark%20blue; ext_c_1=it%27s; wp-settings-1=x",
+        ),
+    ];
+    for (flag, name, value) in flags {
+        if case.flag(flag) {
+            request = request.header(name, value);
+        }
+    }
+    let body = axum::body::Body::from(case.sent.clone());
+    let response =
+        tower::ServiceExt::oneshot(crate::live(site.clone()), request.body(body).unwrap());
+    let response = response.await.unwrap();
+    let what = format!("{} {} {}", case.who, case.method, case.target);
+    assert_eq!(response.status().as_u16(), case.status, "{what}");
+    let headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.to_string(),
+                value.to_str().unwrap().replace(nonce, "%nonce%"),
+            )
+        })
+        .collect();
+    let mut php = case.headers.clone();
+    php.sort();
+    assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
+    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(case.body.clone()).unwrap());
+    assert_eq!(crate::admin::tests::page_of(response).await, php, "{what}");
+}
+
 /// What the user-meta route answers for a user hidden from the reader.
 const NO_VALUES: &str = r#"{"values":[]}"#;
 
@@ -1586,6 +1690,14 @@ async fn user_meta_follows_the_visitor_rule() {
     }
     let golden = include_str!("../../../../../hyscribe-rest/tests/golden/extension.tsv");
     let cases = hyscribe_testkit::rest_cases(golden);
+    let replayed = cases.iter().filter(|case| basics(case));
+    let mut count = 0;
+    for case in replayed {
+        let (_, cookies, nonce) = &who[case.who.as_str()];
+        basics_are_php_s(&site, case, (cookies, nonce)).await;
+        count += 1;
+    }
+    assert_eq!(count, 6 * 7 + 1 + 27);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))

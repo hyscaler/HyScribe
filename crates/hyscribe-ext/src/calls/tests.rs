@@ -332,3 +332,63 @@ fn a_round_trip_failure_is_invalid() {
         SdkError::Invalid("the statement did not print as it was checked".into())
     );
 }
+
+/// The plugin's own file and folder: a theme has none, and no other
+/// plugin's can be named.
+#[test]
+fn the_own_package_names_only_its_own_file() {
+    let store = in_init();
+    let theme = own_package(store.data(), "plugin_basename", Vec::new());
+    let none = "a theme has no plugin file for plugin_basename";
+    assert_eq!(theme, Err(SdkError::Invalid(none.into())));
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        plugin_file: Some("ext/main.php".into()),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let own = |name: &str, args: Vec<Value>| own_package(store.data(), name, args);
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    assert_eq!(own("plugin_basename", Vec::new()), Ok(text("ext/main.php")));
+    let folder = text("/wp-content/plugins/ext/");
+    assert_eq!(own("plugin_dir_path", Vec::new()), Ok(folder));
+    let other = own("plugins_url", vec![text("a.js"), text("other/x.php")]);
+    let only = "plugins_url takes its path only";
+    assert_eq!(other, Err(SdkError::Invalid(only.into())));
+    let failed = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(own("plugin_dir_url", Vec::new()), failed);
+    assert!(own("plugins_url", vec![text("a.js")]).is_err());
+}
+
+/// `add_query_arg()` and `remove_query_arg()` answer as PHP does
+/// (`reference/sdk/helpers-golden.php`), with the arguments it gives them.
+#[test]
+fn query_args_answer_as_php() {
+    use crate::value::Kind;
+    let store = in_init();
+    let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    let lifted = |kind, text: &str| (kind, 0, 0.0, text.to_string());
+    let golden = include_str!("../../../hyscribe-sdk/tests/golden/helpers.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [function, input, output] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let args = match function {
+            "add_query_arg" => r#"{"c":"x y","b":false,"n":"1"}"#,
+            "remove_query_arg" => r#"["c","d"]"#,
+            _ => continue,
+        };
+        let args = vec![lifted(Kind::Json, args), lifted(Kind::Text, &unhex(input))];
+        let answer = context_get(store.data(), function.into(), args);
+        assert_eq!(
+            answer,
+            Ok(Value::String(hyscribe_testkit::unhex(output))),
+            "{line}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 6);
+}

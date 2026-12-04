@@ -569,6 +569,45 @@ pub mod assets {
             true
         })
     }
+
+    /// Keeps the call in `localized`: true for a handle registered.
+    pub fn localize(handle: &str, name: &str, l10n: &str) -> Result<bool, SdkError> {
+        live("assets.localize", |state| {
+            state
+                .localized
+                .push((handle.into(), name.into(), l10n.into()));
+            state.assets.iter().any(|asset| asset.handle == handle)
+        })
+    }
+
+    pub fn dequeue(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        live("assets.dequeue", |state| {
+            state
+                .enqueued
+                .retain(|queued| *queued != (kind, handle.into()));
+        })
+    }
+
+    pub fn deregister(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        live("assets.deregister", |state| {
+            state
+                .assets
+                .retain(|asset| (asset.kind, asset.handle.as_str()) != (kind, handle));
+        })
+    }
+
+    /// `registered` and `enqueued` from what the plugin registered and
+    /// enqueued; any other status is not.
+    pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
+        live("assets.is", |state| match status {
+            "registered" => state
+                .assets
+                .iter()
+                .any(|a| (a.kind, a.handle.as_str()) == (kind, handle)),
+            "enqueued" => state.enqueued.contains(&(kind, handle.into())),
+            _ => false,
+        })
+    }
 }
 
 pub mod cron {
@@ -1336,6 +1375,20 @@ pub mod superglobals {
 
     pub fn files() -> Result<String, SdkError> {
         live("superglobals.files", |state| state.files.clone())
+    }
+
+    pub fn get() -> Result<String, SdkError> {
+        live("superglobals.get", |state| state.get.clone())
+    }
+
+    pub fn request() -> Result<String, SdkError> {
+        live("superglobals.request", |state| state.request.clone())
+    }
+
+    pub fn cookie(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        live("superglobals.cookie", |state| {
+            state.cookies.get(name).cloned()
+        })
     }
 
     pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {

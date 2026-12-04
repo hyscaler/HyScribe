@@ -26,6 +26,7 @@ mod sidebars;
 mod tags;
 
 pub use sidebars::Sidebar;
+pub use tags::get_bloginfo;
 
 /// A tag this host does not serve, or arguments it does not port.
 #[derive(Debug, PartialEq, Eq)]

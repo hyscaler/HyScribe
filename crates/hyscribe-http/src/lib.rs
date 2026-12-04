@@ -1201,9 +1201,11 @@ async fn page(
     // over the request's superglobals; a form posted to a page it handles is then served as a GET.
     if let Some(running) = &site.running {
         let read = (&headers, &body, peer);
-        running
-            .superglobals
-            .set(extensions::superglobals(&site, read, post));
+        running.superglobals.set(extensions::superglobals(
+            &site,
+            read,
+            (original.query().unwrap_or_default(), post),
+        ));
     }
     front::set_query_vars(&site, &query);
     let local = original.path();
@@ -1226,6 +1228,7 @@ async fn page(
     // The front end lists no users to anyone, but a user reads their own meta.
     if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
         running.viewer.log_in(viewer.seen.user, false);
+        running.viewer.session(&viewer.token);
     }
     let status = error_status(&query);
     if let Some(status) = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503)) {

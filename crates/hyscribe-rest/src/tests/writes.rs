@@ -13,7 +13,7 @@ use hyscribe_render::theme::Theme;
 
 use super::posts::Oracle;
 use super::site;
-use crate::request::{array_merge, content_type, is_json};
+use crate::request::{content_type, is_json};
 use crate::*;
 
 /// The default install with the extra posts, as `role` sees it.
@@ -1154,22 +1154,6 @@ fn json_types_are_php_s() {
     ] {
         assert_eq!(is_json(media.as_bytes()), json, "{media}");
     }
-}
-
-/// `array_merge()`: integer keys numbered afresh, string keys replaced.
-#[test]
-fn arrays_merge_as_php_merges_them() {
-    let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    let merged = array_merge(
-        vec![(Key::Int(5), Value::Int(1)), (key("a"), Value::Int(2))],
-        vec![(key("a"), Value::Int(3)), (Key::Int(5), Value::Int(4))],
-    );
-    let expected = vec![
-        (Key::Int(0), Value::Int(1)),
-        (key("a"), Value::Int(3)),
-        (Key::Int(1), Value::Int(4)),
-    ];
-    assert_eq!(merged, expected);
 }
 
 fn text_value(text: &str) -> Value {

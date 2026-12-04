@@ -17,7 +17,7 @@ fn loaded_with(grants: Grants, exports: impl FnOnce(&mut Extension)) -> Result<L
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let mut extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants,

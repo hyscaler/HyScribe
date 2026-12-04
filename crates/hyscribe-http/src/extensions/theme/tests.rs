@@ -2652,6 +2652,7 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
     let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into()));
     let in_blocks = format!("{:?}", Err::<Value, String>(IN_BLOCKS.into()));
     let no_page = format!("{:?}", Err::<Value, String>(NO_PAGE.into()));
+    let no_site = format!("{:?}", Err::<Value, String>(NO_SITE.into()));
     let avatar = "https://secure.gravatar.com/avatar/3ced7b04cb8af8aad8864056a4efbb62ed3ad5fc5e56a89b8e55928a6cfe9ab5";
     let email = "https://secure.gravatar.com/avatar/72497f475e4f76d0b28f57c73a084ece576d170874eba3ee2609d9afe4b71aab?s=96&d=mm&r=g";
     let hash = "d7e674056907c8ace2f2b8968f92711c";
@@ -2663,10 +2664,11 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         "true",
         "false",
         "1",
-        &unserved,
+        // `is_admin()` answers anywhere (SDK 0.8); `get_bloginfo()` needs the site.
+        "false",
         "false",
         &unserved,
-        &unserved,
+        &no_site,
         "Welcome to WordPress. This is your first post. Edit or delete it, then start writing!",
         &unserved,
         &unserved,

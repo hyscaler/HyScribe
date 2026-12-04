@@ -610,7 +610,8 @@ fn body_params(request: &Request, method: &str) -> (Json, Entries) {
         .is_none_or(|kind| kind == b"application/x-www-form-urlencoded");
     let mut post = request.post.to_vec();
     if method != "POST" && !empty && form {
-        post = request::array_merge(entries(hyscribe_phpser::parse_str(request.body)), post);
+        post =
+            hyscribe_phpser::array_merge(entries(hyscribe_phpser::parse_str(request.body)), post);
     }
     (json, post)
 }

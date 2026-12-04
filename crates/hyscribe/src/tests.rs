@@ -1986,3 +1986,5 @@ fn registry_flags_are_read() {
     .allow(false);
     assert!(!(none.downgrade || none.new_grants || none.replace_local));
 }
+
+mod cache;

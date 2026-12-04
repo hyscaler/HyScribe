@@ -707,12 +707,13 @@ fn options(db: &hyscribe_config::Database) -> MySqlConnectOptions {
 /// really write (`reference/default-install/db.sh` makes it).
 pub async fn load_default_install(db: &hyscribe_config::Database) -> Result<(), sqlx::Error> {
     let dump = include_str!("../../../fixtures/default-install/7.1.3/database.sql");
-    outside_writer(db, portable(dump)).await
+    run_sql(db, portable(dump)).await
 }
 
 /// Runs `sql` on `db` as HyScribe's writer never would, then empties the
-/// object cache of `db`'s site, also after a failure, as part may have run.
-async fn outside_writer(db: &hyscribe_config::Database, sql: String) -> Result<(), sqlx::Error> {
+/// object cache of `db`'s site, also after a failure, as part may have run:
+/// how a test changes the database itself.
+pub async fn run_sql(db: &hyscribe_config::Database, sql: String) -> Result<(), sqlx::Error> {
     let ran = match MySqlConnection::connect_with(&options(db)).await {
         Ok(mut conn) => {
             sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
@@ -750,7 +751,7 @@ pub async fn load_theme_test_data(
     dump: &str,
 ) -> Result<(), sqlx::Error> {
     let ties = include_str!("../../../reference/pages/ttd-ties.sql");
-    outside_writer(db, portable(&[dump, ties].concat())).await
+    run_sql(db, portable(&[dump, ties].concat())).await
 }
 
 /// The Theme Test Data in `db` with its RSS blocks reading the test site of
@@ -758,7 +759,7 @@ pub async fn load_theme_test_data(
 /// page goldens of `reference/pages/golden.sh ttd` are recorded over it.
 pub async fn point_feeds_at_test_site(db: &hyscribe_config::Database) -> Result<(), sqlx::Error> {
     let feeds = include_str!("../../../reference/pages/ttd-feeds.sql");
-    outside_writer(db, feeds.to_string()).await
+    run_sql(db, feeds.to_string()).await
 }
 
 #[cfg(test)]

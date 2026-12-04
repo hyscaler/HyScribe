@@ -175,7 +175,7 @@ async fn a_read_overtaken_by_a_commit_is_not_kept() {
         sql
     };
     let key = || Key::new(&read().text, &read().binds);
-    let before = db.site.generation(tables);
+    let before = db.site.before(tables);
     let old = db.fetch(read()).await.unwrap();
     let mut write = writer.begin().await.unwrap();
     write.update_option("blogname", b"v1").await.unwrap();
@@ -184,7 +184,7 @@ async fn a_read_overtaken_by_a_commit_is_not_kept() {
     assert!(db.site.lookup(&key(), tables).is_none());
     assert_eq!(blogname(&db).await, 1);
 
-    let before = db.site.generation(tables);
+    let before = db.site.before(tables);
     let mut write = writer.begin().await.unwrap();
     write.update_option("blogname", b"v2").await.unwrap();
     let late = db.fetch(read()).await.unwrap();

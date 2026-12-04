@@ -249,6 +249,9 @@ jobs:
       HYSCRIBE_DB_CONTAINER: ci-mysql-${{ matrix.shard }}-db-${{ github.run_id }}
       HYSCRIBE_REF_NETWORK: ci-mysql-${{ matrix.shard }}-ref-${{ github.run_id }}
       HYSCRIBE_DB_ENGINE: mysql
+      # The object cache on (ADR 0026), so a test that changes the database
+      # without the writer and without a flush fails here.
+      OBJECT_CACHE: "on"
       HYSCRIBE_DB_PORT: ${{ matrix.port }}
       HYSCRIBE_TEST_DB_PORT: ${{ matrix.port }}
       HYSCRIBE_CI_FIXTURES: ${{ vars.HYSCRIBE_CI_FIXTURES }}

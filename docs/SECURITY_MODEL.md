@@ -36,7 +36,7 @@ Data compatibility is never traded away, because it is what makes switching back
 | Supply chain attacker | Poisoned dependency or release | `cargo-deny`, `cargo-audit`, `cargo-vet`, locked dependencies, reproducible builds, signed artifacts and provenance |
 | Local user on the server | Read secrets | `.env` permission checks, refusal to run as root, no secrets in logs |
 
-A threat model update is part of each milestone's exit (see [ROADMAP.md](ROADMAP.md)).
+The threat model below is kept in step with the code that exists (see [ROADMAP.md](ROADMAP.md) for what is built).
 
 ### Code in place (M1, 2026-10-27)
 

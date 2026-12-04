@@ -1405,7 +1405,7 @@ ADR 0023 was accepted as proposed: askama templates compiled into each theme's c
 
 ## 2026-11-13: The MVP roadmap
 
-- [docs/MVP.md](docs/MVP.md) defines the MVP as replacing PHP WordPress for a default install day to day, and plans it in nine phases of work packages, with what can be built side by side and the decisions each phase needs
+- The MVP plan defines the MVP as replacing PHP WordPress for a default install day to day, and plans it in nine phases of work packages, with what can be built side by side and the decisions each phase needs
 
 ## 2026-11-13: The profile
 

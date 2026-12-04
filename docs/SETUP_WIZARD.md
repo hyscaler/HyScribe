@@ -2,7 +2,7 @@
 
 ## User experience
 
-The wizard runs on the first start of the binary (see [DEPLOYMENT.md](DEPLOYMENT.md)). By default it runs in the browser behind a one-time access secret; the same steps are available in the terminal. The session below is the planned flow, with the compatibility scan (M2), not built yet; "Built so far" below says what runs today, and "A new site" shows its flow:
+The wizard runs on the first start of the binary (see [DEPLOYMENT.md](DEPLOYMENT.md)). By default it runs in the browser behind a one-time access secret; the same steps are available in the terminal. The session below is the full flow, with the compatibility scan, which is not built; "Built so far" below says what runs today, and "A new site" shows its flow:
 
 ```
 $ ./hyscribe service start

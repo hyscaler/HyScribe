@@ -37,7 +37,7 @@ Rust drop-in replacement for WordPress. The MVP is met and releases are publishe
 - PHP WordPress is the test oracle: behaviour claims need a differential or golden test
 - **Full test coverage** (ADR 0007, docs/TESTING.md): every change ships with tests in the same commit; 100% line and region coverage, coverage never decreases, no surviving mutants in changed code; a bug fix starts with a failing test; exclusions only with a reason in `coverage-exclusions.md`
 - Architectural choices get an ADR in `docs/adr/`
-- License is AGPL-3.0-or-later: every source file starts with `// SPDX-License-Identifier: AGPL-3.0-or-later` (the extension SDK crates, when they exist: `Apache-2.0 OR MIT`); never port GPLv2-only or non-GPL code (ADR 0004)
+- License is AGPL-3.0-or-later: every source file starts with `// SPDX-License-Identifier: AGPL-3.0-or-later` (the extension SDK crates, when they exist: `Apache-2.0 OR MIT`); port only code that is GPL-2.0-or-later (a plugin or theme whose readme or header declares "GPLv2 or later" counts, even when a code notice names version 2 alone), a later GPL, or a compatible licence; never GPL-2.0-only by every statement, unlicensed or non-free code (ADR 0004 and its 2026-12-04 amendment)
 - Supported WordPress range starts at 7.0
 - Deployment is a single self-contained binary from a `tar.gz`, running itself as a service (ADR 0005). Never add a runtime dependency other than the database; Docker is optional only
 - Everything an installation writes stays inside the `hyscribe/` folder in plainly named subfolders (`plugins/<slug>`, `themes/<slug>`, `uploads/`, `logs/` and so on, see docs/DEPLOYMENT.md); public URLs keep their `/wp-content/...` paths

@@ -59,3 +59,10 @@ This analysis is engineering guidance, not legal advice.
 - The files are served to the browser as they are, with their notices and licence file; nothing of them is ported into or linked with HyScribe's own code
 - This is the reading HyScribe follows
 
+## Amendment: a declared "GPLv2 or later" is enough (2026-12-04)
+
+- Some plugins state their licence twice and disagree: the readme or the plugin header declares "GPLv2 or later" while a notice in the code names GPL version 2 alone (the first case: Maintenance 4.33, whose `readme.txt` says "GPLv2 or later" and whose `maintenance.php` notice says version 2)
+- Decision: a plugin or theme whose readme or header declares "GPLv2 or later" (or GPL-2.0-or-later) is treated as GPL-2.0-or-later and may be ported, even when a code notice names version 2 alone. The author's own declaration of the plugin's licence is taken as the grant of later versions
+- A port records both statements and the SHA-256 of the archive it was made from, beside the licence fields it already records
+- Code that is GPL-2.0-only by every statement it makes, unlicensed code and non-free code are still not ported
+

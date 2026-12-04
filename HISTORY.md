@@ -2,7 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-05: v0.2.2
+## 2026-12-04: A declared "GPLv2 or later" is enough to port
+
+- A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)
+
+## 2026-12-04: v0.2.2
 
 - The 0.2.2 security release, from `main` on the owner's word. Since 0.2.1: HyScribe serves and is checked against WordPress 7.1.5, with the escaping, parsing, authorization and sanitizing fixes of WordPress 7.1.4 and 7.1.5 ported (advisory GHSA-43p3-9665-7qpx); a password hash whose bcrypt cost is not two digits is rehashed at login; extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow; the comment form greets a logged in user (issue #3)
 

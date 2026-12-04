@@ -1638,10 +1638,23 @@ fn host_helpers_are_the_host_s() {
 #[test]
 fn nonce_helpers_use_the_current_user_s_nonces() {
     let host = host();
-    let field = crate::wp::wp_nonce_field("save", "_wpnonce");
+    let field = crate::wp::wp_nonce_field("save", "_wpnonce", false);
     let expected =
         "<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"nonce-save\" />";
-    assert_eq!(field, expected);
+    assert_eq!(field, Ok(expected.into()));
+    let removed = "remove_query_arg[Json(\"[\\\"_wp_http_referer\\\"]\"), Text(\"/x?a=1\")]";
+    host.state(|state| {
+        state
+            .server
+            .insert("REQUEST_URI".into(), Some(b"/x?a=1".to_vec()));
+        state.values.insert(removed.into(), Value::from("/x?a=1"));
+        state
+            .values
+            .insert("esc_url[Text(\"/x?a=1\")]".into(), Value::from("/x?a=1"));
+    });
+    let referer = "<input type=\"hidden\" name=\"_wp_http_referer\" value=\"/x?a=1\" />";
+    let with = crate::wp::wp_nonce_field("save", "_wpnonce", true);
+    assert_eq!(with, Ok(alloc::format!("{expected}{referer}")));
     let added =
         "add_query_arg[Json(\"{\\\"_wpnonce\\\":\\\"nonce-go\\\"}\"), Text(\"/x?a=1&b=2\")]";
     let checked = "check_admin_referer[Text(\"go\"), Text(\"_wpnonce\")]";

@@ -116,12 +116,28 @@ pub fn wp_nonce_url(url: &str, action: &str, name: &str) -> Result<String, SdkEr
     Ok(crate::format::esc_html(&url))
 }
 
-/// `wp_nonce_field( $action, $name, false )`: the hidden field of the
-/// current user's nonce, without the referer's.
-pub fn wp_nonce_field(action: &str, name: &str) -> String {
+/// `wp_nonce_field( $action, $name, $referer, false )`: the hidden field of
+/// the current user's nonce, then with `referer` [`wp_referer_field`]'s.
+pub fn wp_nonce_field(action: &str, name: &str, referer: bool) -> Result<String, SdkError> {
     let name = crate::format::esc_attr(name);
     let nonce = crate::auth::create_nonce(action);
-    alloc::format!("<input type=\"hidden\" id=\"{name}\" name=\"{name}\" value=\"{nonce}\" />")
+    let field =
+        alloc::format!("<input type=\"hidden\" id=\"{name}\" name=\"{name}\" value=\"{nonce}\" />");
+    match referer {
+        true => Ok(field + &wp_referer_field()?),
+        false => Ok(field),
+    }
+}
+
+/// `wp_referer_field( false )`: the request's own address, as
+/// `$_SERVER['REQUEST_URI']` holds it, in a hidden field (SDK 0.8).
+pub fn wp_referer_field() -> Result<String, SdkError> {
+    let uri = crate::superglobals::server("REQUEST_URI")?.unwrap_or_default();
+    let uri = remove_query_arg(&["_wp_http_referer"], &String::from_utf8_lossy(&uri))?;
+    let url = crate::format::esc_url(&uri, None)?;
+    Ok(alloc::format!(
+        "<input type=\"hidden\" name=\"_wp_http_referer\" value=\"{url}\" />"
+    ))
 }
 
 /// `check_admin_referer( $action, $query_arg )`'s check: 1 or 2 as

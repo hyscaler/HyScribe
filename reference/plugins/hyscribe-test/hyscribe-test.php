@@ -735,7 +735,9 @@ add_action(
 			'read',
 			'hyscribe-test-top',
 			function () {
-				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p></div>';
+				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p>';
+				wp_nonce_field( 'hyscribe_test-options' );
+				echo '</div>';
 			}
 		);
 		add_submenu_page(

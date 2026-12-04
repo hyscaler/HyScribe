@@ -2089,11 +2089,10 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
     }
     // The extensions read the request's superglobals on any hs-admin request.
     if let Some(running) = &site.running {
-        let query = asking.uri.query().unwrap_or_default();
+        let uri = asking.uri.path_and_query().map_or("", |uri| uri.as_str());
         let form = asking.form.cloned().unwrap_or(Value::Array(Vec::new()));
         let held = (asking.headers, asking.ip.clone());
-        let globals =
-            crate::extensions::globals(site, held, (query, form), Value::Array(Vec::new()));
+        let globals = crate::extensions::globals(site, held, (uri, form), Value::Array(Vec::new()));
         running.superglobals.set((globals, Vec::new()));
     }
     if uri.path() == "/hs-admin/admin-ajax" {

@@ -2095,7 +2095,8 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
 }
 
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 6] = [
+const SERVER: [&str; 7] = [
+    "REQUEST_URI",
     "REMOTE_ADDR",
     "HTTP_USER_AGENT",
     "HTTP_REFERER",
@@ -2106,7 +2107,7 @@ const SERVER: [&str; 6] = [
 
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and
-/// the site's host and `HTTPS` with them.
+/// the site's host and `HTTPS` with them; `REQUEST_URI` (SDK 0.8) needs none.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let site = state.site()?;
     if !SERVER.contains(&name) {
@@ -2114,7 +2115,9 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
             "$_SERVER['{name}'] is not served"
         )));
     }
-    state.grants.client().map_err(denied)?;
+    if name != "REQUEST_URI" {
+        state.grants.client().map_err(denied)?;
+    }
     let superglobals = site.superglobals();
     let set = superglobals.server.iter().find(|(key, _)| key == name);
     Ok(set.map(|(_, value)| value.clone()))

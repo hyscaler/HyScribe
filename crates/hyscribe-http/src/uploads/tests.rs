@@ -323,7 +323,8 @@ async fn superglobals_hold_a_post_s_form_only() {
     let form = HeaderValue::from_static("application/x-www-form-urlencoded");
     headers.insert(header::CONTENT_TYPE, form);
     let body = axum::body::Bytes::from_static(b"a=1");
-    let read = |post| crate::extensions::superglobals(&site, (&headers, &body, None), ("", post)).0;
+    let read =
+        |post| crate::extensions::superglobals(&site, (&headers, &body, None), ("/x?b=2", post)).0;
     assert_eq!(read(false).post, Value::Array(Vec::new()));
     let posted = read(true);
     assert_eq!(
@@ -333,15 +334,18 @@ async fn superglobals_hold_a_post_s_form_only() {
     // The site's own address is the home URL's, whatever `Host` says.
     let named = |name: &str, value: &str| (name.to_string(), value.as_bytes().to_vec());
     let own = [
+        named("REQUEST_URI", "/x?b=2"),
         named("SERVER_NAME", "127.0.0.1"),
         named("HTTP_HOST", "127.0.0.1:8081"),
     ];
     assert_eq!(posted.server, own);
+    assert_eq!(posted.get.get_str("b"), Some(&Value::String(b"2".to_vec())));
     headers.insert(header::HOST, HeaderValue::from_static("evil.test"));
     let mut secure = site_with(&[("siteurl", b"HTTPS://example.com/wp")]).await;
     secure.home = "https://example.com/blog".into();
-    let server = crate::extensions::superglobals(&secure, (&headers, &body, None), ("", true)).0;
+    let server = crate::extensions::superglobals(&secure, (&headers, &body, None), ("/", true)).0;
     let own = [
+        named("REQUEST_URI", "/"),
         named("SERVER_NAME", "example.com"),
         named("HTTP_HOST", "example.com"),
         named("HTTPS", "on"),

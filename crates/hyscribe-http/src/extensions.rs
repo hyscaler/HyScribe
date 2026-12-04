@@ -298,11 +298,12 @@ impl Held {
 }
 
 /// A request's superglobals and files, a POST's form read as PHP reads it
-/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from `query`.
+/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from the query
+/// of `uri`, its path and query.
 pub(crate) fn superglobals(
     site: &Site,
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    (query, post): (&str, bool),
+    (uri, post): (&str, bool),
 ) -> (Superglobals, Uploads) {
     let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
     let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
@@ -320,21 +321,23 @@ pub(crate) fn superglobals(
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
-    let superglobals = globals(site, (headers, remote), (query, post), files);
+    let superglobals = globals(site, (headers, remote), (uri, post), files);
     (superglobals, uploads)
 }
 
-/// The superglobals of a request from `remote` whose form is `post`, with
-/// `$_GET` from `query`.
+/// The superglobals of a request from `remote` to `uri`, its path and
+/// query, whose form is `post`.
 pub(crate) fn globals(
     site: &Site,
     (headers, remote): (&HeaderMap, Vec<u8>),
-    (query, post): (&str, Value),
+    (uri, post): (&str, Value),
     files: Value,
 ) -> Superglobals {
+    let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
     let sent = [
+        ("REQUEST_URI", Some(uri.as_bytes().to_vec())),
         (
             "REMOTE_ADDR",
             Some(remote).filter(|remote| !remote.is_empty()),

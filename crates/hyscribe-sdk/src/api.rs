@@ -539,10 +539,8 @@ pub mod auth {
         wit::verify_nonce(nonce, action)
     }
 
-    /// A `map_meta_cap` filter mapping `capability`, one of the plugin's
-    /// own under `[roles] capabilities`, to `caps`, core capabilities, wherever WordPress checks
-    /// it, as Contact Form 7 maps `wpcf7_edit_contact_form` (SDK 0.8). In
-    /// `init` only.
+    /// A `map_meta_cap` filter (SDK 0.8, in `init`): `capability`, the
+    /// plugin's own, asks for the core capabilities `caps` wherever checked.
     pub fn map_meta_cap(capability: &str, caps: &[&str]) -> Result<(), crate::SdkError> {
         let caps: alloc::vec::Vec<String> = caps.iter().map(|cap| String::from(*cap)).collect();
         wit::map_meta_cap(capability, &caps)

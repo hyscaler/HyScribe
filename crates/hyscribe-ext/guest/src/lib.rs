@@ -2090,9 +2090,11 @@ fn rounds(steps: &[&dyn Debug]) -> Answer {
     text(all.join(" "))
 }
 
-/// The top level admin page, which prints its own markup only.
+/// The top level admin page: its own markup and a nonce field with the
+/// referer's (SDK 0.8).
 fn top_page(_: Vec<Value>) -> Answer {
-    text("<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p></div>".into())
+    let field = hyscribe_sdk::wp::wp_nonce_field("hyscribe_test-options", "_wpnonce", true).map_err(why)?;
+    text(format!("<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{field}</div>"))
 }
 
 /// Its submenu page.

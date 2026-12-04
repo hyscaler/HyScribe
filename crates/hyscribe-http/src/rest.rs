@@ -346,8 +346,8 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         .then(|| crate::uploads::form(&asked.headers, &asked.body, max))
         .flatten();
     let read = (&asked.headers, &asked.body, asked.peer);
-    let query = asked.uri.query().unwrap_or_default();
-    let superglobals = crate::extensions::superglobals(site, read, (query, post));
+    let uri = asked.uri.path_and_query().map_or("", |uri| uri.as_str());
+    let superglobals = crate::extensions::superglobals(site, read, (uri, post));
     let (form, files) = match upload {
         Some((form, files)) => (entries(form), files),
         None => (entries(superglobals.0.post.clone()), Vec::new()),

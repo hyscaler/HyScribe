@@ -4300,10 +4300,10 @@ async fn pages_keep_to_their_query_budgets() {
     use std::sync::atomic::Ordering::Relaxed;
     let site = oracle_site().await;
     for (uri, budget) in [
-        ("/", 16),
-        ("/?p=1", 21),
-        ("/?cat=1", 16),
-        ("/?s=hello", 17),
+        ("/", 15),
+        ("/?p=1", 20),
+        ("/?cat=1", 15),
+        ("/?s=hello", 16),
         ("/?feed=rss2", 5),
     ] {
         site.waits.store(0, Relaxed);

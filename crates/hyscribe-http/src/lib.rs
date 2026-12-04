@@ -1864,6 +1864,11 @@ fn render_page(
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
     reads.read_as(viewer.clone());
     reads.prime(&request.posts);
+    // A visitor's main query gives the posts as stored; a user's may be a
+    // preview's or dated now.
+    if viewer.is_none() {
+        reads.keep(&request.posts);
+    }
     // is_admin_bar_showing(), which an embed never shows; a classic theme's
     // toolbar is not served (docs/operators/not-supported.md).
     let toolbar = viewer

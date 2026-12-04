@@ -678,6 +678,11 @@ fn opening_empties_the_folder() {
     std::fs::set_permissions(&locked, read_only).unwrap();
     assert!(PageCache::open(&dir.path().join("y"), "h", 1, 1).is_err());
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let sealed = dir.path().join("sealed");
+    std::fs::create_dir(&sealed).unwrap();
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(PageCache::open(&sealed.join("cache"), "h", 1, 1).is_err());
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
     let cache = cache_in(dir.path(), 600, 1);
     std::fs::remove_dir_all(dir.path().join("pages")).unwrap();
     cache.purge();

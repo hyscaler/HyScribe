@@ -286,7 +286,11 @@ async fn a_grant_that_fails_leaves_no_account() {
     assert!(unbound.is_err());
     let _ = sqlx::Connection::close(conn.detach()).await;
     assert_eq!(number(&sqlx::Error::PoolClosed), None);
-    assert!(unreachable.logging_in(drawn("probe")).await.is_err());
+    let why = unreachable.logging_in(drawn("probe")).await.err().unwrap();
+    assert!(
+        why.starts_with("an account it makes cannot log in: "),
+        "{why}"
+    );
     let probed = rooted().await.logging_in(drawn("probe")).await.unwrap();
     assert!(!exists(&probed, &probed.name("")).await);
     let closed = rooted().await;
@@ -528,7 +532,7 @@ async fn row_scoped_tables_are_never_granted() {
         "users",
     ]);
     let comments = [scoped.clone(), names(&["comments"])].concat();
-    let read = granted(&[], &comments, &scoped);
+    let read = granted(&scoped, &comments, &scoped);
     accounts
         .grant("scoped", drawn("scoped-drawn"), read)
         .await

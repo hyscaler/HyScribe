@@ -1,9 +1,9 @@
 # The rows PHP WordPress writes for the action new-comment-disallowed (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:43:25 to 2026-11-14 20:43:25 UTC.
-# %wp_comments:1% is 6.
-# %wp_comments:2% is 7.
-# %wp_comments:3% is 8.
-# %wp_comments:4% is 9.
+# %now% and %unix% stand for times from 2026-12-04 02:55:00 to 2026-12-04 02:55:00 UTC.
+# %wp_comments:1% is 942.
+# %wp_comments:2% is 943.
+# %wp_comments:3% is 944.
+# %wp_comments:4% is 945.
 wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
 wp_comments	%wp_comments:1%	+	comment_agent	Oracle
 wp_comments	%wp_comments:1%	+	comment_approved	trash

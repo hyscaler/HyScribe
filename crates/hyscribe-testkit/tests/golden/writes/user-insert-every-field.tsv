@@ -1,22 +1,22 @@
 # The rows PHP WordPress writes for the action user-insert-every-field (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:43:28 to 2026-11-14 19:43:29 UTC.
-# %wp_users:1% is 9.
-# %wp_usermeta:1% is 115.
-# %wp_usermeta:2% is 116.
-# %wp_usermeta:3% is 117.
-# %wp_usermeta:4% is 118.
-# %wp_usermeta:5% is 119.
-# %wp_usermeta:6% is 120.
-# %wp_usermeta:7% is 121.
-# %wp_usermeta:8% is 122.
-# %wp_usermeta:9% is 123.
-# %wp_usermeta:10% is 124.
-# %wp_usermeta:11% is 125.
-# %wp_usermeta:12% is 126.
-# %wp_usermeta:13% is 127.
-# %wp_usermeta:14% is 128.
-# %wp_usermeta:15% is 129.
-# %wp_usermeta:16% is 130.
+# %now% and %unix% stand for times from 2026-12-04 02:56:14 to 2026-12-04 02:56:14 UTC.
+# %wp_users:1% is 34.
+# %wp_usermeta:1% is 992.
+# %wp_usermeta:2% is 993.
+# %wp_usermeta:3% is 994.
+# %wp_usermeta:4% is 995.
+# %wp_usermeta:5% is 996.
+# %wp_usermeta:6% is 997.
+# %wp_usermeta:7% is 998.
+# %wp_usermeta:8% is 999.
+# %wp_usermeta:9% is 1000.
+# %wp_usermeta:10% is 1001.
+# %wp_usermeta:11% is 1002.
+# %wp_usermeta:12% is 1003.
+# %wp_usermeta:13% is 1004.
+# %wp_usermeta:14% is 1005.
+# %wp_usermeta:15% is 1006.
+# %wp_usermeta:16% is 1007.
 wp_options	user_count	~	option_value	1	2
 wp_usermeta	%wp_usermeta:1%	+	meta_key	nickname
 wp_usermeta	%wp_usermeta:1%	+	meta_value	O'Neil &amp; co

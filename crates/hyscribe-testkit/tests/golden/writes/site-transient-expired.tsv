@@ -1,10 +1,10 @@
 # The rows PHP WordPress writes for the action site-transient-expired (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 19:12:12 to 2026-11-16 19:12:12 UTC.
-# %wp_options:1% is 136.
-# %wp_options:2% is 137.
-# %wp_options:3% is 138.
-# %wp_options:4% is 139.
-# %wp_options:5% is 140.
+# %now% and %unix% stand for times from 2026-12-04 02:55:12 to 2026-12-04 02:55:12 UTC.
+# %wp_options:1% is 177.
+# %wp_options:2% is 178.
+# %wp_options:3% is 179.
+# %wp_options:4% is 180.
+# %wp_options:5% is 181.
 wp_options	_site_transient_oracle_old	-	autoload	off
 wp_options	_site_transient_oracle_old	-	option_id	%wp_options:2%
 wp_options	_site_transient_oracle_old	-	option_name	_site_transient_oracle_old

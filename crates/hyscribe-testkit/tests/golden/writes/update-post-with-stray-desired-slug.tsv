@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action update-post-with-stray-desired-slug (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 03:05:31 to 2026-11-15 03:05:31 UTC.
-# %wp_posts:1% is 20.
-# %wp_posts:2% is 21.
-# %wp_postmeta:1% is 17.
-# %wp_postmeta:2% is 18.
-# %wp_postmeta:3% is 19.
-# %wp_options:1% is 134.
+# %now% and %unix% stand for times from 2026-12-04 02:55:38 to 2026-12-04 02:55:38 UTC.
+# %wp_posts:1% is 9949.
+# %wp_posts:2% is 9950.
+# %wp_postmeta:1% is 10716.
+# %wp_postmeta:2% is 10717.
+# %wp_postmeta:3% is 10718.
+# %wp_options:1% is 275.
 wp_posts	%wp_posts:1%	~	post_title	A write oracle post	A renamed post
 wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
 wp_posts	%wp_posts:2%	+	comment_count	0

@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action upload-async-iptc (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 20:48:29 to 2026-11-16 20:48:29 UTC.
-# %wp_posts:1% is 13.
-# %wp_postmeta:1% is 19.
-# %wp_postmeta:2% is 20.
+# %now% and %unix% stand for times from 2026-12-04 02:56:01 to 2026-12-04 02:56:01 UTC.
+# %wp_posts:1% is 10059.
+# %wp_postmeta:1% is 10824.
+# %wp_postmeta:2% is 10825.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	+	meta_value	%ym%/iptc.jpg

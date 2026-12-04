@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action comment-post-mp-utf8 (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-18 19:34:08 to 2026-11-18 19:34:08 UTC.
-# %wp_comments:1% is 10.
+# %now% and %unix% stand for times from 2026-12-04 02:54:55 to 2026-12-04 02:54:55 UTC.
+# %wp_comments:1% is 41.
 wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
 wp_comments	%wp_comments:1%	+	comment_agent	HyScribe oracle
 wp_comments	%wp_comments:1%	+	comment_approved	0

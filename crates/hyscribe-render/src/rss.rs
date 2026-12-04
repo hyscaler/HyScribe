@@ -30,7 +30,7 @@ use crate::supports::get_block_wrapper_attributes;
 use crate::template::Renderer;
 use simplepie::{Feed, at, key};
 
-/// `Misc::get_build()` of WordPress 7.1.3's SimplePie, which a cache must
+/// `Misc::get_build()` of WordPress 7.1.5's SimplePie, which a cache must
 /// carry to be read.
 const BUILD: i64 = 1_760_643_936;
 

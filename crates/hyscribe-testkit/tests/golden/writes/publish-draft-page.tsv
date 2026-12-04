@@ -1,7 +1,7 @@
 # The rows PHP WordPress writes for the action publish-draft-page (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 03:05:30 to 2026-11-15 03:05:30 UTC.
-# %wp_posts:1% is 17.
-# %wp_posts:2% is 18.
+# %now% and %unix% stand for times from 2026-12-04 02:55:04 to 2026-12-04 02:55:04 UTC.
+# %wp_posts:1% is 904.
+# %wp_posts:2% is 905.
 wp_options	fresh_site	~	option_value	1	0
 wp_posts	%wp_posts:1%	~	post_status	draft	publish
 wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%

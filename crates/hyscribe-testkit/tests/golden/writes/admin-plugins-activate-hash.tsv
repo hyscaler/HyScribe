@@ -1,9 +1,9 @@
 # The rows PHP WordPress writes for the action admin-plugins-activate-hash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-30 17:33:28 to 2026-11-30 17:33:28 UTC.
-# %wp_options:1% is 130.
-# %wp_options:2% is 131.
-# %wp_options:3% is 132.
-# %wp_options:4% is 133.
+# %now% and %unix% stand for times from 2026-12-04 02:55:29 to 2026-12-04 02:55:29 UTC.
+# %wp_options:1% is 235.
+# %wp_options:2% is 236.
+# %wp_options:3% is 237.
+# %wp_options:4% is 238.
 wp_options	active_plugins	~	option_value	a:0:{}	a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}
 wp_options	ext_active	+	autoload	auto
 wp_options	ext_active	+	option_id	%wp_options:2%

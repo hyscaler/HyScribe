@@ -1,5 +1,5 @@
 # The rows PHP WordPress writes for the action admin-user-new-unlisted (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 07:08:10 to 2026-11-16 07:08:10 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:54:46 to 2026-12-04 02:54:46 UTC.
 # %wp_users:1% is 9.
 # %wp_users:2% is 10.
 # %wp_usermeta:1% is 104.

@@ -205,15 +205,13 @@ fn load(dump: &Dump) -> Content {
 pub(crate) fn default_install() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
     CONTENT.get_or_init(|| {
-        let version = hyscribe_testkit::default_install_versions().pop().unwrap();
-        load(&hyscribe_testkit::default_install(&version).unwrap())
+        load(&hyscribe_testkit::default_install(hyscribe_testkit::TEST_INSTALL).unwrap())
     })
 }
 
 /// The default install with the rows of `state`, a dump's inserts.
 pub(crate) fn default_install_with(state: &str) -> Content {
-    let version = hyscribe_testkit::default_install_versions().pop().unwrap();
-    let mut dump = hyscribe_testkit::default_install(&version).unwrap();
+    let mut dump = hyscribe_testkit::default_install(hyscribe_testkit::TEST_INSTALL).unwrap();
     dump.rows
         .extend(Dump::parse(state.as_bytes()).unwrap().rows);
     let dump: &'static Dump = Box::leak(Box::new(dump));

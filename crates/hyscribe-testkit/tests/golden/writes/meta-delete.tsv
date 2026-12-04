@@ -1,15 +1,15 @@
 # The rows PHP WordPress writes for the action meta-delete (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:02:12 to 2026-11-14 20:02:12 UTC.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_postmeta:3% is 5.
-# %wp_postmeta:4% is 6.
-# %wp_postmeta:5% is 7.
-# %wp_postmeta:6% is 8.
-# %wp_postmeta:7% is 9.
-# %wp_postmeta:8% is 10.
-# %wp_postmeta:9% is 11.
-# %wp_postmeta:10% is 12.
+# %now% and %unix% stand for times from 2026-12-04 02:56:18 to 2026-12-04 02:56:18 UTC.
+# %wp_postmeta:1% is 10961.
+# %wp_postmeta:2% is 10962.
+# %wp_postmeta:3% is 10963.
+# %wp_postmeta:4% is 10964.
+# %wp_postmeta:5% is 10965.
+# %wp_postmeta:6% is 10966.
+# %wp_postmeta:7% is 10967.
+# %wp_postmeta:8% is 10968.
+# %wp_postmeta:9% is 10969.
+# %wp_postmeta:10% is 10970.
 wp_postmeta	%wp_postmeta:1%	-	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	-	meta_key	oracle_del
 wp_postmeta	%wp_postmeta:1%	-	meta_value	a

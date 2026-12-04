@@ -38,7 +38,7 @@ pub(crate) use footer::{head_scripts, mediaelement_scripts};
 pub use title::{Context, DocumentTitle};
 
 /// The WordPress version the bundled assets come from.
-const WP_VERSION: &str = include_str!("../../../wordpress/VERSION");
+pub(crate) const WP_VERSION: &str = include_str!("../../../wordpress/VERSION");
 /// Where `COMMON_CSS` is served from.
 const COMMON_SRC: &str = "/wp-includes/css/dist/block-library/common.min.css";
 

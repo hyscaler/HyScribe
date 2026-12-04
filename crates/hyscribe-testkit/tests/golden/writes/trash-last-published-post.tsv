@@ -1,18 +1,18 @@
 # The rows PHP WordPress writes for the action trash-last-published-post (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:10:27 to 2026-11-14 20:10:27 UTC.
-# %wp_posts:1% is 5.
-# %wp_posts:2% is 6.
-# %wp_posts:3% is 7.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_postmeta:3% is 5.
-# %wp_postmeta:4% is 6.
-# %wp_postmeta:5% is 7.
-# %wp_postmeta:6% is 8.
-# %wp_postmeta:7% is 9.
-# %wp_postmeta:8% is 10.
-# %wp_postmeta:9% is 11.
-# %wp_options:1% is 130.
+# %now% and %unix% stand for times from 2026-12-04 02:55:37 to 2026-12-04 02:55:37 UTC.
+# %wp_posts:1% is 9931.
+# %wp_posts:2% is 9932.
+# %wp_posts:3% is 9933.
+# %wp_postmeta:1% is 10690.
+# %wp_postmeta:2% is 10691.
+# %wp_postmeta:3% is 10692.
+# %wp_postmeta:4% is 10693.
+# %wp_postmeta:5% is 10694.
+# %wp_postmeta:6% is 10695.
+# %wp_postmeta:7% is 10696.
+# %wp_postmeta:8% is 10697.
+# %wp_postmeta:9% is 10698.
+# %wp_options:1% is 270.
 wp_options	wp_calendar_block_has_published_posts	~	option_value	1	
 wp_postmeta	%wp_postmeta:7%	+	meta_id	%wp_postmeta:7%
 wp_postmeta	%wp_postmeta:7%	+	meta_key	_wp_trash_meta_status

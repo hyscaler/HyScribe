@@ -1,33 +1,33 @@
 # The rows PHP WordPress writes for the action user-delete-with-posts (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 00:07:52 to 2026-11-15 00:07:52 UTC.
-# %wp_posts:1% is 5.
-# %wp_posts:2% is 6.
-# %wp_posts:3% is 7.
-# %wp_posts:4% is 8.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_postmeta:3% is 5.
-# %wp_postmeta:4% is 6.
-# %wp_postmeta:5% is 7.
-# %wp_postmeta:6% is 8.
-# %wp_postmeta:7% is 9.
-# %wp_postmeta:8% is 10.
-# %wp_options:1% is 130.
-# %wp_users:1% is 2.
-# %wp_usermeta:1% is 17.
-# %wp_usermeta:2% is 18.
-# %wp_usermeta:3% is 19.
-# %wp_usermeta:4% is 20.
-# %wp_usermeta:5% is 21.
-# %wp_usermeta:6% is 22.
-# %wp_usermeta:7% is 23.
-# %wp_usermeta:8% is 24.
-# %wp_usermeta:9% is 25.
-# %wp_usermeta:10% is 26.
-# %wp_usermeta:11% is 27.
-# %wp_usermeta:12% is 28.
-# %wp_usermeta:13% is 29.
-# %wp_usermeta:14% is 30.
+# %now% and %unix% stand for times from 2026-12-04 02:55:37 to 2026-12-04 02:55:37 UTC.
+# %wp_posts:1% is 9934.
+# %wp_posts:2% is 9935.
+# %wp_posts:3% is 9936.
+# %wp_posts:4% is 9937.
+# %wp_postmeta:1% is 10699.
+# %wp_postmeta:2% is 10700.
+# %wp_postmeta:3% is 10701.
+# %wp_postmeta:4% is 10702.
+# %wp_postmeta:5% is 10703.
+# %wp_postmeta:6% is 10704.
+# %wp_postmeta:7% is 10705.
+# %wp_postmeta:8% is 10706.
+# %wp_options:1% is 271.
+# %wp_users:1% is 22.
+# %wp_usermeta:1% is 821.
+# %wp_usermeta:2% is 822.
+# %wp_usermeta:3% is 823.
+# %wp_usermeta:4% is 824.
+# %wp_usermeta:5% is 825.
+# %wp_usermeta:6% is 826.
+# %wp_usermeta:7% is 827.
+# %wp_usermeta:8% is 828.
+# %wp_usermeta:9% is 829.
+# %wp_usermeta:10% is 830.
+# %wp_usermeta:11% is 831.
+# %wp_usermeta:12% is 832.
+# %wp_usermeta:13% is 833.
+# %wp_usermeta:14% is 834.
 wp_options	user_count	~	option_value	2	1
 wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
 wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_trash_meta_status

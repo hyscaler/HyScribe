@@ -9,11 +9,11 @@
 set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
-MARIADB_IMAGE="${MARIADB_IMAGE:-mariadb:11.8}"
+MARIADB_IMAGE="${MARIADB_IMAGE:-mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24}"
 CLI_IMAGE="${CLI_IMAGE:-wordpress:cli-php8.4}"
 VERSIONS=("$@")
 if [ ${#VERSIONS[@]} -eq 0 ]; then
-  VERSIONS=(7.0.0 7.0.7 7.1.3)
+  VERSIONS=(7.0.0 7.0.7 7.1.3 7.1.5)
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

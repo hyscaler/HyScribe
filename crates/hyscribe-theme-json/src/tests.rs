@@ -53,7 +53,7 @@ fn lines(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Twenty Twenty-Five on WordPress 7.1.3, as the oracle has it.
+/// Twenty Twenty-Five on WordPress 7.1.5, as the oracle has it.
 pub(crate) fn fixture() -> Fixture {
     let blocks = lines("registry.txt")
         .into_iter()

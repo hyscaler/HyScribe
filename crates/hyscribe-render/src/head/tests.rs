@@ -421,7 +421,7 @@ fn page_heads_match_php() {
             php.replace_range(start..end, "");
         }
         let php = php.replace(
-            "WordPress 7.1.3",
+            "WordPress 7.1.5",
             &format!("HyScribe {}", env!("CARGO_PKG_VERSION")),
         );
         let title_start = php.find("<title>").unwrap() + 7;

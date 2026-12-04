@@ -1,10 +1,10 @@
 # The rows PHP WordPress writes for the action update-post-to-draft (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:45:00 to 2026-11-14 19:45:00 UTC.
-# %wp_posts:1% is 907.
-# %wp_posts:2% is 908.
-# %wp_postmeta:1% is 16.
-# %wp_postmeta:2% is 17.
-# %wp_options:1% is 132.
+# %now% and %unix% stand for times from 2026-12-04 02:55:32 to 2026-12-04 02:55:32 UTC.
+# %wp_posts:1% is 9874.
+# %wp_posts:2% is 9875.
+# %wp_postmeta:1% is 10601.
+# %wp_postmeta:2% is 10602.
+# %wp_options:1% is 246.
 wp_posts	%wp_posts:1%	~	post_status	publish	draft
 wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
 wp_posts	%wp_posts:2%	+	comment_count	0

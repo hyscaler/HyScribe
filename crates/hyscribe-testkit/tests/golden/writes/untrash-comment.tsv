@@ -1,9 +1,9 @@
 # The rows PHP WordPress writes for the action untrash-comment (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:41:04 to 2026-11-14 19:41:04 UTC.
-# %wp_comments:1% is 24.
-# %wp_comments:2% is 25.
-# %wp_commentmeta:1% is 7.
-# %wp_commentmeta:2% is 8.
+# %now% and %unix% stand for times from 2026-12-04 02:55:03 to 2026-12-04 02:55:03 UTC.
+# %wp_comments:1% is 970.
+# %wp_comments:2% is 971.
+# %wp_commentmeta:1% is 17.
+# %wp_commentmeta:2% is 18.
 wp_commentmeta	%wp_commentmeta:1%	-	comment_id	%wp_comments:1%
 wp_commentmeta	%wp_commentmeta:1%	-	meta_id	%wp_commentmeta:1%
 wp_commentmeta	%wp_commentmeta:1%	-	meta_key	_wp_trash_meta_status

@@ -469,3 +469,17 @@ async fn administrators_post_unfiltered_html_when_the_site_allows_it() {
         assert_eq!(saved, content.as_bytes(), "{id}");
     }
 }
+
+/// A moderation shows to the next read of the comment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moderation_shows_to_the_next_read() {
+    let saves = Scratch::load().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    let approved = async || saves.db.comment_approved(1).await.unwrap();
+    let handler = handler("comment", b"unapprovecomment").unwrap();
+    let unapprove = saves.run((handler, &admin), ("action=unapprovecomment&c=1", ""));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, approved, unapprove).await;
+    assert_eq!((was.as_deref(), now.as_deref()), (Some("1"), Some("0")));
+}

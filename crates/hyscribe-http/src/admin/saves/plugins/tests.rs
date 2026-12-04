@@ -2544,3 +2544,37 @@ async fn the_extension_s_statements_run_end_to_end() {
     }
     raw_sql(&config, "DROP TABLE wp_ext_log; DROP TABLE wp_ext_fields").await;
 }
+
+/// An activation, with the posts and options the extension writes in the
+/// action, shows to the next read of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_shows_to_the_next_read() {
+    let saves = super::super::tests::Scratch::load().await;
+    let (dir, _folder) = plugins();
+    let mut write = saves.writer.begin().await.unwrap();
+    let hooks = Value::String(b"posts".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let site = Unread(
+        Default::default(),
+        false,
+        Some(Runtime::new(dir.path(), dir.path())),
+    );
+    let seen = async || {
+        let items = saves.db.posts_of_type("ext_item").await.unwrap().len();
+        let active = saves.db.option("ext_active").await.unwrap().is_some();
+        (
+            items,
+            active,
+            saves.db.option("active_plugins").await.unwrap(),
+        )
+    };
+    let get = format!("action=activate&plugin={FILE}&plugin_status=all&paged=1&s=");
+    let activate = handler("plugins", b"activate").unwrap();
+    let activated = saves.run((activate, &site), (&get, ""));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, seen, activated).await;
+    assert_eq!((was.0, was.1), (0, false));
+    assert!(now.0 > 0 && now.1 && now.2 != was.2);
+}

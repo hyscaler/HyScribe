@@ -139,14 +139,8 @@ async fn recorded(response: Response, id: u64, hash: &str) -> (u16, String, Stri
     (status, to, cookies.join("|"), body.unwrap().to_vec())
 }
 
-/// The answer to `body` as one action on `conn`, whose statements after
-/// `budget` fail, from 192.0.2.1 with `cookie`.
-async fn post(
-    (site, writer): (&Site, &Writer),
-    conn: &mut Connection,
-    (body, cookie): (&str, &str),
-    budget: Option<usize>,
-) -> Response {
+/// The request of `body` from 192.0.2.1 with `cookie`, and its form.
+fn asked_of(body: &str, cookie: &str) -> (Asked, Value) {
     let mut headers = HeaderMap::new();
     let kind = kind_of(body);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(&kind).unwrap());
@@ -162,6 +156,18 @@ async fn post(
         peer: Some([192, 0, 2, 1].into()),
     };
     let form = read_form(kind.as_bytes(), body.as_bytes()).unwrap();
+    (asked, form)
+}
+
+/// The answer to `body` as one action on `conn`, whose statements after
+/// `budget` fail, from 192.0.2.1 with `cookie`.
+async fn post(
+    (site, writer): (&Site, &Writer),
+    conn: &mut Connection,
+    (body, cookie): (&str, &str),
+    budget: Option<usize>,
+) -> Response {
+    let (asked, form) = asked_of(body, cookie);
     tokio::task::block_in_place(|| {
         let begin: Begin<'_> = Box::pin(async move {
             let mut write = writer.begin_on(conn).await?;
@@ -697,4 +703,34 @@ async fn saved_comments_are_mailed() {
         ]
     );
     tx.rollback().await.unwrap();
+}
+
+/// A posted comment commits as an action of its own, so the next read of
+/// the post's comments shows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_posted_comment_shows_to_the_next_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookie) = logged_in("wordpress_saves", dir.path()).await;
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let comments = async || site.db.comments(1).await.unwrap().len();
+    let (asked, form) = asked_of(
+        "comment_post_ID=1&comment=An+administrator%27s+comment.",
+        &cookie,
+    );
+    let posting = async {
+        let begin: Begin<'_> = Box::pin(writer.begin());
+        let at = (now(), Handle::current());
+        let response = tokio::task::block_in_place(|| answer(&site, &asked, &form, at, begin));
+        assert_eq!(response.status(), StatusCode::FOUND);
+    };
+    let (was, now) = hyscribe_testkit::cache::through(&site.db, comments, posting).await;
+    assert_eq!(now, was + 1);
 }

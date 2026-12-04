@@ -86,6 +86,9 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
+    // The reader's cached answers follow the extension's own commits.
+    let hooks = async || reader.option("ext_hooks").await.unwrap();
+    assert_eq!(hyscribe_testkit::cache::cached(&reader, &hooks).await, None);
     let missing = run(|live| {
         live.get_option("ext_hooks")
             .map(|v| Value::Bool(v.is_some()))
@@ -100,6 +103,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
         autoloaded(&writer, "ext_hooks").await.as_deref(),
         Some("on")
     );
+    assert_eq!(hooks().await.as_deref(), Some(&b"on"[..]));
     let again = run(|live| {
         live.add_option("ext_hooks", text("x"), None)
             .map(Value::Bool)
@@ -127,6 +131,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
     );
     let deleted = run(|live| live.delete_option("ext_hooks").map(Value::Bool));
     assert_eq!(deleted.await.unwrap(), Ok(Value::Bool(true)));
+    assert_eq!(hooks().await, None);
     let gone = run(|live| live.delete_option("ext_hooks").map(Value::Bool));
     assert_eq!(gone.await.unwrap(), Ok(Value::Bool(false)));
     let protected = run(|live| {

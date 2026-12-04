@@ -44,7 +44,7 @@ When finding bugs gets cheap, patching faster is not enough. What matters is how
 
 ### 4. Performance and operations cost more than they should
 
-These are the reasons HyScribe expects to be faster and simpler to run. They are targets to be proven by the benchmarks in milestone M10, not claims yet:
+These are the reasons HyScribe expects to be faster and simpler to run. They are not measured claims: benchmarks against PHP WordPress have not been run:
 
 - **Work repeated on every request.** On an uncached request, PHP WordPress bootstraps core, loads every active plugin and the theme, and reads autoloaded options before rendering anything. Speed relies on stacking caches (OPcache, object cache, page cache plugins) on top.
 - **Process per worker concurrency.** Each PHP-FPM worker handles one request at a time with its own memory, so concurrency is bought with RAM.

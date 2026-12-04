@@ -30,7 +30,7 @@ Also in scope: a port that reproduces a known vulnerability of the WordPress plu
 
 ## Supported versions
 
-HyScribe's first release is v0.1.0. Security fixes target the latest release and the `development` branch. A longer support policy will be published with 1.0.
+HyScribe's first release is v0.1.0. Security fixes target the latest release and the `development` branch.
 
 ## Deployment hardening
 

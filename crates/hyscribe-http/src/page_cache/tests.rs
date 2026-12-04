@@ -1099,7 +1099,7 @@ async fn entries_weigh_a_block_and_are_counted() {
     }));
     let app = super::tests::app(&many, Answer::default(), &renders);
     get(&app, "GET", "/?p=1", &[]).await;
-    assert!(many.held().0 <= MAX_ENTRIES);
+    assert_eq!(many.held().0, MAX_ENTRIES / 10 * 9, "down to nine tenths");
 }
 
 /// A plain answer also says it varies by `Accept-Encoding`.

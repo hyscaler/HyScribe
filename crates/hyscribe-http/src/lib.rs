@@ -329,8 +329,17 @@ impl Site {
         Ok(Arc::clone(&styled.2))
     }
 
-    /// The site with its page cache (ADR 0027).
+    /// The site with its page cache (ADR 0027), which hears of every
+    /// committed write to the site's database.
     pub fn with_page_cache(self, page_cache: Option<Arc<PageCache>>) -> Site {
+        if let Some(cache) = &page_cache {
+            let cache = Arc::downgrade(cache);
+            self.db.on_change(Box::new(move |changes| {
+                if let Some(cache) = cache.upgrade() {
+                    cache.changed(changes);
+                }
+            }));
+        }
         Site { page_cache, ..self }
     }
 

@@ -626,3 +626,185 @@ fn opening_empties_the_folder() {
     std::fs::write(dir.path().join("x/pages"), "").unwrap();
     assert!(PageCache::open(&dir.path().join("x"), "h", 1, 1).is_err());
 }
+
+fn changes(options: &[&str], meta: &[(Table, &str)]) -> Changes {
+    Changes {
+        options: options.iter().map(|o| o.to_string()).collect(),
+        meta_keys: meta.iter().map(|(t, k)| (*t, k.to_string())).collect(),
+        ..Changes::default()
+    }
+}
+
+/// Transients, the cron schedule, edit locks and a user's own settings
+/// show on no page; anything else might.
+#[test]
+fn quiet_writes_are_the_unseen_ones() {
+    assert!(quiet(&Changes::default()));
+    let unseen = changes(
+        &[
+            "_transient_doing_cron",
+            "cron",
+            "_site_transient_update_core",
+        ],
+        &[
+            (Table::Postmeta, "_edit_lock"),
+            (Table::Usermeta, "wp_user-settings"),
+            (Table::Usermeta, "wp_user-settings-time"),
+            (Table::Usermeta, "wp_persisted_preferences"),
+            (Table::Usermeta, "wp_dashboard_quick_press_last_post_id"),
+            (Table::Usermeta, "session_tokens"),
+        ],
+    );
+    assert!(quiet(&unseen));
+    for seen in [
+        changes(&["blogname"], &[]),
+        changes(&["cron_backup"], &[]),
+        changes(&["_transient"], &[]),
+        changes(&["cron", "sidebars_widgets"], &[]),
+        changes(&[], &[(Table::Postmeta, "_thumbnail_id")]),
+        changes(&[], &[(Table::Postmeta, "user-settings")]),
+        changes(&[], &[(Table::Usermeta, "description")]),
+        changes(&[], &[(Table::Termmeta, "_edit_lock")]),
+        Changes {
+            unnamed: hyscribe_db::cache::Tables::default().with(Table::Options),
+            ..Changes::default()
+        },
+        Changes::everything(),
+    ] {
+        assert!(!quiet(&seen), "{seen:?}");
+    }
+}
+
+/// A change purges unless quiet, and purges again a moment later for a
+/// commit still finishing.
+#[tokio::test]
+async fn changes_purge_unless_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    cache.changed(&changes(&["_transient_doing_cron"], &[]));
+    assert_eq!(cache.held().0, 1);
+    cache.changed(&changes(&["blogname"], &[]));
+    assert_eq!(cache.held().0, 0);
+    get(&app, "GET", "/", &[]).await;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2, "filled after the purge");
+    cache.lock().repurge = Some(Instant::now());
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 3, "purged again");
+    assert_eq!(cache.lock().repurge, None);
+}
+
+/// Whether the route marks the visitor's answer to `target` cacheable.
+async fn marked(site: &Arc<crate::Site>, target: &str) -> (StatusCode, bool) {
+    let asked = axum::http::Request::builder().uri(target);
+    let app = crate::layered(
+        Router::new()
+            .fallback(crate::page)
+            .with_state(Arc::clone(site)),
+        1 << 20,
+        Duration::from_secs(30),
+    );
+    let response = app.oneshot(asked.body(Body::empty()).unwrap()).await;
+    let response = response.unwrap();
+    let mark = response.extensions().get::<Cacheable>().is_some();
+    (response.status(), mark)
+}
+
+/// Rendered pages, posts feeds, sitemaps and robots.txt are marked for a
+/// visitor; comment feeds, the REST API, login, admin, files and redirects
+/// never are.
+#[tokio::test]
+async fn routes_mark_only_visitors_pages() {
+    let site = crate::tests::oracle_site().await;
+    for target in [
+        "/",
+        "/?p=1",
+        "/?page_id=2",
+        "/?cat=1",
+        "/?feed=rss2",
+        "/?feed=atom",
+        "/?sitemap=index",
+        "/?robots=1",
+        "/?p=1&embed=true",
+    ] {
+        assert_eq!(
+            marked(&site, target).await,
+            (StatusCode::OK, true),
+            "{target}"
+        );
+    }
+    for target in [
+        "/?feed=comments-rss2",
+        "/?p=1&feed=rss2",
+        "/?rest_route=/",
+        "/hs-login",
+        "/wp-login.php",
+        "/hs-admin/",
+        "/wp-admin/",
+        "/wp-includes/css/dist/block-library/style.min.css",
+        "/?p=1&page=9",
+        "/favicon.ico",
+    ] {
+        assert!(!marked(&site, target).await.1, "{target}");
+    }
+    let (status, mark) = marked(&site, "/?p=999999").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(mark, "a 404 is marked but its status keeps it out");
+}
+
+/// What the site's writes tell the cache: a committed write empties it, a
+/// transient's leaves it, and a flush empties it.
+#[tokio::test]
+async fn the_site_s_writes_reach_its_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = crate::tests::oracle_site().await;
+    let site = Arc::try_unwrap(site).unwrap();
+    let config = crate::tests::fixture_config();
+    let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary);
+    let site = site.with_writer(writer.await.unwrap());
+    let cache = Arc::new(PageCache::open(dir.path(), &site.home, 600, 1 << 30).unwrap());
+    let site = Arc::new(site.with_page_cache(Some(Arc::clone(&cache))));
+    assert!(site.page_cache().is_some());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&heard);
+    site.db.on_change(Box::new(move |changes: &Changes| {
+        hearing.lock().unwrap().push(changes.clone());
+    }));
+    let app = crate::live(Arc::clone(&site));
+    let miss = get(&app, "GET", "/", &[]).await;
+    let hit = get(&app, "GET", "/", &[("cookie", "_ga=GA1")]).await;
+    same(&miss, &hit);
+    assert_eq!(cache.held().0, 1);
+    let writer = site.writer().unwrap();
+    let name = "_transient_hyscribe_page_cache_test";
+    let mut write = writer.begin().await.unwrap();
+    write.add_option(name, b"1", "off").await.unwrap();
+    write.commit().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    write.delete_option(name).await.unwrap();
+    write.commit().await.unwrap();
+    let ours: Vec<Changes> = heard.lock().unwrap().clone();
+    let ours = ours.iter().filter(|c| c.options == [name]);
+    assert_eq!(ours.clone().count(), 2);
+    assert!(ours.into_iter().all(quiet));
+    let tagline = site.option("blogdescription");
+    let mut write = writer.begin().await.unwrap();
+    write
+        .update_option("blogdescription", tagline.as_bytes())
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(cache.held().0, 0);
+    let again = get(&app, "GET", "/", &[]).await;
+    same(&miss, &again);
+    assert_eq!(cache.held().0, 1);
+    hyscribe_db::cache::flush(&crate::tests::fixture_config());
+    assert_eq!(cache.held().0, 0);
+    drop(app);
+    drop(site);
+    drop(cache);
+    hyscribe_db::cache::flush(&crate::tests::fixture_config());
+}

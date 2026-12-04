@@ -12,6 +12,7 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use hyscribe_db::cache::{Changes, Table};
 use sha2::{Digest, Sha256};
 
 /// The mark of a response its route lets the cache keep.
@@ -76,6 +77,41 @@ const FILL_WAIT: Duration = Duration::from_secs(10);
 
 /// How often another process's purge marker is looked at.
 const MARKER_EVERY: Duration = Duration::from_secs(1);
+
+/// How long after a purge for a change it is made again, for a commit
+/// still under way when its change was announced.
+const REPURGE_AFTER: Duration = Duration::from_secs(2);
+
+/// The options no page shows: transients and the cron schedule.
+const QUIET_OPTIONS: [&str; 3] = ["_transient_", "_site_transient_", "cron"];
+
+/// The meta keys no page shows: the edit lock and a user's own screen
+/// settings and sessions, by their ends (the user meta's carry the prefix).
+const QUIET_META: [(Table, &str); 6] = [
+    (Table::Postmeta, "_edit_lock"),
+    (Table::Usermeta, "user-settings"),
+    (Table::Usermeta, "user-settings-time"),
+    (Table::Usermeta, "persisted_preferences"),
+    (Table::Usermeta, "dashboard_quick_press_last_post_id"),
+    (Table::Usermeta, "session_tokens"),
+];
+
+/// Whether `changes` wrote only what no page shows.
+fn quiet(changes: &Changes) -> bool {
+    let option = |name: &String| match QUIET_OPTIONS.iter().find(|q| name.starts_with(*q)) {
+        Some(&"cron") => name == "cron",
+        found => found.is_some(),
+    };
+    let meta = |(table, key): &(Table, String)| {
+        QUIET_META
+            .iter()
+            .any(|(t, end)| t == table && key.ends_with(end))
+    };
+    !changes.loud
+        && changes.unnamed.is_empty()
+        && changes.options.iter().all(option)
+        && changes.meta_keys.iter().all(meta)
+}
 
 /// The format of an entry's file.
 const MAGIC: &[u8; 6] = b"HSPC1\n";
@@ -294,6 +330,8 @@ struct Index {
     fills: (u64, u32),
     /// The purge marker as last read, and when.
     marker: (Option<Vec<u8>>, Option<Instant>),
+    /// When a change's purge is made again.
+    repurge: Option<Instant>,
 }
 
 /// The page cache of a site (ADR 0027).
@@ -403,9 +441,24 @@ impl PageCache {
         }
     }
 
+    /// Purges for what a committed action wrote, unless no page shows it,
+    /// and again a moment later (ADR 0027).
+    pub fn changed(&self, changes: &Changes) {
+        if !quiet(changes) {
+            let mut index = self.lock();
+            self.purge_locked(&mut index);
+            index.repurge = Some(Instant::now() + REPURGE_AFTER);
+        }
+    }
+
     /// Purges when another process wrote a new marker since it was last
-    /// read, at most once every [`MARKER_EVERY`].
+    /// read, at most once every [`MARKER_EVERY`], and when a change's
+    /// second purge is due.
     fn follow_marker(&self, index: &mut Index) {
+        if index.repurge.is_some_and(|at| at <= Instant::now()) {
+            index.repurge = None;
+            self.purge_locked(index);
+        }
         if index.marker.1.is_some_and(|at| at.elapsed() < MARKER_EVERY) && !self.check {
             return;
         }

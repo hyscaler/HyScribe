@@ -26,7 +26,8 @@ done
 # The image corpus the uploads upload (actions-uploads.php).
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/no-pdf-preview.php" < "$ROOT/reference/uploads/no-pdf-preview.php"
 "$DOCKER" exec "$NAME" mkdir -p "$DIR/corpus"
-"$DOCKER" cp "$ROOT/crates/hyscribe-image/tests/corpus/." "$NAME:$DIR/corpus/"
+# Through tar: `docker cp` fails on a rootless daemon beside read-only mounts.
+tar -C "$ROOT/crates/hyscribe-image/tests/corpus" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$DIR/corpus" -xf -
 # The front end comment posts' cases and answers (actions-comment-post.php).
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/comment-post-cases.list" < "$ROOT/reference/comment-post/cases.list"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/comment-post.tsv" < "$ROOT/crates/hyscribe-http/tests/golden/comment-post.tsv"

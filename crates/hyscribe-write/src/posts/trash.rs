@@ -10,7 +10,7 @@ use crate::options::{
     Meta, add_metadata, delete_metadata, delete_object_meta, get_metadata, update_option,
 };
 
-use super::{Context, Error, Kind, Result, hooks, site, wp_update_post};
+use super::{Context, Error, Kind, PostType, Result, hooks, site, update};
 use crate::cron;
 
 const TRASH_STATUS: &str = "_wp_trash_meta_status";
@@ -111,8 +111,19 @@ async fn delete_comments(write: &mut Write<'_>, ctx: &Context, id: u64) -> Resul
 /// `wp_trash_post( $id )`: whether the post went to the trash, or with
 /// `EMPTY_TRASH_DAYS` at 0 was deleted.
 pub async fn wp_trash_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+    trash(write, ctx, id, None).await
+}
+
+/// [`wp_trash_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(super) async fn trash(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    registered: Option<&PostType>,
+) -> Result<bool> {
     if ctx.constants.empty_trash_days == 0 {
-        return Box::pin(wp_delete_post(write, ctx, id, true)).await;
+        return Box::pin(delete(write, ctx, (id, true), registered)).await;
     }
     let Some(post) = write.post(id).await? else {
         return Ok(false);
@@ -120,12 +131,14 @@ pub async fn wp_trash_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Res
     if post.status == "trash" {
         return Ok(false);
     }
-    reset_front_page(write, id, Kind::of(&post.post_type)?).await?;
+    let kind = Kind::of_registered(&post.post_type, registered)?;
+    reset_front_page(write, id, kind).await?;
     let status = Value::String(post.status.into_bytes());
     add_metadata(write, Meta::Post, id, TRASH_STATUS, &status, false).await?;
     let time = Value::Int(ctx.now);
     add_metadata(write, Meta::Post, id, TRASH_TIME, &time, false).await?;
-    wp_update_post(write, ctx, id, &|args| args.status = "trash".into()).await?;
+    let to_trash = |args: &mut super::PostArgs| args.status = "trash".into();
+    update(write, ctx, id, &to_trash, registered).await?;
     // wp_trash_post_comments().
     let comments = write.post_comments(id).await?;
     if !comments.is_empty() {
@@ -152,6 +165,17 @@ pub async fn wp_untrash_post(
     id: u64,
     previous: bool,
 ) -> Result<bool> {
+    untrash(write, ctx, (id, previous), None).await
+}
+
+/// [`wp_untrash_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(super) async fn untrash(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, previous): (u64, bool),
+    registered: Option<&PostType>,
+) -> Result<bool> {
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
@@ -167,7 +191,8 @@ pub async fn wp_untrash_post(
     };
     delete_post_meta(write, id, TRASH_STATUS).await?;
     delete_post_meta(write, id, TRASH_TIME).await?;
-    wp_update_post(write, ctx, id, &|args| args.status.clone_from(&status)).await?;
+    let restored = |args: &mut super::PostArgs| args.status.clone_from(&status);
+    update(write, ctx, id, &restored, registered).await?;
     // wp_untrash_post_comments().
     let stored = get_metadata(write, Meta::Post, id, COMMENTS_STATUS).await?;
     let statuses = stored.into_iter().next().unwrap_or_default();
@@ -237,17 +262,28 @@ pub async fn wp_delete_post(
     id: u64,
     force: bool,
 ) -> Result<bool> {
+    delete(write, ctx, (id, force), None).await
+}
+
+/// [`wp_delete_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(super) async fn delete(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, force): (u64, bool),
+    registered: Option<&PostType>,
+) -> Result<bool> {
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
-    let kind = Kind::of(&post.post_type)?;
+    let kind = Kind::of_registered(&post.post_type, registered)?;
     // An attachment's files go with it: see `wp_delete_attachment()`.
     if kind == Kind::Attachment {
         return Err(Error::Unported("an attachment through wp_delete_post()"));
     }
     let to_trash = !force && ctx.constants.empty_trash_days != 0;
     if to_trash && matches!(kind, Kind::Post | Kind::Page) && post.status != "trash" {
-        return wp_trash_post(write, ctx, id).await;
+        return Box::pin(trash(write, ctx, id, None)).await;
     }
     // _wp_delete_post_menu_item() deletes the classic menu items to it.
     let menu_items = write

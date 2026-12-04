@@ -248,8 +248,12 @@ pub(super) async fn save_revision(
     id: u64,
 ) -> Result<()> {
     let post = super::existing(write, id).await?;
-    // Only posts and pages support revisions.
-    if matches!(kind, Kind::Revision | Kind::UserRequest) || post.status == "auto-draft" {
+    let unsupported = match kind {
+        Kind::Revision | Kind::UserRequest => true,
+        Kind::Registered(traits) => !traits.revisions,
+        _ => false,
+    };
+    if unsupported || post.status == "auto-draft" {
         return Ok(());
     }
     let footnotes = get_metadata(write, Meta::Post, id, "footnotes").await?;

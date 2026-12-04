@@ -1999,7 +1999,18 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
         "Ok(true) Ok(true) Ok(true) Ok(false)".into(),
         denied("post type secret is not in the manifest"),
         failed.clone(),
+        failed.clone(),
+        r#"Ok(true) Ok(Some(Text("a")))"#.into(),
+        failed.clone(),
+        failed.clone(),
+        denied("option secret is not in the manifest"),
+        denied("user_email is not a user option"),
+        denied("wp_capabilities is not a user option"),
+        invalid("a value that does not decode"),
+        r#"Ok("WpDate(\"Y\", Some(0))") Ok(Text("DateI18n(\"U\", None, true)"))"#.into(),
+        r#"Ok("FromGmt(\"2026-12-04 00:00:00\", \"Y\")")"#.into(),
         failed,
+        r#"Ok(None) Ok(Some(Text("Mysql2Date(\"Y\", \"2026-12-04 00:00:00\", false)")))"#.into(),
     ];
     assert_eq!(round(&request, "ext_posts"), expected.join(" "));
     let logged = site.logged();
@@ -2007,6 +2018,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     assert!(logged.contains(&inserted.to_string()));
     let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind"]"#;
     assert!(logged.contains(&updated.to_string()), "{logged:?}");
+    assert!(logged.contains(&"user option ext global false".to_string()));
     for removed in ["Trash 70", "Untrash 70", "Delete(true) 70"] {
         assert!(
             logged.contains(&format!("{removed} of ext_item")),

@@ -500,12 +500,6 @@ async fn a_view_keeps_the_last_week() {
         update_option(&mut write, "recently_activated", &text, None)
             .await
             .unwrap();
-        if golden.ends_with("-zoned") {
-            let zone = Value::String(b"America/New_York".to_vec());
-            update_option(&mut write, "timezone_string", &zone, None)
-                .await
-                .unwrap();
-        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };
@@ -731,12 +725,6 @@ async fn a_failed_activation_writes_nothing() {
         update_option(&mut write, "ext_hooks", &trap, None)
             .await
             .unwrap();
-        if golden.ends_with("-zoned") {
-            let zone = Value::String(b"America/New_York".to_vec());
-            update_option(&mut write, "timezone_string", &zone, None)
-                .await
-                .unwrap();
-        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };

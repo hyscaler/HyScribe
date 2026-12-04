@@ -193,7 +193,10 @@ fn postarr_fields_are_read_unslashed() {
     };
     let changed = hyscribe_phpser::json_decode(br#"{"ID":4,"post_content":"New"}"#).unwrap();
     given(&changed, &mut kept);
-    assert_eq!((kept.title, kept.content, kept.parent), (b"Kept".to_vec(), b"New".to_vec(), 4));
+    assert_eq!(
+        (kept.title, kept.content, kept.parent),
+        (b"Kept".to_vec(), b"New".to_vec(), 4)
+    );
 }
 
 /// An extension's posts are written in two steps, either of which can
@@ -247,16 +250,22 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
         let edits = [
             online.update_post(&change, &own).map(|_| true),
-            online.update_post(&json(r#"{"ID":999999}"#), &own).map(|_| true),
+            online
+                .update_post(&json(r#"{"ID":999999}"#), &own)
+                .map(|_| true),
             online.remove_post(id, &own, Removal::Trash),
             online.remove_post(id, &own, Removal::Untrash),
             online.remove_post(id, &own, Removal::Delete(true)),
             online.remove_post(id, &own, Removal::Trash),
         ];
         let options = [
-            online.update_user_option("ext", text("a"), false).map(Value::Bool),
+            online
+                .update_user_option("ext", text("a"), false)
+                .map(Value::Bool),
             online.user_option("ext").map(Option::unwrap_or_default),
-            online.user_option("ext_none").map(|none| Value::Bool(none.is_none())),
+            online
+                .user_option("ext_none")
+                .map(|none| Value::Bool(none.is_none())),
         ];
         set("gmt_offset", "2");
         let times = [
@@ -275,8 +284,16 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         dates.extend([
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::DateI18n("H".into(), Some(0), false)),
-            date(DateCall::Mysql2Date("H".into(), "1970-01-01 02:00:00".into(), true)),
-            date(DateCall::Mysql2Date("H".into(), "1970-01-01 02:00:00".into(), false)),
+            date(DateCall::Mysql2Date(
+                "H".into(),
+                "1970-01-01 02:00:00".into(),
+                true,
+            )),
+            date(DateCall::Mysql2Date(
+                "H".into(),
+                "1970-01-01 02:00:00".into(),
+                false,
+            )),
             date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
         ]);
         set("WPLANG", "");
@@ -284,10 +301,21 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     });
     let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();
     let refused = Err("Refused(\"invalid_post\")".to_string());
-    assert_eq!(edits, [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]);
-    assert_eq!(options, [Ok(Value::Bool(true)), Ok(text("a")), Ok(Value::Bool(true))]);
+    assert_eq!(
+        edits,
+        [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]
+    );
+    assert_eq!(
+        options,
+        [Ok(Value::Bool(true)), Ok(text("a")), Ok(Value::Bool(true))]
+    );
     let unserved = Err(UNSERVED.to_string());
-    let expected = [Ok(text("02")), Ok(text("00")), unserved.clone(), unserved.clone()];
+    let expected = [
+        Ok(text("02")),
+        Ok(text("00")),
+        unserved.clone(),
+        unserved.clone(),
+    ];
     assert_eq!(dates[..4], expected);
     assert_eq!(dates[4..], [unserved, Ok(text("02")), Ok(text("02"))]);
     let unported =

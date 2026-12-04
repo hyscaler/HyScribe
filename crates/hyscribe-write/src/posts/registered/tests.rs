@@ -310,17 +310,12 @@ async fn registered_posts_change_as_their_own_type() {
         let again = wp_remove_registered_post(w, ctx, id, Removal::Trash, post_type).await?;
         let back = wp_remove_registered_post(w, ctx, id, Removal::Untrash, post_type).await?;
         let not_trashed = wp_remove_registered_post(w, ctx, id, Removal::Untrash, post_type);
-        let status = w.post(id).await?.unwrap().status;
         let answers = [trashed, again, back, not_trashed.await?];
-        let deleted = wp_remove_registered_post(w, ctx, id, Removal::Delete(false), post_type);
-        Ok((
-            row.content,
-            revisions,
-            answers,
-            status,
-            deleted.await?,
-            w.post(id).await?,
-        ))
+        let status = w.post(id).await?.unwrap().status;
+        let removal = Removal::Delete(false);
+        let deleted = wp_remove_registered_post(w, ctx, id, removal, post_type).await?;
+        let gone = w.post(id).await?.is_none();
+        Ok((row.content, revisions, answers, status, deleted, gone))
     };
     let (content, revisions, answers, status, deleted, gone) =
         rolled_back(async |w, ctx| edited(w, ctx, &revisioned).await)
@@ -328,7 +323,7 @@ async fn registered_posts_change_as_their_own_type() {
             .unwrap();
     assert_eq!((content, revisions), (b"B".to_vec(), 1));
     assert_eq!(answers, [true, false, true, false]);
-    assert_eq!((status.as_str(), deleted, gone), ("draft", true, None));
+    assert_eq!((status.as_str(), deleted, gone), ("draft", true, true));
     let unrevised = rolled_back(async |w, ctx| edited(w, ctx, &plain).await).await;
     assert_eq!(unrevised.unwrap().1, 0);
     let missing = rolled_back(async |w, ctx| {
@@ -366,7 +361,9 @@ async fn registered_posts_change_as_their_own_type() {
         let prepared = wp_insert_post_data(w, ctx, item("draft", b"A"), &plain).await?;
         let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
         let change = |args: &mut PostArgs| args.status = "private".into();
-        wp_update_post_data(w, ctx, id, &change, &plain).await.map(drop)
+        wp_update_post_data(w, ctx, id, &change, &plain)
+            .await
+            .map(drop)
     });
     assert!(matches!(private.await, Err(Error::Unported(_))));
 }
@@ -382,7 +379,7 @@ async fn registered_posts_are_deleted_without_a_trash() {
         let prepared = wp_insert_post_data(w, &ctx, item("draft", b"A"), &plain).await?;
         let (id, _) = wp_insert_registered_post(w, &ctx, prepared, &[]).await?;
         let trashed = wp_remove_registered_post(w, &ctx, id, Removal::Trash, &plain).await?;
-        Ok((trashed, w.post(id).await?))
+        Ok((trashed, w.post(id).await?.is_none()))
     });
-    assert_eq!(gone.await.unwrap(), (true, None));
+    assert_eq!(gone.await.unwrap(), (true, true));
 }

@@ -42,7 +42,7 @@ Rust drop-in replacement for WordPress. The MVP is met and releases are publishe
 - Deployment is a single self-contained binary from a `tar.gz`, running itself as a service (ADR 0005). Never add a runtime dependency other than the database; Docker is optional only
 - Everything an installation writes stays inside the `hyscribe/` folder in plainly named subfolders (`plugins/<slug>`, `themes/<slug>`, `uploads/`, `logs/` and so on, see docs/DEPLOYMENT.md); public URLs keep their `/wp-content/...` paths
 - **Keep the code lean.** Every round of work ends with a review for dead, unused or duplicated code (an independent review reads the workspace), and the findings are pruned before moving on. No speculative helpers, unused dependencies or leftover placeholders
-- After meaningful work, update `PROGRESS.md` (status and checklist) and add a dated entry to `HISTORY.md` for decisions or milestone changes. Plans and next actions go to the internal planning repository, never into public files
+- After meaningful work, update `PROGRESS.md` (status and checklist) and add a dated entry to `HISTORY.md` for decisions or milestone changes. Public files record what is built: status, history and docs, never plans or next actions
 - The client address always comes from `comment_post::client_ip` (`TRUSTED_PROXIES`); never read `X-Forwarded-For` directly
 - hs-admin prints screen URLs without `.php` (ADR 0008 amendment): build links with `admin_url()` or `menu::link`; a page made outside `admin_page` goes through `hyscribe_admin::menu::clean_links`
 - The dashboard is hs-admin and emulates `wp-admin` as closely as possible (ADR 0008, docs/ADMIN.md): same screens, file names, markup and CSS classes under `/hs-admin/`.

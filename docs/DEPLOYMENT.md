@@ -132,7 +132,9 @@ hyscribe/
   packages/                   installed .hyx archives kept for rollback, each with its .minisig signature when it had one (ADR 0024)
   registry/                   the hosted registry's key list and index, verified, with their signatures and the highest serials accepted in state (ADR 0024)
   reports/                    compatibility reports from the wizard and `doctor` (M2)
-  cache/                      the object cache's stamp file (ADR 0026) and the page cache, safe to delete
+  cache/                      safe to delete
+    object-cache.stamp        the object cache's stamp, which tells other HyScribe processes of a write (ADR 0026)
+    pages/                    visitors' pages as served, under the SHA-256 of their address, emptied at each start (ADR 0027)
 ```
 
 Naming rules:
@@ -169,7 +171,7 @@ Everything, including `uploads/`, is in `hyscribe/`. The wizard records `upload_
 ```
 ./hyscribe setup                 the terminal setup wizard: writes .env
 ./hyscribe start                 run in the foreground (also the default with no arguments)
-./hyscribe cache flush           empty the service's object cache after the database was changed by hand
+./hyscribe cache flush           empty the service's object and page caches after the database was changed by hand
 ./hyscribe service start         detach into the background (run/hyscribe.pid, logs/hyscribe.log)
 ./hyscribe service status        exit code 0 when running, 3 when not
 ./hyscribe service log [-n N] [-f]

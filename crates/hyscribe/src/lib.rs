@@ -695,6 +695,9 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 .with_embed_hosts(config.embed_allowed.providers, &config.embed_allowed.hosts);
             let hooks = std::sync::Arc::new(hyscribe_mail::NoHooks);
             let (site, mailing) = site.with_mail(&config.mail, hooks);
+            let site = site
+                .with_page_cache_in(&home.join("cache"), config.page_cache)
+                .map_err(failed("cannot open the page cache in cache/pages".into()))?;
             // Logging in needs primary mode.
             let site = match config.mode {
                 Mode::Primary => site.with_sessions(Sessions::new(sessions_dir)),

@@ -280,6 +280,7 @@ async fn database_errors_show_no_details() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        page_cache: None,
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
     for uri in [
@@ -1059,6 +1060,7 @@ async fn the_front_page_links_to_home() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        page_cache: None,
     });
     // Search results list the front page with a link to it.
     let reply = request(&site, "GET", "/?s=sample").await;
@@ -1251,6 +1253,7 @@ async fn failed_reads_answer_defaults() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        page_cache: None,
     });
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());

@@ -1988,3 +1988,56 @@ fn registry_flags_are_read() {
 }
 
 mod cache;
+
+/// The service serves visitors' pages through the page cache in cache/pages
+/// with `PAGE_CACHE=on`, `cache flush` empties it while it runs, and a cache
+/// folder that cannot be made stops the start (ADR 0027).
+#[test]
+fn the_page_cache_serves_and_flushes() {
+    use std::os::unix::fs::MetadataExt;
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let mut env = site_env(home);
+    env.insert("PAGE_CACHE".into(), "on".into());
+    let run = |args: &[&str]| run_as(args, env.clone(), home, USER, child_server());
+    let started = run(&["service", "start"]);
+    assert_eq!(started.code, 0, "{}", started.err);
+    let first = http_get(site_port(home), "/?p=1");
+    let second = http_get(site_port(home), "/?p=1");
+    assert!(first.starts_with("HTTP/1.1 200 OK"), "{first}");
+    let without_date = |page: &str| {
+        let lines = page.lines().filter(|line| !line.starts_with("date: "));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(without_date(&first), without_date(&second));
+    let pages = home.join("cache/pages");
+    let stored = || {
+        let folders = std::fs::read_dir(&pages).into_iter().flatten().flatten();
+        let hashed = folders.filter(|f| f.file_name().len() == 2);
+        hashed
+            .flat_map(|f| std::fs::read_dir(f.path()).unwrap())
+            .count()
+    };
+    assert_eq!(stored(), 1);
+    let before = std::fs::metadata(&pages).unwrap().ino();
+    let flushed = run(&["cache", "flush"]);
+    assert_eq!(flushed.code, 0, "{}", flushed.err);
+    // The service asks the stamp at most once a second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let third = http_get(site_port(home), "/?p=1");
+    assert_eq!(without_date(&first), without_date(&third));
+    let after = std::fs::metadata(&pages).unwrap().ino();
+    assert_ne!(before, after, "purged and filled again");
+    let stopped = run(&["service", "stop"]);
+    assert_eq!(stopped.code, 0, "{}", stopped.err);
+    std::fs::remove_dir_all(home.join("cache")).unwrap();
+    std::fs::write(home.join("cache"), "").unwrap();
+    let refused = run(&["start"]);
+    assert!(
+        refused
+            .err
+            .starts_with("error: cannot open the page cache in cache/pages: "),
+        "{}",
+        refused.err
+    );
+}

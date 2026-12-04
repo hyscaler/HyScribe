@@ -989,6 +989,12 @@ impl HealthSite for Admin<'_> {
     fn environment(&self) -> Environment {
         environment(&self.site.install.binary)
     }
+    fn page_cache(&self) -> Option<hyscribe_admin::site_health::PageCache> {
+        self.site
+            .page_cache
+            .as_deref()
+            .map(crate::PageCache::health)
+    }
     fn object_cache(&self) -> hyscribe_admin::site_health::ObjectCache {
         let stats = self.site.db.cache_stats();
         let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);

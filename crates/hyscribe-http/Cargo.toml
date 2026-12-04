@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "query"] }
 httpdate = "1.0"
+crc32fast = "1.4"
 hyper = { version = "1.12", default-features = false, features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["server-graceful", "service", "tokio"] }
 hyscribe-assets.workspace = true
@@ -31,13 +32,14 @@ hyscribe-render.workspace = true
 hyscribe-rest.workspace = true
 hyscribe-service.workspace = true
 hyscribe-write.workspace = true
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+sha2.workspace = true
 tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
 hyscribe-render = { workspace = true, features = ["fixture-themes"] }
 hyscribe-model = { workspace = true, features = ["hook-log"] }
 hyscribe-testkit.workspace = true
-sha2.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

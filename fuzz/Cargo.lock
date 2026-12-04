@@ -1140,6 +1140,7 @@ name = "hyscribe-http"
 version = "0.2.1"
 dependencies = [
  "axum",
+ "crc32fast",
  "httpdate",
  "hyper",
  "hyper-util",
@@ -1160,6 +1161,8 @@ dependencies = [
  "hyscribe-rest",
  "hyscribe-service",
  "hyscribe-write",
+ "miniz_oxide 0.8.9",
+ "sha2 0.11.1",
  "tokio",
 ]
 

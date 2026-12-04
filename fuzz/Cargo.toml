@@ -504,3 +504,10 @@ path = "fuzz_targets/ext_sql_prepare.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "page_cache_key"
+path = "fuzz_targets/page_cache_key.rs"
+test = false
+doc = false
+bench = false

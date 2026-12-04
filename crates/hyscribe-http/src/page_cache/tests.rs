@@ -30,7 +30,7 @@ fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
     map
 }
 
-fn key_of(target: &str, pairs: &[(&str, &str)]) -> Option<Key> {
+fn keyed(target: &str, pairs: &[(&str, &str)]) -> Option<Key> {
     key(
         "http://site.test",
         &Method::GET,
@@ -42,14 +42,14 @@ fn key_of(target: &str, pairs: &[(&str, &str)]) -> Option<Key> {
 /// Only visitors' plain requests for content have a key.
 #[test]
 fn only_visitors_plain_requests_are_keyed() {
-    assert!(key_of("/", &[]).is_some());
+    assert!(keyed("/", &[]).is_some());
     let head = key(
         "http://site.test",
         &Method::HEAD,
         &uri("/"),
         &HeaderMap::new(),
     );
-    assert_eq!(head, key_of("/", &[]));
+    assert_eq!(head, keyed("/", &[]));
     for method in [Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS] {
         assert_eq!(key("h", &method, &uri("/"), &HeaderMap::new()), None);
     }
@@ -64,11 +64,11 @@ fn only_visitors_plain_requests_are_keyed() {
         "_ga=1; comment_author_email_abc=a@b.test",
         " wordpress_abc=x",
     ] {
-        assert_eq!(key_of("/", &[("cookie", cookie)]), None, "{cookie}");
+        assert_eq!(keyed("/", &[("cookie", cookie)]), None, "{cookie}");
     }
     assert_eq!(
-        key_of("/", &[("cookie", "_ga=1; theme=dark")]),
-        key_of("/", &[])
+        keyed("/", &[("cookie", "_ga=1; theme=dark")]),
+        keyed("/", &[])
     );
     for name in [
         "if-modified-since",
@@ -79,7 +79,7 @@ fn only_visitors_plain_requests_are_keyed() {
         "range",
         "authorization",
     ] {
-        assert_eq!(key_of("/", &[(name, "x")]), None, "{name}");
+        assert_eq!(keyed("/", &[(name, "x")]), None, "{name}");
     }
 }
 
@@ -97,7 +97,7 @@ fn only_content_query_vars_are_keyed() {
         "/?attachment=a&attachment_id=1&post_type=post&taxonomy=t&term=x",
         "/?embed=true&page=2&tag=t&sitemap-stylesheet=index",
     ] {
-        assert!(key_of(target, &[]).is_some(), "{target}");
+        assert!(keyed(target, &[]).is_some(), "{target}");
     }
     for target in [
         "/?s=hello",
@@ -113,7 +113,7 @@ fn only_content_query_vars_are_keyed() {
         "/?p=1&",
         "/?utm_source=x",
     ] {
-        assert_eq!(key_of(target, &[]), None, "{target}");
+        assert_eq!(keyed(target, &[]), None, "{target}");
     }
 }
 
@@ -121,7 +121,7 @@ fn only_content_query_vars_are_keyed() {
 /// cannot reach it, and each part tells entries apart.
 #[test]
 fn the_key_is_home_path_and_query() {
-    let plain = key_of("/a/", &[]);
+    let plain = keyed("/a/", &[]);
     for pairs in [
         &[("host", "evil.test")][..],
         &[("x-forwarded-host", "evil.test")],
@@ -129,9 +129,9 @@ fn the_key_is_home_path_and_query() {
         &[("x-forwarded-for", "10.0.0.1")],
         &[("user-agent", "bot"), ("accept-encoding", "gzip")],
     ] {
-        assert_eq!(key_of("/a/", pairs), plain);
+        assert_eq!(keyed("/a/", pairs), plain);
     }
-    assert_eq!(key_of("http://evil.test/a/", &[]), plain);
+    assert_eq!(keyed("http://evil.test/a/", &[]), plain);
     let other_home = key(
         "http://other.test",
         &Method::GET,
@@ -139,15 +139,27 @@ fn the_key_is_home_path_and_query() {
         &HeaderMap::new(),
     );
     assert_ne!(other_home, plain);
-    assert_ne!(key_of("/a/?", &[]), plain);
-    assert_ne!(key_of("/a", &[]), plain);
-    assert_ne!(key_of("/?p=1&page=2", &[]), key_of("/?page=2&p=1", &[]));
+    assert_ne!(keyed("/a/?", &[]), plain);
+    assert_ne!(keyed("/a", &[]), plain);
+    assert_ne!(keyed("/?p=1&page=2", &[]), keyed("/?page=2&p=1", &[]));
+}
+
+/// The fuzz target's key: what HTTP allows, as `key` reads it.
+#[test]
+fn keys_of_bytes() {
+    let cookie: (&[u8], &[u8]) = (b"cookie", b"wp-postpass_x=1");
+    assert_eq!(key_of(b"GET", b"/?p=1", &[]), keyed("/?p=1", &[]));
+    assert_eq!(key_of(b"GET", b"/", &[cookie]), None);
+    assert_eq!(key_of(b"G T", b"/", &[]), None);
+    assert_eq!(key_of(b"GET", b"/ x", &[]), None);
+    assert_eq!(key_of(b"GET", b"/", &[(b"a b", b"")]), None);
+    assert_eq!(key_of(b"GET", b"/", &[(b"a", b"\n")]), None);
 }
 
 /// A key's file is two folders deep in hex, whatever the request.
 #[test]
 fn file_names_are_hashes() {
-    let path = key_of("/../../etc/passwd", &[]).unwrap().relative_path();
+    let path = keyed("/../../etc/passwd", &[]).unwrap().relative_path();
     let parts: Vec<String> = path.iter().map(|p| p.to_string_lossy().into()).collect();
     assert_eq!(parts.len(), 2);
     assert_eq!((parts[0].len(), parts[1].len()), (2, 62));
@@ -547,7 +559,7 @@ async fn stale_missing_and_damaged_entries_miss() {
     let file = dir
         .path()
         .join("pages")
-        .join(key_of("/", &[]).unwrap().relative_path());
+        .join(keyed("/", &[]).unwrap().relative_path());
     std::fs::write(&file, b"HSPC1\n").unwrap();
     get(&app, "GET", "/", &[]).await;
     assert_eq!(cache.held().0, 1, "refilled after the damaged entry");

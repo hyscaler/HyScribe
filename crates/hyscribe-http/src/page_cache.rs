@@ -170,6 +170,19 @@ pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Optio
     Some(Key(hash.finalize().into()))
 }
 
+/// [`key`] of a request given as bytes, as the fuzz target sends it: none
+/// when the method, target or a header is not one HTTP allows.
+pub fn key_of(method: &[u8], target: &[u8], headers: &[(&[u8], &[u8])]) -> Option<Key> {
+    let method = Method::from_bytes(method).ok()?;
+    let uri = Uri::try_from(target).ok()?;
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name).ok()?;
+        map.append(name, HeaderValue::from_bytes(value).ok()?);
+    }
+    key("http://site.test", &method, &uri, &map)
+}
+
 /// Whether `Accept-Encoding` takes gzip: named, or `*` when gzip is not,
 /// with a quality above zero.
 fn accepts_gzip(headers: &HeaderMap) -> bool {

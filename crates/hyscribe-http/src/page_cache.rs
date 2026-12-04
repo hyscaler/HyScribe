@@ -794,7 +794,12 @@ pub(crate) async fn serve(
     cache.read_back(stored, key, &entry);
     match stored {
         true => entry.response(gzip),
-        false => Response::from_parts(parts, axum::body::Body::from(entry.body)),
+        false => {
+            let mut response = Response::from_parts(parts, axum::body::Body::from(entry.body));
+            let vary = HeaderValue::from_static("Accept-Encoding");
+            response.headers_mut().append(header::VARY, vary);
+            response
+        }
     }
 }
 

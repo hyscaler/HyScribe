@@ -626,7 +626,8 @@ async fn eviction_keeps_the_size_limit() {
 }
 
 /// Past the second's fills, or when the folder cannot be written, the
-/// answer is served as rendered and nothing is stored.
+/// answer is served as rendered, varying by encoding as a hit does, and
+/// nothing is stored.
 #[tokio::test]
 async fn unstored_fills_serve_the_render() {
     let dir = tempfile::tempdir().unwrap();
@@ -636,6 +637,7 @@ async fn unstored_fills_serve_the_render() {
     cache.lock().fills = (now(), FILLS_PER_SECOND);
     let first = get(&app, "GET", "/", &[]).await;
     assert_eq!(first.body, b"<html>page</html>");
+    assert_eq!(first.headers["vary"], "Accept-Encoding");
     assert_eq!(cache.held().0, 0);
     cache.lock().fills = (0, FILLS_PER_SECOND);
     get(&app, "GET", "/", &[]).await;
@@ -644,6 +646,7 @@ async fn unstored_fills_serve_the_render() {
     std::fs::write(dir.path().join("pages"), "").unwrap();
     let blocked = get(&app, "GET", "/", &[]).await;
     assert_eq!(blocked.body, b"<html>page</html>");
+    assert_eq!(blocked.headers["vary"], "Accept-Encoding");
     assert_eq!(cache.held().0, 0, "the hit's file was gone too");
 }
 

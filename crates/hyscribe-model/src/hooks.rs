@@ -355,6 +355,11 @@ pub fn shortcode(tag: &str, attr: Value, content: Value) -> Option<Value> {
     current().and_then(|dispatch| dispatch.shortcode(tag, attr, content))
 }
 
+/// `has_action( $hook )` of the extensions' callbacks.
+pub fn has_action(hook: &str) -> bool {
+    attached(hook).is_some()
+}
+
 /// The actions fired, by name, for tests to read.
 #[cfg(feature = "hook-log")]
 pub static FIRED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());

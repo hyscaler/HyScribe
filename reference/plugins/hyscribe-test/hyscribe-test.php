@@ -48,6 +48,9 @@
  * - while `ext_hooks` is `table`, activation makes its own table with
  *   `dbDelta()` (SDK 0.7); while it is `rows`, it also writes three rows
  *   with `$wpdb`'s helpers and a prepared statement, and a post's meta
+ * - while `ext_hooks` is `saves` as it loads, each save action of posts,
+ *   terms, users, comments, meta and options with its arguments, as a row of
+ *   its own table (reference/save-hooks)
  */
 
 register_activation_hook(
@@ -1360,3 +1363,99 @@ add_action(
 	},
 	1
 );
+
+// The save actions of posts, terms, users, comments, meta and options, with
+// the post types, statuses and taxonomies their dynamic names take.
+function hyscribe_test_save_actions() {
+	static $names = null;
+	if ( null !== $names ) {
+		return $names;
+	}
+	$names    = array_fill_keys(
+		array(
+			'save_post',
+			'wp_insert_post',
+			'wp_after_insert_post',
+			'post_updated',
+			'transition_post_status',
+			'edit_post',
+			'before_delete_post',
+			'delete_post',
+			'deleted_post',
+			'wp_trash_post',
+			'trashed_post',
+			'untrash_post',
+			'untrashed_post',
+			'clean_post_cache',
+			'created_term',
+			'edited_term',
+			'delete_term',
+			'set_object_terms',
+			'user_register',
+			'profile_update',
+			'delete_user',
+			'deleted_user',
+			'wp_insert_comment',
+			'edit_comment',
+			'transition_comment_status',
+			'comment_post',
+			'deleted_comment',
+			'updated_option',
+			'added_option',
+			'deleted_option',
+		),
+		true
+	);
+	$types    = array( 'post', 'page', 'attachment', 'revision', 'wp_block', 'wp_navigation', 'wp_template', 'wp_template_part', 'wp_global_styles', 'user_request', 'nav_menu_item', 'ext_item' );
+	$statuses = array( 'new', 'publish', 'future', 'draft', 'pending', 'private', 'trash', 'auto-draft', 'inherit', 'request-pending', 'request-confirmed', 'request-completed', 'request-failed' );
+	foreach ( array( 'post', 'term', 'user', 'comment' ) as $kind ) {
+		foreach ( array( 'added', 'updated', 'deleted' ) as $done ) {
+			$names[ "{$done}_{$kind}_meta" ] = true;
+		}
+	}
+	foreach ( $types as $type ) {
+		$names[ "save_post_$type" ] = true;
+		foreach ( $statuses as $status ) {
+			$names[ "{$status}_$type" ] = true;
+		}
+	}
+	foreach ( $statuses as $old ) {
+		foreach ( $statuses as $new ) {
+			$names[ "{$old}_to_$new" ] = true;
+		}
+	}
+	foreach ( array( 'category', 'post_tag', 'post_format', 'nav_menu', 'link_category', 'wp_theme', 'wp_template_part_area', 'wp_pattern_category' ) as $taxonomy ) {
+		foreach ( array( 'create', 'edit', 'delete' ) as $done ) {
+			$names[ "{$done}_$taxonomy" ] = true;
+		}
+	}
+	return $names;
+}
+
+// While `ext_hooks` is `saves` as the plugin loads: each save action fired,
+// as a row of its own table, its message the action and its arguments as JSON.
+if ( 'saves' === get_option( 'ext_hooks' ) ) {
+	add_action(
+		'all',
+		function ( $hook, ...$args ) {
+			global $wpdb;
+			static $busy = false;
+			// An action has been counted by now; a filter of the same name has not.
+			if ( $busy || ! did_action( $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
+				return;
+			}
+			$busy = true;
+			$wpdb->insert(
+				$wpdb->prefix . 'ext_log',
+				array(
+					'created' => current_time( 'mysql' ),
+					'level'   => 'save',
+					'message' => $hook . "\t" . wp_json_encode( $args ),
+				)
+			);
+			$busy = false;
+		},
+		10,
+		99
+	);
+}

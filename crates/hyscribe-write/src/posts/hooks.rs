@@ -9,8 +9,8 @@ use hyscribe_phpser::{Value, unserialize};
 
 use crate::options::{Autoload, Meta, add_metadata, delete_metadata, get_metadata, update_option};
 
-use super::{Context, Error, Kind, PostArgs, Result, date, link, truthy};
-use crate::cron;
+use super::{Context, Error, Kind, PostArgs, Result, date, fired, link, truthy};
+use crate::{actions, cron};
 
 /// The ID `wp_get_post_parent_id()` gives, 0 for none.
 async fn parent_of(write: &mut Write<'_>, id: u64, link: (u64, u64)) -> Result<u64> {
@@ -143,9 +143,12 @@ pub(super) async fn transition(
     ctx: &Context,
     kind: Kind,
     (new, old): (&str, &str),
-    id: u64,
+    (id, value): (u64, &Value),
 ) -> Result<()> {
     let post = super::existing(write, id).await?;
+    let [moved, to, typed] = fired::transition_hooks(new, old, &post.post_type);
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    actions::do_action(write, &moved, vec![text(new), text(old), value.clone()]);
     // _transition_post_status().
     if old != "publish" && new == "publish" && post.guid.is_empty() {
         let guid = link::permalink(write, ctx, id, &post).await?;
@@ -173,6 +176,9 @@ pub(super) async fn transition(
     if crosses_publish && kind == Kind::Post {
         update_has_published_posts(write).await?;
     }
+    actions::do_action(write, &to, vec![value.clone()]);
+    let id_value = Value::Int(id.cast_signed());
+    actions::do_action(write, &typed, vec![id_value, value.clone(), text(old)]);
     match (new, kind) {
         ("publish", Kind::Post) => {
             fresh_site_is_used(write).await?;

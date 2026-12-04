@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{Db, DbError, PostFields, Write, Writer};
+use hyscribe_db::{Db, DbError, Write, Writer};
 use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
 };
@@ -62,8 +62,7 @@ const GONE: &str = "the action ended";
 const NO_FETCHES: &str = "outbound requests are off";
 
 /// Database work of an extension's host call, run in an action's `Write`.
-type Job =
-    Box<dyn for<'a, 'w> FnOnce(&'a mut Write<'w>) -> Pin<Box<dyn Future<Output = ()> + 'a>> + Send>;
+use hyscribe_write::actions::Job;
 
 /// Where an extension's database calls run.
 enum Through {
@@ -357,64 +356,6 @@ fn post_args(postarr: &Value) -> (PostArgs, Vec<(String, Value)>) {
     (args, meta.collect())
 }
 
-/// `get_post( $id )` of a row just written, as the save's hooks are given it.
-fn wp_post(id: u64, row: &PostFields) -> Value {
-    let text = |text: &[u8]| Value::String(text.to_vec());
-    let properties = [
-        ("ID", Value::Int(id.cast_signed())),
-        ("post_author", text(row.author.to_string().as_bytes())),
-        ("post_date", text(row.date.as_bytes())),
-        ("post_date_gmt", text(row.date_gmt.as_bytes())),
-        ("post_content", text(&row.content)),
-        ("post_title", text(&row.title)),
-        ("post_excerpt", text(&row.excerpt)),
-        ("post_status", text(row.status.as_bytes())),
-        ("comment_status", text(row.comment_status.as_bytes())),
-        ("ping_status", text(row.ping_status.as_bytes())),
-        ("post_password", text(&row.password)),
-        ("post_name", text(&row.name)),
-        ("to_ping", text(&row.to_ping)),
-        ("pinged", text(&row.pinged)),
-        ("post_modified", text(row.modified.as_bytes())),
-        ("post_modified_gmt", text(row.modified_gmt.as_bytes())),
-        ("post_content_filtered", text(&row.content_filtered)),
-        ("post_parent", Value::Int(row.parent.cast_signed())),
-        ("guid", text(&row.guid)),
-        ("menu_order", Value::Int(row.menu_order)),
-        ("post_type", text(row.post_type.as_bytes())),
-        ("post_mime_type", text(row.mime_type.as_bytes())),
-        ("comment_count", text(b"0")),
-        ("filter", text(b"raw")),
-    ];
-    let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
-    Value::Object {
-        class: b"WP_Post".to_vec(),
-        properties: properties.into(),
-    }
-}
-
-/// What `wp_insert_post()` fires once a new post is written:
-/// `wp_transition_post_status()`'s actions, then the save's.
-fn saved(id: u64, row: &PostFields) {
-    let post = wp_post(id, row);
-    let (status, post_type) = (&row.status, &row.post_type);
-    hooks::do_action(
-        "transition_post_status",
-        &[status, &"new".to_string(), &post],
-    );
-    hooks::do_action(&format!("new_to_{status}"), &[&post]);
-    hooks::do_action(&format!("{status}_{post_type}"), &[&id, &post]);
-    let saves = [
-        format!("save_post_{post_type}"),
-        "save_post".into(),
-        "wp_insert_post".into(),
-    ];
-    for hook in saves {
-        hooks::do_action(&hook, &[&id, &post, &false]);
-    }
-    hooks::do_action("wp_after_insert_post", &[&id, &post, &false, &Value::Null]);
-}
-
 fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
 }
@@ -541,28 +482,45 @@ impl Live {
         ran.and_then(|()| lock(&slot).take().ok_or(GONE.to_string()))
     }
 
-    /// Runs `call` where this site's database calls run.
+    /// Runs `call` where this site's database calls run: in the write
+    /// whose action the extension answers, if one is firing on this thread.
     fn run(&self, call: Call) -> Result<(), String> {
+        let (answer, answered) = oneshot::channel();
+        let job: Job = Box::new(move |write| {
+            Box::pin(async move {
+                let _ = answer.send(call(write).await);
+            })
+        });
+        let job = match hyscribe_write::actions::run_in_firing_write(job) {
+            Ok(()) => return answered.blocking_recv().unwrap_or(Err(GONE.into())),
+            Err(job) => job,
+        };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
             Through::Own(Some(writer), _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let mut write = writer.begin().await.map_err(failed)?;
-                    call(&mut write).await?;
+                    job(&mut write).await;
+                    answered.await.unwrap_or(Err(GONE.into()))?;
                     write.commit().await.map_err(failed)
                 })
             }),
             Through::Action(jobs) => {
-                let (answer, answered) = oneshot::channel();
-                let job: Job = Box::new(move |write| {
-                    Box::pin(async move {
-                        let _ = answer.send(call(write).await);
-                    })
-                });
                 let sent = jobs.blocking_send(Sent::Job(job)).ok();
                 let answer = sent.and_then(|()| answered.blocking_recv().ok());
                 answer.unwrap_or(Err(GONE.into()))
             }
+        }
+    }
+
+    /// The read session of a page view, unless a write is firing an action
+    /// on this thread, whose rows the extension reads in the write.
+    fn read_session(&self) -> Option<(&Db, &Handle)> {
+        match &self.0 {
+            Through::Own(_, reader, handle) if !hyscribe_write::actions::firing() => {
+                Some((reader, handle))
+            }
+            _ => None,
         }
     }
 }
@@ -1057,11 +1015,12 @@ impl hyscribe_ext::Site for Live {
         let given: [&dyn std::any::Any; 3] = [postarr, postarr, &false];
         let data = hooks::apply_filters("wp_insert_post_data", prepared.data(), &given);
         prepared.filtered(&data);
-        let (id, row) = self.ask(Box::new(move |write| {
-            Box::pin(async move { wp_insert_registered_post(write, &ctx, prepared, &meta).await })
-        }))?;
-        saved(id, &row);
-        Ok(id)
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let inserted = wp_insert_registered_post(write, &ctx, prepared, &meta).await;
+                inserted.map(|(id, _)| id)
+            })
+        }))
     }
 
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
@@ -1132,7 +1091,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn statement(&self, statement: &CheckedStatement, bounds: Bounds) -> Result<Rows, Unanswered> {
-        if let (Through::Own(_, reader, handle), Kind::Select) = (&self.0, statement.kind()) {
+        if let (Some((reader, handle)), Kind::Select) = (self.read_session(), statement.kind()) {
             let read = reader.extension(statement, bounds);
             return tokio::task::block_in_place(|| handle.block_on(read));
         }
@@ -1147,7 +1106,7 @@ impl hyscribe_ext::Site for Live {
     /// the table its `dbDelta()` made is there for it.
     fn columns(&self, table: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
         let table = table.to_string();
-        if let Through::Own(_, reader, handle) = &self.0 {
+        if let Some((reader, handle)) = self.read_session() {
             let listed = reader.columns(&table);
             return tokio::task::block_in_place(|| handle.block_on(listed))
                 .map_err(|e| e.to_string());
@@ -1444,8 +1403,9 @@ impl Acted {
             let _done = done;
             hooks::scoped(&dispatch, || run(&request))
         });
+        // The actions a job's write fires reach this request's extensions.
         while let Some(Sent::Job(job)) = self.jobs.recv().await {
-            job(write).await;
+            hooks::within(Some(self.request.clone()), job(write)).await;
         }
         task.await
             .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))

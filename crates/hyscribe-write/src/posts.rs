@@ -20,6 +20,7 @@ use crate::{Error, cron};
 
 mod autosave;
 mod date;
+pub(crate) mod fired;
 mod hooks;
 mod link;
 mod registered;
@@ -29,6 +30,7 @@ mod trash;
 
 pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
+pub use fired::wp_post;
 pub use registered::{PostType, Prepared, wp_insert_post_data, wp_insert_registered_post};
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
@@ -265,7 +267,8 @@ pub async fn wp_update_post_quietly(
     change: &dyn Fn(&mut PostArgs),
 ) -> Result<u64> {
     let args = update_args(write, ctx, id, change).await?;
-    let (id, ..) = insert(write, ctx, args, None).await?;
+    let prepared = prepare(write, ctx, args, None, None).await?;
+    let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
     Ok(id)
 }
 
@@ -313,6 +316,9 @@ async fn update_args(
         meta_input: Vec::new(),
         guid: Vec::new(),
     };
+    // get_post( $id, ARRAY_A ) gives the post's `page_template` too.
+    let kept = get_metadata(write, Meta::Post, id, "_wp_page_template").await?;
+    args.page_template = kept.first().map(Value::to_php_string).unwrap_or_default();
     change(&mut args);
     // Passed categories replace the post's only when there are some.
     if args.category.as_ref().is_none_or(Vec::is_empty) {
@@ -559,6 +565,7 @@ pub async fn wp_restore_post_revision(
 
 /// `wp_publish_post( $post )`, which cron's `publish_future_post` runs.
 pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+    fired::load(write, id).await?;
     let Some(post) = write.post(id).await? else {
         return Ok(());
     };
@@ -578,7 +585,14 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
         }
     }
     write.set_post_status(id, "publish").await?;
-    hooks::transition(write, ctx, kind, ("publish", &post.status), id).await?;
+    fired::clean_post_cache(write, id).await?;
+    // Only the status changed, as PHP changes it on the post it read.
+    let status = (("publish", post.status.as_str()), post.post_type.as_str());
+    let value = fired::saved_post(write, id, status, None).await?;
+    hooks::transition(write, ctx, kind, ("publish", &post.status), (id, &value)).await?;
+    fired::post_action(write, "edit_post", (id, &value), &[]);
+    fired::saved(write, (id, &value), &post.post_type, true);
+    fired::after_insert(write, (id, &value), true, Some(&post)).await?;
     hooks::save_revision(write, ctx, kind, id).await
 }
 
@@ -681,7 +695,7 @@ async fn insert(
     file: Option<&str>,
 ) -> Result<(u64, Kind, bool)> {
     let prepared = prepare(write, ctx, args, file, None).await?;
-    store(write, ctx, prepared, &[]).await
+    store(write, ctx, prepared, (&[], true)).await
 }
 
 /// `wp_insert_post()` up to its `wp_insert_post_data` filter: the row it
@@ -694,6 +708,7 @@ async fn prepare(
     registered: Option<&PostType>,
 ) -> Result<Prepared> {
     let mut args = sanitize(args, ctx);
+    fired::load(write, args.id).await?;
     let before = match args.id {
         0 => None,
         id => Some(existing(write, id).await?),
@@ -852,12 +867,13 @@ async fn prepare(
 }
 
 /// The rest of `wp_insert_post()` once its `wp_insert_post_data` filter
-/// ran over `prepared`, `meta` updated beside its own `meta_input`.
+/// ran over `prepared`, `meta` updated beside its own `meta_input`, and
+/// `wp_after_insert_post()` with `after_hooks`.
 async fn store(
     write: &mut Write<'_>,
     ctx: &Context,
     prepared: Prepared,
-    meta: &[(String, Value)],
+    (meta, after_hooks): (&[(String, Value)], bool),
 ) -> Result<(u64, Kind, bool)> {
     let Prepared {
         args,
@@ -886,8 +902,10 @@ async fn store(
         let status = (fields.status.as_str(), kind, fields.post_type.as_str());
         fields.name = slug::unique(write, title, id, status, parent).await?;
         write.set_post_name(id, &fields.name).await?;
+        fired::clean_post_cache(write, id).await?;
     }
     if kind == Kind::Post {
+        fired::load(write, id).await?;
         let terms: Vec<TermRef<'_>> = category.iter().map(|&term| TermRef::Id(term)).collect();
         wp_set_post_categories(write, id, &terms, false).await?;
     }
@@ -899,6 +917,7 @@ async fn store(
     for (key, value) in given.chain(more) {
         update_metadata(write, Meta::Post, id, key, value, &Value::Null).await?;
     }
+    fired::load(write, id).await?;
     if before.is_none() && fields.guid.is_empty() {
         let guid = match &registered {
             Some(registered) => {
@@ -908,6 +927,8 @@ async fn store(
         };
         write.set_post_guid(id, &guid).await?;
     }
+    fired::clean_post_cache(write, id).await?;
+    fired::load(write, id).await?;
     if let Some(file) = &file {
         // update_attached_file(); an attachment fires `add_attachment` alone.
         let file = Value::String(file.as_bytes().to_vec());
@@ -920,19 +941,38 @@ async fn store(
         hooks::post_updated(write, kind, id, before).await?;
         return Ok((id, kind, true));
     }
-    if truthy(&args.page_template) {
-        if args.page_template != b"default" {
-            return Err(Error::Unported("a page template of the theme"));
+    let template = truthy(&args.page_template).then_some(args.page_template);
+    if let Some(template) = &template {
+        // A template the post keeps is written again as it is.
+        if template != b"default" {
+            let kept = get_metadata(write, Meta::Post, id, "_wp_page_template").await?;
+            if !kept.contains(&Value::String(template.clone())) {
+                return Err(Error::Unported("a page template of the theme"));
+            }
         }
-        let template = Value::String(args.page_template);
+        let template = Value::String(template.clone());
         let any = Value::String(Vec::new());
         update_metadata(write, Meta::Post, id, "_wp_page_template", &template, &any).await?;
     }
-    hooks::transition(write, ctx, kind, (&fields.status, &previous), id).await?;
-    if let Some(before) = before {
-        hooks::post_updated(write, kind, id, &before).await?;
+    let status = (fields.status.as_str(), previous.as_str());
+    let post = fired::saved_post(write, id, (status, &fields.post_type), template).await?;
+    hooks::transition(write, ctx, kind, status, (id, &post)).await?;
+    let update = before.is_some();
+    if let Some(before) = &before {
+        fired::post_action(write, "edit_post", (id, &post), &[]);
+        if crate::actions::fired("post_updated") {
+            let after = fired::get_post(write, id).await?;
+            let comments = write.post_comment_count(id).await?;
+            let before = fired::wp_post(id, before, comments);
+            fired::post_action(write, "post_updated", (id, &after), &[before]);
+        }
+        hooks::post_updated(write, kind, id, before).await?;
     }
-    Ok((id, kind, args.id != 0))
+    fired::saved(write, (id, &post), &fields.post_type, update);
+    if after_hooks {
+        fired::after_insert(write, (id, &post), update, before.as_ref()).await?;
+    }
+    Ok((id, kind, update))
 }
 
 #[cfg(test)]

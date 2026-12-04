@@ -10,12 +10,17 @@
 
 mod allow;
 mod filter;
+mod fired;
+
+pub use fired::wp_comment;
 
 use hyscribe_db::{CommentFields, DbError, Meta, Write};
 use hyscribe_phpser::{Value, is_empty_string};
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
-use crate::options::{delete_metadata, delete_object_meta};
+use crate::actions::{do_action, fired};
+use crate::options::{add_metadata, delete_metadata, delete_object_meta};
+use crate::posts::fired::{count_stored, counted_post};
 use crate::steps::{Steps, step};
 use crate::{MYSQL, wp_timezone};
 
@@ -356,7 +361,19 @@ async fn update(
     fields.date_gmt = gmt_from_date(&fields.date, zone(steps).await);
     step!(steps, update_comment(edit.id, &fields));
     update_count(steps, fields.post_id).await;
+    if fired("edit_comment") {
+        let id = Value::Int(edit.id.cast_signed());
+        fire(steps, "edit_comment", vec![id, fired::edit_data(&fields)]).await;
+    }
+    let (new, was) = (status_value(&fields.approved), status_value(&old.approved));
+    if let Some(args) = fired::transition_args(&new, &was, wp_comment(edit.id, &fields)) {
+        fire(steps, "transition_comment_status", args).await;
+    }
     Some(fields != old)
+}
+
+fn status_value(approved: &str) -> Value {
+    Value::String(approved.as_bytes().to_vec())
 }
 
 /// `wp_set_comment_status()` to `hold`, `approve`, `spam` or `trash` (or
@@ -386,6 +403,18 @@ async fn set_status(steps: &mut Steps<'_, '_, DbError>, id: u64, status: &str) -
         return false;
     }
     step!(steps, set_comment_status(id, status));
+    let changed = CommentFields {
+        approved: status.into(),
+        ..comment.clone()
+    };
+    let args = fired::transition_args(
+        &status_value(status),
+        &status_value(&comment.approved),
+        wp_comment(id, &changed),
+    );
+    if let Some(args) = args {
+        fire(steps, "transition_comment_status", args).await;
+    }
     update_count(steps, comment.post_id).await;
     true
 }
@@ -407,7 +436,7 @@ async fn trash(steps: &mut Steps<'_, '_, DbError>, context: Context<'_>, id: u64
     // Without the Trash it deletes; a note's replies are moved up first, so
     // its query for them after finds none.
     if context.empty_trash_days == 0 {
-        return Box::pin(delete(steps, context, id, true)).await;
+        return Box::pin(delete(steps, context, id, (true, true))).await;
     }
     let Some(comment) = put_away(steps, context, id, "trash").await else {
         return false;
@@ -448,12 +477,12 @@ async fn put_away(
     }
     delete_meta(steps, id, TRASH_STATUS).await;
     delete_meta(steps, id, TRASH_TIME).await;
-    let (old, now) = (comment.approved.as_bytes(), context.now.to_string());
-    step!(steps, add_meta(Meta::Comment, id, TRASH_STATUS, Some(old)));
-    step!(
-        steps,
-        add_meta(Meta::Comment, id, TRASH_TIME, Some(now.as_bytes()))
-    );
+    let (old, now) = (status_value(&comment.approved), Value::Int(context.now));
+    for (key, value) in [(TRASH_STATUS, &old), (TRASH_TIME, &now)] {
+        let add =
+            async |w: &mut Write<'_>| add_metadata(w, Meta::Comment, id, key, value, false).await;
+        steps.run(add).await;
+    }
     Some(comment)
 }
 
@@ -491,15 +520,31 @@ pub async fn delete_comment(
     force: bool,
 ) -> Result<bool, DbError> {
     let mut steps = Steps::new(write);
-    let deleted = delete(&mut steps, context, id, force).await;
+    let deleted = delete(&mut steps, context, id, (force, true)).await;
     steps.finish(Ok(deleted))
 }
 
+/// `wp_delete_comment( $id, true )` while `wp_delete_post()` defers the
+/// counting: whether the post's count is to be updated once its comments
+/// are gone.
+pub(crate) async fn delete_comment_deferred(
+    write: &mut Write<'_>,
+    context: Context<'_>,
+    id: u64,
+) -> Result<bool, DbError> {
+    let mut steps = Steps::new(write);
+    let approved = step!(steps, comment(id)).is_some_and(|comment| comment.approved == "1");
+    let deleted = delete(&mut steps, context, id, (true, false)).await;
+    steps.finish(Ok(deleted && approved))
+}
+
+/// `wp_delete_comment( $id, $force )`, the post's count updated at once
+/// unless `counted` is false.
 async fn delete(
     steps: &mut Steps<'_, '_, DbError>,
     context: Context<'_>,
     id: u64,
-    force: bool,
+    (force, counted): (bool, bool),
 ) -> bool {
     let Some(comment) = step!(steps, comment(id)) else {
         return false;
@@ -513,18 +558,54 @@ async fn delete(
         .run(async |w| delete_object_meta(w, Meta::Comment, id).await)
         .await;
     step!(steps, delete_comment(id));
-    if comment.approved == "1" {
+    let value = (fired("deleted_comment") || fired("transition_comment_status"))
+        .then(|| wp_comment(id, &comment));
+    if let Some(value) = &value {
+        let comment_id = Value::String(id.to_string().into_bytes());
+        fire(steps, "deleted_comment", vec![comment_id, value.clone()]).await;
+    }
+    if comment.approved == "1" && counted {
         update_count(steps, comment.post_id).await;
+    }
+    if let Some(value) = value {
+        let old = fired::status_name(&comment.approved);
+        let delete = status_value("delete");
+        if let Some(args) = fired::transition_args(&delete, &old, value) {
+            fire(steps, "transition_comment_status", args).await;
+        }
     }
     true
 }
 
+/// `do_action( $hook, ...$args )` as a step of the action.
+async fn fire(steps: &mut Steps<'_, '_, DbError>, hook: &str, args: Vec<Value>) {
+    let fire = async |w: &mut Write<'_>| {
+        do_action(w, hook, args);
+        Ok::<(), DbError>(())
+    };
+    steps.run(fire).await;
+}
+
 /// `wp_update_comment_count_now()`: the post's `comment_count` set to its
-/// approved comments, notes left out, counted again (ADR 0012). Nothing for
-/// post 0 or a missing post.
+/// approved comments, notes left out, counted again (ADR 0012), then its
+/// actions given the post as it was read. Nothing for post 0 or a missing post.
 async fn update_count(steps: &mut Steps<'_, '_, DbError>, post: u64) {
+    let read = steps.run(async |w| counted_post(w, post).await).await;
     let count = step!(steps, approved_comment_count(post));
     step!(steps, set_comment_count(post, count));
+    steps
+        .run(async |w| {
+            count_stored(w, post, read);
+            Ok::<(), DbError>(())
+        })
+        .await;
+}
+
+/// [`update_count`] as an action of its own, for a deferred count.
+pub(crate) async fn update_comment_count(write: &mut Write<'_>, post: u64) -> Result<(), DbError> {
+    let mut steps = Steps::new(write);
+    update_count(&mut steps, post).await;
+    steps.finish(Ok(()))
 }
 
 #[cfg(test)]

@@ -1,0 +1,642 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The save actions against PHP's: each case of `reference/save-hooks/cases.php`
+//! runs here as the port of its WordPress function, over `wordpress_saves`,
+//! and fires the actions `reference/save-hooks/golden.sh` recorded, in order
+//! and with the same arguments.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use hyscribe_config::Mode;
+use hyscribe_db::{Write, Writer};
+use hyscribe_model::hooks::{self, Dispatch};
+use hyscribe_phpser::{Key, Value, json_encode};
+use hyscribe_testkit::fixture_database;
+
+use super::{Job, do_action, firing, redacted, run_in_firing_write};
+
+use crate::comments::{
+    CommentEdit, delete_comment, restore_comment, set_comment_status, spam_comment, trash_comment,
+    update_comment,
+};
+use crate::options::{
+    Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
+    update_option,
+};
+use crate::posts::{Context, PostArgs, stick_post, wp_delete_post, wp_insert_post};
+use crate::posts::{wp_trash_post, wp_untrash_post, wp_update_post};
+use crate::terms::{Taxonomy, TermArgs, wp_delete_term, wp_insert_term, wp_update_term};
+use crate::tests::{ONE_AT_A_TIME, SAVES, admin, writer};
+
+/// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
+fn save_action(hook: &str) -> bool {
+    const FIXED: [&str; 30] = [
+        "save_post",
+        "wp_insert_post",
+        "wp_after_insert_post",
+        "post_updated",
+        "transition_post_status",
+        "edit_post",
+        "before_delete_post",
+        "delete_post",
+        "deleted_post",
+        "wp_trash_post",
+        "trashed_post",
+        "untrash_post",
+        "untrashed_post",
+        "clean_post_cache",
+        "created_term",
+        "edited_term",
+        "delete_term",
+        "set_object_terms",
+        "user_register",
+        "profile_update",
+        "delete_user",
+        "deleted_user",
+        "wp_insert_comment",
+        "edit_comment",
+        "transition_comment_status",
+        "comment_post",
+        "deleted_comment",
+        "updated_option",
+        "added_option",
+        "deleted_option",
+    ];
+    const TYPES: [&str; 12] = [
+        "post",
+        "page",
+        "attachment",
+        "revision",
+        "wp_block",
+        "wp_navigation",
+        "wp_template",
+        "wp_template_part",
+        "wp_global_styles",
+        "user_request",
+        "nav_menu_item",
+        "ext_item",
+    ];
+    const STATUSES: [&str; 13] = [
+        "new",
+        "publish",
+        "future",
+        "draft",
+        "pending",
+        "private",
+        "trash",
+        "auto-draft",
+        "inherit",
+        "request-pending",
+        "request-confirmed",
+        "request-completed",
+        "request-failed",
+    ];
+    const TAXONOMIES: [&str; 8] = [
+        "category",
+        "post_tag",
+        "post_format",
+        "nav_menu",
+        "link_category",
+        "wp_theme",
+        "wp_template_part_area",
+        "wp_pattern_category",
+    ];
+    let meta = ["post", "term", "user", "comment"].iter().any(|kind| {
+        ["added", "updated", "deleted"]
+            .iter()
+            .any(|done| hook == format!("{done}_{kind}_meta"))
+    });
+    let typed = TYPES.iter().any(|t| {
+        hook == format!("save_post_{t}") || STATUSES.iter().any(|s| hook == format!("{s}_{t}"))
+    });
+    let moved = STATUSES
+        .iter()
+        .any(|old| STATUSES.iter().any(|new| hook == format!("{old}_to_{new}")));
+    let termed = TAXONOMIES.iter().any(|x| {
+        ["create", "edit", "delete"]
+            .iter()
+            .any(|done| hook == format!("{done}_{x}"))
+    });
+    FIXED.contains(&hook) || meta || typed || moved || termed
+}
+
+/// Records the save actions fired, each with its arguments as JSON.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<String>>);
+
+impl Dispatch for Recorder {
+    fn attached(&self, hook: &str) -> bool {
+        save_action(hook)
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[Value]) {
+        let list = args
+            .iter()
+            .zip(0..)
+            .map(|(arg, n)| (Key::Int(n), arg.clone()));
+        let json = json_encode(&Value::Array(list.collect())).unwrap();
+        let line = format!("{hook}\t{}", String::from_utf8_lossy(&json));
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+    }
+}
+
+/// A golden line as an extension sees it: PHP's arguments without what
+/// [`redacted`] withholds, empty when it withholds the action. Arguments
+/// that are not JSON (a masked number) stay.
+fn withheld(line: &str) -> String {
+    let mut fields = line.splitn(3, '\t');
+    let (case, hook) = (fields.next().unwrap(), fields.next().unwrap());
+    let json = fields.next().unwrap();
+    let Some(Value::Array(args)) = hyscribe_phpser::json_decode(json.as_bytes()) else {
+        return line.to_string();
+    };
+    let args = args.into_iter().map(|(_, arg)| arg).collect();
+    let Some(args) = redacted(hook, args) else {
+        return String::new();
+    };
+    format!("{case}\t{hook}\t{}", json_list(args))
+}
+
+/// Arguments as the JSON list the golden keeps.
+fn json_list(args: Vec<Value>) -> String {
+    let list = args.into_iter().zip(0..).map(|(arg, n)| (Key::Int(n), arg));
+    String::from_utf8(json_encode(&Value::Array(list.collect())).unwrap()).unwrap()
+}
+
+/// `text` with each date and Unix time from `start` to `end` as `%now%`, as
+/// the golden's runner masks them.
+fn masked(text: &str, (start, end): (i64, i64)) -> String {
+    let within = |at: i64| (start..=end).contains(&at);
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let date = bytes.get(at..at + 19).and_then(|run| {
+            let run = std::str::from_utf8(run).ok()?;
+            let shape = run.bytes().zip("dddd-dd-dd dd:dd:dd".bytes());
+            let fits = shape.clone().all(|(b, s)| {
+                if s == b'd' {
+                    b.is_ascii_digit()
+                } else {
+                    b == s
+                }
+            });
+            let unix = fits
+                .then(|| hyscribe_render::date::strtotime(run))
+                .flatten()?;
+            within(unix).then_some(19)
+        });
+        let alnum = |n: usize| bytes.get(n).is_some_and(u8::is_ascii_alphanumeric);
+        let unix = bytes.get(at..at + 10).and_then(|run| {
+            let digits = run.iter().all(u8::is_ascii_digit);
+            let alone = digits && (at == 0 || !alnum(at - 1)) && !alnum(at + 10);
+            let unix: i64 = std::str::from_utf8(run).ok()?.parse().ok()?;
+            (alone && within(unix)).then_some(10)
+        });
+        match date.or(unix) {
+            Some(len) => {
+                out.push_str("%now%");
+                at += len;
+            }
+            None => {
+                out.push(char::from(byte));
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The cases of `cases.php`: the setup's state, then the action.
+async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<Recorder>) {
+    let page = |status: &str| PostArgs {
+        post_type: "page".into(),
+        title: b"Page".to_vec(),
+        content: b"Text".to_vec(),
+        status: status.into(),
+        ..PostArgs::default()
+    };
+    let draft = PostArgs {
+        title: b"Draft".to_vec(),
+        ..PostArgs::default()
+    };
+    let comments = crate::comments::Context {
+        now: ctx.now,
+        home: &ctx.home,
+        empty_trash_days: 30,
+    };
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let state = match name {
+        "post-publish-draft" => wp_insert_post(write, ctx, draft.clone()).await.unwrap(),
+        "page-untrash" => u64::from(wp_trash_post(write, ctx, 2).await.unwrap()),
+        "meta-update" | "meta-delete" => {
+            add_metadata(write, Meta::Post, 1, "_ext", &text("a"), false)
+                .await
+                .unwrap();
+            0
+        }
+        "option-delete" => u64::from(
+            add_option(write, "ext_new", &text("v"), None)
+                .await
+                .unwrap(),
+        ),
+        "term-delete" => {
+            let none = TermArgs::default();
+            let alpha = wp_insert_term(write, Taxonomy::PostTag, b"Alpha", &none);
+            alpha.await.unwrap().term_id
+        }
+        "comment-untrash" => u64::from(trash_comment(write, comments, 1).await.unwrap()),
+        _ => 0,
+    };
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let action = async {
+        match name {
+            "post-insert-draft" => {
+                let args = PostArgs {
+                    content: b"Text".to_vec(),
+                    ..draft
+                };
+                wp_insert_post(write, ctx, args).await.map(drop)
+            }
+            "post-insert-publish" => {
+                let args = PostArgs {
+                    title: b"Published".to_vec(),
+                    content: b"Text".to_vec(),
+                    status: "publish".into(),
+                    ..PostArgs::default()
+                };
+                wp_insert_post(write, ctx, args).await.map(drop)
+            }
+            "page-insert-publish" => wp_insert_post(write, ctx, page("publish")).await.map(drop),
+            "post-insert-meta" => {
+                let args = PostArgs {
+                    title: b"Meta".to_vec(),
+                    status: "publish".into(),
+                    meta_input: vec![("_ext", Value::String(b"v".to_vec()))],
+                    ..PostArgs::default()
+                };
+                wp_insert_post(write, ctx, args).await.map(drop)
+            }
+            "post-update" => {
+                let change = |args: &mut PostArgs| args.title = b"Changed".to_vec();
+                wp_update_post(write, ctx, 1, &change).await.map(drop)
+            }
+            "post-publish-draft" => {
+                let change = |args: &mut PostArgs| args.status = "publish".into();
+                wp_update_post(write, ctx, state, &change).await.map(drop)
+            }
+            "page-trash" => wp_trash_post(write, ctx, 2).await.map(drop),
+            "page-untrash" => wp_untrash_post(write, ctx, 2, false).await.map(drop),
+            "page-delete" => wp_delete_post(write, ctx, 2, true).await.map(drop),
+            "post-trash" => wp_trash_post(write, ctx, 1).await.map(drop),
+            "post-delete" => wp_delete_post(write, ctx, 1, true).await.map(drop),
+            "post-stick" => stick_post(write, 1).await,
+            "post-insert-tags" => {
+                let args = PostArgs {
+                    title: b"Tagged".to_vec(),
+                    status: "publish".into(),
+                    tax_input: vec![(Taxonomy::PostTag, b"alpha, beta".to_vec())],
+                    ..PostArgs::default()
+                };
+                wp_insert_post(write, ctx, args).await.map(drop)
+            }
+            other => {
+                other_case(other, write, (state, comments)).await.unwrap();
+                Ok(())
+            }
+        }
+    };
+    hooks::within(Some(dispatch), action).await.unwrap();
+}
+
+fn boxed<E: std::fmt::Debug + 'static>(err: E) -> Box<dyn std::fmt::Debug> {
+    Box::new(err)
+}
+
+/// The cases of meta, options, terms and comments.
+async fn other_case(
+    name: &str,
+    write: &mut Write<'_>,
+    (state, comments): (u64, crate::comments::Context<'_>),
+) -> Result<(), Box<dyn std::fmt::Debug>> {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let any = Value::String(Vec::new());
+    match name {
+        "meta-add" => {
+            update_metadata(write, Meta::Post, 1, "_ext", &text("a"), &any)
+                .await
+                .map_err(boxed)?;
+        }
+        "meta-update" => {
+            update_metadata(write, Meta::Post, 1, "_ext", &text("b"), &any)
+                .await
+                .map_err(boxed)?;
+        }
+        "meta-delete" => {
+            delete_metadata(write, Meta::Post, 1, "_ext", &any, false)
+                .await
+                .map_err(boxed)?;
+        }
+        "term-meta" | "user-meta" | "comment-meta" => {
+            let meta = match name {
+                "term-meta" => Meta::Term,
+                "user-meta" => Meta::User,
+                _ => Meta::Comment,
+            };
+            for value in ["a", "b"] {
+                update_metadata(write, meta, 1, "_ext", &text(value), &any)
+                    .await
+                    .map_err(boxed)?;
+            }
+            delete_metadata(write, meta, 1, "_ext", &any, false)
+                .await
+                .map_err(boxed)?;
+        }
+        "option-add" => {
+            let value = Value::Array(vec![(Key::String(b"a".to_vec()), Value::Int(1))]);
+            add_option(write, "ext_new", &value, None)
+                .await
+                .map_err(boxed)?;
+        }
+        "option-update" => {
+            update_option(write, "blogdescription", &text("Changed"), None)
+                .await
+                .map_err(boxed)?;
+        }
+        "option-delete" => {
+            delete_option(write, "ext_new").await.map_err(boxed)?;
+        }
+        "term-insert-category" => {
+            wp_insert_term(write, Taxonomy::Category, b"News", &TermArgs::default())
+                .await
+                .map_err(boxed)?;
+        }
+        "term-insert-tag" => {
+            wp_insert_term(write, Taxonomy::PostTag, b"Alpha", &TermArgs::default())
+                .await
+                .map_err(boxed)?;
+        }
+        "term-update" => {
+            let args = TermArgs {
+                name: Some(b"General"),
+                ..TermArgs::default()
+            };
+            wp_update_term(write, Taxonomy::Category, 1, &args)
+                .await
+                .map_err(boxed)?;
+        }
+        "term-delete" => {
+            wp_delete_term(write, Taxonomy::PostTag, state)
+                .await
+                .map_err(boxed)?;
+        }
+        "comment-update" => {
+            let edit = CommentEdit {
+                id: 1,
+                content: Some(b"Changed".to_vec()),
+                ..CommentEdit::default()
+            };
+            update_comment(write, comments, &edit, true)
+                .await
+                .map_err(boxed)?;
+        }
+        "comment-hold" => {
+            set_comment_status(write, 1, "0").await.map_err(boxed)?;
+        }
+        "comment-trash" => {
+            trash_comment(write, comments, 1).await.map_err(boxed)?;
+        }
+        "comment-untrash" => {
+            restore_comment(write, 1).await.map_err(boxed)?;
+        }
+        "comment-spam" => {
+            spam_comment(write, comments, 1).await.map_err(boxed)?;
+        }
+        "comment-delete" => {
+            delete_comment(write, comments, 1, true)
+                .await
+                .map_err(boxed)?;
+        }
+        other => panic!("no case {other}"),
+    }
+    Ok(())
+}
+
+/// The auto increment counters PHP's runner sets before each case.
+async fn number_from(db: &hyscribe_config::Database, from: u64) {
+    use sqlx::Connection as _;
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    for table in [
+        "posts",
+        "postmeta",
+        "comments",
+        "commentmeta",
+        "terms",
+        "term_taxonomy",
+        "termmeta",
+        "users",
+        "usermeta",
+    ] {
+        let alter = format!("ALTER TABLE wp_{table} AUTO_INCREMENT = {from}");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(alter))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+}
+
+/// Every case fires PHP's save actions, in order, with PHP's arguments.
+#[tokio::test(flavor = "multi_thread")]
+async fn writes_fire_php_s_save_actions() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
+    let golden = include_str!("../../tests/golden/save-hooks.tsv");
+    let mut names: Vec<&str> = Vec::new();
+    for line in golden.lines().filter(|line| !line.starts_with('#')) {
+        let name = line.split('\t').next().unwrap();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut ours = Vec::new();
+    for name in names {
+        number_from(&db, 1000).await;
+        let ctx = admin();
+        let start = ctx.now;
+        let recorder = Arc::new(Recorder::default());
+        let mut write = writer.begin().await.unwrap();
+        case(name, &mut write, &ctx, &recorder).await;
+        drop(write);
+        let end = crate::now();
+        let fired = recorder.0.lock().unwrap().clone();
+        ours.extend(
+            fired
+                .iter()
+                .map(|line| format!("{name}\t{}", masked(line, (start, end)))),
+        );
+    }
+    number_from(&db, 1).await;
+    let php: Vec<String> = golden
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(withheld)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let php: Vec<&str> = php.iter().map(String::as_str).collect();
+    let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
+    assert_same_lines(&php, &ours);
+}
+
+/// The first line where the two lists part, and where in it.
+fn assert_same_lines(php: &[&str], ours: &[&str]) {
+    let at = php.iter().zip(ours).position(|(a, b)| a != b);
+    let at = at.unwrap_or(php.len().min(ours.len()));
+    if php.len() == ours.len() && at == php.len() {
+        return;
+    }
+    let (a, b) = (
+        php.get(at).copied().unwrap_or(""),
+        ours.get(at).copied().unwrap_or(""),
+    );
+    let from = a
+        .bytes()
+        .zip(b.bytes())
+        .position(|(x, y)| x != y)
+        .unwrap_or(a.len().min(b.len()));
+    let near = |line: &str| {
+        let chars: String = line
+            .chars()
+            .skip(from.saturating_sub(150))
+            .take(300)
+            .collect();
+        format!(
+            "{}\t{}",
+            line.split('\t').take(2).collect::<Vec<_>>().join("\t"),
+            chars
+        )
+    };
+    panic!(
+        "line {at} differs at {from}\nPHP:      {}\nHyScribe: {}",
+        near(a),
+        near(b)
+    );
+}
+
+/// Answers `ext_saved` by writing an option in the firing write, and
+/// panics on `ext_panics`.
+struct Writing;
+
+impl Dispatch for Writing {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("ext_")
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[Value]) {
+        assert!(firing());
+        assert_eq!(hook, "ext_saved", "the callback panics");
+        let job: Job = Box::new(|write| {
+            Box::pin(async move {
+                let one = Value::Int(1);
+                crate::options::update_option(write, "ext_saved", &one, None)
+                    .await
+                    .unwrap();
+            })
+        });
+        assert!(run_in_firing_write(job).is_ok());
+    }
+}
+
+/// A callback's database work runs in the write that fired its action,
+/// which sees it; no other thread is firing.
+#[tokio::test(flavor = "multi_thread")]
+async fn callbacks_write_in_the_firing_write() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Writing);
+    hooks::within(Some(dispatch), async {
+        do_action(&mut write, "ext_saved", Vec::new());
+    })
+    .await;
+    let saved = get_option(&mut write, "ext_saved").await.unwrap();
+    assert_eq!(saved, Value::String(b"1".to_vec()));
+    let job: Job = Box::new(|_| Box::pin(async {}));
+    assert!(run_in_firing_write(job).is_err());
+    assert!(!firing());
+}
+
+/// A callback that panics fails the write that fired it.
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "the callback panics")]
+async fn a_callback_s_panic_ends_the_write() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Writing);
+    hooks::within(Some(dispatch), async {
+        do_action(&mut write, "ext_panics", Vec::new());
+    })
+    .await;
+}
+
+/// No secret option, secret user meta key, password, key or commenter's
+/// address reaches an extension.
+#[test]
+fn secrets_never_reach_an_extension() {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    for name in ["auth_key", "nonce_salt", "secret_key"] {
+        let args = vec![text(name), text("a"), text("b")];
+        assert_eq!(redacted("updated_option", args), None);
+    }
+    let meta = |hook: &str, key: &str| {
+        redacted(
+            hook,
+            vec![Value::Int(1), Value::Int(1), text(key), text("x")],
+        )
+    };
+    for key in [
+        "session_tokens",
+        "_application_passwords",
+        "wp_capabilities",
+        "wp_user_level",
+    ] {
+        assert_eq!(meta("updated_user_meta", key), None);
+    }
+    assert!(meta("added_post_meta", "session_tokens").is_some());
+    assert!(redacted("updated_option", vec![text("blogname")]).is_some());
+    let field = |name: &str| (Key::String(name.as_bytes().to_vec()), text("secret"));
+    let names = ["user_pass", "user_activation_key", "post_password"];
+    let more = ["comment_author_email", "comment_author_IP", "ID"];
+    let fields: Vec<_> = names.iter().chain(&more).map(|name| field(name)).collect();
+    let user = Value::Object {
+        class: b"WP_User".to_vec(),
+        properties: fields.clone(),
+    };
+    let args = vec![user, Value::Array(fields), text("user_pass")];
+    let given = redacted("profile_update", args).unwrap();
+    let expected = r#"[{"ID":"secret"},{"ID":"secret"},"user_pass"]"#;
+    assert_eq!(json_list(given), expected);
+}

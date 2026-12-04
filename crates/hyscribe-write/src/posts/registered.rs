@@ -226,7 +226,7 @@ pub async fn wp_insert_registered_post(
     prepared: Prepared,
     meta: &[(String, Value)],
 ) -> Result<(u64, PostFields)> {
-    let (id, ..) = store(write, ctx, prepared, meta).await?;
+    let (id, ..) = store(write, ctx, prepared, (meta, true)).await?;
     Ok((id, existing(write, id).await?))
 }
 

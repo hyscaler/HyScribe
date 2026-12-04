@@ -211,7 +211,13 @@ async fn untrusted_cookies_are_visitors() {
         let theirs: &Reply = &visitor[i];
         assert_eq!(reply.status, theirs.status, "{why} {}", paths[i]);
         assert_eq!(reply.body, theirs.body, "{why} {}", paths[i]);
-        assert_eq!(reply.headers, theirs.headers, "{why} {}", paths[i]);
+        // The page cache's Vary marks the visitor's answer only (check mode).
+        let unvaried = |reply: &Reply| {
+            let mut headers = reply.headers.clone();
+            headers.remove(axum::http::header::VARY);
+            headers
+        };
+        assert_eq!(unvaried(reply), unvaried(theirs), "{why} {}", paths[i]);
     };
     let admin = logged_in(&site, "admin").await;
     assert_eq!(

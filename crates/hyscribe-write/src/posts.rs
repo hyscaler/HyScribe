@@ -236,11 +236,18 @@ pub async fn wp_insert_post(write: &mut Write<'_>, ctx: &Context, args: PostArgs
     Ok(id)
 }
 
-/// `wp_after_insert_post( $post, true, ... )` of a post already updated: the
-/// revision `wp_save_post_revision_on_insert()` makes where the post differs
-/// from its last, footnotes included.
-pub async fn wp_after_insert_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<()> {
+/// `wp_after_insert_post( $post, true, $post_before )` of a post already
+/// updated: its action, then the revision `wp_save_post_revision_on_insert()`
+/// makes where the post differs from its last, footnotes included.
+pub async fn wp_after_insert_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    before: &PostFields,
+) -> Result<()> {
     let post = existing(write, id).await?;
+    let value = fired::post_for(write, id, &["wp_after_insert_post"]).await?;
+    fired::after_insert(write, (id, &value), true, Some(before)).await?;
     // The post was just written, so `insert()` took its type.
     let kind = Kind::of(&post.post_type).unwrap_or(Kind::Post);
     hooks::save_revision(write, ctx, kind, id).await
@@ -259,17 +266,19 @@ pub async fn wp_update_post(
 }
 
 /// `wp_update_post( $postarr, true, false )`: the post updated without its
-/// after hooks, which the caller fires with [`wp_after_insert_post`].
+/// after hooks, which the caller fires with [`wp_after_insert_post`] and
+/// the post as it was before, also returned.
 pub async fn wp_update_post_quietly(
     write: &mut Write<'_>,
     ctx: &Context,
     id: u64,
     change: &dyn Fn(&mut PostArgs),
-) -> Result<u64> {
+) -> Result<(u64, PostFields)> {
+    let before = existing(write, id).await?;
     let args = update_args(write, ctx, id, change).await?;
     let prepared = prepare(write, ctx, args, None, None).await?;
     let (id, ..) = store(write, ctx, prepared, (&[], false)).await?;
-    Ok(id)
+    Ok((id, before))
 }
 
 /// `wp_update_post()`'s arguments for `wp_insert_post()`: the post's own,

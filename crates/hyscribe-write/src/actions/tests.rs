@@ -23,10 +23,16 @@ use crate::options::{
     Meta, add_metadata, add_option, delete_metadata, delete_option, get_option, update_metadata,
     update_option,
 };
-use crate::posts::{Context, PostArgs, stick_post, wp_delete_post, wp_insert_post};
-use crate::posts::{wp_trash_post, wp_untrash_post, wp_update_post};
-use crate::terms::{Taxonomy, TermArgs, wp_delete_term, wp_insert_term, wp_update_term};
-use crate::tests::{ONE_AT_A_TIME, SAVES, admin, writer};
+use crate::posts::{
+    Context, PostArgs, stick_post, wp_delete_post, wp_insert_post, wp_publish_post,
+};
+use crate::posts::{
+    wp_after_insert_post, wp_trash_post, wp_untrash_post, wp_update_post, wp_update_post_quietly,
+};
+use crate::terms::{
+    Taxonomy, TermArgs, TermList, wp_delete_term, wp_insert_term, wp_set_post_terms, wp_update_term,
+};
+use crate::tests::{MISSING, ONE_AT_A_TIME, SAVES, admin, writer};
 
 /// The save actions the PHP plugin records, as `hyscribe_test_save_actions()` lists them.
 fn save_action(hook: &str) -> bool {
@@ -214,29 +220,42 @@ fn masked(text: &str, (start, end): (i64, i64)) -> String {
     out
 }
 
-/// The cases of `cases.php`: the setup's state, then the action.
-async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<Recorder>) {
-    let page = |status: &str| PostArgs {
-        post_type: "page".into(),
-        title: b"Page".to_vec(),
-        content: b"Text".to_vec(),
-        status: status.into(),
-        ..PostArgs::default()
-    };
-    let draft = PostArgs {
-        title: b"Draft".to_vec(),
-        ..PostArgs::default()
-    };
+/// The state a case's setup leaves for its action, written without actions.
+async fn setup(name: &str, write: &mut Write<'_>, ctx: &Context) -> u64 {
     let comments = crate::comments::Context {
         now: ctx.now,
         home: &ctx.home,
         empty_trash_days: 30,
     };
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
-    let state = match name {
-        "post-publish-draft" => wp_insert_post(write, ctx, draft.clone()).await.unwrap(),
+    match name {
+        "post-publish-draft" => wp_insert_post(write, ctx, draft()).await.unwrap(),
+        "page-delete-children" => {
+            let child = PostArgs {
+                post_type: "page".into(),
+                title: b"Child".to_vec(),
+                parent: 2,
+                status: "publish".into(),
+                ..PostArgs::default()
+            };
+            wp_insert_post(write, ctx, child).await.unwrap()
+        }
+        "post-delete-revisions" => {
+            let change = |args: &mut PostArgs| args.content = b"Changed".to_vec();
+            wp_update_post(write, ctx, 1, &change).await.unwrap()
+        }
+        "post-publish-future" => {
+            let future = PostArgs {
+                title: b"Future".to_vec(),
+                status: "future".into(),
+                date: "2099-01-01 00:00:00".into(),
+                ..PostArgs::default()
+            };
+            wp_insert_post(write, ctx, future).await.unwrap()
+        }
         "page-untrash" => u64::from(wp_trash_post(write, ctx, 2).await.unwrap()),
-        "meta-update" | "meta-delete" => {
+        "post-delete-trashed" => u64::from(wp_trash_post(write, ctx, 1).await.unwrap()),
+        "meta-update" | "meta-update-previous" | "meta-delete" => {
             add_metadata(write, Meta::Post, 1, "_ext", &text("a"), false)
                 .await
                 .unwrap();
@@ -253,7 +272,37 @@ async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<R
             alpha.await.unwrap().term_id
         }
         "comment-untrash" => u64::from(trash_comment(write, comments, 1).await.unwrap()),
+        "comment-delete-held" => u64::from(set_comment_status(write, 1, "hold").await.unwrap()),
+        "comment-delete-spam" => u64::from(spam_comment(write, comments, 1).await.unwrap()),
         _ => 0,
+    }
+}
+
+fn draft() -> PostArgs {
+    PostArgs {
+        title: b"Draft".to_vec(),
+        ..PostArgs::default()
+    }
+}
+
+/// A case's action, with `recorder` on the save actions.
+async fn act(
+    name: &str,
+    write: &mut Write<'_>,
+    (ctx, state): (&Context, u64),
+    recorder: &Arc<Recorder>,
+) -> Result<(), Box<dyn std::fmt::Debug>> {
+    let page = |status: &str| PostArgs {
+        post_type: "page".into(),
+        title: b"Page".to_vec(),
+        content: b"Text".to_vec(),
+        status: status.into(),
+        ..PostArgs::default()
+    };
+    let comments = crate::comments::Context {
+        now: ctx.now,
+        home: &ctx.home,
+        empty_trash_days: 30,
     };
     let dispatch: Arc<dyn Dispatch> = recorder.clone();
     let action = async {
@@ -261,7 +310,7 @@ async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<R
             "post-insert-draft" => {
                 let args = PostArgs {
                     content: b"Text".to_vec(),
-                    ..draft
+                    ..draft()
                 };
                 wp_insert_post(write, ctx, args).await.map(drop)
             }
@@ -288,6 +337,17 @@ async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<R
                 let change = |args: &mut PostArgs| args.title = b"Changed".to_vec();
                 wp_update_post(write, ctx, 1, &change).await.map(drop)
             }
+            "post-update-quiet" => {
+                let change = |args: &mut PostArgs| args.title = b"Quiet".to_vec();
+                let (id, before) = wp_update_post_quietly(write, ctx, 1, &change)
+                    .await
+                    .map_err(boxed)?;
+                let value = Value::String(b"v".to_vec());
+                update_metadata(write, Meta::Post, id, "_ext", &value, &Value::Null)
+                    .await
+                    .map_err(boxed)?;
+                wp_after_insert_post(write, ctx, id, &before).await
+            }
             "post-publish-draft" => {
                 let change = |args: &mut PostArgs| args.status = "publish".into();
                 wp_update_post(write, ctx, state, &change).await.map(drop)
@@ -295,9 +355,18 @@ async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<R
             "page-trash" => wp_trash_post(write, ctx, 2).await.map(drop),
             "page-untrash" => wp_untrash_post(write, ctx, 2, false).await.map(drop),
             "page-delete" => wp_delete_post(write, ctx, 2, true).await.map(drop),
+            "page-delete-children" => wp_delete_post(write, ctx, 2, true).await.map(drop),
+            "post-delete-revisions" => wp_delete_post(write, ctx, 1, true).await.map(drop),
+            "post-publish-future" => wp_publish_post(write, ctx, state).await,
+            "post-delete-trashed" => wp_delete_post(write, ctx, 1, true).await.map(drop),
             "post-trash" => wp_trash_post(write, ctx, 1).await.map(drop),
             "post-delete" => wp_delete_post(write, ctx, 1, true).await.map(drop),
             "post-stick" => stick_post(write, 1).await,
+            "post-format" => {
+                let aside = TermList::Text(b"post-format-aside");
+                let set = wp_set_post_terms(write, 1, aside, Taxonomy::PostFormat, false);
+                return set.await.map(drop).map_err(boxed);
+            }
             "post-insert-tags" => {
                 let args = PostArgs {
                     title: b"Tagged".to_vec(),
@@ -307,13 +376,11 @@ async fn case(name: &str, write: &mut Write<'_>, ctx: &Context, recorder: &Arc<R
                 };
                 wp_insert_post(write, ctx, args).await.map(drop)
             }
-            other => {
-                other_case(other, write, (state, comments)).await.unwrap();
-                Ok(())
-            }
+            other => return other_case(other, write, (state, comments)).await,
         }
+        .map_err(boxed)
     };
-    hooks::within(Some(dispatch), action).await.unwrap();
+    hooks::within(Some(dispatch), action).await
 }
 
 fn boxed<E: std::fmt::Debug + 'static>(err: E) -> Box<dyn std::fmt::Debug> {
@@ -336,6 +403,11 @@ async fn other_case(
         }
         "meta-update" => {
             update_metadata(write, Meta::Post, 1, "_ext", &text("b"), &any)
+                .await
+                .map_err(boxed)?;
+        }
+        "meta-update-previous" => {
+            update_metadata(write, Meta::Post, 1, "_ext", &text("b"), &text("a"))
                 .await
                 .map_err(boxed)?;
         }
@@ -407,6 +479,16 @@ async fn other_case(
                 .await
                 .map_err(boxed)?;
         }
+        "comment-update-status" => {
+            let edit = CommentEdit {
+                id: 1,
+                approved: Some("0".into()),
+                ..CommentEdit::default()
+            };
+            update_comment(write, comments, &edit, true)
+                .await
+                .map_err(boxed)?;
+        }
         "comment-hold" => {
             set_comment_status(write, 1, "0").await.map_err(boxed)?;
         }
@@ -419,7 +501,7 @@ async fn other_case(
         "comment-spam" => {
             spam_comment(write, comments, 1).await.map_err(boxed)?;
         }
-        "comment-delete" => {
+        "comment-delete" | "comment-delete-held" | "comment-delete-spam" => {
             delete_comment(write, comments, 1, true)
                 .await
                 .map_err(boxed)?;
@@ -458,6 +540,44 @@ async fn number_from(db: &hyscribe_config::Database, from: u64) {
     }
 }
 
+const GOLDEN: &str = include_str!("../../tests/golden/save-hooks.tsv");
+
+/// The golden's cases, in its order.
+fn case_names() -> Vec<&'static str> {
+    let mut names: Vec<&str> = Vec::new();
+    for line in GOLDEN.lines().filter(|line| !line.starts_with('#')) {
+        let name = line.split('\t').next().unwrap();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Every case with each statement budget while the save actions are
+/// listened to: each database error on the way fails the write.
+#[tokio::test(flavor = "multi_thread")]
+async fn save_actions_fail_at_each_step() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    for name in case_names() {
+        for budget in 0.. {
+            let ctx = admin();
+            let mut write = writer.begin().await.unwrap();
+            let state = setup(name, &mut write, &ctx).await;
+            write.fail_after(budget);
+            let recorder = Arc::new(Recorder::default());
+            match act(name, &mut write, (&ctx, state), &recorder).await {
+                Ok(()) => break,
+                Err(err) => {
+                    let err = format!("{err:?}");
+                    assert!(err.contains("budget is spent"), "{name}: {err}");
+                }
+            }
+        }
+    }
+}
+
 /// Every case fires PHP's save actions, in order, with PHP's arguments.
 #[tokio::test(flavor = "multi_thread")]
 async fn writes_fire_php_s_save_actions() {
@@ -470,22 +590,17 @@ async fn writes_fire_php_s_save_actions() {
         .await
         .unwrap();
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
-    let golden = include_str!("../../tests/golden/save-hooks.tsv");
-    let mut names: Vec<&str> = Vec::new();
-    for line in golden.lines().filter(|line| !line.starts_with('#')) {
-        let name = line.split('\t').next().unwrap();
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
     let mut ours = Vec::new();
-    for name in names {
+    for name in case_names() {
         number_from(&db, 1000).await;
         let ctx = admin();
         let start = ctx.now;
         let recorder = Arc::new(Recorder::default());
         let mut write = writer.begin().await.unwrap();
-        case(name, &mut write, &ctx, &recorder).await;
+        let state = setup(name, &mut write, &ctx).await;
+        act(name, &mut write, (&ctx, state), &recorder)
+            .await
+            .unwrap();
         drop(write);
         let end = crate::now();
         let fired = recorder.0.lock().unwrap().clone();
@@ -496,7 +611,7 @@ async fn writes_fire_php_s_save_actions() {
         );
     }
     number_from(&db, 1).await;
-    let php: Vec<String> = golden
+    let php: Vec<String> = GOLDEN
         .lines()
         .filter(|line| !line.starts_with('#'))
         .map(withheld)
@@ -639,4 +754,24 @@ fn secrets_never_reach_an_extension() {
     let given = redacted("profile_update", args).unwrap();
     let expected = r#"[{"ID":"secret"},{"ID":"secret"},"user_pass"]"#;
     assert_eq!(json_list(given), expected);
+}
+
+/// A secret option's change and a missing post's trashing fire nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn secrets_and_missing_posts_fire_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let recorder = Arc::new(Recorder::default());
+    let dispatch: Arc<dyn Dispatch> = recorder.clone();
+    let ctx = admin();
+    hooks::within(Some(dispatch), async {
+        let key = Value::String(b"key".to_vec());
+        update_option(&mut write, "auth_key", &key, None)
+            .await
+            .unwrap();
+        assert!(!wp_trash_post(&mut write, &ctx, MISSING).await.unwrap());
+    })
+    .await;
+    assert!(recorder.0.lock().unwrap().is_empty());
 }

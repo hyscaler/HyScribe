@@ -365,15 +365,13 @@ async fn update(
         let id = Value::Int(edit.id.cast_signed());
         fire(steps, "edit_comment", vec![id, fired::edit_data(&fields)]).await;
     }
-    let (new, was) = (status_value(&fields.approved), status_value(&old.approved));
-    if let Some(args) = fired::transition_args(&new, &was, wp_comment(edit.id, &fields)) {
+    // The stored statuses differ just where their names do.
+    if fields.approved != old.approved && fired("transition_comment_status") {
+        let comment = wp_comment(edit.id, &fields);
+        let args = fired::transition(&fields.approved, &old.approved, comment);
         fire(steps, "transition_comment_status", args).await;
     }
     Some(fields != old)
-}
-
-fn status_value(approved: &str) -> Value {
-    Value::String(approved.as_bytes().to_vec())
 }
 
 /// `wp_set_comment_status()` to `hold`, `approve`, `spam` or `trash` (or
@@ -403,16 +401,12 @@ async fn set_status(steps: &mut Steps<'_, '_, DbError>, id: u64, status: &str) -
         return false;
     }
     step!(steps, set_comment_status(id, status));
-    let changed = CommentFields {
-        approved: status.into(),
-        ..comment.clone()
-    };
-    let args = fired::transition_args(
-        &status_value(status),
-        &status_value(&comment.approved),
-        wp_comment(id, &changed),
-    );
-    if let Some(args) = args {
+    if fired("transition_comment_status") {
+        let changed = CommentFields {
+            approved: status.into(),
+            ..comment.clone()
+        };
+        let args = fired::transition(status, &comment.approved, wp_comment(id, &changed));
         fire(steps, "transition_comment_status", args).await;
     }
     update_count(steps, comment.post_id).await;
@@ -477,7 +471,8 @@ async fn put_away(
     }
     delete_meta(steps, id, TRASH_STATUS).await;
     delete_meta(steps, id, TRASH_TIME).await;
-    let (old, now) = (status_value(&comment.approved), Value::Int(context.now));
+    let old = Value::String(comment.approved.as_bytes().to_vec());
+    let now = Value::Int(context.now);
     for (key, value) in [(TRASH_STATUS, &old), (TRASH_TIME, &now)] {
         let add =
             async |w: &mut Write<'_>| add_metadata(w, Meta::Comment, id, key, value, false).await;
@@ -568,11 +563,8 @@ async fn delete(
         update_count(steps, comment.post_id).await;
     }
     if let Some(value) = value {
-        let old = fired::status_name(&comment.approved);
-        let delete = status_value("delete");
-        if let Some(args) = fired::transition_args(&delete, &old, value) {
-            fire(steps, "transition_comment_status", args).await;
-        }
+        let args = fired::transition("delete", &comment.approved, value);
+        fire(steps, "transition_comment_status", args).await;
     }
     true
 }

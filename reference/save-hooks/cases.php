@@ -50,6 +50,21 @@ return array(
 			)
 		),
 	),
+	'post-update-quiet'   => array(
+		'action' => function () {
+			$before = get_post( 1 );
+			wp_update_post(
+				array(
+					'ID'         => 1,
+					'post_title' => 'Quiet',
+				),
+				false,
+				false
+			);
+			update_post_meta( 1, '_ext', 'v' );
+			wp_after_insert_post( 1, true, $before );
+		},
+	),
 	'post-publish-draft'  => array(
 		'setup'  => fn() => wp_insert_post( array( 'post_title' => 'Draft' ) ),
 		'action' => fn( $id ) => wp_update_post(
@@ -75,6 +90,43 @@ return array(
 	'post-delete'         => array(
 		'action' => fn() => wp_delete_post( 1, true ),
 	),
+	'page-delete-children' => array(
+		'setup'  => fn() => wp_insert_post(
+			array(
+				'post_type'   => 'page',
+				'post_title'  => 'Child',
+				'post_parent' => 2,
+				'post_status' => 'publish',
+			)
+		),
+		'action' => fn() => wp_delete_post( 2, true ),
+	),
+	'post-delete-revisions' => array(
+		'setup'  => fn() => wp_update_post(
+			array(
+				'ID'           => 1,
+				'post_content' => 'Changed',
+			)
+		),
+		'action' => fn() => wp_delete_post( 1, true ),
+	),
+	'post-publish-future' => array(
+		'setup'  => fn() => wp_insert_post(
+			array(
+				'post_title'  => 'Future',
+				'post_status' => 'future',
+				'post_date'   => '2099-01-01 00:00:00',
+			)
+		),
+		'action' => fn( $id ) => wp_publish_post( $id ),
+	),
+	'post-delete-trashed' => array(
+		'setup'  => fn() => wp_trash_post( 1 ),
+		'action' => fn() => wp_delete_post( 1, true ),
+	),
+	'post-format'         => array(
+		'action' => fn() => set_post_format( 1, 'aside' ),
+	),
 	'post-stick'          => array(
 		'action' => fn() => stick_post( 1 ),
 	),
@@ -93,6 +145,10 @@ return array(
 	'meta-update'           => array(
 		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
 		'action' => fn() => update_post_meta( 1, '_ext', 'b' ),
+	),
+	'meta-update-previous'  => array(
+		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
+		'action' => fn() => update_post_meta( 1, '_ext', 'b', 'a' ),
 	),
 	'meta-delete'           => array(
 		'setup'  => fn() => add_post_meta( 1, '_ext', 'a' ),
@@ -150,6 +206,14 @@ return array(
 			)
 		),
 	),
+	'comment-update-status' => array(
+		'action' => fn() => wp_update_comment(
+			array(
+				'comment_ID'       => 1,
+				'comment_approved' => '0',
+			)
+		),
+	),
 	'comment-hold'          => array(
 		'action' => fn() => wp_set_comment_status( 1, 'hold' ),
 	),
@@ -164,6 +228,14 @@ return array(
 		'action' => fn() => wp_spam_comment( 1 ),
 	),
 	'comment-delete'        => array(
+		'action' => fn() => wp_delete_comment( 1, true ),
+	),
+	'comment-delete-held'   => array(
+		'setup'  => fn() => wp_set_comment_status( 1, 'hold' ),
+		'action' => fn() => wp_delete_comment( 1, true ),
+	),
+	'comment-delete-spam'   => array(
+		'setup'  => fn() => wp_spam_comment( 1 ),
 		'action' => fn() => wp_delete_comment( 1, true ),
 	),
 );

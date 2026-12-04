@@ -81,7 +81,15 @@ pub(crate) fn post_action(
 /// `clean_post_cache`: the row as it is now goes into the cache, unless
 /// the post is there already.
 pub(crate) async fn load(write: &mut Write<'_>, id: u64) -> std::result::Result<(), DbError> {
-    if id == 0 || !fired("clean_post_cache") || write.cached_post(id).is_some() {
+    if fired("clean_post_cache") {
+        cache(write, id).await?;
+    }
+    Ok(())
+}
+
+/// Puts post `id` as it is now in the cache, unless it is there or missing.
+async fn cache(write: &mut Write<'_>, id: u64) -> std::result::Result<(), DbError> {
+    if id == 0 || write.cached_post(id).is_some() {
         return Ok(());
     }
     if let Some(row) = write.post(id).await? {
@@ -199,15 +207,9 @@ pub(crate) async fn counted_post(
     if !fired("clean_post_cache") && !fired("edit_post") {
         return Ok(None);
     }
-    load(write, id).await?;
-    if let Some((row, comments)) = write.cached_post(id) {
-        return Ok(Some(wp_post(id, row, *comments)));
-    }
-    let Some(row) = write.post(id).await? else {
-        return Ok(None);
-    };
-    let comments = write.post_comment_count(id).await?;
-    Ok(Some(wp_post(id, &row, comments)))
+    cache(write, id).await?;
+    let cached = write.cached_post(id);
+    Ok(cached.map(|(row, comments)| wp_post(id, row, *comments)))
 }
 
 /// What `wp_update_comment_count_now()` fires once it stored the count:

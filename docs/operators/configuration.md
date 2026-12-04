@@ -54,6 +54,9 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `BEHIND_PROXY` | `false` | `true` when a reverse proxy is in front: the last `X-Forwarded-For` address then names the client for login limits, comment flood checks, mail limits, the registration cap and a comment's stored address, when the connection comes from a peer in `TRUSTED_PROXIES` |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | With `BEHIND_PROXY` on, the peers `X-Forwarded-For` is believed from: up to 256 comma separated IP addresses or CIDR ranges, such as `10.0.0.0/8` or `fd00::/8`. A connection from any other peer counts as its own address, whatever header it sends, so a client that reaches the port directly cannot name its address. An invalid entry stops the start |
 | `REQUEST_TIME_LIMIT` | `30` | Seconds a request may run, from 1 to 86400. A request still running past it answers 503 and its unfinished write rolls back, so a write is never left half done. Cron and the mail queue run outside requests and are not cut by it |
+| `PAGE_CACHE` | `off` | On when unset in primary mode, off when unset in shadow mode, where PHP WordPress writes. Keeps visitors' pages in `cache/pages/` and serves them again without the database (ADR 0027). Logged in users, commenters, searches, previews and anything but a plain page, posts feed or sitemap are always rendered. Every write HyScribe makes empties it; run `hyscribe cache purge` after changing the database by other means |
+| `PAGE_CACHE_TTL` | `600` | Seconds a cached page is served, from 1 to 86400; the bound on how long a write made outside HyScribe stays unseen |
+| `PAGE_CACHE_MAX_SIZE` | `256M` | The most the cached pages take on disk, in bytes or with a K, M or G suffix; past it the least recently used are removed |
 
 ### Site
 

@@ -332,6 +332,20 @@ pub struct Config {
     pub mail: Mail,
     /// The limits uploaded images are decoded within.
     pub image_limits: ImageLimits,
+    /// The page cache (ADR 0027).
+    pub page_cache: PageCache,
+}
+
+/// The page cache's keys (ADR 0027).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageCache {
+    /// `PAGE_CACHE`: unset, on in primary mode and off in shadow mode,
+    /// where PHP WordPress makes writes HyScribe cannot see.
+    pub on: bool,
+    /// `PAGE_CACHE_TTL`: seconds an entry is served, default 600.
+    pub ttl: u32,
+    /// `PAGE_CACHE_MAX_SIZE`: bytes the entries may take, default 256 MB.
+    pub max_size: u64,
 }
 
 /// The limits an uploaded image is decoded within (ADR 0015); the defaults
@@ -584,6 +598,12 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         memory: bytes("IMAGE_MAX_MEMORY", image.memory)?,
     };
 
+    let page_cache = PageCache {
+        on: boolean(get("PAGE_CACHE"), "PAGE_CACHE", mode == Mode::Primary)?,
+        ttl: limit("PAGE_CACHE_TTL", 600, 86_400)?,
+        max_size: bytes("PAGE_CACHE_MAX_SIZE", 256 << 20)?,
+    };
+
     let salts = SALT_KEYS
         .iter()
         .chain(&SECRET_KEYS)
@@ -615,6 +635,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         upload_max_size,
         mail,
         image_limits,
+        page_cache,
     })
 }
 

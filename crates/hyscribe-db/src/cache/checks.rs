@@ -304,7 +304,7 @@ async fn secrets_never_enter_the_cache() {
         b"_application_passwords",
         b"secret-_application_passwords",
     ] {
-        assert!(!holds(&held, secret), "{}", String::from_utf8_lossy(secret));
+        assert!(!holds(&held, secret), "{secret:?}");
     }
     assert!(db.cache_stats().refused >= 12);
 }

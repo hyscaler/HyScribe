@@ -8,11 +8,20 @@ use axum::body::Body;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
-/// A page cache in check mode for `site`'s test router, in a folder of its own.
-pub(crate) fn checking(site: &crate::Site) -> Arc<PageCache> {
+/// The test router's page cache: with `HYSCRIBE_TEST_PAGE_CACHE=check`, one
+/// in check mode for `site`, in a folder of its own.
+pub(crate) fn from_env(site: &crate::Site) -> Option<Arc<PageCache>> {
+    let check = std::env::var("HYSCRIBE_TEST_PAGE_CACHE");
+    checking(site, check.as_deref() == Ok("check"))
+}
+
+fn checking(site: &crate::Site, on: bool) -> Option<Arc<PageCache>> {
+    if !on {
+        return None;
+    }
     let dir = tempfile::tempdir().unwrap().keep();
     let cache = PageCache::open(&dir, &site.home, 600, 1 << 30).unwrap();
-    Arc::new(cache.checking())
+    Some(Arc::new(cache.checking()))
 }
 
 fn uri(text: &str) -> Uri {
@@ -630,6 +639,10 @@ fn opening_empties_the_folder() {
     std::fs::create_dir(dir.path().join("x")).unwrap();
     std::fs::write(dir.path().join("x/pages"), "").unwrap();
     assert!(PageCache::open(&dir.path().join("x"), "h", 1, 1).is_err());
+    let cache = cache_in(dir.path(), 600, 1);
+    std::fs::remove_dir_all(dir.path().join("pages")).unwrap();
+    cache.purge();
+    assert!(!dir.path().join("pages").exists());
 }
 
 fn changes(options: &[&str], meta: &[(Table, &str)]) -> Changes {
@@ -860,4 +873,59 @@ fn keys_not_kept_pass_until_a_purge() {
     }
     cache.pass(key, generation);
     assert_eq!(cache.lock().passed.len(), 1);
+}
+
+/// The check mode the test router runs every golden in: each answer kept is
+/// served as read back from its file, never an earlier one.
+#[tokio::test]
+async fn check_mode_serves_what_it_reads_back() {
+    let site = crate::tests::oracle_site().await;
+    let cache = checking(&site, true).unwrap();
+    let app = crate::cached(
+        Router::new()
+            .fallback(crate::page)
+            .with_state(Arc::clone(&site)),
+        Some(Arc::clone(&cache)),
+    );
+    let first = get(&app, "GET", "/?p=1", &[]).await;
+    let second = get(&app, "GET", "/?p=1", &[]).await;
+    same(&first, &second);
+    assert_eq!(cache.held().0, 1);
+    assert!(checking(&site, false).is_none());
+}
+
+/// A body that fails as it is read.
+struct Broken;
+
+impl hyper::body::Body for Broken {
+    type Data = axum::body::Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        std::task::Poll::Ready(Some(Err(std::io::Error::other("cut"))))
+    }
+}
+
+/// A cacheable answer whose body fails to read is a 500, and nothing is kept.
+#[tokio::test]
+async fn a_body_that_fails_is_a_server_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let route = || async {
+        let mut response = Response::new(Body::new(Broken));
+        response.extensions_mut().insert(Cacheable);
+        response
+    };
+    let app = Router::new()
+        .fallback(route)
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&cache),
+            serve,
+        ));
+    let got = get(&app, "GET", "/", &[]).await;
+    assert_eq!(got.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(cache.held().0, 0);
 }

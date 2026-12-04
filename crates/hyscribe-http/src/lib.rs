@@ -744,8 +744,7 @@ fn cached(routes: Router, cache: Option<Arc<PageCache>>) -> Router {
 fn router(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
-    let check = std::env::var("HYSCRIBE_TEST_PAGE_CACHE").is_ok_and(|v| v == "check");
-    let cache = check.then(|| page_cache::tests::checking(&site));
+    let cache = page_cache::tests::from_env(&site);
     let routes = cached(Router::new().fallback(page).with_state(site), cache);
     layered(routes, limit, time)
 }

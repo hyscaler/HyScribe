@@ -294,6 +294,9 @@ impl Write<'_> {
             self.failed = Some(err.clone());
             return Err(Unanswered::Failed(err.0));
         }
+        if statement.kind() != Kind::Select {
+            self.changes.loud();
+        }
         if statement.kind() == Kind::Truncate {
             return self.writer.truncate(statement, bounds).await;
         }

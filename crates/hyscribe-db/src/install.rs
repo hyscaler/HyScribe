@@ -43,6 +43,8 @@ pub struct Installer {
     /// The statements left before each next one fails, [`UNLIMITED`] if not
     /// limited.
     budget: AtomicUsize,
+    /// The site's cache state, which forgets everything once rows go in.
+    site: std::sync::Arc<crate::cache::Site>,
 }
 
 /// `name` as an identifier: letters, digits and underscores only, as a
@@ -66,6 +68,7 @@ impl Installer {
             prefix: config.prefix.clone(),
             created: Vec::new(),
             budget: AtomicUsize::new(UNLIMITED),
+            site: crate::cache::Site::of(config),
         })
     }
 
@@ -158,7 +161,9 @@ impl Installer {
                 self.counted(query.execute(&mut *transaction)).await?;
             }
         }
-        self.counted(transaction.commit()).await
+        let committed = self.counted(transaction.commit()).await;
+        self.site.changed(&crate::cache::Changes::everything());
+        committed
     }
 
     /// Drops the tables of an install made earlier, by their names without

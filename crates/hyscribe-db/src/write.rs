@@ -45,7 +45,7 @@ pub struct Writer {
     /// `WP_SITEURL`), which `get_option()` gives instead of the stored ones.
     urls: Vec<(&'static str, String)>,
     /// The site's cache state, which each commit tells what it changed.
-    site: Arc<Site>,
+    pub(crate) site: Arc<Site>,
 }
 
 impl Writer {

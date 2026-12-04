@@ -746,3 +746,6 @@ pub fn on_change(config: &Database, listener: Listener) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod checks;

@@ -215,6 +215,7 @@ fn entry() -> Entry {
     let response = Response::builder()
         .status(StatusCode::OK)
         .header("content-type", "text/html; charset=UTF-8")
+        .header("content-length", "1200")
         .header("link", "<http://site.test/>; rel=shortlink")
         .header(
             "link",
@@ -223,6 +224,14 @@ fn entry() -> Entry {
         .body(())
         .unwrap();
     Entry::new(7, &response.into_parts().0, b"<p>Hello</p>".repeat(100))
+}
+
+/// The length is not kept: the server sets the length of the copy it sends.
+#[test]
+fn entries_keep_no_length() {
+    let entry = entry();
+    let names: Vec<&str> = entry.headers.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["content-type", "link", "link"]);
 }
 
 /// An entry reads back as written; anything else is none.

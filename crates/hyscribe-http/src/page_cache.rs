@@ -222,9 +222,11 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The entry of a response made at `created`, with `body`.
+    /// The entry of a response made at `created`, with `body`; its length
+    /// is left to the server, which sets it for the copy it sends.
     fn new(created: u64, response: &axum::http::response::Parts, body: Vec<u8>) -> Entry {
         let headers = response.headers.iter();
+        let headers = headers.filter(|(name, _)| *name != header::CONTENT_LENGTH);
         Entry {
             created,
             status: response.status,
@@ -282,9 +284,7 @@ impl Entry {
         *response.status_mut() = self.status;
         let headers = response.headers_mut();
         for (name, value) in &self.headers {
-            if !(gzip && name == header::CONTENT_LENGTH) {
-                headers.append(name, value.clone());
-            }
+            headers.append(name, value.clone());
         }
         if gzip {
             headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));

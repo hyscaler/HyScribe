@@ -14,9 +14,10 @@ const SUBMIT: &str = "<p class=\"submit\"><input type=\"submit\" name=\"submit\"
 /// What the test extension's page `slug` prints on the page `uri` asked.
 fn printed(site: &Role, slug: &str, uri: &str) -> String {
     match slug {
-        "hyscribe-test-top" => {
-            "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p></div>".into()
-        }
+        "hyscribe-test-top" => format!(
+            "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{}</div>",
+            wp_nonce_field(site, "hyscribe_test-options", "_wpnonce", uri)
+        ),
         "hyscribe-test-sub" => {
             "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>"
                 .into()

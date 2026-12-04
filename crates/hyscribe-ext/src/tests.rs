@@ -955,7 +955,22 @@ fn registers_in_init_only() -> Result<(), Fault> {
         })
     );
     let public = Value::Array(vec![(Key::String("public".into()), Value::Bool(true))]);
-    assert_eq!(extension.post_types(), [("ext_item".to_string(), public)]);
+    let supports = ["title", "editor", "revisions"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (Key::Int(i as i64), text(name)))
+        .collect();
+    let note = Value::Array(vec![(
+        Key::String("supports".into()),
+        Value::Array(supports),
+    )]);
+    assert_eq!(
+        extension.post_types(),
+        [
+            ("ext_item".to_string(), public),
+            ("ext_note".to_string(), note)
+        ]
+    );
     assert_eq!(
         extension.taxonomies(),
         [Taxonomy {

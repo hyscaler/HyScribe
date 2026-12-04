@@ -1,15 +1,15 @@
 # The rows PHP WordPress writes for the action delete-post-with-comment-replies (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:05:04 to 2026-11-14 20:05:04 UTC.
-# %wp_posts:1% is 942.
-# %wp_postmeta:1% is 32.
-# %wp_postmeta:2% is 33.
+# %now% and %unix% stand for times from 2026-12-04 02:55:35 to 2026-12-04 02:55:35 UTC.
+# %wp_posts:1% is 9912.
+# %wp_postmeta:1% is 10660.
+# %wp_postmeta:2% is 10661.
 # %wp_comments:1% is 901.
 # %wp_comments:2% is 902.
 # %wp_comments:3% is 903.
-# %wp_commentmeta:1% is 10.
-# %wp_commentmeta:2% is 11.
-# %wp_commentmeta:3% is 12.
-# %wp_options:1% is 137.
+# %wp_commentmeta:1% is 52.
+# %wp_commentmeta:2% is 53.
+# %wp_commentmeta:3% is 54.
+# %wp_options:1% is 261.
 wp_commentmeta	%wp_commentmeta:1%	-	comment_id	%wp_comments:1%
 wp_commentmeta	%wp_commentmeta:1%	-	meta_id	%wp_commentmeta:1%
 wp_commentmeta	%wp_commentmeta:1%	-	meta_key	oracle

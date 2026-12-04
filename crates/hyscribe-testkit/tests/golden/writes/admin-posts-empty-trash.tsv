@@ -1,14 +1,14 @@
 # The rows PHP WordPress writes for the action admin-posts-empty-trash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:58:42 to 2026-11-15 09:58:42 UTC.
-# %wp_posts:1% is 12.
-# %wp_posts:2% is 13.
-# %wp_postmeta:1% is 33.
-# %wp_postmeta:2% is 34.
-# %wp_postmeta:3% is 35.
-# %wp_postmeta:4% is 36.
-# %wp_postmeta:5% is 37.
-# %wp_postmeta:6% is 38.
-# %wp_postmeta:7% is 39.
+# %now% and %unix% stand for times from 2026-12-04 02:55:31 to 2026-12-04 02:55:31 UTC.
+# %wp_posts:1% is 9854.
+# %wp_posts:2% is 9855.
+# %wp_postmeta:1% is 10565.
+# %wp_postmeta:2% is 10566.
+# %wp_postmeta:3% is 10567.
+# %wp_postmeta:4% is 10568.
+# %wp_postmeta:5% is 10569.
+# %wp_postmeta:6% is 10570.
+# %wp_postmeta:7% is 10571.
 wp_comments	1	-	comment_ID	1
 wp_comments	1	-	comment_agent	
 wp_comments	1	-	comment_approved	post-trashed

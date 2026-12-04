@@ -306,11 +306,12 @@ return array(
 	),
 	// All four scheduled: the option stays as it is.
 	'cron-schedule-events-present' => array(
-		'setup'  => function () use ( $cron_unscheduled, $cron_view_events, $cron_view ) {
+		'setup'   => function () use ( $cron_unscheduled, $cron_view_events, $cron_view ) {
 			$cron_unscheduled( $cron_view_events );
 			$cron_view();
 		},
-		'action' => $cron_view,
+		'action'  => $cron_view,
+		'nothing' => true,
 	),
 	// wp-cron.php's loop, which leaves the events of other hooks as they are.
 	'cron-loop'               => array(

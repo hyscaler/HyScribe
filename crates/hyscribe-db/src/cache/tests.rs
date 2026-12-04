@@ -25,6 +25,7 @@ fn tables_are_named_as_wordpress_names_them() {
 #[test]
 fn a_set_holds_the_tables_added() {
     let set = Tables::NONE.with(Table::Posts).with(Table::Links);
+    assert_eq!(set.union(set), set);
     assert!(set.contains(Table::Posts) && set.contains(Table::Links));
     assert!(!set.contains(Table::Postmeta));
     assert!(!set.is_empty() && Tables::NONE.is_empty());
@@ -322,9 +323,11 @@ async fn reads_are_answered_until_their_tables_change() {
     let mut posts = Changes::default();
     posts.unnamed(Table::Posts);
     db.site.changed(&posts);
+    let bytes = db.cache_stats().bytes;
     let fresh = db.all(read()).await.unwrap();
     assert!(!Arc::ptr_eq(&first, &fresh));
-    assert_eq!(db.cache_stats().entries, 1);
+    let stats = db.cache_stats();
+    assert_eq!((stats.entries, stats.bytes), (1, bytes));
 
     let tables = Tables::NONE.with(Table::Posts);
     let key = Key::new("SELECT 2", &[]);
@@ -500,5 +503,58 @@ async fn a_commit_does_not_hide_another_process_s_commit() {
     service.all(read()).await.unwrap();
     assert_eq!(service.cache_stats().hits, 0);
     assert!(dir.join("object-cache.lock").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A site's own settings take over until given back to the process's.
+#[tokio::test]
+async fn a_site_runs_with_its_own_settings_until_given_back() {
+    let db = cached(settings(false)).await;
+    db.configure_cache(Some(settings(true)));
+    assert!(db.cache_stats().on);
+    db.configure_cache(None);
+    assert_eq!(db.cache_stats().on, process().on);
+}
+
+/// An entry of exactly a sixteenth of the size is kept; one byte more is not.
+#[tokio::test]
+async fn an_entry_of_a_sixteenth_of_the_size_is_kept() {
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    let measure = cached(settings(true)).await;
+    measure.all(read()).await.unwrap();
+    let weight = measure.cache_stats().bytes;
+    for (bytes, kept) in [(16 * weight, 1), (16 * weight - 1, 0)] {
+        let db = cached(Settings {
+            bytes,
+            ..settings(true)
+        })
+        .await;
+        db.all(read()).await.unwrap();
+        assert_eq!(db.cache_stats().entries, kept, "{bytes}");
+    }
+}
+
+/// A stamp replaced with the same time and length is still told apart.
+#[cfg(unix)]
+#[test]
+fn a_stamp_replaced_alike_is_another() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-alike-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("stamp");
+    std::fs::write(&path, "1").unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let before = stamp_of(&path);
+    let temp = dir.join("temp");
+    std::fs::write(&temp, "2").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&temp)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    std::fs::rename(&temp, &path).unwrap();
+    let after = stamp_of(&path);
+    assert_eq!(before.map(|s| (s.0, s.1)), after.map(|s| (s.0, s.1)));
+    assert_ne!(before, after);
     std::fs::remove_dir_all(&dir).unwrap();
 }

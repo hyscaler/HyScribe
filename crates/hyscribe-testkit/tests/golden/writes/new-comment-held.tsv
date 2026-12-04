@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action new-comment-held (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:40:58 to 2026-11-14 19:40:58 UTC.
-# %wp_comments:1% is 2.
+# %now% and %unix% stand for times from 2026-12-04 02:54:59 to 2026-12-04 02:54:59 UTC.
+# %wp_comments:1% is 931.
 wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
 wp_comments	%wp_comments:1%	+	comment_agent	Oracle
 wp_comments	%wp_comments:1%	+	comment_approved	0

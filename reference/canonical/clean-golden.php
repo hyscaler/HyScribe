@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // redirect_canonical()'s last clean up of a query string, copied from
-// wp-includes/canonical.php (WordPress 7.1.3), as
+// wp-includes/canonical.php (WordPress 7.1.5), as
 //   hex(query)<TAB>hex(cleaned)
 // for crates/hyscribe-http/tests/golden/clean-query.tsv:
 //   php reference/canonical/clean-golden.php > crates/hyscribe-http/tests/golden/clean-query.tsv

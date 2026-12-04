@@ -1209,7 +1209,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
             href='http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/style.css?ver=1.0' media='all' />\n";
         let reply = "<script async data-wp-strategy=\"async\" fetchpriority=\"low\" id=\"comment-reply-js\"";
         // The style enqueued in the footer, moved into the head.
-        let late = "late.css?ver=7.1.3' media='all' />\n\n</head>";
+        let late = "late.css?ver=7.1.5' media='all' />\n\n</head>";
         assert!(page.contains(late), "{page}");
         // Not the title tag; feed links from its `after_setup_theme`.
         assert!(!page.contains("<title>") && page.contains("application/rss+xml"));
@@ -1540,7 +1540,7 @@ async fn styles_are_served_as_far_as_ported() {
             panic!("no head");
         };
         let printed = String::from_utf8(printed).unwrap();
-        let href = "href='http://127.0.0.1:8081/wp-content/plugins/a-plugin/a.css?ver=7.1.3'";
+        let href = "href='http://127.0.0.1:8081/wp-content/plugins/a-plugin/a.css?ver=7.1.5'";
         assert!(printed.contains(href), "{printed}");
         assert!(!printed.contains("unknown"));
         // Core's styles the head enqueued are not the extensions'.
@@ -1756,13 +1756,13 @@ async fn scripts_are_taken_as_wp_scripts_takes_them() {
         let head = printed(false, &[]);
         let site = "http://127.0.0.1:8081";
         let lib = format!(
-            "<script id=\"lib-js-before\">\nvar a;\n//# sourceURL=lib-js-before\n</script>\n<script id=\"lib-js\" src=\"{site}/wp-content/plugins/a-plugin/lib.js?ver=7.1.3\"></script>\n"
+            "<script id=\"lib-js-before\">\nvar a;\n//# sourceURL=lib-js-before\n</script>\n<script id=\"lib-js\" src=\"{site}/wp-content/plugins/a-plugin/lib.js?ver=7.1.5\"></script>\n"
         );
         assert!(head.starts_with("<script id=\"jquery-core-js\""), "{head}");
         assert!(head.contains("jquery-migrate-js") && head.ends_with(&lib), "{head}");
         let footer = printed(true, &["comment-reply".into()]);
         let hello = format!(
-            "<script data-wp-strategy=\"defer\" defer id=\"hello-js\" src=\"{site}/wp-content/themes/hello-elementor/a.js?ver=7.1.3\"></script>\n"
+            "<script data-wp-strategy=\"defer\" defer id=\"hello-js\" src=\"{site}/wp-content/themes/hello-elementor/a.js?ver=7.1.5\"></script>\n"
         );
         assert!(footer.contains("wp-i18n-js") && footer.ends_with(&hello), "{footer}");
         assert!(!footer.contains("comment-reply"), "{footer}");

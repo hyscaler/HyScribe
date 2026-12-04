@@ -12,7 +12,7 @@
 # Needs docker, and network for the images and packages.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
-IMAGE="${WORDPRESS_IMAGE:-wordpress:7.1.3-php8.4-apache}"
+IMAGE="${WORDPRESS_IMAGE:-wordpress:7.1.5-php8.4-apache}"
 NODE=node@sha256:b2358485e3e33bc3a33114d2b1bdb18cdbe4df01bd2b257198eb51beb1f026c5
 PACKAGES="sass@1.97.3 rtlcss@4.3.0 clean-css@5.3.3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

@@ -18,7 +18,7 @@ set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
 case "${HYSCRIBE_DB_ENGINE:-mariadb}" in
-  mariadb) IMAGE="${MARIADB_IMAGE:-mariadb:11.8}" CLIENT=mariadb ENVS=MARIADB SERVER=() ;;
+  mariadb) IMAGE="${MARIADB_IMAGE:-mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24}" CLIENT=mariadb ENVS=MARIADB SERVER=() ;;
   mysql)
     IMAGE="${MYSQL_IMAGE:-mysql:8.4@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00}"
     CLIENT=mysql ENVS=MYSQL

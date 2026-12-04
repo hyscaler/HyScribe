@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action admin-terms-add (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:38:03 to 2026-11-15 09:38:03 UTC.
-# %wp_terms:1% is 2.
-# %wp_term_taxonomy:1% is 2.
-# %wp_options:1% is 130.
+# %now% and %unix% stand for times from 2026-12-04 02:54:49 to 2026-12-04 02:54:49 UTC.
+# %wp_terms:1% is 4.
+# %wp_term_taxonomy:1% is 4.
+# %wp_options:1% is 136.
 wp_options	category_children	+	autoload	auto
 wp_options	category_children	+	option_id	%wp_options:1%
 wp_options	category_children	+	option_name	category_children

@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action admin-comment-reply (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 19:08:29 to 2026-11-15 19:08:29 UTC.
-# %wp_comments:1% is 2.
+# %now% and %unix% stand for times from 2026-12-04 02:54:48 to 2026-12-04 02:54:48 UTC.
+# %wp_comments:1% is 5.
 wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
 wp_comments	%wp_comments:1%	+	comment_agent	
 wp_comments	%wp_comments:1%	+	comment_approved	1

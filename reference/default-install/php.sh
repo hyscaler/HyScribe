@@ -21,7 +21,7 @@
 set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
-IMAGE="${WORDPRESS_IMAGE:-wordpress:7.1.3-php8.4-apache}"
+IMAGE="${WORDPRESS_IMAGE:-wordpress:7.1.5-php8.4-apache}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 PORT="${HYSCRIBE_PHP_PORT:-8081}"
 NETWORK="${HYSCRIBE_REF_NETWORK:-hyscribe-ref}"

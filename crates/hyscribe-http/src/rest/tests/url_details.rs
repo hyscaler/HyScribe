@@ -350,13 +350,13 @@ fn rendering_asks_with_its_own_arguments() {
     let get = hyscribe_render::outbound::Get {
         timeout: 10,
         limit: Some(153_600),
-        user_agent: b"WordPress/7.1.3; http://a.test".to_vec(),
+        user_agent: b"WordPress/7.1.5; http://a.test".to_vec(),
         redirects: hyscribe_render::outbound::Redirects::Any,
     };
     let args = crate::outbound::args(&get);
     assert_eq!(args.timeout, std::time::Duration::from_secs(10));
     assert_eq!(args.limit_response_size, Some(153_600));
-    assert_eq!(args.user_agent, "WordPress/7.1.3; http://a.test");
+    assert_eq!(args.user_agent, "WordPress/7.1.5; http://a.test");
     assert_eq!(args.redirection, 5);
 }
 

@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action upload-async-docx (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-19 00:44:48 to 2026-11-19 00:44:48 UTC.
-# %wp_posts:1% is 8.
-# %wp_postmeta:1% is 9.
-# %wp_postmeta:2% is 10.
+# %now% and %unix% stand for times from 2026-12-04 02:56:08 to 2026-12-04 02:56:08 UTC.
+# %wp_posts:1% is 10074.
+# %wp_postmeta:1% is 10856.
+# %wp_postmeta:2% is 10857.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	+	meta_value	%ym%/sample.docx

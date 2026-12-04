@@ -46,13 +46,13 @@ PHP2Shell (October 2026) showed that every WordPress site can be compromised thr
 
 HyScribe runs plugins written in Rust against `hyscribe-sdk` and compiled to sandboxed WebAssembly components. WordPress's PHP plugins never run as they are, and HyScribe supports only a standard WordPress database with no plugins installed. A plugin is a port to this SDK.
 
-What is in the latest release, [v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) with SDK 0.7, and what is merged on the development branch only:
+What is in the latest release, [v0.2.2](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.2) with SDK 0.7:
 
 - **WordPress's names:** hooks keep their WordPress names and argument order. `hooks::on_filter` is `add_filter`, `shortcodes::register` is `add_shortcode`, and the rest of the SDK follows the same pattern (`options`, `meta`, `query`, `rest`, `admin`, `assets`, `mail`, `cron` and more). The table is in [docs/EXTENSIONS.md](docs/EXTENSIONS.md)
 - **Deny by default:** a plugin's manifest, `hyscribe.ext.toml`, lists what it asks for, and an administrator approves it on the Plugins screen. Grants cover hooks, options, post types, meta keys, taxonomies, REST namespaces, transients, roles, outbound HTTP hosts, mail, folders for attachments, the client's address, users' profiles and logins, and database tables. A call outside the grants is refused
 - **Limits:** each call and each request has a CPU time budget, and each plugin has a memory limit. A plugin that goes over is stopped and, if it keeps failing, disabled. The defaults and ceilings are in [ADR 0022](docs/adr/0022-extension-host.md)
 - **What a plugin can do:** hook the front end, filter `the_content`, add to the head, register shortcodes, blocks and post types, serve REST routes, add admin pages and settings with the settings API, enqueue scripts and styles, send mail, and read posts, terms, users and options within its grants. It can keep its own database tables, created through a port of `dbDelta()` and used through a guarded `$wpdb` that checks every statement against its grants ([ADR 0025](docs/adr/0025-database-access-for-extensions.md))
-- **Signed packages:** a plugin ships as a `.hyx` package with a signature. `hyscribe plugin install <file>` checks the signature, and `hyscribe plugin install <name>`, `hyscribe plugin update` and `hyscribe plugin delete <id>` work from the hosted registry and the installed folder ([ADR 0024](docs/adr/0024-registry-and-package-signing.md)). On the development branch, extensions also read and write WordPress's options, meta tables and users within their grants
+- **Signed packages:** a plugin ships as a `.hyx` package with a signature. `hyscribe plugin install <file>` checks the signature, and `hyscribe plugin install <name>`, `hyscribe plugin update` and `hyscribe plugin delete <id>` work from the hosted registry and the installed folder ([ADR 0024](docs/adr/0024-registry-and-package-signing.md)). Since v0.2.2, extensions also read and write WordPress's options, meta tables and users within their grants
 - **Your licence:** the SDK is Apache-2.0 OR MIT, so a plugin author chooses the plugin's licence. HyScribe itself stays AGPL-3.0-or-later
 
 A plugin that adds a filter and a shortcode, in the shape of the test extension in [crates/hyscribe-ext/guest](crates/hyscribe-ext/guest):
@@ -109,7 +109,7 @@ For your own plugin, `cargo build --release --target wasm32-wasip2` on a crate w
 
 ## What it can do
 
-[v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) (2026-12-03) is the current release; it follows v0.2.0 (2026-12-02) and v0.1.0 (2026-11-26, the first). v0.2.0 added archives for macOS and Windows, a container image, the extension SDK with sandboxed grants and CPU time limits, database access for extensions with their own tables, and uploads up to `UPLOAD_MAX_SIZE`. v0.2.1 supports MySQL 8.4 as MariaDB's equal, with TLS to the database, and shows the toolbar to a logged in user on block themes. On the default WordPress install it drops in against the same database, serves it, writes to it through hs-admin and the REST API with the same checks as PHP, and hands it back to PHP WordPress with no check failing. The acceptance runs are recorded in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
+[v0.2.2](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.2) (2026-12-05) is the current release; it follows v0.2.1 (2026-12-03), v0.2.0 (2026-12-02) and v0.1.0 (2026-11-26, the first). v0.2.0 added archives for macOS and Windows, a container image, the extension SDK with sandboxed grants and CPU time limits, database access for extensions with their own tables, and uploads up to `UPLOAD_MAX_SIZE`. v0.2.1 supports MySQL 8.4 as MariaDB's equal, with TLS to the database, and shows the toolbar to a logged in user on block themes. v0.2.2 is a security release: it serves and is checked against WordPress 7.1.5, with the security fixes of WordPress 7.1.4 and 7.1.5 ported, and a site installed with 7.1.3 keeps working unchanged. On the default WordPress install it drops in against the same database, serves it, writes to it through hs-admin and the REST API with the same checks as PHP, and hands it back to PHP WordPress with no check failing. The acceptance runs are recorded in [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md).
 
 Legend: ✅ working today, ❌ not supported.
 
@@ -171,9 +171,9 @@ The operator documentation, also shipped in the archive as `hyscribe/docs/`, cov
 
 ## Status
 
-The current release is [v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) (2026-12-03); every release is listed on the [releases page](https://github.com/hyscaler/HyScribe/releases), and [docs/ROADMAP.md](docs/ROADMAP.md) states what works today by area and the known limits. What answers `501 Not Implemented` and still works in PHP WordPress on the same database is listed in [docs/operators/not-supported.md](docs/operators/not-supported.md).
+The current release is [v0.2.2](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.2) (2026-12-05); every release is listed on the [releases page](https://github.com/hyscaler/HyScribe/releases), and [docs/ROADMAP.md](docs/ROADMAP.md) states what works today by area and the known limits. What answers `501 Not Implemented` and still works in PHP WordPress on the same database is listed in [docs/operators/not-supported.md](docs/operators/not-supported.md).
 
-What works of the extension runtime today: plugins run as sandboxed WebAssembly packages, installed from a signed local package, activated and deactivated as PHP does. The SDK is at 0.7, with admin pages, the settings API, REST routes, uploads and database access with a plugin's own tables. On the development branch, extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow, with secrets never served. No popular plugin is ported. Classic themes work in part: the template hierarchy, the first template tags, the head and footer, and the toolbar on block themes in v0.2.1; a classic theme's pages show no toolbar to a logged in user. The macOS archives are not signed by Apple, and HyScribe has had no external security audit.
+What works of the extension runtime today: plugins run as sandboxed WebAssembly packages, installed from a signed local package, activated and deactivated as PHP does. The SDK is at 0.7, with admin pages, the settings API, REST routes, uploads and database access with a plugin's own tables. Since v0.2.2, extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow, with secrets never served. No popular plugin is ported. Classic themes work in part: the template hierarchy, the first template tags, the head and footer, and the toolbar on block themes in v0.2.1; a classic theme's pages show no toolbar to a logged in user. The macOS archives are not signed by Apple, and HyScribe has had no external security audit.
 
 ### Not supported
 
@@ -190,7 +190,7 @@ What works of the extension runtime today: plugins run as sandboxed WebAssembly 
 <summary><b>Is it ready for my live site?</b></summary>
 <br>
 
-No. HyScribe supports only a standard WordPress database with no plugins: no plugin installed, and no tables or data a plugin added. The latest release, v0.2.1, has no external security audit, and parts of the admin and the REST API still answer `501 Not Implemented`. Run it on a copy of a site and keep backups.
+No. HyScribe supports only a standard WordPress database with no plugins: no plugin installed, and no tables or data a plugin added. The latest release, v0.2.2, has no external security audit, and parts of the admin and the REST API still answer `501 Not Implemented`. Run it on a copy of a site and keep backups.
 
 </details>
 
@@ -256,7 +256,7 @@ printf 'DB_HOST=127.0.0.1\nDB_PORT=33061\nDB_NAME=wordpress\nDB_USER=wordpress\n
 chmod 600 try/.env && try/hyscribe service start   # then open http://127.0.0.1:8080/
 ```
 
-The build downloads the pinned WordPress release from wordpress.org with `curl` and unpacks its `wp-includes` with `tar`, after checking its SHA-256, so the build host needs both and network access. For an offline build, point `HYSCRIBE_WORDPRESS_TARBALL` at a copy of `wordpress-7.1.3.tar.gz`.
+The build downloads the pinned WordPress release from wordpress.org with `curl` and unpacks its `wp-includes` with `tar`, after checking its SHA-256, so the build host needs both and network access. For an offline build, point `HYSCRIBE_WORDPRESS_TARBALL` at a copy of `wordpress-7.1.5.tar.gz`.
 
 ## Development
 

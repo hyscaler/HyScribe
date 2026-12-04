@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action transient-update (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 07:27:50 to 2026-11-16 07:27:50 UTC.
-# %wp_options:1% is 133.
-# %wp_options:2% is 134.
-# %wp_options:3% is 135.
-# %wp_options:4% is 136.
-# %wp_options:5% is 137.
-# %wp_options:6% is 138.
+# %now% and %unix% stand for times from 2026-12-04 02:56:17 to 2026-12-04 02:56:17 UTC.
+# %wp_options:1% is 550.
+# %wp_options:2% is 551.
+# %wp_options:3% is 552.
+# %wp_options:4% is 553.
+# %wp_options:5% is 554.
+# %wp_options:6% is 555.
 wp_options	_transient_oracle_a	~	option_value	one	two
 wp_options	_transient_oracle_b	~	option_value	one	two
 wp_options	_transient_oracle_c	~	autoload	on	off

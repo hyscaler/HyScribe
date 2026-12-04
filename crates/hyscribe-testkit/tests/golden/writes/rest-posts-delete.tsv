@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action rest-posts-delete (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 08:52:58 to 2026-11-16 08:52:59 UTC.
-# %wp_options:1% is 131.
+# %now% and %unix% stand for times from 2026-12-04 02:55:41 to 2026-12-04 02:55:41 UTC.
+# %wp_options:1% is 293.
 wp_comments	1	-	comment_ID	1
 wp_comments	1	-	comment_agent	
 wp_comments	1	-	comment_approved	1

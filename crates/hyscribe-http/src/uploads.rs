@@ -235,6 +235,9 @@ pub(crate) enum Refused {
     Unported,
     /// A write or file that failed, the error page's text.
     Failed(String),
+    /// An insert `wpdb` refused for text that is not valid UTF-8, with its
+    /// `$last_error`: PHP leaves the file it wrote.
+    Invalid(String),
 }
 
 impl From<hyscribe_write::Error> for Refused {
@@ -243,6 +246,7 @@ impl From<hyscribe_write::Error> for Refused {
             hyscribe_write::Error::Unported(_) | hyscribe_write::Error::Refused(_) => {
                 Refused::Unported
             }
+            hyscribe_write::Error::InvalidText(last_error) => Refused::Invalid(last_error),
             err => Refused::Failed(format!("{err:?}")),
         }
     }

@@ -290,7 +290,10 @@ impl Uploads {
     ) -> Result<u64, Refused> {
         let inserted = inserted(actions.begin().await, ctx, prepared).await;
         let id = inserted.map_err(|err| {
-            self.discard(&prepared.handled);
+            // PHP leaves the file where wpdb refuses the row's text.
+            if !matches!(err, hyscribe_write::Error::InvalidText(_)) {
+                self.discard(&prepared.handled);
+            }
             Refused::from(err)
         })?;
         self.added(id);

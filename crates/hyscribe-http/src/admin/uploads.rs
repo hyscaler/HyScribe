@@ -132,7 +132,9 @@ fn upload_attachment(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) ->
 /// the error page of a write or file that failed.
 fn answered(admin: &Admin, refused: Refused) -> Response {
     match refused {
-        Refused::Failed(err) => crate::html(crate::database_error(admin.site, &err)),
+        Refused::Failed(err) | Refused::Invalid(err) => {
+            crate::html(crate::database_error(admin.site, &err))
+        }
         _ => not_ported(),
     }
 }

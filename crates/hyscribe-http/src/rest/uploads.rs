@@ -129,6 +129,7 @@ pub(super) fn answer(
     });
     let outcome = match uploaded {
         Ok(Ok(outcome)) | Err(Some(outcome)) => Ok(outcome),
+        Ok(Err(Refused::Invalid(last_error))) => Ok(Outcome::InvalidText(last_error)),
         Ok(Err(Refused::Failed(err))) => return crate::html(crate::database_error(site, &err)),
         Ok(Err(_)) | Err(None) => Err(Error::Unported("an upload")),
     };

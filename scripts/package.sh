@@ -71,7 +71,8 @@ fi
 
 # wasmtime's C helpers and mimalloc (ADR 0028) include the C library's
 # headers: musl's own (Debian's musl-dev, musl-dev:arm64 for arm64), not
-# the host's glibc ones, whose fortified calls musl does not have.
+# the host's glibc ones, whose fortified calls musl does not have. A
+# CFLAGS_<target> set by the caller replaces these flags.
 if [ "$os" = linux ]; then
   if [ ! -d "$musl" ]; then
     echo "$musl not found: install musl's headers for $target (Debian's musl-dev)" >&2

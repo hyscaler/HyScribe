@@ -2737,7 +2737,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "posts", 5, {
             func_wrap "insert" => |cx: Cx<'_>, (postarr,): (String,)| answer(insert_post(cx.data(), &postarr)),
         }),
-        interface!(linker, "dates", 6, {
+        interface!(linker, "dates", 7, {
             func_wrap "wp-date" => |cx: Cx<'_>, (format, at): (String, Option<i64>)| {
                 answer(date_text(cx.data(), DateCall::WpDate(format, at)))
             },
@@ -2754,11 +2754,11 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(mysql2date(cx.data(), DateCall::Mysql2Date(format, date, translate)))
             },
         }),
-        interface!(linker, "user-options", 6, {
+        interface!(linker, "user-options", 7, {
             func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(get_user_option(cx.data(), &name)),
             func_wrap "update" => |cx: Cx<'_>, args| answer(update_user_option(cx.data(), args)),
         }),
-        interface!(linker, "post-writes", 6, {
+        interface!(linker, "post-writes", 7, {
             func_wrap "update" => |cx: Cx<'_>, (postarr,): (String,)| answer(update_post(cx.data(), &postarr)),
             func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Trash)),
             func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Untrash)),
@@ -2792,13 +2792,13 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "request" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Request)),
             func_wrap "cookie" => |cx: Cx<'_>, (name,): (String,)| answer(cookie(cx.data(), &name)),
         }),
-        interface!(linker, "post-content", 6, {
+        interface!(linker, "post-content", 7, {
             func_wrap "the-content" => |cx: Cx<'_>, (id,): (u64,)| answer(the_content(cx.data(), id)),
         }),
-        interface!(linker, "urls", 6, {
+        interface!(linker, "urls", 7, {
             func_wrap "url-to-postid" => |cx: Cx<'_>, (url,): (String,)| answer(url_to_postid(cx.data(), &url)),
         }),
-        interface!(linker, "attachments", 6, {
+        interface!(linker, "attachments", 7, {
             func_wrap "url-to-postid" => |cx: Cx<'_>, (url,): (String,)| answer(attachment_url_to_postid(cx.data(), url)),
             func_wrap "url" => |cx: Cx<'_>, (id,): (u64,)| answer(attachment(cx.data(), &AttachmentCall::Url(id)).map(text_of)),
             func_wrap "image-src" => |cx: Cx<'_>, (id, size): (u64, Lifted)| answer(image_src(cx.data(), id, size)),
@@ -2806,7 +2806,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "thumbnail-id" => |cx: Cx<'_>, (post,): (u64,)| answer(thumbnail_id(cx.data(), post)),
             func_wrap "image" => |cx: Cx<'_>, (id, size, attr): (u64, Lifted, String)| answer(attachment_image(cx.data(), id, size, &attr)),
         }),
-        interface!(linker, "widgets", 6, {
+        interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
         }),

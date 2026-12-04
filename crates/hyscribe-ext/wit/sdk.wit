@@ -11,8 +11,9 @@
 /// routes and answers (`rewrite`), writing posts, the clock, the
 /// request's superglobals and script data and translations, 0.7 the
 /// extension's own database tables (ADR 0025), 0.8 the WordPress basics
-/// plugins call most: the site's URLs and the plugin's own by name in
-/// `context`.
+/// plugins call most (the site's URLs and the plugin's own by name in
+/// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
+/// `urls`, `attachments` and `widgets`.
 package hyscribe:sdk@0.8.0;
 
 interface types {

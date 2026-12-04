@@ -114,7 +114,7 @@ pub fn wp_lostpassword_url(redirect: &str) -> Result<String, SdkError> {
 /// rules find that a visitor sees, 0 for none.
 pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
     wit::url_to_postid(url)
-    }
+}
 
 /// `wp_upload_dir( $time )` as JSON: `path`, `url`, `subdir`, `basedir`,
 /// `baseurl` and `error`, in the host's uploads folder; `time` is `yyyy/mm`,

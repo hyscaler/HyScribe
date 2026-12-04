@@ -452,6 +452,10 @@ The WordPress functions the most installed plugins call most, which a port could
 - **User meta writes stay under `[meta] keys`**, and never reach WordPress's own user meta or a key under the table prefix, whatever the manifest names
 - **The admin's hooks run where PHP fires them**, among core's in PHP's order, the plugins' callbacks after `default-filters.php` and before `admin-filters.php`; Ajax actions core answers are never an extension's
 - **Pure helpers in the component, the rest through the host.** The SDK is Apache-2.0 OR MIT and HyScribe's ports of WordPress's code are AGPL, so the SDK carries only what is written for it and checked against PHP (`absint`, `sanitize_key`); `sanitize_text_field`, `sanitize_email`, `esc_js`, `wp_kses_post`, `wp_kses` and the query argument functions are the host's own ports, called by name
+- **New interfaces, all in 0.8.** The host links `post-writes`, `user-options`, `dates`, `post-content`, `urls` (`url_to_postid()`), `attachments` and `widgets` under 0.8.0 alone, so an extension of 0.7 or earlier cannot import them; the rest of this release's additions are `context` names, `assets`, `auth`, `roles`, `admin` and `superglobals` functions linked from 0.8.0 on
+- **Own capabilities.** A capability with the extension's own prefix maps only to core capabilities, so an extension grows no way to a capability of WordPress's that a role does not already hold; `[roles] capabilities` names own capabilities and `read` and `view_site_health_checks` alone
+- **Personal data stays behind its own grants.** `user_email` needs `[database] personal` and logins need `[users] logins`; no `context` name or interface reaches them otherwise
+- **Writes stay inside what the manifest grants.** Posts of the extension's own registered types, the current user's own options for names the manifest grants, and the save actions' arguments, which never carry secrets
 
 ### Tests
 

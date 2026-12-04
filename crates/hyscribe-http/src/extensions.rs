@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{Accounts, Db, DbError, PostFields, Write, Writer};
+use hyscribe_db::{Accounts, Db, DbError, Write, Writer};
 use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
 };

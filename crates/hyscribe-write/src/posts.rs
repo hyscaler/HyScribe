@@ -287,7 +287,7 @@ async fn update(
 ) -> Result<u64> {
     let args = update_args(write, ctx, id, change).await?;
     let prepared = prepare(write, ctx, args, None, registered).await?;
-    let (id, kind, update) = store(write, ctx, prepared, &[]).await?;
+    let (id, kind, update) = store(write, ctx, prepared, (&[], true)).await?;
     if update && kind != Kind::Attachment {
         hooks::save_revision(write, ctx, kind, id).await?;
     }

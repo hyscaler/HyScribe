@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use hyscribe_ext::{
     Asset, AssetKind, Caps, ContextCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing,
-    Post, Site, Superglobals, ThemeCall, Unmade,
+    Post, Site, Superglobals, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 
@@ -240,6 +240,15 @@ impl Site for Quiet {
     fn columns(&self, _: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
         Err(String::new())
     }
+    fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
+        Ok(None)
+    }
+    fn url_to_postid(&self, _: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
+        Ok(Value::Bool(false))
+    }
 }
 
 fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -263,7 +272,7 @@ pub fn grants() -> Grants {
              render_block render_block_core/site-title the_password_form \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu",
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu ext_lookups",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts",

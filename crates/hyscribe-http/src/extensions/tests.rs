@@ -36,7 +36,12 @@ fn text(s: &str) -> Value {
 
 /// The scratch database with `reference/reads/content.sql` added.
 pub(crate) async fn reads_content() -> Database {
-    theme::tests::content_db(include_str!("../../../../reference/reads/content.sql")).await
+    content_reads(include_str!("../../../../reference/reads/content.sql")).await
+}
+
+/// The scratch database with the default install and `content`.
+pub(crate) async fn content_reads(content: &str) -> Database {
+    theme::tests::content_db(content).await
 }
 
 /// The read session of the scratch database.

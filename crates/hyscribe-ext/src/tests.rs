@@ -321,6 +321,7 @@ impl Site for TestSite {
             99 => Err(FAIL.into()),
             1 => Ok(Some(post(1, "post"))),
             3 => Ok(Some(post(3, "secret"))),
+            41..=43 => Ok(Some(post(id, "post"))),
             _ => Ok(None),
         }
     }
@@ -457,6 +458,13 @@ impl Site for TestSite {
                 Value::Bool(name == "is_home")
             }
             ThemeCall::Print(name, _) | ThemeCall::Get(name, _) if name == "bytes" => bytes,
+            ThemeCall::Print(name, index) if name == "dynamic_sidebar" => {
+                match index.first().map(Value::to_php_string).as_deref() {
+                    Some(b"huge") => Value::String(vec![b'x'; (8 << 20) + 1]),
+                    Some(b"fail") => return Err(FAIL.into()),
+                    _ => text("<aside>"),
+                }
+            }
             ThemeCall::Print(name, _) => {
                 fails(name)?;
                 match name.as_str() {
@@ -637,6 +645,47 @@ impl Site for TestSite {
     }
 
     /// The test extension's table as its `dbDelta()` makes it; no other.
+    /// Post 41 is hidden, 42 renders past the limit, 43 fails.
+    fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread> {
+        match id {
+            41 => Err(Unread::Hidden("not published".into())),
+            42 => Ok(Some(vec![b'x'; (8 << 20) + 1])),
+            43 => Err(Unread::Failed(FAIL.into())),
+            id => Ok(Some(format!("<p>{id}</p>").into_bytes())),
+        }
+    }
+
+    /// Attachment 1 has a URL, a size and metadata, 41 is hidden, 43
+    /// fails, 5's metadata is no UTF-8; any post's thumbnail is the next ID.
+    fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
+        let int = |n: usize| Value::Int(i64::try_from(n).unwrap_or_default());
+        Ok(match call {
+            AttachmentCall::Url(41) => return Err(Unread::Hidden("not published".into())),
+            AttachmentCall::Url(43) => return Err(Unread::Failed(FAIL.into())),
+            AttachmentCall::Url(1) => text("http://x/a.jpg"),
+            AttachmentCall::ImageSrc(1, _) => Value::Array(vec![
+                (Key::Int(0), text("http://x/a-150x150.jpg")),
+                (Key::Int(1), Value::Int(150)),
+                (Key::Int(2), Value::Int(150)),
+                (Key::Int(3), Value::Bool(true)),
+            ]),
+            AttachmentCall::Metadata(1) => {
+                Value::Array(vec![(Key::String(b"width".to_vec()), Value::Int(150))])
+            }
+            AttachmentCall::Metadata(5) => Value::String(vec![0xff]),
+            AttachmentCall::UrlToPostid(url) => int(url.len()),
+            AttachmentCall::ThumbnailId(post) => int(*post as usize + 1),
+            AttachmentCall::Image(id, size, attr) => text(&format!("{id} {size:?} {attr:?}")),
+            _ => Value::Bool(false),
+        })
+    }
+
+    /// The URL's length, or a failure for one ending in `fail`.
+    fn url_to_postid(&self, url: &str) -> Result<u64, String> {
+        fails(url)?;
+        Ok(url.len() as u64)
+    }
+
     fn columns(&self, table: &str) -> Result<Vec<Column>, String> {
         let text = |name: &str, ty: &str| {
             let collation = Some("utf8mb4_unicode_520_ci".to_string());
@@ -820,9 +869,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 77);
+    assert_eq!(extension.hooks().len(), 78);
     assert_eq!(
-        extension.hooks().get(64),
+        extension.hooks().get(65),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -2128,6 +2177,73 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         denied,
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
+    Ok(())
+}
+
+/// The reads of content, URLs, attachments and widget areas within their
+/// grants and bounds, a post's content one call at a time in a request.
+#[test]
+fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let long_url = r#"Err(SdkError::Invalid("a URL is at most 8 KiB"))"#;
+    let size = r#"Err(SdkError::Invalid("a size is a name, or a width and a height"))"#;
+    let secret = r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#;
+    let hidden = r#"Err(SdkError::Denied("not published"))"#;
+    let aside = "Ok([60, 97, 115, 105, 100, 101, 62])";
+    let mut expected = vec![
+        "Ok(Some([60, 112, 62, 49, 60, 47, 112, 62]))",
+        "Ok(None)",
+        secret,
+        hidden,
+        r#"Err(SdkError::Failed("the content is over 8 MiB"))"#,
+        failed,
+        failed,
+        "Ok(10)",
+        long_url,
+        "Ok(8192)",
+        failed,
+        "Ok(14)",
+        long_url,
+        r#"Ok(Some("http://x/a.jpg"))"#,
+        "Ok(None)",
+        hidden,
+        failed,
+        r#"Ok(Some(("http://x/a-150x150.jpg", 150, 150, true)))"#,
+        "Ok(None)",
+        size,
+        size,
+        r#"Ok(Some("{\"width\":150}"))"#,
+        "Ok(None)",
+        r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#,
+        "Ok(2)",
+        secret,
+        failed,
+        r#"Ok("1 String([108, 97, 114, 103, 101]) [(\"class\", [120])]")"#,
+        r#"Ok("1 String([116, 104, 117, 109, 98, 110, 97, 105, 108]) []")"#,
+        r#"Err(SdkError::Invalid("the attribute width is not ported"))"#,
+        r#"Err(SdkError::Invalid("the attribute a is not text"))"#,
+        r#"Err(SdkError::Invalid("not JSON"))"#,
+        r#"Err(SdkError::Invalid("the attributes are an object"))"#,
+        aside,
+        aside,
+        r#"Err(SdkError::Invalid("a sidebar is a name or a number"))"#,
+        r#"Err(SdkError::Failed("the widget area is over 8 MiB"))"#,
+        failed,
+    ];
+    assert_eq!(round(&request, "ext_lookups"), expected.join(" "));
+    let rendering = request.0.rendering();
+    assert!(rendering.is_some());
+    assert!(request.0.rendering().is_none());
+    // Only the content waits for the call rendering; post 2 is none to render.
+    let running = r#"Err(SdkError::Invalid("the_content is rendering a post already"))"#;
+    for at in [0, 3, 4, 5] {
+        expected[at] = running;
+    }
+    assert_eq!(round(&request, "ext_lookups"), expected.join(" "));
+    drop(rendering);
+    assert!(request.0.rendering().is_some());
     Ok(())
 }
 

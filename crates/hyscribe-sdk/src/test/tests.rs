@@ -10,13 +10,15 @@ use alloc::vec;
 use super::*;
 use crate::admin::{self, Page, Piece};
 use crate::assets::{self, Asset, AssetKind};
+use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, content, context, cron, db, format, hooks, http, i18n, meta,
-    options, posts, reads, rest, roles, shortcodes, superglobals, template, transients,
+    options, post_content, posts, reads, rest, roles, shortcodes, superglobals, template,
+    transients, urls, widgets,
 };
 
 crate::callbacks! {
@@ -337,6 +339,95 @@ fn posts_inserted_and_the_clock() {
     host.state(|state| state.registering = true);
     let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
     assert_eq!(clock::time(), in_init);
+}
+
+/// A post's content is what the test host holds for it, none for another.
+#[test]
+fn a_post_s_content() {
+    let host = host();
+    host.state(|state| state.contents.insert(1, b"<p>Hello</p>".to_vec()));
+    assert_eq!(
+        post_content::the_content(1),
+        Ok(Some(b"<p>Hello</p>".to_vec()))
+    );
+    assert_eq!(post_content::the_content(2), Ok(None));
+    host.state(|state| state.fails.insert("post-content.the-content"));
+    let failing = post_content::the_content(1);
+    assert_eq!(failing, Err(failed("post-content.the-content")));
+}
+
+/// A URL names the post the test host holds for it, 0 for another.
+#[test]
+fn a_url_s_post() {
+    let host = host();
+    host.state(|state| state.urls.insert("http://site.test/hello/".into(), 1));
+    assert_eq!(urls::url_to_postid("http://site.test/hello/"), Ok(1));
+    assert_eq!(urls::url_to_postid("http://site.test/"), Ok(0));
+    host.state(|state| state.fails.insert("urls.url-to-postid"));
+    assert_eq!(urls::url_to_postid("/"), Err(failed("urls.url-to-postid")));
+}
+
+/// Attachments are those the test host holds, by ID, and their sizes by
+/// name or by sides.
+#[test]
+fn attachments_by_id() {
+    let host = host();
+    let small = ("http://site.test/a-150x150.jpg".to_string(), 150, 150, true);
+    host.state(|state| {
+        let mut sizes = BTreeMap::new();
+        sizes.insert("thumbnail".to_string(), small.clone());
+        sizes.insert("[100,100]".to_string(), small.clone());
+        let found = Attachment {
+            url: "http://site.test/a.jpg".into(),
+            metadata: "{\"width\":600}".into(),
+            sizes,
+            image: "<img />".into(),
+        };
+        state.attachments.insert(5, found);
+        state.thumbnails.insert(1, 5);
+    });
+    assert_eq!(attachments::url_to_postid("http://site.test/a.jpg"), Ok(5));
+    assert_eq!(attachments::url_to_postid("http://site.test/b.jpg"), Ok(0));
+    assert_eq!(
+        attachments::url(5),
+        Ok(Some("http://site.test/a.jpg".into()))
+    );
+    assert_eq!(attachments::url(6), Ok(None));
+    let named = attachments::image_src(5, Size::Named("thumbnail"));
+    assert_eq!(named, Ok(Some(small.clone())));
+    assert_eq!(
+        attachments::image_src(5, Size::Sides(100, 100)),
+        Ok(Some(small))
+    );
+    assert_eq!(attachments::image_src(5, Size::Named("large")), Ok(None));
+    assert_eq!(attachments::metadata(5), Ok(Some("{\"width\":600}".into())));
+    assert_eq!(attachments::thumbnail_id(1), Ok(5));
+    assert_eq!(attachments::thumbnail_id(2), Ok(0));
+    let attr = [("class", "a \"b\"")];
+    assert_eq!(
+        attachments::image(5, Size::Named("large"), &attr),
+        Ok("<img />".into())
+    );
+    assert_eq!(
+        attachments::image(6, Size::Sides(1, 1), &[]),
+        Ok(String::new())
+    );
+    host.state(|state| state.fails.insert("attachments.url"));
+    assert_eq!(attachments::url(5), Err(failed("attachments.url")));
+}
+
+/// A widget area prints what the test host holds for it, by its index.
+#[test]
+fn widget_areas() {
+    let host = host();
+    let aside = b"<aside>Search</aside>".to_vec();
+    host.state(|state| {
+        state
+            .printed
+            .insert("dynamic_sidebar[sidebar-1]".into(), aside.clone())
+    });
+    assert_eq!(widgets::dynamic_sidebar(&text("sidebar-1")), Ok(aside));
+    assert_eq!(widgets::dynamic_sidebar(&Value::Int(2)), Ok(Vec::new()));
 }
 
 /// The own tables (SDK 0.7): what each call was given is kept, and a

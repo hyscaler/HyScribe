@@ -1285,6 +1285,124 @@ pub mod clock {
     }
 }
 
+/// A post's content through the `the_content` filters.
+pub mod post_content {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::post_content as wit;
+
+    /// `apply_filters( 'the_content', $post->post_content )` with post `id`
+    /// the global post, as a visitor sees it: core's callbacks and other
+    /// plugins', never the caller's own. None for no post; `Denied` for a
+    /// post of a type the manifest does not grant or one a visitor does not
+    /// see; `Invalid` while another call renders.
+    pub fn the_content(id: u64) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::the_content(id)
+    }
+}
+
+/// The site's URLs read back.
+pub mod urls {
+    use super::SdkError;
+    use crate::sys::urls as wit;
+
+    /// `url_to_postid( $url )` under the site's permalinks, for a visitor:
+    /// the ID a `p`, `page_id` or `attachment_id` argument gives, or the
+    /// post the rules find that a visitor sees, 0 for none.
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        wit::url_to_postid(url)
+    }
+}
+
+/// Attachments as a visitor sees them: of a published post, or none.
+pub mod attachments {
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::json;
+    use crate::sys::attachments as wit;
+
+    /// `wp_get_attachment_image_src()`'s answer: the URL, the width and
+    /// height, and whether a stored size stands in for the original.
+    pub type ImageSrc = (String, u32, u32, bool);
+
+    /// An image's `$size`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Size<'a> {
+        /// A registered size's name, such as `thumbnail` or `large`.
+        Named(&'a str),
+        /// A width and a height, the best stored size for them.
+        Sides(u32, u32),
+    }
+
+    impl Size<'_> {
+        fn wire(self) -> crate::sys::types::Value {
+            match self {
+                Size::Named(name) => Value::Text(name.into()),
+                Size::Sides(width, height) => Value::Json(format!("[{width},{height}]")),
+            }
+            .__to_wit()
+        }
+    }
+
+    /// `attachment_url_to_postid( $url )`: 0 for none.
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        wit::url_to_postid(url)
+    }
+
+    /// `wp_get_attachment_url( $id )`: none where PHP answers `false`.
+    pub fn url(id: u64) -> Result<Option<String>, SdkError> {
+        wit::url(id)
+    }
+
+    /// `wp_get_attachment_image_src( $id, $size )`: none for `false`.
+    pub fn image_src(id: u64, size: Size<'_>) -> Result<Option<ImageSrc>, SdkError> {
+        wit::image_src(id, &size.wire())
+    }
+
+    /// `wp_get_attachment_metadata( $id )` as JSON: none for `false`.
+    pub fn metadata(id: u64) -> Result<Option<String>, SdkError> {
+        wit::metadata(id)
+    }
+
+    /// `get_post_thumbnail_id( $post )`: 0 for none.
+    pub fn thumbnail_id(post: u64) -> Result<u64, SdkError> {
+        wit::thumbnail_id(post)
+    }
+
+    /// `wp_get_attachment_image( $id, $size, false, $attr )`: `attr` the
+    /// attributes it adds or overrides, but `width`, `height` and
+    /// `decoding`; empty for no image.
+    pub fn image(id: u64, size: Size<'_>, attr: &[(&str, &str)]) -> Result<String, SdkError> {
+        let values: Vec<String> = attr.iter().map(|(_, value)| json::string(value)).collect();
+        let entries: Vec<(&str, &str)> = attr
+            .iter()
+            .zip(&values)
+            .map(|((name, _), value)| (*name, value.as_str()))
+            .collect();
+        wit::image(id, &size.wire(), &json::object(&entries))
+    }
+}
+
+/// The active classic theme's widget areas.
+pub mod widgets {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::widgets as wit;
+
+    /// `dynamic_sidebar( $index )` on the page being rendered, a sidebar's
+    /// ID or name, or its number: what PHP prints, empty for none.
+    pub fn dynamic_sidebar(index: &Value) -> Result<Vec<u8>, SdkError> {
+        wit::dynamic_sidebar(&index.__to_wit())
+    }
+}
+
 /// `$wpdb` (SDK 0.7, ADR 0025): the extension's own tables, named under
 /// the manifest's `[database] own` without the prefix, and the tables it
 /// reads or writes, by `$wpdb`'s names.

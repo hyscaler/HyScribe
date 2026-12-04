@@ -8,6 +8,7 @@
 //! hooks the theme's callbacks answer; both share its budget.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_phpser::Value;
@@ -112,10 +113,21 @@ pub(crate) struct Shared {
     answer: Mutex<Option<Answer>>,
     /// Core's callbacks (hook, function, priority) an extension took off.
     core_removed: Mutex<BTreeSet<(String, String, i32)>>,
+    /// Whether a `post-content` call is rendering a post.
+    rendering: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A `post-content` call rendering, until it is dropped.
+pub(crate) struct Rendering<'a>(&'a AtomicBool);
+
+impl Drop for Rendering<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
 }
 
 /// The active extensions in one request.
@@ -140,6 +152,7 @@ impl Request {
             vars: Mutex::default(),
             answer: Mutex::default(),
             core_removed: Mutex::default(),
+            rendering: AtomicBool::new(false),
         }))
     }
 
@@ -550,6 +563,16 @@ impl Shared {
             all.insert(callback)
         } else {
             all.remove(&callback)
+        }
+    }
+
+    /// Marks a `post-content` call rendering for the request: none while
+    /// one is, so a callback it runs cannot render again.
+    pub(crate) fn rendering(&self) -> Option<Rendering<'_>> {
+        // A guard made while one runs would clear the mark as it drops.
+        match self.rendering.swap(true, Ordering::Relaxed) {
+            true => None,
+            false => Some(Rendering(&self.rendering)),
         }
     }
 

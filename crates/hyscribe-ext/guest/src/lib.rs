@@ -19,6 +19,8 @@ use core::hint::black_box;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use hyscribe_sdk::assets::{self, Asset, AssetKind};
+use hyscribe_sdk::attachments::{self, Size};
+use hyscribe_sdk::bindings::hyscribe::sdk::attachments as raw_attachments;
 use hyscribe_sdk::bindings::hyscribe::sdk::hooks as raw_hooks;
 use hyscribe_sdk::bindings::hyscribe::sdk::query as raw_query;
 use hyscribe_sdk::bindings::hyscribe::sdk::types::ValueKind;
@@ -26,7 +28,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, db, format,
-    hooks, http, i18n, json, meta, options, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
+    hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients, urls, widgets,
 };
 
 hyscribe_sdk::callbacks! {
@@ -130,6 +132,7 @@ hyscribe_sdk::callbacks! {
         Db => db_round,
         Sql => sql_round,
         Fields => fields_round,
+        Lookups => lookups_round,
     }
 }
 
@@ -445,6 +448,10 @@ fn body_class(args: Vec<Value>) -> Answer {
         (Some(on), Value::Json(list)) => {
             let added = if on == "context" {
                 context_classes()
+            } else if on == "sidebar" {
+                let printed = widgets::dynamic_sidebar(&Value::Text("sidebar-1".into()));
+                let hex: String = printed.unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect();
+                vec![format!("ext-sidebar-{hex}")]
             } else if on == "usermeta" {
                 vec![format!("ext-bios-{}", bios())]
             } else {
@@ -1584,6 +1591,167 @@ fn reads_of(group: &str) -> Vec<(&'static str, Read)> {
     }
 }
 
+/// The group's content, URLs, attachments or thumbnail, as the plugin reads
+/// them, its own `the_content` callbacks off.
+fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
+    let (kind, id) = group.rsplit_once('-').unwrap_or((group, ""));
+    let id: u64 = id.parse().unwrap_or_default();
+    let numbered = |list: &[(&'static str, &str)], read: fn(&str) -> Result<u64, SdkError>| {
+        let each = list.iter().map(|(name, url)| (*name, read(url).map(|id| Value::Json(id.to_string()))));
+        each.collect()
+    };
+    match kind {
+        "content" => {
+            let content = post_content::the_content(id).map(|content| match content {
+                Some(content) => Value::Text(String::from_utf8_lossy(&content).into_owned()),
+                None => Value::Null,
+            });
+            vec![("content", content)]
+        }
+        "url" => {
+            let link = reads::get_permalink(id).map(Option::unwrap_or_default);
+            let found = link.and_then(|link| urls::url_to_postid(&link));
+            vec![("url", found.map(|id| Value::Json(id.to_string())))]
+        }
+        "attachment" if group != "attachment-urls" => attachment_reads(id),
+        "attachment" => numbered(&ATTACHMENT_URLS, attachments::url_to_postid),
+        "thumbnail" => {
+            vec![("thumbnail", attachments::thumbnail_id(id).map(|id| Value::Json(id.to_string())))]
+        }
+        "urls" => numbered(&URLS, urls::url_to_postid),
+        // An image of a private post, which PHP reads back and HyScribe does not.
+        "hidden" => numbered(&HIDDEN_FILE, attachments::url_to_postid),
+        _ => Vec::new(),
+    }
+}
+
+/// The attachment URLs `attachment-urls` reads back, as the plugin names them.
+const ATTACHMENT_URLS: [(&str, &str); 8] = [
+    ("full", "http://127.0.0.1:8081/wp-content/uploads/2026/11/photo.jpg"),
+    ("https", "https://127.0.0.1:8081/wp-content/uploads/2026/11/photo.jpg"),
+    ("sized", "http://127.0.0.1:8081/wp-content/uploads/2026/11/photo-300x200.jpg"),
+    ("path", "2026/11/PHOTO.JPG"),
+    ("exact", "2026/11/photo.jpg"),
+    ("pdf", "http://127.0.0.1:8081/wp-content/uploads/2026/11/paper.pdf"),
+    ("elsewhere", "http://other.test/wp-content/uploads/2026/11/photo.jpg"),
+    ("empty", ""),
+];
+
+const HIDDEN_FILE: [(&str, &str); 1] = [("file", "http://127.0.0.1:8081/wp-content/uploads/2026/11/hidden.png")];
+
+/// What attachment `id` reads as, as the plugin prints it: a size as its
+/// URL, width, height and whether it stands in, `false` for none.
+fn attachment_reads(id: u64) -> Vec<(&'static str, Read)> {
+    let src = |size| {
+        attachments::image_src(id, size).map(|found| match found {
+            Some((url, width, height, intermediate)) => {
+                Value::Text(format!("{url} {width} {height} {intermediate}"))
+            }
+            None => Value::Bool(false),
+        })
+    };
+    let url = attachments::url(id);
+    let back = url
+        .clone()
+        .and_then(|url| attachments::url_to_postid(&url.unwrap_or_default()));
+    let large = [("class", "x y"), ("loading", "")];
+    vec![
+        ("url", url.map(|url| url.map_or(Value::Bool(false), Value::Text))),
+        ("link", linked(reads::get_permalink(id))),
+        ("back", back.map(|id| Value::Json(id.to_string()))),
+        ("thumbnail", src(Size::Named("thumbnail"))),
+        ("medium", src(Size::Named("medium"))),
+        ("medium_large", src(Size::Named("medium_large"))),
+        ("large", src(Size::Named("large"))),
+        ("full", src(Size::Named("full"))),
+        ("unknown", src(Size::Named("unknown"))),
+        ("box", src(Size::Sides(100, 100))),
+        ("wide", src(Size::Sides(600, 0))),
+        ("metadata", attachments::metadata(id).map(|found| found.map_or(Value::Bool(false), Value::Json))),
+        ("image", attachments::image(id, Size::Named("thumbnail"), &[]).map(Value::Text)),
+        ("image_large", attachments::image(id, Size::Named("large"), &large).map(Value::Text)),
+        ("image_box", attachments::image(id, Size::Sides(300, 300), &[]).map(Value::Text)),
+    ]
+}
+
+/// The URLs `urls` reads back, as the plugin names them.
+const URLS: [(&str, &str); 29] = [
+    ("p", "http://127.0.0.1:8081/?p=1"),
+    ("page_id", "http://127.0.0.1:8081/?page_id=2"),
+    ("no_post", "http://127.0.0.1:8081/?p=999"),
+    ("attachment_id", "http://127.0.0.1:8081/?x=1&attachment_id=5"),
+    ("zero", "http://127.0.0.1:8081/?p=0"),
+    ("name", "http://127.0.0.1:8081/hello-world/"),
+    ("unslashed", "http://127.0.0.1:8081/hello-world"),
+    ("www", "http://www.127.0.0.1:8081/hello-world/"),
+    ("https", "https://127.0.0.1:8081/hello-world/#comments"),
+    ("relative", "/hello-world/"),
+    ("other_host", "http://other.test/hello-world/"),
+    ("page", "http://127.0.0.1:8081/sample-page/"),
+    ("index", "http://127.0.0.1:8081/index.php/hello-world/"),
+    ("feed", "http://127.0.0.1:8081/hello-world/feed/"),
+    ("paged", "http://127.0.0.1:8081/hello-world/2/"),
+    ("embed", "http://127.0.0.1:8081/hello-world/embed/"),
+    ("category", "http://127.0.0.1:8081/category/uncategorized/"),
+    ("draft_page", "http://127.0.0.1:8081/privacy-policy/"),
+    ("classic", "http://127.0.0.1:8081/classic/?replytocom=1"),
+    ("private", "http://127.0.0.1:8081/hidden/"),
+    ("parent", "http://127.0.0.1:8081/above-page/"),
+    ("child", "http://127.0.0.1:8081/above-page/below-page/"),
+    ("child_alone", "http://127.0.0.1:8081/below-page/"),
+    ("missing", "http://127.0.0.1:8081/nope/"),
+    ("month", "http://127.0.0.1:8081/2026/11/"),
+    ("home", "http://127.0.0.1:8081/"),
+    ("search", "http://127.0.0.1:8081/?s=hello"),
+    ("attachment", "http://127.0.0.1:8081/classic/photo/"),
+    ("hidden_image", "http://127.0.0.1:8081/hidden/hidden-image/"),
+];
+
+/// The lookups against their grants and bounds: a post of a type not
+/// granted, none, one a visitor does not see, past the limit, failing.
+fn lookups_round(_: Vec<Value>) -> Answer {
+    rounds(&[
+        &post_content::the_content(1),
+        &post_content::the_content(2),
+        &post_content::the_content(3),
+        &post_content::the_content(41),
+        &post_content::the_content(42).map(|content| content.map(|c| c.len())),
+        &post_content::the_content(43),
+        &post_content::the_content(99),
+        &urls::url_to_postid("http://x/a"),
+        &urls::url_to_postid(&"x".repeat(8193)),
+        &urls::url_to_postid(&"x".repeat(8192)),
+        &urls::url_to_postid("http://x/fail"),
+        &attachments::url_to_postid("http://x/a.jpg"),
+        &attachments::url_to_postid(&"x".repeat(8193)),
+        &attachments::url(1),
+        &attachments::url(2),
+        &attachments::url(41),
+        &attachments::url(43),
+        &attachments::image_src(1, Size::Named("thumbnail")),
+        &attachments::image_src(2, Size::Sides(100, 100)),
+        &raw_attachments::image_src(1, &(ValueKind::Int, 5, 0.0, String::new())),
+        &raw_attachments::image_src(1, &(ValueKind::Json, 0, 0.0, "[1,2,3]".into())),
+        &attachments::metadata(1),
+        &attachments::metadata(2),
+        &attachments::metadata(5),
+        &attachments::thumbnail_id(1),
+        &attachments::thumbnail_id(3),
+        &attachments::thumbnail_id(99),
+        &attachments::image(1, Size::Named("large"), &[("class", "x")]),
+        &raw_attachments::image(1, &(ValueKind::Text, 0, 0.0, "thumbnail".into()), ""),
+        &attachments::image(1, Size::Sides(9, 9), &[("width", "5")]),
+        &raw_attachments::image(1, &(ValueKind::Text, 0, 0.0, "x".into()), "{\"a\":[1]}"),
+        &raw_attachments::image(1, &(ValueKind::Text, 0, 0.0, "x".into()), "[1"),
+        &raw_attachments::image(1, &(ValueKind::Text, 0, 0.0, "x".into()), "\"5\""),
+        &widgets::dynamic_sidebar(&Value::Text("sidebar-1".into())),
+        &widgets::dynamic_sidebar(&Value::Int(2)),
+        &widgets::dynamic_sidebar(&Value::Bool(true)),
+        &widgets::dynamic_sidebar(&Value::Text("huge".into())),
+        &widgets::dynamic_sidebar(&Value::Text("fail".into())),
+    ])
+}
+
 /// `template_redirect` at 1: the group `ext_reads` names, a line an answer,
 /// a string as it is and anything else as JSON, as the plugin prints them.
 fn reads_front(_: Vec<Value>) -> Answer {
@@ -1592,7 +1760,9 @@ fn reads_front(_: Vec<Value>) -> Answer {
         return Ok(Value::Null);
     }
     let mut body = String::new();
-    for (name, answer) in reads_of(&group) {
+    let mut answers = reads_of(&group);
+    answers.extend(lookups_of(&group));
+    for (name, answer) in answers {
         let answer = match answer {
             Ok(Value::Text(text)) => text,
             Ok(Value::Json(json)) => json,
@@ -2202,7 +2372,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 84] = [
+    let steps: [&dyn Debug; 89] = [
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
@@ -2287,6 +2457,11 @@ fn in_init() -> String {
         &superglobals::post(),
         &superglobals::files(),
         &superglobals::uploaded("hyscribe-upload-1"),
+        &post_content::the_content(1),
+        &urls::url_to_postid("/"),
+        &attachments::url(1),
+        &attachments::thumbnail_id(1),
+        &widgets::dynamic_sidebar(&Value::Int(1)),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -2375,9 +2550,14 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
-None"#;
+None
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 64] = [
+const FILTERS: [(&str, Cb, i32, u32); 65] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -2447,6 +2627,7 @@ const FILTERS: [(&str, Cb, i32, u32); 64] = [
     ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
     ("wp_nav_menu", Cb::Menu, 10, 1),
+    ("ext_lookups", Cb::Lookups, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

@@ -844,17 +844,8 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
 
 /// Runs `sql` on the database `config` names.
 async fn raw_sql(config: &hyscribe_config::Database, sql: &str) {
-    use sqlx::{Connection as _, Executor as _};
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&config.host)
-        .port(config.port)
-        .database(&config.name)
-        .username(&config.user)
-        .password(config.password.expose());
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())))
-        .await
-        .unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(config, sql.to_string());
+    ran.await.unwrap();
 }
 
 /// What `reference/plugins/values-golden.sh` keeps of a page: the plugin's
@@ -1353,6 +1344,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         .execute(&mut conn)
         .await
         .unwrap();
+    hyscribe_db::cache::flush(&config);
     let open = async || {
         Writer::open(&config, hyscribe_config::Mode::Primary)
             .await
@@ -1543,6 +1535,7 @@ async fn user_meta_follows_the_visitor_rule() {
             .await
             .unwrap();
     }
+    hyscribe_db::cache::flush(&config);
     let open = async || {
         Writer::open(&config, hyscribe_config::Mode::Primary)
             .await

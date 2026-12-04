@@ -51,9 +51,9 @@ const QUERY_VARS: [&str; 27] = [
     "sitemap-stylesheet",
 ];
 
-/// The cookie name prefixes of WordPress's logins, post passwords, settings
-/// and comment authors.
-const COOKIES: [&[u8]; 4] = [b"wordpress", b"wp-", b"wp_", b"comment_author"];
+/// The cookie name prefixes of logins (HyScribe's own and WordPress's), post
+/// passwords, settings and comment authors.
+const COOKIES: [&[u8]; 5] = [b"hyscribe", b"wordpress", b"wp-", b"wp_", b"comment_author"];
 
 /// Request headers a response is conditional on or that name a user.
 const CONDITIONAL: [HeaderName; 7] = [

@@ -54,6 +54,10 @@ fn only_visitors_plain_requests_are_keyed() {
         assert_eq!(key("h", &method, &uri("/"), &HeaderMap::new()), None);
     }
     for cookie in [
+        "hyscribe_logged_in_abc=x",
+        "hyscribe_sec_abc=x",
+        "hyscribe_abc=x",
+        "hyscribe_test_cookie=WP",
         "wordpress_logged_in_abc=x",
         "wordpress_sec_abc=x",
         "wordpress_test_cookie=WP",
@@ -750,6 +754,11 @@ async fn routes_mark_only_visitors_pages() {
         "/favicon.ico",
     ] {
         assert!(!marked(&site, target).await.1, "{target}");
+    }
+    let names = crate::login::Names::new(&site);
+    for name in [names.auth(false), names.auth(true), names.logged_in()] {
+        let cookie = format!("{name}=x");
+        assert_eq!(keyed("/", &[("cookie", &cookie)]), None, "{name}");
     }
     let (status, mark) = marked(&site, "/?p=999999").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

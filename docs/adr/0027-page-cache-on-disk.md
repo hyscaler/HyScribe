@@ -44,7 +44,7 @@ A stored page keeps the body as rendered and a gzip copy. A client whose `Accept
 ### Storage and limits
 
 - Each entry is written to a temporary file in `cache/pages/tmp/` and renamed into place, so a reader sees a whole entry or none
-- One fill per key: a second miss for a key being filled waits for the first (at most the request time limit), then is served the stored entry, or renders on its own if none was stored
+- One fill per key: a second miss for a key being filled waits for the first (at most 10 seconds), then is served the stored entry, or renders on its own if none was stored. A key whose answer was not kept (a 404, a route that does not mark its answer) is then rendered without waiting until the time to live passes or a purge comes, so concurrent requests for it are not serialized
 - The process keeps an index of the entries, their sizes and last use. Past `PAGE_CACHE_MAX_SIZE` the least recently used entries are removed. New entries are filled at most 100 a second, so no request pattern turns into unbounded disk writes
 - An entry older than `PAGE_CACHE_TTL` is a miss
 - The service purges the whole cache when it starts: whatever changed while it was down is not served

@@ -69,6 +69,9 @@ const CONDITIONAL: [HeaderName; 7] = [
 /// The largest entry, its body and compressed copy together.
 const MAX_ENTRY: usize = 8 << 20;
 
+/// The keys noted as not kept, at most.
+const MAX_PASSED: usize = 65_536;
+
 /// New entries a second, so no request pattern writes without bound.
 const FILLS_PER_SECOND: u32 = 100;
 
@@ -339,6 +342,9 @@ struct Index {
     clock: u64,
     /// The keys being filled, each waited on through its channel.
     filling: HashMap<Key, tokio::sync::watch::Receiver<()>>,
+    /// The keys whose last answer could not be kept, until when they are
+    /// rendered without waiting on one another.
+    passed: HashMap<Key, u64>,
     /// The second and the entries filled in it.
     fills: (u64, u32),
     /// The purge marker as last read, and when.
@@ -449,6 +455,7 @@ impl PageCache {
     fn purge_locked(&self, index: &mut Index) {
         index.generation += 1;
         index.entries.clear();
+        index.passed.clear();
         index.total = 0;
         let aside = self.root.with_extension(format!(
             "purged.{}.{}",
@@ -530,20 +537,37 @@ impl PageCache {
         }
     }
 
-    /// Starts filling `key`, or the channel of the fill already running.
-    fn begin(self: &Arc<Self>, key: Key) -> Result<Filling, tokio::sync::watch::Receiver<()>> {
+    /// Starts filling `key`, or the channel of the fill already running, or
+    /// nothing for a key whose answer was not kept within the time to live.
+    fn begin(self: &Arc<Self>, key: Key) -> Begun {
         let mut index = self.lock();
+        if index.passed.get(&key).is_some_and(|until| *until > now()) {
+            return Begun::Pass;
+        }
         if let Some(running) = index.filling.get(&key) {
-            return Err(running.clone());
+            return Begun::Wait(running.clone());
         }
         let (done, waiting) = tokio::sync::watch::channel(());
         index.filling.insert(key, waiting);
-        Ok(Filling {
+        Begun::Fill(Filling {
             cache: Arc::clone(self),
             key,
             generation: index.generation,
             _done: done,
         })
+    }
+
+    /// Notes that `key`'s answer could not be kept, unless a purge came
+    /// since the fill began; the notes are dropped when there are too many.
+    fn pass(&self, key: Key, generation: u64) {
+        let mut index = self.lock();
+        if index.generation != generation {
+            return;
+        }
+        if index.passed.len() >= MAX_PASSED {
+            index.passed.clear();
+        }
+        index.passed.insert(key, now() + self.ttl);
     }
 
     /// Stores `entry` under `key`, unless a purge came since the fill began
@@ -624,6 +648,14 @@ fn tmp_name(key: Key, generation: u64) -> u128 {
         .fold(0u128, |n, b| n << 8 | u128::from(*b))
 }
 
+/// What a miss does: fill its key, wait for the fill under way, or render
+/// for itself.
+enum Begun {
+    Fill(Filling),
+    Wait(tokio::sync::watch::Receiver<()>),
+    Pass,
+}
+
 /// A fill under way: dropped, it lets the requests waiting on its key go on.
 struct Filling {
     cache: Arc<PageCache>,
@@ -666,8 +698,9 @@ pub(crate) async fn serve(
         return next.run(request).await;
     }
     let filling = match cache.begin(key) {
-        Ok(filling) => filling,
-        Err(mut running) => {
+        Begun::Fill(filling) => filling,
+        Begun::Pass => return next.run(request).await,
+        Begun::Wait(mut running) => {
             let _ = tokio::time::timeout(FILL_WAIT, running.changed()).await;
             return match cache.lookup(key).await {
                 Some(entry) => entry.response(gzip),
@@ -685,6 +718,7 @@ pub(crate) async fn serve(
             .iter()
             .any(private);
     if !cacheable {
+        cache.pass(key, filling.generation);
         return response;
     }
     let (parts, body) = response.into_parts();
@@ -694,6 +728,9 @@ pub(crate) async fn serve(
     };
     let entry = Entry::new(now(), &parts, body);
     let fits = entry.body.len() + entry.gzip.len() <= MAX_ENTRY;
+    if !fits {
+        cache.pass(key, filling.generation);
+    }
     let stored = fits && {
         let (cache, entry) = (Arc::clone(&cache), entry.clone());
         let generation = filling.generation;

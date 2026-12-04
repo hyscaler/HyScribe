@@ -415,11 +415,12 @@ async fn unmarked_and_private_answers_are_not_stored() {
             ..plain.clone()
         },
     ];
-    for answer in answers {
+    for (n, answer) in answers.into_iter().enumerate() {
         let renders = Arc::new(AtomicUsize::new(0));
         let app = app(&cache, answer.clone(), &renders);
-        let first = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
-        let second = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
+        let target = format!("/?p={n}");
+        let first = get(&app, "GET", &target, &[("accept-encoding", "gzip")]).await;
+        let second = get(&app, "GET", &target, &[("accept-encoding", "gzip")]).await;
         same(&first, &second);
         assert_eq!((first.status, first.body), (answer.status, answer.body));
         assert!(!first.headers.contains_key("content-encoding"));
@@ -776,9 +777,11 @@ async fn the_site_s_writes_reach_its_cache() {
     let dir = tempfile::tempdir().unwrap();
     let site = crate::tests::oracle_site().await;
     let site = Arc::try_unwrap(site).unwrap();
+    // The writer stays apart from the site, whose page views would write the
+    // navigation fallback post; the database's listeners are shared.
     let config = crate::tests::fixture_config();
     let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary);
-    let site = site.with_writer(writer.await.unwrap());
+    let writer = writer.await.unwrap().unwrap();
     let off = hyscribe_config::PageCache {
         on: false,
         ttl: 600,
@@ -804,7 +807,6 @@ async fn the_site_s_writes_reach_its_cache() {
     let hit = get(&app, "GET", "/", &[("cookie", "_ga=GA1")]).await;
     same(&miss, &hit);
     assert_eq!(cache.held().0, 1);
-    let writer = site.writer().unwrap();
     let name = "_transient_hyscribe_page_cache_test";
     let mut write = writer.begin().await.unwrap();
     write.add_option(name, b"1", "off").await.unwrap();
@@ -833,4 +835,34 @@ async fn the_site_s_writes_reach_its_cache() {
     drop(site);
     drop(cache);
     hyscribe_db::cache::flush(&crate::tests::fixture_config());
+}
+
+/// A key whose answer was not kept is rendered without waiting on other
+/// requests for it, until the time to live passes or a purge.
+#[test]
+fn keys_not_kept_pass_until_a_purge() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let key = keyed("/", &[]).unwrap();
+    let fill = |cache: &Arc<PageCache>| match cache.begin(key) {
+        Begun::Fill(filling) => filling.generation,
+        Begun::Wait(_) => panic!("waits"),
+        Begun::Pass => panic!("passes"),
+    };
+    let generation = fill(&cache);
+    cache.pass(key, generation);
+    assert!(matches!(cache.begin(key), Begun::Pass));
+    cache.purge();
+    assert!(matches!(cache.begin(key), Begun::Fill(_)));
+    cache.pass(key, generation);
+    assert!(cache.lock().passed.is_empty(), "a purge came since");
+    let generation = fill(&cache);
+    cache.lock().passed.insert(key, 0);
+    assert!(matches!(cache.begin(key), Begun::Fill(_)), "expired");
+    for n in 0..MAX_PASSED {
+        let other = keyed(&format!("/?p={n}"), &[]).unwrap();
+        cache.lock().passed.insert(other, u64::MAX);
+    }
+    cache.pass(key, generation);
+    assert_eq!(cache.lock().passed.len(), 1);
 }

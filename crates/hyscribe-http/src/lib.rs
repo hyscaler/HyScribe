@@ -329,18 +329,29 @@ impl Site {
         Ok(Arc::clone(&styled.2))
     }
 
-    /// The site with its page cache (ADR 0027), which hears of every
-    /// committed write to the site's database.
-    pub fn with_page_cache(self, page_cache: Option<Arc<PageCache>>) -> Site {
-        if let Some(cache) = &page_cache {
-            let cache = Arc::downgrade(cache);
-            self.db.on_change(Box::new(move |changes| {
-                if let Some(cache) = cache.upgrade() {
-                    cache.changed(changes);
-                }
-            }));
+    /// The site with the page cache `config` turns on in `cache`/pages/
+    /// (ADR 0027), emptied as it opens and told of every committed write
+    /// to the site's database; the site as it was when it is off.
+    pub fn with_page_cache_in(
+        self,
+        cache: &std::path::Path,
+        config: hyscribe_config::PageCache,
+    ) -> std::io::Result<Site> {
+        if !config.on {
+            return Ok(self);
         }
-        Site { page_cache, ..self }
+        let opened = PageCache::open(cache, &self.home, config.ttl, config.max_size)?;
+        let page_cache = Arc::new(opened);
+        let heard = Arc::downgrade(&page_cache);
+        self.db.on_change(Box::new(move |changes| {
+            if let Some(cache) = heard.upgrade() {
+                cache.changed(changes);
+            }
+        }));
+        Ok(Site {
+            page_cache: Some(page_cache),
+            ..self
+        })
     }
 
     /// The page cache, when it is on.

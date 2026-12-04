@@ -415,9 +415,15 @@ impl PageCache {
         (index.entries.len(), index.total)
     }
 
-    /// `PAGE_CACHE_TTL` and `PAGE_CACHE_MAX_SIZE`.
-    pub fn limits(&self) -> (u64, u64) {
-        (self.ttl, self.max_size)
+    /// The limits and what the cache holds, as Site Health shows them.
+    pub fn health(&self) -> hyscribe_admin::site_health::PageCache {
+        let (pages, bytes) = self.held();
+        hyscribe_admin::site_health::PageCache {
+            ttl: self.ttl,
+            max_size: self.max_size,
+            pages,
+            bytes,
+        }
     }
 
     /// Empties the cache: a new generation, the index cleared and the

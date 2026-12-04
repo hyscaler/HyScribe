@@ -2234,6 +2234,16 @@ impl crate::site_health::HealthSite for Role {
         }
         [5, 10, 900]
     }
+    fn page_cache(&self) -> Option<crate::site_health::PageCache> {
+        self.variant()
+            .starts_with("o35")
+            .then_some(crate::site_health::PageCache {
+                ttl: 600,
+                max_size: 256 << 20,
+                pages: 3,
+                bytes: 12_345,
+            })
+    }
     fn table_prefix(&self) -> String {
         "wp_".into()
     }

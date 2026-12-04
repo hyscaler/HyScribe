@@ -989,6 +989,12 @@ impl HealthSite for Admin<'_> {
     fn environment(&self) -> Environment {
         environment(&self.site.install.binary)
     }
+    fn page_cache(&self) -> Option<hyscribe_admin::site_health::PageCache> {
+        self.site
+            .page_cache
+            .as_deref()
+            .map(crate::PageCache::health)
+    }
 }
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the

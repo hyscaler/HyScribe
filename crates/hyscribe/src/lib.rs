@@ -63,6 +63,18 @@ enum Command {
         #[command(subcommand)]
         command: CronCommand,
     },
+    /// The page cache in cache/pages/ (ADR 0027).
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CacheCommand {
+    /// Empty the page cache, also while the server runs, after changing
+    /// the database without HyScribe.
+    Purge,
 }
 
 #[derive(Debug, Subcommand)]
@@ -312,6 +324,13 @@ pub fn run(ctx: Context<'_>) -> u8 {
             .and_then(|()| configured(&home, &env))
             .and_then(|config| cron::run(&config, &home, &mut *term.out))
             .map(Reply::text),
+        Command::Cache {
+            command: CacheCommand::Purge,
+        } => refuse_root(euid).and_then(|()| {
+            hyscribe_http::purge_from_outside(&home.join("cache"))
+                .map(|()| Reply::text("page cache purged\n".into()))
+                .map_err(failed("cannot purge the page cache".into()))
+        }),
     };
     let written = result.and_then(|reply| {
         out.write_all(reply.text.as_bytes())
@@ -661,6 +680,9 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 .with_embed_hosts(config.embed_allowed.providers, &config.embed_allowed.hosts);
             let hooks = std::sync::Arc::new(hyscribe_mail::NoHooks);
             let (site, mailing) = site.with_mail(&config.mail, hooks);
+            let site = site
+                .with_page_cache_in(&home.join("cache"), config.page_cache)
+                .map_err(failed("cannot open the page cache in cache/pages".into()))?;
             // Logging in needs primary mode.
             let site = match config.mode {
                 Mode::Primary => site.with_sessions(Sessions::new(sessions_dir)),

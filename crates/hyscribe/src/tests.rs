@@ -1962,3 +1962,68 @@ fn registry_flags_are_read() {
     .allow(false);
     assert!(!(none.downgrade || none.new_grants || none.replace_local));
 }
+
+/// The service serves visitors' pages through the page cache in cache/pages
+/// with `PAGE_CACHE=on`, `cache purge` empties it while it runs, and a
+/// cache folder that cannot be made stops the start (ADR 0027).
+#[test]
+fn the_page_cache_serves_and_purges() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let mut env = site_env(home);
+    env.insert("PAGE_CACHE".into(), "on".into());
+    let run = |args: &[&str], env: &HashMap<String, String>| {
+        run_as(args, env.clone(), home, USER, child_server())
+    };
+    let started = run(&["service", "start"], &env);
+    assert_eq!(started.code, 0, "{}", started.err);
+    let first = http_get(site_port(home), "/?p=1");
+    let second = http_get(site_port(home), "/?p=1");
+    assert!(first.starts_with("HTTP/1.1 200 OK"), "{first}");
+    let without_date = |page: &str| {
+        let lines = page.lines().filter(|line| !line.starts_with("date: "));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(without_date(&first), without_date(&second));
+    let stored = |dir: &std::path::Path| {
+        let folders = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        let hashed = folders.filter(|f| f.file_name().len() == 2);
+        hashed
+            .flat_map(|f| std::fs::read_dir(f.path()).unwrap())
+            .count()
+    };
+    assert_eq!(stored(&home.join("cache/pages")), 1);
+    let purged = run(&["cache", "purge"], &env);
+    assert_eq!(
+        (purged.code, purged.out.as_str()),
+        (0, "page cache purged\n")
+    );
+    assert_eq!(stored(&home.join("cache/pages")), 0);
+    assert!(home.join("cache/pages.purge").is_file());
+    let stopped = run(&["service", "stop"], &env);
+    assert_eq!(stopped.code, 0, "{}", stopped.err);
+    let root = run_as(&["cache", "purge"], env.clone(), home, 0, child_server());
+    assert!(
+        root.err.starts_with("error: refusing to run as root"),
+        "{}",
+        root.err
+    );
+    std::fs::remove_dir_all(home.join("cache")).unwrap();
+    std::fs::write(home.join("cache"), "").unwrap();
+    let blocked = run(&["cache", "purge"], &env);
+    assert!(
+        blocked
+            .err
+            .starts_with("error: cannot purge the page cache: "),
+        "{}",
+        blocked.err
+    );
+    let refused = run(&["start"], &env);
+    assert!(
+        refused
+            .err
+            .starts_with("error: cannot open the page cache in cache/pages: "),
+        "{}",
+        refused.err
+    );
+}

@@ -132,7 +132,9 @@ hyscribe/
   packages/                   installed .hyx archives kept for rollback, each with its .minisig signature when it had one (ADR 0024)
   registry/                   the hosted registry's key list and index, verified, with their signatures and the highest serials accepted in state (ADR 0024)
   reports/                    compatibility reports from the wizard and `doctor` (M2)
-  cache/                      page and object cache, safe to delete (M9)
+  cache/                      safe to delete
+    pages/                    visitors' pages as served, under the SHA-256 of their address, emptied at each start (ADR 0027)
+    pages.purge               written by `hyscribe cache purge`, so the running service empties its cache
 ```
 
 Naming rules:

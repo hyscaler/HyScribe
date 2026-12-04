@@ -576,7 +576,9 @@ async fn eviction_keeps_the_size_limit() {
     assert_eq!(renders.load(Ordering::SeqCst), counted, "kept as last used");
     get(&app, "GET", "/?p=2", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), counted + 1, "evicted");
-    assert_eq!(cache.limits(), (600, size * 3));
+    let health = cache.health();
+    assert_eq!((health.ttl, health.max_size), (600, size * 3));
+    assert_eq!((health.pages, health.bytes), (3, size * 3));
 }
 
 fn entry_size() -> u64 {
@@ -765,9 +767,21 @@ async fn the_site_s_writes_reach_its_cache() {
     let config = crate::tests::fixture_config();
     let writer = hyscribe_db::Writer::open(&config, hyscribe_config::Mode::Primary);
     let site = site.with_writer(writer.await.unwrap());
-    let cache = Arc::new(PageCache::open(dir.path(), &site.home, 600, 1 << 30).unwrap());
-    let site = Arc::new(site.with_page_cache(Some(Arc::clone(&cache))));
-    assert!(site.page_cache().is_some());
+    let off = hyscribe_config::PageCache {
+        on: false,
+        ttl: 600,
+        max_size: 1 << 30,
+    };
+    let site = site.with_page_cache_in(dir.path(), off).unwrap();
+    assert!(site.page_cache().is_none());
+    let blocked = dir.path().join("blocked");
+    std::fs::write(&blocked, "").unwrap();
+    let on = hyscribe_config::PageCache { on: true, ..off };
+    let other = Arc::try_unwrap(crate::tests::oracle_site().await).unwrap();
+    assert!(other.with_page_cache_in(&blocked, on).is_err());
+    let site = site.with_page_cache_in(dir.path(), on).unwrap();
+    let cache = site.page_cache().unwrap();
+    let site = Arc::new(site);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&heard);
     site.db.on_change(Box::new(move |changes: &Changes| {

@@ -74,6 +74,21 @@ pub trait HealthSite: DashboardSite {
     fn database_server(&self) -> (String, String);
     /// The `.env` file, the disk and the service, as they are now.
     fn environment(&self) -> Environment;
+    /// The page cache when it is on (ADR 0027).
+    fn page_cache(&self) -> Option<PageCache>;
+}
+
+/// The page cache's limits and what it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageCache {
+    /// `PAGE_CACHE_TTL`, in seconds.
+    pub ttl: u64,
+    /// `PAGE_CACHE_MAX_SIZE`, in bytes.
+    pub max_size: u64,
+    /// The pages it holds.
+    pub pages: usize,
+    /// The bytes they take.
+    pub bytes: u64,
 }
 
 /// A field's `debug`, what the copied text says in place of its value.
@@ -319,10 +334,43 @@ fn hyscribe(site: &dyn HealthSite, install: &Install) -> Section {
         )
         .debug(Debug::Text(window.to_string())),
     ];
+    let mut fields = fields;
+    fields.extend(page_cache(site.page_cache()));
     Section {
         description: "HyScribe serves this site in place of PHP and a web server. The limits below are set in its <code>.env</code> file.",
         ..Section::new("hyscribe", "HyScribe", fields)
     }
+}
+
+/// The page cache's fields: whether it is on, its limits and what it holds.
+fn page_cache(cache: Option<PageCache>) -> Vec<Field> {
+    let on = Field::new("page_cache", "Page cache (PAGE_CACHE)", "On");
+    let Some(cache) = cache else {
+        let off = Field::new("page_cache", "Page cache (PAGE_CACHE)", "Off");
+        return vec![off.debug(Debug::Text("off".into()))];
+    };
+    let size = |bytes: u64| size_format(i64::try_from(bytes).unwrap_or(i64::MAX));
+    vec![
+        on.debug(Debug::Text("on".into())),
+        Field::new(
+            "page_cache_ttl",
+            "Page cache time to live (PAGE_CACHE_TTL)",
+            format!("{} seconds", cache.ttl),
+        )
+        .debug(Debug::Text(cache.ttl.to_string())),
+        Field::new(
+            "page_cache_max_size",
+            "Page cache size limit (PAGE_CACHE_MAX_SIZE)",
+            size(cache.max_size),
+        )
+        .debug(Debug::Text(cache.max_size.to_string())),
+        Field::new(
+            "page_cache_held",
+            "Cached pages",
+            format!("{} ({})", cache.pages, size(cache.bytes)),
+        )
+        .debug(Debug::Text(format!("{} {}", cache.pages, cache.bytes))),
+    ]
 }
 
 /// `get_wp_database()` through HyScribe's driver.

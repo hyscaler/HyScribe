@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action upload-rest-form-xls (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-24 12:08:10 to 2026-11-24 12:08:10 UTC.
-# %wp_posts:1% is 11.
-# %wp_postmeta:1% is 15.
-# %wp_postmeta:2% is 16.
+# %now% and %unix% stand for times from 2026-12-04 02:56:09 to 2026-12-04 02:56:09 UTC.
+# %wp_posts:1% is 10084.
+# %wp_postmeta:1% is 10876.
+# %wp_postmeta:2% is 10877.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	+	meta_value	%ym%/sample.xls

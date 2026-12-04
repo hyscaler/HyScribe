@@ -1,5 +1,5 @@
 # The rows PHP WordPress writes for the action delete-privacy-policy-page (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:05:04 to 2026-11-14 20:05:04 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:35 to 2026-12-04 02:55:35 UTC.
 wp_options	wp_page_for_privacy_policy	~	option_value	3	0
 wp_postmeta	2	-	meta_id	2
 wp_postmeta	2	-	meta_key	_wp_page_template

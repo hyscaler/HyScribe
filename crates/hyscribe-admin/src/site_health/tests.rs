@@ -190,8 +190,8 @@ fn info_tab_is_php_s(role: &'static str) {
             "{id}"
         );
     }
-    assert!(clipboard.starts_with("`\n### wp-core ###\n\nversion: 7.1.3\n"));
-    assert!(clipboard.ends_with("server_version: 11.8.9-MariaDB-ubu2404\n\n`"));
+    assert!(clipboard.starts_with("`\n### wp-core ###\n\nversion: 7.1.5\n"));
+    assert!(clipboard.ends_with("server_version: 11.8.10-MariaDB-ubu2404\n\n`"));
     // The database's own row and the drop-ins, plugins and other themes,
     // of which HyScribe has none.
     assert!(
@@ -227,7 +227,7 @@ fn the_hyscribe_section_is_its_own() {
     assert!(hyscribe.contains(&format!("<tr><th scope=\"row\">HyScribe version</th><td>{version}</td></tr><tr><th scope=\"row\">Mode</th><td>Primary</td></tr><tr><th scope=\"row\">Binary location</th><td>/srv/hyscribe/hyscribe</td></tr><tr><th scope=\"row\">Build target</th><td>{target}</td></tr><tr><th scope=\"row\">Maximum upload file size (UPLOAD_MAX_SIZE)</th><td>2 MB</td></tr><tr><th scope=\"row\">Failed logins allowed per address (LOGIN_LIMIT_ADDRESS)</th><td>3</td></tr><tr><th scope=\"row\">Failed logins allowed per account (LOGIN_LIMIT_ACCOUNT)</th><td>20</td></tr><tr><th scope=\"row\">Login limit window (LOGIN_LIMIT_WINDOW)</th><td>60 seconds</td></tr><tr><th scope=\"row\">Object cache (OBJECT_CACHE)</th><td>On</td></tr><tr><th scope=\"row\">Object cache size (OBJECT_CACHE_SIZE)</th><td>64 MB</td></tr><tr><th scope=\"row\">Object cache time to live (OBJECT_CACHE_TTL)</th><td>60 seconds</td></tr><tr><th scope=\"row\">Object cache use</th><td>12 answers in 3 KB, 40 reads answered, 12 read from the database</td></tr>")));
     assert_eq!(
         copied(&clipboard, "wp-core", |_| true),
-        "version: 7.1.3\nsite_language: de_DE\nuser_language: de_DE\ntimezone: +01:00\npermalink: /%postname%/\nhttps_status: true\nmultisite: false\nuser_registration: 1\nblog_public: 0\ndefault_comment_status: closed\nenvironment_type: production\nuser_count: -1"
+        "version: 7.1.5\nsite_language: de_DE\nuser_language: de_DE\ntimezone: +01:00\npermalink: /%postname%/\nhttps_status: true\nmultisite: false\nuser_registration: 1\nblog_public: 0\ndefault_comment_status: closed\nenvironment_type: production\nuser_count: -1"
     );
     let core = &sections[0].1;
     assert!(core.contains("<tr><th scope=\"row\">Permalink structure</th><td>/%postname%/</td></tr><tr><th scope=\"row\">Is this site using HTTPS?</th><td>Yes</td></tr><tr><th scope=\"row\">Is this a multisite?</th><td>No</td></tr><tr><th scope=\"row\">Can anyone register on this site?</th><td>Yes</td></tr><tr><th scope=\"row\">Is this site discouraging search engines?</th><td>Yes</td></tr><tr><th scope=\"row\">Default comment status</th><td>Closed</td></tr>"));

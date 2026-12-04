@@ -1,5 +1,5 @@
 # The rows PHP WordPress writes for the action rest-pages-delete (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 08:52:59 to 2026-11-16 08:52:59 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:41 to 2026-12-04 02:55:41 UTC.
 wp_postmeta	1	-	meta_id	1
 wp_postmeta	1	-	meta_key	_wp_page_template
 wp_postmeta	1	-	meta_value	default

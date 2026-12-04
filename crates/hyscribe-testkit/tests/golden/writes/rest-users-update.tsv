@@ -1,20 +1,20 @@
 # The rows PHP WordPress writes for the action rest-users-update (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 15:19:59 to 2026-11-16 15:19:59 UTC.
-# %wp_users:1% is 3.
-# %wp_usermeta:1% is 31.
-# %wp_usermeta:2% is 32.
-# %wp_usermeta:3% is 33.
-# %wp_usermeta:4% is 34.
-# %wp_usermeta:5% is 35.
-# %wp_usermeta:6% is 36.
-# %wp_usermeta:7% is 37.
-# %wp_usermeta:8% is 38.
-# %wp_usermeta:9% is 39.
-# %wp_usermeta:10% is 40.
-# %wp_usermeta:11% is 41.
-# %wp_usermeta:12% is 42.
-# %wp_usermeta:13% is 43.
-# %wp_usermeta:14% is 44.
+# %now% and %unix% stand for times from 2026-12-04 02:55:44 to 2026-12-04 02:55:45 UTC.
+# %wp_users:1% is 24.
+# %wp_usermeta:1% is 849.
+# %wp_usermeta:2% is 850.
+# %wp_usermeta:3% is 851.
+# %wp_usermeta:4% is 852.
+# %wp_usermeta:5% is 853.
+# %wp_usermeta:6% is 854.
+# %wp_usermeta:7% is 855.
+# %wp_usermeta:8% is 856.
+# %wp_usermeta:9% is 857.
+# %wp_usermeta:10% is 858.
+# %wp_usermeta:11% is 859.
+# %wp_usermeta:12% is 860.
+# %wp_usermeta:13% is 861.
+# %wp_usermeta:14% is 862.
 wp_usermeta	%wp_usermeta:1%	~	meta_value	oracle-author	Nick
 wp_usermeta	%wp_usermeta:13%	~	meta_value	a:1:{s:6:"author";b:1;}	a:1:{s:10:"subscriber";b:1;}
 wp_usermeta	%wp_usermeta:14%	~	meta_value	2	0

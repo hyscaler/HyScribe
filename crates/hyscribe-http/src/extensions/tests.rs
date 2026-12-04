@@ -399,7 +399,7 @@ async fn requests_go_through_the_site_s_client() {
     let (page, lost, off) = answers.await.unwrap();
     let (status, _, body) = page.unwrap();
     assert_eq!(status, 200);
-    let title = "<title>WordPress/7.1.3; http://home.test</title>";
+    let title = "<title>WordPress/7.1.5; http://home.test</title>";
     assert!(String::from_utf8(body).unwrap().contains(title));
     assert_eq!(lost, Err("Error { kind: Resolve, hop: 0 }".into()));
     assert_eq!(off, Err(NO_FETCHES.into()));

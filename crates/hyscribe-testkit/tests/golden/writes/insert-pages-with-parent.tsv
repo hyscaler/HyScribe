@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action insert-pages-with-parent (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:44:59 to 2026-11-14 19:44:59 UTC.
-# %wp_posts:1% is 904.
-# %wp_posts:2% is 905.
-# %wp_posts:3% is 906.
+# %now% and %unix% stand for times from 2026-12-04 02:55:32 to 2026-12-04 02:55:32 UTC.
+# %wp_posts:1% is 9871.
+# %wp_posts:2% is 9872.
+# %wp_posts:3% is 9873.
 wp_options	fresh_site	~	option_value	1	0
 wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	comment_count	0

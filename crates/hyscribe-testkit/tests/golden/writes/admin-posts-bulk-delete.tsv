@@ -1,14 +1,14 @@
 # The rows PHP WordPress writes for the action admin-posts-bulk-delete (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:58:41 to 2026-11-15 09:58:41 UTC.
-# %wp_posts:1% is 10.
-# %wp_posts:2% is 11.
-# %wp_postmeta:1% is 26.
-# %wp_postmeta:2% is 27.
-# %wp_postmeta:3% is 28.
-# %wp_postmeta:4% is 29.
-# %wp_postmeta:5% is 30.
-# %wp_postmeta:6% is 31.
-# %wp_postmeta:7% is 32.
+# %now% and %unix% stand for times from 2026-12-04 02:55:30 to 2026-12-04 02:55:30 UTC.
+# %wp_posts:1% is 9852.
+# %wp_posts:2% is 9853.
+# %wp_postmeta:1% is 10558.
+# %wp_postmeta:2% is 10559.
+# %wp_postmeta:3% is 10560.
+# %wp_postmeta:4% is 10561.
+# %wp_postmeta:5% is 10562.
+# %wp_postmeta:6% is 10563.
+# %wp_postmeta:7% is 10564.
 wp_comments	1	-	comment_ID	1
 wp_comments	1	-	comment_agent	
 wp_comments	1	-	comment_approved	post-trashed

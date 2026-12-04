@@ -1,9 +1,9 @@
 # The rows PHP WordPress writes for the action insert-term-markup (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:00:40 to 2026-11-14 20:00:40 UTC.
-# %wp_terms:1% is 2.
-# %wp_terms:2% is 3.
-# %wp_term_taxonomy:1% is 2.
-# %wp_term_taxonomy:2% is 3.
+# %now% and %unix% stand for times from 2026-12-04 02:55:52 to 2026-12-04 02:55:52 UTC.
+# %wp_terms:1% is 9642.
+# %wp_terms:2% is 9643.
+# %wp_term_taxonomy:1% is 9642.
+# %wp_term_taxonomy:2% is 9643.
 wp_term_taxonomy	%wp_term_taxonomy:1%	+	count	0
 wp_term_taxonomy	%wp_term_taxonomy:1%	+	description	Parax() O'Brien
 wp_term_taxonomy	%wp_term_taxonomy:1%	+	parent	0

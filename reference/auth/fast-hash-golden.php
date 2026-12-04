@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Oracle for hyscribe-auth's wp_fast_hash(): WordPress's own function, from
-// a WordPress 7.1.3 tree, over messages that cross BLAKE2b's 128 byte
+// a WordPress 7.1.5 tree, over messages that cross BLAKE2b's 128 byte
 // blocks. Lines are hex(message) <TAB> hash.
 //   php fast-hash-golden.php <wordpress> > crates/hyscribe-auth/tests/golden/fast-hash.tsv
 

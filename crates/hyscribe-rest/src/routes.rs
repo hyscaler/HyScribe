@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The routes WordPress 7.1.3 registers, exported by
+//! The routes WordPress 7.1.5 registers, exported by
 //! `reference/wordpress/export.sh`, matched to requests as
 //! `WP_REST_Server::match_request_to_handler()` matches them.
 

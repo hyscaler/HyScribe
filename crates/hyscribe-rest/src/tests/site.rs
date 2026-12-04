@@ -17,7 +17,7 @@ use hyscribe_testkit::{Dump, SqlValue};
 
 pub(super) fn default_install() -> &'static Dump {
     static DUMP: OnceLock<Dump> = OnceLock::new();
-    DUMP.get_or_init(|| hyscribe_testkit::default_install("7.1.3").unwrap())
+    DUMP.get_or_init(|| hyscribe_testkit::default_install(hyscribe_testkit::TEST_INSTALL).unwrap())
 }
 
 fn theme_test_data() -> &'static Dump {

@@ -126,3 +126,16 @@ c9b9966b184c7e006bad96e6a1dcdf8b06eec55d:crates/hyscribe-admin/tests/golden/lost
 c9b9966b184c7e006bad96e6a1dcdf8b06eec55d:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:41
 c9b9966b184c7e006bad96e6a1dcdf8b06eec55d:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:42
 e21a2aadf79aa3247ec7f743567f5ab1b6bb7d28:.env.example:generic-api-key:9
+# Reviewed 2026-12-05: the confirm-action and lost-password goldens re-recorded on 7.1.5 keep the same made-up keys (freshkey0123456789AB, resetkey0123456789AB).
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/confirm-action.tsv:generic-api-key:16
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/confirm-action.tsv:generic-api-key:17
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/confirm-action.tsv:generic-api-key:18
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/confirm-action.tsv:generic-api-key:19
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/confirm-action.tsv:generic-api-key:20
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:17
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:18
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:19
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:20
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:21
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:41
+d34d26561fdaa6ca096717b770d24bb2abb97908:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:42

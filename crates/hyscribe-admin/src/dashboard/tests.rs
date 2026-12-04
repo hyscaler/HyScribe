@@ -134,8 +134,7 @@ fn recent_posts_are_php_s() {
 
 /// The default install's comment, with what its row needs.
 pub(crate) fn hello_comment(can_edit: bool) -> RecentComment {
-    let version = hyscribe_testkit::default_install_versions().pop().unwrap();
-    let dump = hyscribe_testkit::default_install(&version).unwrap();
+    let dump = hyscribe_testkit::default_install(hyscribe_testkit::TEST_INSTALL).unwrap();
     let row = dump.table("wp_comments").next().unwrap();
     let text = |i: usize| match &row[i] {
         hyscribe_testkit::SqlValue::Text(text) => text.clone(),

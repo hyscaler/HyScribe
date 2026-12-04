@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action upload-rest-raw-mp3 (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-24 11:58:03 to 2026-11-24 11:58:03 UTC.
-# %wp_posts:1% is 11.
-# %wp_postmeta:1% is 20.
-# %wp_postmeta:2% is 21.
+# %now% and %unix% stand for times from 2026-12-04 02:56:11 to 2026-12-04 02:56:11 UTC.
+# %wp_posts:1% is 10102.
+# %wp_postmeta:1% is 10918.
+# %wp_postmeta:2% is 10919.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	+	meta_value	%ym%/cbr.mp3

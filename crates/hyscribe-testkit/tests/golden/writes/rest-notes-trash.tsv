@@ -1,5 +1,5 @@
 # The rows PHP WordPress writes for the action rest-notes-trash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-03 19:47:36 to 2026-12-03 19:47:36 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:50 to 2026-12-04 02:55:50 UTC.
 # %wp_posts:1% is 19.
 # %wp_posts:2% is 20.
 # %wp_comments:1% is 9.
@@ -9,10 +9,10 @@
 # %wp_comments:5% is 13.
 # %wp_comments:6% is 14.
 # %wp_commentmeta:1% is 10.
-# %wp_commentmeta:2% is 13.
-# %wp_commentmeta:3% is 14.
-# %wp_commentmeta:4% is 15.
-# %wp_commentmeta:5% is 16.
+# %wp_commentmeta:2% is 61.
+# %wp_commentmeta:3% is 62.
+# %wp_commentmeta:4% is 63.
+# %wp_commentmeta:5% is 64.
 wp_commentmeta	%wp_commentmeta:2%	+	comment_id	%wp_comments:3%
 wp_commentmeta	%wp_commentmeta:2%	+	meta_id	%wp_commentmeta:2%
 wp_commentmeta	%wp_commentmeta:2%	+	meta_key	_wp_trash_meta_status

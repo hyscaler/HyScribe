@@ -1,17 +1,17 @@
 # The rows PHP WordPress writes for the action navigation-fallback-slug (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-19 11:10:52 to 2026-11-19 11:10:52 UTC.
-# %wp_posts:1% is 5.
-# %wp_posts:2% is 6.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_postmeta:3% is 5.
-# %wp_postmeta:4% is 6.
-# %wp_postmeta:5% is 7.
-# %wp_postmeta:6% is 8.
-# %wp_postmeta:7% is 9.
-# %wp_postmeta:8% is 10.
-# %wp_terms:1% is 2.
-# %wp_term_taxonomy:1% is 2.
+# %now% and %unix% stand for times from 2026-12-04 02:55:22 to 2026-12-04 02:55:22 UTC.
+# %wp_posts:1% is 9732.
+# %wp_posts:2% is 9733.
+# %wp_postmeta:1% is 9914.
+# %wp_postmeta:2% is 9915.
+# %wp_postmeta:3% is 9916.
+# %wp_postmeta:4% is 9917.
+# %wp_postmeta:5% is 9918.
+# %wp_postmeta:6% is 9919.
+# %wp_postmeta:7% is 9920.
+# %wp_postmeta:8% is 9921.
+# %wp_terms:1% is 9608.
+# %wp_term_taxonomy:1% is 9608.
 wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
 wp_posts	%wp_posts:2%	+	comment_count	0
 wp_posts	%wp_posts:2%	+	comment_status	closed

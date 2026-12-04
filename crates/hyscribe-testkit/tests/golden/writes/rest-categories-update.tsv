@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action rest-categories-update (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 15:19:55 to 2026-11-16 15:19:55 UTC.
-# %wp_options:1% is 132.
+# %now% and %unix% stand for times from 2026-12-04 02:55:43 to 2026-12-04 02:55:43 UTC.
+# %wp_options:1% is 296.
 wp_options	category_children	+	autoload	auto
 wp_options	category_children	+	option_id	%wp_options:1%
 wp_options	category_children	+	option_name	category_children

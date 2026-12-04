@@ -1,7 +1,7 @@
 # The rows PHP WordPress writes for the action admin-options-reading (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 10:12:03 to 2026-11-15 10:12:03 UTC.
-# %wp_options:1% is 142.
-# %wp_options:2% is 143.
+# %now% and %unix% stand for times from 2026-12-04 02:55:26 to 2026-12-04 02:55:26 UTC.
+# %wp_options:1% is 200.
+# %wp_options:2% is 201.
 wp_options	_transient_settings_errors	+	autoload	off
 wp_options	_transient_settings_errors	+	option_id	%wp_options:2%
 wp_options	_transient_settings_errors	+	option_name	_transient_settings_errors

@@ -447,15 +447,15 @@ fn a_child_theme_lists_its_files_then_its_parent_s() {
     assert_eq!(
         child.file_slugs("template_files"),
         [
-            "404",
             "child-wide",
+            "404",
             "archive",
-            "search",
+            "home",
             "index",
-            "single",
             "page-no-title",
             "page",
-            "home"
+            "search",
+            "single"
         ]
     );
     let parts = child.file_slugs("part_files");

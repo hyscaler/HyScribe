@@ -130,6 +130,6 @@ async fn twenty_twenty_one_resolves_as_php() {
         }
         pages += 1;
     }
-    assert_eq!(pages, 101);
+    assert_eq!(pages, 141);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

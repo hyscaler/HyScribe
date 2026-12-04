@@ -1,12 +1,12 @@
 # The rows PHP WordPress writes for the action option-add (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:47:48 to 2026-11-14 19:47:48 UTC.
-# %wp_options:1% is 130.
-# %wp_options:2% is 131.
-# %wp_options:3% is 132.
-# %wp_options:4% is 133.
-# %wp_options:5% is 134.
-# %wp_options:6% is 135.
-# %wp_options:7% is 136.
+# %now% and %unix% stand for times from 2026-12-04 02:56:16 to 2026-12-04 02:56:16 UTC.
+# %wp_options:1% is 531.
+# %wp_options:2% is 532.
+# %wp_options:3% is 533.
+# %wp_options:4% is 534.
+# %wp_options:5% is 535.
+# %wp_options:6% is 536.
+# %wp_options:7% is 537.
 wp_options	oracle_list	+	autoload	off
 wp_options	oracle_list	+	option_id	%wp_options:3%
 wp_options	oracle_list	+	option_name	oracle_list

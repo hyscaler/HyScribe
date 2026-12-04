@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action update-unpublished-post-keeps-date (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 03:05:30 to 2026-11-15 03:05:30 UTC.
-# %wp_posts:1% is 14.
-# %wp_posts:2% is 15.
-# %wp_posts:3% is 16.
-# %wp_postmeta:1% is 15.
-# %wp_postmeta:2% is 16.
-# %wp_options:1% is 133.
+# %now% and %unix% stand for times from 2026-12-04 02:55:37 to 2026-12-04 02:55:37 UTC.
+# %wp_posts:1% is 9945.
+# %wp_posts:2% is 9946.
+# %wp_posts:3% is 9947.
+# %wp_postmeta:1% is 10714.
+# %wp_postmeta:2% is 10715.
+# %wp_options:1% is 274.
 wp_posts	%wp_posts:1%	~	post_title	A write oracle post	A renamed post
 wp_posts	%wp_posts:3%	+	ID	%wp_posts:3%
 wp_posts	%wp_posts:3%	+	comment_count	0

@@ -1100,6 +1100,13 @@ fn bodies_are_read_as_php_reads_them() {
     assert_eq!(refused.status, 400);
     let multipart = Some(&b"multipart/form-data; boundary=x"[..]);
     assert_eq!(status("POST", multipart, "--x--").1.status, 501);
+    // Before any check: a visitor's would otherwise be refused 401.
+    let mut asked = Asked::new("", "POST", "/wp/v2/posts", "--x--");
+    asked.kind = multipart;
+    assert_eq!(
+        on(&oracle("", &[]), &asked, Outcome::Written(1)).1.status,
+        501
+    );
     // An empty multipart form gives `$_POST` nothing.
     assert!(status("POST", multipart, "").0.is_some());
     // `$_POST` of a request PHP reads as a GET is not among its parameters.

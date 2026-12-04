@@ -10,10 +10,15 @@ set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
 CLI_IMAGE="${CLI_IMAGE:-wordpress:cli-php8.4}"
-WP_VERSION="${WP_VERSION:-7.1.3}"
+WP_VERSION="${WP_VERSION:-7.1.5}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
-"$DOCKER" run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT:/repo" "$CLI_IMAGE" sh -euc "
+# Rootless Docker maps the container's root to the caller, so it runs as root
+# there (WP-CLI allowed to) and writes files the caller owns; rootful Docker
+# runs it as the caller.
+AS_USER=(--user "$(id -u):$(id -g)")
+if "$DOCKER" info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then AS_USER=(--user 0:0); fi
+"$DOCKER" run --rm ${AS_USER[@]+"${AS_USER[@]}"} -e HOME=/tmp -e WP_CLI_ALLOW_ROOT=1 -v "$ROOT:/repo" "$CLI_IMAGE" sh -euc "
   cd /tmp
   php -d memory_limit=1G /usr/local/bin/wp core download --version=$WP_VERSION --path=/tmp/wp --quiet
   out=/repo/crates/hyscribe-config/tests/golden

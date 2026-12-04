@@ -1,20 +1,20 @@
 # The rows PHP WordPress writes for the action user-delete-reassign (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:47:48 to 2026-11-14 19:47:48 UTC.
-# %wp_users:1% is 3.
-# %wp_usermeta:1% is 31.
-# %wp_usermeta:2% is 32.
-# %wp_usermeta:3% is 33.
-# %wp_usermeta:4% is 34.
-# %wp_usermeta:5% is 35.
-# %wp_usermeta:6% is 36.
-# %wp_usermeta:7% is 37.
-# %wp_usermeta:8% is 38.
-# %wp_usermeta:9% is 39.
-# %wp_usermeta:10% is 40.
-# %wp_usermeta:11% is 41.
-# %wp_usermeta:12% is 42.
-# %wp_usermeta:13% is 43.
-# %wp_usermeta:14% is 44.
+# %now% and %unix% stand for times from 2026-12-04 02:56:16 to 2026-12-04 02:56:16 UTC.
+# %wp_users:1% is 41.
+# %wp_usermeta:1% is 1092.
+# %wp_usermeta:2% is 1093.
+# %wp_usermeta:3% is 1094.
+# %wp_usermeta:4% is 1095.
+# %wp_usermeta:5% is 1096.
+# %wp_usermeta:6% is 1097.
+# %wp_usermeta:7% is 1098.
+# %wp_usermeta:8% is 1099.
+# %wp_usermeta:9% is 1100.
+# %wp_usermeta:10% is 1101.
+# %wp_usermeta:11% is 1102.
+# %wp_usermeta:12% is 1103.
+# %wp_usermeta:13% is 1104.
+# %wp_usermeta:14% is 1105.
 wp_options	user_count	~	option_value	2	1
 wp_posts	1	~	post_author	1	%wp_users:1%
 wp_posts	2	~	post_author	1	%wp_users:1%

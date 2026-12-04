@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action upload-rest-scaled-rotated (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-18 19:36:16 to 2026-11-18 19:36:17 UTC.
-# %wp_posts:1% is 10.
-# %wp_postmeta:1% is 13.
-# %wp_postmeta:2% is 14.
+# %now% and %unix% stand for times from 2026-12-04 02:56:03 to 2026-12-04 02:56:03 UTC.
+# %wp_posts:1% is 10066.
+# %wp_postmeta:1% is 10838.
+# %wp_postmeta:2% is 10839.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	+	meta_value	%ym%/big-orient-3-scaled.jpg

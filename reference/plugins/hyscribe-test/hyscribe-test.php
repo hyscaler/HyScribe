@@ -1601,6 +1601,18 @@ add_filter(
 );
 
 /**
+ * What `get_user_by()` shows of a user found: the public profile.
+ */
+function hyscribe_test_profile( $user ) {
+	return array(
+		'ID'            => $user->ID,
+		'display_name'  => $user->display_name,
+		'user_nicename' => $user->user_nicename,
+		'user_url'      => $user->user_url,
+	);
+}
+
+/**
  * What the WordPress basics of SDK 0.8 answer, by group: `urls`, `request`,
  * `context`, `site`, `users`, `caps`, `uploads`.
  * Its own file is where the plugin is installed, as the extension's is,
@@ -1703,17 +1715,15 @@ function hyscribe_test_basics( $part ) {
 			$by    = get_user_by( 'id', 1 );
 			$drawn = wp_rand( 1, 3 );
 			return array(
-				'current' => $current,
-				'id'      => get_current_user_id(),
-				'by_id'   => array(
-					'ID'            => $by->ID,
-					'display_name'  => $by->display_name,
-					'user_nicename' => $by->user_nicename,
-					'user_url'      => $by->user_url,
-				),
-				'by_none' => get_user_by( 'id', 99999 ),
-				'rand'    => wp_rand( 5, 5 ),
-				'drawn'   => $drawn >= 1 && $drawn <= 3,
+				'current'   => $current,
+				'id'        => get_current_user_id(),
+				'by_id'     => hyscribe_test_profile( $by ),
+				'by_none'   => get_user_by( 'id', 99999 ),
+				'by_slug'   => hyscribe_test_profile( get_user_by( 'slug', ' admin ' ) ),
+				'by_login'  => hyscribe_test_profile( get_user_by( 'login', '<b>admin</b>' ) ),
+				'by_nobody' => get_user_by( 'slug', 'nobody' ),
+				'rand'      => wp_rand( 5, 5 ),
+				'drawn'     => $drawn >= 1 && $drawn <= 3,
 			);
 		case 'caps':
 			return array(

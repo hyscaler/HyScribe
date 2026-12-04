@@ -18,6 +18,7 @@ use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, content, context, cron, db, format, hooks, http, i18n, meta,
     options, posts, reads, rest, roles, shortcodes, site, superglobals, template, transients, urls,
+    users,
 };
 
 crate::callbacks! {
@@ -1658,4 +1659,43 @@ fn nonce_helpers_use_the_current_user_s_nonces() {
     );
     host.state(|state| state.values.insert(checked.into(), Value::Bool(false)));
     assert_eq!(crate::wp::check_admin_referer("go", "_wpnonce"), Ok(None));
+}
+
+/// The users calls of SDK 0.8 answer what the host holds, and user meta
+/// goes through the `meta` interface.
+#[test]
+fn users_are_the_host_s() {
+    let host = host();
+    let held = [
+        ("wp_get_current_user", "c"),
+        ("get_user_by[Text(\"id\"), Int(1)]", "i"),
+        ("get_user_by[Text(\"slug\"), Text(\"admin\")]", "s"),
+        ("get_user_by[Text(\"login\"), Text(\"admin\")]", "l"),
+        ("get_user_by[Text(\"email\"), Text(\"a@b.test\")]", "e"),
+        ("wp_rand[Int(1), Int(3)]", "x"),
+    ];
+    host.state(|state| {
+        let held = held.map(|(name, value)| (name.to_string(), Value::from(value)));
+        state.values.extend(held);
+        state
+            .values
+            .insert("wp_rand[Int(5), Int(5)]".into(), Value::Int(5));
+        state.user = 2;
+    });
+    let answers = [
+        users::wp_get_current_user(),
+        users::get_user_by_id(1),
+        users::get_user_by_slug("admin"),
+        users::get_user_by_login("admin"),
+        users::get_user_by_email("a@b.test"),
+    ];
+    let expected = ["c", "i", "s", "l", "e"].map(|value| Ok(Value::from(value)));
+    assert_eq!(answers, expected);
+    assert_eq!(users::get_current_user_id(), 2);
+    assert_eq!(users::wp_rand(5, 5), Ok(5));
+    assert!(users::wp_rand(1, 3).is_err());
+    let value = Value::from("v");
+    assert_eq!(users::add_user_meta(2, "_ext", &value, false), Ok(Some(1)));
+    assert_eq!(users::update_user_meta(2, "_ext", &value), Ok(false));
+    assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(true));
 }

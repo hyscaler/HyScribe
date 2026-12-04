@@ -1297,6 +1297,9 @@ fn basic_users() -> Basics {
         ("id", Ok(hyscribe_sdk::users::get_current_user_id().to_string())),
         ("by_id", json_of(hyscribe_sdk::users::get_user_by_id(1))),
         ("by_none", json_of(hyscribe_sdk::users::get_user_by_id(99999))),
+        ("by_slug", json_of(hyscribe_sdk::users::get_user_by_slug(" admin "))),
+        ("by_login", json_of(hyscribe_sdk::users::get_user_by_login("<b>admin</b>"))),
+        ("by_nobody", json_of(hyscribe_sdk::users::get_user_by_slug("nobody"))),
         ("rand", hyscribe_sdk::users::wp_rand(5, 5).map(|n| n.to_string())),
         ("drawn", drawn),
     ]
@@ -2018,6 +2021,9 @@ fn reads_round(_: Vec<Value>) -> Answer {
         &reads::get_user_meta(1, "session_tokens"),
         &reads::get_the_author_meta("wp_capabilities", 1),
         &context::get("get_user_meta", &[]),
+        &hyscribe_sdk::users::get_user_by_slug("a"),
+        &hyscribe_sdk::users::get_user_by_login("a"),
+        &hyscribe_sdk::users::get_user_by_email("a"),
     ])
 }
 

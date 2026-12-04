@@ -2315,6 +2315,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let owned =
         |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_string()).collect() };
     let joined = |users: Vec<Vec<String>>| [terms.to_vec(), users.concat()].concat().join(" ");
+    let by_slug = r#"Ok(Text("get_user_by(slug,a)"))"#.to_string();
+    let no_email = denied("user_email needs [database] personal");
     let all = joined(vec![
         owned(&lists),
         owned(&profile),
@@ -2323,6 +2325,11 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         owned(&profile_meta),
         own_meta.to_vec(),
         never.to_vec(),
+        vec![
+            by_slug.clone(),
+            r#"Ok(Text("get_user_by(login,a)"))"#.into(),
+            no_email.clone(),
+        ],
     ]);
     assert_eq!(reads_with(grants())?, all);
     let no_logins = denied("[users] logins is not in the manifest");
@@ -2334,7 +2341,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         owned(&lists),
         owned(&profile),
-        vec![no_logins; 2],
+        vec![no_logins.clone(); 2],
         vec![unlisted("")],
         owned(&profile_meta),
         vec![
@@ -2343,8 +2350,16 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
             unlisted("ext_other"),
         ],
         never.to_vec(),
+        vec![by_slug, no_logins.clone(), no_email],
     ]);
     assert_eq!(reads_with(profiles_only)?, expected);
+    let mut personal = grants();
+    personal.database.personal = true;
+    let found = reads_with(personal)?;
+    assert!(
+        found.ends_with(r#"Ok(Text("get_user_by(email,a)"))"#),
+        "{found}"
+    );
     // The sign in names alone grant nothing; the extension's own meta
     // needs no profiles.
     let no_profiles = denied("[users] profiles is not in the manifest");
@@ -2356,9 +2371,10 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         vec![no_profiles.clone(); 8],
         vec![unlisted("")],
-        vec![no_profiles; 2],
+        vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
         never.to_vec(),
+        vec![no_profiles; 3],
     ]);
     assert_eq!(reads_with(without_profiles)?, expected);
     Ok(())

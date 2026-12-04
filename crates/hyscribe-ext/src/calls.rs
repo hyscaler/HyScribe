@@ -1753,7 +1753,15 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     match name {
         "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
-        "get_author_posts_url" | "count_user_posts" | "get_users" | "get_user_by" => {
+        "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
+            Some(b"login") => state.grants.users(true).map_err(denied),
+            Some(b"email") if !state.grants.database.personal => {
+                state.grants.users(false).map_err(denied)?;
+                Err(denied("user_email needs [database] personal".into()))
+            }
+            _ => state.grants.users(false).map_err(denied),
+        },
+        "get_author_posts_url" | "count_user_posts" | "get_users" => {
             state.grants.users(false).map_err(denied)
         }
         "get_the_author_meta" => {

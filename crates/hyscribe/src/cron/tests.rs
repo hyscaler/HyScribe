@@ -105,13 +105,17 @@ fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
     saves_with(&[]);
     let home = tempfile::tempdir().unwrap();
     let config = primary(&[]);
-    crate::object_cache(&config, home.path(), true);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let db = runtime.block_on(hyscribe_db::Db::connect(&config.database));
     let db = db.unwrap();
+    // A command that serves nothing keeps no answers, whatever `.env` says.
+    crate::object_cache(&config, home.path(), false);
+    assert!(!db.cache_stats().on);
+    crate::object_cache(&config, home.path(), true);
+    assert!(db.cache_stats().on);
     let cron = async || db.option("cron").await.unwrap();
     let before = runtime.block_on(hyscribe_testkit::cache::cached(&db, &cron));
     let stamp = home.path().join("cache/object-cache.stamp");

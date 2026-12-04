@@ -274,6 +274,7 @@ fn lookups() {
             .unwrap(),
         blocks: blocks::Blocks::default(),
         base_layout: false,
+        memo: Memo::default(),
     };
     assert_eq!(odd.presets(&["color", "palette"]), [("custom", &[][..])]);
 }
@@ -303,8 +304,23 @@ fn empty_sources() {
         data: php::array(),
         blocks: blocks::Blocks::default(),
         base_layout: false,
+        memo: Memo::default(),
     };
     assert_eq!(empty.settings(), &Value::Null);
+}
+
+/// The derived values are built once, and a copy builds its own.
+#[test]
+fn derived_css_is_built_once() {
+    let fixture = fixture();
+    let styles = GlobalStyles::resolve(&fixture.sources());
+    let first = styles.inline_css(&|_| true);
+    assert!(std::ptr::eq(styles.block_css(), styles.block_css()));
+    assert_eq!(styles.inline_css(&|_| true), first);
+    let copy = styles.clone();
+    assert!(copy.memo.inline_base.get().is_none());
+    assert!(copy == styles);
+    assert_eq!(copy.inline_css(&|_| true), first);
 }
 
 #[test]

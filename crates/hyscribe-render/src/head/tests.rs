@@ -806,6 +806,30 @@ fn the_admin_font_faces() {
     ));
 }
 
+/// The faces are kept for an address and `with_theme`, up to four sets of
+/// them, and the same each time.
+#[test]
+fn the_admin_font_faces_are_kept() {
+    let theme = crate::theme::twentytwentyfive();
+    let first = theme.admin_font_faces("http://a", true);
+    assert_eq!(theme.admin_font_faces("http://a", true), first);
+    assert!(
+        theme
+            .admin_font_faces("http://b", true)
+            .starts_with(b"<style")
+    );
+    // Another address, and another `with_theme`, each have their own.
+    assert_ne!(theme.admin_font_faces("http://b", true), first);
+    assert_ne!(theme.admin_font_faces("http://a", false), first);
+    assert_eq!(theme.admin_fonts.lock().unwrap().len(), 3);
+    for url in ["http://c", "http://d", "http://e"] {
+        theme.admin_font_faces(url, true);
+    }
+    // The fifth set empties the store first: d, then e, are all it holds.
+    assert_eq!(theme.admin_fonts.lock().unwrap().len(), 2);
+    assert_eq!(theme.admin_font_faces("http://a", true), first);
+}
+
 /// An embed's secret is ten letters and digits, `wp_generate_password()`'s
 /// alphabet, drawn afresh each time.
 #[test]

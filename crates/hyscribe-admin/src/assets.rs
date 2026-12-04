@@ -555,9 +555,11 @@ impl Dependencies {
     fn do_items(&mut self, urls: &dyn Urls, group: Option<i64>, out: &mut Vec<u8>) {
         let queue = self.queue.clone();
         self.all_deps(&queue, false, None);
+        // The queue and the registered items stay as they are while printing.
+        let enqueued = self.enqueued();
         for (handle, item) in std::mem::take(&mut self.to_do) {
             let done = if self.scripts {
-                self.do_script(urls, &handle, &item, group, out)
+                self.do_script(urls, &handle, &item, (group, &enqueued), out)
             } else {
                 self.do_style(urls, &handle, &item, out)
             };
@@ -736,7 +738,7 @@ impl Dependencies {
         urls: &dyn Urls,
         handle: &str,
         item: &Item,
-        group: Option<i64>,
+        (group, enqueued): (Option<i64>, &HashSet<String>),
         out: &mut Vec<u8>,
     ) -> bool {
         let own_group = self.groups.get(handle).copied().unwrap_or(0);
@@ -747,7 +749,7 @@ impl Dependencies {
         if self.data(handle, "conditional").is_some() {
             return false;
         }
-        let strategy = self.eligible_strategy(handle);
+        let strategy = self.eligible_strategy(handle, enqueued);
         let intended = Some(self.text(handle, "strategy")).filter(|s| delayed(s));
         let intended = intended.unwrap_or_default();
         // A delayed script of the head that has to block moves to the
@@ -809,7 +811,7 @@ impl Dependencies {
         }
         let own = self.text(handle, "fetchpriority");
         let original = PRIORITIES.iter().position(|p| *p == own).unwrap_or(1);
-        let actual = self.fetchpriority(handle, &mut HashMap::new(), &self.enqueued());
+        let actual = self.fetchpriority(handle, &mut HashMap::new(), enqueued);
         let actual = actual.unwrap_or(original);
         let name = |at: usize| PRIORITIES.get(at).map(|p| p.as_bytes());
         if actual != 1 {
@@ -867,13 +869,13 @@ impl Dependencies {
     }
 
     /// `get_eligible_loading_strategy()`.
-    fn eligible_strategy(&self, handle: &str) -> &'static str {
+    fn eligible_strategy(&self, handle: &str, enqueued: &HashSet<String>) -> &'static str {
         let intended = self.text(handle, "strategy");
         if intended.is_empty() {
             return "";
         }
         let initial = (intended == "defer").then(|| vec!["defer"]);
-        let eligible = self.eligible(handle, initial, &mut HashMap::new(), &self.enqueued());
+        let eligible = self.eligible(handle, initial, &mut HashMap::new(), enqueued);
         if eligible.is_empty() {
             ""
         } else if eligible.contains(&"async") {

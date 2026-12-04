@@ -331,12 +331,24 @@ pub(crate) fn contains(text: &[u8], needle: &[u8]) -> bool {
 /// search starts, as `str_contains()` finds it.
 pub(crate) fn find(s: &[u8], from: usize, literal: &[u8]) -> Option<usize> {
     let rest = s.get(from..).unwrap_or_default();
-    if literal.is_empty() {
+    let Some(&first) = literal.first() else {
         return Some(from);
+    };
+    let mut at = 0;
+    // Skip to each byte equal to the literal's first before comparing.
+    while let Some(skipped) = rest
+        .get(at..)
+        .unwrap_or_default()
+        .iter()
+        .position(|&b| b == first)
+    {
+        let start = at + skipped;
+        if rest.get(start..).unwrap_or_default().starts_with(literal) {
+            return Some(start + from);
+        }
+        at = start + 1;
     }
-    rest.windows(literal.len())
-        .position(|window| window == literal)
-        .map(|at| at + from)
+    None
 }
 
 /// `sprintf()` of `%s`, `%n$s` and `%%`; `None` for any other conversion
@@ -405,25 +417,33 @@ fn replace_matches(s: &[u8], mut pattern: impl FnMut(&[u8], usize) -> Match) -> 
     let mut out = Vec::with_capacity(s.len());
     let mut count = 0;
     let mut next = 0;
-    for (i, &c) in s.iter().enumerate() {
+    // The start of the bytes not yet copied to `out`.
+    let mut copied = 0;
+    for i in 0..s.len() {
         if i < next {
             continue;
         }
-        match pattern(s, i) {
-            Some((length, with)) => {
-                out.extend(with);
-                count += 1;
-                next = i + length;
-            }
-            None => out.push(c),
+        if let Some((length, with)) = pattern(s, i) {
+            out.extend_from_slice(s.get(copied..i).unwrap_or_default());
+            out.extend(with);
+            count += 1;
+            next = i + length;
+            // A match of no length still takes its byte, as it always has.
+            copied = i + length.max(1);
         }
     }
+    out.extend_from_slice(s.get(copied..).unwrap_or_default());
     (out, count)
 }
 
 /// `str_replace()` of one string.
 fn replace(s: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     replace_matches(s, |s, i| has(s, i, from).then(|| (from.len(), to.to_vec()))).0
+}
+
+/// [`replace`] of a text that has `from`; `None` for one without it.
+fn replaced(s: &[u8], from: &[u8], to: &[u8]) -> Option<Vec<u8>> {
+    find(s, 0, from).map(|_| replace(s, from, to))
 }
 
 /// `explode()`.
@@ -574,7 +594,9 @@ fn pushpop(text: &[u8], stack: &mut Vec<&'static [u8]>, disabled: &[&'static [u8
 fn texturize(text: &[u8]) -> Vec<u8> {
     let mut text = text.to_vec();
     for (from, to) in STATIC {
-        text = replace(&text, from, to);
+        if let Some(replaced) = replaced(&text, from, to) {
+            text = replaced;
+        }
     }
     if text.contains(&b'\'') {
         for pattern in APOSTROPHES {
@@ -832,7 +854,8 @@ fn split_tags(text: &[u8]) -> Vec<&[u8]> {
 
 /// `$wp_smiliessearch` and `translate_smiley()` at `i`.
 fn smiley(s: &[u8], i: usize, smilies_url: &[u8]) -> Match {
-    if !start_or_space(s, i) {
+    // Every code starts with one of these.
+    if !matches!(byte(s, i), Some(b':' | b'8' | b';')) || !start_or_space(s, i) {
         return None;
     }
     SMILIES

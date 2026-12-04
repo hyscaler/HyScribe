@@ -615,6 +615,9 @@ pub(crate) fn writes_or_unported(content: &[u8], logged_in: bool) -> bool {
         .split(|&b| b == b'\n')
         .any(|line| url(php_trim(line)));
     let paragraph = content.windows(2).enumerate().any(|(at, pair)| {
+        if !pair.eq_ignore_ascii_case(b"<p") {
+            return false;
+        }
         let rest = content.get(at + 2..).unwrap_or_default();
         let open = rest.iter().position(|&b| b == b'>');
         let attributes = rest.get(..open.unwrap_or(0)).unwrap_or_default();
@@ -624,8 +627,7 @@ pub(crate) fn writes_or_unported(content: &[u8], logged_in: bool) -> bool {
         let close = inner
             .windows(4)
             .position(|w| w.eq_ignore_ascii_case(b"</p>"));
-        pair.eq_ignore_ascii_case(b"<p")
-            && open.is_some()
+        open.is_some()
             && (attributes.is_empty() || attributes.first() == Some(&b' '))
             && close.is_some_and(|close| url(php_trim(inner.get(..close).unwrap_or_default())))
     });

@@ -2105,4 +2105,11 @@ fn an_unseen_commit_end_holds_answers_back() {
     assert_eq!(keep(1), 0);
     drop(announce(false));
     assert_eq!(keep(2), 1);
+    // An action that wrote nothing announces nothing, seen or not.
+    drop(Announce {
+        site: &site,
+        changes: Changes::default(),
+        settled: false,
+    });
+    assert_eq!(site.stats().refused, 1);
 }

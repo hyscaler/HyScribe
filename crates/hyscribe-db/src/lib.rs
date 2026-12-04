@@ -389,17 +389,17 @@ impl Db {
              WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_name = ?",
         )
         .and(roles.as_str());
-        let roles = roles.optional(self).await?;
-        let id = roles
-            .as_ref()
-            .and_then(|row| integer::<u64>(row, "option_id").ok());
+        let roles = roles.optional(self).await;
+        let id = roles.as_ref().ok().and_then(Option::as_ref);
+        let id = id.and_then(|row| integer::<u64>(row, "option_id").ok());
         let rest = Sql::new(
             "SELECT option_id, option_name, option_value FROM {prefix}options \
              WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_id <> ? \
              ORDER BY option_id",
         )
         .and(id.unwrap_or_default());
-        let rest = rest.all(self).await?;
+        let rest = rest.all(self).await;
+        let (roles, rest) = roles.and_then(|roles| rest.map(|rest| (roles, rest)))?;
         let mut rows: Vec<&Record> = rest.iter().chain(roles.as_ref()).collect();
         rows.sort_by_key(|row| integer::<u64>(row, "option_id").unwrap_or_default());
         rows.into_iter()

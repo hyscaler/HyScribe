@@ -495,16 +495,13 @@ fn writers_turn(path: &Path) -> Option<fs::File> {
 fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
-    let written = dir.and_then(|()| fs::write(&temp, std::process::id().to_string()));
     // Dated past the last version to the nanosecond, as the file system's
     // own clock may not move between two writes.
     let after = last.and_then(|(modified, _, _)| modified);
     let after = after.map(|time| time + Duration::from_nanos(1));
     let modified = after.map_or(SystemTime::now(), |after| after.max(SystemTime::now()));
-    let dated = written.and_then(|()| {
-        let file = fs::File::options().write(true).open(&temp)?;
-        file.set_modified(modified)
-    });
+    let made = dir.and_then(|()| fs::File::create(&temp));
+    let dated = made.and_then(|file| file.set_modified(modified));
     let version = dated.ok().and_then(|()| stamp_of(&temp));
     let renamed = fs::rename(&temp, path).ok();
     renamed.and(version)

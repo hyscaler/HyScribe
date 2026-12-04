@@ -984,7 +984,18 @@ async fn the_extension_runs_as_its_hooks_say() {
     assert_eq!(write.post(1).await.unwrap().unwrap().title, b"Kept");
     drop(write);
     assert_eq!(front("/").await, php_body("x13fail", "/"));
+    // A page whose extension read the request's superglobals is kept out of
+    // the page cache (ADR 0027).
+    let cacheable = async |path: &str| {
+        let response = live(&site, path, "").await;
+        response
+            .extensions()
+            .get::<crate::page_cache::Cacheable>()
+            .is_some()
+    };
+    assert!(cacheable("/").await);
     hooks("on").await;
+    assert!(!cacheable("/").await);
     for path in ["/", "/?p=1"] {
         assert_eq!(front(path).await, php_body("x13hooks", path), "{path}");
         // Its priority 9 filter runs after do_blocks() and before the 10s, and

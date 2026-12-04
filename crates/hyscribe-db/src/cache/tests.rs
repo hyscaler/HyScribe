@@ -143,7 +143,8 @@ fn sql(text: &'static str) -> crate::Sql {
 fn only_reads_of_core_tables_without_secrets_or_the_clock_are_kept() {
     let posts = Tables::NONE.with(Table::Posts);
     assert_eq!(readable("SELECT ID FROM {prefix}posts", &[]), Some(posts));
-    let joined = "SELECT 1 FROM {prefix}terms t JOIN {prefix}term_taxonomy tt WHERE x = '{prefix}user_level'";
+    let joined =
+        "SELECT 1 FROM {prefix}terms t JOIN {prefix}term_taxonomy tt WHERE x = '{prefix}nickname'";
     let terms = Tables::NONE.with(Table::Terms).with(Table::TermTaxonomy);
     assert_eq!(readable(joined, &[]), Some(terms));
     let escaped = "SELECT 1 FROM {prefix}posts WHERE a = 'it\\'s {prefix}x' AND b = '{prefix}y'";
@@ -174,6 +175,8 @@ fn only_reads_of_core_tables_without_secrets_or_the_clock_are_kept() {
         "_application_passwords",
         "SESSION_TOKENS ",
         "session%",
+        "wp_capabilities",
+        "WP_User_Level",
     ] {
         assert_eq!(readable(meta, &[Bind::Text(secret.into())]), None);
         assert_eq!(readable(meta, &[Bind::Bytes(secret.into())]), None);
@@ -452,6 +455,8 @@ async fn an_answer_holding_a_secret_is_never_kept() {
     for (text, bind) in [
         (made, "SESxSION_tokens "),
         (option, "_applicxation_passwords"),
+        (made, "wp_capabilitiexs"),
+        (made, "wp_user_lexvel"),
         (plain, "y"),
     ] {
         let mut sql = sql(text);
@@ -459,17 +464,17 @@ async fn an_answer_holding_a_secret_is_never_kept() {
         db.all(sql).await.unwrap();
     }
     let stats = db.cache_stats();
-    assert_eq!((stats.entries, stats.refused), (1, 2), "{stats:?}");
+    assert_eq!((stats.entries, stats.refused), (1, 4), "{stats:?}");
     let rows = sqlx::query("SELECT 1 AS `User_Pass`, NULL AS meta_key")
         .fetch_all(&db.pool)
         .await
         .unwrap();
-    assert!(holds_secret(&Record::all(&rows).unwrap()));
+    assert!(holds_secret(&Record::all(&rows)));
     let rows = sqlx::query("SELECT 'blogname' AS option_name, NULL AS meta_key")
         .fetch_all(&db.pool)
         .await
         .unwrap();
-    assert!(!holds_secret(&Record::all(&rows).unwrap()));
+    assert!(!holds_secret(&Record::all(&rows)));
 }
 
 /// A process's own commit never hides another's: the writer checks the

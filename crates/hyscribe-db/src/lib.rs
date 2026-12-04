@@ -334,7 +334,7 @@ impl Db {
     /// The rows `sql` selects, from the database.
     async fn fetch(&self, sql: Sql) -> Result<Arc<[Record]>, DbError> {
         let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
-        let records = rows.and_then(|rows| Record::all(&rows));
+        let records = rows.map(|rows| Record::all(&rows));
         records.map(Arc::from).map_err(db_error)
     }
 

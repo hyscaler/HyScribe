@@ -7,7 +7,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use sqlx::{Column as _, Row as _, TypeInfo as _, ValueRef as _};
+use sqlx::{Column as _, Row as _, TypeInfo as _};
 
 use crate::Row;
 
@@ -33,9 +33,9 @@ const COLUMN: usize = 64;
 
 impl Record {
     /// `rows` as records sharing one list of columns.
-    pub(crate) fn all(rows: &[Row]) -> Result<Vec<Record>, sqlx::Error> {
+    pub(crate) fn all(rows: &[Row]) -> Vec<Record> {
         let Some(first) = rows.first() else {
-            return Ok(Vec::new());
+            return Vec::new();
         };
         let columns: Arc<[Column]> = first
             .columns()
@@ -47,13 +47,14 @@ impl Record {
             .collect();
         rows.iter()
             .map(|row| {
-                let values = (0..columns.len())
-                    .map(|i| row.cell(i).map(|(_, value)| value.map(Box::from)))
-                    .collect::<Result<_, _>>()?;
-                Ok(Record {
+                // Bytes of a column in range always decode.
+                let value = |i| row.try_get_unchecked::<Option<&[u8]>, _>(i).ok().flatten();
+                Record {
                     columns: Arc::clone(&columns),
-                    values,
-                })
+                    values: (0..columns.len())
+                        .map(|i| value(i).map(Box::from))
+                        .collect(),
+                }
             })
             .collect()
     }
@@ -105,12 +106,8 @@ pub(crate) trait Cells {
 
 impl Cells for sqlx::mysql::MySqlRow {
     fn cell<I: Index>(&self, index: I) -> Result<(&str, Option<&[u8]>), sqlx::Error> {
-        let column = self.try_column(index)?;
-        let value = match self.try_get_raw(index)?.is_null() {
-            true => None,
-            false => Some(self.try_get_unchecked::<&[u8], _>(index)?),
-        };
-        Ok((column.type_info().name(), value))
+        let value = self.try_get_unchecked::<Option<&[u8]>, _>(index)?;
+        Ok((self.column(index).type_info().name(), value))
     }
 }
 

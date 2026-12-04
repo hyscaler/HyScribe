@@ -328,9 +328,17 @@ const VOLATILE: [&str; 17] = [
     "MYSQL.",
 ];
 
-/// Columns and meta keys that hold secrets, never cached, as stems: the
-/// server compares names and keys without case and trailing spaces.
-const SECRETS: [&str; 4] = ["user_pass", "activation", "session", "application_password"];
+/// Columns and meta keys that hold secrets or a user's role, never cached,
+/// as stems: the server compares names and keys without case and trailing
+/// spaces. A role changed outside HyScribe must count at once.
+const SECRETS: [&str; 6] = [
+    "user_pass",
+    "activation",
+    "session",
+    "application_password",
+    "capabilities",
+    "user_level",
+];
 
 /// Whether `text` names a secret, in any case.
 fn named(text: &[u8]) -> bool {

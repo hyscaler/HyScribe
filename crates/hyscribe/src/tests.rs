@@ -2020,8 +2020,6 @@ fn the_page_cache_serves_and_flushes() {
     let before = std::fs::metadata(&pages).unwrap().ino();
     let flushed = run(&["cache", "flush"]);
     assert_eq!(flushed.code, 0, "{}", flushed.err);
-    // The service asks the stamp at most once a second.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let third = http_get(site_port(home), "/?p=1");
     assert_eq!(without_date(&first), without_date(&third));
     let after = std::fs::metadata(&pages).unwrap().ino();
@@ -2039,3 +2037,5 @@ fn the_page_cache_serves_and_flushes() {
         refused.err
     );
 }
+
+mod cache;

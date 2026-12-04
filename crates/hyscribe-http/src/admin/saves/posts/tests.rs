@@ -1119,3 +1119,28 @@ async fn capabilities_are_read_in_the_action() {
 }
 
 mod restore;
+
+/// Quick Edit and a bulk trash show to the next read of the post.
+#[tokio::test(flavor = "multi_thread")]
+async fn post_saves_show_to_the_next_read() {
+    use crate::admin::saves::tests::Scratch;
+    use hyscribe_testkit::cache::through;
+    let saves = Scratch::load().await;
+    let site = &Unread::default();
+    let post = async || saves.db.post(1).await.unwrap().unwrap();
+    let more = "post_title=Quick+titled&post_name=hello-again&screen=edit-post&post_type=post\
+                &post_category[]=0&post_category[]=1";
+    let inline = ajax_handler(b"inline-save").unwrap();
+    let fields = quick(1, more);
+    let edited = saves.run((inline, site), ("", &fields));
+    let (was, now) = through(&saves.db, &post, edited).await;
+    assert_ne!(was.title, now.title);
+    assert_eq!(now.title, b"Quick titled");
+    let bulk = handler("edit", b"trash").unwrap();
+    let trashed = saves.run((bulk, site), ("action=trash&post[]=1", ""));
+    let (was, now) = through(&saves.db, &post, trashed).await;
+    assert_eq!(
+        (was.status.as_str(), now.status.as_str()),
+        ("publish", "trash")
+    );
+}

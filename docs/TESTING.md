@@ -149,6 +149,19 @@ Error paths: `Write::fail_after(n)` lets `n` more statements run and fails each 
 3. Read the golden: every line should be a write PHP makes for that action
 4. Add the test that runs HyScribe's port through `check_writes`
 
+## Object cache
+
+The object cache (ADR 0026) answers database reads from memory, so the whole suite runs twice: as is, with the cache off in a process that never configured it, and with it on.
+
+```
+cargo test --workspace --config 'env.OBJECT_CACHE="on"'
+```
+
+- **Both ways, both engines.** Every test and golden passes with the cache on and off, over MariaDB and over MySQL (`HYSCRIBE_DB_ENGINE=mysql`). Cargo's `[env]` reaches the compiler and the test processes alike; `the_environment_of_the_build_reaches_the_tests` fails when a test process does not see what the build saw
+- **Writes without the writer.** A test that changes the database without HyScribe's writer (raw SQL, a fixture reload) empties that database's cache with `hyscribe_db::cache::flush`, as an operator runs `hyscribe cache flush`; the testkit's loaders do so
+- **The cache's own checks** (`hyscribe-db`'s `cache::checks`, over `wordpress_saves`): readers racing committing writers, writers that roll back and flushes, where no read started after a commit returned sees an older value and nothing a rolled back action wrote is ever answered; a read overtaken by a commit is never kept; credentials, reset keys, session tokens and application passwords never enter the cache, checked on its contents; a private post answers its author only, and each database, prefix and server address keeps its own answers; crafted keys, long bound values and large answers keep it within its size, each entry weighed at least by its bytes; a write made by SQL shows once the time to live has passed or at once after a flush; hostile statement text is checked for secrets, the clock and other tables
+- **Across processes** (`hyscribe`'s `tests::cache`): a primary service with a day's time to live, a post published by `hyscribe cron run` and a title changed by SQL; the service shows the cron's write once the other process replaced the stamp file, and the SQL change after `hyscribe cache flush`
+
 ## Switching back
 
 The switch-back suite (MVP 8.5) checks S7: a database HyScribe has written is served by PHP WordPress with nothing lost or broken. It is slow and writes to the fixture, so it is not part of `cargo test`; the release workflow runs it, and it runs locally with Docker:

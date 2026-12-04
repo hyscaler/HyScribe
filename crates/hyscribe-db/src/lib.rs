@@ -325,17 +325,16 @@ impl Db {
             tests::emitted(&sql.portable);
             return Ok(records);
         }
-        let generation = self.site.generation(tables);
+        let before = self.site.before(tables);
         let records = self.fetch(sql).await?;
-        self.site
-            .store(key, tables, generation, Arc::clone(&records));
+        self.site.store(key, tables, before, Arc::clone(&records));
         Ok(records)
     }
 
     /// The rows `sql` selects, from the database.
     async fn fetch(&self, sql: Sql) -> Result<Arc<[Record]>, DbError> {
         let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
-        let records = rows.and_then(|rows| Record::all(&rows));
+        let records = rows.map(|rows| Record::all(&rows));
         records.map(Arc::from).map_err(db_error)
     }
 

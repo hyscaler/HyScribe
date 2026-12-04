@@ -63,17 +63,8 @@ fn saves() -> Database {
 /// Runs `sql` on `wordpress_saves`.
 async fn run(sql: &str) {
     let db = saves();
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&db.host)
-        .port(db.port)
-        .database(&db.name)
-        .username(&db.user)
-        .password(db.password.expose());
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
-        .execute(&mut conn)
-        .await
-        .unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
+    ran.await.unwrap();
 }
 
 /// `wordpress_saves` as the oracle recorded over it: the default install,

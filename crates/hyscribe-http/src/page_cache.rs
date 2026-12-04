@@ -78,9 +78,6 @@ const FILLS_PER_SECOND: u32 = 100;
 /// How long a miss waits for another request filling its key.
 const FILL_WAIT: Duration = Duration::from_secs(10);
 
-/// How often the database is asked whether another process wrote.
-const REFRESH_EVERY: Duration = Duration::from_secs(1);
-
 /// How long after a purge for a change it is made again, for a commit
 /// still under way when its change was announced.
 const REPURGE_AFTER: Duration = Duration::from_secs(2);
@@ -352,8 +349,6 @@ struct Index {
     passed: HashMap<Key, u64>,
     /// The second and the entries filled in it.
     fills: (u64, u32),
-    /// When the database was last asked whether another process wrote.
-    refreshed: Option<Instant>,
     /// When a change's purge is made again.
     repurge: Option<Instant>,
 }
@@ -475,20 +470,11 @@ impl PageCache {
         }
     }
 
-    /// Asks the database, at most once every [`REFRESH_EVERY`], whether
-    /// another process wrote, which then purges through [`PageCache::changed`].
+    /// Asks the database whether another process wrote since (one look at
+    /// the stamp file), which then purges through [`PageCache::changed`], so
+    /// no hit is older than the last change any process announced.
     fn refresh(&self) {
-        let due = {
-            let mut index = self.lock();
-            let due = index
-                .refreshed
-                .is_none_or(|at| at.elapsed() >= REFRESH_EVERY);
-            if due {
-                index.refreshed = Some(Instant::now());
-            }
-            due
-        };
-        if let Some(db) = self.db.as_ref().filter(|_| due) {
+        if let Some(db) = &self.db {
             db.refresh();
         }
     }

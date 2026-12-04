@@ -45,7 +45,7 @@ pub struct Writer {
     /// `WP_SITEURL`), which `get_option()` gives instead of the stored ones.
     urls: Vec<(&'static str, String)>,
     /// The site's cache state, which each commit tells what it changed.
-    site: Arc<Site>,
+    pub(crate) site: Arc<Site>,
 }
 
 impl Writer {
@@ -141,6 +141,39 @@ fn text(row: &crate::Row, name: &str) -> String {
 fn bytes(row: &crate::Row, name: &str) -> Vec<u8> {
     row.try_get_unchecked::<Vec<u8>, _>(name)
         .unwrap_or_default()
+}
+
+/// The table a writer statement writes, without `prefix`: the first one
+/// after `INSERT INTO`, `UPDATE` or `DELETE ... FROM`.
+#[cfg(debug_assertions)]
+fn written<'s>(sql: &'s str, prefix: &str) -> Option<&'s str> {
+    let target = ["INSERT INTO ", "UPDATE "]
+        .into_iter()
+        .find_map(|verb| sql.strip_prefix(verb))
+        .or_else(|| {
+            let deleted = sql.strip_prefix("DELETE ")?.split_once("FROM ");
+            deleted.map(|(_, target)| target)
+        })?;
+    let name = target.strip_prefix(prefix)?;
+    name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+}
+
+/// `query` again, once it is checked to write `table`, which its caller
+/// marks as changed: a wrong mark would leave stale reads in the object cache.
+#[cfg(debug_assertions)]
+fn marked(table: Table, mut query: Query, prefix: &str) -> Query {
+    use sqlx::Execute as _;
+    // A value that fails to encode leaves the statement short of values, so it still fails.
+    let arguments = query.take_arguments().ok().flatten();
+    let sql = query.sql();
+    assert_eq!(
+        written(sql.as_str(), prefix),
+        Some(table.name()),
+        "{}",
+        sql.as_str()
+    );
+    sqlx::query_with(sql, arguments.unwrap_or_default())
 }
 
 /// One action's writes: committed together by [`Write::commit`], rolled
@@ -328,6 +361,8 @@ impl<'w> Write<'w> {
         query: Query,
     ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
         let writer = self.writer;
+        #[cfg(debug_assertions)]
+        let query = marked(table, query, writer.prefix.as_str());
         let refused = writer.refused.iter().find(|(t, _)| *t == table);
         self.statement(async |conn| match refused {
             Some((_, engine)) => Err(DbError(writer.refusal(table, engine))),

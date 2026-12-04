@@ -2034,3 +2034,38 @@ async fn a_commit_tells_the_site_what_it_wrote() {
     crate::cache::flush(&fixture_config());
     assert_eq!(heard.lock().unwrap()[2], Changes::everything());
 }
+
+/// The table each writer statement writes, which its caller marks for the
+/// object cache.
+#[test]
+fn a_statement_writes_the_table_after_its_verb() {
+    for (sql, table) in [
+        ("INSERT INTO wp_posts (ID) VALUES (?)", Some("posts")),
+        (
+            "UPDATE wp_term_taxonomy SET count = ?",
+            Some("term_taxonomy"),
+        ),
+        (
+            "DELETE FROM wp_postmeta WHERE meta_id IN (?)",
+            Some("postmeta"),
+        ),
+        (
+            "DELETE a, b FROM wp_options a, wp_options b",
+            Some("options"),
+        ),
+        ("UPDATE wp_links\nSET link_owner = ?", Some("links")),
+        ("UPDATE other_posts SET post_title = ?", None),
+        ("SELECT 1 FROM wp_posts", None),
+    ] {
+        assert_eq!(written(sql, "wp_"), table, "{sql}");
+    }
+}
+
+/// A statement marked with a table it does not write fails in debug
+/// builds, so a wrong mark fails every test that writes through it.
+#[test]
+#[should_panic(expected = "UPDATE wp_posts SET post_title = ?")]
+fn a_statement_marked_with_another_table_fails() {
+    let query = sqlx::query("UPDATE wp_posts SET post_title = ?").bind("a");
+    let _ = marked(Table::Postmeta, query, "wp_");
+}

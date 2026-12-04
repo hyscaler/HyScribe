@@ -95,6 +95,36 @@ async fn logged(writer: &Writer, settings: &Settings, time: f64) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// `cron run` is another process to a service: it replaces the stamp, and
+/// the service's next read of what it wrote misses and shows it.
+#[test]
+fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    saves_with(&[]);
+    let home = tempfile::tempdir().unwrap();
+    let config = primary(&[]);
+    hyscribe_testkit::cache::on();
+    crate::object_cache(&config, home.path(), true);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let db = runtime.block_on(hyscribe_db::Db::connect(&config.database));
+    let db = db.unwrap();
+    let cron = async || db.option("cron").await.unwrap();
+    let before = runtime.block_on(hyscribe_testkit::cache::cached(&db, &cron));
+    let stamp = home.path().join("cache/object-cache.stamp");
+    assert!(!stamp.exists());
+    let misses = db.cache_stats().misses;
+    run(&config, home.path(), &mut Vec::new()).unwrap();
+    assert!(stamp.exists());
+    assert_ne!(runtime.block_on(cron()), before);
+    assert!(db.cache_stats().misses > misses);
+    hyscribe_db::cache::configure(hyscribe_testkit::cache::settings(None));
+}
+
 #[test]
 fn each_run_is_logged() {
     let _saves = SAVES

@@ -104,6 +104,66 @@ pub(super) async fn acted<T: Mailed>(
     .await
 }
 
+/// A reader and a writer over a freshly loaded `wordpress_saves`, one test
+/// at a time: for the write-then-read checks of the object cache, whose
+/// actions commit.
+pub(super) struct Scratch {
+    pub db: hyscribe_db::Db,
+    pub writer: Writer,
+    _turn: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl Scratch {
+    pub(super) async fn load() -> Scratch {
+        let turn = crate::admin::tests::SAVES.lock().await;
+        let config = hyscribe_config::Database {
+            name: "wordpress_saves".into(),
+            ..fixture_database()
+        };
+        hyscribe_testkit::writes::load_default_install(&config)
+            .await
+            .unwrap();
+        let writer = Writer::open(&config, Mode::Primary).await.unwrap();
+        Scratch {
+            db: hyscribe_db::Db::connect(&config).await.unwrap(),
+            writer: writer.unwrap(),
+            _turn: turn,
+        }
+    }
+
+    /// `handler` as `get` and `post` ask it of `site`, committed as one
+    /// action.
+    pub(super) async fn run<T: Mailed>(
+        &self,
+        (handler, site): (Handler<T>, &dyn Acting),
+        (get, post): (&str, &str),
+    ) -> T {
+        let (get, post) = (fields(get), fields(post));
+        let asked = Asked {
+            now: crate::now(),
+            ..asked("/hs-admin/", &get, &post)
+        };
+        act(self.writer.begin().await, handler, &asked, site)
+            .await
+            .unwrap()
+    }
+
+    /// A user with `login`.
+    pub(super) async fn user(&self, login: &str) -> u64 {
+        let mut write = self.writer.begin().await.unwrap();
+        let some = |text: String| Some(text.into_bytes());
+        let user = UserData {
+            user_login: some(login.into()),
+            user_pass: some("A pass phrase".into()),
+            user_email: some(format!("{login}@example.test")),
+            ..UserData::default()
+        };
+        let id = wp_insert_user(&mut write, &user).await.unwrap();
+        write.commit().await.unwrap();
+        id
+    }
+}
+
 /// A request to a handler: its screen and action, `$_GET` and `$_POST` as
 /// queries, and the current user.
 pub(super) struct Request<'q> {

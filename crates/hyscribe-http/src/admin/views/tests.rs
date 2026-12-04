@@ -225,6 +225,9 @@ async fn the_block_editor_s_page_is_served() {
         let pairs = pairs.map(|path| path.replace("/global-styles/6", "/global-styles/5"));
         pairs.collect::<Vec<String>>()
     };
+    // A read of the page the first view makes, warm before it, shows it after.
+    let auto = async || site.db.post(4).await.unwrap().map(|post| post.status);
+    assert_eq!(hyscribe_testkit::cache::cached(&site.db, &auto).await, None);
     for (path, case) in [
         (
             "/hs-admin/post-new?post_type=page",
@@ -264,6 +267,7 @@ async fn the_block_editor_s_page_is_served() {
             .collect();
         assert_eq!(ours, php, "{path}");
     }
+    assert_eq!(auto().await.as_deref(), Some("auto-draft"));
     let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
         .await
         .unwrap()
@@ -544,4 +548,37 @@ async fn an_admin_screen_schedules_the_cron_events_first() {
     let nowhere = send(&site, "GET", "/hs-admin/nowhere", &cookies, None).await;
     assert_eq!(nowhere.status(), StatusCode::NOT_IMPLEMENTED);
     assert_eq!(events().await, [true, true]);
+}
+
+/// The Permalinks screen's view stores the rules, which the next read of
+/// the option shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_permalinks_view_shows_its_rules_to_the_next_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let reads = hyscribe_db::Db::connect(&db).await.unwrap();
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut write = writer.begin().await.unwrap();
+    set(&mut write, &[("permalink_structure", "/%postname%/")]).await;
+    write.commit().await.unwrap();
+    let rules = async || reads.option("rewrite_rules").await.unwrap();
+    let ctx = context(1, SITE, SITE, Default::default());
+    let viewing = async {
+        let (write, _) = written(writer.begin().await, &ctx, &view(false, true), true)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+    };
+    let (was, now) = hyscribe_testkit::cache::through(&reads, rules, viewing).await;
+    assert_ne!(was, now);
+    assert!(now.is_some_and(|rules| rules.starts_with(b"a:")));
 }

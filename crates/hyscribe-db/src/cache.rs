@@ -328,9 +328,17 @@ const VOLATILE: [&str; 17] = [
     "MYSQL.",
 ];
 
-/// Columns and meta keys that hold secrets, never cached, as stems: the
-/// server compares names and keys without case and trailing spaces.
-const SECRETS: [&str; 4] = ["user_pass", "activation", "session", "application_password"];
+/// Columns and meta keys that hold secrets or a user's role, never cached,
+/// as stems: the server compares names and keys without case and trailing
+/// spaces. A role changed outside HyScribe must count at once.
+const SECRETS: [&str; 6] = [
+    "user_pass",
+    "activation",
+    "session",
+    "application_password",
+    "capabilities",
+    "user_level",
+];
 
 /// Whether `text` names a secret, in any case.
 fn named(text: &[u8]) -> bool {
@@ -399,6 +407,13 @@ fn holds_secret(records: &[Record]) -> bool {
     })
 }
 
+/// When a statement began: its tables' generations and the time, which its
+/// answer is kept under, so it ages from before it was read.
+pub(crate) struct Before {
+    generation: u64,
+    born: Instant,
+}
+
 /// A cached answer.
 struct Entry {
     records: Arc<[Record]>,
@@ -457,6 +472,17 @@ fn inode(metadata: &fs::Metadata) -> u64 {
 #[cfg(not(unix))]
 fn inode(_: &fs::Metadata) -> u64 {
     0
+}
+
+/// The lock beside the stamp file that writers hold while they check and
+/// replace it; none if it cannot be taken, as on a read only folder.
+fn writers_turn(path: &Path) -> Option<fs::File> {
+    let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    let opened = dir.and_then(|()| options.open(path.with_extension("lock")));
+    let file = opened.ok()?;
+    file.lock().ok().map(|()| file)
 }
 
 /// Replaces the stamp file, written beside it and renamed: the version it
@@ -538,6 +564,14 @@ impl Site {
         Arc::clone(site)
     }
 
+    /// The state a statement of `tables` starts from.
+    pub(crate) fn before(&self, tables: Tables) -> Before {
+        Before {
+            generation: self.generation(tables),
+            born: (self.settings().clock)(),
+        }
+    }
+
     /// The sum of the generations of `tables`, which only grows, so an
     /// unchanged sum means none of them changed.
     pub(crate) fn generation(&self, tables: Tables) -> u64 {
@@ -555,11 +589,19 @@ impl Site {
     /// Records what a commit or a flush of this process changed: the
     /// generations move, the stamp file tells the other processes.
     pub(crate) fn changed(&self, changes: &Changes) {
-        if let Some(path) = &self.settings().stamp {
+        let path = self.settings().stamp.clone();
+        let other = path.is_some_and(|path| {
             let mut seen = lock(&self.stamp);
-            *seen = write_stamp(path);
+            // Writers take turns, so another process's stamp is never replaced unseen.
+            let _turn = writers_turn(&path);
+            let other = stamp_of(&path) != *seen;
+            *seen = write_stamp(&path);
+            other
+        });
+        match other {
+            true => self.forget(&Changes::everything()),
+            false => self.forget(changes),
         }
-        self.forget(changes);
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -655,17 +697,14 @@ impl Site {
 
     /// Keeps `records` for `key`, unless its tables changed since the
     /// statement ran (`generation`) or it is too large.
-    pub(crate) fn store(&self, key: Key, tables: Tables, generation: u64, records: Arc<[Record]>) {
-        let (size, clock) = {
-            let settings = self.settings();
-            (settings.bytes, settings.clock)
-        };
+    pub(crate) fn store(&self, key: Key, tables: Tables, before: Before, records: Arc<[Record]>) {
+        let Before { generation, born } = before;
+        let size = self.settings().bytes;
         let weight = ENTRY + key.weight() + Record::weight(&records);
         if weight > size / 16 || holds_secret(&records) {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        let born = clock();
         let mut store = lock(&self.store);
         if generation != self.generation(tables) {
             return;
@@ -715,3 +754,6 @@ pub fn on_change(config: &Database, listener: Listener) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod checks;

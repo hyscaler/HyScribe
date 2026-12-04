@@ -553,22 +553,6 @@ async fn a_purge_wins_over_a_fill_under_way() {
     assert_eq!(cache.held(), (0, 0));
 }
 
-/// The database is asked whether another process wrote at most once a
-/// second.
-#[test]
-fn the_database_is_asked_once_a_second() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache = cache_in(dir.path(), 600, 1 << 20);
-    cache.refresh();
-    let first = cache.lock().refreshed.unwrap();
-    cache.refresh();
-    assert_eq!(cache.lock().refreshed, Some(first));
-    let past = Instant::now().checked_sub(REFRESH_EVERY).unwrap();
-    cache.lock().refreshed = Some(past);
-    cache.refresh();
-    assert!(cache.lock().refreshed.unwrap() > past);
-}
-
 /// Entries past the time to live, gone from disk or damaged are misses.
 #[tokio::test]
 async fn stale_missing_and_damaged_entries_miss() {

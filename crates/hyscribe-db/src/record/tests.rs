@@ -10,7 +10,7 @@ async fn a_record_keeps_the_rows_values_and_types() {
     let sql =
         "SELECT 'ab' AS word, NULL AS nothing, CAST(7 AS UNSIGNED) AS n FROM wp_posts LIMIT 2";
     let rows = sqlx::query(sql).fetch_all(&db.pool).await.unwrap();
-    let records = Record::all(&rows).unwrap();
+    let records = Record::all(&rows);
     assert_eq!(records.len(), 2);
     for index in ["word", "nothing", "n"] {
         let (row, record) = (
@@ -40,7 +40,17 @@ async fn a_record_keeps_the_rows_values_and_types() {
     let weight = 3 * COLUMN + columns + 2 * (3 * VALUE + bytes + ROW);
     assert_eq!(Record::weight(&records), weight);
     assert_eq!(Record::weight(&[]), 0);
-    assert!(Record::all(&[]).unwrap().is_empty());
+    assert!(Record::all(&[]).is_empty());
+    let mut columns = crate::Columns::new(&records[0]);
+    assert_eq!(columns.bytes("word"), b"ab");
+    assert!(columns.bytes("nothing").is_empty());
+    assert!(
+        columns
+            .finish(())
+            .unwrap_err()
+            .to_string()
+            .contains("\"nothing\"")
+    );
     let null = null("x").to_string();
     assert!(null.contains("\"x\""), "{null}");
 }

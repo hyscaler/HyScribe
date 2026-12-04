@@ -70,24 +70,18 @@ pub(crate) async fn loaded() -> hyscribe_config::Database {
         .await
         .unwrap();
     let content = include_str!("../../../../../reference/attachment-edit/content.sql");
-    let mut conn = connect(&db).await;
-    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(content.to_string())))
-        .await
-        .unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(&db, content.to_string());
+    ran.await.unwrap();
     db
 }
 
 /// User 1 in `role`, as the oracle's must-use plugin makes them.
 pub(crate) async fn as_role(db: &hyscribe_config::Database, role: &str) {
     let caps = format!("a:1:{{s:{}:\"{role}\";b:1;}}", role.len());
-    let mut conn = connect(db).await;
-    sqlx::query(
-        "UPDATE wp_usermeta SET meta_value = ? WHERE user_id = 1 AND meta_key = 'wp_capabilities'",
-    )
-    .bind(caps)
-    .execute(&mut conn)
-    .await
-    .unwrap();
+    let sql = format!(
+        "UPDATE wp_usermeta SET meta_value = '{caps}' WHERE user_id = 1 AND meta_key = 'wp_capabilities'"
+    );
+    hyscribe_testkit::writes::run_sql(db, sql).await.unwrap();
 }
 
 /// The site on `db`, writing, with `MEDIA_TRASH` as `trash`, and its login
@@ -258,6 +252,7 @@ async fn states_and_file_sizes() {
     ] {
         conn.execute(sql).await.unwrap();
     }
+    hyscribe_db::cache::flush(&db);
     let folder = dir.path().join("uploads/2025/12");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("report.pdf"), b"pdf").unwrap();
@@ -312,6 +307,7 @@ async fn bulk_actions_are_checked() {
     let mode = "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) \
                 VALUES (1, 'wp_media_library_mode', 'list')";
     conn.execute(mode).await.unwrap();
+    hyscribe_db::cache::flush(&db);
     let (first, cookies) = site(&db, dir.path(), false).await;
     let nonce = session_nonce(&first, &cookies, "bulk-media").await;
     let asked = async |query: &str| {
@@ -347,10 +343,12 @@ async fn bulk_actions_are_checked() {
     conn.execute(sqlx::AssertSqlSafe(mode("grid")))
         .await
         .unwrap();
+    hyscribe_db::cache::flush(&db);
     assert_ne!(status("action=delete&media[]=803").await, 302);
     conn.execute(sqlx::AssertSqlSafe(mode("list")))
         .await
         .unwrap();
+    hyscribe_db::cache::flush(&db);
     as_role(&db, "author").await;
     let (as_user, cookies) = site(&db, dir.path(), false).await;
     let nonce = session_nonce(&as_user, &cookies, "bulk-media").await;

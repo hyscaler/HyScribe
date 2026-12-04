@@ -78,4 +78,7 @@ async fn the_site_s_information_is_read_anywhere() {
     // The theme of another stylesheet than the embedded one is not read.
     assert_eq!(asked(&site, "wp_get_theme", &[]), Err(UNSERVED));
     assert_eq!(asked(&site, "is_plugin_active", &[]), Err(UNSERVED));
+    assert_eq!(asked(&site, "get_locale", &[]), Ok(text("en_US")));
+    let german = self::site(&[("WPLANG", "de_DE")]).await;
+    assert_eq!(asked(&german, "get_locale", &[]), Err(UNSERVED));
 }

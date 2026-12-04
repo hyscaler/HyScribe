@@ -949,6 +949,8 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         r#"Ok(true) Ok(Some(Json("[1,{\"a\":1.5}]")))"#,
         r#"Ok(Some(Text("Site"))) Ok(None) Ok(Some(Text("1")))"#,
         keys,
+        // Read under `[options] read`, never written.
+        "Ok(None)",
         users,
     ];
     assert_eq!(round(&request, "ext_options"), expected.join(" "));

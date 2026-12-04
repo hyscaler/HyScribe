@@ -50,6 +50,9 @@ filters = [
 shortcodes = ["ext", "ext_gone"]
 sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
 
+[options]
+read = ["users_can_register"]
+
 [meta]
 keys = ["_ext", "_ext_*"]
 read = ["_ext", "_thumbnail_id"]

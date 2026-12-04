@@ -657,7 +657,7 @@ fn ajax_ping(_: Vec<Value>) -> Answer {
 /// `wp_ajax_nopriv_ext_ping`: visitors are asked to log in.
 fn ajax_refuse(_: Vec<Value>) -> Answer {
     let login = urls::wp_login_url("", false).map_err(why)?;
-    let data = json::object(&[("login", &json::string(&login))]);
+    let data = json::object(&[("login", &json::string(&login).replace('/', "\\/"))]);
     hyscribe_sdk::ajax::wp_send_json_error(Some(&data), Some(401)).map_err(why)?;
     Ok(Value::Null)
 }
@@ -2141,6 +2141,7 @@ fn options_round(_: Vec<Value>) -> Answer {
         &options::get("show_avatars"),
         &options::get("disallowed_keys"),
         &options::get("users_can_register"),
+        &options::set("users_can_register", &Value::Int(1), None),
     ])
 }
 

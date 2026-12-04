@@ -111,6 +111,7 @@ impl Manifest {
         let mut request = taken("request");
         let mut users = taken("users");
         let mut database = taken("database");
+        let mut options = taken("options");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -161,6 +162,7 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
+                read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
                 user_meta: users.names("meta"),
@@ -199,6 +201,7 @@ impl Manifest {
             request,
             users,
             database,
+            options,
         ] {
             keys.done()?;
         }
@@ -246,6 +249,9 @@ impl Manifest {
         }
         if !self.grants.cookies.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[request] cookies needs SDK {BASICS} or later"));
+        }
+        if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[options] read needs SDK {BASICS} or later"));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());

@@ -293,6 +293,7 @@ pub fn grants() -> Grants {
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),
+        read_options: names("users_can_register"),
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_*"),

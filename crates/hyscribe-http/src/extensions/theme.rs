@@ -92,12 +92,11 @@ const CONDITIONALS: [&str; 26] = [
     "is_tax",
     "is_page_template",
 ];
-const VALUES: [&str; 5] = [
+const VALUES: [&str; 4] = [
     "get_queried_object",
     "get_queried_object_id",
     "get_the_ID",
     "REQUEST_URI",
-    "get_locale",
 ];
 
 /// What `get_the_ID()` and `in_the_loop()` answer while a block template

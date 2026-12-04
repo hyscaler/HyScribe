@@ -11,7 +11,8 @@ use crate::Site;
 use crate::reads::Reads;
 
 /// The `context.get` names answered here.
-pub(super) const NAMES: [&str; 4] = [
+pub(super) const NAMES: [&str; 5] = [
+    "get_locale",
     "get_bloginfo",
     "is_plugin_active",
     "is_plugin_inactive",
@@ -33,6 +34,11 @@ pub(super) fn answer(
             let display = args.get(1).is_some_and(|f| f.to_php_string() == b"display");
             Value::String(bloginfo(site, reads, &show, display)?)
         }
+        // English only: another `WPLANG` is not ported.
+        ("get_locale", []) => match site.option("WPLANG").as_str() {
+            "" | "en_US" => Value::String(b"en_US".to_vec()),
+            _ => return Err(UNSERVED),
+        },
         ("is_plugin_active" | "is_plugin_inactive", [Value::String(file)]) => {
             let stored = site.options.get("active_plugins").map(Vec::as_slice);
             let active = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();

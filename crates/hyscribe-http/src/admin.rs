@@ -230,7 +230,7 @@ impl<'a> Admin<'a> {
             running.viewer.log_in(admin.user.id, list_users);
             running.viewer.session(reads.session_token());
             // As `admin.php`, `admin-ajax.php` and `admin-post.php` fire it.
-            hyscribe_model::hooks::do_action("admin_init", &[]);
+            tokio::task::block_in_place(|| running.request.action("admin_init", &[]));
         }
         admin
     }

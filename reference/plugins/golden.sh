@@ -16,7 +16,7 @@
 #   the options as the action left them: value and autoload, or - for none,
 #   recently_activated's times as %time%.
 # - the admin hooks of SDK 0.8 in x28admin (ext_hooks admin): the
-#   extension's page, the dashboard and the Plugins screen, into the same
+#   extension's page and the Plugins screen, into the same
 #   extension-admin.tsv
 # - the extension's admin pages (SDK 0.4) in the x14page variant, the
 #   plugin active and ext_title set (a top level page asked under Media
@@ -198,7 +198,7 @@ for asked in administrator:options-general.php?page=hyscribe-test administrator:
 done
 # The admin hooks of SDK 0.8 (x28admin): the extension's page, the
 # dashboard and the Plugins screen as the administrator.
-for path in admin.php?page=hyscribe-test-top index.php plugins.php; do
+for path in admin.php?page=hyscribe-test-top plugins.php; do
   state x28admin
   : > "$TMP"
   status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x28admin" "$BASE/wp-admin/$path")

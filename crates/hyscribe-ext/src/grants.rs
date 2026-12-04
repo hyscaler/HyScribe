@@ -73,6 +73,8 @@ pub struct Grants {
     pub hash_schemes: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
+    /// `[options] read`: options it only reads, never writes (SDK 0.8).
+    pub read_options: BTreeSet<String>,
     /// `[request] cookies`: the cookies it reads, a name or a prefix ending
     /// in `*`, never WordPress's own (SDK 0.8).
     pub cookies: BTreeSet<String>,
@@ -236,6 +238,10 @@ impl Grants {
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
+            (
+                "Options it only reads",
+                self.read_options.iter().cloned().collect(),
+            ),
             ("Post types", self.post_types.iter().cloned().collect()),
             ("Meta keys", self.meta.iter().cloned().collect()),
             ("Meta keys it only reads", only_read),
@@ -339,12 +345,13 @@ impl Grants {
         let plain = |name: &&String| {
             name.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && !name.ends_with(' ')
         };
-        if let Some(option) = self.options.iter().find(|option| !plain(option)) {
+        let options = self.options.iter().chain(&self.read_options);
+        if let Some(option) = options.clone().find(|option| !plain(option)) {
             return Err(format!(
                 "option {option:?} is not printable ASCII without a trailing space"
             ));
         }
-        if let Some(option) = self.options.iter().find(|option| secret_option(option)) {
+        if let Some(option) = options.clone().find(|option| secret_option(option)) {
             return Err(format!(
                 "{option} holds a key, a salt or the roles: no extension reads or writes it"
             ));
@@ -401,7 +408,7 @@ impl Grants {
     /// as site information (`get_bloginfo()` and the date and time settings)
     /// need no grant, and every other option its name in the manifest.
     pub(crate) fn option_read(&self, name: &str) -> Result<(), String> {
-        if OPEN_OPTIONS.contains(&name) {
+        if OPEN_OPTIONS.contains(&name) || self.read_options.contains(name) {
             return Ok(());
         }
         self.option(name)

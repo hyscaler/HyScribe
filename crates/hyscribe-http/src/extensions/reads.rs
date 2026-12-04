@@ -6,9 +6,13 @@
 //! taxonomy and user grants; here a post is read of a readable type, a user
 //! when public on the site, and a list up to its `number`.
 
+use hyscribe_kses::{esc_attr, strip_tags};
 use hyscribe_model::{Post, PostQuery, Term, User, UserOrder, UserQuery};
 use hyscribe_phpser::{Key, Maybe, Value, lookup, maybe_unserialize};
+use hyscribe_render::attachment::post_status;
+use hyscribe_render::balance::force_balance_tags;
 use hyscribe_render::permalinks::{author_posts_url, permalink, search_link, term_link};
+use hyscribe_render::post::the_title;
 use hyscribe_render::site::Site as _;
 use hyscribe_render::term_template::{TermArgs, keyed_terms};
 
@@ -18,8 +22,10 @@ use crate::admin::object;
 use crate::reads::Reads;
 
 /// The `context.get` names answered over the request's site, off a page too.
-pub(super) const NAMES: [&str; 12] = [
+pub(super) const NAMES: [&str; 14] = [
     "get_permalink",
+    "the_title_attribute",
+    "force_balance_tags",
     "get_post_field",
     "get_term_link",
     "get_author_posts_url",
@@ -68,12 +74,31 @@ pub(super) fn answer(
         ("get_post_field", [Value::String(field), id]) => {
             let post = post(reads, id, readable)?;
             let value = match &field[..] {
-                b"comment_status" => post.map(|post| post.comment_status),
-                b"comment_count" => post.map(|post| post.comment_count.to_string()),
-                _ => return Err(UNSERVED),
+                b"comment_status" => post.map(|post| post.comment_status.into_bytes()),
+                b"comment_count" => post.map(|post| post.comment_count.to_string().into_bytes()),
+                field => shown(reads, post)?
+                    .map(|post| match field {
+                        b"post_title" => Ok(post.title),
+                        b"post_excerpt" => Ok(post.excerpt),
+                        b"post_content" => Ok(post.content),
+                        b"post_name" => Ok(post.name),
+                        b"post_mime_type" => Ok(post.mime_type.into_bytes()),
+                        _ => Err(UNSERVED),
+                    })
+                    .transpose()?,
             };
-            Value::String(value.unwrap_or_default().into_bytes())
+            Value::String(value.unwrap_or_default())
         }
+        // `the_title_attribute( array( 'post' => $id, 'echo' => false ) )`.
+        // Null for no title, as its bare `return` answers.
+        ("the_title_attribute", [id]) => {
+            let title = shown(reads, post(reads, id, readable)?)?.map(|post| the_title(&post));
+            match title.filter(|title| !title.is_empty()) {
+                Some(title) => Value::String(esc_attr(&strip_tags(&title)).into_bytes()),
+                None => Value::Null,
+            }
+        }
+        ("force_balance_tags", [Value::String(text)]) => Value::String(force_balance_tags(text)),
         ("get_term_link", [id, Value::String(taxonomy)]) => {
             let taxonomy = String::from_utf8_lossy(taxonomy);
             match reads.term(positive(id)?, &taxonomy) {
@@ -241,6 +266,17 @@ fn post(
         post => Ok(post),
     }
 }
+
+/// A post a visitor sees: published, an attachment by its parent's status.
+fn shown(reads: &Reads<'_>, post: Option<Post>) -> Result<Option<Post>, &'static str> {
+    match post {
+        Some(post) if post_status(reads, &post) != "publish" => Err(HIDDEN),
+        post => Ok(post),
+    }
+}
+
+/// What a read of a post a visitor does not see answers.
+const HIDDEN: &str = "a visitor does not see the post";
 
 /// A post type or a list of them, each one the extension may read.
 fn post_types(asked: &Value, readable: Readable<'_>) -> Result<Vec<String>, &'static str> {

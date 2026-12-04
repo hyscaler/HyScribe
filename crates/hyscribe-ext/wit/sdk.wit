@@ -762,4 +762,9 @@ interface widgets {
     /// the sidebar in the theme's wrappers, empty for none; `failed` off a
     /// classic theme's page or past 8 MiB.
     dynamic-sidebar: func(index: value) -> result<list<u8>, sdk-error>;
+
+    /// `$wp_registered_sidebars` as JSON: each sidebar the theme registered,
+    /// by its ID, with its name, ID, class and wrappers, in the order
+    /// registered; `[]` for none, as a block theme registers none.
+    registered-sidebars: func() -> result<string, sdk-error>;
 }

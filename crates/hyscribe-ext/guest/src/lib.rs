@@ -1619,6 +1619,22 @@ fn lookups_of(group: &str) -> Vec<(&'static str, Read)> {
             vec![("thumbnail", attachments::thumbnail_id(id).map(|id| Value::Json(id.to_string())))]
         }
         "urls" => numbered(&URLS, urls::url_to_postid),
+        "post" => {
+            let field = |field| reads::get_post_field(field, id).map(Value::Text);
+            let title = reads::the_title_attribute(id).map(|title| title.map_or(Value::Null, Value::Text));
+            vec![
+                ("title_attribute", title),
+                ("title", field("post_title")),
+                ("excerpt", field("post_excerpt")),
+                ("name", field("post_name")),
+                ("mime_type", field("post_mime_type")),
+            ]
+        }
+        "balance" => BALANCED
+            .iter()
+            .map(|(name, html)| (*name, reads::force_balance_tags(html).map(Value::Text)))
+            .collect(),
+        "sidebars" => vec![("sidebars", widgets::registered_sidebars().map(Value::Json))],
         // An image of a private post, which PHP reads back and HyScribe does not.
         "hidden" => numbered(&HIDDEN_FILE, attachments::url_to_postid),
         _ => Vec::new(),
@@ -1635,6 +1651,15 @@ const ATTACHMENT_URLS: [(&str, &str); 8] = [
     ("pdf", "http://127.0.0.1:8081/wp-content/uploads/2026/11/paper.pdf"),
     ("elsewhere", "http://other.test/wp-content/uploads/2026/11/photo.jpg"),
     ("empty", ""),
+];
+
+/// The HTML `balance` mends, as the plugin names it.
+const BALANCED: [(&str, &str); 5] = [
+    ("open", "<div><p>a<b>b"),
+    ("stray", "a</p>b</div>"),
+    ("nested", "<ul><li>a<li>b</ul>"),
+    ("single", "<p>a<br>b<img src=\"x\">"),
+    ("comment", "< !-- x --><b>1 < 2"),
 ];
 
 const HIDDEN_FILE: [(&str, &str); 1] = [("file", "http://127.0.0.1:8081/wp-content/uploads/2026/11/hidden.png")];
@@ -1749,6 +1774,7 @@ fn lookups_round(_: Vec<Value>) -> Answer {
         &widgets::dynamic_sidebar(&Value::Bool(true)),
         &widgets::dynamic_sidebar(&Value::Text("huge".into())),
         &widgets::dynamic_sidebar(&Value::Text("fail".into())),
+        &widgets::registered_sidebars(),
     ])
 }
 
@@ -2372,7 +2398,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 89] = [
+    let steps: [&dyn Debug; 90] = [
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
@@ -2462,6 +2488,7 @@ fn in_init() -> String {
         &attachments::url(1),
         &attachments::thumbnail_id(1),
         &widgets::dynamic_sidebar(&Value::Int(1)),
+        &widgets::registered_sidebars(),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -2551,6 +2578,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None
+Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))

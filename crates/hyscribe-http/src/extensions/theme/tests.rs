@@ -1150,8 +1150,8 @@ async fn menus_reach_the_extensions_as_php_hands_them() {
     assert!(page.ends_with(&format!("{menus}</body>")), "{page}");
 }
 
-/// A plugin's `dynamic_sidebar()` prints the test theme's sidebar as PHP
-/// prints Twenty Twenty-One's (`reference/content-reads/golden.sh sidebar`).
+/// A plugin's `dynamic_sidebar()` and the registered sidebars are the test
+/// theme's as PHP's are Twenty Twenty-One's (`reference/content-reads/golden.sh sidebar`).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_prints_the_theme_s_widget_area_as_php_does() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -1171,9 +1171,18 @@ async fn a_plugin_prints_the_theme_s_widget_area_as_php_does() {
     let printed = page.split("ext-sidebar-").nth(1).unwrap_or_default();
     let printed = printed.split(['"', ' ']).next().unwrap_or_default();
     let golden = include_str!("../../../tests/golden/extension-sidebar.tsv");
-    let php = golden.trim_end().strip_prefix("twentytwentyone\t").unwrap();
-    assert!(!php.is_empty());
-    assert_eq!(printed, php);
+    let php = |name: &str| {
+        let line = golden
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}\t")));
+        line.unwrap().to_string()
+    };
+    assert!(!php("twentytwentyone").is_empty());
+    assert_eq!(printed, php("twentytwentyone"));
+    // The sidebars the theme registered, as `$wp_registered_sidebars` holds them.
+    let sidebars = crate::admin::tests::page_of(served(&site, "/?ext_reads=sidebars").await).await;
+    let php = String::from_utf8(hyscribe_testkit::unhex(&php("sidebars"))).unwrap();
+    assert_eq!(sidebars, php);
 }
 
 /// The front end's answer to `uri`, over the site as the database has it.

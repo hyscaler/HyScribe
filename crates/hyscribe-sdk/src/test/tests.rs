@@ -428,6 +428,11 @@ fn widget_areas() {
     });
     assert_eq!(widgets::dynamic_sidebar(&text("sidebar-1")), Ok(aside));
     assert_eq!(widgets::dynamic_sidebar(&Value::Int(2)), Ok(Vec::new()));
+    assert_eq!(widgets::registered_sidebars(), Ok("[]".into()));
+    let one = br#"{"sidebar-1":{"name":"Footer"}}"#.to_vec();
+    host.state(|state| state.printed.insert("wp_registered_sidebars".into(), one));
+    let registered = widgets::registered_sidebars();
+    assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
 /// The own tables (SDK 0.7): what each call was given is kept, and a
@@ -1222,6 +1227,10 @@ fn links_and_reads_cross_by_name() {
             json("{\"term_id\":1}"),
         ),
         ("get_terms[Json(\"{}\")]", json("[1]")),
+        ("get_post_field[Text(\"post_title\"), Int(1)]", text("Hi")),
+        ("the_title_attribute[Int(1)]", text("Hi")),
+        ("the_title_attribute[Int(2)]", Value::Null),
+        ("force_balance_tags[Text(\"<b>\")]", text("<b></b>")),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -1252,6 +1261,10 @@ fn links_and_reads_cross_by_name() {
     let term = reads::get_term(1, "category");
     assert_eq!(term, Ok(json("{\"term_id\":1}")));
     assert_eq!(reads::get_terms("{}"), Ok(json("[1]")));
+    assert_eq!(reads::get_post_field("post_title", 1), Ok("Hi".into()));
+    assert_eq!(reads::the_title_attribute(1), Ok(Some("Hi".into())));
+    assert_eq!(reads::the_title_attribute(2), Ok(None));
+    assert_eq!(reads::force_balance_tags("<b>"), Ok("<b></b>".into()));
     // An ID past PHP's integers names nothing, as the largest of them.
     host.state(|state| {
         let key = format!("get_permalink[Int({})]", i64::MAX);
@@ -1261,6 +1274,7 @@ fn links_and_reads_cross_by_name() {
     host.state(|state| state.fails.insert("context.get"));
     assert_eq!(reads::get_permalink(1), Err(failed("context.get")));
     assert_eq!(reads::comment_count(1), Err(failed("context.get")));
+    assert_eq!(reads::the_title_attribute(1), Err(failed("context.get")));
 }
 
 /// A plugin's page context and the host's escaping and text functions (SDK

@@ -48,6 +48,30 @@ fn folder(themes: &[String; 2], slug: &str) -> &'static str {
     }
 }
 
+/// `$wp_registered_sidebars`: each sidebar by its ID, with its arguments.
+fn registered_sidebars(sidebars: &[Sidebar]) -> Value {
+    let sidebar = |sidebar: &Sidebar| {
+        let fields = [
+            ("name", &sidebar.name),
+            ("id", &sidebar.id),
+            ("class", &sidebar.class),
+            ("before_widget", &sidebar.before_widget),
+            ("after_widget", &sidebar.after_widget),
+            ("before_title", &sidebar.before_title),
+            ("after_title", &sidebar.after_title),
+            ("before_sidebar", &sidebar.before_sidebar),
+            ("after_sidebar", &sidebar.after_sidebar),
+        ];
+        let fields =
+            fields.map(|(key, value)| (Key::String(key.into()), Value::String(value.clone())));
+        (
+            Key::from_php_string(sidebar.id.clone()),
+            Value::Array(fields.into()),
+        )
+    };
+    Value::Array(sidebars.iter().map(sidebar).collect())
+}
+
 /// A read that failed.
 fn unread(why: impl std::fmt::Display) -> Unread {
     Unread::Failed(why.to_string())
@@ -507,6 +531,9 @@ impl Theme {
             ThemeCall::ContentWidth(_) => Ok(Value::Null),
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
                 Ok(Value::Bool(self.admin()))
+            }
+            ThemeCall::Get(name, args) if name == "wp_registered_sidebars" && args.is_empty() => {
+                Ok(registered_sidebars(&lock(&self.0).sidebars))
             }
             ThemeCall::HavePosts => self.on_page(&|classic, _, shared| {
                 Ok(Value::Bool(classic.have_posts(&shared.request)))

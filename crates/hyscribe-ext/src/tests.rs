@@ -2231,6 +2231,7 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a sidebar is a name or a number"))"#,
         r#"Err(SdkError::Failed("the widget area is over 8 MiB"))"#,
         failed,
+        r#"Ok("7")"#,
     ];
     assert_eq!(round(&request, "ext_lookups"), expected.join(" "));
     let rendering = request.0.rendering();

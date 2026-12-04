@@ -1401,6 +1401,12 @@ pub mod widgets {
     pub fn dynamic_sidebar(index: &Value) -> Result<Vec<u8>, SdkError> {
         wit::dynamic_sidebar(&index.__to_wit())
     }
+
+    /// `$wp_registered_sidebars` as JSON: each sidebar by its ID, with its
+    /// name, ID, class and wrappers; `[]` for none.
+    pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
+        wit::registered_sidebars()
+    }
 }
 
 /// `$wpdb` (SDK 0.7, ADR 0025): the extension's own tables, named under

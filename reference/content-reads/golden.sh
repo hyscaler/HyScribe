@@ -17,7 +17,8 @@
 # - golden.sh sidebar (run reference/themes/pin.sh twentytwentyone before
 #   php.sh up): what dynamic_sidebar( 'sidebar-1' ) prints with Twenty
 #   Twenty-One active, the plugin's `body_class` in its `sidebar` state
-#   taking it, into extension-sidebar.tsv: theme<TAB>hex(printed)
+#   taking it, then the sidebars it registers (`?ext_reads=sidebars`), into
+#   extension-sidebar.tsv: twentytwentyone<TAB>hex(printed), sidebars<TAB>hex(body)
 # The plugin is loaded as a must-use plugin, with cron off, for the run and
 # removed after; the content is deleted and the options table put back
 # after. Needs php.sh up over a fresh db.sh up.
@@ -61,11 +62,11 @@ elif [ "$FIXTURE" = ttd ]; then
     AND post_password = '' AND post_type IN ('post', 'page')
     AND ID NOT IN (21, 34, 51, 555, 568, 582, 587, 1031, 1133, 1161, 1152, 1163, 1177, 1179, 1781, 1782)
     ORDER BY ID")
-  # The post each published post's and page's link names, and its thumbnail.
-  GROUPS_="$GROUPS_ $(sql -N -e "SELECT CONCAT('url-', ID, ' thumbnail-', ID) FROM wp_posts
+  # The post each published post's and page's link names, its thumbnail and fields.
+  GROUPS_="$GROUPS_ $(sql -N -e "SELECT CONCAT('url-', ID, ' thumbnail-', ID, ' post-', ID) FROM wp_posts
     WHERE post_status = 'publish' AND post_type IN ('post', 'page') ORDER BY ID")"
   # Every attachment a visitor sees: of a published post, or of none.
-  GROUPS_="$GROUPS_ $(sql -N -e "SELECT CONCAT('attachment-', a.ID) FROM wp_posts a
+  GROUPS_="$GROUPS_ $(sql -N -e "SELECT CONCAT('attachment-', a.ID, ' post-', a.ID) FROM wp_posts a
     LEFT JOIN wp_posts p ON p.ID = a.post_parent WHERE a.post_type = 'attachment'
     AND (a.post_parent = 0 OR p.post_status = 'publish') ORDER BY a.ID")"
 fi
@@ -79,6 +80,8 @@ sleep 3
 if [ "$FIXTURE" = sidebar ]; then
   curl -s -o "$TMP" "$BASE/"
   printf 'twentytwentyone\t%s\n' "$(grep -o 'ext-sidebar-[0-9a-f]*' "$TMP" | head -1 | cut -d- -f3)" >> "$OUT"
+  curl -s -o "$TMP" "$BASE/?ext_reads=sidebars"
+  printf 'sidebars\t%s\n' "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
   wc -l "$OUT"
   exit 0
 fi

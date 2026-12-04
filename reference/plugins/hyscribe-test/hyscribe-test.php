@@ -1287,6 +1287,40 @@ function hyscribe_test_reads( $group ) {
 		);
 		return array_map( 'attachment_url_to_postid', $urls );
 	}
+	if ( preg_match( '/^post-(\d+)$/', $group, $matches ) ) {
+		$id = (int) $matches[1];
+		return array(
+			'title_attribute' => the_title_attribute(
+				array(
+					'post' => $id,
+					'echo' => false,
+				)
+			),
+			'title'           => get_post_field( 'post_title', $id ),
+			'excerpt'         => get_post_field( 'post_excerpt', $id ),
+			'name'            => get_post_field( 'post_name', $id ),
+			'mime_type'       => get_post_field( 'post_mime_type', $id ),
+		);
+	}
+	if ( 'balance' === $group ) {
+		return array(
+			'open'    => force_balance_tags( '<div><p>a<b>b' ),
+			'stray'   => force_balance_tags( 'a</p>b</div>' ),
+			'nested'  => force_balance_tags( '<ul><li>a<li>b</ul>' ),
+			'single'  => force_balance_tags( '<p>a<br>b<img src="x">' ),
+			'comment' => force_balance_tags( '< !-- x --><b>1 < 2' ),
+		);
+	}
+	if ( 'sidebars' === $group ) {
+		$keys = array( 'name', 'id', 'class', 'before_widget', 'after_widget', 'before_title', 'after_title', 'before_sidebar', 'after_sidebar' );
+		$all  = array();
+		foreach ( $GLOBALS['wp_registered_sidebars'] as $id => $sidebar ) {
+			foreach ( $keys as $key ) {
+				$all[ $id ][ $key ] = $sidebar[ $key ];
+			}
+		}
+		return array( 'sidebars' => $all );
+	}
 	if ( 'urls' === $group ) {
 		$urls = array(
 			'p'             => 'http://127.0.0.1:8081/?p=1',

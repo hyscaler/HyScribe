@@ -953,6 +953,15 @@ fn dynamic_sidebar(state: &State, index: Lifted) -> Result<Vec<u8>, SdkError> {
     }
 }
 
+/// `widgets.registered-sidebars`, as JSON.
+fn registered_sidebars(state: &State) -> Result<String, SdkError> {
+    let call = ThemeCall::Get("wp_registered_sidebars".into(), Vec::new());
+    let sidebars = theme_call(state, call)?;
+    json_encode(&sidebars)
+        .map(|json| String::from_utf8_lossy(&json).into_owned())
+        .ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
 /// `attachments.image-source`.
 type ImageSrc = (String, u32, u32, bool);
 
@@ -2349,6 +2358,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "widgets", 6, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
+            func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

@@ -1511,6 +1511,16 @@ pub mod widgets {
     use super::live;
     use super::types::{SdkError, Value as Wire};
 
+    /// `printed`'s `wp_registered_sidebars`, `[]` for none.
+    pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
+        live("widgets.registered-sidebars", |state| {
+            let held = state.printed.get("wp_registered_sidebars");
+            held.map_or("[]".into(), |json| {
+                alloc::string::String::from_utf8_lossy(json).into_owned()
+            })
+        })
+    }
+
     /// `printed`'s `dynamic_sidebar[<index>]`, empty for none.
     pub fn dynamic_sidebar(index: &Wire) -> Result<Vec<u8>, SdkError> {
         let key = format!("dynamic_sidebar[{}]", index.3);

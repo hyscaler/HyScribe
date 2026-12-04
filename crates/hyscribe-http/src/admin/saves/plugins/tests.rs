@@ -1895,9 +1895,10 @@ async fn the_extension_s_content_reads_are_php_s() {
         "thumbnail-863",
         "content-866",
         "hidden-file",
+        "post-863",
     ];
     let (seen, refused) = replayed_reads(&config, golden, false, &hidden).await;
-    assert_eq!(seen, 32);
+    assert_eq!(seen, 46);
     // A private post and an image of it are no visitor's, whatever PHP shows.
     let denied = |id| format!("Err(SdkError::Denied(\"a visitor does not see post {id}\"))");
     assert_eq!(refused[0], format!("content={}\n", denied(863)));
@@ -1909,6 +1910,13 @@ async fn the_extension_s_content_reads_are_php_s() {
     assert_eq!(refused[2], format!("thumbnail={}\n", denied(863)));
     assert_eq!(refused[3], format!("content={}\n", denied(866)));
     assert_eq!(refused[4], "file=0\n");
+    let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
+    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields: String = fields
+        .iter()
+        .map(|field| format!("{field}={unseen}\n"))
+        .collect();
+    assert_eq!(refused[5], fields);
 }
 
 /// And over the Theme Test Data (`reference/content-reads/golden.sh ttd`),
@@ -1925,7 +1933,7 @@ async fn the_extension_s_content_reads_are_php_s_over_theme_test_data() {
         .await
         .unwrap();
     let golden = include_str!("../../../../tests/golden/extension-content-reads-ttd.tsv");
-    assert_eq!(replayed_reads(&config, golden, true, &[]).await.0, 514);
+    assert_eq!(replayed_reads(&config, golden, true, &[]).await.0, 746);
 }
 
 /// The test extension answers its front end URLs as the plugin it stands

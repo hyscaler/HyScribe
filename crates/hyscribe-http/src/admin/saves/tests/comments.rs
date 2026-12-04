@@ -400,7 +400,10 @@ async fn a_reply_is_unfiltered_with_its_nonce() {
     let _turn = turn().await;
     let writer = writer().await;
     let mut write = writer.begin().await.unwrap();
-    let site = Unfiltered { authors: false };
+    let site = Unfiltered {
+        authors: false,
+        denied: &[],
+    };
     for (nonce, saved) in [
         (NONCE, "<script>x</script> <b>y</b>"),
         ("9876543210", "x <b>y</b>"),

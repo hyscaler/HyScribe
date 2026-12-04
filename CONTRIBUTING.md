@@ -7,7 +7,7 @@ Security reports never go into a public issue or pull request: see [SECURITY.md]
 ## Before you start
 
 - Read [GOALS.md](GOALS.md) for what HyScribe is and is not, and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the contract every change respects
-- Check [PROGRESS.md](PROGRESS.md) and [docs/ROADMAP.md](docs/ROADMAP.md): the feature may be done, under way or planned
+- Check [PROGRESS.md](PROGRESS.md) and [docs/ROADMAP.md](docs/ROADMAP.md): the feature may already be built
 - For anything larger than a small fix, open an issue first and say what you plan to do, so the work is not done twice
 
 ## Your first pull request

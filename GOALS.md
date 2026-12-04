@@ -35,7 +35,7 @@ Security is the top priority, ahead of every other goal ([ADR 0006](docs/adr/000
 ### G2. Single binary, wizard first
 
 - Install like WordPress: download `hyscribe-latest.tar.gz`, extract, run `./hyscribe service start`, finish in the browser
-- One statically linked binary per platform (Linux amd64 and arm64 first) with no runtime dependencies besides MySQL or MariaDB
+- One statically linked binary per platform (Linux, macOS and Windows) with no runtime dependencies besides MySQL or MariaDB
 - The binary runs itself as a service; Docker is optional, never required
 - First run with no config starts a setup wizard (browser or terminal)
 - Wizard collects database connection details, or reads them from an existing `wp-config.php`, and can also create a new site
@@ -52,7 +52,7 @@ Security is the top priority, ahead of every other goal ([ADR 0006](docs/adr/000
 
 - Plugins and themes are Rust crates built against a published HyScribe SDK
 - The SDK mirrors WordPress concepts (actions, filters, shortcodes, blocks, REST routes, admin pages, options, cron) so ports map cleanly
-- Extensions install without recompiling the core binary (see [docs/EXTENSIONS.md](docs/EXTENSIONS.md) for the proposed runtime)
+- Extensions install without recompiling the core binary (see [docs/EXTENSIONS.md](docs/EXTENSIONS.md) for the runtime)
 
 ### G5. Agent-driven porting
 

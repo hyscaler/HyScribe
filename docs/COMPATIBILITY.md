@@ -14,7 +14,7 @@
 
 Security comes first ([ADR 0006](adr/0006-security-first.md)). Data compatibility is never relaxed, but WordPress behaviours that are known attack vectors are off by default:
 
-- XML-RPC (`xmlrpc.php`) and pingbacks are not served, and a trackback is answered that trackbacks are closed. No `.env` key turns them on: XML-RPC is planned for M9, and with it a key to opt in
+- XML-RPC (`xmlrpc.php`) and pingbacks are not served, and a trackback is answered that trackbacks are closed. No `.env` key turns them on: XML-RPC is not supported
 - User enumeration through author archives: `?author=N`, `?author_name=` and `/author/<nicename>/` answer 404 unless `AUTHOR_ARCHIVES=on`, which serves them, and the `?author=N` redirect to the author's nicename, as WordPress does. The unauthenticated users REST endpoint answers visitors as WordPress does unless `REST_PUBLIC_USERS=off`
 - Redirects of embed and RSS fetches that leave the allowed hosts are not followed; a global styles value with `{` or `}` is dropped as an unsafe one
 - Executing or serving uploaded files as anything other than static content (never allowed)

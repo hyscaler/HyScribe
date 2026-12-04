@@ -4,7 +4,7 @@
 
 The fourth run's one gap, S8's site editor screen, was a capture race and is closed (see its verdict below); nothing else changed in the product. CI ran every gate on this commit and all six jobs passed (`checks`, `coverage` at 100%, `package` with the smoke test, `switch-back` over the default install and the Theme Test Data, `screenshots` at 55 of 58 with the 3 listed exceptions, and `fuzz`). With the fourth run's numbers for S1 (101 of 101 and 747 of 747), S2, S3, S4 (3.65 s), S7 (0 check failures on both fixtures), coverage, `cargo deny` and `cargo vet`, every criterion of GOALS.md passes, and passed in CI on this commit. MVP 9.1 is met.
 
-Still open after the MVP, none of them a criterion: the release workflow's publishing steps (a draft release and the provenance attestation, proven only by the first `v*` tag), and the next phases of docs/MVP.md (themes, phase 10, and plugins, phase 11).
+Still open after the MVP, none of them a criterion: the release workflow's publishing steps (a draft release and the provenance attestation, proven only by the first `v*` tag), and the themes and plugins work beyond the MVP.
 
 ## Fourth run, 2026-11-20, at commit 513bf160 (development)
 
@@ -119,7 +119,7 @@ The ranked gaps of the earlier report below still stand except the ones later wo
 
 ## First two runs, 2026-11-19
 
-First run on 2026-11-19 at commit 2f563bf8; rerun the same day at commit 87ffe550 (development), for the criteria S1, S2, S3, S4, S7 and S8 of [GOALS.md](../GOALS.md) as [MVP.md](MVP.md) defines them. 147 commits landed between the two runs: the media library, comments edges, Profile and Edit User over HTTPS, shortcodes, duotone, attachment pages, block editor edges, registration, the embed allowlist, the Plugins screen and Site Health's Status tab, uploads of every type in PHP's default list, scaled and rotated uploads, the trash schedule, REST media writes and the security bounds (`TRUSTED_PROXIES`, `REQUEST_TIME_LIMIT`, the registration cap, redirect and global styles rules). Nothing was fixed during the run.
+First run on 2026-11-19 at commit 2f563bf8; rerun the same day at commit 87ffe550 (development), for the criteria S1, S2, S3, S4, S7 and S8 of [GOALS.md](../GOALS.md) as the MVP plan defined them. 147 commits landed between the two runs: the media library, comments edges, Profile and Edit User over HTTPS, shortcodes, duotone, attachment pages, block editor edges, registration, the embed allowlist, the Plugins screen and Site Health's Status tab, uploads of every type in PHP's default list, scaled and rotated uploads, the trash schedule, REST media writes and the security bounds (`TRUSTED_PROXIES`, `REQUEST_TIME_LIMIT`, the registration cap, redirect and global styles rules). Nothing was fixed during the run.
 
 ### Verdict
 
@@ -273,7 +273,7 @@ Also of note:
 
 ### Is the MVP met
 
-The functional MVP as `docs/MVP.md` defines it is met on the default install: S1, S2, S3, S7 and S8 pass, and S4 passes for an existing site. Two things stand between this and "met" as phase 9.1 words its exit.
+The functional MVP as the MVP plan defined it is met on the default install: S1, S2, S3, S7 and S8 pass, and S4 passes for an existing site. Two things stand between this and "met" as phase 9.1 words its exit.
 
 1. The criteria run "in CI". Nothing gates S1 on the Theme Test Data, S4, S7 or S8 in CI, and the gates run locally; a scheduled job on a self-hosted runner for the switch-back suite and the Theme Test Data pages would close it.
 2. Literal wording in GOALS: S1 asks for zero differences on the Theme Test Data (met after the fixes), S4 asks for a new site path, and S8 asks for a screenshot comparison. These can be reworded to the MVP's definitions, or the work done.

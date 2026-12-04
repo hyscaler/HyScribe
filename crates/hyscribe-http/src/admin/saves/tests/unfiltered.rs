@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A site where `DISALLOW_UNFILTERED_HTML` is false: the current user, an
-//! administrator, may post unfiltered HTML, and so may comment authors
-//! when `authors` says so.
+//! administrator unless capabilities are denied, may post unfiltered HTML,
+//! and so may comment authors when `authors` says so.
 
 use hyscribe_admin::actions::ActionSite;
 use hyscribe_auth::caps::{CapPost, CapabilityData};
@@ -16,6 +16,8 @@ pub(in crate::admin::saves) const NONCE: &str = "0123456789";
 pub(in crate::admin::saves) struct Unfiltered {
     /// Whether comment authors may post unfiltered HTML.
     pub(in crate::admin::saves) authors: bool,
+    /// The capabilities the current user lacks.
+    pub(in crate::admin::saves) denied: &'static [&'static str],
 }
 
 impl CapabilityData for Unfiltered {
@@ -46,9 +48,9 @@ impl CapabilityData for Unfiltered {
 }
 
 impl ActionSite for Unfiltered {
-    /// An administrator's, with `unfiltered_html`.
-    fn current_user_can(&self, _: &str, _: &[Value]) -> bool {
-        true
+    /// An administrator's, with `unfiltered_html`, but for those denied.
+    fn current_user_can(&self, cap: &str, _: &[Value]) -> bool {
+        !self.denied.contains(&cap)
     }
     fn verify_nonce(&self, _: &[u8], _: &str) -> bool {
         unreachable!()

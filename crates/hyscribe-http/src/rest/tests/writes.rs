@@ -171,7 +171,7 @@ async fn site_writes_match_php() {
 async fn editor_saves_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/editor-saves.tsv");
     let state = include_str!("../../../../../reference/rest/editor-saves.sql");
-    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 34, 0));
+    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 37, 0));
 }
 
 /// PHP's answers to the themes reads whose links create the active theme's
@@ -1135,7 +1135,7 @@ async fn comment_writes_match_php() {
     let unported = [(meta, &["author", "contributor", "subscriber"][..])];
     assert_eq!(
         writes_match_php(golden, state, &unported).await,
-        (6 * 54, 3)
+        (6 * 62, 3)
     );
 }
 
@@ -1185,7 +1185,7 @@ async fn comment_notes_match_php() {
     ];
     assert_eq!(
         writes_match_php(golden, state, &unported).await,
-        (6 * 51, 3 * 2 + 3 + 5 + 5 + 3 * 2)
+        (6 * 53, 3 * 2 + 3 + 5 + 5 + 3 * 2)
     );
 }
 
@@ -1322,7 +1322,7 @@ async fn user_preferences_match_php() {
 #[tokio::test(flavor = "multi_thread")]
 async fn settings_writes_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/settings-writes.tsv");
-    assert_eq!(writes_match_php(golden, "", &[]).await, (6 * 17, 0));
+    assert_eq!(writes_match_php(golden, "", &[]).await, (6 * 19, 0));
 }
 
 /// The comments' writes leave the rows PHP's leave.
@@ -1656,6 +1656,14 @@ async fn refused_writes_are_answered_as_php_answers_them() {
                 "POST",
                 "/?rest_route=/wp/v2/comments/1",
                 r#"{"author":999}"#,
+            ),
+            "rest_comment_invalid_author",
+        ),
+        (
+            (
+                "POST",
+                "/?rest_route=/wp/v2/comments",
+                r#"{"post":1,"content":"x","author":0}"#,
             ),
             "rest_comment_author_invalid",
         ),
@@ -2288,7 +2296,7 @@ async fn template_writes_match_php() {
     ];
     assert_eq!(
         writes_match_php(golden, state, &unported).await,
-        (6 * 47, 3)
+        (6 * 49, 3)
     );
 }
 

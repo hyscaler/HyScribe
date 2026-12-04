@@ -56,9 +56,11 @@ use hyscribe_render::theme::Theme;
 use request::{Arg, Params, Sanitize, defaults, has_valid_params, sanitize_params};
 use response::{Response, RestError, object, text};
 
+pub use comments::supports_notes;
 pub use comments::write::CommentSave;
 pub use plugins::{PluginRoute, settable};
 pub use posts::write::{Outcome, Plan, Save, Upload, Write};
+pub use request::is_json_media_type;
 pub use settings::{Setting, SettingsSave};
 pub use terms::write::TermSave;
 pub use users::write::{Preferences, UserSave};
@@ -355,6 +357,17 @@ impl Context<'_> {
         self.site.can(self.user, cap, &[response::int(id)])
     }
 
+    /// `is_user_member_of_blog( $user )` on a single site: the user exists,
+    /// 0 being the current user.
+    pub(crate) fn is_member(&self, user: i64) -> bool {
+        let user = if user == 0 {
+            self.user
+        } else {
+            user.try_into().unwrap_or(0)
+        };
+        user != 0 && self.site.user(user).is_some()
+    }
+
     /// An error sent with `rest_authorization_required_code()`.
     pub(crate) fn forbidden(&self, code: &'static str, message: &str) -> RestError {
         let status = if self.user == 0 { 401 } else { 403 };
@@ -598,7 +611,7 @@ fn body_params(request: &Request, method: &str) -> (Json, Entries) {
         && kind.as_deref() == Some(b"multipart/form-data");
     let json = match &kind {
         _ if multipart => Err(None),
-        Some(kind) if request::is_json(kind) && !empty => {
+        Some(kind) if request::is_json_media_type(kind) && !empty => {
             hyscribe_phpser::json_decode_checked(request.body)
                 .map(entries)
                 .map_err(Some)

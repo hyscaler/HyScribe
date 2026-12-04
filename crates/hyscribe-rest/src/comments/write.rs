@@ -8,7 +8,7 @@
 //! A note is approved without `wp_allow_comment()`. A visitor's create is
 //! refused, as `rest_allow_anonymous_comments` refuses it by default.
 
-use hyscribe_phpser::{Value, lookup, php_trim};
+use hyscribe_phpser::{Key, Value, lookup, php_trim};
 
 use super::{ROUTE, get_comment, prepare};
 use crate::Context;
@@ -323,6 +323,17 @@ fn plan_update(context: &Context, params: &Params) -> Result<Plan, RestError> {
         let message = "Sorry, you are not allowed to change the comment type.";
         return Err(RestError::status("rest_comment_invalid_type", message, 404));
     }
+    // Re-sending the current author changes nothing: the author's details
+    // are not refreshed from their account (WordPress 7.1.5).
+    let mut params = params.clone();
+    let current = i64::try_from(comment.user_id).ok();
+    if params.get("author").map(Value::to_int) == current {
+        let author = Key::String(b"author".to_vec());
+        for source in params.sources_mut() {
+            source.retain(|(key, _)| *key != author);
+        }
+    }
+    let params = &params;
     let mut save = prepared(context, params)?;
     save.id = comment.id;
     content_allowed(&save, false)?;

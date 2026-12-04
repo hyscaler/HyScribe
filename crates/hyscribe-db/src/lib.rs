@@ -547,8 +547,8 @@ impl Db {
             .map(|row| {
                 let mut c = Columns::new(row);
                 let keys = (c.integer::<u64>("object_id"), c.text("taxonomy"));
-                let (object, taxonomy) = c.finish(keys)?;
-                Ok((object, taxonomy, term(row)?))
+                let found = c.finish(keys);
+                found.and_then(|(object, taxonomy)| term(row).map(|term| (object, taxonomy, term)))
             })
             .collect()
     }

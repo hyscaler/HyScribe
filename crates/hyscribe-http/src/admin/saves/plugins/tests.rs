@@ -960,6 +960,16 @@ async fn the_extension_runs_as_its_hooks_say() {
         let response = response.unwrap();
         (response.status(), page_of(response).await)
     };
+    // The page cache keeps a page no extension runs on, not one whose
+    // extension read the request's superglobals (ADR 0027).
+    let cacheable = async |path: &str| {
+        let response = live(&site, path, "").await;
+        response
+            .extensions()
+            .get::<crate::page_cache::Cacheable>()
+            .is_some()
+    };
+    assert!(cacheable("/").await);
     let before = rest("GET", "").await;
     assert_eq!(act("activate").await, done("activate"));
     assert_eq!(option("ext_active").await.as_deref(), Some(&b"1"[..]));
@@ -975,16 +985,6 @@ async fn the_extension_runs_as_its_hooks_say() {
     assert_eq!(write.post(1).await.unwrap().unwrap().title, b"Kept");
     drop(write);
     assert_eq!(front("/").await, php_body("x13fail", "/"));
-    // A page whose extension read the request's superglobals is kept out of
-    // the page cache (ADR 0027).
-    let cacheable = async |path: &str| {
-        let response = live(&site, path, "").await;
-        response
-            .extensions()
-            .get::<crate::page_cache::Cacheable>()
-            .is_some()
-    };
-    assert!(cacheable("/").await);
     hooks("on").await;
     assert!(!cacheable("/").await);
     for path in ["/", "/?p=1"] {

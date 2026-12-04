@@ -69,6 +69,7 @@ fn defaults_are_safe() {
             extension_trusted_keys: Vec::new(),
             extension_registry: None,
             extension_update_check: false,
+            extension_users: ExtensionUsers::Auto,
             embed_allowed: EmbedAllowed {
                 providers: true,
                 hosts: Vec::new(),
@@ -298,8 +299,12 @@ fn reads_every_key() {
         ("UPLOAD_MAX_SIZE", "512k"),
         ("EXTENSION_TRUSTED_KEYS", " RWQa,, RWQb "),
         ("EXTENSION_REGISTRY", "https://mirror.example/hyscribe"),
+        ("DB_EXTENSION_USERS", "on"),
     ]))
     .unwrap();
+    assert_eq!(config.extension_users, ExtensionUsers::On);
+    let off = from_map(&with(&[("DB_EXTENSION_USERS", "off")])).unwrap();
+    assert_eq!(off.extension_users, ExtensionUsers::Off);
     assert_eq!(config.extension_trusted_keys, ["RWQa", "RWQb"]);
     let registry = config.extension_registry.as_deref();
     assert_eq!(registry, Some("https://mirror.example/hyscribe/"));
@@ -549,6 +554,7 @@ fn rejects_bad_values() {
         ("BEHIND_PROXY", "maybe", "must be true or false"),
         ("DB_READ_PASSWORD", "hunter3", "is set without DB_READ_USER"),
         ("MODE", "write", "must be shadow or primary"),
+        ("DB_EXTENSION_USERS", "yes", "must be auto, on or off"),
         (
             "DB_SSL_MODE",
             "disabled",

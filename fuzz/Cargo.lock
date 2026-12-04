@@ -1065,6 +1065,8 @@ dependencies = [
  "hyscribe-config",
  "hyscribe-model",
  "hyscribe-sqlcheck",
+ "sha1",
+ "sha2 0.11.1",
  "sqlx",
  "tokio",
 ]

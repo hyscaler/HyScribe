@@ -27,6 +27,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Checked against PHP by `reference/comment-form/golden.sh`: a visitor and each of the five roles, with registration on and off, on Twenty Twenty-Five and Twenty Twenty-One (42 cases)
 - Still different on a whole page: `core/comment-edit-link` prints nothing for a logged in administrator or editor, and the comment form fires none of WordPress's `comment_form` hooks
 
+## 2026-12-03: A database account per extension
+
+- ADR 0025's defence in depth: where the main database user may create users and grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the site's database, each active extension with a `[database]` grant runs its statements outside actions as an account of its own holding its tables alone, so the server refuses what a checker bug would let through. `DB_EXTENSION_USERS`: `auto` (default) falls back to the checker alone with a line in the start log, `on` refuses to start without the accounts, `off` makes none
+- Passwords are random, held in memory only, set again at every start and activation, never logged; the account statements are written by the server from bound values, so no name or password is in the text HyScribe sends
+- Decided while building it: an own table is granted with `CREATE`, as the server stores a grant on a table not made yet only with it; statements in actions, reads included, stay on the action's connection, as a read there must see the action's writes; a start drops the accounts of installed extensions it finds inactive, rather than listing the server's accounts, which needs a privilege the main user need not have; shadow mode makes none
+
 ## 2026-12-02: v0.2.1
 
 - The 0.2.1 release, from `main` on the owner's word, after a release rehearsal passed every job over MariaDB and MySQL. Since 0.2.0: MySQL 8.4 runs as MariaDB's equal (issue #1: integers read by the server's type, TLS when the server offers it with `DB_SSL_MODE` and `DB_SSL_CA`, the extension statements' kill fixed on MySQL), the front end's toolbar for a logged in user on a block theme (issue #2), a statement that uses up an extension call's time ends the call at once, and CI builds the release archives alongside its checks and splits coverage four ways

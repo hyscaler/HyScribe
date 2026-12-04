@@ -106,6 +106,13 @@ impl Acting for Unread {
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         self.2.as_ref()
     }
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+        None
+    }
+    fn account_made(&self, _: &str) {}
+    fn made_accounts(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn outbox(&self) -> &crate::mail::Outbox {
         crate::mail::tests::outbox()
     }

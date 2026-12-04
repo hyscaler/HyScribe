@@ -707,3 +707,30 @@ fn inserts_take_rows_of_granted_keys() {
         Err(not_allowed("INSERT ... SELECT into a row scoped table"))
     );
 }
+
+/// A checked statement says whether it names a row scoped table, at any
+/// depth, so the host keeps it off an extension's own database account.
+#[test]
+fn statements_tell_whether_they_name_a_row_scoped_table() {
+    let none = std::collections::BTreeSet::new();
+    let read = ["posts", "options"].map(String::from).into();
+    let scopes = scopes();
+    let policy = crate::Policy {
+        prefix: "wp_",
+        own: &none,
+        read: &read,
+        write: &none,
+        personal: false,
+        scopes: &scopes,
+    };
+    let scoped = |sql| {
+        crate::check(policy, &Prepared::raw(sql).unwrap())
+            .unwrap()
+            .scoped()
+    };
+    assert!(!scoped("SELECT ID FROM wp_posts"));
+    assert!(scoped("SELECT option_value FROM wp_options"));
+    assert!(scoped(
+        "SELECT ID FROM wp_posts WHERE ID IN (SELECT option_id FROM wp_options)"
+    ));
+}

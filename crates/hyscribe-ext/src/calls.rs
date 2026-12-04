@@ -1061,7 +1061,7 @@ fn query_db(
     };
     state.queried = true;
     let began = state.meter.wall();
-    let answer = site.statement(&checked, bounds);
+    let answer = site.statement(&state.slug, &checked, bounds);
     state.meter.charge(state.meter.wall().saturating_sub(began));
     // The epoch ticker may lag the statement (on macOS it does), so a call
     // the statement took past its budget ends here, not at the next tick.

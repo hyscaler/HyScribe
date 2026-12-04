@@ -608,6 +608,7 @@ impl Site for TestSite {
     /// or `slow`, two rows after 80 ms (`prefix` fails the prefix instead).
     fn statement(
         &self,
+        _: &str,
         statement: &sql::CheckedStatement,
         bounds: sql::Bounds,
     ) -> Result<sql::Answer, sql::Unanswered> {

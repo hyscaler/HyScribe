@@ -450,11 +450,16 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
-    /// An extension's statement, checked against its grants, within
-    /// `bounds` (ADR 0025): in an action on the action's connection, else
-    /// a `SELECT` on the read session and a write in a transaction of its own.
-    fn statement(&self, statement: &CheckedStatement, bounds: Bounds)
-    -> Result<Answer, Unanswered>;
+    /// The extension `slug`'s statement, checked against its grants, within
+    /// `bounds` (ADR 0025): in an action on the action's connection, else on
+    /// the extension's own database account where it has one, or a `SELECT`
+    /// on the read session and a write in a transaction of its own.
+    fn statement(
+        &self,
+        slug: &str,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Answer, Unanswered>;
     /// The columns of the table `table` as `SHOW FULL COLUMNS` lists
     /// them: name, type and collation; the server's error for a table that
     /// is not there.

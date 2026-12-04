@@ -1141,6 +1141,8 @@ dependencies = [
  "hyscribe-phpser",
  "hyscribe-sqlcheck",
  "hyscribe-testkit",
+ "sha1",
+ "sha2 0.11.1",
  "sqlx",
  "tokio",
 ]

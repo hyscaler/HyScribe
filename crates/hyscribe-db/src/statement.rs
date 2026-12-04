@@ -38,6 +38,11 @@ fn unanswered(err: sqlx::Error) -> (Unanswered, u16) {
     }
 }
 
+/// A checked statement's text and values.
+fn parts(statement: &CheckedStatement) -> (&str, &[String]) {
+    (statement.sql(), statement.params())
+}
+
 /// A failure without its server error number.
 fn alone((unanswered, _): (Unanswered, u16)) -> Unanswered {
     unanswered
@@ -48,7 +53,7 @@ fn alone((unanswered, _): (Unanswered, u16)) -> Unanswered {
 async fn run(
     conn: &mut Connection,
     pool: &sqlx::Pool<Backend>,
-    statement: &CheckedStatement,
+    statement: (&str, &[String]),
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
     let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
@@ -92,19 +97,21 @@ async fn limit(conn: &mut Connection, seconds: f64) {
 /// text, since MySQL's answer to preparing `KILL ?` is one sqlx cannot read.
 async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
     let kill = sqlx::AssertSqlSafe(format!("KILL QUERY {id}"));
-    let _ = sqlx::raw_sql(kill).execute(pool).await;
+    if let Err(err) = sqlx::raw_sql(kill).execute(pool).await {
+        eprintln!("an extension's statement past its time was not killed: {err}");
+    }
 }
 
-/// Reads the statement's answer, killing it through `pool` by its
-/// connection's `id` once past the caps.
+/// Reads the answer of `sql` with `params` bound, killing it through `pool`
+/// by its connection's `id` once past the caps.
 async fn read(
     conn: &mut Connection,
     (pool, id): (&sqlx::Pool<Backend>, u64),
-    statement: &CheckedStatement,
+    (sql, params): (&str, &[String]),
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(statement.sql().to_owned()));
-    for param in statement.params() {
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+    for param in params {
         query = query.bind(param.as_str());
     }
     let mut answer = Answer::default();
@@ -298,7 +305,7 @@ impl Write<'_> {
             return self.writer.truncate(statement, bounds).await;
         }
         let pool = &self.writer.pool;
-        match run(&mut self.tx, pool, statement, bounds).await {
+        match run(&mut self.tx, pool, parts(statement), bounds).await {
             Err((Unanswered::Server(message), DEADLOCK)) => {
                 self.failed = Some(DbError(message.clone()));
                 Err(Unanswered::Server(message))
@@ -321,7 +328,7 @@ impl Writer {
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
         let ran = ddl(self, async |conn| {
-            Ok(run(conn, &self.pool, statement, bounds).await)
+            Ok(run(conn, &self.pool, parts(statement), bounds).await)
         });
         let ran = ran.await.map_err(|err| (Unanswered::Failed(err.0), 0));
         ran.and_then(|ran| ran).map_err(alone)
@@ -334,14 +341,25 @@ impl Db {
         columns(&self.pool, table).await
     }
 
-    /// An extension's read, on the read only session.
+    /// An extension's read on the read only session, or its statement on
+    /// its own account, each in a transaction of its own (ADR 0025).
     pub async fn extension(
         &self,
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered> {
+        self.unchecked(parts(statement), bounds).await
+    }
+
+    /// `sql` with its values, as [`Db::extension`] runs a checked one; the
+    /// tests also give it text the checker would refuse.
+    pub(crate) async fn unchecked(
+        &self,
+        statement: (&str, &[String]),
+        bounds: Bounds,
+    ) -> Result<Answer, Unanswered> {
         let ran = match self.pool.acquire().await {
-            Ok(mut conn) => run(&mut conn, &self.pool, statement, bounds).await,
+            Ok(mut conn) => run(&mut conn, &self.killer, statement, bounds).await,
             Err(err) => Err(unanswered(err)),
         };
         ran.map_err(alone)

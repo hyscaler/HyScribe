@@ -14,7 +14,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{Db, DbError, PostFields, Write, Writer};
+use hyscribe_db::{Accounts, Db, DbError, PostFields, Write, Writer};
 use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
 };
@@ -54,6 +54,10 @@ const UNSERVED: &str = "not served by this host yet";
 /// What a database call answers without a writer: shadow mode (ADR 0010).
 const READ_ONLY: &str = "the site is read only";
 
+/// What an extension's statement answers outside an action when its
+/// database account could not be made (ADR 0025).
+const NO_ACCOUNT: &str = "the extension has no database account";
+
 /// What a call answers once the action it ran in has gone.
 const GONE: &str = "the action ended";
 
@@ -68,8 +72,9 @@ type Job =
 /// Where an extension's database calls run.
 enum Through {
     /// Each in a transaction of its own, committed at once; an extension's
+    /// statement on its own account when the site makes them, else a
     /// `SELECT` on the read session.
-    Own(Option<Arc<Writer>>, Db, Handle),
+    Own(Option<Arc<Writer>>, Db, Option<Arc<Accounts>>, Handle),
     /// In the action's transaction, which runs the jobs sent while it waits.
     Action(mpsc::Sender<Sent>),
 }
@@ -545,7 +550,7 @@ impl Live {
     fn run(&self, call: Call) -> Result<(), String> {
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
-            Through::Own(Some(writer), _, handle) => tokio::task::block_in_place(|| {
+            Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let mut write = writer.begin().await.map_err(failed)?;
                     call(&mut write).await?;
@@ -1134,10 +1139,28 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn statement(&self, statement: &CheckedStatement, bounds: Bounds) -> Result<Rows, Unanswered> {
-        if let (Through::Own(_, reader, handle), Kind::Select) = (&self.0, statement.kind()) {
-            let read = reader.extension(statement, bounds);
-            return tokio::task::block_in_place(|| handle.block_on(read));
+    fn statement(
+        &self,
+        slug: &str,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Rows, Unanswered> {
+        if let Through::Own(_, reader, accounts, handle) = &self.0 {
+            // A row scoped table's rows are the checker's alone to hold.
+            let accounts = accounts.as_ref().filter(|_| !statement.scoped());
+            let own = accounts.map(|accounts| accounts.db(slug));
+            let on = match (own, statement.kind()) {
+                (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                // DDL, which the main account runs.
+                (Some(Some(_)), Kind::Truncate) => None,
+                (Some(Some(own)), _) => Some(own),
+                (None, Kind::Select) => Some(reader.clone()),
+                (None, _) => None,
+            };
+            if let Some(db) = on {
+                let ran = db.extension(statement, bounds);
+                return tokio::task::block_in_place(|| handle.block_on(ran));
+            }
         }
         let statement = statement.clone();
         let ran = self.ask(Box::new(move |write| {
@@ -1150,7 +1173,7 @@ impl hyscribe_ext::Site for Live {
     /// the table its `dbDelta()` made is there for it.
     fn columns(&self, table: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
         let table = table.to_string();
-        if let Through::Own(_, reader, handle) = &self.0 {
+        if let Through::Own(_, reader, _, handle) = &self.0 {
             let listed = reader.columns(&table);
             return tokio::task::block_in_place(|| handle.block_on(listed))
                 .map_err(|e| e.to_string());
@@ -1159,6 +1182,30 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { write.writer().columns(&table).await })
         }))
     }
+}
+
+/// Makes the extension `id`'s database account for what `tables` grants,
+/// with a new password, or drops the one it has where they grant nothing
+/// (ADR 0025).
+pub(crate) async fn account(
+    accounts: &Accounts,
+    id: &str,
+    tables: &hyscribe_ext::Tables,
+) -> Result<(), String> {
+    if tables.is_empty() {
+        return accounts.remove(id).await.map_err(failed);
+    }
+    let password = hyscribe_auth::generate_password(64, false);
+    let listed = |list: &BTreeSet<String>| list.iter().cloned().collect::<Vec<_>>();
+    let [own, read, write] = [&tables.own, &tables.read, &tables.write].map(listed);
+    let granted = hyscribe_db::Granted {
+        own: &own,
+        read: &read,
+        write: &write,
+        personal: tables.personal,
+    };
+    let granted = accounts.grant(id, password, granted);
+    granted.await.map_err(failed)
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -1221,7 +1268,12 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
         let live = Live(
-            Through::Own(site.writer.clone(), site.db.clone(), Handle::current()),
+            Through::Own(
+                site.writer.clone(),
+                site.db.clone(),
+                site.accounts.clone(),
+                Handle::current(),
+            ),
             Some(outbound),
             theme.clone(),
             fields.clone(),

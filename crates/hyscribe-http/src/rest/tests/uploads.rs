@@ -560,17 +560,8 @@ impl crate::uploads::UploadHooks for Locks {
 /// `sql` run on `wordpress_saves`.
 async fn run(sql: &str) {
     let db = super::writes::saves();
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&db.host)
-        .port(db.port)
-        .database(&db.name)
-        .username(&db.user)
-        .password(db.password.expose());
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
-        .execute(&mut conn)
-        .await
-        .unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
+    ran.await.unwrap();
 }
 
 /// The status and body `site` answers the case `line` by `login`.

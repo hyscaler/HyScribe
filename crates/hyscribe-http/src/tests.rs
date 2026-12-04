@@ -3549,6 +3549,7 @@ async fn the_stylesheet_option_picks_the_theme() {
             .execute(&mut conn)
             .await
             .unwrap();
+        saves_changed();
         site = site.reloaded().await.unwrap();
         assert_eq!(site.theme.slug(), served);
     }
@@ -3581,6 +3582,7 @@ async fn a_page_view_writes_the_default_fallback() {
         .password(db.password.expose());
     let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
     sqlx::query(delete).execute(&mut conn).await.unwrap();
+    saves_changed();
     let oracle = Some("http://127.0.0.1:8081".to_string());
     let site = Site::load(Db::connect(&db).await.unwrap(), oracle.clone(), oracle)
         .await
@@ -3641,12 +3643,14 @@ async fn edited_site_pages_match_php() {
         .execute(&mut conn)
         .await
         .unwrap();
+    saves_changed();
     let golden = include_str!("../tests/golden/pages-site-edits.tsv");
     assert_listed_pages("wordpress_saves", golden, None, "").await;
     assert_eq!(golden.lines().count(), 12);
     // Options without posts: the global styles post cannot be read.
     let broken = "CREATE TABLE broken_options AS SELECT * FROM wp_options";
     sqlx::raw_sql(broken).execute(&mut conn).await.unwrap();
+    saves_changed();
     let config = Database {
         prefix: hyscribe_config::Prefix::new("broken_").unwrap(),
         ..db
@@ -3654,6 +3658,7 @@ async fn edited_site_pages_match_php() {
     let site = Site::load(Db::connect(&config).await.unwrap(), None, None).await;
     let drop = "DROP TABLE broken_options";
     sqlx::raw_sql(drop).execute(&mut conn).await.unwrap();
+    saves_changed();
     assert!(site.is_err());
 }
 
@@ -3832,6 +3837,7 @@ async fn commenter_pages_match_php() {
         .execute(&mut conn)
         .await
         .unwrap();
+    saves_changed();
     let golden = include_str!("../tests/golden/pages-comments.tsv");
     assert_listed_pages("wordpress_saves", golden, None, "").await;
     assert_eq!(golden.lines().count(), 95);
@@ -3864,6 +3870,7 @@ async fn title_pages_match_php() {
         .execute(&mut conn)
         .await
         .unwrap();
+    saves_changed();
     let golden = include_str!("../tests/golden/pages-titles.tsv");
     assert_listed_pages("wordpress_saves", golden, None, "").await;
     assert_eq!(golden.lines().count(), 25);
@@ -3896,6 +3903,7 @@ async fn author_pages_match_php() {
         .execute(&mut conn)
         .await
         .unwrap();
+    saves_changed();
     let golden = include_str!("../tests/golden/pages-authors.tsv");
     let known = include_str!("../tests/golden/pages-authors-known.tsv");
     assert_listed_pages("wordpress_saves", golden, None, known).await;
@@ -4111,6 +4119,7 @@ async fn attachment_pages_match_php() {
             .execute(&mut conn)
             .await
             .unwrap();
+        saves_changed();
     }
     let golden = include_str!("../tests/golden/attachment-pages.tsv");
     // The audio player of this file needs MediaElement.js.
@@ -4136,6 +4145,7 @@ async fn attachment_pages_match_php() {
             .execute(&mut conn)
             .await
             .unwrap();
+        saves_changed();
     }
     let config = Database {
         prefix: hyscribe_config::Prefix::new("broken_").unwrap(),
@@ -4152,6 +4162,7 @@ async fn attachment_pages_match_php() {
             .execute(&mut conn)
             .await
             .unwrap();
+        saves_changed();
     }
     assert_eq!(
         reply.expect("the site loads").status,
@@ -4186,6 +4197,7 @@ async fn duotone_pages_match_php() {
         .execute(&mut conn)
         .await
         .unwrap();
+    saves_changed();
     let golden = include_str!("../tests/golden/duotone-pages.tsv");
     assert_listed_pages("wordpress_saves", golden, None, "").await;
     assert_eq!(golden.lines().count(), 2);
@@ -4286,5 +4298,17 @@ async fn author_archives_off_answer_404() {
             assert_eq!(reply.headers, first.headers, "{form}");
             assert_eq!(reply.body, first.body, "{form}");
         }
+    }
+}
+
+/// Empties the object cache of `wordpress_saves`, under each prefix the
+/// tests write to by SQL, as an operator flushes after such a write.
+fn saves_changed() {
+    for prefix in ["wp_", "broken_"] {
+        hyscribe_db::cache::flush(&Database {
+            name: "wordpress_saves".into(),
+            prefix: hyscribe_config::Prefix::new(prefix).unwrap(),
+            ..hyscribe_testkit::fixture_database()
+        });
     }
 }

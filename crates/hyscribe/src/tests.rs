@@ -1962,3 +1962,21 @@ fn registry_flags_are_read() {
     .allow(false);
     assert!(!(none.downgrade || none.new_grants || none.replace_local));
 }
+
+#[test]
+fn server_env_leaves_out_the_allocator_options() {
+    let env: HashMap<String, String> = [
+        ("DB_HOST", "db"),
+        ("MIMALLOC_VERBOSE", "1"),
+        ("mimalloc_show_stats", "1"),
+        ("MIMALLOC", "kept"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let mut kept = server_env(&env);
+    kept.sort();
+    let names: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(names, ["DB_HOST", "MIMALLOC"]);
+    assert_eq!(kept[0].1, "db");
+}

@@ -37,7 +37,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 gh attestation verify hyscribe-latest-linux-amd64.tar.gz --repo hyscaler/HyScribe
 ```
 
-`sha256sum` must print `OK` for the archive, and `gh` must find an attestation made by the repository's release workflow. To build the archive from source instead, run `scripts/package.sh x86_64-unknown-linux-musl dist` (it needs the Rust target and clang).
+`sha256sum` must print `OK` for the archive, and `gh` must find an attestation made by the repository's release workflow. To build the archive from source instead, run `scripts/package.sh x86_64-unknown-linux-musl dist` (it needs the Rust target, clang and musl's headers, Debian's `musl-dev`).
 
 ## Extract
 

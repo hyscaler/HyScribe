@@ -4,6 +4,11 @@
 
 use std::process::ExitCode;
 
+/// musl's own allocator serializes the threads (ADR 0028).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)

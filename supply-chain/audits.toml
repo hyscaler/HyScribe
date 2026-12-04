@@ -151,11 +151,23 @@ criteria = "safe-to-deploy"
 delta = "0.11.23 -> 0.11.24"
 notes = "The RUSTSEC-2026-0565 fix: SMTP replies are read line by line into a buffer capped at MAX_RESPONSE_BYTES (100,000) through a new ResponseParser, so a line that never ends cannot take memory without bound. Also: bytes already buffered after the STARTTLS reply end the connection instead of being read as if they came over TLS; DATA and the message end must get replies of the expected class; NOOP needs a 250; an opt-in for partially rejected recipients (off by default). Still #![forbid(unsafe_code)]; no build script, proc macros, or new filesystem, process or environment access; dependency changes are only minimum version bumps of existing ones."
 
+[[audits.libmimalloc-sys]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+version = "0.1.49"
+notes = "c_src/mimalloc/v3 is identical to microsoft/mimalloc v3.3.2 (30b2d9d8) and c_src/mimalloc/v2 to v2.3.2 (02a2f5df), apart from the directories the manifest excludes (diff -r against the upstream tags). Reviewed build.rs, src/lib.rs and the vendored Microsoft mimalloc v3 C that build.rs compiles (one unit, c_src/mimalloc/v3/src/static.c, as C++17 on MSVC). The build script runs only the C compiler through cc, reads only Cargo's variables, writes only a one line include wrapper into OUT_DIR on MSVC, and fetches nothing. It sets MI_DEBUG=0 and, in release, NDEBUG and MI_BUILD_RELEASE; the secure feature HyScribe enables sets MI_SECURE=4 (guard pages, encoded free lists, double free detection); MI_MALLOC_OVERRIDE stays unset, so alloc-override.c compiles to nothing and malloc() is not replaced. The C reads MIMALLOC_ options from the environment at start, reads /proc/sys/vm/overcommit_memory and the transparent huge page setting under /sys, probes NUMA nodes with access(), takes randomness for free list placement from getrandom (falling back to /dev/urandom), CCRandomGenerateBytes or BCryptGenRandom, and prints to stderr only when an option asks for it. Its system calls are memory mapping, madvise, mprotect, prctl (huge pages and naming its mappings), mbind, getcpu and the file reads above; on Windows it loads only system DLLs and asks for the lock memory privilege only when large pages are requested. No networking, process spawning or code loading. Overflow checks cover the size products and the aligned paths. The v2 tree, CMake, Docker and CI files are packaged but never built. The Rust code is extern declarations only. MIT, as is the vendored C."
+
 [[audits.memfd]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"
 criteria = "safe-to-deploy"
 delta = "0.6.5 -> 0.6.6"
 notes = "Packaging only: the CI workflow, the order of Cargo.toml's metadata tables and the version. No change to any Rust source, build script or dependency."
+
+[[audits.mimalloc]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+version = "0.1.52"
+notes = "A no_std wrapper whose only unsafe code is its GlobalAlloc implementation: alloc, alloc_zeroed and realloc call mi_malloc_aligned, mi_zalloc_aligned and mi_realloc_aligned with the layout's size and alignment (realloc keeps the old alignment, as the contract asks), and dealloc calls mi_free. The extended module is behind a feature that is off; the secure feature only passes through to libmimalloc-sys. No build script, filesystem, network, process or environment access. MIT."
 
 [[audits.mutate_once]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"

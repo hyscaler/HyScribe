@@ -789,6 +789,15 @@ fn outbound_line(client: Option<&hyscribe_fetch::Client>) -> &'static str {
     }
 }
 
+/// The server's environment: the caller's without mimalloc's `MIMALLOC_*`
+/// options, which mimalloc reads in any case (ADR 0028).
+fn server_env(env: &HashMap<String, String>) -> Vec<(String, String)> {
+    env.iter()
+        .filter(|(k, _)| !k.to_ascii_uppercase().starts_with("MIMALLOC_"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 fn failed(context: String) -> impl FnOnce(std::io::Error) -> String {
     move |err| format!("{context}: {err}")
 }
@@ -805,11 +814,7 @@ fn service(
         let spawn = Spawn {
             program: site.server.0.clone(),
             args: site.server.1.clone(),
-            env: site
-                .env
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            env: server_env(site.env),
         };
         let started = hyscribe_service::start(paths, &spawn, START_TIMEOUT).map_err(error)?;
         let mut text = format!("{started}\nlogs: {}\n", paths.log_file().display());

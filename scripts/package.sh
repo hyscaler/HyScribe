@@ -10,7 +10,8 @@
 # and its alias. The build is reproducible: same commit, same
 # toolchains, same bytes. Needs the Rust target and clang: `ring` (rustls's
 # crypto provider, ADR 0019) compiles C and assembly, and clang builds it
-# for either Linux target without a musl cross toolchain, and for either
+# for either Linux target without a musl cross toolchain (with musl's
+# headers, Debian's musl-dev, for the C that includes them), and for either
 # macOS target with Xcode's command line tools. CC_<target> and AR_<target>
 # override the choice. The macOS targets are built on macOS only, and need
 # GNU tar (Homebrew's gnu-tar, as gtar) for an archive with the same layout
@@ -26,7 +27,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 
 os=linux
 case "$target" in
-  x86_64-unknown-linux-musl) arch=amd64 ;;
+  x86_64-unknown-linux-musl) arch=amd64; musl=/usr/include/x86_64-linux-musl ;;
   aarch64-apple-darwin | x86_64-apple-darwin)
     os=darwin
     if [ "$target" = x86_64-apple-darwin ]; then arch=amd64; else arch=arm64; fi
@@ -51,12 +52,7 @@ case "$target" in
     # ring's objects are static and need no C library, so Rust's own linker
     # cross-links them with Rust's bundled musl.
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-    # wasmtime's C helpers include the C library's headers: musl's own for
-    # arm64 (Debian's musl-dev:arm64), not the host's glibc ones.
     musl=/usr/include/aarch64-linux-musl
-    if [ -z "${CFLAGS_aarch64_unknown_linux_musl:-}" ] && [ -d "$musl" ]; then
-      export CFLAGS_aarch64_unknown_linux_musl="-nostdinc -isystem $musl -isystem $(clang -print-resource-dir)/include"
-    fi
     ;;
   *) echo "unsupported target: $target" >&2; exit 2 ;;
 esac
@@ -71,6 +67,18 @@ if [ "$os" != windows ]; then
     echo "${!cc_var} not found: install clang, or set $cc_var to a C compiler for $target" >&2
     exit 2
   fi
+fi
+
+# wasmtime's C helpers and mimalloc (ADR 0028) include the C library's
+# headers: musl's own (Debian's musl-dev, musl-dev:arm64 for arm64), not
+# the host's glibc ones, whose fortified calls musl does not have.
+if [ "$os" = linux ]; then
+  if [ ! -d "$musl" ]; then
+    echo "$musl not found: install musl's headers for $target (Debian's musl-dev)" >&2
+    exit 2
+  fi
+  cflags_var="CFLAGS_$var"
+  export "$cflags_var=${!cflags_var:--nostdinc -isystem $musl -isystem $("${!cc_var}" -print-resource-dir)/include}"
 fi
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)"

@@ -1360,6 +1360,7 @@ dependencies = [
  "blake2",
  "crc32fast",
  "hyscribe-config",
+ "hyscribe-db",
  "hyscribe-model",
  "hyscribe-phpser",
  "miniz_oxide",

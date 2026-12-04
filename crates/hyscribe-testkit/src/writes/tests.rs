@@ -2,20 +2,36 @@
 
 use super::*;
 
+/// The number of changes the object cache of `db`'s site hears from now on.
+async fn heard(db: &hyscribe_config::Database) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let kept = std::sync::Arc::clone(&count);
+    let site = hyscribe_db::Db::connect(db).await.unwrap();
+    site.on_change(Box::new(move |changes| {
+        assert_eq!(*changes, hyscribe_db::cache::Changes::everything());
+        kept.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+    count
+}
+
 /// The scratch database loads, and a database that cannot take the
-/// fixture, or cannot be reached, is an error.
+/// fixture, or cannot be reached, is an error. Each load, even one that
+/// fails part way, empties the object cache of its database.
 #[tokio::test]
 async fn the_default_install_loads_afresh() {
     let saves = hyscribe_config::Database {
         name: "wordpress_saves".into(),
         ..crate::fixture_database()
     };
+    let loads = heard(&saves).await;
     load_default_install(&saves).await.unwrap();
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 1);
     let read_only = hyscribe_config::Database {
         user: "wordpress_read".into(),
         name: "wordpress".into(),
         ..saves.clone()
     };
+    let refused = heard(&read_only).await;
     assert!(load_default_install(&read_only).await.is_err());
     let closed = hyscribe_config::Database {
         port: 1,
@@ -32,6 +48,8 @@ async fn the_default_install_loads_afresh() {
     point_feeds_at_test_site(&saves).await.unwrap();
     assert!(point_feeds_at_test_site(&read_only).await.is_err());
     assert!(point_feeds_at_test_site(&closed).await.is_err());
+    assert_eq!(loads.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(refused.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
 
 async fn run(conn: &mut MySqlConnection, sql: &'static str) -> Result<(), String> {

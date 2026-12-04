@@ -177,8 +177,15 @@ impl Installer {
         self.undo().await
     }
 
-    /// Drops the tables this installer made, last first, after a failure.
+    /// Drops the tables this installer made, last first, after a failure;
+    /// the site's cache forgets everything, as rows may be gone.
     pub async fn undo(&mut self) -> Result<(), DbError> {
+        let dropped = self.drop_created().await;
+        self.site.changed(&crate::cache::Changes::everything());
+        dropped
+    }
+
+    async fn drop_created(&mut self) -> Result<(), DbError> {
         // A table stays noted until it is dropped, so a drop that fails can
         // be tried again.
         while let Some(table) = self.created.last().cloned() {

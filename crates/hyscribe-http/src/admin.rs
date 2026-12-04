@@ -481,6 +481,9 @@ fn extension_screen(
         let message = format!("Cannot load {slug}.");
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
+    if let Some(answered) = loaded(admin, &running.request, &hook) {
+        return Some(answered);
+    }
     let groups = running
         .request
         .settings()
@@ -495,6 +498,24 @@ fn extension_screen(
     let titles = (page.page_title.as_str(), printed.as_slice());
     let page = extension_page(admin, (&pagenow, &slug, &hook), titles, request);
     Some(served(admin, Answer::from_page(page)))
+}
+
+/// `do_action( "load-{$page_hook}" )` before an extension's page prints
+/// (SDK 0.8): its `wp_die()` or `wp_safe_redirect()` ends the request there.
+fn loaded(admin: &Admin, request: &hyscribe_ext::Request, hook: &str) -> Option<Response> {
+    let load = format!("load-{hook}");
+    tokio::task::block_in_place(|| request.action(&load, &[]));
+    let answer = request.answer()?;
+    let hyscribe_ext::Answer::Died(message, title, status) = answer else {
+        return crate::front::response(admin.site, answer, nocache());
+    };
+    let title = match title.is_empty() {
+        true => "HyScribe &rsaquo; Error",
+        false => &title,
+    };
+    let body = hyscribe_admin::die::page(admin.reads.public(), title, &message);
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    Some(response(status, screen_headers(), body))
 }
 
 /// An extension's admin page as the menu adds it.

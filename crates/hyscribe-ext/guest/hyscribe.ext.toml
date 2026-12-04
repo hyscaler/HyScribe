@@ -30,6 +30,7 @@ actions = [
   "wp_enqueue_scripts", "admin_enqueue_scripts", "admin_head", "admin_notices", "all_admin_notices",
   "admin_footer", "wp_ajax_ext_ping", "wp_ajax_nopriv_ext_ping", "wp_ajax_ext_echo",
   "wp_ajax_nopriv_ext_echo", "wp_ajax_ext_nonce", "wp_ajax_ext_die",
+  "load-toplevel_page_hyscribe-test-top",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -70,7 +71,7 @@ site = ["ext_site*"]
 
 [roles]
 names = ["ext_manager", "ext_fail"]
-capabilities = ["ext_cap", "read"]
+capabilities = ["ext_cap", "ext_edit", "ext_manage", "read", "view_site_health_checks"]
 
 [http]
 hosts = ["api.test", "redirect.test"]

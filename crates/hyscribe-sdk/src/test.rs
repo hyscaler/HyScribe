@@ -187,6 +187,8 @@ pub struct State {
     pub user: u64,
     /// The current user's capabilities.
     pub caps: BTreeSet<String>,
+    /// `map_meta_cap`: each own capability and what it maps to.
+    pub meta_caps: BTreeMap<String, Vec<String>>,
     /// Transients by site flag and name: value and expiration.
     pub transients: BTreeMap<(bool, String), (Value, i64)>,
     /// Roles: display name and capabilities.
@@ -293,7 +295,7 @@ pub struct State {
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,
 }
 
-/// A front end request's answer (`rewrite`).
+/// A request's answer (`rewrite`, and an admin page's `wp_die()`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// `respond`: status, headers and body.
@@ -302,6 +304,8 @@ pub enum Answer {
     Redirect(String, u16, String),
     /// `set-404`.
     NotFound,
+    /// `admin.wp-die`: message, title and status.
+    Died(String, String, u16),
 }
 
 /// `register_setting()`.

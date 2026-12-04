@@ -538,6 +538,15 @@ pub mod auth {
     pub fn verify_nonce(nonce: &str, action: &str) -> u8 {
         wit::verify_nonce(nonce, action)
     }
+
+    /// A `map_meta_cap` filter mapping `capability`, one of the plugin's
+    /// own under `[roles] capabilities`, to `caps`, core capabilities, wherever WordPress checks
+    /// it, as Contact Form 7 maps `wpcf7_edit_contact_form` (SDK 0.8). In
+    /// `init` only.
+    pub fn map_meta_cap(capability: &str, caps: &[&str]) -> Result<(), crate::SdkError> {
+        let caps: alloc::vec::Vec<String> = caps.iter().map(|cap| String::from(*cap)).collect();
+        wit::map_meta_cap(capability, &caps)
+    }
 }
 
 /// `__()`, `_x()`, `_n()` and `_nx()` in the extension's text domain.
@@ -643,6 +652,18 @@ pub mod roles {
     /// `get_role( $role )->remove_cap( $cap )`: false for no such role.
     pub fn remove_cap(role: &str, cap: &str) -> Result<bool, SdkError> {
         wit::remove_cap(role, cap)
+    }
+
+    /// `add_role( $role, $display_name, get_role( $from )->capabilities )`
+    /// (SDK 0.8): false when the role exists or `from` does not.
+    pub fn add_from(role: &str, display_name: &str, from: &str) -> Result<bool, SdkError> {
+        wit::add_from(role, display_name, from)
+    }
+
+    /// Each capability of its own role `role` that `from` holds too set to
+    /// `from`'s value (SDK 0.8), as Yoast SEO brings its roles in line.
+    pub fn sync(role: &str, from: &str) -> Result<bool, SdkError> {
+        wit::sync(role, from)
     }
 }
 
@@ -1101,6 +1122,20 @@ pub mod admin {
     /// `settings_fields( $option_group )`: the hidden fields its form sends.
     pub fn settings_fields(option_group: &str) -> Result<Vec<u8>, SdkError> {
         wit::settings_fields(option_group)
+    }
+
+    /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
+    /// `load-{$page_hook}` action of one of its pages (SDK 0.8): core's
+    /// error page, `message` markup, `title` core's when empty.
+    pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
+        wit::wp_die(message, title, status)
+    }
+
+    /// `wp_safe_redirect( $location, $status )` and `exit` in a
+    /// `load-{$page_hook}` action of one of its pages (SDK 0.8): a location
+    /// off the site's host goes to the admin.
+    pub fn wp_safe_redirect(location: &str, status: u16) -> Result<(), SdkError> {
+        crate::sys::rewrite::redirect(location, status, "WordPress")
     }
 
     /// `do_settings_sections( $page )`: the host's markup, the plugin's

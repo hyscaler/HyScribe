@@ -136,6 +136,77 @@ const CORE_ROLES: [&str; 5] = [
     "subscriber",
 ];
 
+/// WordPress's own capabilities: those its roles hold, then those core's
+/// `user_has_cap` filters grant. The `level_*` ones are its own too.
+const CORE_CAPABILITIES: [&str; 57] = [
+    "switch_themes",
+    "edit_themes",
+    "activate_plugins",
+    "edit_plugins",
+    "edit_users",
+    "edit_files",
+    "manage_options",
+    "moderate_comments",
+    "manage_categories",
+    "manage_links",
+    "upload_files",
+    "import",
+    "unfiltered_html",
+    "edit_posts",
+    "edit_others_posts",
+    "edit_published_posts",
+    "publish_posts",
+    "edit_pages",
+    "read",
+    "edit_others_pages",
+    "edit_published_pages",
+    "publish_pages",
+    "delete_pages",
+    "delete_others_pages",
+    "delete_published_pages",
+    "delete_posts",
+    "delete_others_posts",
+    "delete_published_posts",
+    "delete_private_posts",
+    "edit_private_posts",
+    "read_private_posts",
+    "delete_private_pages",
+    "edit_private_pages",
+    "read_private_pages",
+    "delete_users",
+    "create_users",
+    "unfiltered_upload",
+    "edit_dashboard",
+    "update_plugins",
+    "delete_plugins",
+    "install_plugins",
+    "update_themes",
+    "install_themes",
+    "update_core",
+    "list_users",
+    "remove_users",
+    "promote_users",
+    "edit_theme_options",
+    "delete_themes",
+    "export",
+    "install_languages",
+    "resume_plugins",
+    "resume_themes",
+    "view_site_health_checks",
+    "exist",
+    "do_not_allow",
+    "customize",
+];
+
+/// The core capabilities an extension may give the roles it adds: they
+/// only read, and write or manage nothing.
+pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
+
+/// Whether `cap` is one of WordPress's own capabilities.
+pub(crate) fn core_capability(cap: &str) -> bool {
+    CORE_CAPABILITIES.contains(&cap) || cap.starts_with("level_")
+}
+
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
 /// request before its checks or replace what they, an upload's or a save's
@@ -340,6 +411,15 @@ impl Grants {
                 "{role} is WordPress's own role: [roles] names its own"
             ));
         }
+        if self.capabilities.contains("*") {
+            return Err("a capability grant names its capabilities or their prefix".into());
+        }
+        let core = |cap: &&String| core_capability(cap) && !ROLE_ALLOWLIST.contains(&cap.as_str());
+        if let Some(cap) = self.capabilities.iter().find(core) {
+            return Err(format!(
+                "{cap} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ));
+        }
         // The option names' collation ignores case, accents, control
         // characters and trailing spaces: only case is left to compare.
         let plain = |name: &&String| {
@@ -458,9 +538,29 @@ impl Grants {
         })
     }
 
+    /// Whether `cap` is the extension's own: under `[roles] capabilities`
+    /// by name or by its prefix (`wpcf7_*`), and not one of WordPress's.
+    pub(crate) fn own_capability(&self, cap: &str) -> bool {
+        named(&self.capabilities, cap) && !core_capability(cap)
+    }
+
+    /// `cap` given to or taken from `role`: its own capabilities on any
+    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names.
+    pub(crate) fn role_capability(&self, role: &str, cap: &str) -> Result<(), String> {
+        let allowed = ROLE_ALLOWLIST.contains(&cap) && self.roles.contains(role);
+        allow(
+            self.own_capability(cap) || allowed && self.capabilities.contains(cap),
+            || {
+                format!(
+                    "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+                )
+            },
+        )
+    }
+
     /// The capability `name`, to give or take from a role.
     pub(crate) fn capability(&self, name: &str) -> Result<(), String> {
-        allow(self.capabilities.contains(name), || {
+        allow(named(&self.capabilities, name), || {
             format!("capability {name} is not in the manifest")
         })
     }

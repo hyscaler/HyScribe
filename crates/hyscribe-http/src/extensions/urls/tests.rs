@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::Arc;
+
 use super::*;
 
 fn text(s: &str) -> Value {
@@ -85,4 +87,52 @@ async fn urls_follow_the_site_s_address() {
         "https://a.test/wp/hs-login?action=lostpassword"
     );
     assert_eq!(answer(&site, "get_bloginfo", &[]), Err(UNSERVED));
+}
+
+/// `wp_upload_dir()` names HyScribe's uploads folder, by the month asked or
+/// the site's own, or none without year and month folders; a site with no
+/// uploads folder or a folder of its own is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_upload_dir_is_the_uploads_folder() {
+    use hyscribe_config::ImageLimits;
+    let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
+    assert_eq!(answer(&site, "wp_upload_dir", &[]), Err(UNSERVED));
+    let dir = std::path::PathBuf::from("/srv/hyscribe/uploads");
+    let mut site = site.with_uploads(crate::Uploads::new(dir, 1, ImageLimits::default()));
+    let dir = |asked: &[Value], site: &Site| {
+        let answer = answer(site, "wp_upload_dir", asked).unwrap();
+        let entries = answer.as_array().unwrap().to_vec();
+        entries
+            .into_iter()
+            .map(|(key, value)| match value {
+                Value::Bool(false) => format!("{}=false", key.to_php_string().escape_ascii()),
+                value => format!(
+                    "{}={}",
+                    key.to_php_string().escape_ascii(),
+                    value.to_php_string().escape_ascii()
+                ),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(
+        dir(&[text("2026/05"), Value::Bool(false)], &site),
+        "path=/srv/hyscribe/uploads/2026/05 url=http://127.0.0.1:8081/wp-content/uploads/2026/05 \
+         subdir=/2026/05 basedir=/srv/hyscribe/uploads \
+         baseurl=http://127.0.0.1:8081/wp-content/uploads error=false"
+    );
+    assert!(dir(&[text("20")], &site).contains(" subdir=/20/ "));
+    let now = format_unix("/Y/m", crate::now(), site.zone());
+    assert!(dir(&[Value::Null], &site).contains(&format!(" subdir={now} ")));
+    site.options
+        .insert("uploads_use_yearmonth_folders".into(), Vec::new());
+    assert!(dir(&[text("2026/05")], &site).starts_with("path=/srv/hyscribe/uploads url="));
+    site.options
+        .insert("upload_path".into(), b" wp-content/uploads ".to_vec());
+    assert!(answer(&site, "wp_upload_dir", &[]).is_ok());
+    site.options.insert("upload_url_path".into(), b"x".to_vec());
+    assert_eq!(answer(&site, "wp_upload_dir", &[]), Err(UNSERVED));
+    site.options.insert("upload_url_path".into(), Vec::new());
+    site.options.insert("upload_path".into(), b"files".to_vec());
+    assert_eq!(answer(&site, "wp_upload_dir", &[]), Err(UNSERVED));
 }

@@ -323,6 +323,12 @@ pub trait Site: Send + Sync {
         display_name: &str,
         caps: &[(String, bool)],
     ) -> Result<bool, String>;
+    /// `add_role( $role, $display_name, get_role( $from )->capabilities )`,
+    /// the capabilities as stored: false when it exists or `from` does not.
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String>;
+    /// Each capability `role` holds that `from` holds too given `from`'s
+    /// value: false for either missing.
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String>;
     /// `remove_role( $role )`: false for no such role.
     fn remove_role(&self, role: &str) -> Result<bool, String>;
     /// `WP_Role::add_cap( $cap, $grant )`, or `remove_cap( $cap )` without a

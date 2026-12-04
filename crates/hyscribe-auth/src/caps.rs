@@ -243,6 +243,11 @@ impl User {
         let numeric = Value::String(cap.as_bytes().to_vec()).is_numeric();
         let cap = if numeric { level.as_str() } else { cap };
         let caps = map_meta_cap(data, self, cap, args);
+        let user_id = i64::try_from(self.id).unwrap_or(0);
+        let given = args.iter().zip(0..);
+        let given = Value::Array(given.map(|(arg, n)| (Key::Int(n), arg.clone())).collect());
+        let filtered: [&dyn std::any::Any; 3] = [&cap.to_string(), &user_id, &given];
+        let caps = hyscribe_model::hooks::apply_filters("map_meta_cap", caps, &filtered);
         let mut allcaps = self.allcaps.clone();
         let granted = |allcaps: &[(Key, Value)], name: &str| {
             allcaps

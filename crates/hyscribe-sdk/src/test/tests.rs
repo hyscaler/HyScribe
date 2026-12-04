@@ -520,6 +520,16 @@ fn users_translations_roles_and_requests() {
     });
     assert_eq!(auth::current_user(), 3);
     assert!(auth::can("edit_posts", &[Value::Int(1)]));
+    assert!(auth::map_meta_cap("ext_edit", &["edit_posts"]).is_err());
+    host.state(|state| state.registering = true);
+    assert_eq!(auth::map_meta_cap("ext_edit", &["edit_posts"]), Ok(()));
+    assert_eq!(
+        auth::map_meta_cap("ext_manage", &["manage_options"]),
+        Ok(())
+    );
+    host.state(|state| state.registering = false);
+    assert!(auth::can("ext_edit", &[]));
+    assert!(!auth::can("ext_manage", &[]));
     assert_eq!(auth::create_nonce("save"), "nonce-save");
     assert_eq!(auth::verify_nonce("nonce-save", "save"), 1);
     assert_eq!(auth::verify_nonce("nonce-x", "save"), 0);
@@ -543,6 +553,19 @@ fn users_translations_roles_and_requests() {
     assert_eq!(roles::get("demo"), Ok(Some(vec![("edit".into(), true)])));
     assert_eq!(roles::add_cap("none", "read", true), Ok(false));
     assert_eq!(roles::remove_cap("none", "read"), Ok(false));
+    assert_eq!(roles::add_from("copy", "Copy", "demo"), Ok(true));
+    assert_eq!(roles::add_from("copy", "Again", "demo"), Ok(false));
+    assert_eq!(roles::add_from("other", "Other", "none"), Ok(false));
+    assert_eq!(roles::get("other"), Ok(None));
+    assert_eq!(roles::add_cap("copy", "edit", false), Ok(true));
+    assert_eq!(roles::add_cap("copy", "own", true), Ok(true));
+    assert_eq!(roles::sync("copy", "demo"), Ok(true));
+    assert_eq!(
+        roles::get("copy"),
+        Ok(Some(vec![("edit".into(), true), ("own".into(), true)]))
+    );
+    assert_eq!(roles::sync("copy", "none"), Ok(false));
+    assert_eq!(roles::sync("none", "demo"), Ok(false));
     assert_eq!(roles::remove("demo"), Ok(true));
     assert_eq!(roles::remove("demo"), Ok(false));
     let answer: Response = (200, vec![("x".into(), b"1".to_vec())], b"ok".to_vec());
@@ -1010,6 +1033,12 @@ fn admin_pages_and_settings() {
     );
     assert_eq!(admin::settings_fields("demo"), Ok(b"<input>".to_vec()));
     assert_eq!(admin::settings_fields("other"), Ok(Vec::new()));
+    assert_eq!(admin::wp_die("<p>No.</p>", "Stop", 403), Ok(()));
+    let died = Answer::Died("<p>No.</p>".into(), "Stop".into(), 403);
+    host.state(|state| assert_eq!(state.answer, Some(died)));
+    assert_eq!(admin::wp_safe_redirect("/x", 301), Ok(()));
+    let away = Answer::Redirect("/x".into(), 301, "WordPress".into());
+    host.state(|state| assert_eq!(state.answer, Some(away)));
     assert!(admin::SUBMIT_BUTTON.contains("value=\"Save Changes\"  />"));
 }
 
@@ -1361,6 +1390,8 @@ fn urls_are_the_host_s() {
         ("wp_login_url[Text(\"/\"), Bool(true)]", "l"),
         ("wp_registration_url", "rg"),
         ("wp_lostpassword_url[Text(\"\")]", "lp"),
+        ("wp_upload_dir[Text(\"2026/05\")]", "u"),
+        ("wp_upload_dir[Null]", "n"),
     ];
     host.state(|state| {
         let held = held.map(|(name, url)| (name.to_string(), text(url)));
@@ -1384,6 +1415,8 @@ fn urls_are_the_host_s() {
         urls::wp_login_url("/", true),
         urls::wp_registration_url(),
         urls::wp_lostpassword_url(""),
+        crate::format::text(urls::wp_upload_dir(Some("2026/05"))),
+        crate::format::text(urls::wp_upload_dir(None)),
     ];
     let expected = held.map(|(_, url)| Ok(url.to_string()));
     assert_eq!(answers, expected);

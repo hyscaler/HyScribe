@@ -107,3 +107,10 @@ pub fn wp_registration_url() -> Result<String, SdkError> {
 pub fn wp_lostpassword_url(redirect: &str) -> Result<String, SdkError> {
     text("wp_lostpassword_url", &[Value::from(redirect)])
 }
+
+/// `wp_upload_dir( $time )` as JSON: `path`, `url`, `subdir`, `basedir`,
+/// `baseurl` and `error`, in the host's uploads folder; `time` is `yyyy/mm`,
+/// none for now. No folder is made and `upload_dir` is not filtered.
+pub fn wp_upload_dir(time: Option<&str>) -> Result<Value, SdkError> {
+    context::get("wp_upload_dir", &[time.map_or(Value::Null, Value::from)])
+}

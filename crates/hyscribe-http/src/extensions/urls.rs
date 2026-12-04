@@ -5,14 +5,16 @@
 //! under hs-admin's and the login screen's paths, each with its filter.
 
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_phpser::{Value, add_query_arg, is_empty_string, urlencode};
+use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, php_trim, urlencode};
+use hyscribe_render::attachment::upload_baseurl;
+use hyscribe_render::date::format_unix;
 use hyscribe_render::link::rest_url;
 
 use super::UNSERVED;
 use crate::Site;
 
 /// The `context.get` names answered here.
-pub(super) const NAMES: [&str; 16] = [
+pub(super) const NAMES: [&str; 17] = [
     "site_url",
     "network_site_url",
     "home_url",
@@ -29,6 +31,7 @@ pub(super) const NAMES: [&str; 16] = [
     "wp_lostpassword_url",
     "plugins_url",
     "plugin_dir_url",
+    "wp_upload_dir",
 ];
 
 /// `$path && is_string( $path )`: the path a URL gains, none otherwise.
@@ -220,8 +223,51 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
                 _ => url,
             }
         }
+        "wp_upload_dir" => upload_dir(site, &given(args, 0))?,
         _ => return Err(UNSERVED),
     })
+}
+
+/// `wp_upload_dir( $time )` in HyScribe's uploads folder, never outside it:
+/// the default folder only, no folder made and its `upload_dir` filter not fired.
+fn upload_dir(site: &Site, time: &Value) -> Result<Value, &'static str> {
+    let uploads = site.uploads.as_ref().ok_or(UNSERVED)?;
+    let option = |name: &str| site.raw_option(name).to_vec();
+    let path = option("upload_path");
+    let path = php_trim(&path);
+    let default = is_empty_string(path) || path == b"wp-content/uploads";
+    if !default || !is_empty_string(&option("upload_url_path")) {
+        return Err(UNSERVED);
+    }
+    let subdir = match is_empty_string(&option("uploads_use_yearmonth_folders")) {
+        true => Vec::new(),
+        false => {
+            let time = match time.is_empty() {
+                true => format_unix("Y-m-d H:i:s", crate::now(), site.zone()).into_bytes(),
+                false => time.to_php_string(),
+            };
+            let part = |range: std::ops::Range<usize>| {
+                time.get(range.start..range.end.min(time.len()))
+                    .unwrap_or_default()
+            };
+            [&b"/"[..], part(0..4), b"/", part(5..7)].concat()
+        }
+    };
+    let basedir = uploads.dir().to_string_lossy().into_owned().into_bytes();
+    let baseurl = upload_baseurl(&option);
+    let entries = [
+        ("path", [&basedir[..], &subdir].concat()),
+        ("url", [&baseurl[..], &subdir].concat()),
+        ("subdir", subdir.clone()),
+        ("basedir", basedir),
+        ("baseurl", baseurl),
+    ];
+    let mut entries: Vec<(Key, Value)> = entries
+        .into_iter()
+        .map(|(key, value)| (Key::String(key.into()), Value::String(value)))
+        .collect();
+    entries.push((Key::String(b"error".to_vec()), Value::Bool(false)));
+    Ok(Value::Array(entries))
 }
 
 #[cfg(test)]

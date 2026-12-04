@@ -135,6 +135,7 @@ hyscribe_sdk::callbacks! {
         BasicsRoute => basics_route,
         AdminEnqueue => admin_enqueue,
         AdminHead => admin_head,
+        Load => load_page,
         AdminNotices => admin_notices,
         AllAdminNotices => all_admin_notices,
         AdminFooter => admin_footer,
@@ -592,6 +593,23 @@ fn admin_enqueue(_: Vec<Value>) -> Answer {
 /// Prints `markup` while the admin hooks are on.
 fn admin_print(markup: String) -> Answer {
     Ok(if admin_on() { Value::Text(markup) } else { Value::Null })
+}
+
+/// Its top level page's `load-{$page_hook}` (SDK 0.8): `wp_die()` or
+/// `wp_safe_redirect()` while `ext_hooks` asks for one.
+fn load_page(_: Vec<Value>) -> Answer {
+    let answered = match switched().as_deref() {
+        Some("die") => admin::wp_die("<p>Not <em>now</em>.</p>", "Stopped", 403),
+        Some("die-plain") => admin::wp_die("Plain.", "", 500),
+        Some("redirect") => {
+            let to = urls::admin_url("options-general.php?page=hyscribe-test", None).map_err(why)?;
+            admin::wp_safe_redirect(&to, 302)
+        }
+        Some("away") => admin::wp_safe_redirect("https://evil.test/x", 301),
+        _ => Ok(()),
+    };
+    answered.map_err(why)?;
+    Ok(Value::Null)
 }
 
 fn admin_head(_: Vec<Value>) -> Answer {
@@ -1156,6 +1174,8 @@ fn basics_route(args: Vec<Value>) -> Answer {
         "context" => basic_context(),
         "site" => basic_site(),
         "users" => basic_users(),
+        "caps" => basic_caps(),
+        "uploads" => basic_uploads(),
         _ => return Ok(rest::error("ext_part", "No such part.", 404)),
     };
     let mut answered = Vec::new();
@@ -1280,6 +1300,27 @@ fn basic_users() -> Basics {
         ("rand", hyscribe_sdk::users::wp_rand(5, 5).map(|n| n.to_string())),
         ("drawn", drawn),
     ]
+}
+
+fn basic_caps() -> Basics {
+    let can = |cap: &str, args: &[Value]| Ok(auth::can(cap, args).to_string());
+    vec![
+        ("ext_edit", can("ext_edit", &[])),
+        ("ext_manage", can("ext_manage", &[])),
+        ("ext_cap", can("ext_cap", &[])),
+        ("ext_edit_1", can("ext_edit", &[Value::Int(1)])),
+        ("edit_posts", can("edit_posts", &[])),
+    ]
+}
+
+/// What `wp_upload_dir()` answers for a month.
+fn basic_uploads() -> Basics {
+    let dir = match urls::wp_upload_dir(Some("2026/05")) {
+        Ok(Value::Json(json)) => Ok(json),
+        Ok(other) => Ok(format!("{other:?}")),
+        Err(e) => Err(e),
+    };
+    vec![("month", dir)]
 }
 
 fn basic_request() -> Basics {
@@ -1997,6 +2038,14 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
         &rewrite::respond(200, &[], b""),
         &rewrite::redirect("/x", 301, "by"),
         &rewrite::set_404(),
+        &admin::wp_die("x", "", 403),
+        &admin::wp_die("x", "", 99),
+        &auth::map_meta_cap("ext_edit", &["read"]),
+        &auth::map_meta_cap("edit_posts", &["read"]),
+        &auth::map_meta_cap("ext_edit", &["ext_cap"]),
+        &auth::map_meta_cap("ext_edit", &["read"; 64]),
+        &auth::map_meta_cap("ext_edit", &["read"; 65]),
+        &auth::map_meta_cap("ext_edit", &["level_1"]),
     ])
 }
 
@@ -2321,6 +2370,20 @@ fn slow(_: Vec<Value>) -> Answer {
     Ok(Value::Int(sent.count() as i64))
 }
 
+/// Its role made from the author's, given its own capabilities and those
+/// core lets it, then brought in line with the administrator's (SDK 0.8).
+fn add_roles() -> Result<(), SdkError> {
+    roles::add_from("ext_manager", "Ext Manager", "author")?;
+    roles::add_from("ext_manager", "Again", "author")?;
+    roles::add_cap("administrator", "ext_cap", true)?;
+    roles::add_cap("ext_manager", "ext_cap", false)?;
+    roles::add_cap("ext_manager", "view_site_health_checks", true)?;
+    roles::add_cap("ext_manager", "read", true)?;
+    roles::sync("ext_manager", "administrator")?;
+    roles::add_cap("editor", "ext_cap", true)?;
+    roles::remove_cap("editor", "ext_cap").map(drop)
+}
+
 fn roles_round(_: Vec<Value>) -> Answer {
     rounds(&[
         &roles::add(
@@ -2345,6 +2408,14 @@ fn roles_round(_: Vec<Value>) -> Answer {
         &roles::add("ext_fail", "fail", &[]),
         &roles::remove("ext_fail"),
         &roles::add_cap("ext_fail", "read", true),
+        &roles::add_from("ext_manager", "Copy", "administrator"),
+        &roles::add_from("ext_other", "Copy", "administrator"),
+        &roles::add_cap("ext_manager", "view_site_health_checks", true),
+        &roles::add_cap("editor", "read", true),
+        &roles::sync("ext_manager", "administrator"),
+        &roles::get("ext_manager"),
+        &roles::sync("ext_other", "administrator"),
+        &roles::remove("ext_manager"),
     ])
 }
 
@@ -2873,6 +2944,7 @@ impl Plugin for Guest {
         for (hook, callback) in [
             ("admin_enqueue_scripts", Cb::AdminEnqueue),
             ("admin_head", Cb::AdminHead),
+            ("load-toplevel_page_hyscribe-test-top", Cb::Load),
             ("admin_notices", Cb::AdminNotices),
             ("all_admin_notices", Cb::AllAdminNotices),
             ("admin_footer", Cb::AdminFooter),
@@ -2892,6 +2964,9 @@ impl Plugin for Guest {
         ] {
             hooks::on_action(hook, callback, 10, 1).map_err(why)?;
         }
+        // Its own capabilities, as Contact Form 7 maps its own (SDK 0.8).
+        auth::map_meta_cap("ext_edit", &["edit_posts"]).map_err(why)?;
+        auth::map_meta_cap("ext_manage", &["manage_options"]).map_err(why)?;
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
@@ -2934,6 +3009,7 @@ impl Plugin for Guest {
                         options::add("ext_locale", &answered, None).map(drop).map_err(why)
                     }
                     Some("usermeta-write") => write_user_meta().map_err(why),
+                    Some("roles") => add_roles().map_err(why),
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // A statement first holds what `dbDelta()` would wait on.

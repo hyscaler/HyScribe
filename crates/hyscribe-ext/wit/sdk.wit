@@ -271,13 +271,19 @@ interface mail {
 
 /// The current user, `current_user_can()` and nonces.
 interface auth {
-    use types.{value};
+    use types.{value, sdk-error};
 
     current-user: func() -> u64;
     user-can: func(capability: string, args: list<value>) -> bool;
     create-nonce: func(action: string) -> string;
     /// 1 or 2 as `wp_verify_nonce()` answers, 0 for a bad nonce.
     verify-nonce: func(nonce: string, action: string) -> u8;
+    /// A `map_meta_cap` filter for one of the extension's own capabilities
+    /// (0.8): under `[roles] capabilities` by name or prefix and not
+    /// WordPress's, it asks for `caps`, core's own, wherever core checks it.
+    /// In `init` only. A callback on `map_meta_cap` runs for its own
+    /// capabilities only, and its answer counts only as core capabilities.
+    map-meta-cap: func(capability: string, caps: list<string>) -> result<_, sdk-error>;
 }
 
 /// `__()`, `_x()`, `_n()` in the extension's own text domain, from its
@@ -302,7 +308,10 @@ interface transients {
 
 /// `get_role()`, `add_role()`, `remove_role()` and a role's `add_cap()`
 /// and `remove_cap()`, for the roles and capabilities the manifest grants
-/// (0.2). Any role may be read.
+/// (0.2). Any role may be read. Since 0.8 its own capabilities go on any
+/// role, and `read` and `view_site_health_checks` only on its own roles;
+/// `[roles] capabilities` names no other of WordPress's. Its roles go
+/// when it is uninstalled.
 interface roles {
     use types.{sdk-error};
 
@@ -320,6 +329,14 @@ interface roles {
     add-cap: func(role: string, capability: string, grant: bool) -> result<bool, sdk-error>;
     /// `get_role( $role )->remove_cap( $cap )`: false for no such role.
     remove-cap: func(role: string, capability: string) -> result<bool, sdk-error>;
+    /// `add_role( $role, $display_name, get_role( $from )->capabilities )`
+    /// (0.8): the capabilities copied as stored; false when the role exists
+    /// or `from` does not.
+    add-from: func(role: string, display-name: string, %from: string) -> result<bool, sdk-error>;
+    /// Each capability a role it adds holds that `from` holds too set to
+    /// `from`'s value (0.8), as a plugin brings its role in line; false for
+    /// either missing.
+    sync: func(role: string, %from: string) -> result<bool, sdk-error>;
 }
 
 /// `wp_safe_remote_request()` to the hosts the manifest grants, through
@@ -392,6 +409,11 @@ interface admin {
     /// `settings_fields( $group )`: the group's hidden fields, its nonce
     /// for the current user among them.
     settings-fields: func(group: string) -> result<list<u8>, sdk-error>;
+
+    /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
+    /// `load-{$page_hook}` action of one of its pages (0.8): the request ends
+    /// with core's error page, `message` markup and `title` core's when empty.
+    wp-die: func(message: string, title: string, status: u16) -> result<_, sdk-error>;
 }
 
 /// What an extension reads of the page a request renders, and the
@@ -583,7 +605,8 @@ interface rewrite {
     respond: func(status: u16, headers: list<header>, body: list<u8>) -> result<_, sdk-error>;
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
-    /// `exit`: a location off the site's host goes to the admin.
+    /// `exit`: a location off the site's host goes to the admin. Since 0.8
+    /// also in a `load-{$page_hook}` action of one of its admin pages.
     redirect: func(location: string, status: u16, by: string) -> result<_, sdk-error>;
 
     /// `$wp_query->set_404()` and `status_header( 404 )` on

@@ -1784,10 +1784,32 @@ fn plugin_delete_uninstalls_first() {
     assert_eq!((kept.code, kept.err.as_str()), (0, ""));
     assert_eq!(tables(), 1);
     install();
+    // A role it added goes with it.
+    saves_with(&[
+        "CREATE TABLE wp_ext_log (id int)".to_string(),
+        "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'table')".into(),
+        r#"UPDATE wp_options SET option_value = REPLACE(option_value, 'a:5:{s:13:"administrator"', 'a:6:{s:11:"ext_manager";a:2:{s:4:"name";s:3:"Ext";s:12:"capabilities";a:0:{}}s:13:"administrator"') WHERE option_name = 'wp_user_roles'"#.into(),
+    ]);
+    let roles = || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let db = hyscribe_config::Database {
+                name: "wordpress_saves".into(),
+                ..hyscribe_testkit::fixture_database()
+            };
+            let db = hyscribe_db::Db::connect(&db).await.unwrap();
+            String::from_utf8(db.option("wp_user_roles").await.unwrap().unwrap()).unwrap()
+        })
+    };
+    assert!(roles().contains("ext_manager"));
     let done = delete(&[], &[]);
     assert_eq!((done.code, done.err.as_str()), (0, ""));
     assert!(!folder.exists());
     assert_eq!(tables(), 0);
+    assert!(!roles().contains("ext_manager") && roles().starts_with("a:5:"));
 }
 
 /// `plugin install <name>` and `plugin update` need `EXTENSION_REGISTRY`,

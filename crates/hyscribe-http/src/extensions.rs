@@ -37,7 +37,7 @@ use hyscribe_write::options::{
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, wp_insert_post_data, wp_insert_registered_post,
 };
-use hyscribe_write::roles::{add_role, get_role, remove_role, set_cap};
+use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -868,6 +868,20 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+        let (role, name, from) = (role.to_string(), display_name.to_string(), from.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { add_role_from(write, &role, &name, &from).await })
+        }))
+    }
+
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+        let (role, from) = (role.to_string(), from.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { sync_role(write, &role, &from).await })
+        }))
+    }
+
     fn remove_role(&self, role: &str) -> Result<bool, String> {
         let role = role.to_string();
         self.ask(Box::new(move |write| {
@@ -1514,9 +1528,14 @@ pub async fn uninstall(
         at.map(|at| request.uninstall(at))
     });
     match acted.run(&mut write, run).await {
-        Some(Ok(())) => write.commit().await.map_err(failed),
-        fault => Err(format!("its uninstall failed: {fault:?}")),
+        Some(Ok(())) => {}
+        fault => return Err(format!("its uninstall failed: {fault:?}")),
     }
+    // The roles it added go with it, as no code is left to manage them.
+    for role in &installed.manifest.grants.roles {
+        remove_role(&mut write, role).await.map_err(failed)?;
+    }
+    write.commit().await.map_err(failed)
 }
 
 /// Whether PHP's `is_admin()` is true for a request to `path`: hs-admin's,

@@ -316,6 +316,69 @@ fn names_by_grant() {
     assert!(!grants.host("google.com"));
 }
 
+/// Its own capabilities go on any role and map to core's (SDK 0.8); of
+/// WordPress's, `read` and `view_site_health_checks` go on its own roles
+/// only, and `[roles] capabilities` names no other.
+#[test]
+fn own_capabilities_and_the_role_allowlist() {
+    let mut grants = grants();
+    grants.capabilities = set(&["wpseo_manage_options", "read", "view_site_health_checks"]);
+    assert!(grants.own_capability("wpseo_manage_options"));
+    assert!(!grants.own_capability("read"));
+    assert!(!grants.own_capability("wpseo_other"));
+    assert_eq!(
+        grants.role_capability("editor", "wpseo_manage_options"),
+        Ok(())
+    );
+    assert_eq!(grants.role_capability("wpseo_manager", "read"), Ok(()));
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "view_site_health_checks"),
+        Ok(())
+    );
+    let refused = |role: &str, cap: &str| {
+        Err(format!(
+            "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+        ))
+    };
+    assert_eq!(
+        grants.role_capability("editor", "read"),
+        refused("editor", "read")
+    );
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "edit_posts"),
+        refused("wpseo_manager", "edit_posts")
+    );
+    assert_eq!(grants.check(), Ok(()));
+    grants.capabilities = set(&["read"]);
+    assert_eq!(grants.role_capability("wpseo_manager", "read"), Ok(()));
+    grants.capabilities = set(&["view_site_health_checks"]);
+    assert_eq!(
+        grants.role_capability("wpseo_manager", "read"),
+        refused("wpseo_manager", "read")
+    );
+    grants.capabilities = set(&["wpcf7_*"]);
+    assert!(grants.own_capability("wpcf7_edit_contact_form"));
+    assert!(!grants.own_capability("wpcf"));
+    assert_eq!(grants.capability("wpcf7_read"), Ok(()));
+    assert_eq!(grants.check(), Ok(()));
+    grants.capabilities = set(&["*"]);
+    assert!(!grants.own_capability("manage_options"));
+    assert_eq!(
+        grants.check(),
+        Err("a capability grant names its capabilities or their prefix".into())
+    );
+    for core in ["manage_options", "level_10", "exist", "customize"] {
+        grants.capabilities = set(&[core]);
+        assert!(!grants.own_capability(core));
+        assert_eq!(
+            grants.check(),
+            Err(format!(
+                "{core} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ))
+        );
+    }
+}
+
 #[test]
 fn mail_and_its_attachments() {
     let grants = grants();

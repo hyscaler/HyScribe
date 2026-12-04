@@ -18,6 +18,9 @@
 # - the admin hooks of SDK 0.8 in x28admin (ext_hooks admin): the
 #   extension's page and the Plugins screen, into the same
 #   extension-admin.tsv
+# - its top level page's load action (SDK 0.8) in x29die, x29die-plain,
+#   x29redirect and x29away (ext_hooks die and so on): wp_die() and
+#   wp_safe_redirect(), the page column led by the Location header sent
 # - the extension's admin pages (SDK 0.4) in the x14page variant, the
 #   plugin active and ext_title set (a top level page asked under Media
 #   by one without its capability: "Cannot load"), as
@@ -65,7 +68,7 @@ sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; 
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
   sql < "$OPTIONS"
-  rm -f "$TMP" "$TMP.h" "$NONCES" "$OPTIONS"
+  rm -f "$TMP" "$TMP.h" "$TMP.p" "$NONCES" "$OPTIONS"
   "$DOCKER" exec "$NAME" rm -rf "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php" "$MU/hyscribe-salt.php" "$MU/hyscribe-client.php" "$PLUGIN"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
@@ -106,6 +109,7 @@ state() {
     x25scripts) active="a:1:{i:0;s:31:\"$file\";}" hooks=scripts ;;
     x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
     x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
+    x29die | x29die-plain | x29redirect | x29away) active="a:1:{i:0;s:31:\"$file\";}" hooks=${1#x29} ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
     x13other) active="a:1:{i:0;s:23:\"wordfence/wordfence.php\";}" ;;
@@ -203,6 +207,16 @@ for path in admin.php?page=hyscribe-test-top plugins.php; do
   : > "$TMP"
   status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x28admin" "$BASE/wp-admin/$path")
   printf '%s\t%s\t%s\t%s\t%s\n' x28admin "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+# Its top level page's load action (SDK 0.8) in x29die, x29die-plain,
+# x29redirect and x29away: the Location header, if one is sent, then the page.
+for variant in x29die x29die-plain x29redirect x29away; do
+  state "$variant"
+  : > "$TMP"
+  status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/admin.php?page=hyscribe-test-top")
+  { grep -i '^location:' "$TMP.h" | tr -d '\r' || true; cat "$TMP"; } > "$TMP.p"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$variant" admin.php?page=hyscribe-test-top administrator "$status" "$(mask "$TMP.p")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
 # The front end as a visitor: user 1 no longer logged in, the client

@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
@@ -46,6 +46,8 @@ pub enum Answer {
     Redirect(String, u16, String),
     /// `set-404`: the request carries on to the 404 page.
     NotFound,
+    /// `wp-die` (SDK 0.8): the message markup, the title and the status.
+    Died(String, String, u16),
 }
 
 impl Answer {
@@ -114,6 +116,9 @@ pub(crate) struct Shared {
     core_removed: Mutex<BTreeSet<(String, String, i32)>>,
 }
 
+/// The filter core fires with the capabilities a check asks for.
+const MAP_META_CAP: &str = "map_meta_cap";
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -153,12 +158,16 @@ impl Request {
     /// Whether any extension has a callback on `hook`: the host's own
     /// lookup, no crossing.
     pub fn attached(&self, hook: &str) -> bool {
-        self.0.extensions.chains.contains_key(hook)
+        self.0.extensions.chains.contains_key(hook) || hook == MAP_META_CAP && self.0.maps_caps()
     }
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'
     /// callbacks. A callback that faults leaves the value as it was.
     pub fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        let value = match hook {
+            MAP_META_CAP => self.0.meta_caps(value),
+            _ => value,
+        };
         let mut all = vec![value];
         all.extend_from_slice(args);
         self.0
@@ -490,6 +499,10 @@ impl Shared {
             if lock(&self.answer).as_ref().is_some_and(Answer::ends) {
                 break;
             }
+            // A `map_meta_cap` callback runs for its own capabilities only.
+            if hook == MAP_META_CAP && !self.owns_cap(ext, args.get(1)) {
+                continue;
+            }
             let accepted = args.len().min(registered.accepted_args as usize);
             let given = args.get(..accepted).unwrap_or_default();
             let answer = self.call(
@@ -500,6 +513,7 @@ impl Shared {
                 Registered::Hook(registered),
             );
             let replaces = match fired {
+                Fired::Filter if hook == MAP_META_CAP => core_caps(answer.as_ref()),
                 Fired::Filter => true,
                 Fired::Action => false,
                 Fired::Print => {
@@ -516,6 +530,62 @@ impl Shared {
         }
         lock(&self.current).pop();
         printed
+    }
+
+    /// Whether `cap` is a capability of extension `ext`'s own.
+    fn owns_cap(&self, ext: usize, cap: Option<&Value>) -> bool {
+        let extension = self.extensions.list.get(ext);
+        let cap = cap
+            .and_then(|cap| cap.as_bytes())
+            .map(String::from_utf8_lossy);
+        matches!((extension, cap), (Some(extension), Some(cap)) if extension.grants.own_capability(&cap))
+    }
+
+    /// Whether a running extension maps capabilities of its own.
+    fn maps_caps(&self) -> bool {
+        let running = self.extensions.list.iter().filter(|e| !e.disabled());
+        running
+            .into_iter()
+            .any(|e| !e.registered.meta_caps.is_empty())
+    }
+
+    /// `caps` with each capability a running extension maps replaced by
+    /// what it maps to (SDK 0.8), the first to load mapping it answering.
+    fn meta_caps(&self, caps: Value) -> Value {
+        let Value::Array(items) = caps else {
+            return caps;
+        };
+        let running: Vec<_> = self
+            .extensions
+            .list
+            .iter()
+            .filter(|e| !e.disabled())
+            .collect();
+        let mapped = |cap: &[u8]| {
+            running.iter().find_map(|extension| {
+                let maps = extension.registered.meta_caps.iter();
+                maps.into_iter().find(|(own, _)| own.as_bytes() == cap)
+            })
+        };
+        let mut asked = Vec::new();
+        for (_, item) in items {
+            match &item {
+                Value::String(cap) => match mapped(cap) {
+                    Some((_, to)) => {
+                        asked.extend(to.iter().map(|to| Value::String(to.as_bytes().to_vec())))
+                    }
+                    None => asked.push(item),
+                },
+                _ => asked.push(item),
+            }
+        }
+        Value::Array(
+            asked
+                .into_iter()
+                .zip(0..)
+                .map(|(cap, n)| (Key::Int(n), cap))
+                .collect(),
+        )
     }
 
     /// The shortcodes extension `ext` removed in the request; none while it
@@ -798,6 +868,17 @@ impl Shared {
 }
 
 /// Whether the extension removed this callback in the request.
+/// Whether a `map_meta_cap` callback's answer is a list of WordPress's own
+/// capabilities: it maps its own capability to core's, never to another.
+fn core_caps(answer: Option<&Value>) -> bool {
+    let core = |cap: &Value| {
+        let cap = cap.as_bytes().map(String::from_utf8_lossy);
+        cap.is_some_and(|cap| crate::grants::core_capability(&cap))
+    };
+    let items = answer.and_then(Value::as_array);
+    items.is_some_and(|items| items.iter().all(|(_, cap)| core(cap)))
+}
+
 fn removed(slot: &Instance, registered: Registered<'_>) -> bool {
     let Some((store, _)) = slot else {
         return false;

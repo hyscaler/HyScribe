@@ -310,7 +310,7 @@ fn int(rest: &mut &[u8], n: usize) -> Option<u64> {
     Some(
         bytes
             .iter()
-            .fold(0, |number, &b| number << 8 | u64::from(b)),
+            .fold(0, |number, &b| number * 256 + u64::from(b)),
     )
 }
 

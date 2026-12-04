@@ -981,3 +981,38 @@ async fn a_body_that_fails_is_a_server_error() {
     assert_eq!(got.status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(cache.held().0, 0);
 }
+
+/// Another process's commit, told through the object cache's stamp file,
+/// purges the cache on the very next lookup (ADR 0027).
+#[tokio::test]
+async fn another_process_s_stamp_purges_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    // A site of its own, by its prefix, so its stamp is no other test's.
+    let config = hyscribe_config::Database {
+        prefix: hyscribe_config::Prefix::new("pagecache_").unwrap(),
+        ..crate::tests::fixture_config()
+    };
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let stamp = dir.path().join("object-cache.stamp");
+    std::fs::write(&stamp, "1").unwrap();
+    db.configure_cache(Some(hyscribe_testkit::cache::settings(Some(stamp.clone()))));
+    let opened = PageCache::open(dir.path(), "http://site.test", 600, 1 << 20).unwrap();
+    let cache = Arc::new(opened.hearing(db.clone()));
+    let heard = Arc::downgrade(&cache);
+    db.on_change(Box::new(move |changes| {
+        if let Some(cache) = heard.upgrade() {
+            cache.changed(changes);
+        }
+    }));
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 1);
+    let replaced = dir.path().join("stamp.new");
+    std::fs::write(&replaced, "22").unwrap();
+    std::fs::rename(&replaced, &stamp).unwrap();
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2, "purged by the stamp");
+    db.configure_cache(None);
+}

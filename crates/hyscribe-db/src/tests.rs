@@ -36,7 +36,7 @@ pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }
 
-async fn fixture() -> Db {
+pub(crate) async fn fixture() -> Db {
     named(&fixture_config().name).await
 }
 
@@ -752,17 +752,17 @@ async fn integers_decode_whatever_type_the_server_reports() {
     .fetch_one(&db.pool)
     .await
     .unwrap();
-    assert_eq!(integer::<u32, _>(&row, "y").unwrap(), 2026);
-    assert_eq!(integer::<i64, _>(&row, "minus").unwrap(), -1);
-    let wrapped = integer::<u64, _>(&row, "minus").unwrap_err().to_string();
+    assert_eq!(integer::<u32>(&row, "y").unwrap(), 2026);
+    assert_eq!(integer::<i64>(&row, "minus").unwrap(), -1);
+    let wrapped = integer::<u64>(&row, "minus").unwrap_err().to_string();
     assert!(wrapped.contains("\"minus\": -1 is not a u64"), "{wrapped}");
-    assert_eq!(integer::<u64, _>(&row, "max").unwrap(), u64::MAX);
-    assert!(integer::<i64, _>(&row, "max").is_err());
-    assert_eq!(integer::<u64, _>(&row, "total").unwrap(), 6);
-    assert_eq!(integer::<u8, _>(&row, 4).unwrap(), 3);
-    assert!(integer::<u64, _>(&row, "word").is_err());
-    assert!(integer::<u64, _>(&row, "nothing").is_err());
-    assert!(integer::<u64, _>(&row, "absent").is_err());
+    assert_eq!(integer::<u64>(&row, "max").unwrap(), u64::MAX);
+    assert!(integer::<i64>(&row, "max").is_err());
+    assert_eq!(integer::<u64>(&row, "total").unwrap(), 6);
+    assert_eq!(integer::<u8>(&row, 4).unwrap(), 3);
+    assert!(integer::<u64>(&row, "word").is_err());
+    assert!(integer::<u64>(&row, "nothing").is_err());
+    assert!(integer::<u64>(&row, "absent").is_err());
 }
 
 /// `has_password`: only protected posts, or only posts without a password.

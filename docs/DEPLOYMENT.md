@@ -133,8 +133,8 @@ hyscribe/
   registry/                   the hosted registry's key list and index, verified, with their signatures and the highest serials accepted in state (ADR 0024)
   reports/                    compatibility reports from the wizard and `doctor` (M2)
   cache/                      safe to delete
+    object-cache.stamp        the object cache's stamp, which tells other HyScribe processes of a write (ADR 0026)
     pages/                    visitors' pages as served, under the SHA-256 of their address, emptied at each start (ADR 0027)
-    pages.purge               written by `hyscribe cache purge`, so the running service empties its cache
 ```
 
 Naming rules:
@@ -163,6 +163,7 @@ Everything, including `uploads/`, is in `hyscribe/`. The wizard records `upload_
 - Image limits (ADR 0015): `IMAGE_MAX_BYTES` (64 MB), `IMAGE_MAX_WIDTH` and `IMAGE_MAX_HEIGHT` (32000 pixels), `IMAGE_MAX_AREA` (256000000 pixels) and `IMAGE_MAX_MEMORY` (1 GB), the PHP oracle's ImageMagick policy by default. Sizes in bytes take a `K`, `M` or `G` suffix as `php.ini` writes them; an image over a limit is kept with no sizes. Uploads are written to `UPLOADS_DIR`, or `uploads/` in the installation's folder for a new site, and served at `/wp-content/uploads/`
 - Extension packages (ADR 0024): `hyscribe plugin install <file>` takes a package whose signature `<file>.minisig` verifies with a key of the hosted registry's key list kept in `registry/` (`keys.json` and `keys.json.<n>.minisig`, and `index.json` with `index.json.minisig` for revocations, copied there from the registry's `v1/` folder) or with a key in `EXTENSION_TRUSTED_KEYS`: minisign public keys an operator trusts for packages they build themselves, comma separated, read from `.env` or the environment by the command; a key that does not read refuses the install. Any other package installs only with `--unsigned`. The registry's root keys are compiled into the binary; until the registry's keys exist the release carries none, so only `EXTENSION_TRUSTED_KEYS` and `--unsigned` install anything
 - The hosted registry (ADR 0024): `EXTENSION_REGISTRY`, the registry's base URL, `https:` only (an `http:` URL stops the start); not set by default until the project's registry has its address. `hyscribe plugin install <name>[@<version>]` fetches the key list and index (kept verified in `registry/`, applying their revocations), the extension's version document and the newest compatible version's package (to `packages/.download-<id>-<version>`, removed after), checks its size, SHA-256 and signature, and installs it with `origin.txt` saying `registry`; `--downgrade` allows an older version, `--allow-new-grants` other grants or limits than the approved ones, `--replace-local` replacing a plugin installed from a local file. `hyscribe plugin update --check` lists the updates and revocations, `hyscribe plugin update <id>...` or `--all` installs them (same flags but `--replace-local`). These commands fetch from the registry's host only, whatever `HTTP_OUTBOUND` says, and send nothing about the site. With `EXTENSION_UPDATE_CHECK=on` (and `HTTP_OUTBOUND=on`) the service itself fetches the key list and index at its start and every 12 hours, applies their revocations and logs the updates, installing nothing; the Plugins screen shows the updates and revocations from the kept index
+- Object cache (ADR 0026): `OBJECT_CACHE` (`on` or `off`; not set, on in primary mode and off in shadow mode), `OBJECT_CACHE_SIZE` (MiB, 64 by default) and `OBJECT_CACHE_TTL` (seconds, 60 by default). The service keeps the answers of database reads in memory, never the password hashes, session tokens or application passwords, and forgets them when HyScribe writes to their tables. Every HyScribe process of the installation (`hyscribe cron run`, `hyscribe plugin delete`) replaces `cache/object-cache.stamp` after a write, and the service empties its cache when it sees that. A write made by anything else (PHP WordPress, WP-CLI, SQL) shows within `OBJECT_CACHE_TTL`; `./hyscribe cache flush` makes it show at once. Set `OBJECT_CACHE=off` when another program writes to the database as a habit, or when several hosts serve one database. Site Health's Info tab shows the settings and how much it answers
 - No config yet means the binary boots into setup mode, the browser wizard (see below)
 
 ## Service commands
@@ -170,6 +171,7 @@ Everything, including `uploads/`, is in `hyscribe/`. The wizard records `upload_
 ```
 ./hyscribe setup                 the terminal setup wizard: writes .env
 ./hyscribe start                 run in the foreground (also the default with no arguments)
+./hyscribe cache flush           empty the service's object and page caches after the database was changed by hand
 ./hyscribe service start         detach into the background (run/hyscribe.pid, logs/hyscribe.log)
 ./hyscribe service status        exit code 0 when running, 3 when not
 ./hyscribe service log [-n N] [-f]

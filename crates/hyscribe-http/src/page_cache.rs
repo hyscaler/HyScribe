@@ -78,8 +78,8 @@ const FILLS_PER_SECOND: u32 = 100;
 /// How long a miss waits for another request filling its key.
 const FILL_WAIT: Duration = Duration::from_secs(10);
 
-/// How often another process's purge marker is looked at.
-const MARKER_EVERY: Duration = Duration::from_secs(1);
+/// How often the database is asked whether another process wrote.
+const REFRESH_EVERY: Duration = Duration::from_secs(1);
 
 /// How long after a purge for a change it is made again, for a commit
 /// still under way when its change was announced.
@@ -347,8 +347,8 @@ struct Index {
     passed: HashMap<Key, u64>,
     /// The second and the entries filled in it.
     fills: (u64, u32),
-    /// The purge marker as last read, and when.
-    marker: (Option<Vec<u8>>, Option<Instant>),
+    /// When the database was last asked whether another process wrote.
+    refreshed: Option<Instant>,
     /// When a change's purge is made again.
     repurge: Option<Instant>,
 }
@@ -358,35 +358,14 @@ struct Index {
 pub struct PageCache {
     /// `cache/pages/`.
     root: PathBuf,
-    /// `cache/pages.purge`, which another process writes to purge.
-    marker: PathBuf,
+    /// The site's database, whose stamp tells of other processes' writes.
+    db: Option<hyscribe_db::Db>,
     home: String,
     ttl: u64,
     max_size: u64,
     /// Tests: every entry stored is served as read back from its file.
     check: bool,
     index: Mutex<Index>,
-}
-
-/// The purge marker beside `cache`'s pages.
-fn marker_path(cache: &Path) -> PathBuf {
-    cache.join("pages.purge")
-}
-
-/// Purges the page cache of the installation whose cache folder is
-/// `cache`, from another process: a new marker, written then renamed, and
-/// the pages removed. The service sees the marker within a second.
-pub fn purge_from_outside(cache: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(cache)?;
-    let marker = marker_path(cache);
-    let fresh = marker.with_extension(format!("purge.{}", std::process::id()));
-    let token = format!("{:?} {}\n", SystemTime::now(), std::process::id());
-    std::fs::write(&fresh, token)?;
-    std::fs::rename(&fresh, &marker)?;
-    match std::fs::remove_dir_all(cache.join("pages")) {
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-        _ => Ok(()),
-    }
 }
 
 impl PageCache {
@@ -399,19 +378,14 @@ impl PageCache {
             _ => {}
         }
         std::fs::create_dir_all(&root)?;
-        let marker = marker_path(cache);
-        let index = Index {
-            marker: (std::fs::read(&marker).ok(), Some(Instant::now())),
-            ..Index::default()
-        };
         Ok(PageCache {
             root,
-            marker,
+            db: None,
             home: home.to_owned(),
             ttl: u64::from(ttl),
             max_size,
             check: false,
-            index: Mutex::new(index),
+            index: Mutex::default(),
         })
     }
 
@@ -477,29 +451,47 @@ impl PageCache {
         }
     }
 
-    /// Purges when another process wrote a new marker since it was last
-    /// read, at most once every [`MARKER_EVERY`], and when a change's
-    /// second purge is due.
-    fn follow_marker(&self, index: &mut Index) {
+    /// The cache told of the commits of `db`'s site, those of other
+    /// processes through its stamp.
+    pub(crate) fn hearing(self, db: hyscribe_db::Db) -> PageCache {
+        PageCache {
+            db: Some(db),
+            ..self
+        }
+    }
+
+    /// Asks the database, at most once every [`REFRESH_EVERY`], whether
+    /// another process wrote, which then purges through [`PageCache::changed`].
+    fn refresh(&self) {
+        let due = {
+            let mut index = self.lock();
+            let due = index
+                .refreshed
+                .is_none_or(|at| at.elapsed() >= REFRESH_EVERY);
+            if due {
+                index.refreshed = Some(Instant::now());
+            }
+            due
+        };
+        if let Some(db) = self.db.as_ref().filter(|_| due) {
+            db.refresh();
+        }
+    }
+
+    /// Purges when a change's second purge is due.
+    fn follow(&self, index: &mut Index) {
         if index.repurge.is_some_and(|at| at <= Instant::now()) {
             index.repurge = None;
             self.purge_locked(index);
         }
-        if index.marker.1.is_some_and(|at| at.elapsed() < MARKER_EVERY) && !self.check {
-            return;
-        }
-        let now = std::fs::read(&self.marker).ok();
-        if now != index.marker.0 {
-            self.purge_locked(index);
-        }
-        index.marker = (now, Some(Instant::now()));
     }
 
     /// The stored entry of `key`, if it is still fresh.
     async fn lookup(&self, key: Key) -> Option<Entry> {
+        self.refresh();
         let path = {
             let mut index = self.lock();
-            self.follow_marker(&mut index);
+            self.follow(&mut index);
             let fresh = index.entries.get(&key)?.created + self.ttl > now();
             if !fresh {
                 self.forget(&mut index, key);
@@ -578,8 +570,9 @@ impl PageCache {
         let tmp = self.root.join("tmp");
         let name = tmp.join(format!("{:032x}", tmp_name(key, generation)));
         let written = std::fs::create_dir_all(&tmp).and_then(|()| std::fs::write(&name, &bytes));
+        self.refresh();
         let mut index = self.lock();
-        self.follow_marker(&mut index);
+        self.follow(&mut index);
         let second = now();
         if index.fills.0 != second {
             index.fills = (second, 0);

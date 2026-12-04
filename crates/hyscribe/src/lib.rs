@@ -63,18 +63,11 @@ enum Command {
         #[command(subcommand)]
         command: CronCommand,
     },
-    /// The page cache in cache/pages/ (ADR 0027).
+    /// The object cache of database reads (ADR 0026).
     Cache {
         #[command(subcommand)]
         command: CacheCommand,
     },
-}
-
-#[derive(Debug, Subcommand)]
-enum CacheCommand {
-    /// Empty the page cache, also while the server runs, after changing
-    /// the database without HyScribe.
-    Purge,
 }
 
 #[derive(Debug, Subcommand)]
@@ -163,6 +156,13 @@ enum CronCommand {
     /// Run the due events of the hooks HyScribe runs once, as
     /// wp-cron.php does, then exit.
     Run,
+}
+
+#[derive(Debug, Subcommand)]
+enum CacheCommand {
+    /// Empty the running service's object cache, after the database was
+    /// changed without HyScribe (WP-CLI, SQL): it does so on its next read.
+    Flush,
 }
 
 #[derive(Debug, Subcommand)]
@@ -325,12 +325,13 @@ pub fn run(ctx: Context<'_>) -> u8 {
             .and_then(|config| cron::run(&config, &home, &mut *term.out))
             .map(Reply::text),
         Command::Cache {
-            command: CacheCommand::Purge,
-        } => refuse_root(euid).and_then(|()| {
-            hyscribe_http::purge_from_outside(&home.join("cache"))
-                .map(|()| Reply::text("page cache purged\n".into()))
-                .map_err(failed("cannot purge the page cache".into()))
-        }),
+            command: CacheCommand::Flush,
+        } => refuse_root(euid)
+            .and_then(|()| configured(&home, &env))
+            .map(|config| {
+                hyscribe_db::cache::flush(&config.database);
+                Reply::text("The service's object cache is emptied on its next read.\n".into())
+            }),
     };
     let written = result.and_then(|reply| {
         out.write_all(reply.text.as_bytes())
@@ -499,9 +500,22 @@ fn configured(
     home: &Path,
     env: &HashMap<String, String>,
 ) -> Result<hyscribe_config::Config, String> {
-    hyscribe_config::load(home, env)
+    let config = hyscribe_config::load(home, env)
         .map_err(|err| err.to_string())?
-        .ok_or_else(|| "no configuration: run ./hyscribe setup".to_string())
+        .ok_or_else(|| "no configuration: run ./hyscribe setup".to_string())?;
+    object_cache(&config, home, false);
+    Ok(config)
+}
+
+/// Sets the object cache of `config`, with the installation's stamp file,
+/// which every process that writes replaces (ADR 0026); a command that
+/// does not serve reads too little to keep answers.
+fn object_cache(config: &Config, home: &Path, serving: bool) {
+    let stamp = home.join("cache").join("object-cache.stamp");
+    let mut settings =
+        hyscribe_db::cache::Settings::new(config.object_cache, config.mode, Some(stamp));
+    settings.on &= serving;
+    hyscribe_db::cache::configure(settings);
 }
 
 /// The parts of the context the server commands use.
@@ -646,6 +660,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                     }
                 },
             };
+            object_cache(&config, home, true);
             let db = hyscribe_db::Db::connect(&config.database)
                 .await
                 .map_err(|err| format!("cannot connect to the database: {err}"))?;

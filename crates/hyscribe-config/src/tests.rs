@@ -101,6 +101,11 @@ fn defaults_are_safe() {
                 ttl: 600,
                 max_size: 256 << 20,
             },
+            object_cache: ObjectCache {
+                on: None,
+                size_mib: 64,
+                ttl_seconds: 60,
+            },
         }
     );
 }
@@ -137,6 +142,46 @@ fn reads_the_page_cache_keys() {
         refused("PAGE_CACHE_MAX_SIZE", "0")
             .starts_with("PAGE_CACHE_MAX_SIZE is invalid: must be a size")
     );
+}
+
+/// The object cache's keys, and that it follows the mode unless set.
+#[test]
+fn reads_the_object_cache() {
+    let cache = |pairs: &[(&str, &str)]| from_map(&with(pairs)).map(|c| c.object_cache);
+    let set = cache(&[
+        ("OBJECT_CACHE", "on"),
+        ("OBJECT_CACHE_SIZE", "65536"),
+        ("OBJECT_CACHE_TTL", "1"),
+    ])
+    .unwrap();
+    assert_eq!(
+        set,
+        ObjectCache {
+            on: Some(true),
+            size_mib: 65536,
+            ttl_seconds: 1
+        }
+    );
+    assert!(set.on_in(Mode::Shadow));
+    let off = cache(&[("OBJECT_CACHE", "off")]).unwrap();
+    assert!(!off.on_in(Mode::Primary));
+    let unset = cache(&[]).unwrap();
+    assert!(unset.on_in(Mode::Primary) && !unset.on_in(Mode::Shadow));
+    let refused = |key, value| cache(&[(key, value)]).unwrap_err().to_string();
+    assert_eq!(
+        refused("OBJECT_CACHE", "maybe"),
+        "OBJECT_CACHE is invalid: must be true or false"
+    );
+    assert_eq!(
+        refused("OBJECT_CACHE_SIZE", "65537"),
+        "OBJECT_CACHE_SIZE is invalid: must be a whole number from 1 to 65536"
+    );
+    assert_eq!(
+        refused("OBJECT_CACHE_TTL", "86401"),
+        "OBJECT_CACHE_TTL is invalid: must be a whole number from 1 to 86400"
+    );
+    let alone = HashMap::from([("OBJECT_CACHE".to_string(), "yes".to_string())]);
+    assert_eq!(object_cache(&alone).unwrap().on, Some(true));
 }
 
 /// The relay and sender of ADR 0016: ports by TLS mode, a login only with

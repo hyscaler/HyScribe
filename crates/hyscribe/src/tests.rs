@@ -931,10 +931,34 @@ fn cron_run_runs_the_due_events_once() {
         "{}",
         cached.err
     );
+    let stamp = home.join("cache").join("object-cache.stamp");
+    assert!(stamp.exists(), "a primary run's commit tells the service");
     let none = run_with(&["cron", "run"], &[], home);
     assert_eq!(none.err, "error: no configuration: run ./hyscribe setup\n");
     let invalid = run_with(&["cron", "run"], &[("DB_NAME", "x")], home);
     assert_eq!(invalid.err, "error: DB_USER is not set\n");
+}
+
+/// `hyscribe cache flush` replaces the stamp file the service checks.
+#[test]
+fn cache_flush_tells_the_service() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let flushed = run_as(
+        &["cache", "flush"],
+        site_env(home),
+        home,
+        USER,
+        child_server(),
+    );
+    assert_eq!(flushed.code, 0, "{}", flushed.err);
+    assert_eq!(
+        flushed.out,
+        "The service's object cache is emptied on its next read.\n"
+    );
+    assert!(home.join("cache").join("object-cache.stamp").exists());
+    let root = run_as(&["cache", "flush"], site_env(home), home, 0, child_server());
+    assert!(root.err.starts_with("error: refusing to run as root"));
 }
 
 #[test]
@@ -1964,18 +1988,17 @@ fn registry_flags_are_read() {
 }
 
 /// The service serves visitors' pages through the page cache in cache/pages
-/// with `PAGE_CACHE=on`, `cache purge` empties it while it runs, and a
-/// cache folder that cannot be made stops the start (ADR 0027).
+/// with `PAGE_CACHE=on`, `cache flush` empties it while it runs, and a cache
+/// folder that cannot be made stops the start (ADR 0027).
 #[test]
-fn the_page_cache_serves_and_purges() {
+fn the_page_cache_serves_and_flushes() {
+    use std::os::unix::fs::MetadataExt;
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let mut env = site_env(home);
     env.insert("PAGE_CACHE".into(), "on".into());
-    let run = |args: &[&str], env: &HashMap<String, String>| {
-        run_as(args, env.clone(), home, USER, child_server())
-    };
-    let started = run(&["service", "start"], &env);
+    let run = |args: &[&str]| run_as(args, env.clone(), home, USER, child_server());
+    let started = run(&["service", "start"]);
     assert_eq!(started.code, 0, "{}", started.err);
     let first = http_get(site_port(home), "/?p=1");
     let second = http_get(site_port(home), "/?p=1");
@@ -1985,40 +2008,29 @@ fn the_page_cache_serves_and_purges() {
         lines.collect::<Vec<_>>().join("\n")
     };
     assert_eq!(without_date(&first), without_date(&second));
-    let stored = |dir: &std::path::Path| {
-        let folders = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let pages = home.join("cache/pages");
+    let stored = || {
+        let folders = std::fs::read_dir(&pages).into_iter().flatten().flatten();
         let hashed = folders.filter(|f| f.file_name().len() == 2);
         hashed
             .flat_map(|f| std::fs::read_dir(f.path()).unwrap())
             .count()
     };
-    assert_eq!(stored(&home.join("cache/pages")), 1);
-    let purged = run(&["cache", "purge"], &env);
-    assert_eq!(
-        (purged.code, purged.out.as_str()),
-        (0, "page cache purged\n")
-    );
-    assert_eq!(stored(&home.join("cache/pages")), 0);
-    assert!(home.join("cache/pages.purge").is_file());
-    let stopped = run(&["service", "stop"], &env);
+    assert_eq!(stored(), 1);
+    let before = std::fs::metadata(&pages).unwrap().ino();
+    let flushed = run(&["cache", "flush"]);
+    assert_eq!(flushed.code, 0, "{}", flushed.err);
+    // The service asks the stamp at most once a second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let third = http_get(site_port(home), "/?p=1");
+    assert_eq!(without_date(&first), without_date(&third));
+    let after = std::fs::metadata(&pages).unwrap().ino();
+    assert_ne!(before, after, "purged and filled again");
+    let stopped = run(&["service", "stop"]);
     assert_eq!(stopped.code, 0, "{}", stopped.err);
-    let root = run_as(&["cache", "purge"], env.clone(), home, 0, child_server());
-    assert!(
-        root.err.starts_with("error: refusing to run as root"),
-        "{}",
-        root.err
-    );
     std::fs::remove_dir_all(home.join("cache")).unwrap();
     std::fs::write(home.join("cache"), "").unwrap();
-    let blocked = run(&["cache", "purge"], &env);
-    assert!(
-        blocked
-            .err
-            .starts_with("error: cannot purge the page cache: "),
-        "{}",
-        blocked.err
-    );
-    let refused = run(&["start"], &env);
+    let refused = run(&["start"]);
     assert!(
         refused
             .err

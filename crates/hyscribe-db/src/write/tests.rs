@@ -9,6 +9,15 @@ use crate::dialect::WORDPRESS_SQL_MODE;
 use crate::tests::fixture_config;
 use hyscribe_config::Secret;
 
+/// `db` loaded afresh with the default install. The testkit's flush reaches
+/// its own build of this crate, so this one's cache is emptied here.
+async fn fresh_saves(db: &Database) {
+    hyscribe_testkit::writes::load_default_install(db)
+        .await
+        .unwrap();
+    crate::cache::flush(db);
+}
+
 /// An ID no row has: rolled back inserts still move the auto increment
 /// counters, so a small one is reached after enough tests.
 const MISSING: u64 = 1 << 40;
@@ -1669,9 +1678,7 @@ async fn a_deadlocked_action_runs_nothing_after() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    hyscribe_testkit::writes::load_default_install(&db)
-        .await
-        .unwrap();
+    fresh_saves(&db).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let mut conn = writer.pool.acquire().await.unwrap();
     let mut write = writer.begin_on(&mut conn).await.unwrap();
@@ -1729,9 +1736,7 @@ async fn a_row_changed_by_another_client_is_written_over() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    hyscribe_testkit::writes::load_default_install(&db)
-        .await
-        .unwrap();
+    fresh_saves(&db).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let isolation: String = sqlx::query_scalar("SELECT @@transaction_isolation")
         .fetch_one(&writer.pool)
@@ -1924,9 +1929,7 @@ async fn own_tables_of_another_installation() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    hyscribe_testkit::writes::load_default_install(&db)
-        .await
-        .unwrap();
+    fresh_saves(&db).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let run = async |sql: &str| {
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))

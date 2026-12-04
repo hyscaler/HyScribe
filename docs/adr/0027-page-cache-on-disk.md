@@ -51,22 +51,22 @@ A stored page keeps the body as rendered and a gzip copy. A client whose `Accept
 
 ### Invalidation
 
-The gated writer (`hyscribe-db`, ADRs 0010 and 0012) is the only path HyScribe writes through. Each committed action reports what it wrote: the tables, and the option names and meta keys of the statements that name them. Any listener registered on the writer hears it; the page cache is one, the object cache another.
+The gated writer (`hyscribe-db`, ADRs 0010 and 0012) is the only path HyScribe writes through. Each committed action reports what it wrote through ADR 0026's change events (`Db::on_change`): the tables, and the option names and meta keys of the statements that name them. The page cache listens to them, as the object cache does.
 
 A committed write purges the whole page cache, unless everything it wrote is one of the writes no page shows: transients and site transients, the `cron` option, the post edit lock (`_edit_lock`), and a user's own screen settings (`{prefix}user-settings`, `{prefix}user-settings-time`, `{prefix}persisted_preferences`, `{prefix}dashboard_quick_press_last_post_id`, `session_tokens`). The page cache plugins clear a post's page, the home page, its archives and feeds; HyScribe clears everything, because a block theme shows other posts on every page (post navigation, query loops, the page list, latest posts and comments), and a narrower purge would serve stale pages. Writes are rare next to reads, and refilling is a render.
 
-A purge is a generation number: the purge raises it in memory, empties the index and removes the files in the background. A fill remembers the generation it started under and stores nothing if it changed before its rename, so a render that read the database before a write is never stored after it.
+A purge is a generation number: the purge raises it in memory, empties the index and removes the files in the background. A fill remembers the generation it started under and stores nothing if it changed before its rename, so a render that read the database before a write is never stored after it. A change purges again two seconds later, for a commit still finishing when it was announced (a request cut by its time limit mid-commit).
 
-Writes from another HyScribe process (`hyscribe cron run`, `hyscribe plugin delete`) go through the same writer, whose listener there writes a purge marker, `cache/pages.purge`, by write and rename; the service checks the marker's identity on every lookup and fill, and purges when it changed. `hyscribe cache purge` writes the same marker.
+Writes from another HyScribe process (`hyscribe cron run`, `hyscribe plugin delete`) replace the object cache's stamp file (ADR 0026); the service asks the database layer at most once a second, on a lookup or a fill, whether the stamp changed, which then announces a change of everything and purges. `hyscribe cache flush` does the same.
 
-Writes made outside HyScribe cannot be seen. The safe default: the cache is on by default only in primary mode, where HyScribe makes the writes; in shadow mode, where PHP WordPress writes, it is off unless `PAGE_CACHE=on`, and then `PAGE_CACHE_TTL` bounds how long a page stays stale. After editing the database by hand, run `hyscribe cache purge`.
+Writes made outside HyScribe cannot be seen. The safe default: the cache is on by default only in primary mode, where HyScribe makes the writes; in shadow mode, where PHP WordPress writes, it is off unless `PAGE_CACHE=on`, and then `PAGE_CACHE_TTL` bounds how long a page stays stale. After editing the database by hand, run `hyscribe cache flush`.
 
 ### Configuration and tools
 
 - `PAGE_CACHE`: `on` or `off`; unset, on in primary mode and off in shadow mode
 - `PAGE_CACHE_TTL`: seconds an entry is served, default 600, at most a day
 - `PAGE_CACHE_MAX_SIZE`: bytes the entries may take on disk, default 256 MiB
-- `hyscribe cache purge`: empties the cache, also while the service runs
+- `hyscribe cache flush` (ADR 0026's) empties this cache too, also while the service runs
 - Site Health's Info tab shows the cache in HyScribe's own section: on or off, the time to live, the size limit and what it holds now
 
 ### Hooks

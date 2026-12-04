@@ -591,9 +591,10 @@ fn details_page(
     } else {
         (
             format!(
-                "<fieldset><legend>Mode</legend>\n{}{}</fieldset>\n",
+                "<fieldset><legend>Mode</legend>\n{}{}<p>{}</p>\n</fieldset>\n",
                 choice("shadow", "Shadow mode (read only), to start with", !primary),
-                choice("primary", "Primary mode (writes)", primary)
+                choice("primary", "Primary mode (writes)", primary),
+                super::CACHE_NOTE
             ),
             "Step 3 of 3: database, mode and network",
         )

@@ -514,34 +514,20 @@ async fn a_purge_wins_over_a_fill_under_way() {
     assert_eq!(cache.held(), (0, 0));
 }
 
-/// Another process's purge marker empties the cache, within a second.
-#[tokio::test]
-async fn another_process_purges_through_the_marker() {
+/// The database is asked whether another process wrote at most once a
+/// second.
+#[test]
+fn the_database_is_asked_once_a_second() {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_in(dir.path(), 600, 1 << 20);
-    let renders = Arc::new(AtomicUsize::new(0));
-    let app = app(&cache, Answer::default(), &renders);
-    get(&app, "GET", "/", &[]).await;
-    purge_from_outside(dir.path()).unwrap();
-    assert!(!dir.path().join("pages").exists());
-    cache.lock().marker.1 = None;
-    get(&app, "GET", "/", &[]).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 2);
-    get(&app, "GET", "/", &[]).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 2);
-    std::fs::write(dir.path().join("pages.purge"), "again").unwrap();
-    get(&app, "GET", "/", &[]).await;
-    assert_eq!(
-        renders.load(Ordering::SeqCst),
-        2,
-        "seen at most once a second"
-    );
-    cache.lock().marker.1 = None;
-    get(&app, "GET", "/", &[]).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 3);
-    let blocked = dir.path().join("file");
-    std::fs::write(&blocked, "").unwrap();
-    assert!(purge_from_outside(&blocked).is_err());
+    cache.refresh();
+    let first = cache.lock().refreshed.unwrap();
+    cache.refresh();
+    assert_eq!(cache.lock().refreshed, Some(first));
+    let past = Instant::now().checked_sub(REFRESH_EVERY).unwrap();
+    cache.lock().refreshed = Some(past);
+    cache.refresh();
+    assert!(cache.lock().refreshed.unwrap() > past);
 }
 
 /// Entries past the time to live, gone from disk or damaged are misses.

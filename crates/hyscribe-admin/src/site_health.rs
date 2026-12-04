@@ -60,6 +60,25 @@ pub struct Install {
     pub charset: String,
 }
 
+/// The object cache of database reads as it stands (ADR 0026).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObjectCache {
+    /// Whether reads are cached.
+    pub on: bool,
+    /// `OBJECT_CACHE_SIZE`, in bytes.
+    pub size: u64,
+    /// `OBJECT_CACHE_TTL`, in seconds.
+    pub ttl: u64,
+    /// The answers it holds.
+    pub entries: u64,
+    /// What they take, in bytes.
+    pub bytes: u64,
+    /// Reads answered from it.
+    pub hits: u64,
+    /// Reads that went to the database.
+    pub misses: u64,
+}
+
 /// What the Info tab asks of the site beyond the dashboard's.
 pub trait HealthSite: DashboardSite {
     /// The installation as configured.
@@ -76,6 +95,8 @@ pub trait HealthSite: DashboardSite {
     fn environment(&self) -> Environment;
     /// The page cache when it is on (ADR 0027).
     fn page_cache(&self) -> Option<PageCache>;
+    /// The object cache's settings and use.
+    fn object_cache(&self) -> ObjectCache;
 }
 
 /// The page cache's limits and what it holds.
@@ -302,7 +323,7 @@ fn hyscribe(site: &dyn HealthSite, install: &Install) -> Section {
     };
     let [address, account, window] = site.login_limits();
     let size = max_upload(site);
-    let fields = vec![
+    let mut fields = vec![
         Field::new("version", "HyScribe version", env!("CARGO_PKG_VERSION")),
         Field::new("mode", "Mode", mode).debug(Debug::Text(debug.into())),
         Field::new("binary", "Binary location", install.binary.clone()),
@@ -334,8 +355,8 @@ fn hyscribe(site: &dyn HealthSite, install: &Install) -> Section {
         )
         .debug(Debug::Text(window.to_string())),
     ];
-    let mut fields = fields;
     fields.extend(page_cache(site.page_cache()));
+    fields.extend(object_cache(site.object_cache()));
     Section {
         description: "HyScribe serves this site in place of PHP and a web server. The limits below are set in its <code>.env</code> file.",
         ..Section::new("hyscribe", "HyScribe", fields)
@@ -370,6 +391,49 @@ fn page_cache(cache: Option<PageCache>) -> Vec<Field> {
             format!("{} ({})", cache.pages, size(cache.bytes)),
         )
         .debug(Debug::Text(format!("{} {}", cache.pages, cache.bytes))),
+    ]
+}
+
+/// The object cache's rows: its settings, then what it holds and answered.
+fn object_cache(cache: ObjectCache) -> [Field; 4] {
+    let (state, debug) = if cache.on {
+        ("On", "on")
+    } else {
+        ("Off", "off")
+    };
+    let size = i64::try_from(cache.size).unwrap_or(i64::MAX);
+    let used = i64::try_from(cache.bytes).unwrap_or(i64::MAX);
+    let ObjectCache {
+        entries,
+        hits,
+        misses,
+        ttl,
+        ..
+    } = cache;
+    [
+        Field::new("object_cache", "Object cache (OBJECT_CACHE)", state)
+            .debug(Debug::Text(debug.into())),
+        Field::new(
+            "object_cache_size",
+            "Object cache size (OBJECT_CACHE_SIZE)",
+            size_format(size),
+        )
+        .debug(Debug::Text(cache.size.to_string())),
+        Field::new(
+            "object_cache_ttl",
+            "Object cache time to live (OBJECT_CACHE_TTL)",
+            format!("{ttl} seconds"),
+        )
+        .debug(Debug::Text(ttl.to_string())),
+        Field::new(
+            "object_cache_use",
+            "Object cache use",
+            format!(
+                "{entries} answers in {}, {hits} reads answered, {misses} read from the database",
+                size_format(used)
+            ),
+        )
+        .debug(Debug::Text(format!("{entries} {used} {hits} {misses}"))),
     ]
 }
 

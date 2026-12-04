@@ -74,7 +74,7 @@ mod trackback;
 mod uploads;
 mod viewer;
 
-pub use page_cache::{PageCache, purge_from_outside};
+pub use page_cache::PageCache;
 pub use uploads::Uploads;
 
 pub use hyscribe_admin::site_health::Install;
@@ -341,7 +341,7 @@ impl Site {
             return Ok(self);
         }
         let opened = PageCache::open(cache, &self.home, config.ttl, config.max_size)?;
-        let page_cache = Arc::new(opened);
+        let page_cache = Arc::new(opened.hearing(self.db.clone()));
         let heard = Arc::downgrade(&page_cache);
         self.db.on_change(Box::new(move |changes| {
             if let Some(cache) = heard.upgrade() {

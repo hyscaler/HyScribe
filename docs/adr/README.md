@@ -29,6 +29,7 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0023](0023-classic-themes.md) | The classic theme model | Accepted |
 | [0024](0024-registry-and-package-signing.md) | The hosted registry and package signing | Accepted |
 | [0025](0025-database-access-for-extensions.md) | Database access for extensions | Accepted (2026-12-01) |
+| [0026](0026-object-cache.md) | The object cache | Proposed |
 | [0027](0027-page-cache-on-disk.md) | The page cache on disk | Proposed |
 
 ## Template

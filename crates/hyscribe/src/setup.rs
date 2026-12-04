@@ -21,6 +21,11 @@ use crate::{Tty, failed};
 
 pub(crate) mod web;
 
+/// What primary mode's object cache asks of the operator (ADR 0026).
+pub(crate) const CACHE_NOTE: &str = "Primary mode keeps database reads in memory (OBJECT_CACHE). \
+     A change made to the database by PHP WordPress, WP-CLI or SQL shows within \
+     OBJECT_CACHE_TTL (60 seconds), or at once after ./hyscribe cache flush.";
+
 /// The terminal the wizard talks to.
 pub(crate) struct Terminal<'a> {
     /// The answers.
@@ -426,6 +431,9 @@ pub(crate) fn run(home: &Path, term: &mut Terminal<'_>) -> Result<Option<PathBuf
     }
     // A new site is written to, so it starts in primary mode.
     let shadow = !new_site && term.yes("Start in shadow mode (read only) first", true)?;
+    if !shadow {
+        term.say(&format!("  {CACHE_NOTE}\n"))?;
+    }
     let read_user = term.ask(
         "Database user granted only SELECT, for every read (empty for none)",
         "",

@@ -198,6 +198,9 @@ pub struct Write<'w> {
     budget: Option<usize>,
     /// The first statement's error, which every later one returns.
     pub(crate) failed: Option<DbError>,
+    /// The posts PHP's object cache would hold in this action, each with
+    /// its comment count, as `clean_post_cache` hands them to extensions.
+    posts: std::collections::BTreeMap<u64, (PostFields, u64)>,
 }
 
 impl<'w> Write<'w> {
@@ -220,6 +223,7 @@ impl<'w> Write<'w> {
                 tx,
                 budget: None,
                 failed: None,
+                posts: std::collections::BTreeMap::new(),
             }),
             _ => Err(DbError(format!(
                 "the database's db_version ({}) is not one this release writes to ({} to {}), \
@@ -247,6 +251,21 @@ impl<'w> Write<'w> {
             }
             None => Ok(()),
         }
+    }
+
+    /// Post `id` as the action's post cache holds it.
+    pub fn cached_post(&self, id: u64) -> Option<&(PostFields, u64)> {
+        self.posts.get(&id)
+    }
+
+    /// Keeps a post's row and comment count as PHP's cache would.
+    pub fn cache_post(&mut self, id: u64, post: (PostFields, u64)) {
+        self.posts.insert(id, post);
+    }
+
+    /// Takes post `id` out of the cache: what it held.
+    pub fn uncache_post(&mut self, id: u64) -> Option<(PostFields, u64)> {
+        self.posts.remove(&id)
     }
 
     /// Commits every write of the action, unless a statement failed.
@@ -473,6 +492,17 @@ impl<'w> Write<'w> {
     pub async fn post_author(&mut self, post: u64) -> Result<Option<u64>, DbError> {
         let query = self.sql("SELECT post_author FROM {prefix}posts WHERE ID = ? LIMIT 1");
         Ok(self.ids(query.bind(post)).await?.first().copied())
+    }
+
+    /// The `comment_count` column of `post`, 0 when there is no such post.
+    pub async fn post_comment_count(&mut self, post: u64) -> Result<u64, DbError> {
+        let query = self.sql("SELECT comment_count FROM {prefix}posts WHERE ID = ? LIMIT 1");
+        Ok(self
+            .ids(query.bind(post))
+            .await?
+            .first()
+            .copied()
+            .unwrap_or(0))
     }
 
     /// The cover picture `wp_generate_attachment_metadata()` looks for

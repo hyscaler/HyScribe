@@ -9,6 +9,7 @@
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
+use crate::actions::do_action;
 use crate::{Error, now};
 
 mod meta;
@@ -156,6 +157,8 @@ pub async fn add_option(
     let serialized = stored_bytes(value);
     let autoload = autoload_value(&serialized, autoload);
     write.add_option(name, &serialized, autoload).await?;
+    let name = Value::String(name.as_bytes().to_vec());
+    do_action(write, "added_option", vec![name, value.clone()]);
     Ok(true)
 }
 
@@ -193,6 +196,10 @@ pub async fn update_option(
     } else {
         write.update_option_autoload(name, &serialized, new).await?;
     }
+    if changed {
+        let name = Value::String(name.as_bytes().to_vec());
+        do_action(write, "updated_option", vec![name, old, value.clone()]);
+    }
     Ok(changed)
 }
 
@@ -205,6 +212,11 @@ pub async fn delete_option(write: &mut Write<'_>, name: &str) -> Result<bool, Er
         return Ok(false);
     }
     write.delete_option(name).await?;
+    do_action(
+        write,
+        "deleted_option",
+        vec![Value::String(name.as_bytes().to_vec())],
+    );
     Ok(true)
 }
 

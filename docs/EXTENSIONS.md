@@ -343,6 +343,20 @@ Values that are arrays or objects (2026-11-30): such a hook crosses as `types.va
 - Checked against the plugin the test extension stands in for in its `values` state, over `reference/plugins/values.sql`: the marks its filters leave on three block theme pages and the three menus the test theme prints (`reference/plugins/values-golden.sh`, `extension-values.tsv`)
 - Not yet: `comment_form_defaults` and `comment_form()`'s other filters (the form is not built from its arguments' array), `render_block_data`, `pre_render_block`, `wp_nav_menu_objects`, `nav_menu_item_args`, `pre_wp_nav_menu`, `dynamic_sidebar_params`, `the_posts_pagination_args`, `wp_get_attachment_metadata` and the hooks handed a query, a user or a REST request
 
+### Save actions
+
+HyScribe's own writes fire WordPress's save actions to extensions, so a plugin that keeps its own data in step with the site's (an SEO plugin's index, a cache, a search index) sees every save. They fire wherever HyScribe writes (REST, hs-admin, the block and site editors, quick edit, bulk actions, cron), from the port of each WordPress function in `hyscribe-write`, at PHP's points, in PHP's order and with PHP's arguments:
+
+- Posts: `wp_insert_post` and `wp_update_post` (`clean_post_cache`, `transition_post_status`, `{$old}_to_{$new}`, `{$new}_{$post_type}`, `edit_post`, `post_updated`, `save_post_{$post_type}`, `save_post`, `wp_insert_post`, `wp_after_insert_post`), `wp_publish_post`, `wp_trash_post` (`wp_trash_post`, `trashed_post`), `wp_untrash_post` (`untrash_post`, `untrashed_post`), `wp_delete_post` (`before_delete_post`, `delete_post`, `deleted_post`, `clean_post_cache`), and the revision each save makes. A post crosses as `WP_Post`'s JSON; `clean_post_cache` is given the post as PHP's object cache holds it at that point, which is the row before the save where PHP read it before
+- Terms: `create_{$taxonomy}`, `created_term`, `edit_{$taxonomy}`, `edited_term`, `delete_term`, `delete_{$taxonomy}` with PHP's `$args` arrays and deleted `WP_Term`, and `set_object_terms` of every change of an object's terms
+- Comments: `edit_comment`, `transition_comment_status` (status changes, the trash, spam and deletion), `deleted_comment`, and `clean_post_cache` and `edit_post` of the post whose count changes
+- Meta: `added_{$type}_meta`, `updated_{$type}_meta` and `deleted_{$type}_meta` of posts, terms, users and comments
+- Options: `added_option`, `updated_option` and `deleted_option`
+
+No secret crosses: the actions of the keys and salts and `secret_key` options and of the `session_tokens`, `_application_passwords`, `*capabilities` and `*user_level` user meta keys are not fired to extensions, and a post's `post_password`, a comment's `comment_author_email` and `comment_author_IP`, and a user's `user_pass` and `user_activation_key` are left out of the arguments; the golden test compares PHP's arguments with the same fields left out.
+
+The callbacks run inside the write's transaction: their database calls (options, meta, queries, statements, own tables) run in the write that fired the action, see its rows and roll back with it. Reads through the page context (`context`, links and reads) see the site as committed. Each callback runs in bounded time, as every hook does, and the write's checks have all run before. Checked against PHP 7.1.5 with the plugin the test extension stands in for, which records each action and its arguments in its own table in its `saves` state: `reference/save-hooks/golden.sh` runs the writes of `reference/save-hooks/cases.php` and the port fires the same sequence (`crates/hyscribe-write/tests/golden/save-hooks.tsv`). Not yet: the user actions (`user_register`, `profile_update`, `delete_user`, `deleted_user`) and `wp_insert_comment` and `comment_post` of a new comment.
+
 ## Themes
 
 | Theme type | HyScribe approach |

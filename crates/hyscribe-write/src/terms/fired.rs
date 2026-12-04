@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The term actions extensions are given (`created_term`, `edited_term`,
+//! `delete_term` and their taxonomy's), with PHP's arguments.
+
+use hyscribe_db::{DbError, TermRow, Write};
+use hyscribe_phpser::{Key, Value};
+
+use super::Taxonomy;
+use crate::actions::{do_action, fired};
+use crate::steps::Steps;
+
+fn text(text: &[u8]) -> Value {
+    Value::String(text.to_vec())
+}
+
+fn int(n: u64) -> Value {
+    Value::Int(n.cast_signed())
+}
+
+/// An array of named values, in order.
+fn array(entries: Vec<(&str, Value)>) -> Value {
+    let entries = entries
+        .into_iter()
+        .map(|(key, value)| (Key::String(key.as_bytes().to_vec()), value));
+    Value::Array(entries.collect())
+}
+
+/// `get_term()` of a row, as `wp_delete_term()` hands the deleted term on.
+pub(super) fn wp_term(row: &TermRow, taxonomy: Taxonomy) -> Value {
+    let properties = [
+        ("term_id", int(row.term_id)),
+        ("name", text(&row.name)),
+        ("slug", text(&row.slug)),
+        ("term_group", Value::Int(row.term_group)),
+        ("term_taxonomy_id", int(row.term_taxonomy_id)),
+        ("taxonomy", text(taxonomy.name().as_bytes())),
+        ("description", text(&row.description)),
+        ("parent", int(row.parent)),
+        ("count", Value::Int(row.count)),
+        ("filter", text(b"raw")),
+    ];
+    let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
+    Value::Object {
+        class: b"WP_Term".to_vec(),
+        properties: properties.into(),
+    }
+}
+
+/// `wp_insert_term()`'s `$args` as its actions see them: the defaults,
+/// the name and taxonomy, sanitized for the database.
+pub(super) fn inserted_args(
+    taxonomy: Taxonomy,
+    (name, description, slug): (&[u8], &[u8], &[u8]),
+    (alias_of, parent): (&[u8], u64),
+) -> Value {
+    array(vec![
+        ("alias_of", text(alias_of)),
+        ("description", text(description)),
+        ("parent", int(parent)),
+        ("slug", text(slug)),
+        ("name", text(name)),
+        ("taxonomy", text(taxonomy.name().as_bytes())),
+        ("filter", text(b"db")),
+    ])
+}
+
+/// `wp_update_term()`'s `$args` as its actions see them: the term's own
+/// fields under the defaults, the given ones in their place.
+pub(super) fn updated_args(
+    term: &TermRow,
+    taxonomy: Taxonomy,
+    (name, description, slug): (&[u8], &[u8], &[u8]),
+    (alias_of, parent, term_group): (&[u8], u64, i64),
+) -> Value {
+    array(vec![
+        ("alias_of", text(alias_of)),
+        ("description", text(description)),
+        ("parent", int(parent)),
+        ("slug", text(slug)),
+        ("term_id", int(term.term_id)),
+        ("name", text(name)),
+        ("term_group", Value::Int(term_group)),
+        ("term_taxonomy_id", int(term.term_taxonomy_id)),
+        ("taxonomy", text(taxonomy.name().as_bytes())),
+        ("count", Value::Int(term.count)),
+        ("filter", text(b"db")),
+    ])
+}
+
+/// `do_action( $hook, ...$args )` as a step of a term write.
+pub(super) async fn fire<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    hook: &str,
+    args: Vec<Value>,
+) {
+    let fire = async |w: &mut Write<'_>| {
+        do_action(w, hook, args);
+        Ok::<(), DbError>(())
+    };
+    steps.run(fire).await;
+}
+
+/// The pair of actions a term write fires, one of every taxonomy with the
+/// taxonomy among its arguments, then `{$done}_{$taxonomy}`:
+/// `( $term_id, $tt_id, [$taxonomy,] ...$more )`.
+pub(super) async fn pair<E: From<DbError>>(
+    steps: &mut Steps<'_, '_, E>,
+    (any, own): (Option<&str>, &str),
+    (term_id, tt_id): (Value, Value),
+    taxonomy: Taxonomy,
+    more: &[Value],
+) {
+    let own = format!("{own}_{}", taxonomy.name());
+    let wanted = |hook: &str| fired(hook);
+    if !any.is_some_and(wanted) && !wanted(&own) {
+        return;
+    }
+    if let Some(any) = any {
+        let mut args = vec![
+            term_id.clone(),
+            tt_id.clone(),
+            text(taxonomy.name().as_bytes()),
+        ];
+        args.extend_from_slice(more);
+        fire(steps, any, args).await;
+    }
+    let mut args = vec![term_id, tt_id];
+    args.extend_from_slice(more);
+    fire(steps, &own, args).await;
+}

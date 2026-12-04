@@ -280,7 +280,7 @@ pub async fn wp_insert_registered_post(
     prepared: Prepared,
     meta: &[(String, Value)],
 ) -> Result<(u64, PostFields)> {
-    let (id, kind, update) = store(write, ctx, prepared, meta).await?;
+    let (id, kind, update) = store(write, ctx, prepared, (meta, true)).await?;
     if update {
         hooks::save_revision(write, ctx, kind, id).await?;
     }

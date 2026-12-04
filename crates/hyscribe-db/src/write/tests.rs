@@ -1420,6 +1420,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         tx: writer.pool.begin().await.unwrap(),
         budget: None,
         failed: None,
+        posts: Default::default(),
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {

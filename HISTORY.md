@@ -18,6 +18,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - They read and write the current user's own options (`get_user_option()`, `update_user_option()`) under the table prefix or globally, for option names their manifest grants, and call `wp_date()`, `date_i18n()`, `get_date_from_gmt()`, `get_gmt_from_date()` and `mysql2date()` in the site's time zone, from HyScribe's date ports
 - Three new WIT interfaces, `post-writes`, `user-options` and `dates`, checked against PHP WordPress 7.1.5 through the plugin the test extension stands in for (`admin-plugins-activate-edits`, `-user-options`, `-dates` and `-dates-zoned`)
 
+## 2026-12-04: Save actions for extensions
+
+- hyscribe-write fires WordPress 7.1.5's save actions to extensions (`save_post`, `wp_insert_post`, `wp_after_insert_post`, the status transitions, trash and delete actions, `clean_post_cache`, the term, comment, meta and option actions) at PHP's points, in its order and with its arguments, inside the write's transaction: a callback's database calls run in the firing write and roll back with it
+- Secrets never reach a callback: no action for key, salt and secret options or for session, password and role user meta, and passwords, activation keys and commenters' addresses are removed from the arguments
+- Checked by `reference/save-hooks/golden.sh` (42 cases), also with every statement budget while an extension listens
+
 ## 2026-12-04: Authorization and sanitizing as WordPress 7.1.5
 
 - REST comment, post and template author changes, a note's edit rights, the admin comment edit's post moves and type, `show_on_front` and the JSON media type check now follow WordPress 7.1.5, each checked against PHP 7.1.5; the JSON media type check is one port used by every caller

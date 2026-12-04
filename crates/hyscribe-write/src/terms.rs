@@ -17,6 +17,7 @@ use crate::options::autoload_value;
 use crate::steps::{Steps, step};
 
 mod edit;
+mod fired;
 mod objects;
 
 pub use edit::{Deletion, wp_delete_term, wp_insert_term, wp_update_term};
@@ -246,7 +247,10 @@ async fn clean_taxonomy(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy
         return;
     }
     let option = format!("{}_children", taxonomy.name());
-    step!(steps, delete_option(&option));
+    if step!(steps, delete_option(&option)) > 0 {
+        let name = Value::String(option.clone().into_bytes());
+        fired::fire(steps, "deleted_option", vec![name]).await;
+    }
     let id = |n: u64| Value::Int(n as i64);
     let children = hierarchy(steps, taxonomy)
         .await
@@ -256,9 +260,12 @@ async fn clean_taxonomy(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy
             let terms = terms.map(|(i, term)| (Key::Int(i as i64), id(term)));
             (Key::Int(parent as i64), Value::Array(terms.collect()))
         });
-    let value = encode(&Value::Array(children.collect()));
+    let children = Value::Array(children.collect());
+    let value = encode(&children);
     let autoload = autoload_value(&value, None);
     step!(steps, add_option(&option, &value, autoload));
+    let name = Value::String(option.into_bytes());
+    fired::fire(steps, "added_option", vec![name, children]).await;
 }
 
 #[cfg(test)]

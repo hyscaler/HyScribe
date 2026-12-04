@@ -16,6 +16,7 @@ use hyscribe_render::date::{Zone, site_zone};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::kses::wp_kses_data;
 
+pub mod actions;
 pub mod caps;
 pub mod comments;
 pub mod cron;

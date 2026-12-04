@@ -13,6 +13,6 @@ fuzz_target!(|data: &[u8]| {
     let _ = hyscribe_kses::parse_url(data);
     let url_chars = |b: &u8| b.is_ascii_alphanumeric() || b"-~+_.?#=&;,/:%!*[]()@".contains(b);
     assert!(wp_sanitize_redirect(data).iter().all(url_chars));
-    let checked = wp_validate_redirect(data, b"example.test", b"FALLBACK");
+    let checked = wp_validate_redirect(data, b"example.test", b"FALLBACK", "/blog");
     assert!(checked.iter().all(url_chars));
 });

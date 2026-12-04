@@ -769,7 +769,13 @@ fn other_action(
             headers.extend(cookie.map(|c| (header::SET_COOKIE, c)));
             let host = hyscribe_kses::url_host(reads.site.home.as_bytes()).unwrap_or_default();
             let fallback = reads.admin_url("");
-            let to = wp_validate_redirect(&wp_sanitize_redirect(&to), &host, fallback.as_bytes());
+            let folder = hyscribe_render::permalinks::home_path(&reads.site.home);
+            let to = wp_validate_redirect(
+                &wp_sanitize_redirect(&to),
+                &host,
+                fallback.as_bytes(),
+                folder,
+            );
             redirected(headers, String::from_utf8_lossy(&to).into_owned())
         }
         Action::ResetPassword(id, password) => {
@@ -1031,7 +1037,12 @@ fn location(
         || redirect_to == admin.as_bytes();
     let location = if !to_admin {
         let host = hyscribe_kses::url_host(reads.site.home.as_bytes()).unwrap_or_default();
-        wp_validate_redirect(&redirect_to, &host, admin.as_bytes())
+        wp_validate_redirect(
+            &redirect_to,
+            &host,
+            admin.as_bytes(),
+            hyscribe_render::permalinks::home_path(&reads.site.home),
+        )
     } else if can("edit_posts") {
         redirect_to
     } else if can("read") {

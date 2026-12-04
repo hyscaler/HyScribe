@@ -249,7 +249,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
 /// `wp_get_referer()`.
 fn referer(asked: &Asked) -> Option<Vec<u8>> {
     let host = url_host(asked.home.as_bytes()).unwrap_or_default();
-    asked.wp_get_referer(&|location| wp_validate_redirect(location, &host, b""))
+    asked.wp_get_referer(&|location| wp_validate_redirect(location, &host, b"", ""))
 }
 
 /// The response of an Ajax action's `answer`, its rows read once committed.

@@ -108,6 +108,23 @@ async fn a_login_goes_back_to_where_it_came_from() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+/// A relative `redirect_to` is put in the folder of the login screen
+/// (`wp_validate_redirect()` takes the `dirname()` of `REQUEST_URI`), which on
+/// a site in a folder is the folder; at the root it is the root.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relative_redirect_stays_in_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = folder_site(dir.path()).await;
+    for (to, expected) in [
+        ("page/one?a=1", "/blog/page/one?a=1"),
+        ("x.php", "/blog/x.php"),
+    ] {
+        let (response, _) = login(&site, to).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{to}");
+        assert_eq!(location(&response), expected, "{to}");
+    }
+}
+
 /// `wp_admin_canonical_url()`, `wp_referer_field()` and the redirect of a
 /// page past the last, as `add_query_arg()` of `$_SERVER['REQUEST_URI']`:
 /// all of them carry the folder.

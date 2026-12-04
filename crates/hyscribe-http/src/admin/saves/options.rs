@@ -411,7 +411,8 @@ pub(super) fn update<'a>(
         errors.keep(write).await?;
         let home = home_url(write).await?;
         let host = hyscribe_kses::url_host(home.as_bytes()).unwrap_or_default();
-        let referer = asked.wp_get_referer(&|referer| wp_validate_redirect(referer, &host, b""));
+        let referer =
+            asked.wp_get_referer(&|referer| wp_validate_redirect(referer, &host, b"", ""));
         let back = referer.unwrap_or_else(|| addslashes(asked.uri));
         let to = add_query_arg(&[(b"settings-updated", Some(b"true"))], &back);
         Ok(Answer::Redirect(text(&to)))

@@ -444,9 +444,9 @@ impl PageCache {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
             _ => {}
         }
-        std::fs::create_dir_all(&root)?;
-        keep_private(cache)?;
-        keep_private(&root)?;
+        std::fs::create_dir_all(&root)
+            .and_then(|()| keep_private(cache))
+            .and_then(|()| keep_private(&root))?;
         Ok(PageCache {
             root,
             db: None,
@@ -643,8 +643,8 @@ impl PageCache {
         let written = std::fs::create_dir_all(&tmp).and_then(|()| {
             let _ = std::fs::remove_file(&name);
             let mut options = std::fs::OpenOptions::new();
-            let mut file = options.write(true).create_new(true).open(&name)?;
-            std::io::Write::write_all(&mut file, &bytes)
+            let file = options.write(true).create_new(true).open(&name);
+            file.and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
         });
         self.refresh();
         let mut index = self.lock();

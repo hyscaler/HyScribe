@@ -127,9 +127,14 @@ impl Key {
     /// The entry's file below the cache folder: a folder of the hash's first
     /// two hex digits, then the rest.
     pub fn relative_path(&self) -> PathBuf {
-        let hex: String = self.0.iter().map(|b| format!("{b:02x}")).collect();
+        let hex = self.hex();
         let (folder, file) = hex.split_at(2);
         Path::new(folder).join(file)
+    }
+
+    /// The hash in hex.
+    fn hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 
@@ -389,6 +394,16 @@ impl PageCache {
         })
     }
 
+    /// In check mode, that a stored entry reads back from its file as it was.
+    #[cfg(test)]
+    fn read_back(&self, stored: bool, key: Key, entry: &Entry) {
+        if self.check && stored {
+            let path = self.root.join(key.relative_path());
+            let read = std::fs::read(path).ok().and_then(|b| Entry::decode(&b));
+            assert_eq!(read.as_ref(), Some(entry), "the stored entry reads back");
+        }
+    }
+
     /// The cache in check mode, for tests.
     #[cfg(test)]
     pub(crate) fn checking(self) -> PageCache {
@@ -568,7 +583,8 @@ impl PageCache {
     fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
         let bytes = entry.encode();
         let tmp = self.root.join("tmp");
-        let name = tmp.join(format!("{:032x}", tmp_name(key, generation)));
+        // One fill per key at a time, so the key names its temporary file.
+        let name = tmp.join(key.hex());
         let written = std::fs::create_dir_all(&tmp).and_then(|()| std::fs::write(&name, &bytes));
         self.refresh();
         let mut index = self.lock();
@@ -622,23 +638,6 @@ impl PageCache {
             self.forget(index, key);
         }
     }
-}
-
-/// A name for a fill's temporary file no other fill shares.
-fn tmp_name(key: Key, generation: u64) -> u128 {
-    let mut hash = Sha256::new();
-    hash.update(key.0);
-    hash.update(generation.to_be_bytes());
-    hash.update(format!(
-        "{:?} {:?}",
-        Instant::now(),
-        std::thread::current().id()
-    ));
-    let digest: [u8; 32] = hash.finalize().into();
-    digest
-        .iter()
-        .take(16)
-        .fold(0u128, |n, b| n << 8 | u128::from(*b))
 }
 
 /// What a miss does: fill its key, wait for the fill under way, or render
@@ -732,11 +731,7 @@ pub(crate) async fn serve(
     };
     drop(filling);
     #[cfg(test)]
-    if stored && cache.check {
-        let path = cache.root.join(key.relative_path());
-        let read = std::fs::read(path).ok().and_then(|b| Entry::decode(&b));
-        assert_eq!(read.as_ref(), Some(&entry), "the stored entry reads back");
-    }
+    cache.read_back(stored, key, &entry);
     match stored {
         true => entry.response(gzip),
         false => Response::from_parts(parts, axum::body::Body::from(entry.body)),

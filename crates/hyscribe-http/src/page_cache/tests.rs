@@ -5,6 +5,7 @@
 use super::*;
 use axum::Router;
 use axum::body::Body;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
@@ -375,16 +376,32 @@ async fn a_hit_is_the_miss() {
     assert_eq!(cache.held().0, 1);
     let zipped = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
     assert_eq!(zipped.headers["content-encoding"], "gzip");
+    let length = |got: &Got| {
+        got.headers[header::CONTENT_LENGTH]
+            .to_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(length(&miss), miss.body.len().to_string());
+    assert_eq!(length(&zipped), zipped.body.len().to_string());
     assert_eq!(zipped.headers["vary"], "Accept-Encoding");
     let deflated = &zipped.body[10..zipped.body.len() - 8];
     assert_eq!(
         miniz_oxide::inflate::decompress_to_vec(deflated).unwrap(),
         miss.body
     );
+    let public = Answer {
+        headers: vec![("cache-control", "public, max-age=60")],
+        ..Answer::default()
+    };
+    let shared = super::tests::app(&cache, public, &renders);
+    let first = get(&shared, "GET", "/?p=9", &[]).await;
+    same(&first, &get(&shared, "GET", "/?p=9", &[]).await);
+    assert_eq!(renders.load(Ordering::SeqCst), 3, "a public answer is kept");
     let other = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     let again = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     same(&other, &again);
-    assert_eq!(renders.load(Ordering::SeqCst), 3);
+    assert_eq!(renders.load(Ordering::SeqCst), 4);
 }
 
 /// What the route did not mark, or answered other than a plain 200 without
@@ -548,14 +565,30 @@ fn the_database_is_asked_once_a_second() {
 async fn stale_missing_and_damaged_entries_miss() {
     let dir = tempfile::tempdir().unwrap();
     let renders = Arc::new(AtomicUsize::new(0));
-    let stale = cache_in(dir.path(), 0, 1 << 20);
+    let stale = cache_in(dir.path(), 60, 1 << 20);
     let app = app(&stale, Answer::default(), &renders);
     get(&app, "GET", "/", &[]).await;
     get(&app, "GET", "/", &[]).await;
-    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    assert_eq!(renders.load(Ordering::SeqCst), 1);
+    let key = keyed("/", &[]).unwrap();
+    stale.lock().entries.get_mut(&key).unwrap().created -= 58;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(
+        renders.load(Ordering::SeqCst),
+        1,
+        "fresh for its last second"
+    );
+    stale.lock().entries.get_mut(&key).unwrap().created -= 2;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(
+        renders.load(Ordering::SeqCst),
+        2,
+        "stale at the time to live"
+    );
     let cache = cache_in(dir.path(), 600, 1 << 20);
     let app = super::tests::app(&cache, Answer::default(), &renders);
     get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 3);
     let file = dir
         .path()
         .join("pages")
@@ -580,6 +613,12 @@ async fn eviction_keeps_the_size_limit() {
     for p in 1..=3 {
         get(&app, "GET", &format!("/?p={p}"), &[]).await;
     }
+    let counted = {
+        let index = cache.lock();
+        (index.clock, index.fills.1)
+    };
+    assert_eq!(counted.0, 3, "each fill is a use");
+    assert!(counted.1 >= 1, "the second's fills are counted");
     get(&app, "GET", "/?p=1", &[]).await;
     get(&app, "GET", "/?p=4", &[]).await;
     assert!(cache.held().1 <= size * 3);
@@ -639,6 +678,13 @@ fn opening_empties_the_folder() {
     std::fs::create_dir(dir.path().join("x")).unwrap();
     std::fs::write(dir.path().join("x/pages"), "").unwrap();
     assert!(PageCache::open(&dir.path().join("x"), "h", 1, 1).is_err());
+    let locked = dir.path().join("y/pages/ab");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("cd"), "").unwrap();
+    let read_only = std::fs::Permissions::from_mode(0o500);
+    std::fs::set_permissions(&locked, read_only).unwrap();
+    assert!(PageCache::open(&dir.path().join("y"), "h", 1, 1).is_err());
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     let cache = cache_in(dir.path(), 600, 1);
     std::fs::remove_dir_all(dir.path().join("pages")).unwrap();
     cache.purge();
@@ -706,6 +752,8 @@ async fn changes_purge_unless_quiet() {
     assert_eq!(cache.held().0, 1);
     cache.changed(&changes(&["blogname"], &[]));
     assert_eq!(cache.held().0, 0);
+    let again = cache.lock().repurge.unwrap();
+    assert!(again > Instant::now() + REPURGE_AFTER - Duration::from_millis(500));
     get(&app, "GET", "/", &[]).await;
     get(&app, "GET", "/", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), 2, "filled after the purge");
@@ -804,6 +852,7 @@ async fn the_site_s_writes_reach_its_cache() {
     assert!(other.with_page_cache_in(&blocked, on).is_err());
     let site = site.with_page_cache_in(dir.path(), on).unwrap();
     let cache = site.page_cache().unwrap();
+    assert!(cache.db.is_some(), "it hears of other processes' writes");
     let site = Arc::new(site);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&heard);
@@ -859,13 +908,18 @@ fn keys_not_kept_pass_until_a_purge() {
     };
     let generation = fill(&cache);
     cache.pass(key, generation);
+    let until = cache.lock().passed[&key];
+    assert!(
+        (now() + 599..=now() + 600).contains(&until),
+        "for the time to live"
+    );
     assert!(matches!(cache.begin(key), Begun::Pass));
     cache.purge();
     assert!(matches!(cache.begin(key), Begun::Fill(_)));
     cache.pass(key, generation);
     assert!(cache.lock().passed.is_empty(), "a purge came since");
     let generation = fill(&cache);
-    cache.lock().passed.insert(key, 0);
+    cache.lock().passed.insert(key, now());
     assert!(matches!(cache.begin(key), Begun::Fill(_)), "expired");
     for n in 0..MAX_PASSED {
         let other = keyed(&format!("/?p={n}"), &[]).unwrap();

@@ -251,10 +251,10 @@ impl Entry {
     /// An entry read back from its file, none unless whole and valid.
     pub fn decode(bytes: &[u8]) -> Option<Entry> {
         let mut rest = bytes.strip_prefix(MAGIC.as_slice())?;
-        let created = u64::from_be_bytes(take(&mut rest, 8)?.try_into().ok()?);
-        let status = u16::from_be_bytes(take(&mut rest, 2)?.try_into().ok()?);
+        let created = int(&mut rest, 8)?;
+        let status = u16::try_from(int(&mut rest, 2)?).unwrap_or_default();
         let status = StatusCode::from_u16(status).ok()?;
-        let count = u32::from_be_bytes(take(&mut rest, 4)?.try_into().ok()?);
+        let count = int(&mut rest, 4)?;
         let mut headers = Vec::new();
         for _ in 0..count {
             let name = HeaderName::from_bytes(get(&mut rest)?).ok()?;
@@ -304,10 +304,20 @@ fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
     Some(head)
 }
 
+/// The next `n` bytes of `rest`, at most 8, as a big endian number.
+fn int(rest: &mut &[u8], n: usize) -> Option<u64> {
+    let bytes = take(rest, n)?;
+    Some(
+        bytes
+            .iter()
+            .fold(0, |number, &b| number * 256 + u64::from(b)),
+    )
+}
+
 /// The next length prefixed bytes of `rest`.
 fn get<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
-    let length = u32::from_be_bytes(take(rest, 4)?.try_into().ok()?);
-    take(rest, usize::try_from(length).ok()?)
+    let length = int(rest, 4)?;
+    take(rest, usize::try_from(length).unwrap_or(usize::MAX))
 }
 
 /// `data` as a gzip member (RFC 1952), compressed at level 6.
@@ -510,9 +520,8 @@ impl PageCache {
             Some(entry) => {
                 index.clock += 1;
                 let clock = index.clock;
-                if let Some(indexed) = index.entries.get_mut(&key) {
-                    indexed.used = clock;
-                }
+                let used = index.entries.entry(key);
+                used.and_modify(|indexed| indexed.used = clock);
                 Some(entry)
             }
             None => {
@@ -524,10 +533,9 @@ impl PageCache {
 
     /// Drops `key` from the index and removes its file.
     fn forget(&self, index: &mut Index, key: Key) {
-        if let Some(gone) = index.entries.remove(&key) {
-            index.total = index.total.saturating_sub(gone.size);
-            let _ = std::fs::remove_file(self.root.join(key.relative_path()));
-        }
+        let size = index.entries.remove(&key).map_or(0, |gone| gone.size);
+        index.total = index.total.saturating_sub(size);
+        let _ = std::fs::remove_file(self.root.join(key.relative_path()));
     }
 
     /// Starts filling `key`, or the channel of the fill already running, or

@@ -796,8 +796,11 @@ pub(crate) async fn serve(
         true => entry.response(gzip),
         false => {
             let mut response = Response::from_parts(parts, axum::body::Body::from(entry.body));
-            let vary = HeaderValue::from_static("Accept-Encoding");
-            response.headers_mut().append(header::VARY, vary);
+            // A page that fits varies as its hits will; one too large never has hits.
+            if fits {
+                let vary = HeaderValue::from_static("Accept-Encoding");
+                response.headers_mut().append(header::VARY, vary);
+            }
             response
         }
     }

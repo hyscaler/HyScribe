@@ -94,6 +94,30 @@ async fn tables_made_earlier_are_dropped_by_name() {
     assert_eq!(installer.existing().await.unwrap(), [] as [String; 0]);
 }
 
+/// Dropped tables take the site's cached rows with them, also when a drop
+/// fails, as the drops before it ran.
+#[tokio::test]
+async fn a_drop_forgets_the_site() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let mut installer = emptied("ind_").await;
+    let site = crate::cache::Site::of(&config("ind_"));
+    let all = crate::cache::Tables::ALL;
+    installer.create(THINGS).await.unwrap();
+    let before = site.generation(all);
+    installer.undo().await.unwrap();
+    assert_eq!(site.generation(all), before + 12);
+    installer.create(THINGS).await.unwrap();
+    installer.created.clear();
+    installer.drop_tables(&["things".into()]).await.unwrap();
+    assert_eq!(site.generation(all), before + 24);
+    installer.create(THINGS).await.unwrap();
+    installer.fail_after(Some(0));
+    assert!(installer.undo().await.is_err());
+    assert_eq!(site.generation(all), before + 36);
+    installer.fail_after(None);
+    installer.undo().await.unwrap();
+}
+
 /// A drop that another connection's open transaction blocks gives up.
 #[tokio::test]
 async fn a_drop_that_is_blocked_gives_up() {

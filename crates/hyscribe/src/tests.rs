@@ -1795,6 +1795,7 @@ fn plugin_delete_uninstalls_first() {
     install();
     // A role it added goes with it.
     saves_with(&[
+        "DROP TABLE IF EXISTS wp_ext_log".to_string(),
         "CREATE TABLE wp_ext_log (id int)".to_string(),
         "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'table')".into(),
         r#"UPDATE wp_options SET option_value = REPLACE(option_value, 'a:5:{s:13:"administrator"', 'a:6:{s:11:"ext_manager";a:2:{s:4:"name";s:3:"Ext";s:12:"capabilities";a:0:{}}s:13:"administrator"') WHERE option_name = 'wp_user_roles'"#.into(),

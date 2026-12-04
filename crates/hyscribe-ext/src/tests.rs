@@ -943,7 +943,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 91);
+    assert_eq!(extension.hooks().len(), 92);
     assert_eq!(
         extension.hooks().get(65),
         Some(&Hook {
@@ -2159,18 +2159,35 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let not_own = |cap: &str, role: &str| {
+        format!(
+            "Err(SdkError::Denied(\"capability {cap} is not its own in [roles] capabilities, or one it may give role {role}\"))"
+        )
+    };
+    let no_role =
+        |role: &str| format!("Err(SdkError::Denied(\"role {role} is not in the manifest\"))");
     let expected = [
-        r#"Ok(true) Ok(false) Ok(Some([("read", true), ("ext_cap", true)]))"#,
-        r#"Err(SdkError::Denied("role ext_other is not in the manifest"))"#,
-        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#,
-        r#"Ok(true) Ok(Some([("manage_options", true), ("ext_cap", false)]))"#,
-        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#,
-        r#"Ok(true) Ok(Some([("manage_options", true)])) Ok(false) Ok(None) Ok(true)"#,
-        r#"Err(SdkError::Denied("role administrator is not in the manifest"))"#,
-        failed,
-        failed,
-        failed,
-        failed,
+        r#"Ok(true) Ok(false) Ok(Some([("read", true), ("ext_cap", true)]))"#.to_string(),
+        no_role("ext_other"),
+        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#.to_string(),
+        r#"Ok(true) Ok(Some([("manage_options", true), ("ext_cap", false)]))"#.to_string(),
+        not_own("manage_options", "administrator"),
+        r#"Ok(true) Ok(Some([("manage_options", true)]))"#.to_string(),
+        not_own("read", "nobody"),
+        "Ok(None) Ok(true)".to_string(),
+        no_role("administrator"),
+        failed.to_string(),
+        failed.to_string(),
+        failed.to_string(),
+        failed.to_string(),
+        "Ok(true)".to_string(),
+        no_role("ext_other"),
+        "Ok(true)".to_string(),
+        not_own("read", "editor"),
+        r#"Ok(true) Ok(Some([("view_site_health_checks", true), ("manage_options", true)]))"#
+            .to_string(),
+        no_role("ext_other"),
+        "Ok(true)".to_string(),
     ];
     assert_eq!(round(&request, "ext_roles"), expected.join(" "));
     Ok(())
@@ -2244,7 +2261,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         bytes("127.0.0.1"),
         "Ok(None)".into(),
         bytes("http://a.test/x"),
-        r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#.into(),
+        r#"Err(SdkError::Invalid("$_SERVER['SERVER_PROTOCOL'] is not served"))"#.into(),
         r#"Ok("{\"a\":\"it's\"}")"#.into(),
         r#"Ok("{\"f\":{\"name\":\"a.txt\",\"tmp_name\":\"hyscribe-upload-1\"}}")"#.into(),
         format!("Some({:?})", b"hello"),
@@ -2333,7 +2350,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let site: Arc<dyn Site> = TestSite::new();
     let request = Request::new(&host, &extensions, site);
     let denied = r#"Err(SdkError::Denied("[request] client is not in the manifest"))"#;
-    let invalid = r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#;
+    let invalid = r#"Err(SdkError::Invalid("$_SERVER['SERVER_PROTOCOL'] is not served"))"#;
     let hello = format!("Some({:?})", b"hello");
     let cookie = |name: &str| {
         format!(

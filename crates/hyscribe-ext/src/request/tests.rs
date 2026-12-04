@@ -183,7 +183,8 @@ fn own_capabilities_map_to_core_s() -> Result<(), Fault> {
     );
     let disabled = &loaded.extensions.list[0].disabled;
     disabled.store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(!request.attached(MAP_META_CAP));
+    // The test extension also has a callback of its own on the hook.
+    assert!(request.attached(MAP_META_CAP));
     let kept = request.filter(MAP_META_CAP, caps(&["ext_edit"]), &asked);
     assert_eq!(kept, caps(&["ext_edit"]));
     Ok(())

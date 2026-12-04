@@ -171,7 +171,7 @@ impl Request {
     /// Whether any extension has a callback on `hook`: the host's own
     /// lookup, no crossing.
     pub fn attached(&self, hook: &str) -> bool {
-        self.0.extensions.chains.contains_key(hook) || hook == MAP_META_CAP && self.0.maps_caps()
+        hook == MAP_META_CAP && self.0.maps_caps() || self.0.extensions.chains.contains_key(hook)
     }
 
     /// `apply_filters( $hook, $value, ...$args )` over the extensions'

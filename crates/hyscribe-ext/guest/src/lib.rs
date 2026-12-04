@@ -1477,7 +1477,7 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::server("REMOTE_ADDR"),
         &superglobals::server("HTTP_USER_AGENT"),
         &superglobals::server("HTTP_REFERER"),
-        &superglobals::server("REQUEST_URI"),
+        &superglobals::server("SERVER_PROTOCOL"),
         &superglobals::post(),
         &superglobals::files(),
         &superglobals::uploaded("hyscribe-upload-1"),

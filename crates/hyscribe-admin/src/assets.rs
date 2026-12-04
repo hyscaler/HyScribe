@@ -4,7 +4,7 @@
 //! them: dependencies first, the core files concatenated through
 //! `load-styles` and `load-scripts`, the rest as their own tags.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
@@ -180,6 +180,24 @@ pub(crate) fn registered_script_data(handle: &str, key: &str) -> String {
         .and_then(|item| item.extra.get_str(key))
         .map(|data| String::from_utf8_lossy(&data.to_php_string()).into_owned())
         .unwrap_or_default()
+}
+
+/// The registered scripts that need each script, as `get_dependents()`
+/// finds them among the registered ones.
+fn script_dependents() -> &'static HashMap<String, Vec<String>> {
+    static DEPENDENTS: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    DEPENDENTS.get_or_init(|| {
+        let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
+        for ((scripts, handle), item) in registry() {
+            for dep in item.deps.iter().filter(|_| *scripts) {
+                dependents
+                    .entry(dep.clone())
+                    .or_default()
+                    .push(handle.clone());
+            }
+        }
+        dependents
+    })
 }
 
 /// A style registered with no source for its inline styles, or, in the
@@ -791,7 +809,7 @@ impl Dependencies {
         }
         let own = self.text(handle, "fetchpriority");
         let original = PRIORITIES.iter().position(|p| *p == own).unwrap_or(1);
-        let actual = self.fetchpriority(handle, &mut HashMap::new());
+        let actual = self.fetchpriority(handle, &mut HashMap::new(), &self.enqueued());
         let actual = actual.unwrap_or(original);
         let name = |at: usize| PRIORITIES.get(at).map(|p| p.as_bytes());
         if actual != 1 {
@@ -813,32 +831,31 @@ impl Dependencies {
 
     /// `get_dependents()`: the registered scripts that need `handle`.
     fn dependents(&self, handle: &str) -> Vec<String> {
-        let registered = registry().iter().filter(|((scripts, _), _)| *scripts);
-        let registered = registered.map(|((_, h), item)| (h, item));
+        let registered = script_dependents().get(handle).into_iter().flatten();
         let added = self.added.iter();
+        let added = added.filter(|(_, item)| item.deps.iter().any(|dep| dep == handle));
         let mut found: Vec<String> = registered
-            .chain(added)
-            .filter(|(_, item)| item.deps.iter().any(|dep| dep == handle))
-            .map(|(h, _)| h.clone())
+            .cloned()
+            .chain(added.map(|(h, _)| h.clone()))
             .collect();
         found.sort();
         found
     }
 
-    /// `query( $handle, 'enqueued' )`: queued, or what a queued one needs.
-    fn enqueued(&self, handle: &str) -> bool {
-        let mut seen: Vec<String> = Vec::new();
+    /// The handles `query( $handle, 'enqueued' )` is true for: queued, or
+    /// what a queued one needs.
+    fn enqueued(&self) -> HashSet<String> {
+        let mut seen: HashSet<String> = HashSet::new();
         let mut next = self.queue.clone();
         while let Some(queued) = next.pop() {
-            if queued == handle {
-                return true;
-            }
-            if let Some(item) = self.item(&queued).filter(|_| !seen.contains(&queued)) {
+            if !seen.contains(&queued)
+                && let Some(item) = self.item(&queued)
+            {
                 next.extend(item.deps.iter().cloned());
             }
-            seen.push(queued);
+            seen.insert(queued);
         }
-        false
+        seen
     }
 
     /// `are_all_dependents_in_footer()`.
@@ -856,7 +873,7 @@ impl Dependencies {
             return "";
         }
         let initial = (intended == "defer").then(|| vec!["defer"]);
-        let eligible = self.eligible(handle, initial, &mut HashMap::new());
+        let eligible = self.eligible(handle, initial, &mut HashMap::new(), &self.enqueued());
         if eligible.is_empty() {
             ""
         } else if eligible.contains(&"async") {
@@ -873,12 +890,13 @@ impl Dependencies {
         handle: &str,
         eligible: Option<Vec<&'static str>>,
         stored: &mut HashMap<String, Vec<&'static str>>,
+        enqueued: &HashSet<String>,
     ) -> Vec<&'static str> {
         if let Some(found) = stored.get(handle) {
             return found.clone();
         }
         let mut eligible = eligible.unwrap_or_else(|| vec!["defer", "async"]);
-        let Some(item) = self.item(handle).filter(|_| self.enqueued(handle)) else {
+        let Some(item) = self.item(handle).filter(|_| enqueued.contains(handle)) else {
             return eligible;
         };
         let intended = self.text(handle, "strategy");
@@ -895,19 +913,24 @@ impl Dependencies {
             if eligible.is_empty() {
                 return eligible;
             }
-            eligible = self.eligible(&dependent, Some(eligible), stored);
+            eligible = self.eligible(&dependent, Some(eligible), stored, enqueued);
         }
         stored.insert(handle.to_string(), eligible.clone());
         eligible
     }
 
     /// `get_highest_fetchpriority_with_dependents()`, as an index into
-    /// [`PRIORITIES`]; `None` for a script not enqueued.
-    fn fetchpriority(&self, handle: &str, stored: &mut HashMap<String, usize>) -> Option<usize> {
+    /// [`PRIORITIES`]; `None` for a script not `enqueued`.
+    fn fetchpriority(
+        &self,
+        handle: &str,
+        stored: &mut HashMap<String, usize>,
+        enqueued: &HashSet<String>,
+    ) -> Option<usize> {
         if let Some(found) = stored.get(handle) {
             return Some(*found);
         }
-        if !self.enqueued(handle) {
+        if !enqueued.contains(handle) {
             return None;
         }
         let own = self.text(handle, "fetchpriority");
@@ -916,7 +939,7 @@ impl Dependencies {
             if highest == 2 {
                 break;
             }
-            let found = self.fetchpriority(&dependent, stored);
+            let found = self.fetchpriority(&dependent, stored, enqueued);
             highest = highest.max(found.unwrap_or_default());
         }
         stored.insert(handle.to_string(), highest);

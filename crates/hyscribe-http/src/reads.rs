@@ -39,6 +39,9 @@ pub(crate) struct Reads<'a> {
     term: ByPost<Option<Term>>,
     meta: ByPost<Option<Vec<u8>>>,
     date_counts: RefCell<HashMap<Period, Vec<DateCount>>>,
+    /// The meta and terms of posts a list read, as `update_post_caches()`
+    /// primes WordPress's object cache with them.
+    primed: RefCell<HashMap<u64, Primed>>,
     /// The logged in user the page is for, none for a visitor.
     viewer: Option<std::sync::Arc<crate::viewer::Viewer>>,
     /// `is_admin_bar_showing()` on the page.
@@ -60,6 +63,7 @@ impl<'a> Reads<'a> {
             term: RefCell::default(),
             meta: RefCell::default(),
             date_counts: RefCell::default(),
+            primed: RefCell::default(),
             viewer: None,
             toolbar: false,
         }
@@ -87,10 +91,62 @@ impl<'a> Reads<'a> {
     }
 
     pub(crate) fn wait<T: Default>(&self, query: impl Future<Output = Result<T, DbError>>) -> T {
+        #[cfg(test)]
+        self.site
+            .waits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.handle.block_on(query).unwrap_or_else(|err| {
             self.error.borrow_mut().get_or_insert(err);
             T::default()
         })
+    }
+
+    /// Reads the meta and terms of `posts` at once, as `update_post_caches()`
+    /// does for a query's posts.
+    pub(crate) fn prime(&self, posts: &[Post]) {
+        let ids: Vec<u64> = posts
+            .iter()
+            .map(|post| post.id)
+            .filter(|id| !self.primed.borrow().contains_key(id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let mut primed: HashMap<u64, Primed> =
+            ids.iter().map(|id| (*id, Primed::default())).collect();
+        for (id, key, value) in self.wait(self.site.db.posts_meta(&ids)) {
+            primed.entry(id).or_default().meta.push((key, value));
+        }
+        for (id, taxonomy, term) in self.wait(self.site.db.objects_terms(&ids)) {
+            primed.entry(id).or_default().terms.push((taxonomy, term));
+        }
+        self.primed.borrow_mut().extend(primed);
+    }
+
+    /// Keeps `posts`, as the database has them, for later reads of each.
+    pub(crate) fn keep(&self, posts: &[Post]) {
+        let mut kept = self.posts.borrow_mut();
+        for post in posts {
+            kept.entry(post.id).or_insert_with(|| Some(post.clone()));
+        }
+    }
+
+    /// `get_post_meta( $post_id, $key, true )` from primed meta, `None`
+    /// when `post_id`'s meta was not primed.
+    pub(crate) fn primed_meta(&self, post_id: u64, key: &str) -> Option<Option<Vec<u8>>> {
+        let primed = self.primed.borrow();
+        let meta = &primed.get(&post_id)?.meta;
+        let first = meta.iter().find(|(k, _)| k == key.as_bytes());
+        Some(first.map(|(_, value)| value.clone()))
+    }
+
+    /// `get_the_terms()` from primed terms, `None` when `post_id`'s terms
+    /// were not primed.
+    fn primed_terms(&self, post_id: u64, taxonomy: &str) -> Option<Vec<Term>> {
+        let primed = self.primed.borrow();
+        let terms = &primed.get(&post_id)?.terms;
+        let of = terms.iter().filter(|(t, _)| t == taxonomy);
+        Some(of.map(|(_, term)| term.clone()).collect())
     }
 
     /// `key`'s entry in `cache`, read with `read` the first time.
@@ -107,6 +163,13 @@ impl<'a> Reads<'a> {
         cache.borrow_mut().insert(key, value.clone());
         value
     }
+}
+
+/// A post's meta rows in the order stored and its terms by name.
+#[derive(Default)]
+struct Primed {
+    meta: Vec<(Vec<u8>, Vec<u8>)>,
+    terms: Vec<(String, Term)>,
 }
 
 impl Reads<'_> {
@@ -256,13 +319,15 @@ impl RenderSite for Reads<'_> {
 
     fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
         self.memo(&self.terms, (post_id, taxonomy.to_string()), || {
-            self.wait(self.site.db.post_terms(post_id, taxonomy))
+            self.primed_terms(post_id, taxonomy)
+                .unwrap_or_else(|| self.wait(self.site.db.post_terms(post_id, taxonomy)))
         })
     }
 
     fn post_meta(&self, post_id: u64, key: &str) -> Option<Vec<u8>> {
         self.memo(&self.meta, (post_id, key.to_string()), || {
-            self.wait(self.site.db.post_meta(post_id, key))
+            self.primed_meta(post_id, key)
+                .unwrap_or_else(|| self.wait(self.site.db.post_meta(post_id, key)))
         })
     }
 
@@ -271,7 +336,10 @@ impl RenderSite for Reads<'_> {
     }
 
     fn query(&self, query: &PostQuery) -> Vec<Post> {
-        self.wait(self.site.db.posts(query))
+        let posts = self.wait(self.site.db.posts(query));
+        self.prime(&posts);
+        self.keep(&posts);
+        posts
     }
 
     fn count_posts(&self, query: &PostQuery) -> u64 {

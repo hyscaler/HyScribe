@@ -195,6 +195,8 @@ struct Admin<'a> {
     /// The posts read, each once, as WordPress's object cache keeps them.
     posts: RefCell<HashMap<u64, Option<hyscribe_model::Post>>>,
     comment_counts: OnceCell<CommentCounts>,
+    /// The held comments of each listed post, read with the list.
+    pending: RefCell<HashMap<u64, u64>>,
     /// The user's `wp-settings-{ID}` cookie, if sent.
     settings: Option<String>,
     /// The `Referer` header, if sent.
@@ -243,6 +245,7 @@ impl<'a> Admin<'a> {
             user,
             posts: RefCell::default(),
             comment_counts: OnceCell::new(),
+            pending: RefCell::default(),
             settings: None,
             referer: None,
             uri: String::new(),
@@ -379,7 +382,8 @@ impl CapabilityData for Admin<'_> {
         })
     }
     fn post_meta(&self, id: u64, key: &str) -> Option<Vec<u8>> {
-        self.reads.reads.wait(self.site.db.post_meta(id, key))
+        let primed = self.reads.reads.primed_meta(id, key);
+        primed.unwrap_or_else(|| self.reads.reads.wait(self.site.db.post_meta(id, key)))
     }
     fn comment_post(&self, id: u64) -> Option<u64> {
         let comment = self.reads.reads.wait(self.site.db.any_comment(id));
@@ -707,9 +711,12 @@ impl PostsSite for Admin<'_> {
         CapabilityData::post_meta(self, post.id, key)
     }
     fn userdata(&self, id: u64) -> Option<hyscribe_model::User> {
-        self.reads.reads.wait(self.site.db.user(id))
+        RenderSite::user(&self.reads.reads, id)
     }
     fn pending_comments(&self, post: &Post) -> u64 {
+        if let Some(found) = self.pending.borrow().get(&post.id) {
+            return *found;
+        }
         self.reads
             .reads
             .wait(self.site.db.pending_comments(post.id))
@@ -746,6 +753,22 @@ impl PostsSite for Admin<'_> {
     fn list_posts(&self, query: &PostQuery) -> (Vec<Post>, u64) {
         let posts = self.reads.reads.wait(self.site.db.posts(query));
         let found = self.reads.reads.wait(self.site.db.count_posts(query));
+        self.reads.reads.prime(&posts);
+        self.reads.reads.keep(&posts);
+        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        let held = self
+            .reads
+            .reads
+            .wait(self.site.db.pending_comments_of(&ids));
+        let mut pending = self.pending.borrow_mut();
+        pending.extend(ids.iter().map(|id| (*id, 0)));
+        pending.extend(held);
+        drop(pending);
+        let mut kept = self.posts.borrow_mut();
+        for post in &posts {
+            kept.entry(post.id).or_insert_with(|| Some(post.clone()));
+        }
+        drop(kept);
         (posts, found)
     }
     fn status_counts(&self, post_type: &str, private_author: Option<u64>) -> Vec<(String, u64)> {

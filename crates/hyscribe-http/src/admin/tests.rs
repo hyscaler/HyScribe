@@ -3045,3 +3045,60 @@ mod folder;
 mod list_search;
 mod passwords;
 mod revisions;
+
+/// The posts list reads its posts' meta, terms and held comments with the
+/// list, and answers what a read of each post answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_posts_list_reads_its_posts_at_once() {
+    let mut config = crate::tests::fixture_config();
+    config.name = "wordpress_ttd".into();
+    let db = hyscribe_db::Db::connect(&config)
+        .await
+        .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+    let site = Arc::new(Site::load(db, None, None).await.unwrap());
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            limit: 500,
+            ..PostQuery::default()
+        };
+        let (posts, _) = PostsSite::list_posts(&admin, &query);
+        assert!(posts.iter().any(|post| post.id == 155));
+        let listed = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        let mut authors = std::collections::BTreeSet::new();
+        let mut answers = Vec::new();
+        for post in &posts {
+            authors.insert(post.author);
+            answers.push((
+                PostsSite::pending_comments(&admin, post),
+                PostsSite::meta(&admin, post, "_thumbnail_id"),
+                PostsSite::post_terms(&admin, post, "post_tag"),
+                PostsSite::userdata(&admin, post.author),
+            ));
+            assert_eq!(
+                CapabilityData::post(&admin, post.id).map(|p| p.id),
+                Some(post.id)
+            );
+        }
+        // One read for each author, none for the posts.
+        assert_eq!(
+            site.waits.load(std::sync::atomic::Ordering::Relaxed),
+            listed + authors.len() as u32
+        );
+        for (post, answer) in posts.iter().zip(answers) {
+            let db = &site.db;
+            let one = (
+                reads.reads.wait(db.pending_comments(post.id)),
+                reads.reads.wait(db.post_meta(post.id, "_thumbnail_id")),
+                reads.reads.wait(db.post_terms(post.id, "post_tag")),
+                reads.reads.wait(db.user(post.author)),
+            );
+            assert_eq!(answer, one, "post {}", post.id);
+        }
+    })
+    .await
+    .unwrap();
+}

@@ -172,6 +172,9 @@ pub struct Site {
     hooks: Arc<dyn hyscribe_render::site::Hooks + Send + Sync>,
     /// The page cache (ADR 0027), when `PAGE_CACHE` is on.
     page_cache: Option<Arc<PageCache>>,
+    /// The queries the site's requests waited on, for the tests' budgets.
+    #[cfg(test)]
+    waits: Arc<std::sync::atomic::AtomicU32>,
 }
 
 /// A transport that sends nothing.
@@ -252,6 +255,8 @@ impl Site {
             mailer: Arc::new(mail_off()),
             hooks: Arc::new(()),
             page_cache: None,
+            #[cfg(test)]
+            waits: Arc::default(),
         };
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
@@ -311,6 +316,8 @@ impl Site {
             mailer: Arc::clone(&self.mailer),
             hooks: Arc::clone(&self.hooks),
             page_cache: self.page_cache.clone(),
+            #[cfg(test)]
+            waits: Arc::clone(&self.waits),
         };
         site.build_rewriter();
         Ok(site)
@@ -1917,6 +1924,12 @@ fn render_page(
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
     reads.read_as(viewer.clone());
+    reads.prime(&request.posts);
+    // A visitor's main query gives the posts as stored; a user's may be a
+    // preview's or dated now.
+    if viewer.is_none() {
+        reads.keep(&request.posts);
+    }
     // is_admin_bar_showing(), which an embed never shows; a classic theme's
     // toolbar is not served (docs/operators/not-supported.md).
     let toolbar = viewer

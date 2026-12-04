@@ -229,6 +229,7 @@ pub(crate) async fn respond(
     let body = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         let mut reads = Reads::new(&rendering, tokio::runtime::Handle::current());
         reads.read_as(viewer);
+        reads.prime(&request.posts);
         let last = feed.last_post.as_deref();
         // The extensions' `context` calls answer over the feed, `is_feed()`
         // among them; its loop moves the global post as a block template's.

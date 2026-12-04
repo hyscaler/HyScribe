@@ -281,6 +281,7 @@ async fn database_errors_show_no_details() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        waits: Arc::default(),
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
     for uri in [
@@ -1061,6 +1062,7 @@ async fn the_front_page_links_to_home() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        waits: Arc::default(),
     });
     // Search results list the front page with a link to it.
     let reply = request(&site, "GET", "/?s=sample").await;
@@ -1254,6 +1256,7 @@ async fn failed_reads_answer_defaults() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        waits: Arc::default(),
     });
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());
@@ -4313,5 +4316,26 @@ fn saves_changed() {
             prefix: hyscribe_config::Prefix::new(prefix).unwrap(),
             ..hyscribe_testkit::fixture_database()
         });
+    }
+}
+
+/// The queries a page waits on beside its main query, which a list's meta
+/// and terms read at once keep from growing with the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_keep_to_their_query_budgets() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let site = oracle_site().await;
+    for (uri, budget) in [
+        ("/", 15),
+        ("/?p=1", 20),
+        ("/?cat=1", 15),
+        ("/?s=hello", 16),
+        ("/?feed=rss2", 5),
+    ] {
+        site.waits.store(0, Relaxed);
+        let reply = request(&site, "GET", uri).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        let waited = site.waits.load(Relaxed);
+        assert!(waited <= budget, "{uri}: {waited} queries, budget {budget}");
     }
 }

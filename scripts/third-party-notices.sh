@@ -156,6 +156,10 @@ while IFS=$'\t' read -r name version license license_file dir; do
       files+=("$entry")
     fi
   done < <(ls -A "$dir" | grep -iE '^(licen[cs]e|copying|copyright|notice|unlicense)' | sort)
+  # The licence of C sources a crate vendors and compiles into the binary.
+  case "$name" in
+    libmimalloc-sys) files+=(c_src/mimalloc/v3/LICENSE) ;;
+  esac
   if [ "$license_file" != - ] && [ -f "$dir/$license_file" ] && ! printf '%s\n' "${files[@]+"${files[@]}"}" | grep -qxF "$license_file"; then
     files+=("$license_file")
   fi

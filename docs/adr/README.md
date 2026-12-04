@@ -31,6 +31,7 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0025](0025-database-access-for-extensions.md) | Database access for extensions | Accepted (2026-12-01) |
 | [0026](0026-object-cache.md) | The object cache | Proposed |
 | [0027](0027-page-cache-on-disk.md) | The page cache on disk | Proposed |
+| [0028](0028-allocator-on-musl.md) | mimalloc as the allocator of the musl builds | Accepted (2026-12-04) |
 
 ## Template
 

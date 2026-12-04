@@ -15,6 +15,8 @@ async fn a_check_turns_its_site_on_and_back() {
     assert!(db.cache_stats().on);
     drop(guard);
     assert_eq!(db.cache_stats().on, before);
+    // Without a stamp file there is no other process to hear of.
+    db.refresh();
     let (was, now) = through(&db, option, async {}).await;
     assert_eq!(was, now);
     assert_eq!(db.cache_stats().on, before);

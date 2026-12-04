@@ -1,0 +1,111 @@
+# The rows PHP WordPress writes for the action admin-plugins-activate-edits (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-04 03:46:27 to 2026-12-04 03:46:27 UTC.
+# %wp_posts:1% is 5.
+# %wp_posts:2% is 6.
+# %wp_posts:3% is 7.
+# %wp_postmeta:1% is 3.
+# %wp_postmeta:2% is 4.
+# %wp_postmeta:3% is 8.
+# %wp_postmeta:4% is 9.
+# %wp_postmeta:5% is 10.
+# %wp_options:1% is 130.
+# %wp_options:2% is 131.
+# %wp_options:3% is 132.
+wp_options	active_plugins	~	option_value	a:0:{}	a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}
+wp_options	ext_active	+	autoload	auto
+wp_options	ext_active	+	option_id	%wp_options:2%
+wp_options	ext_active	+	option_name	ext_active
+wp_options	ext_active	+	option_value	1
+wp_options	recently_activated	+	autoload	off
+wp_options	recently_activated	+	option_id	%wp_options:3%
+wp_options	recently_activated	+	option_name	recently_activated
+wp_options	recently_activated	+	option_value	a:1:{i:0;b:0;}
+wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
+wp_postmeta	%wp_postmeta:1%	+	meta_key	_ext
+wp_postmeta	%wp_postmeta:1%	+	meta_value	b
+wp_postmeta	%wp_postmeta:1%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:2%	+	meta_id	%wp_postmeta:2%
+wp_postmeta	%wp_postmeta:2%	+	meta_key	_wp_old_slug
+wp_postmeta	%wp_postmeta:2%	+	meta_value	first-note
+wp_postmeta	%wp_postmeta:2%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
+wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_trash_meta_status
+wp_postmeta	%wp_postmeta:3%	+	meta_value	publish
+wp_postmeta	%wp_postmeta:3%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:4%	+	meta_id	%wp_postmeta:4%
+wp_postmeta	%wp_postmeta:4%	+	meta_key	_wp_trash_meta_time
+wp_postmeta	%wp_postmeta:4%	+	meta_value	%unix%
+wp_postmeta	%wp_postmeta:4%	+	post_id	%wp_posts:1%
+wp_postmeta	%wp_postmeta:5%	+	meta_id	%wp_postmeta:5%
+wp_postmeta	%wp_postmeta:5%	+	meta_key	_wp_desired_post_slug
+wp_postmeta	%wp_postmeta:5%	+	meta_value	first-note-edited
+wp_postmeta	%wp_postmeta:5%	+	post_id	%wp_posts:1%
+wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
+wp_posts	%wp_posts:1%	+	comment_count	0
+wp_posts	%wp_posts:1%	+	comment_status	closed
+wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8081/?ext_note=first-note
+wp_posts	%wp_posts:1%	+	menu_order	0
+wp_posts	%wp_posts:1%	+	ping_status	closed
+wp_posts	%wp_posts:1%	+	pinged	
+wp_posts	%wp_posts:1%	+	post_author	1
+wp_posts	%wp_posts:1%	+	post_content	Two
+wp_posts	%wp_posts:1%	+	post_content_filtered	
+wp_posts	%wp_posts:1%	+	post_date	%now%
+wp_posts	%wp_posts:1%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:1%	+	post_excerpt	
+wp_posts	%wp_posts:1%	+	post_mime_type	
+wp_posts	%wp_posts:1%	+	post_modified	%now%
+wp_posts	%wp_posts:1%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:1%	+	post_name	first-note-edited__trashed
+wp_posts	%wp_posts:1%	+	post_parent	0
+wp_posts	%wp_posts:1%	+	post_password	
+wp_posts	%wp_posts:1%	+	post_status	trash
+wp_posts	%wp_posts:1%	+	post_title	First note, edited
+wp_posts	%wp_posts:1%	+	post_type	ext_note
+wp_posts	%wp_posts:1%	+	to_ping	
+wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
+wp_posts	%wp_posts:2%	+	comment_count	0
+wp_posts	%wp_posts:2%	+	comment_status	closed
+wp_posts	%wp_posts:2%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:2%
+wp_posts	%wp_posts:2%	+	menu_order	0
+wp_posts	%wp_posts:2%	+	ping_status	closed
+wp_posts	%wp_posts:2%	+	pinged	
+wp_posts	%wp_posts:2%	+	post_author	1
+wp_posts	%wp_posts:2%	+	post_content	One
+wp_posts	%wp_posts:2%	+	post_content_filtered	
+wp_posts	%wp_posts:2%	+	post_date	%now%
+wp_posts	%wp_posts:2%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_excerpt	
+wp_posts	%wp_posts:2%	+	post_mime_type	
+wp_posts	%wp_posts:2%	+	post_modified	%now%
+wp_posts	%wp_posts:2%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:2%	+	post_name	%wp_posts:1%-revision-v1
+wp_posts	%wp_posts:2%	+	post_parent	%wp_posts:1%
+wp_posts	%wp_posts:2%	+	post_password	
+wp_posts	%wp_posts:2%	+	post_status	inherit
+wp_posts	%wp_posts:2%	+	post_title	First note, edited
+wp_posts	%wp_posts:2%	+	post_type	revision
+wp_posts	%wp_posts:2%	+	to_ping	
+wp_posts	%wp_posts:3%	+	ID	%wp_posts:3%
+wp_posts	%wp_posts:3%	+	comment_count	0
+wp_posts	%wp_posts:3%	+	comment_status	closed
+wp_posts	%wp_posts:3%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:3%
+wp_posts	%wp_posts:3%	+	menu_order	0
+wp_posts	%wp_posts:3%	+	ping_status	closed
+wp_posts	%wp_posts:3%	+	pinged	
+wp_posts	%wp_posts:3%	+	post_author	1
+wp_posts	%wp_posts:3%	+	post_content	Two
+wp_posts	%wp_posts:3%	+	post_content_filtered	
+wp_posts	%wp_posts:3%	+	post_date	%now%
+wp_posts	%wp_posts:3%	+	post_date_gmt	%now%
+wp_posts	%wp_posts:3%	+	post_excerpt	
+wp_posts	%wp_posts:3%	+	post_mime_type	
+wp_posts	%wp_posts:3%	+	post_modified	%now%
+wp_posts	%wp_posts:3%	+	post_modified_gmt	%now%
+wp_posts	%wp_posts:3%	+	post_name	%wp_posts:1%-revision-v1
+wp_posts	%wp_posts:3%	+	post_parent	%wp_posts:1%
+wp_posts	%wp_posts:3%	+	post_password	
+wp_posts	%wp_posts:3%	+	post_status	inherit
+wp_posts	%wp_posts:3%	+	post_title	First note, edited
+wp_posts	%wp_posts:3%	+	post_type	revision
+wp_posts	%wp_posts:3%	+	to_ping	

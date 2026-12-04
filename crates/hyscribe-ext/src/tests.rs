@@ -321,6 +321,8 @@ impl Site for TestSite {
             99 => Err(FAIL.into()),
             1 => Ok(Some(post(1, "post"))),
             3 => Ok(Some(post(3, "secret"))),
+            70 | 71 => Ok(Some(post(id, "ext_item"))),
+            72 => Ok(Some(post(72, "ext_item_named_too_long"))),
             _ => Ok(None),
         }
     }
@@ -561,6 +563,44 @@ impl Site for TestSite {
         let (postarr, registered) = (json(postarr).unwrap(), json(registered).unwrap());
         self.note(format!("insert {postarr} as {registered}"));
         Ok(7)
+    }
+
+    /// The call as text, `false` for an empty date, and a date `fail` fails.
+    fn date(&self, call: &DateCall) -> Result<Value, String> {
+        match call {
+            DateCall::Mysql2Date(_, date, _) if date.is_empty() => Ok(Value::Bool(false)),
+            DateCall::ToGmt(date, _) => fails(date).map(|()| text(date)),
+            call => Ok(text(&format!("{call:?}"))),
+        }
+    }
+
+    /// A user option is kept as the option `user:<name>`, global or not.
+    fn user_option(&self, name: &str) -> Result<Option<Value>, String> {
+        self.get_option(&format!("user:{name}"))
+    }
+
+    fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
+        self.note(format!("user option {name} global {global}"));
+        self.update_option(&format!("user:{name}"), value, None)
+    }
+
+    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+        let title = postarr.get_str("post_title").map(Value::to_php_string);
+        fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
+        let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
+        self.note(format!(
+            "update {postarr} of {} {:?}",
+            own.name, own.taxonomies
+        ));
+        Ok(70)
+    }
+
+    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+        if id == 71 {
+            return Err(FAIL.into());
+        }
+        self.note(format!("{removal:?} {id} of {}", own.name));
+        Ok(true)
     }
 
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
@@ -1949,6 +1989,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     let request = loaded.request(&site);
     let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
     let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#.to_string();
     let expected = [
         "Ok(7)".to_string(),
         denied("post type secret is not in the manifest"),
@@ -1966,10 +2007,46 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
         r#"Ok(Text("mysql true"))"#.into(),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
         r#"Err(SdkError::Failed("a value that does not cross"))"#.into(),
+        "Ok(70)".into(),
+        "Ok(0)".into(),
+        denied("post type post is not in the manifest"),
+        invalid("a post type the extension registered"),
+        invalid("ID is a post's ID"),
+        invalid("ID is a post's ID"),
+        invalid("post_type is the post's own"),
+        denied("meta key _other is not in the manifest"),
+        invalid("guid is not served"),
+        failed.clone(),
+        failed.clone(),
+        "Ok(true) Ok(true) Ok(true) Ok(false)".into(),
+        denied("post type secret is not in the manifest"),
+        failed.clone(),
+        failed.clone(),
+        r#"Ok(true) Ok(Some(Text("a")))"#.into(),
+        failed.clone(),
+        failed.clone(),
+        denied("option secret is not in the manifest"),
+        denied("user_email is not a user option"),
+        denied("wp_capabilities is not a user option"),
+        invalid("a value that does not decode"),
+        r#"Ok("WpDate(\"Y\", Some(0))") Ok(Text("DateI18n(\"U\", None, true)"))"#.into(),
+        r#"Ok("FromGmt(\"2026-12-04 00:00:00\", \"Y\")")"#.into(),
+        failed,
+        r#"Ok(None) Ok(Some(Text("Mysql2Date(\"Y\", \"2026-12-04 00:00:00\", false)")))"#.into(),
     ];
     assert_eq!(round(&request, "ext_posts"), expected.join(" "));
+    let logged = site.logged();
     let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true}"#;
-    assert!(site.logged().contains(&inserted.to_string()));
+    assert!(logged.contains(&inserted.to_string()));
+    let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind"]"#;
+    assert!(logged.contains(&updated.to_string()), "{logged:?}");
+    assert!(logged.contains(&"user option ext global false".to_string()));
+    for removed in ["Trash 70", "Untrash 70", "Delete(true) 70"] {
+        assert!(
+            logged.contains(&format!("{removed} of ext_item")),
+            "{removed}"
+        );
+    }
     Ok(())
 }
 

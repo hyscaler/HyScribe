@@ -9,8 +9,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, ContextCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing,
-    Post, Site, Superglobals, ThemeCall, Unmade,
+    Asset, AssetKind, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message, ObjectKind,
+    Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade,
 };
 use hyscribe_phpser::Value;
 
@@ -208,6 +208,21 @@ impl Site for Quiet {
     fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
         Ok(0)
     }
+    fn date(&self, _: &DateCall) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn user_option(&self, _: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn update_user_option(&self, _: &str, _: Value, _: bool) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
+        Ok(false)
+    }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -281,7 +296,7 @@ pub fn grants() -> Grants {
         options: names("ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale"),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
-        post_types: names("ext_item ext_item_named_too_long"),
+        post_types: names("ext_item ext_note ext_item_named_too_long"),
         taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),

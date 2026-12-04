@@ -92,6 +92,42 @@ pub async fn get_option(write: &mut Write<'_>, name: &str) -> Result<Value, DbEr
     Ok(stored(&raw))
 }
 
+/// `get_user_option( $option, $user )`: the user's meta under the site's
+/// table prefix, else their meta of that name; `false` for neither, or for
+/// no such user.
+pub async fn get_user_option(
+    write: &mut Write<'_>,
+    user: u64,
+    option: &str,
+) -> Result<Value, DbError> {
+    if write.user(user).await?.is_none() {
+        return Ok(Value::Bool(false));
+    }
+    for key in [format!("{}{option}", write.prefix()), option.to_string()] {
+        let values = get_metadata(write, Meta::User, user, &key).await?;
+        if let Some(value) = values.into_iter().next() {
+            return Ok(value);
+        }
+    }
+    Ok(Value::Bool(false))
+}
+
+/// `update_user_option( $user, $option, $value, $global )`: the meta under
+/// the site's table prefix unless `global`.
+pub async fn update_user_option(
+    write: &mut Write<'_>,
+    user: u64,
+    (option, value): (&str, &Value),
+    global: bool,
+) -> Result<bool, DbError> {
+    let key = match global {
+        true => option.to_string(),
+        false => format!("{}{option}", write.prefix()),
+    };
+    let any = Value::String(Vec::new());
+    update_metadata(write, Meta::User, user, &key, value, &any).await
+}
+
 /// `wp_determine_option_autoload_value()` with the default filter, which
 /// leaves values over 150000 bytes out of autoloading.
 pub(crate) fn autoload_value(serialized: &[u8], autoload: Option<Autoload>) -> &'static str {

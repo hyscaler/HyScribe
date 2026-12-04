@@ -29,7 +29,10 @@ mod trash;
 
 pub use autosave::{Revisioned, wp_create_post_autosave};
 pub use date::checkdate as wp_checkdate;
-pub use registered::{PostType, Prepared, wp_insert_post_data, wp_insert_registered_post};
+pub use registered::{
+    PostType, Prepared, Removal, wp_insert_post_data, wp_insert_registered_post,
+    wp_remove_registered_post, wp_update_post_data,
+};
 pub use trash::{
     AttachmentDeleted, stick_post, unstick_post, wp_delete_attachment, wp_delete_post,
     wp_trash_post, wp_untrash_post,
@@ -162,6 +165,15 @@ enum Kind {
 }
 
 impl Kind {
+    /// The kind of a post of `post_type`, which an extension registered as
+    /// `registered` where given.
+    fn of_registered(post_type: &str, registered: Option<&PostType>) -> Result<Kind> {
+        match registered {
+            Some(registered) => Ok(Kind::Registered(registered.traits)),
+            None => Kind::of(post_type),
+        }
+    }
+
     fn of(post_type: &str) -> Result<Kind> {
         match post_type {
             "post" => Ok(Kind::Post),
@@ -252,8 +264,25 @@ pub async fn wp_update_post(
     id: u64,
     change: &dyn Fn(&mut PostArgs),
 ) -> Result<u64> {
+    update(write, ctx, id, change, None).await
+}
+
+/// `wp_update_post()` of a post of a type `registered` describes where an
+/// extension registered it, with its revision.
+async fn update(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    change: &dyn Fn(&mut PostArgs),
+    registered: Option<&PostType>,
+) -> Result<u64> {
     let args = update_args(write, ctx, id, change).await?;
-    wp_insert_post(write, ctx, args).await
+    let prepared = prepare(write, ctx, args, None, registered).await?;
+    let (id, kind, update) = store(write, ctx, prepared, &[]).await?;
+    if update && kind != Kind::Attachment {
+        hooks::save_revision(write, ctx, kind, id).await?;
+    }
+    Ok(id)
 }
 
 /// `wp_update_post( $postarr, true, false )`: the post updated without its
@@ -278,7 +307,7 @@ async fn update_args(
     change: &dyn Fn(&mut PostArgs),
 ) -> Result<PostArgs> {
     let post = existing(write, id).await?;
-    let category = if Kind::of(&post.post_type)? == Kind::Post {
+    let category = if post.post_type == "post" {
         let terms = write.object_terms(id, "category").await?;
         terms.into_iter().map(|(term, _)| term).collect()
     } else {
@@ -708,10 +737,9 @@ async fn prepare(
     } else {
         args.post_type.clone()
     };
-    let kind = match (file, registered) {
-        (Some(_), _) => Kind::Attachment,
-        (None, Some(registered)) => Kind::Registered(registered.traits),
-        (None, None) => Kind::of(&post_type)?,
+    let kind = match file {
+        Some(_) => Kind::Attachment,
+        None => Kind::of_registered(&post_type, registered)?,
     };
     if kind == Kind::Attachment && before.is_none() && file.is_none() {
         return Err(Error::Unported("a new attachment but by an upload"));
@@ -728,7 +756,10 @@ async fn prepare(
     } else {
         args.status.clone()
     };
-    if registered.is_some() && !["draft", "publish", "future"].contains(&status.as_str()) {
+    // An extension's post goes to the trash from an update only.
+    let trashed = status == "trash" && before.is_some();
+    let served = ["draft", "publish", "future"].contains(&status.as_str()) || trashed;
+    if registered.is_some() && !served {
         return Err(Error::Unported(
             "an extension's post neither a draft nor published",
         ));

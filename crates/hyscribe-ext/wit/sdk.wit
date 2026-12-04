@@ -645,6 +645,9 @@ world plugin {
     import context;
     import superglobals;
     import db;
+    import post-writes;
+    import user-options;
+    import dates;
     export guest;
 }
 
@@ -721,4 +724,59 @@ interface db {
     /// column's name, type and collation, which the helpers check their
     /// values against as `process_fields()` does.
     columns: func(table: string) -> result<list<tuple<string, string, option<string>>>, sdk-error>;
+}
+
+/// `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
+/// `wp_delete_post()` of posts of a type the extension registered and its
+/// manifest grants, never of another type, writing as PHP does; served
+/// where `posts.insert` is.
+interface post-writes {
+    use types.{sdk-error};
+
+    /// `wp_update_post( $postarr )`, `$postarr` as JSON and slashed with the
+    /// post's `ID` and the fields to change, its meta keys granted: the
+    /// post's ID, 0 for no such post.
+    update: func(postarr: string) -> result<u64, sdk-error>;
+    /// `wp_trash_post( $id )`: false for no such post or one in the trash.
+    trash: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_untrash_post( $id )`, to a draft: false for a post not in the trash.
+    untrash: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_delete_post( $id, $force_delete )`: a post of a type of its own
+    /// is deleted, not trashed, unless forced or not.
+    delete: func(id: u64, force: bool) -> result<bool, sdk-error>;
+}
+
+/// `get_user_option()` and `update_user_option()` of the current user, for
+/// option names the manifest's `options` grants, kept as PHP keeps them:
+/// user meta under the site's table prefix, or without it when global.
+interface user-options {
+    use types.{value, sdk-error};
+
+    /// `get_user_option( $option )`: the site's own first, then the global
+    /// one; none where PHP answers `false`, as for no current user.
+    get: func(name: string) -> result<option<value>, sdk-error>;
+    /// `update_user_option( get_current_user_id(), $option, $value, $global )`,
+    /// `value` slashed as PHP takes it: false when nothing changed.
+    update: func(name: string, value: value, global: bool) -> result<bool, sdk-error>;
+}
+
+/// The date functions in the site's time zone and locale, as PHP answers
+/// them; `current_time()` is `clock`'s. A date string is read in the forms
+/// `strtotime()` reads in ISO 8601 (`2026-12-04 10:30:00`, with `T`, an
+/// offset or `Z`) and the empty date; another is `invalid`.
+interface dates {
+    use types.{value, sdk-error};
+
+    /// `wp_date( $format, $timestamp )`, now when none.
+    wp-date: func(format: string, timestamp: option<s64>) -> result<string, sdk-error>;
+    /// `date_i18n( $format, $timestamp_with_offset, $gmt )`: a number for
+    /// the format `U`, as PHP answers it.
+    date-i18n: func(format: string, timestamp: option<s64>, gmt: bool) -> result<value, sdk-error>;
+    /// `get_date_from_gmt( $date_string, $format )`.
+    date-from-gmt: func(date: string, format: string) -> result<string, sdk-error>;
+    /// `get_gmt_from_date( $date_string, $format )`.
+    gmt-from-date: func(date: string, format: string) -> result<string, sdk-error>;
+    /// `mysql2date( $format, $date, $translate )`: none for `false`, a
+    /// number for the formats `G` and `U`.
+    mysql2date: func(format: string, date: string, translate: bool) -> result<option<value>, sdk-error>;
 }

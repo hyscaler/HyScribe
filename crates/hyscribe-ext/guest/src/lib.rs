@@ -26,9 +26,10 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, db, format,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format,
     hooks, http, i18n, json, meta, options, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
     urls,
+    user_options,
 };
 
 hyscribe_sdk::callbacks! {
@@ -2284,7 +2285,105 @@ fn posts_round(_: Vec<Value>) -> Answer {
         &clock::current_time("mysql", true),
         &clock::current_time("fail", false),
         &clock::current_time("bytes", false),
+        &posts::update(r#"{"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}}"#),
+        &posts::update(r#"{"ID":5}"#),
+        &posts::update(r#"{"ID":1}"#),
+        &posts::update(r#"{"ID":72}"#),
+        &posts::update(r#"{"ID":0}"#),
+        &posts::update(r#"{"ID":"70"}"#),
+        &posts::update(r#"{"ID":70,"post_type":"ext_kind"}"#),
+        &posts::update(r#"{"ID":70,"meta_input":{"_other":1}}"#),
+        &posts::update(r#"{"ID":70,"guid":"x"}"#),
+        &posts::update(r#"{"ID":99}"#),
+        &posts::update(r#"{"ID":70,"post_title":"fail"}"#),
+        &posts::trash(70),
+        &posts::untrash(70),
+        &posts::delete(70, true),
+        &posts::delete(5, false),
+        &posts::trash(3),
+        &posts::untrash(99),
+        &posts::trash(71),
+        &user_options::update("ext", &"a".into(), false),
+        &user_options::get("ext"),
+        &user_options::get("ext_fail"),
+        &user_options::update("ext_fail", &"a".into(), true),
+        &user_options::get("secret"),
+        &user_options::get("user_email"),
+        &user_options::update("wp_capabilities", &"a".into(), true),
+        &user_options::update("ext", &Value::Json("{".into()), true),
+        &dates::wp_date("Y", Some(0)),
+        &dates::date_i18n("U", None, true),
+        &dates::get_date_from_gmt("2026-12-04 00:00:00", "Y"),
+        &dates::get_gmt_from_date("fail", "Y"),
+        &dates::mysql2date("Y", "", true),
+        &dates::mysql2date("Y", "2026-12-04 00:00:00", false),
     ])
+}
+
+/// The posts activation writes and edits while `ext_hooks` is `edits`, as
+/// the PHP plugin does: revisions, slugs, the trash and deletes.
+fn edit_posts() -> Result<(), SdkError> {
+    let update = |id: u64, fields: &str| posts::update(&format!(r#"{{"ID":{id}{fields}}}"#));
+    let first = posts::insert(
+        r#"{"post_type":"ext_note","post_status":"publish","post_title":"First note","post_content":"One","meta_input":{"_ext":"a"}}"#,
+    )?;
+    update(first, r#","post_title":"First note, edited","post_name":"","meta_input":{"_ext":"b"}"#)?;
+    update(first, r#","post_content":"Two""#)?;
+    update(first, "")?;
+    let second = posts::insert(r#"{"post_type":"ext_note","post_title":"Second note"}"#)?;
+    update(second, r#","post_status":"publish""#)?;
+    posts::trash(second)?;
+    posts::untrash(second)?;
+    posts::delete(second, true)?;
+    let third = posts::insert(r#"{"post_type":"ext_note","post_status":"publish","post_title":"Third note"}"#)?;
+    update(third, r#","post_content":"Edited""#)?;
+    posts::delete(third, false)?;
+    posts::trash(first).map(drop)
+}
+
+/// The user options activation writes and reads while `ext_hooks` is
+/// `user-options`, kept in `ext_locale` as the PHP plugin keeps them.
+fn edit_user_options() -> Result<(), SdkError> {
+    user_options::update("ext", &"site".into(), false)?;
+    user_options::update("ext_title", &"global".into(), true)?;
+    let read = [user_options::get("ext")?, user_options::get("ext_title")?, user_options::get("ext_locale")?];
+    let shown: Vec<String> = read.iter().map(|value| shown(value.as_ref())).collect();
+    options::add("ext_locale", &Value::Text(shown.join("|")), None).map(drop)
+}
+
+/// A value as PHP's `strval()` prints it, `false` for none.
+fn shown(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Text(text)) => text.clone(),
+        Some(Value::Int(n)) => n.to_string(),
+        _ => "false".into(),
+    }
+}
+
+/// What the date functions answer in the site's zone while `ext_hooks` is
+/// `dates`, kept in `ext_locale` as the PHP plugin keeps them.
+fn record_dates() -> Result<(), SdkError> {
+    let (winter, summer) = (1_798_761_600, 1_783_002_600);
+    let text = |text: String| Some(Value::Text(text));
+    let answers = [
+        text(dates::wp_date("Y-m-d H:i:s T e P I", Some(winter))?),
+        text(dates::wp_date("D, d M Y g:i a l F jS", Some(summer))?),
+        Some(dates::date_i18n("Y-m-d H:i:s T", Some(winter), false)?),
+        Some(dates::date_i18n("U", Some(winter), true)?),
+        text(dates::get_date_from_gmt("2027-01-01 00:00:00", "Y-m-d H:i:s")?),
+        text(dates::get_date_from_gmt("2026-07-02 12:30:00", "D, d M Y H:i")?),
+        text(dates::get_gmt_from_date("2027-01-01 00:00:00", "Y-m-d H:i:s")?),
+        text(dates::get_gmt_from_date("2026-07-02T12:30:00+02:00", "Y-m-d H:i:s")?),
+        text(dates::get_gmt_from_date("2026-11-01 01:30:00", "Y-m-d H:i:s")?),
+        text(dates::get_gmt_from_date("2026-03-08 02:30:00", "Y-m-d H:i:s")?),
+        dates::mysql2date("Y-m-d g:i A", "2026-07-02 12:30:00", true)?,
+        dates::mysql2date("U", "2026-07-02 12:30:00", true)?,
+        dates::mysql2date("G", "2027-01-01 00:00:00", true)?,
+        dates::mysql2date("Y", "", true)?,
+        dates::mysql2date("Y-m-d", "0000-00-00 00:00:00", false)?,
+    ];
+    let shown: Vec<String> = answers.iter().map(|value| shown(value.as_ref())).collect();
+    options::add("ext_locale", &Value::Text(shown.join("|")), None).map(drop)
 }
 
 fn http_round(_: Vec<Value>) -> Answer {
@@ -2894,6 +2993,8 @@ impl Plugin for Guest {
         }
         content::register_post_type("ext_item", &json::object(&[("public", "true")]))
             .map_err(why)?;
+        let note = r#"{"supports":["title","editor","revisions"]}"#;
+        content::register_post_type("ext_note", note).map_err(why)?;
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
@@ -2923,6 +3024,9 @@ impl Plugin for Guest {
                 options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
                 match hooks {
                     Some("posts") => insert_posts().map_err(why),
+                    Some("edits") => edit_posts().map_err(why),
+                    Some("user-options") => edit_user_options().map_err(why),
+                    Some("dates") => record_dates().map_err(why),
                     // Signing with its own scheme stores the site's key.
                     Some("hash") => {
                         let signed = format::wp_hash_scheme("admin1", "ext_scheme");

@@ -152,7 +152,9 @@ fn postarr_fields_are_read_unslashed() {
         br#"{"post_type":"ext_item","post_title":"T\\'","post_content":"C","post_content_filtered":"F","post_excerpt":"E","post_status":"publish","post_name":"n","post_parent":"3","menu_order":-2,"comment_status":"open","ping_status":"closed","post_password":"p","post_date":"2026-01-01 00:00:00","post_date_gmt":"2026-01-01 01:00:00","meta_input":{"_ext":"a\\'b"}}"#,
     )
     .unwrap();
-    let (args, meta) = post_args(&postarr);
+    let mut args = PostArgs::default();
+    given(&postarr, &mut args);
+    let meta = meta_input(&postarr);
     let texts = [
         args.title,
         args.content,
@@ -184,8 +186,22 @@ fn postarr_fields_are_read_unslashed() {
     assert_eq!(words, expected.map(String::from));
     assert_eq!((args.parent, args.menu_order), (3, -2));
     assert_eq!(meta, [("_ext".to_string(), text("a\\'b"))]);
-    let (args, meta) = post_args(&text("x"));
+    let mut args = PostArgs::default();
+    given(&text("x"), &mut args);
+    let meta = meta_input(&text("x"));
     assert_eq!((args.name, args.parent, meta.len()), (None, 0, 0));
+    // An update changes the fields given only.
+    let mut kept = PostArgs {
+        title: b"Kept".to_vec(),
+        parent: 4,
+        ..PostArgs::default()
+    };
+    let changed = hyscribe_phpser::json_decode(br#"{"ID":4,"post_content":"New"}"#).unwrap();
+    given(&changed, &mut kept);
+    assert_eq!(
+        (kept.title, kept.content, kept.parent),
+        (b"Kept".to_vec(), b"New".to_vec(), 4)
+    );
 }
 
 /// An extension's posts are written in two steps, either of which can
@@ -229,6 +245,33 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let published =
             json(r#"{"post_type":"ext_item","post_title":"B","post_status":"publish"}"#);
         let pretty = online.insert_post(&published, &public);
+        set("permalink_structure", "");
+        let own = OwnType {
+            name: "ext_item".into(),
+            args: public.clone(),
+            taxonomies: vec!["ext_kind".into()],
+        };
+        let id = *posts[2].as_ref().unwrap();
+        let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
+        let edits = [
+            online.update_post(&change, &own).map(|_| true),
+            online
+                .update_post(&json(r#"{"ID":999999}"#), &own)
+                .map(|_| true),
+            online.remove_post(id, &own, Removal::Trash),
+            online.remove_post(id, &own, Removal::Untrash),
+            online.remove_post(id, &own, Removal::Delete(true)),
+            online.remove_post(id, &own, Removal::Trash),
+        ];
+        let options = [
+            online
+                .update_user_option("ext", text("a"), false)
+                .map(Value::Bool),
+            online.user_option("ext").map(Option::unwrap_or_default),
+            online
+                .user_option("ext_none")
+                .map(|none| Value::Bool(none.is_none())),
+        ];
         set("gmt_offset", "2");
         let times = [
             online.current_time("timestamp", false),
@@ -237,9 +280,49 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             online.current_time("Y", true),
             offline.current_time("U", false),
         ];
-        (posts, pretty, times)
+        let date = |call| online.date(&call);
+        let mut dates = vec![
+            date(DateCall::WpDate("H".into(), Some(0))),
+            date(DateCall::ToGmt("1970-01-01 02:00:00".into(), "H".into())),
+        ];
+        set("WPLANG", "de_DE");
+        dates.extend([
+            date(DateCall::WpDate("H".into(), Some(0))),
+            date(DateCall::DateI18n("H".into(), Some(0), false)),
+            date(DateCall::Mysql2Date(
+                "H".into(),
+                "1970-01-01 02:00:00".into(),
+                true,
+            )),
+            date(DateCall::Mysql2Date(
+                "H".into(),
+                "1970-01-01 02:00:00".into(),
+                false,
+            )),
+            date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
+        ]);
+        set("WPLANG", "");
+        ((posts, pretty, times), (edits, options, dates))
     });
-    let (posts, pretty, times) = answers.await.unwrap();
+    let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();
+    let refused = Err("Refused(\"invalid_post\")".to_string());
+    assert_eq!(
+        edits,
+        [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]
+    );
+    assert_eq!(
+        options,
+        [Ok(Value::Bool(true)), Ok(text("a")), Ok(Value::Bool(true))]
+    );
+    let unserved = Err(UNSERVED.to_string());
+    let expected = [
+        Ok(text("02")),
+        Ok(text("00")),
+        unserved.clone(),
+        unserved.clone(),
+    ];
+    assert_eq!(dates[..4], expected);
+    assert_eq!(dates[4..], [unserved, Ok(text("02")), Ok(text("02"))]);
     let unported =
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
@@ -522,6 +605,33 @@ async fn calls_fail_where_nothing_can_be_written() {
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
 }
 
+/// The user options' user: the REST route's, else an action's acting user,
+/// else the logged in user.
+#[test]
+fn user_options_are_the_current_user_s() {
+    let (sender, _) = mpsc::channel(1);
+    let viewer = Arc::new(Viewer::default());
+    let live = |posting| {
+        Live(
+            Through::Action(sender.clone()),
+            None,
+            Arc::default(),
+            Arc::default(),
+            viewer.clone(),
+            None,
+            posting,
+            Arc::default(),
+            None,
+        )
+    };
+    assert_eq!(live(None).current(), 0);
+    viewer.log_in(5, false);
+    assert_eq!(live(None).current(), 5);
+    assert_eq!(live(Some(posting())).current(), 1);
+    viewer.set(7, Arc::new(|_: &str, _: &[Value]| false));
+    assert_eq!(live(Some(posting())).current(), 7);
+}
+
 /// What is not served answers so, or as no one logged in; translations
 /// are the text as given.
 #[test]
@@ -554,6 +664,14 @@ fn what_is_not_served_yet() {
     assert_eq!(live.post(0), unserved.clone().map(|()| None));
     let none = Value::Null;
     assert_eq!(live.insert_post(&none, &none), unserved.clone().map(|()| 0));
+    let own = OwnType {
+        name: "ext_item".into(),
+        args: Value::Null,
+        taxonomies: Vec::new(),
+    };
+    assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
+    let removed = live.remove_post(1, &own, Removal::Trash);
+    assert_eq!(removed, unserved.clone().map(|()| false));
     assert_eq!(live.schedule(1, None, "h", &[]), unserved.clone());
     assert_eq!(live.unschedule("h", &[]), unserved.clone().map(|()| 0));
     assert_eq!(live.next_scheduled("h", &[]), None);

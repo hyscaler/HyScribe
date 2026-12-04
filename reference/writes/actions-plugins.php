@@ -80,6 +80,16 @@ $plugins_own_locale = function ( $case ) {
 	return $case;
 };
 
+// A case run with the site in New York's time zone.
+$plugins_zoned = function ( $case ) {
+	$setup         = $case['setup'];
+	$case['setup'] = function () use ( $setup ) {
+		$setup();
+		update_option( 'timezone_string', 'America/New_York' );
+	};
+	return $case;
+};
+
 // A case whose random characters are `k`s: the key wp_hash() stores for a
 // plugin's scheme, which the tests set theirs to once they have checked it.
 $plugins_fixed_key = function ( $case ) {
@@ -108,6 +118,10 @@ return array(
 	'admin-plugins-activate-sorted'     => $plugins_case( array( 'wordfence/wordfence.php' ), null, 'activate' ),
 	'admin-plugins-activate-recent'     => $plugins_case( array(), $plugins_recent, 'activate' ),
 	'admin-plugins-activate-posts'      => $plugins_case( array(), null, 'activate', 'posts' ),
+	'admin-plugins-activate-edits'      => $plugins_case( array(), null, 'activate', 'edits' ),
+	'admin-plugins-activate-user-options' => $plugins_case( array(), null, 'activate', 'user-options' ),
+	'admin-plugins-activate-dates'      => $plugins_case( array(), null, 'activate', 'dates' ),
+	'admin-plugins-activate-dates-zoned' => $plugins_zoned( $plugins_case( array(), null, 'activate', 'dates' ) ),
 	'admin-plugins-activate-locale'     => $plugins_case( array(), null, 'activate', 'locale' ),
 	'admin-plugins-activate-locale-own' => $plugins_own_locale( $plugins_case( array(), null, 'activate', 'locale' ) ),
 	'admin-plugins-activate-hash'       => $plugins_fixed_key( $plugins_case( array(), null, 'activate', 'hash' ) ),

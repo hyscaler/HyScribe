@@ -30,6 +30,43 @@ pub enum ObjectKind {
     Comment,
 }
 
+/// A `dates` call: a date function in the site's time zone and locale.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DateCall {
+    /// `wp_date( $format, $timestamp )`, now when none.
+    WpDate(String, Option<i64>),
+    /// `date_i18n( $format, $timestamp_with_offset, $gmt )`.
+    DateI18n(String, Option<i64>, bool),
+    /// `get_date_from_gmt( $date_string, $format )`.
+    FromGmt(String, String),
+    /// `get_gmt_from_date( $date_string, $format )`.
+    ToGmt(String, String),
+    /// `mysql2date( $format, $date, $translate )`.
+    Mysql2Date(String, String, bool),
+}
+
+/// A post type the calling extension registered, which its post writes reach.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnType {
+    /// `$post_type`.
+    pub name: String,
+    /// `$args`, decoded.
+    pub args: Value,
+    /// The taxonomies whose `$object_type` names it.
+    pub taxonomies: Vec<String>,
+}
+
+/// What becomes of a post of an [`OwnType`] beside an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// `wp_trash_post()`.
+    Trash,
+    /// `wp_untrash_post()`.
+    Untrash,
+    /// `wp_delete_post( $id, $force_delete )`.
+    Delete(bool),
+}
+
 /// A post as `query.post` hands it to a component.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Post {
@@ -456,6 +493,18 @@ pub trait Site: Send + Sync {
     /// registered with `registered` as its arguments, its keys, values and
     /// grants checked: the post's ID.
     fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String>;
+    /// `wp_update_post( $postarr )` of a post of `own`, its keys, values and
+    /// grants checked: the post's ID.
+    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String>;
+    /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
+    /// `id` of `own`: false for no such post.
+    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String>;
+    /// A date function's answer as PHP's value.
+    fn date(&self, call: &DateCall) -> Result<Value, String>;
+    /// `get_user_option( $option )` of the current user: none for `false`.
+    fn user_option(&self, name: &str) -> Result<Option<Value>, String>;
+    /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
+    fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
     /// The superglobals of the request being served.

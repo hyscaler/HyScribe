@@ -1297,9 +1297,11 @@ pub mod context {
     }
 }
 
-/// `wp_insert_post()` of the extension's own post types (SDK 0.6).
+/// `wp_insert_post()` of the extension's own post types (SDK 0.6), and their
+/// updates, trash and deletes.
 pub mod posts {
     use super::SdkError;
+    use crate::sys::post_writes as writes;
     use crate::sys::posts as wit;
 
     /// `wp_insert_post( $postarr )` of a new post of a type the plugin
@@ -1307,6 +1309,87 @@ pub mod posts {
     /// as PHP takes it: the post's ID.
     pub fn insert(postarr: &str) -> Result<u64, SdkError> {
         wit::insert(postarr)
+    }
+
+    /// `wp_update_post( $postarr )` of a post of a type the plugin
+    /// registered, `$postarr` as JSON and slashed with its `ID`: the post's
+    /// ID, 0 for no such post.
+    pub fn update(postarr: &str) -> Result<u64, SdkError> {
+        writes::update(postarr)
+    }
+
+    /// `wp_trash_post( $id )`: false for no such post or one in the trash.
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        writes::trash(id)
+    }
+
+    /// `wp_untrash_post( $id )`, to a draft: false for a post not in the trash.
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        writes::untrash(id)
+    }
+
+    /// `wp_delete_post( $id, $force_delete )`.
+    pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
+        writes::delete(id, force)
+    }
+}
+
+/// `get_user_option()` and `update_user_option()` of the current user, for
+/// option names the manifest grants.
+pub mod user_options {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::user_options as wit;
+
+    /// `get_user_option( $option )`: the site's own, else the global one;
+    /// none where PHP answers `false`.
+    pub fn get(name: &str) -> Result<Option<Value>, SdkError> {
+        wit::get(name).map(|value| value.map(Value::__from_wit))
+    }
+
+    /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
+    pub fn update(name: &str, value: &Value, global: bool) -> Result<bool, SdkError> {
+        wit::update(name, &value.__to_wit(), global)
+    }
+}
+
+/// The date functions in the site's time zone and locale; `current_time()`
+/// is in [`clock`].
+pub mod dates {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::dates as wit;
+
+    /// `wp_date( $format, $timestamp )`, now when none.
+    pub fn wp_date(format: &str, timestamp: Option<i64>) -> Result<String, SdkError> {
+        wit::wp_date(format, timestamp)
+    }
+
+    /// `date_i18n( $format, $timestamp_with_offset, $gmt )`: a number for `U`.
+    pub fn date_i18n(format: &str, timestamp: Option<i64>, gmt: bool) -> Result<Value, SdkError> {
+        wit::date_i18n(format, timestamp, gmt).map(Value::__from_wit)
+    }
+
+    /// `get_date_from_gmt( $date_string, $format )`.
+    pub fn get_date_from_gmt(date: &str, format: &str) -> Result<String, SdkError> {
+        wit::date_from_gmt(date, format)
+    }
+
+    /// `get_gmt_from_date( $date_string, $format )`.
+    pub fn get_gmt_from_date(date: &str, format: &str) -> Result<String, SdkError> {
+        wit::gmt_from_date(date, format)
+    }
+
+    /// `mysql2date( $format, $date, $translate )`: none for `false`, a
+    /// number for `G` and `U`.
+    pub fn mysql2date(
+        format: &str,
+        date: &str,
+        translate: bool,
+    ) -> Result<Option<Value>, SdkError> {
+        wit::mysql2date(format, date, translate).map(|date| date.map(Value::__from_wit))
     }
 }
 

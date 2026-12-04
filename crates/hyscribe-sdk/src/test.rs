@@ -135,6 +135,9 @@ pub struct State {
     pub core_removed: BTreeSet<(String, String, i32)>,
     /// Options by name.
     pub options: BTreeMap<String, Value>,
+    /// The current user's options, by meta key: `wp_` and the name, or the
+    /// name alone for a global one.
+    pub user_options: BTreeMap<String, Value>,
     /// Meta values by object kind, id and key.
     pub meta: BTreeMap<(ObjectKind, u64, String), Vec<Value>>,
     /// The last meta id handed out.
@@ -176,6 +179,9 @@ pub struct State {
     /// Each `wp_insert_post()`'s `$postarr`, as JSON; a post's ID is its
     /// place here, from 1.
     pub inserted: Vec<String>,
+    /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
+    /// `wp_delete_post()`, with its arguments.
+    pub post_writes: Vec<String>,
     /// `time()`.
     pub now: i64,
     /// `gmt_offset`, in seconds, which `current_time()` adds unless in GMT.
@@ -183,6 +189,9 @@ pub struct State {
     /// What `current_time( $type, $gmt )` answers for a format, by format
     /// and whether in GMT.
     pub times: BTreeMap<(String, bool), String>,
+    /// What each date function answers, by the call as Rust writes it:
+    /// `wp_date("Y", None)`, `mysql2date("Y", "2026-12-04", true)`.
+    pub dates: BTreeMap<String, String>,
     /// `get_current_user_id()`.
     pub user: u64,
     /// The current user's capabilities.

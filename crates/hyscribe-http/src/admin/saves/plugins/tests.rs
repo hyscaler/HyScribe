@@ -83,6 +83,12 @@ async fn case(
                 .await
                 .unwrap();
         }
+        if golden.ends_with("-zoned") {
+            let zone = Value::String(b"America/New_York".to_vec());
+            update_option(&mut write, "timezone_string", &zone, None)
+                .await
+                .unwrap();
+        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };
@@ -207,6 +213,50 @@ async fn an_activation_inserts_posts_as_php() {
     let posts = (&[][..], None, Some("posts"));
     let activate = (b"activate".as_slice(), "activate");
     case(&writer, "activate-posts", posts, activate, Some(dir.path())).await;
+}
+
+/// An activation updating, trashing and deleting the extension's posts
+/// writes PHP's rows: revisions, old slugs, trash meta and deletes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_edits_posts_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let edits = (&[][..], None, Some("edits"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-edits", edits, activate, Some(dir.path())).await;
+}
+
+/// An activation writing and reading the acting user's options writes and
+/// reads them as PHP does, under the table prefix unless global.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_keeps_user_options_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let options = (&[][..], None, Some("user-options"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-user-options",
+        options,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
+}
+
+/// The date functions answer as PHP's in UTC and in a zone with summer time.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_formats_dates_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let dates: (&[&str], Option<Value>, Option<&str>) = (&[], None, Some("dates"));
+    let activate = (b"activate".as_slice(), "activate");
+    for golden in ["activate-dates", "activate-dates-zoned"] {
+        case(&writer, golden, dates.clone(), activate, Some(dir.path())).await;
+    }
 }
 
 /// Checks the key `wp_hash()` drew and stored, then sets it to the `k`s the
@@ -450,6 +500,12 @@ async fn a_view_keeps_the_last_week() {
         update_option(&mut write, "recently_activated", &text, None)
             .await
             .unwrap();
+        if golden.ends_with("-zoned") {
+            let zone = Value::String(b"America/New_York".to_vec());
+            update_option(&mut write, "timezone_string", &zone, None)
+                .await
+                .unwrap();
+        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };
@@ -675,6 +731,12 @@ async fn a_failed_activation_writes_nothing() {
         update_option(&mut write, "ext_hooks", &trap, None)
             .await
             .unwrap();
+        if golden.ends_with("-zoned") {
+            let zone = Value::String(b"America/New_York".to_vec());
+            update_option(&mut write, "timezone_string", &zone, None)
+                .await
+                .unwrap();
+        }
         write.commit().await.unwrap();
         Ok::<(), String>(())
     };

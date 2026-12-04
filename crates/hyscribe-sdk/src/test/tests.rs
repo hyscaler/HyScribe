@@ -15,8 +15,9 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, cron, db, format, hooks, http, i18n, meta,
-    options, posts, reads, rest, roles, shortcodes, superglobals, template, transients,
+    SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
+    meta, options, posts, reads, rest, roles, shortcodes, superglobals, template, transients,
+    user_options,
 };
 
 crate::callbacks! {
@@ -332,6 +333,54 @@ fn posts_inserted_and_the_clock() {
     assert_eq!(at("mysql", false), Ok(text("2026-11-21 10:15:11")));
     let refused = SdkError::Invalid("the test host has no mysql time".into());
     assert_eq!(at("mysql", true), Err(refused));
+    assert_eq!(posts::update("{\"ID\":1}"), Ok(1));
+    assert_eq!(posts::trash(1), Ok(true));
+    assert_eq!(posts::untrash(1), Ok(true));
+    assert_eq!(posts::delete(1, false), Ok(true));
+    host.state(|state| {
+        let kept = [
+            "update {\"ID\":1}",
+            "trash 1",
+            "untrash 1",
+            "delete 1 false",
+        ];
+        assert_eq!(state.post_writes, kept);
+        state.fails.insert("post-writes.trash");
+    });
+    assert_eq!(posts::trash(1), Err(failed("post-writes.trash")));
+    let note = text("n");
+    assert_eq!(user_options::get("seen"), Ok(None));
+    assert_eq!(user_options::update("seen", &note, true), Ok(true));
+    assert_eq!(user_options::get("seen"), Ok(Some(note.clone())));
+    assert_eq!(user_options::update("seen", &text("own"), false), Ok(true));
+    assert_eq!(user_options::update("seen", &text("own"), false), Ok(false));
+    assert_eq!(user_options::get("seen"), Ok(Some(text("own"))));
+    host.state(|state| {
+        for (call, answer) in [
+            (r#"wp_date("Y", None)"#, "2026"),
+            (r#"date_i18n("Y", Some(0), true)"#, "1970"),
+            (r#"get_date_from_gmt("2026-12-04 00:00:00", "H")"#, "05"),
+            (r#"get_gmt_from_date("2026-12-04 05:30:00", "H")"#, "00"),
+            (r#"mysql2date("Y", "2026-12-04 00:00:00", true)"#, "2026"),
+        ] {
+            state.dates.insert(call.into(), answer.into());
+        }
+    });
+    assert_eq!(dates::wp_date("Y", None), Ok("2026".into()));
+    assert_eq!(dates::date_i18n("Y", Some(0), true), Ok(text("1970")));
+    assert_eq!(
+        dates::get_date_from_gmt("2026-12-04 00:00:00", "H"),
+        Ok("05".into())
+    );
+    assert_eq!(
+        dates::get_gmt_from_date("2026-12-04 05:30:00", "H"),
+        Ok("00".into())
+    );
+    let year = dates::mysql2date("Y", "2026-12-04 00:00:00", true);
+    assert_eq!(year, Ok(Some(text("2026"))));
+    assert_eq!(dates::mysql2date("Y", "", true), Ok(None));
+    let missing = SdkError::Invalid(r#"the test host has no wp_date("Y", Some(1))"#.into());
+    assert_eq!(dates::wp_date("Y", Some(1)), Err(missing));
     host.state(|state| state.fails.insert("posts.insert"));
     assert_eq!(posts::insert("{}"), Err(failed("posts.insert")));
     host.state(|state| state.registering = true);

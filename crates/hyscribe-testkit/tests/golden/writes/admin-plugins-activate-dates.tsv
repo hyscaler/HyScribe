@@ -1,0 +1,19 @@
+# The rows PHP WordPress writes for the action admin-plugins-activate-dates (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-04 03:54:05 to 2026-12-04 03:54:05 UTC.
+# %wp_options:1% is 134.
+# %wp_options:2% is 135.
+# %wp_options:3% is 136.
+# %wp_options:4% is 137.
+wp_options	active_plugins	~	option_value	a:0:{}	a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}
+wp_options	ext_active	+	autoload	auto
+wp_options	ext_active	+	option_id	%wp_options:2%
+wp_options	ext_active	+	option_name	ext_active
+wp_options	ext_active	+	option_value	1
+wp_options	ext_locale	+	autoload	auto
+wp_options	ext_locale	+	option_id	%wp_options:3%
+wp_options	ext_locale	+	option_name	ext_locale
+wp_options	ext_locale	+	option_value	2027-01-01 00:00:00 GMT+0000 +00:00 +00:00 0|Thu, 02 Jul 2026 2:30 pm Thursday July 2nd|2027-01-01 00:00:00 GMT+0000|1798761600|2027-01-01 00:00:00|Thu, 02 Jul 2026 12:30|2027-01-01 00:00:00|2026-07-02 10:30:00|2026-11-01 01:30:00|2026-03-08 02:30:00|2026-07-02 12:30 PM|1782995400|1798761600|false|-0001-11-30
+wp_options	recently_activated	+	autoload	off
+wp_options	recently_activated	+	option_id	%wp_options:4%
+wp_options	recently_activated	+	option_name	recently_activated
+wp_options	recently_activated	+	option_value	a:1:{i:0;b:0;}

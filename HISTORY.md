@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-04: Post updates, user options and dates for extensions
+
+- Extensions update, trash, untrash and delete posts of their own registered and granted post types (`wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()`, `wp_delete_post()`), never posts of another type, through HyScribe's own post writes: modified dates, slugs, old slugs, revisions where the type supports them, the trash's meta and slugs, and deletes with revisions, meta and comments
+- They read and write the current user's own options (`get_user_option()`, `update_user_option()`) under the table prefix or globally, for option names their manifest grants, and call `wp_date()`, `date_i18n()`, `get_date_from_gmt()`, `get_gmt_from_date()` and `mysql2date()` in the site's time zone, from HyScribe's date ports
+- Three new WIT interfaces, `post-writes`, `user-options` and `dates`, checked against PHP WordPress 7.1.5 through the plugin the test extension stands in for (`admin-plugins-activate-edits`, `-user-options`, `-dates` and `-dates-zoned`)
+
 ## 2026-12-04: Authorization and sanitizing as WordPress 7.1.5
 
 - REST comment, post and template author changes, a note's edit rights, the admin comment edit's post moves and type, `show_on_front` and the JSON media type check now follow WordPress 7.1.5, each checked against PHP 7.1.5; the JSON media type check is one port used by every caller

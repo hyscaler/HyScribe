@@ -19,8 +19,8 @@ use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
-    Superglobals, Unmade,
+    Asset, AssetKind, Caps, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType,
+    Post, Removal, Report, Request, Superglobals, Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -32,10 +32,12 @@ use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, set_site_transient, set_transient, update_metadata, update_option,
+    get_transient, get_user_option, set_site_transient, set_transient, update_metadata,
+    update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, wp_insert_post_data, wp_insert_registered_post,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
+    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 use hyscribe_write::roles::{add_role, get_role, remove_role, set_cap};
 use tokio::runtime::Handle;
@@ -43,6 +45,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
 
+mod dates;
 mod query;
 mod reads;
 mod theme;
@@ -321,14 +324,51 @@ struct Live(
     Option<Secret>,
 );
 
-/// `$postarr`'s fields as `wp_insert_post()` writes them, unslashed, and its
-/// `meta_input`, slashed as `update_post_meta()` takes it.
-fn post_args(postarr: &Value) -> (PostArgs, Vec<(String, Value)>) {
+/// Sets the fields `$postarr` gives on `args`, unslashed, as `wp_insert_post()`
+/// takes them over the post's own on an update.
+fn given(postarr: &Value, args: &mut PostArgs) {
     let entries = postarr.as_array().unwrap_or_default();
     let field = |key| lookup(entries, key).map(|value| stripslashes(&value.to_php_string()));
-    let bytes = |key| field(key).unwrap_or_default();
-    let text = |key| String::from_utf8_lossy(&bytes(key)).into_owned();
-    let int = |key| lookup(entries, key).map_or(0, Value::to_int);
+    let text = |key| field(key).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let bytes = [
+        ("post_title", &mut args.title),
+        ("post_content", &mut args.content),
+        ("post_content_filtered", &mut args.content_filtered),
+        ("post_excerpt", &mut args.excerpt),
+        ("post_password", &mut args.password),
+    ];
+    for (key, slot) in bytes {
+        if let Some(value) = field(key) {
+            *slot = value;
+        }
+    }
+    let texts = [
+        ("post_type", &mut args.post_type),
+        ("post_status", &mut args.status),
+        ("comment_status", &mut args.comment_status),
+        ("ping_status", &mut args.ping_status),
+        ("post_date", &mut args.date),
+        ("post_date_gmt", &mut args.date_gmt),
+    ];
+    for (key, slot) in texts {
+        if let Some(value) = text(key) {
+            *slot = value;
+        }
+    }
+    if let Some(name) = field("post_name") {
+        args.name = Some(name);
+    }
+    if let Some(parent) = lookup(entries, "post_parent") {
+        args.parent = u64::try_from(parent.to_int()).unwrap_or_default();
+    }
+    if let Some(order) = lookup(entries, "menu_order") {
+        args.menu_order = order.to_int();
+    }
+}
+
+/// `$postarr`'s `meta_input`, slashed as `update_post_meta()` takes it.
+fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
+    let entries = postarr.as_array().unwrap_or_default();
     let meta = match lookup(entries, "meta_input") {
         Some(Value::Array(meta)) => meta.as_slice(),
         _ => &[],
@@ -337,24 +377,13 @@ fn post_args(postarr: &Value) -> (PostArgs, Vec<(String, Value)>) {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
         (key, value.clone())
     });
-    let args = PostArgs {
-        post_type: text("post_type"),
-        title: bytes("post_title"),
-        content: bytes("post_content"),
-        content_filtered: bytes("post_content_filtered"),
-        excerpt: bytes("post_excerpt"),
-        status: text("post_status"),
-        name: field("post_name"),
-        parent: u64::try_from(int("post_parent")).unwrap_or_default(),
-        menu_order: int("menu_order"),
-        comment_status: text("comment_status"),
-        ping_status: text("ping_status"),
-        password: bytes("post_password"),
-        date: text("post_date"),
-        date_gmt: text("post_date_gmt"),
-        ..PostArgs::default()
-    };
-    (args, meta.collect())
+    meta.collect()
+}
+
+/// The post type an extension registered, as the post writes take it.
+fn own_type(own: &OwnType) -> Result<PostType, String> {
+    let post_type = PostType::registered(&own.name, &own.args).map_err(failed)?;
+    Ok(post_type.with_taxonomies(own.taxonomies.clone()))
 }
 
 /// `get_post( $id )` of a row just written, as the save's hooks are given it.
@@ -610,6 +639,22 @@ impl Live {
             None => site(self.get_option("WPLANG")?),
         };
         Ok(locale.map_or(b"en_US".to_vec(), |locale| locale.to_php_string()))
+    }
+
+    /// `wp_timezone()`.
+    fn timezone(&self) -> Result<Zone, String> {
+        let zone: Work<_, _> =
+            Box::new(|write| Box::pin(async move { hyscribe_write::wp_timezone(write).await }));
+        self.ask(zone)
+    }
+
+    /// `get_current_user_id()` of the user options: the REST route's user, an
+    /// action's acting user, else the screen's or the page's logged in user.
+    fn current(&self) -> u64 {
+        let rest = lock(&self.4.rest).as_ref().map(|(user, _)| *user);
+        let posting = || self.6.as_ref().map(|posting| posting.user);
+        rest.or_else(posting)
+            .unwrap_or_else(|| self.4.logged_in().0)
     }
 
     /// Who reads user meta through the `meta` interface, and whether they
@@ -1045,7 +1090,9 @@ impl hyscribe_ext::Site for Live {
     /// this thread between the two database steps, so its callbacks can call back.
     fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
         let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
-        let (args, meta) = post_args(postarr);
+        let mut args = PostArgs::default();
+        given(postarr, &mut args);
+        let meta = meta_input(postarr);
         let post_type = PostType::registered(&args.post_type, registered).map_err(failed)?;
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
@@ -1064,23 +1111,85 @@ impl hyscribe_ext::Site for Live {
         Ok(id)
     }
 
-    fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
-        let zone = if gmt {
-            Zone::Utc
-        } else {
-            let zone: Work<_, _> =
-                Box::new(|write| Box::pin(async move { hyscribe_write::wp_timezone(write).await }));
-            self.ask(zone)?
+    /// Served where `insert_post` is; the save's actions are the write's own.
+    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let post_type = own_type(own)?;
+        let id = lookup(postarr.as_array().unwrap_or_default(), "ID").map_or(0, Value::to_int);
+        let (meta, changes) = (meta_input(postarr), postarr.clone());
+        let (ctx, mut prepared) = self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                let change = |args: &mut PostArgs| given(&changes, args);
+                let id = id.cast_unsigned();
+                let prepared = wp_update_post_data(write, &ctx, id, &change, &post_type).await?;
+                Ok::<_, hyscribe_write::Error>((ctx, prepared))
+            })
+        }))?;
+        let given: [&dyn std::any::Any; 3] = [postarr, postarr, &true];
+        let data = hooks::apply_filters("wp_insert_post_data", prepared.data(), &given);
+        prepared.filtered(&data);
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let stored = wp_insert_registered_post(write, &ctx, prepared, &meta).await;
+                stored.map(|(id, _)| id)
+            })
+        }))
+    }
+
+    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let post_type = own_type(own)?;
+        let removal = match removal {
+            Removal::Trash => Removed::Trash,
+            Removal::Untrash => Removed::Untrash,
+            Removal::Delete(force) => Removed::Delete(force),
         };
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                wp_remove_registered_post(write, &ctx, id, removal, &post_type).await
+            })
+        }))
+    }
+
+    fn user_option(&self, name: &str) -> Result<Option<Value>, String> {
+        let (user, name) = (self.current(), name.to_string());
+        let got: Work<_, _> = Box::new(move |write| {
+            Box::pin(async move { get_user_option(write, user, &name).await })
+        });
+        self.ask(got).map(found)
+    }
+
+    fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
+        let (user, name) = (self.current(), name.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { update_user_option(write, user, (&name, &value), global).await })
+        }))
+    }
+
+    fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
+        let zone = if gmt { Zone::Utc } else { self.timezone()? };
         let now = crate::now();
-        let offset = format_unix("Z", now, zone)
-            .parse::<i64>()
-            .unwrap_or_default();
         Ok(match kind {
-            "timestamp" | "U" => Value::Int(now + offset),
+            "timestamp" | "U" => Value::Int(now + dates::offset(now, zone)),
             "mysql" => Value::String(format_unix("Y-m-d H:i:s", now, zone).into_bytes()),
             format => Value::String(format_unix(format, now, zone).into_bytes()),
         })
+    }
+
+    /// Served for the English locale, whose names PHP's formats print; the
+    /// `wp_date` and `date_i18n` filters are not fired.
+    fn date(&self, call: &DateCall) -> Result<Value, String> {
+        let translated = match call {
+            DateCall::WpDate(..) | DateCall::DateI18n(..) => true,
+            DateCall::Mysql2Date(_, _, translate) => *translate,
+            DateCall::FromGmt(..) | DateCall::ToGmt(..) => false,
+        };
+        if translated && self.determine_locale()? != b"en_US" {
+            return Err(UNSERVED.into());
+        }
+        dates::answer(call, self.timezone()?, crate::now())
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {

@@ -21,6 +21,11 @@
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
+ *   while it is `edits`, activation writes `ext_note` posts and updates,
+ *   trashes, untrashes and deletes them, as the extension's post writes do;
+ *   while it is `user-options`, activation writes the acting user's options
+ *   and keeps what they read back in `ext_locale`; while it is `dates`, it
+ *   keeps what the date functions answer there;
  *   while it is `locale`, activation adds `ext_locale`, what the locale
  *   calls answer in an action; while it is `hash`, activation signs with
  *   the plugin's own scheme, which stores the site's `secret_key`
@@ -73,6 +78,20 @@ register_activation_hook(
 			add_post_meta( $first, '_ext_unix', current_time( 'timestamp', true ) );
 			wp_insert_post( array( 'post_type' => 'ext_item' ) );
 		}
+		if ( 'edits' === get_option( 'ext_hooks' ) ) {
+			// The post type the extension registers in its `init`.
+			register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+			hyscribe_test_edit_posts();
+		}
+		if ( 'user-options' === get_option( 'ext_hooks' ) ) {
+			update_user_option( get_current_user_id(), 'ext', 'site' );
+			update_user_option( get_current_user_id(), 'ext_title', 'global', true );
+			$read = array( get_user_option( 'ext' ), get_user_option( 'ext_title' ), get_user_option( 'ext_locale' ) );
+			add_option( 'ext_locale', hyscribe_test_shown( $read ) );
+		}
+		if ( 'dates' === get_option( 'ext_hooks' ) ) {
+			add_option( 'ext_locale', hyscribe_test_shown( hyscribe_test_dates() ) );
+		}
 		if ( 'locale' === get_option( 'ext_hooks' ) ) {
 			add_option( 'ext_locale', hyscribe_test_locales() );
 		}
@@ -87,6 +106,93 @@ register_activation_hook(
 		}
 	}
 );
+
+// The posts activation writes and edits in the `edits` state, as the
+// extension writes them: revisions, slugs, the trash and deletes.
+function hyscribe_test_edit_posts() {
+	$first = wp_insert_post(
+		array(
+			'post_type'    => 'ext_note',
+			'post_status'  => 'publish',
+			'post_title'   => 'First note',
+			'post_content' => 'One',
+			'meta_input'   => array( '_ext' => 'a' ),
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'         => $first,
+			'post_title' => 'First note, edited',
+			'post_name'  => '',
+			'meta_input' => array( '_ext' => 'b' ),
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'           => $first,
+			'post_content' => 'Two',
+		)
+	);
+	wp_update_post( array( 'ID' => $first ) );
+	$second = wp_insert_post(
+		array(
+			'post_type'  => 'ext_note',
+			'post_title' => 'Second note',
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'          => $second,
+			'post_status' => 'publish',
+		)
+	);
+	wp_trash_post( $second );
+	wp_untrash_post( $second );
+	wp_delete_post( $second, true );
+	$third = wp_insert_post(
+		array(
+			'post_type'   => 'ext_note',
+			'post_status' => 'publish',
+			'post_title'  => 'Third note',
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'           => $third,
+			'post_content' => 'Edited',
+		)
+	);
+	wp_delete_post( $third );
+	wp_trash_post( $first );
+}
+
+// Values joined by `|`, `false` printed as such.
+function hyscribe_test_shown( $values ) {
+	return implode( '|', array_map( fn( $value ) => false === $value ? 'false' : strval( $value ), $values ) );
+}
+
+// What the date functions answer in the site's zone, as the extension asks them.
+function hyscribe_test_dates() {
+	$winter = 1798761600;
+	$summer = 1783002600;
+	return array(
+		wp_date( 'Y-m-d H:i:s T e P I', $winter ),
+		wp_date( 'D, d M Y g:i a l F jS', $summer ),
+		date_i18n( 'Y-m-d H:i:s T', $winter ),
+		date_i18n( 'U', $winter, true ),
+		get_date_from_gmt( '2027-01-01 00:00:00' ),
+		get_date_from_gmt( '2026-07-02 12:30:00', 'D, d M Y H:i' ),
+		get_gmt_from_date( '2027-01-01 00:00:00' ),
+		get_gmt_from_date( '2026-07-02T12:30:00+02:00' ),
+		get_gmt_from_date( '2026-11-01 01:30:00' ),
+		get_gmt_from_date( '2026-03-08 02:30:00' ),
+		mysql2date( 'Y-m-d g:i A', '2026-07-02 12:30:00' ),
+		mysql2date( 'U', '2026-07-02 12:30:00' ),
+		mysql2date( 'G', '2027-01-01 00:00:00' ),
+		mysql2date( 'Y', '' ),
+		mysql2date( 'Y-m-d', '0000-00-00 00:00:00', false ),
+	);
+}
 
 // The plugin's own table, made as plugins make theirs: dbDelta()'s answer.
 function hyscribe_test_log_table() {

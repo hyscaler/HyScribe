@@ -344,6 +344,13 @@ pub fn stored_unix(stored: &str, zone: Zone) -> i64 {
 /// Without an offset the time is UTC, PHP's default zone under WordPress.
 /// Other forms PHP reads (relative times, other separators) give `None`.
 pub fn strtotime(text: &str) -> Option<i64> {
+    let (local, offset) = iso(text)?;
+    Some(local - offset.unwrap_or(0))
+}
+
+/// An ISO 8601 time as `strtotime()` reads it: its wall time in seconds
+/// since 1970-01-01, and its offset when it gives one.
+fn iso(text: &str) -> Option<(i64, Option<i64>)> {
     let bytes = text.as_bytes();
     let two = |at: usize| -> Option<i64> {
         match bytes.get(at..at + 2)? {
@@ -380,17 +387,30 @@ pub fn strtotime(text: &str) -> Option<i64> {
         _ => return None,
     };
     let offset = match rest {
-        [] | [b'Z'] => 0,
+        [] => None,
+        [b'Z'] => Some(0),
         [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2] | [sign @ (b'+' | b'-'), h1, h2, m1, m2] => {
             let digit = |b: &u8| b.is_ascii_digit().then(|| i64::from(b - b'0'));
             let seconds =
                 (digit(h1)? * 10 + digit(h2)?) * 3600 + (digit(m1)? * 10 + digit(m2)?) * 60;
-            if *sign == b'-' { -seconds } else { seconds }
+            Some(if *sign == b'-' { -seconds } else { seconds })
         }
         _ => return None,
     };
     let valid = (1..=12).contains(&month) && (1..=31).contains(&day);
-    valid.then(|| days_from_civil(year, month, day) * 86_400 + seconds - offset)
+    valid.then(|| (days_from_civil(year, month, day) * 86_400 + seconds, offset))
+}
+
+/// `date_create( $text, $zone )`'s instant: of an ISO 8601 form `strtotime()`
+/// reads, in `zone` unless it gives its own offset, or of the empty date,
+/// `-0001-11-30`. `None` for any other text, which PHP's parser may read
+/// but the host does not.
+pub fn date_create(text: &str, zone: Zone) -> Option<i64> {
+    if text == "0000-00-00 00:00:00" {
+        return Some(stored_unix(text, zone));
+    }
+    let (local, offset) = iso(text)?;
+    Some(offset.map_or_else(|| zone.resolve(local), |offset| local - offset))
 }
 
 /// `human_time_diff( $from, $to )`.

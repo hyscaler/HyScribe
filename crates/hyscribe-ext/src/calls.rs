@@ -23,8 +23,9 @@ use crate::host::{Chain, Lifecycle, Phase, State};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetKind, Caps, Column, ContextCall, CustomizeKind, Found, Incoming,
-    Message, ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall, Unmade,
+    AdminPage, Asset, AssetKind, Caps, Column, ContextCall, CustomizeKind, DateCall, Found,
+    Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post, Removal, Setting, Site,
+    ThemeCall, Unmade,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -494,6 +495,68 @@ fn delete_option(state: &State, name: &str) -> Result<bool, SdkError> {
     state.site()?.delete_option(name).map_err(failed)
 }
 
+/// A date function's answer: no grant, as every page shows dates.
+fn date(state: &State, call: DateCall) -> Result<Value, SdkError> {
+    state.site()?.date(&call).map_err(failed)
+}
+
+/// A date function's answer as text.
+fn date_text(state: &State, call: DateCall) -> Result<String, SdkError> {
+    date(state, call).map(|date| String::from_utf8_lossy(&date.to_php_string()).into_owned())
+}
+
+/// `mysql2date()`'s answer: none for `false`.
+fn mysql2date(state: &State, call: DateCall) -> Result<Option<Lifted>, SdkError> {
+    let date = date(state, call)?;
+    let found = (date != Value::Bool(false)).then_some(date);
+    found.as_ref().map(crossed).transpose()
+}
+
+/// The users table's columns and `WP_User`'s other names for its fields,
+/// which `get_user_option()` answers from the user's row.
+const USER_FIELDS: [&str; 14] = [
+    "ID",
+    "id",
+    "user_login",
+    "user_pass",
+    "user_nicename",
+    "user_email",
+    "user_url",
+    "user_registered",
+    "user_activation_key",
+    "user_status",
+    "display_name",
+    "user_firstname",
+    "user_lastname",
+    "user_description",
+];
+
+/// The user option `name`, granted as an option: never a field of the
+/// user's row or meta no extension reads.
+fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
+    if USER_FIELDS.contains(&name) || secret_user_meta(name) {
+        return Err(denied(format!("{name} is not a user option")));
+    }
+    state.grants.option(name).map_err(denied)
+}
+
+fn get_user_option(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
+    user_option_grant(state, name)?;
+    let value = state.site()?.user_option(name).map_err(failed)?;
+    value.as_ref().map(crossed).transpose()
+}
+
+fn update_user_option(
+    state: &State,
+    (name, value, global): (String, Lifted, bool),
+) -> Result<bool, SdkError> {
+    user_option_grant(state, &name)?;
+    let site = state.site()?;
+    let value = lifted(value)?;
+    site.update_user_option(&name, value, global)
+        .map_err(failed)
+}
+
 /// The transient's grant, and a name whose timeout option fits the 191
 /// characters of `option_name` after `_transient_timeout_` or its site form.
 fn transient(state: &State, name: &str, site: bool) -> Result<(), SdkError> {
@@ -821,10 +884,9 @@ const POSTARR: [&str; 15] = [
     "meta_input",
 ];
 
-/// `wp_insert_post( $postarr )` of a new post of a type the extension
-/// registered and its manifest grants, each meta key granted too.
-fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let (site, shared, me) = state.live()?;
+/// `$postarr` decoded, each of its keys one served (`ID` too for an
+/// update) and each value but its meta a string or a number.
+fn postarr(postarr: &str, update: bool) -> Result<Value, SdkError> {
     let postarr = json(postarr)?;
     let invalid = |why: String| Err(SdkError::Invalid(why));
     let Value::Array(entries) = &postarr else {
@@ -832,36 +894,108 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     };
     for (key, value) in entries {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
-        if !POSTARR.contains(&key.as_str()) {
+        if !(POSTARR.contains(&key.as_str()) || update && key == "ID") {
             return invalid(format!("{key} is not served"));
         }
         if key != "meta_input" && matches!(value, Value::Array(_)) {
             return invalid(format!("{key} is a string or a number"));
         }
     }
-    let post_type = match lookup(entries, "post_type") {
-        None => "post".into(),
-        Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
-        Some(_) => return invalid("post_type is a string".into()),
-    };
-    state.grants.post_type(&post_type).map_err(denied)?;
+    Ok(postarr)
+}
+
+/// `$postarr`'s `meta_input`, each key granted.
+fn meta_input(state: &State, entries: &[(Key, Value)]) -> Result<(), SdkError> {
     let meta = match lookup(entries, "meta_input") {
         None => &[][..],
         Some(Value::Array(meta)) => meta,
-        Some(_) => return invalid("meta_input is an object".into()),
+        Some(_) => return Err(SdkError::Invalid("meta_input is an object".into())),
     };
     for (key, _) in meta {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
         state.grants.meta(&key).map_err(denied)?;
     }
-    let own = shared.extensions.list.get(me).and_then(|extension| {
-        let registered = extension.registered.post_types.iter();
-        registered.into_iter().find(|(name, _)| *name == post_type)
+    Ok(())
+}
+
+/// The post type `name`, which the manifest grants and the extension
+/// registered, with the taxonomies it registered for it.
+fn own_type(
+    state: &State,
+    (shared, me): (&Shared, usize),
+    name: &str,
+) -> Result<OwnType, SdkError> {
+    state.grants.post_type(name).map_err(denied)?;
+    let registered = shared
+        .extensions
+        .list
+        .get(me)
+        .map(|extension| &extension.registered);
+    let args = registered.and_then(|registered| {
+        let types = registered.post_types.iter();
+        types.into_iter().find(|(registered, _)| registered == name)
     });
-    let (_, registered) = own.ok_or(SdkError::Invalid(
+    let (_, args) = args.ok_or(SdkError::Invalid(
         "a post type the extension registered".into(),
     ))?;
-    site.insert_post(&postarr, registered).map_err(failed)
+    let taxonomies = registered
+        .into_iter()
+        .flat_map(|registered| &registered.taxonomies);
+    let taxonomies = taxonomies.filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == name));
+    Ok(OwnType {
+        name: name.to_string(),
+        args: args.clone(),
+        taxonomies: taxonomies.map(|taxonomy| taxonomy.name.clone()).collect(),
+    })
+}
+
+/// `wp_insert_post( $postarr )` of a new post of a type the extension
+/// registered and its manifest grants, each meta key granted too.
+fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let postarr = self::postarr(postarr, false)?;
+    let entries = postarr.as_array().unwrap_or_default();
+    let post_type = match lookup(entries, "post_type") {
+        None => "post".into(),
+        Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
+        Some(_) => return Err(SdkError::Invalid("post_type is a string".into())),
+    };
+    let own = own_type(state, (&shared, me), &post_type)?;
+    meta_input(state, entries)?;
+    site.insert_post(&postarr, &own.args).map_err(failed)
+}
+
+/// `wp_update_post( $postarr )` of a post of a type the extension registered
+/// and its manifest grants, never of another type: 0 for no such post.
+fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let postarr = self::postarr(postarr, true)?;
+    let entries = postarr.as_array().unwrap_or_default();
+    let id = match lookup(entries, "ID") {
+        Some(&Value::Int(id)) if id > 0 => id.cast_unsigned(),
+        _ => return Err(SdkError::Invalid("ID is a post's ID".into())),
+    };
+    let Some(post) = site.post(id).map_err(failed)? else {
+        return Ok(0);
+    };
+    let own = own_type(state, (&shared, me), &post.post_type)?;
+    let given = lookup(entries, "post_type").map(Value::to_php_string);
+    if given.is_some_and(|given| given != post.post_type.as_bytes()) {
+        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    }
+    meta_input(state, entries)?;
+    site.update_post(&postarr, &own).map_err(failed)
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of a post of
+/// a type the extension registered: false for no such post.
+fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let Some(post) = site.post(id).map_err(failed)? else {
+        return Ok(false);
+    };
+    let own = own_type(state, (&shared, me), &post.post_type)?;
+    site.remove_post(id, &own, removal).map_err(failed)
 }
 
 fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
@@ -2150,6 +2284,35 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }),
         interface!(linker, "posts", 5, {
             func_wrap "insert" => |cx: Cx<'_>, (postarr,): (String,)| answer(insert_post(cx.data(), &postarr)),
+        }),
+        interface!(linker, "dates", 6, {
+            func_wrap "wp-date" => |cx: Cx<'_>, (format, at): (String, Option<i64>)| {
+                answer(date_text(cx.data(), DateCall::WpDate(format, at)))
+            },
+            func_wrap "date-i18n" => |cx: Cx<'_>, (format, at, gmt): (String, Option<i64>, bool)| {
+                answer(date(cx.data(), DateCall::DateI18n(format, at, gmt)).and_then(|date| crossed(&date)))
+            },
+            func_wrap "date-from-gmt" => |cx: Cx<'_>, (date, format): (String, String)| {
+                answer(date_text(cx.data(), DateCall::FromGmt(date, format)))
+            },
+            func_wrap "gmt-from-date" => |cx: Cx<'_>, (date, format): (String, String)| {
+                answer(date_text(cx.data(), DateCall::ToGmt(date, format)))
+            },
+            func_wrap "mysql2date" => |cx: Cx<'_>, (format, date, translate): (String, String, bool)| {
+                answer(mysql2date(cx.data(), DateCall::Mysql2Date(format, date, translate)))
+            },
+        }),
+        interface!(linker, "user-options", 6, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(get_user_option(cx.data(), &name)),
+            func_wrap "update" => |cx: Cx<'_>, args| answer(update_user_option(cx.data(), args)),
+        }),
+        interface!(linker, "post-writes", 6, {
+            func_wrap "update" => |cx: Cx<'_>, (postarr,): (String,)| answer(update_post(cx.data(), &postarr)),
+            func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Trash)),
+            func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Untrash)),
+            func_wrap "delete" => |cx: Cx<'_>, (id, force): (u64, bool)| {
+                answer(remove_post(cx.data(), id, Removal::Delete(force)))
+            },
         }),
         interface!(linker, "clock", 5, {
             func_wrap "time" => |cx: Cx<'_>, (): ()| {

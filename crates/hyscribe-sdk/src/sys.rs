@@ -1275,6 +1275,114 @@ pub mod posts {
     }
 }
 
+pub mod post_writes {
+    //! `post-writes`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// Keeps the call in `post_writes`: its place there, from 1.
+    fn kept(call: &str, done: String) -> Result<u64, SdkError> {
+        live(call, |state| {
+            state.post_writes.push(done);
+            state.post_writes.len() as u64
+        })
+    }
+
+    /// Answers its place in `post_writes` as the post's ID.
+    pub fn update(postarr: &str) -> Result<u64, SdkError> {
+        kept("post-writes.update", format!("update {postarr}"))
+    }
+
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        kept("post-writes.trash", format!("trash {id}")).map(|_| true)
+    }
+
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        kept("post-writes.untrash", format!("untrash {id}")).map(|_| true)
+    }
+
+    pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
+        kept("post-writes.delete", format!("delete {id} {force}")).map(|_| true)
+    }
+}
+
+pub mod user_options {
+    //! `user-options`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// Its meta key: the name under the `wp_` prefix unless global.
+    fn key(name: &str, global: bool) -> String {
+        format!("{}{name}", if global { "" } else { "wp_" })
+    }
+
+    /// From `user_options`, the site's own key first.
+    pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
+        live("user-options.get", |state| {
+            let own = state.user_options.get(&key(name, false));
+            own.or_else(|| state.user_options.get(name))
+                .map(crate::Value::__to_wit)
+        })
+    }
+
+    pub fn update(name: &str, value: &Wire, global: bool) -> Result<bool, SdkError> {
+        live("user-options.update", |state| {
+            let value = super::value(value);
+            state.user_options.insert(key(name, global), value.clone()) != Some(value)
+        })
+    }
+}
+
+pub mod dates {
+    //! `dates`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire, ValueKind};
+
+    /// What `dates` holds for the call written as `call`, refused when none.
+    fn dated(call: String) -> Result<String, SdkError> {
+        let found = live("dates", |state| state.dates.get(&call).cloned());
+        found?.ok_or(SdkError::Invalid(format!("the test host has no {call}")))
+    }
+
+    fn wire(text: String) -> Wire {
+        (ValueKind::Text, 0, 0.0, text)
+    }
+
+    pub fn wp_date(format: &str, timestamp: Option<i64>) -> Result<String, SdkError> {
+        dated(format!("wp_date({format:?}, {timestamp:?})"))
+    }
+
+    pub fn date_i18n(format: &str, timestamp: Option<i64>, gmt: bool) -> Result<Wire, SdkError> {
+        dated(format!("date_i18n({format:?}, {timestamp:?}, {gmt})")).map(wire)
+    }
+
+    pub fn date_from_gmt(date: &str, format: &str) -> Result<String, SdkError> {
+        dated(format!("get_date_from_gmt({date:?}, {format:?})"))
+    }
+
+    pub fn gmt_from_date(date: &str, format: &str) -> Result<String, SdkError> {
+        dated(format!("get_gmt_from_date({date:?}, {format:?})"))
+    }
+
+    /// None where `dates` holds none.
+    pub fn mysql2date(format: &str, date: &str, translate: bool) -> Result<Option<Wire>, SdkError> {
+        let call = format!("mysql2date({format:?}, {date:?}, {translate})");
+        live("dates", |state| state.dates.get(&call).cloned().map(wire))
+    }
+}
+
 pub mod clock {
     //! `clock`.
 

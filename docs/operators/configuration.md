@@ -78,6 +78,16 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `IMAGE_MAX_AREA` | `256000000` | The most pixels an image whose sizes are made may have |
 | `IMAGE_MAX_MEMORY` | `1G` | The most memory decoding one image may take, as a size. The defaults are the PHP oracle's ImageMagick policy |
 
+### Object cache
+
+HyScribe keeps the answers of database reads in memory and forgets them when it writes to their tables (ADR 0026). A write made by another program shows within `OBJECT_CACHE_TTL`; run `./hyscribe cache flush` after changing the database with WP-CLI or SQL, and set `OBJECT_CACHE=off` where another program writes to it as a habit.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `OBJECT_CACHE` | not set | `on` or `off`. Not set, it is on in primary mode and off in shadow mode, where PHP WordPress writes |
+| `OBJECT_CACHE_SIZE` | `64` | The most memory it holds, in MiB, from 1 to 65536 |
+| `OBJECT_CACHE_TTL` | `60` | How long an answer is used, in seconds, from 1 to 86400: the longest a write made outside HyScribe can go unseen |
+
 ### WordPress constants
 
 The wizard copies these from `wp-config.php` when they are literal values there. A missing key takes the safer value, which for `DISALLOW_UNFILTERED_HTML` differs from a default WordPress install.

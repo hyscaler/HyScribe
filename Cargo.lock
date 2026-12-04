@@ -1136,6 +1136,7 @@ name = "hyscribe-db"
 version = "0.2.1"
 dependencies = [
  "futures-util",
+ "hashlink",
  "hyscribe-config",
  "hyscribe-model",
  "hyscribe-phpser",

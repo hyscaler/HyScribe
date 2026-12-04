@@ -931,10 +931,34 @@ fn cron_run_runs_the_due_events_once() {
         "{}",
         cached.err
     );
+    let stamp = home.join("cache").join("object-cache.stamp");
+    assert!(stamp.exists(), "a primary run's commit tells the service");
     let none = run_with(&["cron", "run"], &[], home);
     assert_eq!(none.err, "error: no configuration: run ./hyscribe setup\n");
     let invalid = run_with(&["cron", "run"], &[("DB_NAME", "x")], home);
     assert_eq!(invalid.err, "error: DB_USER is not set\n");
+}
+
+/// `hyscribe cache flush` replaces the stamp file the service checks.
+#[test]
+fn cache_flush_tells_the_service() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let flushed = run_as(
+        &["cache", "flush"],
+        site_env(home),
+        home,
+        USER,
+        child_server(),
+    );
+    assert_eq!(flushed.code, 0, "{}", flushed.err);
+    assert_eq!(
+        flushed.out,
+        "The service's object cache is emptied on its next read.\n"
+    );
+    assert!(home.join("cache").join("object-cache.stamp").exists());
+    let root = run_as(&["cache", "flush"], site_env(home), home, 0, child_server());
+    assert!(root.err.starts_with("error: refusing to run as root"));
 }
 
 #[test]

@@ -219,12 +219,12 @@ fn the_hyscribe_section_is_its_own() {
     assert_eq!(
         copied(&clipboard, "hyscribe", |_| true),
         format!(
-            "version: {version}\nmode: primary\nbinary: /srv/hyscribe/hyscribe\nbuild_target: {target}\nupload_max_size: 2097152\nlogin_limit_address: 3\nlogin_limit_account: 20\nlogin_limit_window: 60"
+            "version: {version}\nmode: primary\nbinary: /srv/hyscribe/hyscribe\nbuild_target: {target}\nupload_max_size: 2097152\nlogin_limit_address: 3\nlogin_limit_account: 20\nlogin_limit_window: 60\nobject_cache: on\nobject_cache_size: 67108864\nobject_cache_ttl: 60\nobject_cache_use: 12 3072 40 12"
         )
     );
     let hyscribe = &sections.iter().find(|(id, _)| id == "hyscribe").unwrap().1;
     assert!(hyscribe.contains("\t\t\t\t<p>HyScribe serves this site in place of PHP and a web server. The limits below are set in its <code>.env</code> file.</p>\t\t\t\t<table"));
-    assert!(hyscribe.contains(&format!("<tr><th scope=\"row\">HyScribe version</th><td>{version}</td></tr><tr><th scope=\"row\">Mode</th><td>Primary</td></tr><tr><th scope=\"row\">Binary location</th><td>/srv/hyscribe/hyscribe</td></tr><tr><th scope=\"row\">Build target</th><td>{target}</td></tr><tr><th scope=\"row\">Maximum upload file size (UPLOAD_MAX_SIZE)</th><td>2 MB</td></tr><tr><th scope=\"row\">Failed logins allowed per address (LOGIN_LIMIT_ADDRESS)</th><td>3</td></tr><tr><th scope=\"row\">Failed logins allowed per account (LOGIN_LIMIT_ACCOUNT)</th><td>20</td></tr><tr><th scope=\"row\">Login limit window (LOGIN_LIMIT_WINDOW)</th><td>60 seconds</td></tr>")));
+    assert!(hyscribe.contains(&format!("<tr><th scope=\"row\">HyScribe version</th><td>{version}</td></tr><tr><th scope=\"row\">Mode</th><td>Primary</td></tr><tr><th scope=\"row\">Binary location</th><td>/srv/hyscribe/hyscribe</td></tr><tr><th scope=\"row\">Build target</th><td>{target}</td></tr><tr><th scope=\"row\">Maximum upload file size (UPLOAD_MAX_SIZE)</th><td>2 MB</td></tr><tr><th scope=\"row\">Failed logins allowed per address (LOGIN_LIMIT_ADDRESS)</th><td>3</td></tr><tr><th scope=\"row\">Failed logins allowed per account (LOGIN_LIMIT_ACCOUNT)</th><td>20</td></tr><tr><th scope=\"row\">Login limit window (LOGIN_LIMIT_WINDOW)</th><td>60 seconds</td></tr><tr><th scope=\"row\">Object cache (OBJECT_CACHE)</th><td>On</td></tr><tr><th scope=\"row\">Object cache size (OBJECT_CACHE_SIZE)</th><td>64 MB</td></tr><tr><th scope=\"row\">Object cache time to live (OBJECT_CACHE_TTL)</th><td>60 seconds</td></tr><tr><th scope=\"row\">Object cache use</th><td>12 answers in 3 KB, 40 reads answered, 12 read from the database</td></tr>")));
     assert_eq!(
         copied(&clipboard, "wp-core", |_| true),
         "version: 7.1.3\nsite_language: de_DE\nuser_language: de_DE\ntimezone: +01:00\npermalink: /%postname%/\nhttps_status: true\nmultisite: false\nuser_registration: 1\nblog_public: 0\ndefault_comment_status: closed\nenvironment_type: production\nuser_count: -1"
@@ -234,6 +234,10 @@ fn the_hyscribe_section_is_its_own() {
     let shadow = ours("administrator").unwrap();
     assert!(shadow.contains("<tr><th scope=\"row\">Mode</th><td>Shadow (read only)</td></tr>"));
     assert!(shadow.contains("mode: shadow\n"));
+    assert!(shadow.contains("object_cache: off\n"));
+    assert!(
+        shadow.contains("<td>0 answers in 0 B, 0 reads answered, 0 read from the database</td>")
+    );
     let zoned = ours("o35zone:administrator").unwrap();
     assert!(zoned.contains("timezone: Europe/Berlin\n"));
     assert!(zoned.contains("user_language: fr_FR\n"));

@@ -7,10 +7,17 @@
 //! keep their own copies of the site's data hear of each change.
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard};
+use std::time::{Duration, Instant, SystemTime};
 
-use hyscribe_config::Database;
+use hashlink::LinkedHashMap;
+use hyscribe_config::{Database, Mode, ObjectCache};
+
+use crate::Bind;
+use crate::record::Record;
 
 /// A WordPress core table, by its name without the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,13 +191,299 @@ impl Changes {
 }
 
 /// What hears of a site's changes, after each commit and flush.
-pub type Listener = Box<dyn Fn(&Changes) + Send + Sync>;
+pub type Listener = Box<Heard>;
+
+/// A listener's call.
+pub type Heard = dyn Fn(&Changes) + Send + Sync;
+
+/// How the object cache runs in this process (ADR 0026).
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// Whether reads are cached at all.
+    pub on: bool,
+    /// The most the cache holds, in bytes.
+    pub bytes: usize,
+    /// How long an entry is answered.
+    pub ttl: Duration,
+    /// The file every HyScribe process of the installation replaces after
+    /// each commit, and each lookup checks.
+    pub stamp: Option<PathBuf>,
+    /// The time, which tests set.
+    pub clock: fn() -> Instant,
+}
+
+impl Settings {
+    /// The settings of `.env`'s keys in `mode`, with the stamp file.
+    pub fn new(config: ObjectCache, mode: Mode, stamp: Option<PathBuf>) -> Settings {
+        let mib = usize::try_from(config.size_mib).unwrap_or(usize::MAX);
+        Settings {
+            on: config.on_in(mode),
+            bytes: mib.saturating_mul(1 << 20),
+            ttl: Duration::from_secs(config.ttl_seconds.into()),
+            stamp,
+            clock: Instant::now,
+        }
+    }
+
+    /// The settings of the process's environment, for a process that never
+    /// called [`configure`]: off unless `OBJECT_CACHE` asks for it.
+    fn environment() -> Settings {
+        let keys = std::env::vars().filter(|(key, _)| key.starts_with("OBJECT_CACHE"));
+        let config = hyscribe_config::object_cache(&keys.collect());
+        let off = ObjectCache {
+            on: Some(false),
+            size_mib: 1,
+            ttl_seconds: 1,
+        };
+        Settings::new(config.unwrap_or(off), Mode::Shadow, None)
+    }
+}
+
+/// The settings sites made from now on take.
+static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
+
+/// Sets how the object cache runs, for the sites made before (the setup
+/// wizard's) as for those to come.
+pub fn configure(settings: Settings) {
+    *lock(&SETTINGS) = Some(settings.clone());
+    for site in lock(&SITES).values() {
+        site.reset(settings.clone());
+    }
+}
+
+/// What the object cache holds and has answered for a site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Whether reads are cached.
+    pub on: bool,
+    /// The most it holds, in bytes.
+    pub size: usize,
+    /// How long an entry is answered.
+    pub ttl: Duration,
+    /// The statements it holds the answers of.
+    pub entries: usize,
+    /// What they take, in bytes.
+    pub bytes: usize,
+    /// Reads answered from it.
+    pub hits: u64,
+    /// Reads that went to the database and may be kept.
+    pub misses: u64,
+    /// Reads never kept: secrets, the clock, other tables, too large.
+    pub refused: u64,
+    /// Entries dropped to stay within the size.
+    pub evicted: u64,
+}
+
+/// A statement and its bound values: what an entry answers.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Key {
+    text: String,
+    binds: Vec<Bind>,
+}
+
+/// The memory an entry and a bound value take beside their bytes.
+const ENTRY: usize = 128;
+const BOUND: usize = 32;
+
+impl Key {
+    pub(crate) fn new(text: &str, binds: &[Bind]) -> Key {
+        Key {
+            text: text.to_string(),
+            binds: binds.to_vec(),
+        }
+    }
+
+    fn weight(&self) -> usize {
+        let bound = self.binds.iter().map(|bind| {
+            BOUND
+                + match bind {
+                    Bind::Text(text) => text.len(),
+                    Bind::Bytes(bytes) => bytes.len(),
+                    Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => 0,
+                }
+        });
+        self.text.len() + bound.sum::<usize>()
+    }
+}
+
+/// SQL whose answer changes with the clock, by chance, by connection or by
+/// server state, or that reads tables other than the site's.
+const VOLATILE: [&str; 17] = [
+    "NOW(",
+    "CURRENT_",
+    "CURDATE",
+    "CURTIME",
+    "LOCALTIME",
+    "UTC_",
+    "SYSDATE",
+    "UNIX_TIMESTAMP",
+    "RAND(",
+    "UUID",
+    "CONNECTION_ID",
+    "LAST_INSERT_ID",
+    "DATABASE(",
+    "USER(",
+    "@@",
+    "INFORMATION_SCHEMA",
+    "MYSQL.",
+];
+
+/// Columns and meta keys that hold secrets, never cached, as stems: the
+/// server compares names and keys without case and trailing spaces.
+const SECRETS: [&str; 4] = ["user_pass", "activation", "session", "application_password"];
+
+/// Whether `text` names a secret, in any case.
+fn named(text: &[u8]) -> bool {
+    let lower = text.to_ascii_lowercase();
+    SECRETS
+        .iter()
+        .any(|s| lower.windows(s.len()).any(|w| w == s.as_bytes()))
+}
+
+/// Whether `sql` or a value bound to it may name a secret, or a `LIKE` may
+/// reach one among the user meta.
+fn secret(sql: &str, binds: &[Bind]) -> bool {
+    let bound = binds.iter().any(|bind| match bind {
+        Bind::Text(text) => named(text.as_bytes()),
+        Bind::Bytes(bytes) => named(bytes),
+        Bind::Int(_) | Bind::Maybe(_) | Bind::Signed(_) => false,
+    });
+    let upper = sql.to_ascii_uppercase();
+    named(sql.as_bytes()) || bound || (upper.contains("USERMETA") && upper.contains("LIKE"))
+}
+
+/// The text of `sql` outside its quoted literals.
+fn unquoted(sql: &str) -> String {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut kept = String::with_capacity(sql.len());
+    for c in sql.chars() {
+        match (quoted, escaped, c) {
+            (true, false, '\\') => escaped = true,
+            (_, true, _) => escaped = false,
+            (_, false, '\'') => quoted = !quoted,
+            (false, false, c) => kept.push(c),
+            (true, false, _) => {}
+        }
+    }
+    kept
+}
+
+/// The core tables `sql` reads, if its answer may be cached: it names at
+/// least one table and only core tables, and nothing volatile or secret.
+pub(crate) fn readable(sql: &str, binds: &[Bind]) -> Option<Tables> {
+    let upper = sql.to_ascii_uppercase();
+    if secret(sql, binds) || VOLATILE.iter().any(|v| upper.contains(v)) {
+        return None;
+    }
+    let plain = unquoted(sql);
+    let mut tables = Tables::NONE;
+    for (_, rest) in plain
+        .match_indices("{prefix}")
+        .map(|(at, _)| plain.split_at(at + 8))
+    {
+        let end = rest.find(|c: char| !(c.is_ascii_lowercase() || c == '_'));
+        let name = rest.get(..end.unwrap_or(rest.len())).unwrap_or_default();
+        tables = tables.with(Table::named(name)?);
+    }
+    (!tables.is_empty()).then_some(tables)
+}
+
+/// Whether an answer holds a secret: a column named as one, or a row whose
+/// meta key or option name is one, whatever the statement looked like.
+fn holds_secret(records: &[Record]) -> bool {
+    let mut cells = records.iter().flat_map(Record::cells);
+    cells.any(|(name, value)| {
+        let key = ["meta_key", "option_name"].contains(&name.to_ascii_lowercase().as_str());
+        named(name.as_bytes()) || (key && value.is_some_and(named))
+    })
+}
+
+/// A cached answer.
+struct Entry {
+    records: Arc<[Record]>,
+    /// The sum of its tables' generations before its statement ran.
+    generation: u64,
+    born: Instant,
+    weight: usize,
+}
+
+/// The entries, least recently used first, and what they weigh.
+#[derive(Default)]
+struct Store {
+    entries: LinkedHashMap<Key, Entry>,
+    bytes: usize,
+}
+
+impl Store {
+    fn remove(&mut self, key: &Key) {
+        let removed = self.entries.remove(key);
+        self.bytes -= removed.map_or(0, |entry| entry.weight);
+    }
+
+    /// Drops the least recently used entries until they fit `size`: how
+    /// many it dropped.
+    fn evict(&mut self, size: usize) -> u64 {
+        let mut evicted = 0;
+        while self.bytes > size
+            && let Some((_, entry)) = self.entries.pop_front()
+        {
+            self.bytes -= entry.weight;
+            evicted += 1;
+        }
+        evicted
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
+
+/// What tells one version of the stamp file from another.
+type Stamp = Option<(Option<SystemTime>, u64, u64)>;
+
+/// The stamp file's version, `None` while there is none.
+fn stamp_of(path: &Path) -> Stamp {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok(), metadata.len(), inode(&metadata)))
+}
+
+#[cfg(unix)]
+fn inode(metadata: &fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(metadata)
+}
+
+#[cfg(not(unix))]
+fn inode(_: &fs::Metadata) -> u64 {
+    0
+}
+
+/// Replaces the stamp file, written beside it and renamed: the version it
+/// wrote, which the rename keeps.
+fn write_stamp(path: &Path) -> Stamp {
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let written = dir.and_then(|()| fs::write(&temp, std::process::id().to_string()));
+    let version = written.ok().and_then(|()| stamp_of(&temp));
+    let renamed = fs::rename(&temp, path).ok();
+    renamed.and(version)
+}
 
 /// The cache state of one site.
 pub(crate) struct Site {
+    settings: RwLock<Settings>,
     /// Each table's generation, by its place in [`Table::ALL`].
     generations: [AtomicU64; Table::ALL.len()],
-    listeners: Mutex<Vec<Listener>>,
+    /// Shared, so each is called outside the lock and may itself flush.
+    listeners: Mutex<Vec<Arc<Heard>>>,
+    store: Mutex<Store>,
+    /// The version of the stamp file last seen or written here.
+    stamp: Mutex<Stamp>,
+    hits: AtomicU64,
+    misses: AtomicU64,
+    refused: AtomicU64,
+    evicted: AtomicU64,
 }
 
 impl std::fmt::Debug for Site {
@@ -214,27 +507,39 @@ fn key(config: &Database) -> String {
     )
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Site {
-    fn new() -> Site {
+    pub(crate) fn new(settings: Settings) -> Site {
+        let stamp = settings.stamp.as_deref().and_then(stamp_of);
         Site {
+            settings: RwLock::new(settings),
             generations: Default::default(),
             listeners: Mutex::default(),
+            store: Mutex::default(),
+            stamp: Mutex::new(stamp),
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+            refused: AtomicU64::new(0),
+            evicted: AtomicU64::new(0),
         }
     }
 
-    /// The state of `config`'s site, made on first use.
+    /// The state of `config`'s site, made on first use with the settings
+    /// [`configure`] set, else the environment's.
     pub(crate) fn of(config: &Database) -> Arc<Site> {
-        let mut sites = SITES.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(
-            sites
-                .entry(key(config))
-                .or_insert_with(|| Arc::new(Site::new())),
-        )
+        let mut sites = lock(&SITES);
+        let site = sites.entry(key(config)).or_insert_with(|| {
+            let settings = lock(&SETTINGS).clone();
+            Arc::new(Site::new(settings.unwrap_or_else(Settings::environment)))
+        });
+        Arc::clone(site)
     }
 
     /// The sum of the generations of `tables`, which only grows, so an
     /// unchanged sum means none of them changed.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the read cache comes next"))]
     pub(crate) fn generation(&self, tables: Tables) -> u64 {
         self.counters(tables)
             .map(|counter| counter.load(Ordering::SeqCst))
@@ -247,33 +552,165 @@ impl Site {
         counters.filter_map(move |(table, counter)| tables.contains(table).then_some(counter))
     }
 
-    /// Records what `changes` changed, then tells the listeners.
+    /// Records what a commit or a flush of this process changed: the
+    /// generations move, the stamp file tells the other processes.
     pub(crate) fn changed(&self, changes: &Changes) {
+        if let Some(path) = &self.settings().stamp {
+            let mut seen = lock(&self.stamp);
+            *seen = write_stamp(path);
+        }
+        self.forget(changes);
+    }
+
+    /// Moves the generations of what `changes` changed, drops every entry
+    /// when it is everything, and tells the listeners.
+    fn forget(&self, changes: &Changes) {
         for counter in self.counters(changes.tables) {
             counter.fetch_add(1, Ordering::SeqCst);
         }
-        let listeners = self
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        for listener in listeners.iter() {
+        if changes.tables == Tables::ALL {
+            lock(&self.store).clear();
+        }
+        let listeners = lock(&self.listeners).clone();
+        for listener in listeners {
             listener(changes);
         }
     }
 
+    fn settings(&self) -> RwLockReadGuard<'_, Settings> {
+        self.settings.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs with `settings` from now on, holding nothing kept before.
+    fn reset(&self, settings: Settings) {
+        *lock(&self.stamp) = settings.stamp.as_deref().and_then(stamp_of);
+        *self
+            .settings
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = settings;
+        self.forget(&Changes::everything());
+    }
+
     pub(crate) fn listen(&self, listener: Listener) {
-        let mut listeners = self
-            .listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        listeners.push(listener);
+        lock(&self.listeners).push(Arc::from(listener));
+    }
+
+    /// Forgets everything when another process replaced the stamp file
+    /// since this one last saw or wrote it.
+    pub(crate) fn refresh(&self) {
+        let Some(path) = self.settings().stamp.clone() else {
+            return;
+        };
+        let now = stamp_of(&path);
+        let mut seen = lock(&self.stamp);
+        if *seen != now {
+            *seen = now;
+            drop(seen);
+            self.forget(&Changes::everything());
+        }
+    }
+
+    /// The tables `sql` reads when its answer may be cached here.
+    pub(crate) fn cacheable(&self, sql: &str, binds: &[Bind]) -> Option<Tables> {
+        if !self.settings().on {
+            return None;
+        }
+        let tables = readable(sql, binds);
+        if tables.is_none() {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+        }
+        tables
+    }
+
+    /// The answer kept for `key`, if it is still the database's.
+    pub(crate) fn lookup(&self, key: &Key, tables: Tables) -> Option<Arc<[Record]>> {
+        self.refresh();
+        let (clock, ttl) = {
+            let settings = self.settings();
+            (settings.clock, settings.ttl)
+        };
+        let now = clock();
+        let current = self.generation(tables);
+        let mut store = lock(&self.store);
+        let entry = store.entries.to_back(key);
+        let fresh = entry.map(|entry| {
+            let young = now.saturating_duration_since(entry.born) <= ttl;
+            (entry.generation == current && young).then(|| Arc::clone(&entry.records))
+        });
+        let answer = match fresh {
+            Some(None) => {
+                store.remove(key);
+                None
+            }
+            Some(found) => found,
+            None => None,
+        };
+        let counter = match answer {
+            Some(_) => &self.hits,
+            None => &self.misses,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        answer
+    }
+
+    /// Keeps `records` for `key`, unless its tables changed since the
+    /// statement ran (`generation`) or it is too large.
+    pub(crate) fn store(&self, key: Key, tables: Tables, generation: u64, records: Arc<[Record]>) {
+        let (size, clock) = {
+            let settings = self.settings();
+            (settings.bytes, settings.clock)
+        };
+        let weight = ENTRY + key.weight() + Record::weight(&records);
+        if weight > size / 16 || holds_secret(&records) {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let born = clock();
+        let mut store = lock(&self.store);
+        if generation != self.generation(tables) {
+            return;
+        }
+        store.remove(&key);
+        let entry = Entry {
+            records,
+            generation,
+            born,
+            weight,
+        };
+        store.entries.insert(key, entry);
+        store.bytes += weight;
+        let evicted = store.evict(size);
+        self.evicted.fetch_add(evicted, Ordering::Relaxed);
+    }
+
+    pub(crate) fn stats(&self) -> Stats {
+        let settings = self.settings();
+        let store = lock(&self.store);
+        Stats {
+            on: settings.on,
+            size: settings.bytes,
+            ttl: settings.ttl,
+            entries: store.entries.len(),
+            bytes: store.bytes,
+            hits: self.hits.load(Ordering::Relaxed),
+            misses: self.misses.load(Ordering::Relaxed),
+            refused: self.refused.load(Ordering::Relaxed),
+            evicted: self.evicted.load(Ordering::Relaxed),
+        }
     }
 }
 
 /// Forgets everything cached of `config`'s site, for a change made
-/// without HyScribe's writer: the listeners hear of every table.
+/// without HyScribe's writer: the listeners and the other HyScribe
+/// processes hear of every table.
 pub fn flush(config: &Database) {
     Site::of(config).changed(&Changes::everything());
+}
+
+/// Calls `listener` with what each commit or flush of `config`'s site
+/// changed, as [`crate::Db::on_change`] does, for a process with no reader.
+pub fn on_change(config: &Database, listener: Listener) {
+    Site::of(config).listen(listener);
 }
 
 #[cfg(test)]

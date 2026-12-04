@@ -3,6 +3,16 @@
 use super::*;
 use crate::tests::fixture_config;
 
+fn settings(on: bool) -> Settings {
+    Settings {
+        on,
+        bytes: 1 << 20,
+        ttl: Duration::from_secs(60),
+        stamp: None,
+        clock: Instant::now,
+    }
+}
+
 #[test]
 fn tables_are_named_as_wordpress_names_them() {
     for table in Table::ALL {
@@ -70,7 +80,7 @@ fn changes_note_each_name_once() {
 
 #[test]
 fn a_change_moves_the_generations_of_its_tables_and_is_heard() {
-    let site = Site::new();
+    let site = Site::new(settings(true));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let kept = Arc::clone(&heard);
     site.listen(Box::new(move |changes| {
@@ -114,4 +124,350 @@ fn each_site_has_its_own_state() {
     let mut other = fixture_config();
     other.name = "wordpress_saves".into();
     assert!(!Arc::ptr_eq(&Site::of(&config), &Site::of(&other)));
+}
+
+/// A reader whose site has `settings`, apart from every other site.
+async fn cached(settings: Settings) -> crate::Db {
+    let db = crate::tests::fixture().await;
+    crate::Db {
+        site: Arc::new(Site::new(settings)),
+        ..db
+    }
+}
+
+fn sql(text: &'static str) -> crate::Sql {
+    crate::Sql::new(text)
+}
+
+#[test]
+fn only_reads_of_core_tables_without_secrets_or_the_clock_are_kept() {
+    let posts = Tables::NONE.with(Table::Posts);
+    assert_eq!(readable("SELECT ID FROM {prefix}posts", &[]), Some(posts));
+    let joined = "SELECT 1 FROM {prefix}terms t JOIN {prefix}term_taxonomy tt WHERE x = '{prefix}user_level'";
+    let terms = Tables::NONE.with(Table::Terms).with(Table::TermTaxonomy);
+    assert_eq!(readable(joined, &[]), Some(terms));
+    let escaped = "SELECT 1 FROM {prefix}posts WHERE a = 'it\\'s {prefix}x' AND b = '{prefix}y'";
+    assert_eq!(readable(escaped, &[]), Some(posts));
+    for refused in [
+        "SELECT VERSION()",
+        "SELECT 1 FROM {prefix}hyscribe_log",
+        "SELECT 1 FROM {prefix}posts, {prefix}",
+        "SELECT ID, user_pass FROM {prefix}users",
+        "SELECT 1 FROM {prefix}usermeta WHERE meta_key = 'session_tokens'",
+        "SELECT 1 FROM {prefix}posts WHERE post_date < now()",
+        "SELECT 1 FROM {prefix}posts ORDER BY RAND()",
+        "SELECT \"it's\", NOW() FROM {prefix}options",
+        "SELECT 1 FROM {prefix}options, information_schema.TABLES",
+        "SELECT @@version FROM {prefix}options",
+    ] {
+        assert_eq!(readable(refused, &[]), None, "{refused}");
+    }
+    let meta = "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = ?";
+    let usermeta = Some(Tables::NONE.with(Table::Usermeta));
+    assert_eq!(readable(meta, &[Bind::Text("nickname".into())]), usermeta);
+    assert_eq!(
+        readable(meta, &[Bind::Int(1), Bind::Maybe(None), Bind::Signed(-1)]),
+        usermeta
+    );
+    for secret in [
+        "session_tokens",
+        "_application_passwords",
+        "SESSION_TOKENS ",
+        "session%",
+    ] {
+        assert_eq!(readable(meta, &[Bind::Text(secret.into())]), None);
+        assert_eq!(readable(meta, &[Bind::Bytes(secret.into())]), None);
+    }
+    assert_eq!(readable("SELECT USER_PASS FROM {prefix}users", &[]), None);
+    let like = "SELECT 1 FROM {prefix}usermeta WHERE meta_key LIKE ?";
+    assert_eq!(readable(like, &[Bind::Text("%".into())]), None);
+    let posts_like = "SELECT 1 FROM {prefix}posts WHERE post_name LIKE ?";
+    assert_eq!(
+        readable(posts_like, &[Bind::Text("a%".into())]),
+        Some(posts)
+    );
+    assert_eq!(unquoted("a'b\\'c'd''e"), "ade");
+}
+
+#[test]
+fn a_key_weighs_its_text_and_values() {
+    let key = Key::new(
+        "SELECT",
+        &[
+            Bind::Text("ab".into()),
+            Bind::Bytes(vec![1]),
+            Bind::Int(1),
+            Bind::Maybe(Some(1)),
+            Bind::Signed(1),
+        ],
+    );
+    assert_eq!(key.weight(), 6 + 5 * BOUND + 3);
+}
+
+#[test]
+fn settings_follow_the_configuration() {
+    let config = ObjectCache {
+        on: None,
+        size_mib: 2,
+        ttl_seconds: 5,
+    };
+    let stamp = Some(PathBuf::from("/x"));
+    let settings = Settings::new(config, Mode::Primary, stamp.clone());
+    assert!(settings.on);
+    assert_eq!(
+        (settings.bytes, settings.ttl, settings.stamp),
+        (2 << 20, Duration::from_secs(5), stamp)
+    );
+    assert!(!Settings::new(config, Mode::Shadow, None).on);
+    let environment = Settings::environment();
+    let wanted = std::env::var("OBJECT_CACHE").is_ok_and(|v| v == "on");
+    assert_eq!(environment.on, wanted);
+    assert_eq!(environment.stamp, None);
+}
+
+/// Settings go to the sites made before and after; only the time to live
+/// changes here, as other tests share the sites.
+#[test]
+fn configured_settings_go_to_every_site() {
+    let mut config = fixture_config();
+    config.prefix = hyscribe_config::Prefix::new("configured_").unwrap();
+    let before = Site::of(&fixture_config());
+    configure(Settings {
+        ttl: Duration::from_secs(7),
+        ..Settings::environment()
+    });
+    let site = Site::of(&config);
+    let ttls = (site.stats().ttl, before.stats().ttl);
+    configure(Settings::environment());
+    assert_eq!(ttls, (Duration::from_secs(7), Duration::from_secs(7)));
+    assert_eq!(before.stats().ttl, Duration::from_secs(60));
+    let stamped = Site::new(settings(true));
+    let path = std::env::temp_dir().join(format!("hyscribe-reset-{}", std::process::id()));
+    std::fs::write(&path, "x").unwrap();
+    stamped.reset(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    assert_eq!(*lock(&stamped.stamp), stamp_of(&path));
+    std::fs::remove_file(&path).unwrap();
+    let heard = Arc::new(AtomicU64::new(0));
+    let count = Arc::clone(&heard);
+    on_change(
+        &config,
+        Box::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    let again = config.clone();
+    on_change(
+        &config,
+        Box::new(move |changes| {
+            if changes.loud && !changes.options.is_empty() {
+                flush(&again);
+            }
+        }),
+    );
+    flush(&config);
+    assert_eq!(heard.load(Ordering::SeqCst), 1);
+    let mut nested = Changes::everything();
+    nested.option("blogname");
+    Site::of(&config).changed(&nested);
+    assert_eq!(heard.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn the_least_recently_used_go_first() {
+    let mut store = Store::default();
+    for (n, weight) in [(1, 10), (2, 20), (3, 30)] {
+        let entry = Entry {
+            records: Arc::from(Vec::new()),
+            generation: 0,
+            born: Instant::now(),
+            weight,
+        };
+        store.entries.insert(Key::new("k", &[Bind::Int(n)]), entry);
+        store.bytes += weight;
+    }
+    store.entries.to_back(&Key::new("k", &[Bind::Int(1)]));
+    assert_eq!(store.evict(60), 0);
+    assert_eq!(store.evict(40), 1);
+    assert_eq!(store.bytes, 40);
+    assert!(store.entries.contains_key(&Key::new("k", &[Bind::Int(1)])));
+    store.remove(&Key::new("absent", &[]));
+    assert_eq!(store.bytes, 40);
+    store.clear();
+    assert_eq!((store.entries.len(), store.bytes), (0, 0));
+}
+
+/// Answers are kept, answered again, dropped when their tables change,
+/// and never kept when a table changed while the statement ran.
+#[tokio::test]
+async fn reads_are_answered_until_their_tables_change() {
+    let db = cached(settings(true)).await;
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    let first = db.all(read()).await.unwrap();
+    let again = db.all(read()).await.unwrap();
+    assert!(Arc::ptr_eq(&first, &again));
+    let stats = db.cache_stats();
+    assert_eq!((stats.hits, stats.misses, stats.entries), (1, 1, 1));
+    assert!(stats.bytes > ENTRY);
+
+    let mut options = Changes::default();
+    options.option("blogname");
+    db.site.changed(&options);
+    assert!(Arc::ptr_eq(&first, &db.all(read()).await.unwrap()));
+    let mut posts = Changes::default();
+    posts.unnamed(Table::Posts);
+    db.site.changed(&posts);
+    let fresh = db.all(read()).await.unwrap();
+    assert!(!Arc::ptr_eq(&first, &fresh));
+    assert_eq!(db.cache_stats().entries, 1);
+
+    let tables = Tables::NONE.with(Table::Posts);
+    let key = Key::new("SELECT 2", &[]);
+    let before = db.site.generation(tables);
+    db.site.changed(&posts);
+    db.site.store(key, tables, before, Arc::clone(&fresh));
+    assert!(db.site.lookup(&Key::new("SELECT 2", &[]), tables).is_none());
+    assert_eq!(db.cache_stats().entries, 1);
+
+    db.flush();
+    let stats = db.cache_stats();
+    assert_eq!((stats.entries, stats.bytes), (0, 0));
+    db.all(sql("SELECT VERSION() AS v")).await.unwrap();
+    assert_eq!(db.cache_stats().refused, 1);
+    assert!(
+        db.all(sql("SELECT nothing FROM {prefix}posts"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn an_answer_older_than_its_time_to_live_is_read_again() {
+    static NOW: LazyLock<Instant> = LazyLock::new(Instant::now);
+    static LATER: AtomicU64 = AtomicU64::new(0);
+    fn clock() -> Instant {
+        *NOW + Duration::from_secs(LATER.load(Ordering::SeqCst))
+    }
+    let db = cached(Settings {
+        clock,
+        ..settings(true)
+    })
+    .await;
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    let first = db.all(read()).await.unwrap();
+    LATER.store(60, Ordering::SeqCst);
+    assert!(Arc::ptr_eq(&first, &db.all(read()).await.unwrap()));
+    LATER.store(61, Ordering::SeqCst);
+    assert!(!Arc::ptr_eq(&first, &db.all(read()).await.unwrap()));
+}
+
+#[tokio::test]
+async fn nothing_is_kept_when_off_or_too_large() {
+    let db = cached(settings(false)).await;
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    db.all(read()).await.unwrap();
+    db.all(read()).await.unwrap();
+    assert_eq!(
+        db.cache_stats(),
+        Stats {
+            size: 1 << 20,
+            ttl: Duration::from_secs(60),
+            ..Stats::default()
+        }
+    );
+
+    let db = cached(Settings {
+        bytes: 16 * (ENTRY + 400),
+        ..settings(true)
+    })
+    .await;
+    db.all(sql("SELECT post_content FROM {prefix}posts"))
+        .await
+        .unwrap();
+    let stats = db.cache_stats();
+    assert_eq!((stats.entries, stats.refused), (0, 1));
+    for id in 1..=100 {
+        let mut read = sql("SELECT ID FROM {prefix}posts WHERE ID = ?");
+        read.bind(Bind::Int(id));
+        db.all(read).await.unwrap();
+    }
+    let stats = db.cache_stats();
+    assert!(stats.evicted > 0 && stats.bytes <= stats.size, "{stats:?}");
+}
+
+/// Another process's write, through the stamp file, empties the cache;
+/// this process's own writes replace the file without emptying it twice.
+#[tokio::test]
+async fn the_stamp_file_carries_writes_between_processes() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-stamp-{}", std::process::id()));
+    let path = dir.join("cache").join("object-cache.stamp");
+    let db = cached(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    })
+    .await;
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    db.all(read()).await.unwrap();
+    db.refresh();
+    assert_eq!(db.cache_stats().entries, 1);
+    let mut options = Changes::default();
+    options.option("blogname");
+    db.site.changed(&options);
+    assert!(path.exists());
+    db.all(read()).await.unwrap();
+    assert_eq!(db.cache_stats().hits, 1);
+
+    let other = Site::new(Settings {
+        stamp: Some(path.clone()),
+        ..settings(true)
+    });
+    other.changed(&options);
+    db.refresh();
+    assert_eq!(db.cache_stats().entries, 0);
+    db.all(read()).await.unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    db.all(read()).await.unwrap();
+    assert_eq!(db.cache_stats().entries, 1);
+
+    let blocked = Site::new(Settings {
+        stamp: Some(dir.join("file").join("stamp")),
+        ..settings(true)
+    });
+    std::fs::write(&dir, "not a folder").unwrap();
+    blocked.changed(&options);
+    std::fs::remove_file(&dir).unwrap();
+    assert_eq!(write_stamp(Path::new("/")), None);
+}
+
+/// The answer decides too: a secret's row or column is never kept, however
+/// the statement named it, on either engine's collation.
+#[tokio::test]
+async fn an_answer_holding_a_secret_is_never_kept() {
+    let db = cached(settings(true)).await;
+    let made = "SELECT REPLACE(?, 'x', '') AS meta_key FROM {prefix}posts LIMIT 1";
+    let option = "SELECT REPLACE(?, 'x', '') AS OPTION_NAME FROM {prefix}posts LIMIT 1";
+    let plain = "SELECT REPLACE(?, 'x', '') AS User_Pa FROM {prefix}posts LIMIT 1";
+    for (text, bind) in [
+        (made, "SESxSION_tokens "),
+        (option, "_applicxation_passwords"),
+        (plain, "y"),
+    ] {
+        let mut sql = sql(text);
+        sql.bind(Bind::Text(bind.into()));
+        db.all(sql).await.unwrap();
+    }
+    let stats = db.cache_stats();
+    assert_eq!((stats.entries, stats.refused), (1, 2), "{stats:?}");
+    let rows = sqlx::query("SELECT 1 AS `User_Pass`, NULL AS meta_key")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert!(holds_secret(&Record::all(&rows).unwrap()));
+    let rows = sqlx::query("SELECT 'blogname' AS option_name, NULL AS meta_key")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+    assert!(!holds_secret(&Record::all(&rows).unwrap()));
 }

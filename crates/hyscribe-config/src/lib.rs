@@ -332,6 +332,47 @@ pub struct Config {
     pub mail: Mail,
     /// The limits uploaded images are decoded within.
     pub image_limits: ImageLimits,
+    /// The object cache of database reads (ADR 0026).
+    pub object_cache: ObjectCache,
+}
+
+/// `OBJECT_CACHE`, `OBJECT_CACHE_SIZE` and `OBJECT_CACHE_TTL` (ADR 0026).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectCache {
+    /// `OBJECT_CACHE`: `on` or `off`; unset, on in primary mode only.
+    pub on: Option<bool>,
+    /// `OBJECT_CACHE_SIZE`: the most it holds, in MiB, 64 by default.
+    pub size_mib: u32,
+    /// `OBJECT_CACHE_TTL`: how long an entry is answered, in seconds, 60 by
+    /// default.
+    pub ttl_seconds: u32,
+}
+
+impl ObjectCache {
+    /// Whether the cache is on in `mode`: off in shadow mode unless asked
+    /// for, as PHP WordPress writes then.
+    pub fn on_in(&self, mode: Mode) -> bool {
+        self.on.unwrap_or(mode == Mode::Primary)
+    }
+}
+
+/// The object cache's keys of `values`, which may lack every other key.
+pub fn object_cache(values: &HashMap<String, String>) -> Result<ObjectCache, ConfigError> {
+    let get = |key: &str| {
+        values
+            .get(key)
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    let on = match get("OBJECT_CACHE") {
+        None => None,
+        Some(value) => Some(boolean(Some(value), "OBJECT_CACHE", false)?),
+    };
+    Ok(ObjectCache {
+        on,
+        size_mib: number(get("OBJECT_CACHE_SIZE"), "OBJECT_CACHE_SIZE", 64, 65536)?,
+        ttl_seconds: number(get("OBJECT_CACHE_TTL"), "OBJECT_CACHE_TTL", 60, 86400)?,
+    })
 }
 
 /// The limits an uploaded image is decoded within (ADR 0015); the defaults
@@ -615,6 +656,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         upload_max_size,
         mail,
         image_limits,
+        object_cache: object_cache(values)?,
     })
 }
 

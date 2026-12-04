@@ -989,6 +989,19 @@ impl HealthSite for Admin<'_> {
     fn environment(&self) -> Environment {
         environment(&self.site.install.binary)
     }
+    fn object_cache(&self) -> hyscribe_admin::site_health::ObjectCache {
+        let stats = self.site.db.cache_stats();
+        let wide = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        hyscribe_admin::site_health::ObjectCache {
+            on: stats.on,
+            size: wide(stats.size),
+            ttl: stats.ttl.as_secs(),
+            entries: wide(stats.entries),
+            bytes: wide(stats.bytes),
+            hits: stats.hits,
+            misses: stats.misses,
+        }
+    }
 }
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the

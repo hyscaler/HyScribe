@@ -12,6 +12,8 @@ publish.workspace = true
 [dependencies]
 # Streams an extension's answer, so its caps stop the reading (ADR 0025).
 futures-util = { version = "0.3", default-features = false }
+# The object cache's least recently used order (ADR 0026); sqlx uses it too.
+hashlink = "0.11"
 hyscribe-config.workspace = true
 hyscribe-model.workspace = true
 hyscribe-sqlcheck.workspace = true

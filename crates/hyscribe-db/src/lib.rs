@@ -32,6 +32,11 @@ type Engine = dialect::MySql;
 type Backend = <Engine as Dialect>::Backend;
 type Row = <Backend as sqlx::Database>::Row;
 
+/// A meta row: (object, key, value).
+pub type PostMeta = (u64, Vec<u8>, Vec<u8>);
+/// A term of an object: (object, taxonomy, term).
+pub type ObjectTerm = (u64, String, Term);
+
 /// Puts the table prefix into SQL: the only SQL this crate builds.
 trait PrefixSql {
     /// `query` with every `{prefix}` replaced. `query` is a literal and the
@@ -487,6 +492,94 @@ impl Db {
             key,
         )
         .await
+    }
+
+    /// `update_meta_cache( 'post', $post_ids )`: every keyed meta row of
+    /// `post_ids` as (post, key, value), in the order stored.
+    pub async fn posts_meta(&self, post_ids: &[u64]) -> Result<Vec<PostMeta>, DbError> {
+        if post_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT post_id, meta_key, meta_value FROM {prefix}postmeta \
+             WHERE meta_key IS NOT NULL AND post_id IN (",
+        );
+        list(&mut sql, post_ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" ORDER BY meta_id");
+        let rows = sql
+            .query(&self.prefix)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let meta = (
+                    c.integer::<u64>("post_id"),
+                    c.bytes("meta_key"),
+                    c.bytes("meta_value"),
+                );
+                c.finish(meta)
+            })
+            .collect()
+    }
+
+    /// `update_object_term_cache()`: the terms of `object_ids` in every
+    /// taxonomy as (object, taxonomy, term), by name as [`Db::post_terms`].
+    pub async fn objects_terms(&self, object_ids: &[u64]) -> Result<Vec<ObjectTerm>, DbError> {
+        if object_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(concat!(
+            "SELECT tr.object_id, tt.taxonomy, ",
+            terms_from!(),
+            "JOIN {prefix}term_relationships tr ON tr.term_taxonomy_id = tt.term_taxonomy_id \
+             WHERE tr.object_id IN ("
+        ));
+        list(&mut sql, object_ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" ORDER BY t.name ASC");
+        let rows = sql
+            .query(&self.prefix)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let keys = (c.integer::<u64>("object_id"), c.text("taxonomy"));
+                let (object, taxonomy) = c.finish(keys)?;
+                Ok((object, taxonomy, term(row)?))
+            })
+            .collect()
+    }
+
+    /// `get_pending_comments_num( $post_ids )`: the posts of `post_ids`
+    /// with comments held for moderation, and how many.
+    pub async fn pending_comments_of(&self, post_ids: &[u64]) -> Result<Vec<(u64, u64)>, DbError> {
+        if post_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT comment_post_ID, COUNT(comment_ID) AS found FROM {prefix}comments \
+             WHERE comment_approved = '0' AND comment_type != 'note' AND comment_post_ID IN (",
+        );
+        list(&mut sql, post_ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" GROUP BY comment_post_ID");
+        let rows = sql
+            .query(&self.prefix)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let counted = (
+                    c.integer::<u64>("comment_post_ID"),
+                    c.integer::<u64>("found"),
+                );
+                c.finish(counted)
+            })
+            .collect()
     }
 
     /// `get_post_meta( $post_id, $key )`: every value, in the order stored.

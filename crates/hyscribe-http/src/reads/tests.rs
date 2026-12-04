@@ -38,3 +38,52 @@ async fn a_failed_comment_form_read_fails_the_page() {
     .await
     .unwrap();
 }
+
+/// A list's posts come with their meta and terms, as `update_post_caches()`
+/// primes them: reading them asks nothing more and answers what a read of
+/// each answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_query_primes_its_posts_meta_and_terms() {
+    let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();
+    let site = Arc::new(Site::load(db, None, None).await.unwrap());
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = Reads::new(&site, handle);
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            limit: 10,
+            ..PostQuery::default()
+        };
+        let posts = RenderSite::query(&reads, &query);
+        assert_eq!(posts.len(), 2);
+        let primed = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        for post in &posts {
+            let one = reads.wait(site.db.post_terms(post.id, "category"));
+            assert_eq!(RenderSite::post_terms(&reads, post.id, "category"), one);
+            let one = reads.wait(site.db.post_meta(post.id, "_wp_page_template"));
+            assert_eq!(
+                RenderSite::post_meta(&reads, post.id, "_wp_page_template"),
+                one
+            );
+            assert_eq!(
+                RenderSite::post_meta(&reads, post.id, "_thumbnail_id"),
+                None
+            );
+            assert_eq!(RenderSite::post(&reads, post.id).as_ref(), Some(post));
+        }
+        // Only the reads of each post the test made itself.
+        assert_eq!(
+            site.waits.load(std::sync::atomic::Ordering::Relaxed),
+            primed + 4
+        );
+        RenderSite::query(&reads, &query);
+        assert_eq!(
+            site.waits.load(std::sync::atomic::Ordering::Relaxed),
+            primed + 5
+        );
+        assert_eq!(reads.primed_meta(4, "_thumbnail_id"), None);
+        assert!(reads.finish().is_ok());
+    })
+    .await
+    .unwrap();
+}

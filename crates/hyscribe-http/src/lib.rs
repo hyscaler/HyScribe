@@ -167,6 +167,9 @@ pub struct Site {
     /// The filters rendering runs, under WordPress's names: none attached
     /// until the extension runtime (M6).
     hooks: Arc<dyn hyscribe_render::site::Hooks + Send + Sync>,
+    /// The queries the site's requests waited on, for the tests' budgets.
+    #[cfg(test)]
+    waits: Arc<std::sync::atomic::AtomicU32>,
 }
 
 /// A transport that sends nothing.
@@ -246,6 +249,8 @@ impl Site {
             embed_hosts: Arc::default(),
             mailer: Arc::new(mail_off()),
             hooks: Arc::new(()),
+            #[cfg(test)]
+            waits: Arc::default(),
         };
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
@@ -304,6 +309,8 @@ impl Site {
             embed_hosts: Arc::clone(&self.embed_hosts),
             mailer: Arc::clone(&self.mailer),
             hooks: Arc::clone(&self.hooks),
+            #[cfg(test)]
+            waits: Arc::clone(&self.waits),
         };
         site.build_rewriter();
         Ok(site)
@@ -1856,6 +1863,7 @@ fn render_page(
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
     reads.read_as(viewer.clone());
+    reads.prime(&request.posts);
     // is_admin_bar_showing(), which an embed never shows; a classic theme's
     // toolbar is not served (docs/operators/not-supported.md).
     let toolbar = viewer

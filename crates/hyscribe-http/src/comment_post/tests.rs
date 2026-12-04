@@ -513,6 +513,7 @@ async fn a_failed_read_is_the_database_error_page() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        waits: Arc::default(),
     });
     let cookie = format!(
         "hyscribe_logged_in_{}=admin%7C9999999999%7Ctoken%7Chmac",

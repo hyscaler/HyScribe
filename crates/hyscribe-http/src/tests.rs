@@ -280,6 +280,7 @@ async fn database_errors_show_no_details() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        waits: Arc::default(),
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
     for uri in [
@@ -1059,6 +1060,7 @@ async fn the_front_page_links_to_home() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        waits: Arc::default(),
     });
     // Search results list the front page with a link to it.
     let reply = request(&site, "GET", "/?s=sample").await;
@@ -1251,6 +1253,7 @@ async fn failed_reads_answer_defaults() {
         embed_hosts: Arc::default(),
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
+        waits: Arc::default(),
     });
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());
@@ -4286,5 +4289,27 @@ async fn author_archives_off_answer_404() {
             assert_eq!(reply.headers, first.headers, "{form}");
             assert_eq!(reply.body, first.body, "{form}");
         }
+    }
+}
+
+/// The queries a page waits on, beside its main query: a list reads its
+/// posts' meta and terms at once, as `update_post_caches()` does, so a
+/// longer list does not ask more.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_keep_to_their_query_budgets() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let site = oracle_site().await;
+    for (uri, budget) in [
+        ("/", 16),
+        ("/?p=1", 21),
+        ("/?cat=1", 16),
+        ("/?s=hello", 17),
+        ("/?feed=rss2", 5),
+    ] {
+        site.waits.store(0, Relaxed);
+        let reply = request(&site, "GET", uri).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        let waited = site.waits.load(Relaxed);
+        assert!(waited <= budget, "{uri}: {waited} queries, budget {budget}");
     }
 }

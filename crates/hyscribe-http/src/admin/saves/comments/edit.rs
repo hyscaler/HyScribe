@@ -188,9 +188,10 @@ async fn target_error(
     comment: &CommentFields,
     target: i64,
 ) -> Result<Option<&'static str>, Error> {
+    // A negative ID, like 0, finds no post.
     let found = match u64::try_from(target) {
-        Ok(target) if target != 0 => write.post(target).await?,
-        _ => None,
+        Ok(target) => write.post(target).await?,
+        Err(_) => None,
     };
     let Some(post) = found else {
         return Ok(Some("Invalid post ID."));

@@ -385,8 +385,8 @@ fn edit_permission(context: &Context, params: &Params) -> Result<(), RestError> 
     }
     // Reassigning copies the new author's email address onto the comment.
     let author = params.get("author").map(Value::to_int);
-    let known = [comment.user_id, context.user].map(|id| i64::try_from(id).unwrap_or(-1));
-    if author.is_some_and(|author| !known.contains(&author) && !may_assign(context, author)) {
+    let known = [comment.user_id, context.user].map(|id| i64::try_from(id).ok());
+    if author.is_some_and(|author| !known.contains(&Some(author)) && !may_assign(context, author)) {
         return Err(invalid_author(context));
     }
     match params.get("post").map(Value::to_int) {

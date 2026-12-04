@@ -11,14 +11,15 @@ use super::*;
 use crate::admin::{self, Page, Piece};
 use crate::ajax;
 use crate::assets::{self, Asset, AssetKind};
+use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
-    meta, options, posts, reads, rest, roles, shortcodes, site, superglobals, template, transients,
-    urls, user_options,
+    meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals, template,
+    transients, urls, user_options, widgets,
 };
 
 crate::callbacks! {
@@ -387,6 +388,100 @@ fn posts_inserted_and_the_clock() {
     host.state(|state| state.registering = true);
     let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
     assert_eq!(clock::time(), in_init);
+}
+
+/// A post's content is what the test host holds for it, none for another.
+#[test]
+fn a_post_s_content() {
+    let host = host();
+    host.state(|state| state.contents.insert(1, b"<p>Hello</p>".to_vec()));
+    assert_eq!(
+        post_content::the_content(1),
+        Ok(Some(b"<p>Hello</p>".to_vec()))
+    );
+    assert_eq!(post_content::the_content(2), Ok(None));
+    host.state(|state| state.fails.insert("post-content.the-content"));
+    let failing = post_content::the_content(1);
+    assert_eq!(failing, Err(failed("post-content.the-content")));
+}
+
+/// A URL names the post the test host holds for it, 0 for another.
+#[test]
+fn a_url_s_post() {
+    let host = host();
+    host.state(|state| state.urls.insert("http://site.test/hello/".into(), 1));
+    assert_eq!(urls::url_to_postid("http://site.test/hello/"), Ok(1));
+    assert_eq!(urls::url_to_postid("http://site.test/"), Ok(0));
+    host.state(|state| state.fails.insert("urls.url-to-postid"));
+    assert_eq!(urls::url_to_postid("/"), Err(failed("urls.url-to-postid")));
+}
+
+/// Attachments are those the test host holds, by ID, and their sizes by
+/// name or by sides.
+#[test]
+fn attachments_by_id() {
+    let host = host();
+    let small = ("http://site.test/a-150x150.jpg".to_string(), 150, 150, true);
+    host.state(|state| {
+        let mut sizes = BTreeMap::new();
+        sizes.insert("thumbnail".to_string(), small.clone());
+        sizes.insert("[100,100]".to_string(), small.clone());
+        let found = Attachment {
+            url: "http://site.test/a.jpg".into(),
+            metadata: "{\"width\":600}".into(),
+            sizes,
+            image: "<img />".into(),
+        };
+        state.attachments.insert(5, found);
+        state.thumbnails.insert(1, 5);
+    });
+    assert_eq!(attachments::url_to_postid("http://site.test/a.jpg"), Ok(5));
+    assert_eq!(attachments::url_to_postid("http://site.test/b.jpg"), Ok(0));
+    assert_eq!(
+        attachments::url(5),
+        Ok(Some("http://site.test/a.jpg".into()))
+    );
+    assert_eq!(attachments::url(6), Ok(None));
+    let named = attachments::image_src(5, Size::Named("thumbnail"));
+    assert_eq!(named, Ok(Some(small.clone())));
+    assert_eq!(
+        attachments::image_src(5, Size::Sides(100, 100)),
+        Ok(Some(small))
+    );
+    assert_eq!(attachments::image_src(5, Size::Named("large")), Ok(None));
+    assert_eq!(attachments::metadata(5), Ok(Some("{\"width\":600}".into())));
+    assert_eq!(attachments::thumbnail_id(1), Ok(5));
+    assert_eq!(attachments::thumbnail_id(2), Ok(0));
+    let attr = [("class", "a \"b\"")];
+    assert_eq!(
+        attachments::image(5, Size::Named("large"), &attr),
+        Ok("<img />".into())
+    );
+    assert_eq!(
+        attachments::image(6, Size::Sides(1, 1), &[]),
+        Ok(String::new())
+    );
+    host.state(|state| state.fails.insert("attachments.url"));
+    assert_eq!(attachments::url(5), Err(failed("attachments.url")));
+}
+
+/// A widget area prints what the test host holds for it, by its index.
+#[test]
+fn widget_areas() {
+    let host = host();
+    let aside = b"<aside>Search</aside>".to_vec();
+    host.state(|state| {
+        state
+            .printed
+            .insert("dynamic_sidebar[sidebar-1]".into(), aside.clone())
+    });
+    assert_eq!(widgets::dynamic_sidebar(&text("sidebar-1")), Ok(aside));
+    assert_eq!(widgets::dynamic_sidebar(&Value::Int(2)), Ok(Vec::new()));
+    assert_eq!(widgets::registered_sidebars(), Ok("[]".into()));
+    let one = br#"{"sidebar-1":{"name":"Footer"}}"#.to_vec();
+    host.state(|state| state.printed.insert("wp_registered_sidebars".into(), one));
+    let registered = widgets::registered_sidebars();
+    assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
 /// The own tables (SDK 0.7): what each call was given is kept, and a
@@ -1181,6 +1276,10 @@ fn links_and_reads_cross_by_name() {
             json("{\"term_id\":1}"),
         ),
         ("get_terms[Json(\"{}\")]", json("[1]")),
+        ("get_post_field[Text(\"post_title\"), Int(1)]", text("Hi")),
+        ("the_title_attribute[Int(1)]", text("Hi")),
+        ("the_title_attribute[Int(2)]", Value::Null),
+        ("force_balance_tags[Text(\"<b>\")]", text("<b></b>")),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -1211,6 +1310,10 @@ fn links_and_reads_cross_by_name() {
     let term = reads::get_term(1, "category");
     assert_eq!(term, Ok(json("{\"term_id\":1}")));
     assert_eq!(reads::get_terms("{}"), Ok(json("[1]")));
+    assert_eq!(reads::get_post_field("post_title", 1), Ok("Hi".into()));
+    assert_eq!(reads::the_title_attribute(1), Ok(Some("Hi".into())));
+    assert_eq!(reads::the_title_attribute(2), Ok(None));
+    assert_eq!(reads::force_balance_tags("<b>"), Ok("<b></b>".into()));
     // An ID past PHP's integers names nothing, as the largest of them.
     host.state(|state| {
         let key = format!("get_permalink[Int({})]", i64::MAX);
@@ -1220,6 +1323,7 @@ fn links_and_reads_cross_by_name() {
     host.state(|state| state.fails.insert("context.get"));
     assert_eq!(reads::get_permalink(1), Err(failed("context.get")));
     assert_eq!(reads::comment_count(1), Err(failed("context.get")));
+    assert_eq!(reads::the_title_attribute(1), Err(failed("context.get")));
 }
 
 /// A plugin's page context and the host's escaping and text functions (SDK

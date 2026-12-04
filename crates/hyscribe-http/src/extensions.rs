@@ -45,12 +45,14 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
 
+mod attachments;
 mod dates;
 mod helpers;
 mod query;
 mod reads;
 mod site_info;
 mod theme;
+mod url_posts;
 mod urls;
 pub(crate) use theme::{Failed, Theme};
 
@@ -1400,6 +1402,21 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move { write.writer().columns(&table).await })
         }))
+    }
+
+    fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, hyscribe_ext::Unread> {
+        self.2.the_content(id)
+    }
+
+    fn url_to_postid(&self, url: &str) -> Result<u64, String> {
+        self.2.url_to_postid(url)
+    }
+
+    fn attachment(
+        &self,
+        call: &hyscribe_ext::AttachmentCall,
+    ) -> Result<Value, hyscribe_ext::Unread> {
+        self.2.attachment(call)
     }
 }
 

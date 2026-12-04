@@ -48,6 +48,8 @@
  *   a post, image attributes, a menu's arguments and items) mark the page
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
  *   many `_ext_bio` values users 1, 701 and 704 have
+ * - while it is `sidebar`, `body_class` gains what `dynamic_sidebar( 'sidebar-1' )`
+ *   prints, as hex
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
@@ -458,17 +460,14 @@ $hyscribe_test_context = function () {
 	return $classes;
 };
 
-add_filter(
-	'the_content',
-	function ( $content ) {
+// Its own `the_content` callbacks by priority, which its rendering of a
+// post's content leaves out, as the host leaves out the caller's own.
+$GLOBALS['hyscribe_test_own_content'] = array(
+	10 => function ( $content ) {
 		$feed = 'context' === get_option( 'ext_hooks' ) && is_feed();
 		return $content . '<!-- ext -->' . ( $feed ? '<!-- ext-feed -->' : '' );
-	}
-);
-
-add_filter(
-	'the_content',
-	function ( $content ) {
+	},
+	9  => function ( $content ) {
 		$on = get_option( 'ext_hooks' );
 		if ( ! is_string( $on ) || in_array( $on, array( 'trap', 'context' ), true ) ) {
 			return $content;
@@ -477,8 +476,73 @@ add_filter(
 		remove_filter( 'the_content', 'wpautop' );
 		return $content . "<!--ext9-->\"ext9\" -- raw\n\nline<!--/ext9-->";
 	},
-	9
 );
+foreach ( $GLOBALS['hyscribe_test_own_content'] as $priority => $callback ) {
+	add_filter( 'the_content', $callback, $priority );
+}
+
+// What the attachment `$id` reads as: its URL, read back too, its sizes
+// (a list as text, `false` for none), metadata and images.
+function hyscribe_test_attachment( $id ) {
+	$src = function ( $size ) use ( $id ) {
+		$found = wp_get_attachment_image_src( $id, $size );
+		if ( ! $found ) {
+			return false;
+		}
+		return implode( ' ', array( $found[0], $found[1], $found[2], $found[3] ? 'true' : 'false' ) );
+	};
+	$url = wp_get_attachment_url( $id );
+	return array(
+		'url'          => $url,
+		'link'         => get_permalink( $id ),
+		'back'         => attachment_url_to_postid( (string) $url ),
+		'thumbnail'    => $src( 'thumbnail' ),
+		'medium'       => $src( 'medium' ),
+		'medium_large' => $src( 'medium_large' ),
+		'large'        => $src( 'large' ),
+		'full'         => $src( 'full' ),
+		'unknown'      => $src( 'unknown' ),
+		'box'          => $src( array( 100, 100 ) ),
+		'wide'         => $src( array( 600, 0 ) ),
+		'metadata'     => wp_get_attachment_metadata( $id ),
+		'image'        => wp_get_attachment_image( $id ),
+		'image_large'  => wp_get_attachment_image(
+			$id,
+			'large',
+			false,
+			array(
+				'class'   => 'x y',
+				'loading' => '',
+			)
+		),
+		'image_box'    => wp_get_attachment_image( $id, array( 300, 300 ) ),
+	);
+}
+
+// `apply_filters( 'the_content', $post->post_content )` of post `$id`, the
+// global post for the call and put back after, without its own callbacks.
+function hyscribe_test_the_content( $id ) {
+	$found = get_post( $id );
+	if ( ! $found ) {
+		return null;
+	}
+	$own = $GLOBALS['hyscribe_test_own_content'];
+	foreach ( $own as $priority => $callback ) {
+		remove_filter( 'the_content', $callback, $priority );
+	}
+	$before          = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+	$GLOBALS['post'] = $found;
+	setup_postdata( $found );
+	$content         = apply_filters( 'the_content', $found->post_content );
+	$GLOBALS['post'] = $before;
+	if ( $before ) {
+		setup_postdata( $before );
+	}
+	foreach ( $own as $priority => $callback ) {
+		add_filter( 'the_content', $callback, $priority );
+	}
+	return $content;
+}
 
 // While `ext_hooks` is `usermeta`: how many `_ext_bio` values users 1, 701
 // and 704 have.
@@ -497,6 +561,12 @@ add_filter(
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
 			$classes[] = 'ext-bios-' . hyscribe_test_bios();
+			return $classes;
+		}
+		if ( 'sidebar' === get_option( 'ext_hooks' ) ) {
+			ob_start();
+			dynamic_sidebar( 'sidebar-1' );
+			$classes[] = 'ext-sidebar-' . bin2hex( ob_get_clean() );
 			return $classes;
 		}
 		$calls = $hyscribe_test_calls();
@@ -1367,6 +1437,100 @@ function hyscribe_test_reads( $group ) {
 	$listed    = function ( $args ) {
 		return hyscribe_test_terms( get_terms( $args ) );
 	};
+	if ( preg_match( '/^content-(\d+)$/', $group, $matches ) ) {
+		return array( 'content' => hyscribe_test_the_content( (int) $matches[1] ) );
+	}
+	if ( preg_match( '/^url-(\d+)$/', $group, $matches ) ) {
+		return array( 'url' => url_to_postid( get_permalink( (int) $matches[1] ) ) );
+	}
+	if ( preg_match( '/^attachment-(\d+)$/', $group, $matches ) ) {
+		return hyscribe_test_attachment( (int) $matches[1] );
+	}
+	if ( preg_match( '/^thumbnail-(\d+)$/', $group, $matches ) ) {
+		return array( 'thumbnail' => (int) get_post_thumbnail_id( (int) $matches[1] ) );
+	}
+	if ( 'attachment-urls' === $group ) {
+		$uploads = 'http://127.0.0.1:8081/wp-content/uploads/2026/11/';
+		$urls    = array(
+			'full'    => $uploads . 'photo.jpg',
+			'https'   => str_replace( 'http:', 'https:', $uploads ) . 'photo.jpg',
+			'sized'   => $uploads . 'photo-300x200.jpg',
+			'path'    => '2026/11/PHOTO.JPG',
+			'exact'   => '2026/11/photo.jpg',
+			'pdf'     => $uploads . 'paper.pdf',
+			'elsewhere' => 'http://other.test/wp-content/uploads/2026/11/photo.jpg',
+			'empty'   => '',
+		);
+		return array_map( 'attachment_url_to_postid', $urls );
+	}
+	if ( preg_match( '/^post-(\d+)$/', $group, $matches ) ) {
+		$id = (int) $matches[1];
+		return array(
+			'title_attribute' => the_title_attribute(
+				array(
+					'post' => $id,
+					'echo' => false,
+				)
+			),
+			'title'           => get_post_field( 'post_title', $id ),
+			'excerpt'         => get_post_field( 'post_excerpt', $id ),
+			'name'            => get_post_field( 'post_name', $id ),
+			'mime_type'       => get_post_field( 'post_mime_type', $id ),
+		);
+	}
+	if ( 'balance' === $group ) {
+		return array(
+			'open'    => force_balance_tags( '<div><p>a<b>b' ),
+			'stray'   => force_balance_tags( 'a</p>b</div>' ),
+			'nested'  => force_balance_tags( '<ul><li>a<li>b</ul>' ),
+			'single'  => force_balance_tags( '<p>a<br>b<img src="x">' ),
+			'comment' => force_balance_tags( '< !-- x --><b>1 < 2' ),
+		);
+	}
+	if ( 'sidebars' === $group ) {
+		$keys = array( 'name', 'id', 'class', 'before_widget', 'after_widget', 'before_title', 'after_title', 'before_sidebar', 'after_sidebar' );
+		$all  = array();
+		foreach ( $GLOBALS['wp_registered_sidebars'] as $id => $sidebar ) {
+			foreach ( $keys as $key ) {
+				$all[ $id ][ $key ] = $sidebar[ $key ];
+			}
+		}
+		return array( 'sidebars' => $all );
+	}
+	if ( 'urls' === $group ) {
+		$urls = array(
+			'p'             => 'http://127.0.0.1:8081/?p=1',
+			'page_id'       => 'http://127.0.0.1:8081/?page_id=2',
+			'no_post'       => 'http://127.0.0.1:8081/?p=999',
+			'attachment_id' => 'http://127.0.0.1:8081/?x=1&attachment_id=5',
+			'zero'          => 'http://127.0.0.1:8081/?p=0',
+			'name'          => 'http://127.0.0.1:8081/hello-world/',
+			'unslashed'     => 'http://127.0.0.1:8081/hello-world',
+			'www'           => 'http://www.127.0.0.1:8081/hello-world/',
+			'https'         => 'https://127.0.0.1:8081/hello-world/#comments',
+			'relative'      => '/hello-world/',
+			'other_host'    => 'http://other.test/hello-world/',
+			'page'          => 'http://127.0.0.1:8081/sample-page/',
+			'index'         => 'http://127.0.0.1:8081/index.php/hello-world/',
+			'feed'          => 'http://127.0.0.1:8081/hello-world/feed/',
+			'paged'         => 'http://127.0.0.1:8081/hello-world/2/',
+			'embed'         => 'http://127.0.0.1:8081/hello-world/embed/',
+			'category'      => 'http://127.0.0.1:8081/category/uncategorized/',
+			'draft_page'    => 'http://127.0.0.1:8081/privacy-policy/',
+			'classic'       => 'http://127.0.0.1:8081/classic/?replytocom=1',
+			'private'       => 'http://127.0.0.1:8081/hidden/',
+			'parent'        => 'http://127.0.0.1:8081/above-page/',
+			'child'         => 'http://127.0.0.1:8081/above-page/below-page/',
+			'child_alone'   => 'http://127.0.0.1:8081/below-page/',
+			'missing'       => 'http://127.0.0.1:8081/nope/',
+			'month'         => 'http://127.0.0.1:8081/2026/11/',
+			'home'          => 'http://127.0.0.1:8081/',
+			'search'        => 'http://127.0.0.1:8081/?s=hello',
+			'attachment'    => 'http://127.0.0.1:8081/classic/photo/',
+			'hidden_image'  => 'http://127.0.0.1:8081/hidden/hidden-image/',
+		);
+		return array_map( 'url_to_postid', $urls );
+	}
 	switch ( $group ) {
 		case 'links':
 			return array(

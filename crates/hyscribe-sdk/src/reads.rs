@@ -72,6 +72,27 @@ pub fn comment_count(post: u64) -> Result<Option<u64>, SdkError> {
     }
 }
 
+/// `get_post_field( $field, $post )` of `post_title`, `post_excerpt`,
+/// `post_content`, `post_name` or `post_mime_type` of a post a visitor
+/// sees, as stored: empty for no such post.
+pub fn get_post_field(field: &str, post: u64) -> Result<String, SdkError> {
+    text(context::get("get_post_field", &[field.into(), id(post)]))
+}
+
+/// `the_title_attribute( array( 'post' => $post, 'echo' => false ) )` of a
+/// post a visitor sees: none for no title.
+pub fn the_title_attribute(post: u64) -> Result<Option<String>, SdkError> {
+    match context::get("the_title_attribute", &[id(post)])? {
+        Value::Null => Ok(None),
+        title => text(Ok(title)).map(Some),
+    }
+}
+
+/// `force_balance_tags( $text )`.
+pub fn force_balance_tags(html: &str) -> Result<String, SdkError> {
+    text(context::get("force_balance_tags", &[html.into()]))
+}
+
 /// `get_the_author_meta( $field, $user_id )` of `display_name`,
 /// `user_nicename` or `user_url`, of `user_login` under `[users] logins`,
 /// and of user meta as [`get_user_meta`] reads it: empty for no such user.

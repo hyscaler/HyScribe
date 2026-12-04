@@ -648,6 +648,10 @@ world plugin {
     import post-writes;
     import user-options;
     import dates;
+    import post-content;
+    import urls;
+    import attachments;
+    import widgets;
     export guest;
 }
 
@@ -779,4 +783,71 @@ interface dates {
     /// `mysql2date( $format, $date, $translate )`: none for `false`, a
     /// number for the formats `G` and `U`.
     mysql2date: func(format: string, date: string, translate: bool) -> result<option<value>, sdk-error>;
+}
+
+/// A post's content through the `the_content` filters, as a visitor sees
+/// the post: published, without a password, of a type the extension may
+/// read. Core's callbacks and the other extensions' run by priority; the
+/// caller's own do not, as it is running.
+interface post-content {
+    use types.{sdk-error};
+
+    /// `apply_filters( 'the_content', $post->post_content )` with the
+    /// global post set to post `id` for the call and put back after: none
+    /// for no post, `denied` for a post the extension may not read or a
+    /// visitor does not see, `invalid` inside another such call, `failed`
+    /// past 8 MiB.
+    the-content: func(id: u64) -> result<option<list<u8>>, sdk-error>;
+}
+
+/// The site's URLs read back.
+interface urls {
+    use types.{sdk-error};
+
+    /// `url_to_postid( $url )` under the site's permalinks, for a visitor:
+    /// the ID a `p`, `page_id` or `attachment_id` argument gives, or the
+    /// post the rules find that a visitor sees, 0 for none; `invalid` past
+    /// 8 KiB.
+    url-to-postid: func(url: string) -> result<u64, sdk-error>;
+}
+
+/// Attachments as a visitor sees them: of a published post, or none. A
+/// size is a registered size's name or a JSON list of a width and a height.
+interface attachments {
+    use types.{value, sdk-error};
+
+    /// `wp_get_attachment_image_src()`'s answer: the URL, the width and
+    /// height, and whether a stored size stands in for the original.
+    type image-source = tuple<string, u32, u32, bool>;
+
+    /// `attachment_url_to_postid( $url )`: 0 for none or one a visitor
+    /// does not see.
+    url-to-postid: func(url: string) -> result<u64, sdk-error>;
+    /// `wp_get_attachment_url( $id )`: none where PHP answers `false`.
+    url: func(id: u64) -> result<option<string>, sdk-error>;
+    /// `wp_get_attachment_image_src( $id, $size )`: none for `false`.
+    image-src: func(id: u64, size: value) -> result<option<image-source>, sdk-error>;
+    /// `wp_get_attachment_metadata( $id )` as JSON: none for `false`.
+    metadata: func(id: u64) -> result<option<string>, sdk-error>;
+    /// `get_post_thumbnail_id( $post )`: 0 for none.
+    thumbnail-id: func(post: u64) -> result<u64, sdk-error>;
+    /// `wp_get_attachment_image( $id, $size, false, $attr )`, `attr` a JSON
+    /// object of strings (no `width`, `height` or `decoding`): empty for none.
+    image: func(id: u64, size: value, attr: string) -> result<string, sdk-error>;
+}
+
+/// The active classic theme's widget areas, as its page prints them.
+interface widgets {
+    use types.{value, sdk-error};
+
+    /// `dynamic_sidebar( $index )`, a sidebar's ID or name or its number,
+    /// on the page being rendered: what PHP prints, each widget saved for
+    /// the sidebar in the theme's wrappers, empty for none; `failed` off a
+    /// classic theme's page or past 8 MiB.
+    dynamic-sidebar: func(index: value) -> result<list<u8>, sdk-error>;
+
+    /// `$wp_registered_sidebars` as JSON: each sidebar the theme registered,
+    /// by its ID, with its name, ID, class and wrappers, in the order
+    /// registered; `[]` for none, as a block theme registers none.
+    registered-sidebars: func() -> result<string, sdk-error>;
 }

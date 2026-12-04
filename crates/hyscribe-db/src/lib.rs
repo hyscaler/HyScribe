@@ -1281,6 +1281,29 @@ impl Db {
             .collect()
     }
 
+    /// `attachment_url_to_postid()`'s lookup: each post whose
+    /// `_wp_attached_file` the collation finds equal to `path`, and the value.
+    pub async fn attached_files(&self, path: &[u8]) -> Result<Vec<(u64, Vec<u8>)>, DbError> {
+        // Bound as text, so the column's collation compares, as PHP's `%s` does.
+        let path = String::from_utf8_lossy(path).into_owned();
+        let sql = self.prefix.sql(
+            "SELECT post_id, meta_value FROM {prefix}postmeta \
+             WHERE meta_key = '_wp_attached_file' AND meta_value = ? ORDER BY meta_id",
+        );
+        let rows = sqlx::query(sql)
+            .bind(path)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let value = (c.integer::<u64>("post_id"), c.bytes("meta_value"));
+                c.finish(value)
+            })
+            .collect()
+    }
+
     /// `count_many_users_posts( $ids )`: each author's published posts, and
     /// private ones too when `all_private`, or else `me`'s own.
     pub async fn user_post_counts(

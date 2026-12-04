@@ -1027,6 +1027,33 @@ async fn parts_are_found_as_locate_template_finds_them() {
     );
 }
 
+/// The reads of posts' content, URLs and attachments fail where no site is
+/// read, as in the Plugins screen's actions, and with a database error.
+#[tokio::test(flavor = "multi_thread")]
+async fn content_reads_fail_without_a_site_or_its_database() {
+    let theme = Theme::default();
+    let no_site = Unread::Failed(NO_SITE.into());
+    assert_eq!(theme.the_content(1), Err(no_site.clone()));
+    assert_eq!(theme.attachment(&AttachmentCall::Url(1)), Err(no_site));
+    assert_eq!(theme.url_to_postid("/"), Err(NO_SITE.into()));
+    let (site, _) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(site).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    broken
+        .options
+        .insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    broken.build_rewriter();
+    let broken = Arc::new(broken);
+    theme.read_from(&broken);
+    let failed = |answer: Result<Value, Unread>| matches!(answer, Err(Unread::Failed(why)) if why.contains("missing_"));
+    assert!(failed(theme.the_content(1).map(|_| Value::Null)));
+    assert!(failed(theme.attachment(&AttachmentCall::Url(1))));
+    let url = theme.url_to_postid("/sample-page/");
+    assert!(url.is_err_and(|why| why.contains("missing_")));
+}
+
 /// A tag's database error fails the page, as a theme's fault does, and
 /// a tag that is not served says so.
 #[tokio::test(flavor = "multi_thread")]
@@ -1121,6 +1148,41 @@ async fn menus_reach_the_extensions_as_php_hands_them() {
         .unwrap();
     let menus = String::from_utf8(hyscribe_testkit::unhex(menus)).unwrap();
     assert!(page.ends_with(&format!("{menus}</body>")), "{page}");
+}
+
+/// A plugin's `dynamic_sidebar()` and the registered sidebars are the test
+/// theme's as PHP's are Twenty Twenty-One's (`reference/content-reads/golden.sh sidebar`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_prints_the_theme_s_widget_area_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'sidebar', 'auto')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let page = crate::admin::tests::page_of(served(&site, "/").await).await;
+    let printed = page.split("ext-sidebar-").nth(1).unwrap_or_default();
+    let printed = printed.split(['"', ' ']).next().unwrap_or_default();
+    let golden = include_str!("../../../tests/golden/extension-sidebar.tsv");
+    let php = |name: &str| {
+        let line = golden
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}\t")));
+        line.unwrap().to_string()
+    };
+    assert!(!php("twentytwentyone").is_empty());
+    assert_eq!(printed, php("twentytwentyone"));
+    // The sidebars the theme registered, as `$wp_registered_sidebars` holds them.
+    let sidebars = crate::admin::tests::page_of(served(&site, "/?ext_reads=sidebars").await).await;
+    let php = String::from_utf8(hyscribe_testkit::unhex(&php("sidebars"))).unwrap();
+    assert_eq!(sidebars, php);
 }
 
 /// The front end's answer to `uri`, over the site as the database has it.

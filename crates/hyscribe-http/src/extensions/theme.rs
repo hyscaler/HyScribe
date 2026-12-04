@@ -13,14 +13,17 @@ use std::sync::{Arc, Mutex, Weak};
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
 use hyscribe_ext::{
-    Asset, AssetCall, AssetKind, ContextCall, Part, TemplateFile, ThemeCall, locate,
+    Asset, AssetCall, AssetKind, AttachmentCall, ContextCall, Part, TemplateFile, ThemeCall, Unread,
+    locate,
 };
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
+use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
 use hyscribe_render::formatting::CORE_SHORTCODE_TAGS;
 use hyscribe_render::head::DocumentTitle;
 use hyscribe_render::head::classic::{ClassicPage, Enqueued, Link, hoist};
+use hyscribe_render::rest::Rendering;
 use hyscribe_render::shortcode::strip_shortcodes;
 use hyscribe_render::site::Request;
 use hyscribe_render::site::Site as _;
@@ -28,7 +31,8 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
 
-use super::{UNSERVED, helpers, lock, reads, site_info, urls};
+use super::url_posts::{self, Named};
+use super::{UNSERVED, attachments, helpers, lock, reads, site_info, urls};
 use crate::Site;
 use crate::login::LoginReads;
 use crate::reads::Reads;
@@ -54,6 +58,34 @@ const REQUEST: [&str; 6] = [
     "is_multisite",
     "is_network_admin",
 ];
+/// `$wp_registered_sidebars`: each sidebar by its ID, with its arguments.
+fn registered_sidebars(sidebars: &[Sidebar]) -> Value {
+    let sidebar = |sidebar: &Sidebar| {
+        let fields = [
+            ("name", &sidebar.name),
+            ("id", &sidebar.id),
+            ("class", &sidebar.class),
+            ("before_widget", &sidebar.before_widget),
+            ("after_widget", &sidebar.after_widget),
+            ("before_title", &sidebar.before_title),
+            ("after_title", &sidebar.after_title),
+            ("before_sidebar", &sidebar.before_sidebar),
+            ("after_sidebar", &sidebar.after_sidebar),
+        ];
+        let fields =
+            fields.map(|(key, value)| (Key::String(key.into()), Value::String(value.clone())));
+        (
+            Key::from_php_string(sidebar.id.clone()),
+            Value::Array(fields.into()),
+        )
+    };
+    Value::Array(sidebars.iter().map(sidebar).collect())
+}
+
+/// A read that failed.
+fn unread(why: impl std::fmt::Display) -> Unread {
+    Unread::Failed(why.to_string())
+}
 
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
@@ -365,6 +397,65 @@ impl Theme {
         site.and_then(|(site, _)| site.upgrade())
     }
 
+    /// The request's site, where one is read.
+    fn site_handle(&self) -> Result<(Arc<Site>, Handle), &'static str> {
+        let site = lock(&self.0).site.clone();
+        let (site, handle) = site.ok_or(NO_SITE)?;
+        Ok((site.upgrade().ok_or(NO_SITE)?, handle))
+    }
+
+    /// `apply_filters( 'the_content', $post->post_content )` of post `id` as
+    /// a REST request renders it, for a visitor: published, no password.
+    pub(crate) fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread> {
+        self.reading(|site, reading| {
+            let Some(post) = reading.post(id) else {
+                return Ok(None);
+            };
+            if post_status(reading, &post) != "publish" || !post.password.is_empty() {
+                return Err(Unread::Hidden(format!("a visitor does not see post {id}")));
+            }
+            let request = Request::default();
+            let rendering = Rendering::new(&site.theme, reading, &request).the_content(&post);
+            Ok(Some(rendering))
+        })
+    }
+
+    /// An `attachments` call (SDK 0.8) for a visitor.
+    pub(crate) fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
+        self.reading(|site, reading| attachments::answer((site, reading), call))
+    }
+
+    /// `url_to_postid( $url )` for a visitor: 0 for no post, or for one
+    /// found through the rules that a visitor does not see.
+    pub(crate) fn url_to_postid(&self, url: &str) -> Result<u64, String> {
+        let found = self.reading(|site, reading| {
+            let named = reading
+                .block_on(url_posts::url_to_postid(site, url))
+                .map_err(unread)?;
+            Ok(match named {
+                Some(Named::Id(id)) => id,
+                Some(Named::Post(post)) if post_status(reading, &post) == "publish" => post.id,
+                _ => 0,
+            })
+        });
+        found.map_err(|(Unread::Failed(why) | Unread::Hidden(why))| why)
+    }
+
+    /// `read` over the request's site as a visitor, whose first database
+    /// error fails it.
+    fn reading<T>(
+        &self,
+        read: impl FnOnce(&Arc<Site>, &Reads<'_>) -> Result<T, Unread>,
+    ) -> Result<T, Unread> {
+        let (site, handle) = self.site_handle().map_err(unread)?;
+        tokio::task::block_in_place(|| {
+            let reading = Reads::new(&site, handle);
+            let answer = read(&site, &reading);
+            reading.finish().map_err(unread)?;
+            answer
+        })
+    }
+
     /// A link or a read of [`reads::NAMES`], as the page's viewer when one
     /// is rendering, else as a visitor.
     fn read(
@@ -373,12 +464,8 @@ impl Theme {
         args: &[Value],
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String> {
-        let (site, viewer) = {
-            let state = lock(&self.0);
-            (state.site.clone(), state.viewer.clone())
-        };
-        let (site, handle) = site.ok_or(NO_SITE)?;
-        let site = site.upgrade().ok_or(NO_SITE)?;
+        let viewer = lock(&self.0).viewer.clone();
+        let (site, handle) = self.site_handle()?;
         tokio::task::block_in_place(|| {
             let mut reading = Reads::new(&site, handle);
             reading.read_as(viewer);
@@ -505,6 +592,9 @@ impl Theme {
             ThemeCall::ContentWidth(_) => Ok(Value::Null),
             ThemeCall::Conditional(name, args) if name == "is_admin" && args.is_empty() => {
                 Ok(Value::Bool(self.admin()))
+            }
+            ThemeCall::Get(name, args) if name == "wp_registered_sidebars" && args.is_empty() => {
+                Ok(registered_sidebars(&lock(&self.0).sidebars))
             }
             ThemeCall::HavePosts => self.on_page(&|classic, _, shared| {
                 Ok(Value::Bool(classic.have_posts(&shared.request)))

@@ -535,6 +535,42 @@ pub trait Site: Send + Sync {
     /// them: name, type and collation; the server's error for a table that
     /// is not there.
     fn columns(&self, table: &str) -> Result<Vec<Column>, String>;
+    /// `apply_filters( 'the_content', $post->post_content )` of post `id`, the
+    /// global post, as a visitor sees it (its type checked): none for no post.
+    fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread>;
+    /// `url_to_postid( $url )` for a visitor, 0 for no post.
+    fn url_to_postid(&self, url: &str) -> Result<u64, String>;
+    /// A read of an attachment, or a post's thumbnail, as a visitor sees
+    /// it, answered as PHP answers it.
+    fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
+}
+
+/// A call of the `attachments` interface, its arguments checked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AttachmentCall {
+    /// `attachment_url_to_postid( $url )`.
+    UrlToPostid(String),
+    /// `wp_get_attachment_url( $id )`.
+    Url(u64),
+    /// `wp_get_attachment_image_src( $id, $size )`: a size's name, or a
+    /// list of a width and a height.
+    ImageSrc(u64, Value),
+    /// `wp_get_attachment_metadata( $id )`.
+    Metadata(u64),
+    /// `get_post_thumbnail_id( $post )`.
+    ThumbnailId(u64),
+    /// `wp_get_attachment_image( $id, $size, false, $attr )`, `$attr` the
+    /// attributes' names and values.
+    Image(u64, Value, Vec<(String, Vec<u8>)>),
+}
+
+/// Why a read the visitor's view bounds answered nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// What a visitor does not see (`sdk-error.denied`).
+    Hidden(String),
+    /// The site could not read it (`sdk-error.failed`).
+    Failed(String),
 }
 
 /// A table's column as `SHOW FULL COLUMNS` lists it: its name, its type and

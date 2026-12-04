@@ -373,8 +373,19 @@ impl Permalinks {
     }
 }
 
-/// `get_permalink( $post )` on `site`, pretty or plain.
+/// `get_permalink( $post )` on `site`, pretty or plain: an attachment's
+/// is `get_attachment_link()`.
 pub fn permalink(site: &dyn Site, post: &Post) -> Vec<u8> {
+    if post.post_type == "attachment" {
+        let can_read = |id| site.can_read_post(id);
+        return crate::attachment::attachment_link(site, post, false, &can_read);
+    }
+    post_permalink(site, post)
+}
+
+/// `get_permalink( $post )` of a post that is no attachment, or of an
+/// attachment's parent, which never links through its own parent.
+pub(crate) fn post_permalink(site: &dyn Site, post: &Post) -> Vec<u8> {
     let option = |name| site.option(name).unwrap_or_default();
     let front_page = link::front_page(&option("show_on_front"), &option("page_on_front"));
     link_with_front(site, post, front_page)

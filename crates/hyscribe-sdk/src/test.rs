@@ -300,6 +300,28 @@ pub struct State {
     /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
     /// and collation.
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,
+    /// What `the_content` answers for each post; none for another.
+    pub contents: BTreeMap<u64, Vec<u8>>,
+    /// What `url_to_postid` answers for each URL; 0 for another.
+    pub urls: BTreeMap<String, u64>,
+    /// Attachments by ID.
+    pub attachments: BTreeMap<u64, Attachment>,
+    /// Each post's thumbnail.
+    pub thumbnails: BTreeMap<u64, u64>,
+}
+
+/// An attachment as the `attachments` calls read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attachment {
+    /// `wp_get_attachment_url()`, which `attachment_url_to_postid()` reads back.
+    pub url: String,
+    /// `wp_get_attachment_metadata()` as JSON.
+    pub metadata: String,
+    /// `wp_get_attachment_image_src()` by size: a name, or the width and
+    /// height as JSON (`[300,300]`).
+    pub sizes: BTreeMap<String, crate::attachments::ImageSrc>,
+    /// What `wp_get_attachment_image()` answers for any size.
+    pub image: String,
 }
 
 /// A front end request's answer (`rewrite`).

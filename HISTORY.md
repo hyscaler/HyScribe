@@ -28,6 +28,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - REST comment, post and template author changes, a note's edit rights, the admin comment edit's post moves and type, `show_on_front` and the JSON media type check now follow WordPress 7.1.5, each checked against PHP 7.1.5; the JSON media type check is one port used by every caller
 
+## 2026-12-04: Extensions read posts' content, URLs, attachments and widget areas
+
+- Four host interfaces for plugin ports: `post-content` (`apply_filters( 'the_content', ... )` of a post as a visitor sees it), `urls` (`url_to_postid()`), `attachments` (`wp_get_attachment_url()`, `wp_get_attachment_image_src()`, `wp_get_attachment_metadata()`, `wp_get_attachment_image()`, `get_post_thumbnail_id()`, `attachment_url_to_postid()`) and `widgets` (`dynamic_sidebar()`), each checked against PHP 7.1.5 by `reference/content-reads/golden.sh` over the default install and the Theme Test Data
+- Fix: an attachment's link (`get_permalink()`, and the gallery's links to attachment pages) under pretty permalinks was its plain `?attachment_id=` link; it is now `get_attachment_link()`'s, as PHP gives it
+
 ## 2026-12-04: Escaping and parsing as WordPress 7.1.5
 
 - The block parser, kses, Interactivity bindings, shortcode attributes, the comments pagination, post navigation, Comment Date and playlist blocks, and user names and request addresses in the toolbar, the users screens and the privacy requests list now escape and parse as WordPress 7.1.4 and 7.1.5 do, each checked against PHP 7.1.5

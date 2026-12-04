@@ -25,9 +25,9 @@ use crate::host::{Chain, Lifecycle, Phase, State};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetCall, AssetKind, Caps, Column, ContextCall, CustomizeKind, DateCall,
-    Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post, Removal, Setting, Site,
-    ThemeCall, Unmade,
+    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
+    CustomizeKind, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post,
+    Removal, Setting, Site, ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -892,6 +892,176 @@ fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
         state.readable(site, &post.post_type)?;
     }
     Ok(post)
+}
+
+/// The most bytes `post-content.the-content` answers.
+const MAX_CONTENT: usize = 8 << 20;
+
+/// `post-content.the-content`: a post of a type the extension may read,
+/// one call at a time in a request.
+fn the_content(state: &State, id: u64) -> Result<Option<Vec<u8>>, SdkError> {
+    let (site, shared, _) = state.live()?;
+    let Some(post) = site.post(id).map_err(failed)? else {
+        return Ok(None);
+    };
+    state.readable(site, &post.post_type)?;
+    let _rendering = shared.rendering().ok_or(SdkError::Invalid(
+        "the_content is rendering a post already".into(),
+    ))?;
+    match site.the_content(id).map_err(unread)? {
+        Some(content) if content.len() > MAX_CONTENT => {
+            Err(SdkError::Failed("the content is over 8 MiB".into()))
+        }
+        content => Ok(content),
+    }
+}
+
+/// The longest URL `urls.url-to-postid` reads.
+const MAX_URL: usize = 8 << 10;
+
+fn bounded(url: &str) -> Result<(), SdkError> {
+    match url.len() > MAX_URL {
+        true => Err(SdkError::Invalid("a URL is at most 8 KiB".into())),
+        false => Ok(()),
+    }
+}
+
+fn url_to_postid(state: &State, url: &str) -> Result<u64, SdkError> {
+    bounded(url)?;
+    state.site()?.url_to_postid(url).map_err(failed)
+}
+
+/// The attributes of `wp_get_attachment_image()` an extension may give:
+/// those it sizes and decodes by itself are not ported.
+const UNPORTED_ATTRIBUTES: [&str; 3] = ["width", "height", "decoding"];
+
+/// A size of `attachments`: a registered size's name, or a width and a height.
+fn image_size(size: Lifted) -> Result<Value, SdkError> {
+    match lifted(size)? {
+        size @ Value::String(_) => Ok(size),
+        Value::Array(sides) if sides.len() == 2 => Ok(Value::Array(sides)),
+        _ => Err(SdkError::Invalid(
+            "a size is a name, or a width and a height".into(),
+        )),
+    }
+}
+
+/// `$attr` as a JSON object of strings, empty for none.
+fn image_attributes(attr: &str) -> Result<Vec<(String, Vec<u8>)>, SdkError> {
+    let attr = match attr {
+        "" => Value::Array(Vec::new()),
+        attr => json(attr)?,
+    };
+    let Value::Array(entries) = attr else {
+        return Err(SdkError::Invalid("the attributes are an object".into()));
+    };
+    let attribute = |(name, value): (Key, Value)| {
+        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
+        if UNPORTED_ATTRIBUTES.contains(&name.as_str()) {
+            return Err(SdkError::Invalid(format!(
+                "the attribute {name} is not ported"
+            )));
+        }
+        match value {
+            Value::Array(_) | Value::Object { .. } => Err(SdkError::Invalid(format!(
+                "the attribute {name} is not text"
+            ))),
+            value => Ok((name, value.to_php_string())),
+        }
+    };
+    entries.into_iter().map(attribute).collect()
+}
+
+fn attachment(state: &State, call: &AttachmentCall) -> Result<Value, SdkError> {
+    state.site()?.attachment(call).map_err(unread)
+}
+
+/// An ID PHP answers, 0 for none.
+fn id_of(value: &Value) -> u64 {
+    u64::try_from(value.to_int()).unwrap_or_default()
+}
+
+/// A string PHP answers, none for `false`.
+fn text_of(value: Value) -> Option<String> {
+    value
+        .as_bytes()
+        .map(|text| String::from_utf8_lossy(text).into_owned())
+}
+
+/// `wp_get_attachment_image_src()`'s list, none for `false`.
+fn image_src(state: &State, id: u64, size: Lifted) -> Result<Option<ImageSrc>, SdkError> {
+    let answer = attachment(state, &AttachmentCall::ImageSrc(id, image_size(size)?))?;
+    let at = |n| answer.get(&Key::Int(n));
+    let side = |n| u32::try_from(at(n).map_or(0, Value::to_int)).unwrap_or_default();
+    Ok(at(0).map(|url| {
+        let url = String::from_utf8_lossy(&url.to_php_string()).into_owned();
+        let intermediate = at(3).is_some_and(|is| !is.is_empty());
+        (url, side(1), side(2), intermediate)
+    }))
+}
+
+/// `wp_get_attachment_metadata()` as JSON, none for `false`.
+fn attachment_metadata(state: &State, id: u64) -> Result<Option<String>, SdkError> {
+    match attachment(state, &AttachmentCall::Metadata(id))? {
+        Value::Bool(false) => Ok(None),
+        metadata => json_encode(&metadata)
+            .map(|json| Some(String::from_utf8_lossy(&json).into_owned()))
+            .ok_or(SdkError::Failed("not UTF-8, which cannot cross".into())),
+    }
+}
+
+/// `get_post_thumbnail_id()` of a post of a type the extension may read.
+fn thumbnail_id(state: &State, post: u64) -> Result<u64, SdkError> {
+    let site = state.site()?;
+    if let Some(found) = site.post(post).map_err(failed)? {
+        state.readable(site, &found.post_type)?;
+    }
+    attachment(state, &AttachmentCall::ThumbnailId(post)).map(|id| id_of(&id))
+}
+
+fn attachment_image(state: &State, id: u64, size: Lifted, attr: &str) -> Result<String, SdkError> {
+    let call = AttachmentCall::Image(id, image_size(size)?, image_attributes(attr)?);
+    attachment(state, &call).map(|image| text_of(image).unwrap_or_default())
+}
+
+fn attachment_url_to_postid(state: &State, url: String) -> Result<u64, SdkError> {
+    bounded(&url)?;
+    attachment(state, &AttachmentCall::UrlToPostid(url)).map(|id| id_of(&id))
+}
+
+/// `widgets.dynamic-sidebar`: the theme's tag, as its templates print it.
+fn dynamic_sidebar(state: &State, index: Lifted) -> Result<Vec<u8>, SdkError> {
+    let index = match lifted(index)? {
+        index @ (Value::String(_) | Value::Int(_)) => index,
+        _ => {
+            return Err(SdkError::Invalid("a sidebar is a name or a number".into()));
+        }
+    };
+    let call = ThemeCall::Print("dynamic_sidebar".into(), vec![index]);
+    let printed = theme_call(state, call)?.to_php_string();
+    match printed.len() > MAX_CONTENT {
+        true => Err(SdkError::Failed("the widget area is over 8 MiB".into())),
+        false => Ok(printed),
+    }
+}
+
+/// `widgets.registered-sidebars`, as JSON.
+fn registered_sidebars(state: &State) -> Result<String, SdkError> {
+    let call = ThemeCall::Get("wp_registered_sidebars".into(), Vec::new());
+    let sidebars = theme_call(state, call)?;
+    json_encode(&sidebars)
+        .map(|json| String::from_utf8_lossy(&json).into_owned())
+        .ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
+/// `attachments.image-source`.
+type ImageSrc = (String, u32, u32, bool);
+
+fn unread(unread: Unread) -> SdkError {
+    match unread {
+        Unread::Hidden(why) => SdkError::Denied(why),
+        Unread::Failed(why) => SdkError::Failed(why),
+    }
 }
 
 /// The keys of `$postarr` a new post is written from, its meta among them.
@@ -2539,6 +2709,24 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "get" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Get)),
             func_wrap "request" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Request)),
             func_wrap "cookie" => |cx: Cx<'_>, (name,): (String,)| answer(cookie(cx.data(), &name)),
+        }),
+        interface!(linker, "post-content", 6, {
+            func_wrap "the-content" => |cx: Cx<'_>, (id,): (u64,)| answer(the_content(cx.data(), id)),
+        }),
+        interface!(linker, "urls", 6, {
+            func_wrap "url-to-postid" => |cx: Cx<'_>, (url,): (String,)| answer(url_to_postid(cx.data(), &url)),
+        }),
+        interface!(linker, "attachments", 6, {
+            func_wrap "url-to-postid" => |cx: Cx<'_>, (url,): (String,)| answer(attachment_url_to_postid(cx.data(), url)),
+            func_wrap "url" => |cx: Cx<'_>, (id,): (u64,)| answer(attachment(cx.data(), &AttachmentCall::Url(id)).map(text_of)),
+            func_wrap "image-src" => |cx: Cx<'_>, (id, size): (u64, Lifted)| answer(image_src(cx.data(), id, size)),
+            func_wrap "metadata" => |cx: Cx<'_>, (id,): (u64,)| answer(attachment_metadata(cx.data(), id)),
+            func_wrap "thumbnail-id" => |cx: Cx<'_>, (post,): (u64,)| answer(thumbnail_id(cx.data(), post)),
+            func_wrap "image" => |cx: Cx<'_>, (id, size, attr): (u64, Lifted, String)| answer(attachment_image(cx.data(), id, size, &attr)),
+        }),
+        interface!(linker, "widgets", 6, {
+            func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
+            func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

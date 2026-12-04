@@ -1576,3 +1576,117 @@ pub mod db {
         .and_then(|answer| answer)
     }
 }
+
+pub mod post_content {
+    //! `post-content`.
+
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// The content `contents` holds for post `id`.
+    pub fn the_content(id: u64) -> Result<Option<Vec<u8>>, SdkError> {
+        live("post-content.the-content", |state| {
+            state.contents.get(&id).cloned()
+        })
+    }
+}
+
+pub mod urls {
+    //! `urls`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// The post `urls` holds for `url`, 0 for none.
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        live("urls.url-to-postid", |state| {
+            state.urls.get(url).copied().unwrap_or_default()
+        })
+    }
+}
+
+pub mod attachments {
+    //! `attachments`, from the test host's attachments by ID.
+
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// `image-source`.
+    pub type ImageSrc = (String, u32, u32, bool);
+
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        live("attachments.url-to-postid", |state| {
+            let mut all = state.attachments.iter();
+            all.find(|(_, found)| found.url == url)
+                .map_or(0, |(id, _)| *id)
+        })
+    }
+
+    pub fn url(id: u64) -> Result<Option<String>, SdkError> {
+        live("attachments.url", |state| {
+            state.attachments.get(&id).map(|found| found.url.clone())
+        })
+    }
+
+    /// The size given by its name or its sides as JSON.
+    pub fn image_src(id: u64, size: &Wire) -> Result<Option<ImageSrc>, SdkError> {
+        live("attachments.image-src", |state| {
+            let found = state.attachments.get(&id);
+            found.and_then(|found| found.sizes.get(&size.3).cloned())
+        })
+    }
+
+    pub fn metadata(id: u64) -> Result<Option<String>, SdkError> {
+        live("attachments.metadata", |state| {
+            state
+                .attachments
+                .get(&id)
+                .map(|found| found.metadata.clone())
+        })
+    }
+
+    pub fn thumbnail_id(post: u64) -> Result<u64, SdkError> {
+        live("attachments.thumbnail-id", |state| {
+            state.thumbnails.get(&post).copied().unwrap_or_default()
+        })
+    }
+
+    pub fn image(id: u64, _: &Wire, _: &str) -> Result<String, SdkError> {
+        live("attachments.image", |state| {
+            let found = state.attachments.get(&id);
+            found.map(|found| found.image.clone()).unwrap_or_default()
+        })
+    }
+}
+
+pub mod widgets {
+    //! `widgets`: what `printed` holds for `dynamic_sidebar`.
+
+    use alloc::format;
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// `printed`'s `wp_registered_sidebars`, `[]` for none.
+    pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
+        live("widgets.registered-sidebars", |state| {
+            let held = state.printed.get("wp_registered_sidebars");
+            held.map_or("[]".into(), |json| {
+                alloc::string::String::from_utf8_lossy(json).into_owned()
+            })
+        })
+    }
+
+    /// `printed`'s `dynamic_sidebar[<index>]`, empty for none.
+    pub fn dynamic_sidebar(index: &Wire) -> Result<Vec<u8>, SdkError> {
+        let key = format!("dynamic_sidebar[{}]", index.3);
+        live("widgets.dynamic-sidebar", |state| {
+            state.printed.get(&key).cloned().unwrap_or_default()
+        })
+    }
+}

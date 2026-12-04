@@ -7,6 +7,7 @@
 
 use alloc::string::String;
 
+use crate::sys::urls as wit;
 use crate::{SdkError, Value, context};
 
 /// The text `name` answers for `args`.
@@ -106,4 +107,11 @@ pub fn wp_registration_url() -> Result<String, SdkError> {
 /// `wp_lostpassword_url( $redirect )`.
 pub fn wp_lostpassword_url(redirect: &str) -> Result<String, SdkError> {
     text("wp_lostpassword_url", &[Value::from(redirect)])
+}
+
+/// `url_to_postid( $url )` under the site's permalinks, for a visitor: the
+/// ID a `p`, `page_id` or `attachment_id` argument gives, or the post the
+/// rules find that a visitor sees, 0 for none.
+pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+    wit::url_to_postid(url)
 }

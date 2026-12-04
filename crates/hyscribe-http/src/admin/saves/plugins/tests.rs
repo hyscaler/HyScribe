@@ -1999,16 +1999,18 @@ async fn scoped_reads_answer_as_the_interfaces() {
     }
 }
 
-/// The test extension's links and reads of posts, terms and users are
-/// those of the plugin it stands in for in PHP
-/// (`reference/reads/golden.sh`), with plain and with pretty permalinks.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_extension_s_links_and_reads_are_php_s() {
-    use crate::admin::tests::{SAVES, page_of, session_nonce};
-    let _saves = SAVES.lock().await;
-    let config = crate::extensions::tests::reads_content().await;
+/// The rows of `golden` (state, `ext_reads` group, PHP's body or its SHA-256)
+/// answered by the test extension, and the answers to `hidden`'s groups after.
+async fn replayed_reads(
+    config: &hyscribe_config::Database,
+    golden: &str,
+    hashed: bool,
+    hidden: &[&str],
+) -> (usize, Vec<String>) {
+    use crate::admin::tests::{page_of, session_nonce};
+    use sha2::{Digest, Sha256};
     let open = async || {
-        Writer::open(&config, hyscribe_config::Mode::Primary)
+        Writer::open(config, hyscribe_config::Mode::Primary)
             .await
             .unwrap()
     };
@@ -2020,7 +2022,6 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
-    let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
     let mut seen = 0;
     for state in ["plain", "pretty"] {
         if state == "pretty" {
@@ -2039,16 +2040,95 @@ async fn the_extension_s_links_and_reads_are_php_s() {
             let what = format!("{state} {}", row[1]);
             assert_eq!(response.status(), 200, "{what}");
             let page = page_of(response).await;
-            let php = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
-            assert!(
-                page == php,
-                "{what}: {}",
-                crate::tests::first_difference(&php, &page)
-            );
+            if hashed {
+                let hash: String = Sha256::digest(page.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                assert_eq!(hash, row[2], "{what}");
+            } else {
+                let php = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
+                assert!(
+                    page == php,
+                    "{what}: {}",
+                    crate::tests::first_difference(&php, &page)
+                );
+            }
             seen += 1;
         }
     }
-    assert_eq!(seen, 10);
+    let mut refused = Vec::new();
+    for group in hidden {
+        let response = live(&site, &format!("/?ext_reads={group}"), "").await;
+        refused.push(page_of(response).await);
+    }
+    (seen, refused)
+}
+
+/// The test extension's links and reads of posts, terms and users are
+/// those of the plugin it stands in for in PHP
+/// (`reference/reads/golden.sh`), with plain and with pretty permalinks.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_links_and_reads_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = crate::extensions::tests::reads_content().await;
+    let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
+    assert_eq!(replayed_reads(&config, golden, false, &[]).await.0, 10);
+}
+
+/// The test extension reads posts' content as the plugin it stands in for
+/// renders it in PHP (`reference/content-reads/golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_content_reads_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/content-reads/content.sql");
+    let config = crate::extensions::tests::content_reads(content).await;
+    let golden = include_str!("../../../../tests/golden/extension-content-reads.tsv");
+    let hidden = [
+        "content-863",
+        "attachment-872",
+        "thumbnail-863",
+        "content-866",
+        "hidden-file",
+        "post-863",
+    ];
+    let (seen, refused) = replayed_reads(&config, golden, false, &hidden).await;
+    assert_eq!(seen, 46);
+    // A private post and an image of it are no visitor's, whatever PHP shows.
+    let denied = |id| format!("Err(SdkError::Denied(\"a visitor does not see post {id}\"))");
+    assert_eq!(refused[0], format!("content={}\n", denied(863)));
+    let hidden_image = format!(
+        "url={0}\nlink=http://127.0.0.1:8081/?attachment_id=872\nback={0}\n",
+        denied(872)
+    );
+    assert!(refused[1].starts_with(&hidden_image), "{}", refused[1]);
+    assert_eq!(refused[2], format!("thumbnail={}\n", denied(863)));
+    assert_eq!(refused[3], format!("content={}\n", denied(866)));
+    assert_eq!(refused[4], "file=0\n");
+    let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
+    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields: String = fields
+        .iter()
+        .map(|field| format!("{field}={unseen}\n"))
+        .collect();
+    assert_eq!(refused[5], fields);
+}
+
+/// And over the Theme Test Data (`reference/content-reads/golden.sh ttd`),
+/// its many images, galleries and links among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_content_reads_are_php_s_over_theme_test_data() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
+    hyscribe_testkit::writes::load_theme_test_data(&config, &dump)
+        .await
+        .unwrap();
+    let golden = include_str!("../../../../tests/golden/extension-content-reads-ttd.tsv");
+    assert_eq!(replayed_reads(&config, golden, true, &[]).await.0, 746);
 }
 
 /// The test extension answers its front end URLs as the plugin it stands

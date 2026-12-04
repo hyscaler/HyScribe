@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The groups reference/content-reads/golden.sh asks the plugin the test
+# extension stands in for, a request each (`?ext_reads=<group>`), over the
+# default install and content.sql.
+content-1
+content-2
+content-861
+content-862
+content-999
+urls
+attachment-871
+attachment-873
+attachment-874
+attachment-1
+attachment-999
+thumbnail-861
+thumbnail-862
+thumbnail-1
+thumbnail-999
+attachment-urls
+post-861
+post-862
+post-866
+post-871
+post-999
+balance
+sidebars

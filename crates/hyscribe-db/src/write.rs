@@ -9,12 +9,12 @@
 //! roll back.
 
 use hyscribe_config::{Database, Mode, Prefix};
-use sqlx::Row as _;
 
 use std::sync::Arc;
 
 use crate::cache::{Changes, Site, Table};
 use crate::dialect::{Access, Dialect};
+use crate::record::Record;
 use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
 
 mod cron;
@@ -67,7 +67,7 @@ impl Writer {
         let (pool, rows) = match Engine::connect(config, Access::Write).await {
             Ok(pool) => {
                 let rows = sql.query(&prefix).fetch_all(&pool).await;
-                rows.map(|rows| (pool, rows))
+                rows.map(|rows| (pool, Record::all(&rows)))
             }
             Err(err) => Err(err),
         }
@@ -133,14 +133,14 @@ impl Writer {
 }
 
 /// A text column of an information schema row, whatever its type.
-fn text(row: &crate::Row, name: &str) -> String {
+fn text(row: &Record, name: &str) -> String {
     String::from_utf8_lossy(&bytes(row, name)).into_owned()
 }
 
 /// A text column's bytes.
-fn bytes(row: &crate::Row, name: &str) -> Vec<u8> {
-    row.try_get_unchecked::<Vec<u8>, _>(name)
-        .unwrap_or_default()
+fn bytes(row: &Record, name: &str) -> Vec<u8> {
+    let value = row.cell(name).ok().and_then(|(_, value)| value);
+    value.map(<[u8]>::to_vec).unwrap_or_default()
 }
 
 /// The table a writer statement writes, without `prefix`: the first one
@@ -231,7 +231,7 @@ impl<'w> Write<'w> {
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
-        let version = row.map(|row| text(&row, "option_value"));
+        let version = row.map(|row| text(&Record::of(&row), "option_value"));
         match version.as_deref().map(str::parse::<u64>) {
             Some(Ok(number)) if DB_VERSIONS.contains(&number) => Ok(Write {
                 writer,
@@ -400,15 +400,15 @@ impl<'w> Write<'w> {
     }
 
     /// The rows `query` selects.
-    async fn rows(&mut self, query: Query) -> Result<Vec<crate::Row>, DbError> {
-        self.statement(async |conn| query.fetch_all(conn).await.map_err(db_error))
-            .await
+    async fn rows(&mut self, query: Query) -> Result<Vec<Record>, DbError> {
+        let rows = self.statement(async |conn| query.fetch_all(conn).await.map_err(db_error));
+        rows.await.map(|rows| Record::all(&rows))
     }
 
     /// The row `query` selects, if any.
-    async fn optional(&mut self, query: Query) -> Result<Option<crate::Row>, DbError> {
-        self.statement(async |conn| query.fetch_optional(conn).await.map_err(db_error))
-            .await
+    async fn optional(&mut self, query: Query) -> Result<Option<Record>, DbError> {
+        let row = self.statement(async |conn| query.fetch_optional(conn).await.map_err(db_error));
+        row.await.map(|row| row.as_ref().map(Record::of))
     }
 
     /// The IDs `query` selects, as a column.
@@ -425,7 +425,7 @@ impl<'w> Write<'w> {
         let row = self
             .statement(async |conn| query.fetch_one(conn).await.map_err(db_error))
             .await?;
-        crate::integer(&row, 0).map_err(db_error)
+        crate::integer(&Record::of(&row), 0).map_err(db_error)
     }
 
     // Posts.
@@ -1200,7 +1200,7 @@ pub struct CommentFields {
 }
 
 impl CommentFields {
-    fn read(row: &crate::Row) -> CommentFields {
+    fn read(row: &Record) -> CommentFields {
         let number = |name: &str| crate::integer(row, name).unwrap_or_default();
         CommentFields {
             post_id: number("comment_post_ID"),

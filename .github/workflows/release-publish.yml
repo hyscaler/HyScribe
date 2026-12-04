@@ -17,23 +17,7 @@ permissions:
 
 jobs:
   publish:
-    runs-on: [self-hosted, hyscribe]
-    container:
-      image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
-      env:
-        CARGO_HOME: /cache/cargo
-        CARGO_BUILD_JOBS: "12"
-        RUST_TEST_THREADS: "12"
-        DOCKER_HOST: unix://${{ vars.HYSCRIBE_CI_DOCKER }}
-        TMPDIR: ${{ vars.HYSCRIBE_CI_WORK }}/_ci-tmp
-      volumes:
-        - ${{ vars.HYSCRIBE_CI_DOCKER }}:${{ vars.HYSCRIBE_CI_DOCKER }}
-        - ${{ vars.HYSCRIBE_CI_WORK }}:${{ vars.HYSCRIBE_CI_WORK }}
-        - hyscribe-cargo:/cache/cargo
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
@@ -41,20 +25,19 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tools
-        run: |
-          mkdir -p "$TMPDIR"
-          scripts/ci-setup.sh cargo-cyclonedx@0.5.10
-          apt-get install -y -qq --no-install-recommends gh
-          gh --version
+      - uses: ./.github/actions/linux
+        with:
+          tools: cargo-cyclonedx@0.5.10
+          targets: x86_64-unknown-linux-musl
+      - run: gh --version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/dist
+          path: dist
           # The archives only: called from ci.yml, the run has other artifacts.
           pattern: dist-*
           merge-multiple: true
       - name: Every platform's archive is here
-        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/dist
+        working-directory: dist
         # A build GitHub never started leaves the build workflow green, so a
         # missing archive is refused here.
         run: |
@@ -63,7 +46,6 @@ jobs:
             test -f "hyscribe_${version}_$p"
             test -f "hyscribe-latest-${p/_/-}"
           done
-      - run: rustup target add x86_64-unknown-linux-musl
       - name: SBOMs, one each for the Linux, the macOS and the Windows archives
         run: |
           # The three systems link a few different crates.
@@ -80,7 +62,7 @@ jobs:
             --override-filename hyscribe-sbom-windows.cdx
           mv crates/hyscribe/hyscribe-sbom-windows.cdx.json dist/
       - name: Checksums
-        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/dist
+        working-directory: dist
         run: |
           sha256sum *.tar.gz *.zip *.json > SHA256SUMS.txt
           cat SHA256SUMS.txt

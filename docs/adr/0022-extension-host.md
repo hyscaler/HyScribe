@@ -164,7 +164,7 @@ disabled 1795161700
 
 - The guest is never committed as a `.wasm`. `crates/hyscribe-ext/guest/build.sh` builds it with `cargo build --release --target wasm32-wasip2 --locked` into `spike-guest/` under the target folder and prints the component's path; the host's tests run it once per test binary and read what it built, so a test always runs against the source it sits beside
 - The script clears the host build's flags and wrappers (`RUSTFLAGS` and its encoded form, which carry coverage instrumentation and the host's linker) so the guest builds the same under `cargo llvm-cov`, cargo-mutants and the gate runs
-- The `wasm32-wasip2` target is on every machine that runs the tests: `scripts/ci-setup.sh` adds it in CI (docs/TESTING.md)
+- The `wasm32-wasip2` target is on every machine that runs the tests: `.github/actions/linux` adds it in CI (docs/TESTING.md)
 - The guest is `no_std` with `dlmalloc` and its own `cabi_realloc`, so its component imports nothing from WASI; that one `unsafe` function is guest code, inside the sandbox and outside the workspace, under Apache-2.0 OR MIT like the SDK
 
 ### The package format `.hyx`

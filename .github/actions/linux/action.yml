@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# What every Linux job of the workflows needs on a GitHub-hosted runner: the
+# pinned Rust toolchain, the system packages, the cargo tools and the compile
+# cache, both from the Actions cache, and a build folder on the runner's
+# larger disk. Actions are pinned to commit SHAs.
+name: Linux job setup
+description: Rust, system packages, cargo tools and caches for a gate
+inputs:
+  tools:
+    description: Space separated cargo-tool@version list to install
+    default: ""
+  components:
+    description: Comma separated rustup components
+    default: ""
+  targets:
+    description: Space separated extra rustup targets
+    default: ""
+  cache:
+    description: Kind of compile cache to restore (empty for none, as the release builds use none)
+    default: ""
+  toolchain:
+    description: The Rust toolchain, the one of the gates
+    default: "1.100.0"
+outputs:
+  cache-key:
+    description: The key to save the compile cache under (actions/cache/save)
+    value: ${{ steps.keys.outputs.sccache }}
+runs:
+  using: composite
+  steps:
+    - name: The build folder on the runner's larger disk
+      shell: bash
+      run: |
+        sudo mkdir -p /mnt/hyscribe-target
+        sudo chown "$USER:$(id -gn)" /mnt/hyscribe-target
+        ln -sfn /mnt/hyscribe-target "$GITHUB_WORKSPACE/target"
+    - name: Rust toolchain
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        args=(--profile minimal --target wasm32-wasip2)
+        [ -z "$COMPONENTS" ] || args+=(--component "$COMPONENTS")
+        for t in $TARGETS; do args+=(--target "$t"); done
+        rustup toolchain install "$TOOLCHAIN" "${args[@]}"
+        rustup default "$TOOLCHAIN"
+        echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+        rustc --version
+    - name: Cache keys
+      id: keys
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        CACHE: ${{ inputs.cache }}
+      run: |
+        arch=$(uname -m)
+        echo "tools=cargo-tools-$arch-$(printf '%s' "$TOOLS" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        echo "sccache=sccache-$CACHE-$arch-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+        echo "sccache-prefix=sccache-$CACHE-$arch-" >> "$GITHUB_OUTPUT"
+    - name: Cargo tools from the cache
+      if: inputs.tools != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/bin
+          ~/.cargo/.crates.toml
+          ~/.cargo/.crates2.json
+        key: ${{ steps.keys.outputs.tools }}
+    - name: System packages and cargo tools
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        # shellcheck disable=SC2086
+        "$GITHUB_WORKSPACE/scripts/ci-setup.sh" $TOOLS
+    - name: Compile cache
+      if: inputs.cache != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/sccache
+        key: ${{ steps.keys.outputs.sccache }}
+        restore-keys: ${{ steps.keys.outputs.sccache-prefix }}
+    - name: The compile cache is sccache's
+      if: inputs.cache != ''
+      shell: bash
+      run: |
+        {
+          echo "RUSTC_WRAPPER=sccache"
+          echo "SCCACHE_DIR=$HOME/.cache/sccache"
+          echo "SCCACHE_CACHE_SIZE=3G"
+        } >> "$GITHUB_ENV"
+        mkdir -p "$HOME/.cache/sccache"

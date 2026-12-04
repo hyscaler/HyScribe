@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Prepares a CI job container (the pinned Rust image of .github/workflows):
+# Prepares a GitHub-hosted Linux runner for a gate (.github/actions/linux):
 #   scripts/ci-setup.sh [cargo-tool@version ...]
-# Installs the system packages the gates need, the wasm32-wasip2 target and the named cargo tools into
-# CARGO_HOME, which the runner keeps in a named cache volume, so a tool is
-# compiled once and not again until its version changes.
+# Installs the system packages the gates need and the named cargo tools into
+# CARGO_HOME, which the job restores from the Actions cache, so a tool is
+# compiled once and not again until its version changes. The Rust toolchain
+# and its targets come from the action, which runs rustup first.
 set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends docker-cli docker-buildx socat clang jq >/dev/null
-# hyscribe-ext's tests build their guest component from source (ADR 0022).
-rustup target add wasm32-wasip2
+# clang builds `ring` (ADR 0019); musl-dev gives wasmtime's C helpers musl's
+# headers; jq, socat and curl are what the scripts call.
+sudo apt-get update -qq
+sudo apt-get install -y -qq --no-install-recommends clang musl-dev jq socat curl >/dev/null
 
 for spec in "$@"; do
   name=${spec%@*}
@@ -22,4 +23,4 @@ for spec in "$@"; do
     env -u RUSTFLAGS -u RUSTC_WRAPPER cargo install --locked "$name" --version "$version"
   fi
 done
-echo "$CARGO_HOME/bin" >> "${GITHUB_PATH:-/dev/null}"
+echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "${GITHUB_PATH:-/dev/null}"

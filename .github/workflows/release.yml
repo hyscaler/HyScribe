@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Release archives for a version tag (ADR 0005, docs/SECURITY_MODEL.md):
 # reproducible builds, each checked by building twice. Actions are pinned
-# to commit SHAs. The Linux jobs run on the self-hosted runners in
-# throwaway containers, as ci.yml's do; a tag is pushed by someone with
-# write access, never by a fork. The release builds use no compile cache,
-# so the bytes stay reproducible.
+# to commit SHAs. The Linux jobs run on GitHub-hosted runners (ubuntu-24.04,
+# and ubuntu-24.04-arm for the arm64 archive), set up as ci.yml's are; a tag
+# is pushed by someone with write access, never by a fork. The release builds
+# use no compile cache, so the bytes stay reproducible.
 #
 # The macOS archives are built and smoke-tested on a GitHub-hosted macOS
 # runner, one job for each architecture, never cross-compiled from Linux,
-# and the Windows archive likewise on a GitHub-hosted Windows runner. Those
-# jobs use none of the self-hosted runners' variables or containers.
+# and the Windows archive likewise on a GitHub-hosted Windows runner.
 #
 # A v* tag does not start this workflow by itself: ci.yml calls it for the
 # tag, at the start of its run and beside its gates, so the archives are
@@ -43,24 +42,11 @@ jobs:
   build:
     strategy:
       matrix:
-        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
-    runs-on: [self-hosted, hyscribe]
-    container:
-      image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
-      env:
-        CARGO_HOME: /cache/cargo
-        CARGO_BUILD_JOBS: "12"
-        RUST_TEST_THREADS: "12"
-        DOCKER_HOST: unix://${{ vars.HYSCRIBE_CI_DOCKER }}
-        TMPDIR: ${{ vars.HYSCRIBE_CI_WORK }}/_ci-tmp
-      volumes:
-        - ${{ vars.HYSCRIBE_CI_DOCKER }}:${{ vars.HYSCRIBE_CI_DOCKER }}
-        - ${{ vars.HYSCRIBE_CI_WORK }}:${{ vars.HYSCRIBE_CI_WORK }}
-        - hyscribe-cargo:/cache/cargo
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          # Built natively on GitHub's arm64 runner: no emulation to run it.
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
       HYSCRIBE_DB_CONTAINER: ci-release-db-${{ github.run_id }}
@@ -71,17 +57,9 @@ jobs:
       HYSCRIBE_PHP_PORT: "8093"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Tools
-        run: |
-          mkdir -p "$TMPDIR"
-          scripts/ci-setup.sh
-      - run: rustup target add ${{ matrix.target }}
-      - name: musl's headers for arm64 (wasmtime's C helpers)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: |
-          dpkg --add-architecture arm64
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends musl-dev:arm64
+      - uses: ./.github/actions/linux
+        with:
+          targets: ${{ matrix.target }}
       - name: Tag matches the workspace version
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -98,48 +76,34 @@ jobs:
       - name: Smoke test
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
-          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" 28993=db:3306
           reference/default-install/db.sh up
-          scripts/ci-as-user.sh prepare
-          scripts/ci-as-user.sh scripts/smoke-test.sh dist/hyscribe_*_linux_amd64.tar.gz
-      - name: Docker for the tests' SQL steps (they run as the ordinary user)
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: scripts/ci-docker-proxy.sh
+          scripts/smoke-test.sh dist/hyscribe_*_linux_amd64.tar.gz
       - name: Switch back to PHP WordPress (MVP 8.5, GOALS S7)
         if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: |
-          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" "8093=$HYSCRIBE_PHP_CONTAINER:80"
-          scripts/ci-as-user.sh prepare
-          # The runner rewrites _work paths in a step's environment to /__w,
-          # which the host's Docker cannot mount: the scripts get the host
-          # path (also mounted in the job) from this literal.
-          ws=${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
-          # World writable folders: HyScribe's test runs as the ordinary user.
-          (umask 000; CARGO="$ws/scripts/ci-cargo.sh" "$ws/reference/switch-back/run.sh" "$ws/target/switch-back/default")
+        # World writable folders: the PHP container writes to the checkout's.
+        run: (umask 000; reference/switch-back/run.sh "$PWD/target/switch-back/default")
       - name: Logs of a failed run
         if: failure() && matrix.target == 'x86_64-unknown-linux-musl'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: switch-back-logs
           path: |
-            ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/target/switch-back/**/*.log
-            ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/target/switch-back/**/*.tsv
+            /mnt/hyscribe-target/switch-back/**/*.log
+            /mnt/hyscribe-target/switch-back/**/*.tsv
       - name: Remove the fixture containers
         if: always() && matrix.target == 'x86_64-unknown-linux-musl'
         run: |
           reference/default-install/php.sh down || true
           reference/default-install/db.sh down || true
-          scripts/ci-net.sh down "$HYSCRIBE_REF_NETWORK"
-      - name: Runs under emulation
+      - name: The arm64 binary runs natively
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: |
-          apt-get update -qq && apt-get install -y -qq --no-install-recommends qemu-user-static
           tar -xzf dist/hyscribe_*_linux_arm64.tar.gz -C "$RUNNER_TEMP"
-          qemu-aarch64-static "$RUNNER_TEMP/hyscribe/hyscribe" version | grep -q AGPL-3.0-or-later
+          "$RUNNER_TEMP/hyscribe/hyscribe" version | grep -q AGPL-3.0-or-later
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
-          path: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe/dist/*.tar.gz
+          path: dist/*.tar.gz
 
   build-macos:
     # GitHub-hosted, with no Docker: the fixture database of the smoke test
@@ -150,7 +114,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     env:
-      RUSTUP_TOOLCHAIN: "1.100.0" # the Rust of the Linux jobs' image
+      RUSTUP_TOOLCHAIN: "1.100.0" # the Rust of the Linux jobs
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
     steps:
@@ -217,7 +181,7 @@ jobs:
       run:
         shell: bash
     env:
-      RUSTUP_TOOLCHAIN: "1.100.0" # the Rust of the Linux jobs' image
+      RUSTUP_TOOLCHAIN: "1.100.0" # the Rust of the Linux jobs
       TARGET: x86_64-pc-windows-msvc
       MARIADB_VERSION: 11.8.10
       MARIADB_SHA256: 05d04b46763ea3dc9111bfc82dc061e0a158c682a73d31ba34b13f2653c88d17

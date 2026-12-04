@@ -18,8 +18,9 @@
 # The push job builds it again, on whichever runner takes it, pushes it to
 # GitHub Container Registry only if the digest is the one checked, attests
 # it, and copies the same manifest to Docker Hub. The jobs run on the
-# self-hosted runners in throwaway containers, as ci.yml's do; arm64 needs
-# no emulation, as the image's build runs nothing on the target platform.
+# GitHub-hosted runners (ubuntu-24.04) with their own Docker, as ci.yml's do;
+# arm64 needs no emulation, as the image's build runs nothing on the target
+# platform.
 name: Container image
 
 on:
@@ -54,19 +55,7 @@ env:
 
 jobs:
   check:
-    runs-on: [self-hosted, hyscribe]
-    container:
-      image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
-      env:
-        DOCKER_HOST: unix://${{ vars.HYSCRIBE_CI_DOCKER }}
-        TMPDIR: ${{ vars.HYSCRIBE_CI_WORK }}/_ci-tmp
-      volumes:
-        - ${{ vars.HYSCRIBE_CI_DOCKER }}:${{ vars.HYSCRIBE_CI_DOCKER }}
-        - ${{ vars.HYSCRIBE_CI_WORK }}:${{ vars.HYSCRIBE_CI_WORK }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     outputs:
       digest: ${{ steps.image.outputs.digest }}
@@ -82,13 +71,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
         run: |
-          mkdir -p "$TMPDIR"
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends docker-cli docker-buildx socat jq >/dev/null
-          curl -fsSL -o "$TMPDIR/gh.tar.gz" "$GH_CLI"
-          echo "$GH_CLI_SHA256  $TMPDIR/gh.tar.gz" | sha256sum -c -
-          tar -xzf "$TMPDIR/gh.tar.gz" -C /usr/local --strip-components 1 --wildcards '*/bin/gh'
-          rm "$TMPDIR/gh.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/gh.tar.gz" "$GH_CLI"
+          echo "$GH_CLI_SHA256  $RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C /usr/local --strip-components 1 --wildcards '*/bin/gh'
+          rm "$RUNNER_TEMP/gh.tar.gz"
+          hash -r
           gh --version
           docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}'
           docker buildx version
@@ -139,33 +126,19 @@ jobs:
           echo "::notice title=Container image::$TAG gives $digest"
       - name: The amd64 image against the fixture
         run: |
-          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK"
           reference/default-install/db.sh up
           scripts/docker-image.sh "$TAG" load "$HYSCRIBE_IMAGE"
-          SMOKE_VIA_NETWORK=1 SMOKE_NAME="ci-image-${{ github.run_id }}" scripts/docker-smoke-test.sh "$HYSCRIBE_IMAGE"
+          SMOKE_NAME="ci-image-${{ github.run_id }}" scripts/docker-smoke-test.sh "$HYSCRIBE_IMAGE"
       - name: Remove the fixture containers and the image
         if: always()
         run: |
           docker image rm "$HYSCRIBE_IMAGE" >/dev/null 2>&1 || true
           reference/default-install/db.sh down || true
-          scripts/ci-net.sh down "$HYSCRIBE_REF_NETWORK"
 
   push:
     needs: [check]
     if: github.event_name == 'release' || inputs.push
-    runs-on: [self-hosted, hyscribe]
-    container:
-      image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
-      env:
-        DOCKER_HOST: unix://${{ vars.HYSCRIBE_CI_DOCKER }}
-        TMPDIR: ${{ vars.HYSCRIBE_CI_WORK }}/_ci-tmp
-      volumes:
-        - ${{ vars.HYSCRIBE_CI_DOCKER }}:${{ vars.HYSCRIBE_CI_DOCKER }}
-        - ${{ vars.HYSCRIBE_CI_WORK }}:${{ vars.HYSCRIBE_CI_WORK }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ vars.HYSCRIBE_CI_WORK }}/HyScribe/HyScribe
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -180,13 +153,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
         run: |
-          mkdir -p "$TMPDIR"
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends docker-cli docker-buildx jq >/dev/null
-          curl -fsSL -o "$TMPDIR/gh.tar.gz" "$GH_CLI"
-          echo "$GH_CLI_SHA256  $TMPDIR/gh.tar.gz" | sha256sum -c -
-          tar -xzf "$TMPDIR/gh.tar.gz" -C /usr/local --strip-components 1 --wildcards '*/bin/gh'
-          rm "$TMPDIR/gh.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/gh.tar.gz" "$GH_CLI"
+          echo "$GH_CLI_SHA256  $RUNNER_TEMP/gh.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/gh.tar.gz" -C /usr/local --strip-components 1 --wildcards '*/bin/gh'
+          rm "$RUNNER_TEMP/gh.tar.gz"
+          hash -r
       - name: Push the image to GitHub Container Registry
         id: ghcr
         run: |

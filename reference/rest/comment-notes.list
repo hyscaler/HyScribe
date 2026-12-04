@@ -35,6 +35,8 @@ POST	/index.php?rest_route=/wp/v2/comments&_locale=user	json,restore	{"post":1,"
 POST	/index.php?rest_route=/wp/v2/comments&_locale=user	json,restore	{"post":1,"content":"","meta":{"_wp_note_status":"resolved"}}
 POST	/index.php?rest_route=/wp/v2/comments&_locale=user	json,restore	{"post":1,"content":"Plain other","meta":{"other":"x"}}
 POST	/?rest_route=/wp/v2/comments/11	json,restore	{"content":"A note, edited"}
+POST	/?rest_route=/wp/v2/comments/9	json,restore	{"content":"A menu note, edited"}
+DELETE	/?rest_route=/wp/v2/comments/9&force=true	restore
 POST	/?rest_route=/wp/v2/comments/11	json,restore	{"type":"note","content":"A note, retyped"}
 POST	/?rest_route=/wp/v2/comments/11	json,restore	{"meta":{"_wp_note_status":"resolved"}}
 POST	/?rest_route=/wp/v2/comments/11	json,restore	{"meta":{"_wp_note_status":"reopen"},"content":"With content"}

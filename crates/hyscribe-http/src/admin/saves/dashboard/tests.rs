@@ -148,7 +148,10 @@ async fn quick_drafts_follow_unfiltered_html() {
         "post_ID={id}&content=%3Cscript%3Ex%3C%2Fscript%3E"
     ));
     let asked = asked("/hs-admin/post", &[], &post);
-    let site = crate::admin::saves::tests::unfiltered::Unfiltered { authors: false };
+    let site = crate::admin::saves::tests::unfiltered::Unfiltered {
+        authors: false,
+        denied: &[],
+    };
     assert!(quickdraft_save(&mut write, &asked, &site).await.is_ok());
     let content = write.post(id).await.unwrap().unwrap().content;
     let paragraph = "<!-- wp:paragraph --><script>x</script><!-- /wp:paragraph -->";

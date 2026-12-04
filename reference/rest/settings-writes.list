@@ -16,6 +16,8 @@ POST	/?rest_route=/wp/v2/settings	json,restore	{"site_logo":5,"site_icon":"7","d
 POST	/?rest_route=/wp/v2/settings	json,restore	{"language":""}
 POST	/?rest_route=/wp/v2/settings	json,restore	{"language":"fr_FR"}
 POST	/?rest_route=/wp/v2/settings	json,restore	{"show_on_front":"page","page_on_front":2,"page_for_posts":"1","default_category":1,"default_post_format":"aside"}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"show_on_front":"bogus"}
+POST	/?rest_route=/wp/v2/settings	json,restore	{"show_on_front":"Page","page_on_front":2}
 POST	/?rest_route=/wp/v2/settings	json,restore	{"title":["array"],"start_of_week":"x"}
 POST	/?rest_route=/wp/v2/settings	json,restore	{"unknown":"x","title":"Only","start_of_week":-3,"posts_per_page":-5}
 POST	/?rest_route=/wp/v2/settings	form,restore	title=Form+title&use_smilies=0

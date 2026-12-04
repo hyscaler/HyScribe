@@ -179,7 +179,14 @@ async fn user_actions_show_to_the_next_read() {
         ),
         (&role, ""),
     );
-    let (was, now) = through(&saves.db, caps, promote).await;
+    // A role is never cached (ADR 0026), so each read goes to the database.
+    let on = hyscribe_testkit::cache::on(&saves.db).await;
+    let hits = saves.db.cache_stats().hits;
+    let was = caps().await;
+    promote.await;
+    let now = caps().await;
+    assert_eq!(saves.db.cache_stats().hits, hits);
+    drop(on);
     assert_ne!(was, now);
     assert!(now.is_some_and(|caps| caps.windows(6).any(|w| w == b"editor")));
     let user = async || saves.db.user(id).await.unwrap().is_some();

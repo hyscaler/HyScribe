@@ -59,6 +59,20 @@ impl Record {
             .collect()
     }
 
+    /// `row` alone as a record.
+    pub(crate) fn of(row: &Row) -> Record {
+        Record::all(std::slice::from_ref(row)).remove(0)
+    }
+
+    /// The type the server reported for the value at `index`, and its
+    /// bytes, `None` for `NULL`.
+    pub(crate) fn cell<I: Index>(&self, index: I) -> Result<(&str, Option<&[u8]>), sqlx::Error> {
+        let cells = self.columns.iter().zip(self.values.iter());
+        let cells = cells.map(|(c, v)| (c.name.as_str(), (c.ty.as_str(), v.as_deref())));
+        let cell = index.find(cells);
+        cell.ok_or_else(|| sqlx::Error::ColumnNotFound(format!("{index:?}")))
+    }
+
     /// Each column's name and value, `None` for `NULL`.
     pub(crate) fn cells(&self) -> impl Iterator<Item = (&str, Option<&[u8]>)> {
         let cells = self.columns.iter().zip(self.values.iter());
@@ -80,7 +94,7 @@ impl Record {
 }
 
 /// Where a value is: a column's name or its place.
-pub(crate) trait Index: sqlx::ColumnIndex<Row> + fmt::Debug + Copy {
+pub(crate) trait Index: fmt::Debug + Copy {
     /// The item of the column this index names, among `(name, item)` pairs.
     fn find<'a, T>(self, items: impl Iterator<Item = (&'a str, T)>) -> Option<T>;
 }
@@ -94,29 +108,6 @@ impl Index for &str {
 impl Index for usize {
     fn find<'a, T>(self, mut items: impl Iterator<Item = (&'a str, T)>) -> Option<T> {
         items.nth(self).map(|(_, item)| item)
-    }
-}
-
-/// A row's values as the server sent them, whatever holds them.
-pub(crate) trait Cells {
-    /// The type the server reported for the value at `index`, and its
-    /// bytes, `None` for `NULL`.
-    fn cell<I: Index>(&self, index: I) -> Result<(&str, Option<&[u8]>), sqlx::Error>;
-}
-
-impl Cells for sqlx::mysql::MySqlRow {
-    fn cell<I: Index>(&self, index: I) -> Result<(&str, Option<&[u8]>), sqlx::Error> {
-        let value = self.try_get_unchecked::<Option<&[u8]>, _>(index)?;
-        Ok((self.column(index).type_info().name(), value))
-    }
-}
-
-impl Cells for Record {
-    fn cell<I: Index>(&self, index: I) -> Result<(&str, Option<&[u8]>), sqlx::Error> {
-        let cells = self.columns.iter().zip(self.values.iter());
-        let cells = cells.map(|(c, v)| (c.name.as_str(), (c.ty.as_str(), v.as_deref())));
-        let cell = index.find(cells);
-        cell.ok_or_else(|| sqlx::Error::ColumnNotFound(format!("{index:?}")))
     }
 }
 

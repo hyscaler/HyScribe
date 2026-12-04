@@ -26,7 +26,7 @@ use hyscribe_model::{
 
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
-use record::{Cells, Index, Record};
+use record::{Index, Record};
 
 /// The engine's dialect: MySQL and MariaDB, the only one for now.
 type Engine = dialect::MySql;
@@ -125,13 +125,13 @@ macro_rules! terms_from {
 
 /// Reads columns from a row, keeping the first error, so a row decodes in
 /// one step.
-struct Columns<'r, R: Cells> {
-    row: &'r R,
+struct Columns<'r> {
+    row: &'r Record,
     error: Option<sqlx::Error>,
 }
 
-impl<'r, R: Cells> Columns<'r, R> {
-    fn new(row: &'r R) -> Columns<'r, R> {
+impl<'r> Columns<'r> {
+    fn new(row: &'r Record) -> Columns<'r> {
         Columns { row, error: None }
     }
 
@@ -168,7 +168,7 @@ impl<'r, R: Cells> Columns<'r, R> {
 /// An integer column as the text PHP gets for it, whatever integer type and
 /// signedness the server reports (MySQL and MariaDB differ); a value out of
 /// `T`'s range is an error, never wrapped.
-fn integer<T: std::str::FromStr>(row: &impl Cells, index: impl Index) -> Result<T, sqlx::Error> {
+fn integer<T: std::str::FromStr>(row: &Record, index: impl Index) -> Result<T, sqlx::Error> {
     let (ty, bytes) = row.cell(index)?;
     let bytes = bytes.ok_or_else(|| record::null(index))?;
     let text = statement::text(ty, bytes);
@@ -186,7 +186,7 @@ fn integer<T: std::str::FromStr>(row: &impl Cells, index: impl Index) -> Result<
         })
 }
 
-fn term(row: &impl Cells) -> Result<Term, DbError> {
+fn term(row: &Record) -> Result<Term, DbError> {
     let mut c = Columns::new(row);
     let term = Term {
         id: c.integer::<u64>("term_id"),
@@ -199,13 +199,13 @@ fn term(row: &impl Cells) -> Result<Term, DbError> {
     c.finish(term)
 }
 
-fn term_id(row: &impl Cells) -> Result<u64, DbError> {
+fn term_id(row: &Record) -> Result<u64, DbError> {
     let mut c = Columns::new(row);
     let id = c.integer::<u64>("term_id");
     c.finish(id)
 }
 
-fn date_count(row: &impl Cells) -> Result<DateCount, DbError> {
+fn date_count(row: &Record) -> Result<DateCount, DbError> {
     let mut c = Columns::new(row);
     let count = DateCount {
         year: c.integer::<u64>("y"),
@@ -230,7 +230,7 @@ macro_rules! user_columns {
     };
 }
 
-fn user(row: &impl Cells) -> Result<User, DbError> {
+fn user(row: &Record) -> Result<User, DbError> {
     let mut c = Columns::new(row);
     let user = User {
         id: c.integer::<u64>("ID"),
@@ -246,7 +246,7 @@ fn user(row: &impl Cells) -> Result<User, DbError> {
     c.finish(user)
 }
 
-fn comment(row: &impl Cells) -> Result<Comment, DbError> {
+fn comment(row: &Record) -> Result<Comment, DbError> {
     let mut c = Columns::new(row);
     let comment = Comment {
         id: c.integer::<u64>("comment_ID"),
@@ -265,7 +265,7 @@ fn comment(row: &impl Cells) -> Result<Comment, DbError> {
     c.finish(comment)
 }
 
-fn post(row: &impl Cells) -> Result<Post, DbError> {
+fn post(row: &Record) -> Result<Post, DbError> {
     let mut c = Columns::new(row);
     let post = Post {
         id: c.integer::<u64>("ID"),
@@ -365,6 +365,12 @@ impl Db {
     /// on the committing task, so it must return quickly (ADR 0026).
     pub fn on_change(&self, listener: cache::Listener) {
         self.site.listen(listener);
+    }
+
+    /// Runs the object cache of this site alone with `settings`, `None` for
+    /// the process's again: for a test that checks one site cached.
+    pub fn configure_cache(&self, settings: Option<cache::Settings>) {
+        self.site.configure(settings);
     }
 
     /// Forgets everything cached of the site, after a change made without

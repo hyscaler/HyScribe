@@ -12,12 +12,13 @@ async fn a_record_keeps_the_rows_values_and_types() {
     let rows = sqlx::query(sql).fetch_all(&db.pool).await.unwrap();
     let records = Record::all(&rows);
     assert_eq!(records.len(), 2);
+    use sqlx::Row as _;
     for index in ["word", "nothing", "n"] {
-        let (row, record) = (
-            rows[0].cell(index).unwrap(),
-            records[0].cell(index).unwrap(),
-        );
-        assert_eq!(row, record);
+        let value = rows[0]
+            .try_get_unchecked::<Option<&[u8]>, _>(index)
+            .unwrap();
+        assert_eq!(records[0].cell(index).unwrap().1, value);
+        assert_eq!(Record::of(&rows[0]).cell(index).unwrap().1, value);
     }
     assert_eq!(records[1].cell(0usize).unwrap().1, Some(&b"ab"[..]));
     assert_eq!(
@@ -27,7 +28,6 @@ async fn a_record_keeps_the_rows_values_and_types() {
     assert!(records[0].cell(3usize).is_err());
     let missing = records[0].cell("absent").unwrap_err().to_string();
     assert!(missing.contains("\"absent\""), "{missing}");
-    assert!(rows[0].cell("absent").is_err());
     let columns: usize = ["word", "nothing", "n"]
         .iter()
         .map(|n| n.len())

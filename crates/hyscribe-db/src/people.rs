@@ -7,9 +7,9 @@ use hyscribe_model::{
 };
 
 use crate::dialect::Dialect;
+use crate::record::Record;
 use crate::{
-    Bind, Cells, Columns, Db, DbError, Engine, Sql, comment, db_error, like, list, select_comments,
-    user,
+    Bind, Columns, Db, DbError, Engine, Sql, comment, db_error, like, list, select_comments, user,
 };
 
 /// `values` as text binds.
@@ -109,7 +109,7 @@ pub(crate) fn user_column(order: UserOrder) -> Option<&'static str> {
 }
 
 /// A comment with the columns the REST API reads.
-pub(crate) fn comment_row(row: &impl Cells) -> Result<CommentRow, DbError> {
+pub(crate) fn comment_row(row: &Record) -> Result<CommentRow, DbError> {
     comment(row).and_then(|comment| {
         let mut c = Columns::new(row);
         let approved = c.text("comment_approved");

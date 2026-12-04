@@ -21,6 +21,8 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 ring = { version = "0.17.14", default-features = false }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio"] }
+# One write-then-read check at a time holds a site's cache on (ADR 0026).
+tokio = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

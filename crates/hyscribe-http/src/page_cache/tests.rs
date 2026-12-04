@@ -1,0 +1,628 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The page cache's key, entries and serving, over a stand in route.
+
+use super::*;
+use axum::Router;
+use axum::body::Body;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tower::ServiceExt;
+
+/// A page cache in check mode for `site`'s test router, in a folder of its own.
+pub(crate) fn checking(site: &crate::Site) -> Arc<PageCache> {
+    let dir = tempfile::tempdir().unwrap().keep();
+    let cache = PageCache::open(&dir, &site.home, 600, 1 << 30).unwrap();
+    Arc::new(cache.checking())
+}
+
+fn uri(text: &str) -> Uri {
+    text.parse().unwrap()
+}
+
+fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+    let mut map = HeaderMap::new();
+    for (name, value) in pairs {
+        map.append(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(value).unwrap(),
+        );
+    }
+    map
+}
+
+fn key_of(target: &str, pairs: &[(&str, &str)]) -> Option<Key> {
+    key(
+        "http://site.test",
+        &Method::GET,
+        &uri(target),
+        &headers(pairs),
+    )
+}
+
+/// Only visitors' plain requests for content have a key.
+#[test]
+fn only_visitors_plain_requests_are_keyed() {
+    assert!(key_of("/", &[]).is_some());
+    let head = key(
+        "http://site.test",
+        &Method::HEAD,
+        &uri("/"),
+        &HeaderMap::new(),
+    );
+    assert_eq!(head, key_of("/", &[]));
+    for method in [Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS] {
+        assert_eq!(key("h", &method, &uri("/"), &HeaderMap::new()), None);
+    }
+    for cookie in [
+        "wordpress_logged_in_abc=x",
+        "wordpress_sec_abc=x",
+        "wordpress_test_cookie=WP",
+        "wp-postpass_abc=x",
+        "wp-settings-1=x",
+        "wp_lang=fr",
+        "comment_author_abc=Ann",
+        "_ga=1; comment_author_email_abc=a@b.test",
+        " wordpress_abc=x",
+    ] {
+        assert_eq!(key_of("/", &[("cookie", cookie)]), None, "{cookie}");
+    }
+    assert_eq!(
+        key_of("/", &[("cookie", "_ga=1; theme=dark")]),
+        key_of("/", &[])
+    );
+    for name in [
+        "if-modified-since",
+        "if-none-match",
+        "if-match",
+        "if-unmodified-since",
+        "if-range",
+        "range",
+        "authorization",
+    ] {
+        assert_eq!(key_of("/", &[(name, "x")]), None, "{name}");
+    }
+}
+
+/// Query arguments outside the content selecting vars are never cached.
+#[test]
+fn only_content_query_vars_are_keyed() {
+    for target in [
+        "/?p=1",
+        "/?page_id=2&cpage=1",
+        "/?cat=1&paged=2",
+        "/?feed=rss2",
+        "/?sitemap=posts&sitemap-subtype=post&paged=1",
+        "/?m=202601&year=2026&monthnum=1&day=1&w=1",
+        "/?name=a&pagename=b&category_name=c&author=1&author_name=d",
+        "/?attachment=a&attachment_id=1&post_type=post&taxonomy=t&term=x",
+        "/?embed=true&page=2&tag=t&sitemap-stylesheet=index",
+    ] {
+        assert!(key_of(target, &[]).is_some(), "{target}");
+    }
+    for target in [
+        "/?s=hello",
+        "/?p=1&preview=true",
+        "/?preview_id=1&preview_nonce=abc",
+        "/?_wpnonce=abc",
+        "/?replytocom=1",
+        "/?unapproved=1&moderation-hash=x",
+        "/?rest_route=/wp/v2/posts",
+        "/?error=404",
+        "/?p[]=1",
+        "/?P=1",
+        "/?p=1&",
+        "/?utm_source=x",
+    ] {
+        assert_eq!(key_of(target, &[]), None, "{target}");
+    }
+}
+
+/// The key is the home, path and raw query only: headers the client sets
+/// cannot reach it, and each part tells entries apart.
+#[test]
+fn the_key_is_home_path_and_query() {
+    let plain = key_of("/a/", &[]);
+    for pairs in [
+        &[("host", "evil.test")][..],
+        &[("x-forwarded-host", "evil.test")],
+        &[("x-forwarded-proto", "https")],
+        &[("x-forwarded-for", "10.0.0.1")],
+        &[("user-agent", "bot"), ("accept-encoding", "gzip")],
+    ] {
+        assert_eq!(key_of("/a/", pairs), plain);
+    }
+    assert_eq!(key_of("http://evil.test/a/", &[]), plain);
+    let other_home = key(
+        "http://other.test",
+        &Method::GET,
+        &uri("/a/"),
+        &HeaderMap::new(),
+    );
+    assert_ne!(other_home, plain);
+    assert_ne!(key_of("/a/?", &[]), plain);
+    assert_ne!(key_of("/a", &[]), plain);
+    assert_ne!(key_of("/?p=1&page=2", &[]), key_of("/?page=2&p=1", &[]));
+}
+
+/// A key's file is two folders deep in hex, whatever the request.
+#[test]
+fn file_names_are_hashes() {
+    let path = key_of("/../../etc/passwd", &[]).unwrap().relative_path();
+    let parts: Vec<String> = path.iter().map(|p| p.to_string_lossy().into()).collect();
+    assert_eq!(parts.len(), 2);
+    assert_eq!((parts[0].len(), parts[1].len()), (2, 62));
+    assert!(parts.concat().bytes().all(|b| b.is_ascii_hexdigit()));
+}
+
+#[test]
+fn gzip_is_taken_as_accept_encoding_says() {
+    let takes = |value: &str| accepts_gzip(&headers(&[("accept-encoding", value)]));
+    for value in [
+        "gzip",
+        "GZip",
+        "br, gzip;q=0.5",
+        "*",
+        "deflate, *;q=1",
+        "gzip; q=1.0",
+    ] {
+        assert!(takes(value), "{value}");
+    }
+    for value in [
+        "br",
+        "gzip;q=0",
+        "gzip;q=0.000",
+        "*;q=0",
+        "gzip;q=0, *",
+        "gzip;q=x",
+        "",
+    ] {
+        assert!(!takes(value), "{value}");
+    }
+    assert!(!accepts_gzip(&HeaderMap::new()));
+    let invalid = HeaderValue::from_bytes(b"\xffgzip").unwrap();
+    let mut map = HeaderMap::new();
+    map.insert(header::ACCEPT_ENCODING, invalid);
+    assert!(!accepts_gzip(&map));
+}
+
+fn entry() -> Entry {
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "text/html; charset=UTF-8")
+        .header("link", "<http://site.test/>; rel=shortlink")
+        .header(
+            "link",
+            "<http://site.test/wp-json/>; rel=\"https://api.w.org/\"",
+        )
+        .body(())
+        .unwrap();
+    Entry::new(7, &response.into_parts().0, b"<p>Hello</p>".repeat(100))
+}
+
+/// An entry reads back as written; anything else is none.
+#[test]
+fn entries_read_back_whole_or_not_at_all() {
+    let entry = entry();
+    let bytes = entry.encode();
+    assert_eq!(Entry::decode(&bytes), Some(entry));
+    for end in 0..bytes.len() {
+        assert_eq!(Entry::decode(&bytes[..end]), None, "{end}");
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert_eq!(Entry::decode(&longer), None);
+    let mut status = bytes.clone();
+    status[14..16].copy_from_slice(&1000u16.to_be_bytes());
+    assert_eq!(Entry::decode(&status), None);
+    let named = bytes.iter().position(|&b| b == b'c').unwrap();
+    let mut name = bytes.clone();
+    name[named] = b' ';
+    assert_eq!(Entry::decode(&name), None);
+    let valued = bytes.windows(4).position(|w| w == b"text").unwrap();
+    let mut value = bytes;
+    value[valued] = b'\n';
+    assert_eq!(Entry::decode(&value), None);
+}
+
+/// The gzip copy inflates to the body, with its check and length.
+#[test]
+fn the_gzip_copy_is_the_body() {
+    let entry = entry();
+    let (head, rest) = entry.gzip.split_at(10);
+    assert_eq!(head, [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]);
+    let (deflated, tail) = rest.split_at(rest.len() - 8);
+    let inflated = miniz_oxide::inflate::decompress_to_vec(deflated).unwrap();
+    assert_eq!(inflated, entry.body);
+    assert_eq!(tail[..4], crc32fast::hash(&entry.body).to_le_bytes());
+    assert_eq!(tail[4..], (entry.body.len() as u32).to_le_bytes());
+    assert!(entry.gzip.len() < entry.body.len());
+}
+
+/// What the stand in route answers: its body, a status, extra headers and
+/// whether it is marked cacheable.
+#[derive(Clone)]
+struct Answer {
+    status: StatusCode,
+    marked: bool,
+    headers: Vec<(&'static str, &'static str)>,
+    body: Vec<u8>,
+    delay: Duration,
+}
+
+impl Default for Answer {
+    fn default() -> Answer {
+        Answer {
+            status: StatusCode::OK,
+            marked: true,
+            headers: vec![("content-type", "text/html; charset=UTF-8")],
+            body: b"<html>page</html>".to_vec(),
+            delay: Duration::ZERO,
+        }
+    }
+}
+
+/// A route answering `answer` and counting its renders, behind `cache`.
+fn app(cache: &Arc<PageCache>, answer: Answer, renders: &Arc<AtomicUsize>) -> Router {
+    let renders = Arc::clone(renders);
+    let route = move || {
+        let (answer, renders) = (answer.clone(), Arc::clone(&renders));
+        async move {
+            renders.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(answer.delay).await;
+            let mut response = Response::new(Body::from(answer.body));
+            *response.status_mut() = answer.status;
+            for (name, value) in answer.headers {
+                response
+                    .headers_mut()
+                    .append(name, HeaderValue::from_static(value));
+            }
+            if answer.marked {
+                response.extensions_mut().insert(Cacheable);
+            }
+            response
+        }
+    };
+    let routes = Router::new().fallback(route);
+    routes.layer(axum::middleware::from_fn_with_state(
+        Arc::clone(cache),
+        serve,
+    ))
+}
+
+fn cache_in(dir: &Path, ttl: u32, max: u64) -> Arc<PageCache> {
+    Arc::new(PageCache::open(dir, "http://site.test", ttl, max).unwrap())
+}
+
+struct Got {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+async fn get(app: &Router, method: &str, target: &str, pairs: &[(&str, &str)]) -> Got {
+    let mut asked = axum::http::Request::builder().method(method).uri(target);
+    for (name, value) in pairs {
+        asked = asked.header(*name, *value);
+    }
+    let response = app.clone().oneshot(asked.body(Body::empty()).unwrap());
+    let response = response.await.unwrap();
+    let (parts, body) = response.into_parts();
+    let body = axum::body::to_bytes(body, usize::MAX)
+        .await
+        .unwrap()
+        .to_vec();
+    Got {
+        status: parts.status,
+        headers: parts.headers,
+        body,
+    }
+}
+
+fn same(a: &Got, b: &Got) {
+    assert_eq!(
+        (a.status, &a.headers, &a.body),
+        (b.status, &b.headers, &b.body)
+    );
+}
+
+/// A hit is the miss's response, without rendering again; `HEAD` is
+/// answered from the entry but never fills one.
+#[tokio::test]
+async fn a_hit_is_the_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    let head = get(&app, "HEAD", "/", &[]).await;
+    assert_eq!(
+        (head.status, renders.load(Ordering::SeqCst)),
+        (StatusCode::OK, 1)
+    );
+    assert_eq!(cache.held().0, 0);
+    let miss = get(&app, "GET", "/", &[]).await;
+    let hit = get(&app, "GET", "/", &[]).await;
+    same(&miss, &hit);
+    assert_eq!(miss.body, b"<html>page</html>");
+    let head = get(&app, "HEAD", "/", &[]).await;
+    assert_eq!((head.status, &head.headers), (miss.status, &miss.headers));
+    assert!(head.body.is_empty());
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    assert_eq!(cache.held().0, 1);
+    let zipped = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
+    assert_eq!(zipped.headers["content-encoding"], "gzip");
+    assert_eq!(zipped.headers["vary"], "Accept-Encoding");
+    let deflated = &zipped.body[10..zipped.body.len() - 8];
+    assert_eq!(
+        miniz_oxide::inflate::decompress_to_vec(deflated).unwrap(),
+        miss.body
+    );
+    let other = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
+    let again = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
+    same(&other, &again);
+    assert_eq!(renders.load(Ordering::SeqCst), 3);
+}
+
+/// What the route did not mark, or answered other than a plain 200 without
+/// cookies or private caching, is passed on untouched and not stored.
+#[tokio::test]
+async fn unmarked_and_private_answers_are_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let plain = Answer::default();
+    let answers = [
+        Answer {
+            marked: false,
+            ..plain.clone()
+        },
+        Answer {
+            status: StatusCode::NOT_FOUND,
+            ..plain.clone()
+        },
+        Answer {
+            status: StatusCode::MOVED_PERMANENTLY,
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("set-cookie", "a=b")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("cache-control", "no-cache, must-revalidate, max-age=0")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("cache-control", "Private")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("cache-control", "no-store")],
+            ..plain.clone()
+        },
+        Answer {
+            body: vec![b'x'; MAX_ENTRY],
+            ..plain.clone()
+        },
+    ];
+    for answer in answers {
+        let renders = Arc::new(AtomicUsize::new(0));
+        let app = app(&cache, answer.clone(), &renders);
+        let first = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
+        let second = get(&app, "GET", "/", &[("accept-encoding", "gzip")]).await;
+        same(&first, &second);
+        assert_eq!((first.status, first.body), (answer.status, answer.body));
+        assert!(!first.headers.contains_key("content-encoding"));
+        assert_eq!(renders.load(Ordering::SeqCst), 2);
+        assert_eq!(cache.held(), (0, 0));
+    }
+}
+
+/// Requests the key refuses go straight to the route.
+#[tokio::test]
+async fn refused_requests_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    for _ in 0..2 {
+        get(&app, "GET", "/?s=x", &[]).await;
+        get(&app, "GET", "/", &[("cookie", "wordpress_logged_in_x=y")]).await;
+        get(&app, "POST", "/", &[]).await;
+    }
+    assert_eq!(renders.load(Ordering::SeqCst), 6);
+    assert_eq!(cache.held().0, 0);
+}
+
+/// Concurrent misses of one key render once; the others are served its entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_fill_per_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let slow = Answer {
+        delay: Duration::from_millis(300),
+        ..Answer::default()
+    };
+    let app = app(&cache, slow, &renders);
+    let asked = (0..16).map(|_| {
+        let app = app.clone();
+        tokio::spawn(async move { get(&app, "GET", "/", &[]).await })
+    });
+    let answers: Vec<Got> = futures_join(asked).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 1);
+    for answer in &answers {
+        same(answer, &answers[0]);
+    }
+    let unmarked = Answer {
+        marked: false,
+        delay: Duration::from_millis(200),
+        ..Answer::default()
+    };
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = super::tests::app(&cache, unmarked, &renders);
+    let asked = (0..4).map(|_| {
+        let app = app.clone();
+        tokio::spawn(async move { get(&app, "GET", "/?p=2", &[]).await })
+    });
+    futures_join(asked).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 4);
+}
+
+async fn futures_join(tasks: impl Iterator<Item = tokio::task::JoinHandle<Got>>) -> Vec<Got> {
+    let mut got = Vec::new();
+    for task in tasks.collect::<Vec<_>>() {
+        got.push(task.await.unwrap());
+    }
+    got
+}
+
+/// A purge empties the cache, and a fill begun before it stores nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_purge_wins_over_a_fill_under_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(cache.held().0, 1);
+    cache.purge();
+    assert_eq!(cache.held(), (0, 0));
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    let slow = Answer {
+        delay: Duration::from_millis(300),
+        ..Answer::default()
+    };
+    let app = super::tests::app(&cache, slow, &renders);
+    let filling = tokio::spawn(async move { get(&app, "GET", "/?p=3", &[]).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cache.purge();
+    let answer = filling.await.unwrap();
+    assert_eq!(answer.body, b"<html>page</html>");
+    assert_eq!(cache.held(), (0, 0));
+}
+
+/// Another process's purge marker empties the cache, within a second.
+#[tokio::test]
+async fn another_process_purges_through_the_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    purge_from_outside(dir.path()).unwrap();
+    assert!(!dir.path().join("pages").exists());
+    cache.lock().marker.1 = None;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    std::fs::write(dir.path().join("pages.purge"), "again").unwrap();
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(
+        renders.load(Ordering::SeqCst),
+        2,
+        "seen at most once a second"
+    );
+    cache.lock().marker.1 = None;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 3);
+    let blocked = dir.path().join("file");
+    std::fs::write(&blocked, "").unwrap();
+    assert!(purge_from_outside(&blocked).is_err());
+}
+
+/// Entries past the time to live, gone from disk or damaged are misses.
+#[tokio::test]
+async fn stale_missing_and_damaged_entries_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let renders = Arc::new(AtomicUsize::new(0));
+    let stale = cache_in(dir.path(), 0, 1 << 20);
+    let app = app(&stale, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let app = super::tests::app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    let file = dir
+        .path()
+        .join("pages")
+        .join(key_of("/", &[]).unwrap().relative_path());
+    std::fs::write(&file, b"HSPC1\n").unwrap();
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(cache.held().0, 1, "refilled after the damaged entry");
+    std::fs::remove_file(&file).unwrap();
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 5);
+}
+
+/// The entries stay within `PAGE_CACHE_MAX_SIZE`, the least recently used
+/// leaving first.
+#[tokio::test]
+async fn eviction_keeps_the_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let size = entry_size();
+    let cache = cache_in(dir.path(), 600, size * 3);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    for p in 1..=3 {
+        get(&app, "GET", &format!("/?p={p}"), &[]).await;
+    }
+    get(&app, "GET", "/?p=1", &[]).await;
+    get(&app, "GET", "/?p=4", &[]).await;
+    assert!(cache.held().1 <= size * 3);
+    let counted = renders.load(Ordering::SeqCst);
+    get(&app, "GET", "/?p=1", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), counted, "kept as last used");
+    get(&app, "GET", "/?p=2", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), counted + 1, "evicted");
+    assert_eq!(cache.limits(), (600, size * 3));
+}
+
+fn entry_size() -> u64 {
+    let response = Response::builder()
+        .header("content-type", "text/html; charset=UTF-8")
+        .body(())
+        .unwrap();
+    let body = Answer::default().body;
+    Entry::new(0, &response.into_parts().0, body).encode().len() as u64
+}
+
+/// Past the second's fills, or when the folder cannot be written, the
+/// answer is served as rendered and nothing is stored.
+#[tokio::test]
+async fn unstored_fills_serve_the_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    cache.lock().fills = (now(), FILLS_PER_SECOND);
+    let first = get(&app, "GET", "/", &[]).await;
+    assert_eq!(first.body, b"<html>page</html>");
+    assert_eq!(cache.held().0, 0);
+    cache.lock().fills = (0, FILLS_PER_SECOND);
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(cache.held().0, 1);
+    std::fs::remove_dir_all(dir.path().join("pages")).unwrap();
+    std::fs::write(dir.path().join("pages"), "").unwrap();
+    let blocked = get(&app, "GET", "/", &[]).await;
+    assert_eq!(blocked.body, b"<html>page</html>");
+    assert_eq!(cache.held().0, 0, "the hit's file was gone too");
+}
+
+/// The cache folder is emptied when the cache opens, and must be a folder.
+#[test]
+fn opening_empties_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("pages/ab");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("cd"), "old").unwrap();
+    cache_in(dir.path(), 600, 1);
+    assert!(!old.exists() && dir.path().join("pages").is_dir());
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    assert!(PageCache::open(&file, "h", 1, 1).is_err());
+    std::fs::create_dir(dir.path().join("x")).unwrap();
+    std::fs::write(dir.path().join("x/pages"), "").unwrap();
+    assert!(PageCache::open(&dir.path().join("x"), "h", 1, 1).is_err());
+}

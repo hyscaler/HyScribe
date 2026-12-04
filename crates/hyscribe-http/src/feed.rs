@@ -38,6 +38,13 @@ pub(crate) struct Feed {
     not_found: bool,
 }
 
+impl Feed {
+    /// A comment feed, which names commenters and is never cached (ADR 0027).
+    pub(crate) fn lists_comments(&self) -> bool {
+        self.comments.is_some()
+    }
+}
+
 /// A feed's format.
 #[derive(Clone, Copy)]
 pub(crate) enum Format {

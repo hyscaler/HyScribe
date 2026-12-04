@@ -342,3 +342,21 @@ async fn themes_that_do_not_exist_are_refused() {
     )
     .await;
 }
+
+/// A theme switch shows to the next read of the active theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_switch_shows_to_the_next_read() {
+    let saves = super::super::tests::Scratch::load().await;
+    let mut write = saves.writer.begin().await.unwrap();
+    base(&mut write).await;
+    write.commit().await.unwrap();
+    let active = async || saves.db.option("stylesheet").await.unwrap();
+    let get = "action=activate&stylesheet=twentytwentyfour";
+    let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
+    let site = &crate::admin::saves::tests::unread::Unread::default();
+    let (was, now) =
+        hyscribe_testkit::cache::through(&saves.db, active, saves.run((handler, site), (get, "")))
+            .await;
+    assert_eq!(now.as_deref(), Some(&b"twentytwentyfour"[..]));
+    assert_ne!(was, now);
+}

@@ -485,3 +485,28 @@ async fn unported_requests_write_nothing() {
         );
     }
 }
+
+/// A term added and one renamed show to the next read of the taxonomy.
+#[tokio::test(flavor = "multi_thread")]
+async fn term_saves_show_to_the_next_read() {
+    use hyscribe_testkit::cache::through;
+    let saves = super::super::tests::Scratch::load().await;
+    let site = &Unread::default();
+    let names = async || {
+        let terms = saves.db.taxonomy_terms("category").await.unwrap();
+        terms.into_iter().map(|term| term.name).collect::<Vec<_>>()
+    };
+    let add = "action=add-tag&screen=edit-category&taxonomy=category&post_type=post\
+        &tag-name=Added+here&slug=&parent=-1&description=";
+    let added = saves.run((handler("edit-tags", b"add-tag").unwrap(), site), ("", add));
+    let (was, now) = through(&saves.db, names, added).await;
+    assert_eq!((was.len(), now.len()), (1, 2));
+    let edit = "action=editedtag&tag_ID=1&taxonomy=category&name=Renamed&slug=uncategorized\
+        &parent=-1&description=";
+    let edited = saves.run(
+        (handler("edit-tags", b"editedtag").unwrap(), site),
+        ("", edit),
+    );
+    let (was, now) = through(&saves.db, names, edited).await;
+    assert!(was.contains(&b"Uncategorized".to_vec()) && now.contains(&b"Renamed".to_vec()));
+}

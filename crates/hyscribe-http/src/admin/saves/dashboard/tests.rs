@@ -157,3 +157,24 @@ async fn quick_drafts_follow_unfiltered_html() {
     let paragraph = "<!-- wp:paragraph --><script>x</script><!-- /wp:paragraph -->";
     assert_eq!(String::from_utf8(content).unwrap(), paragraph);
 }
+
+/// A quick draft's save shows to the next read of the post.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_draft_shows_to_the_next_read() {
+    let saves = super::super::tests::Scratch::load().await;
+    let mut write = saves.writer.begin().await.unwrap();
+    let id = drafted(&mut write).await.unwrap();
+    write.commit().await.unwrap();
+    let post = async || saves.db.post(id).await.unwrap().unwrap();
+    let query = format!(
+        "action=post-quickdraft-save&post_ID={id}&post_type=post&post_title=A+quick+draft&content=Text"
+    );
+    let site = Unread::default();
+    let save = saves.run((quickdraft_save, &site), ("", &query));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, post, save).await;
+    assert_eq!(
+        (was.status.as_str(), now.status.as_str()),
+        ("auto-draft", "draft")
+    );
+    assert_eq!(now.title, b"A quick draft");
+}

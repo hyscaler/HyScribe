@@ -567,3 +567,84 @@ fn statement_checks_hold_for_hostile_text() {
         }
     }
 }
+
+/// A quoted `{prefix}capabilities` is text, not a table: the statement is
+/// kept under the one table it names. An extension's own table, whatever
+/// else the statement names, is never kept.
+#[tokio::test]
+async fn quoted_text_is_no_table_and_an_extension_s_table_is_never_kept() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, _writer) = saves(on(1 << 20)).await;
+    let caps = "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = '{prefix}capabilities'";
+    assert_eq!(
+        readable(caps, &[]),
+        Some(Tables::NONE.with(Table::Usermeta))
+    );
+    let own = "SELECT ID FROM {prefix}posts p JOIN {prefix}ext_items e ON e.id = p.ID";
+    assert_eq!(readable(own, &[]), None);
+    let kept = || async {
+        db.all(crate::Sql::new(
+            "SELECT meta_value FROM {prefix}usermeta WHERE meta_key = '{prefix}capabilities'",
+        ))
+        .await
+        .unwrap()
+        .len()
+    };
+    let hits = db.cache_stats().hits;
+    assert_eq!((kept().await, kept().await), (1, 1));
+    assert_eq!(db.cache_stats().hits, hits + 1);
+    hyscribe_testkit::writes::run_sql(
+        &saves_config(),
+        "CREATE TABLE wp_ext_items (id bigint unsigned NOT NULL, PRIMARY KEY (id))".into(),
+    )
+    .await
+    .unwrap();
+    let items = || async {
+        db.all(crate::Sql::new("SELECT id FROM {prefix}ext_items"))
+            .await
+            .unwrap()
+            .len()
+    };
+    let before = db.cache_stats();
+    assert_eq!((items().await, items().await), (0, 0));
+    let after = db.cache_stats();
+    assert_eq!(after.refused, before.refused + 2);
+    assert_eq!((after.hits, after.entries), (before.hits, before.entries));
+    let drop = "DROP TABLE wp_ext_items".to_string();
+    hyscribe_testkit::writes::run_sql(&saves_config(), drop)
+        .await
+        .unwrap();
+}
+
+/// A table that is missing is an error each time it is read, before and
+/// after the installer creates other tables, and once it is created it
+/// reads and is kept.
+#[tokio::test]
+async fn a_missing_table_errors_until_it_is_created() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let (db, _writer) = saves(on(1 << 20)).await;
+    let links = || async {
+        db.all(crate::Sql::new("SELECT link_id FROM {prefix}links"))
+            .await
+    };
+    let missing = || async {
+        db.all(crate::Sql::new("SELECT id FROM {prefix}ext_missing"))
+            .await
+    };
+    assert!(links().await.is_ok() && links().await.is_ok());
+    let drop = "DROP TABLE wp_links".to_string();
+    hyscribe_testkit::writes::run_sql(&saves_config(), drop)
+        .await
+        .unwrap();
+    // This site is the test's own, apart from the one `run_sql` empties.
+    db.flush();
+    assert!(links().await.is_err() && missing().await.is_err());
+    let mut installer = crate::Installer::open(&saves_config()).await.unwrap();
+    let table = "CREATE TABLE `{prefix}links` (`link_id` bigint(20) unsigned NOT NULL \
+                 AUTO_INCREMENT, PRIMARY KEY (`link_id`)) ENGINE=InnoDB;";
+    installer.create(table).await.unwrap();
+    assert!(missing().await.is_err() && missing().await.is_err());
+    let hits = db.cache_stats().hits;
+    assert!(links().await.unwrap().is_empty() && links().await.unwrap().is_empty());
+    assert_eq!(db.cache_stats().hits, hits + 1);
+}

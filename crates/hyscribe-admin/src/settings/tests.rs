@@ -207,6 +207,8 @@ fn pages_after_saves_are_php_s() {
             "options-dismiss" => ("default", "general", "?updated=true"),
             "options-general-email" => ("o5email", "general", "?settings-updated=true"),
             "options-privacy" => ("o5failed", "privacy", "?settings-updated=true"),
+            // `show_on_front` other than page is saved as posts.
+            "options-reading-other" => ("o5saved", "reading", "?settings-updated=true"),
             "options-permalink" => ("o5permalink", "permalink", "?settings-updated=true"),
             "options-permalink-error" => ("o5structure", "permalink", "?settings-updated=true"),
             other => (
@@ -245,7 +247,7 @@ fn pages_after_saves_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(pages, 11);
+    assert_eq!(pages, 12);
     let site = Role("o5expired:administrator");
     let path = "/hs-admin/options-writing?settings-updated=true";
     let Answer::Page(page) = writing(&site, &request(SITE, path, &BROWSER)) else {

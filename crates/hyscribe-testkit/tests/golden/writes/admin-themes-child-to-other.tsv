@@ -1,13 +1,13 @@
 # The rows PHP WordPress writes for the action admin-themes-child-to-other (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-04 02:55:55 to 2026-12-04 02:55:55 UTC.
-# %wp_options:1% is 386.
-# %wp_options:2% is 387.
-# %wp_options:3% is 388.
-# %wp_options:4% is 389.
-# %wp_options:5% is 390.
-# %wp_options:6% is 391.
-# %wp_options:7% is 392.
-# %wp_options:8% is 393.
+# %now% and %unix% stand for times from 2026-11-20 19:11:34 to 2026-11-20 19:11:34 UTC.
+# %wp_options:1% is 150.
+# %wp_options:2% is 151.
+# %wp_options:3% is 152.
+# %wp_options:4% is 153.
+# %wp_options:5% is 154.
+# %wp_options:6% is 155.
+# %wp_options:7% is 156.
+# %wp_options:8% is 157.
 wp_options	current_theme	~	option_value	HyScribe Fixture Child	Twenty Twenty-Four
 wp_options	stylesheet	~	option_value	hyscribe-fixture-child	twentytwentyfour
 wp_options	template	~	option_value	twentytwentyfive	twentytwentyfour

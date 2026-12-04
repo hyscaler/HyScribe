@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action upload-async-rtf (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-19 00:44:49 to 2026-11-19 00:44:49 UTC.
-# %wp_posts:1% is 11.
-# %wp_postmeta:1% is 15.
-# %wp_postmeta:2% is 16.
+# %now% and %unix% stand for times from 2026-12-04 02:56:08 to 2026-12-04 02:56:08 UTC.
+# %wp_posts:1% is 10077.
+# %wp_postmeta:1% is 10862.
+# %wp_postmeta:2% is 10863.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	+	meta_value	%ym%/sample.rtf

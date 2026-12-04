@@ -81,7 +81,7 @@ Answer `new` to the path question (the terminal), or tick "This is a new site" a
 ? Site address, where visitors will open it [http://127.0.0.1:8080]:
 ? The site's uploads folder (empty for hyscribe/uploads):
   Keys and salts: 0 copied, 8 generated
-  Installed WordPress 7.1.3's 12 tables and first content in example_wp
+  Installed WordPress 7.1.5's 12 tables and first content in example_wp
   Connected to example_wp on localhost:3306, db_version 61833
 ```
 

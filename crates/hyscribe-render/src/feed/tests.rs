@@ -106,15 +106,15 @@ fn with_hyscribe(feed: &[u8]) -> String {
     String::from_utf8(feed.to_vec())
         .unwrap()
         .replace(
-            "https://wordpress.org/?v=7.1.3",
+            "https://wordpress.org/?v=7.1.5",
             &format!("{repository}?v={version}"),
         )
         .replace(
-            "<generator uri=\"https://wordpress.org/\" version=\"7.1.3\">WordPress</generator>",
+            "<generator uri=\"https://wordpress.org/\" version=\"7.1.5\">WordPress</generator>",
             &format!("<generator uri=\"{repository}\" version=\"{version}\">HyScribe</generator>"),
         )
         .replace(
-            "<!-- generator=\"WordPress/7.1.3\" -->",
+            "<!-- generator=\"WordPress/7.1.5\" -->",
             &format!("<!-- generator=\"HyScribe/{version}\" -->"),
         )
 }

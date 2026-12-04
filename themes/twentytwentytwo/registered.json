@@ -855,21 +855,21 @@
         }
     ],
     "template_files": [
-        "archive",
-        "404",
-        "page-no-separators",
-        "search",
-        "index",
         "single",
-        "page-large-header",
-        "blank",
         "single-no-separators",
+        "search",
         "page",
-        "home"
+        "page-no-separators",
+        "page-large-header",
+        "index",
+        "home",
+        "blank",
+        "archive",
+        "404"
     ],
     "part_files": [
-        "header-small-dark",
         "header",
+        "header-small-dark",
         "header-large-dark",
         "footer"
     ],
@@ -917,27 +917,6 @@
                 "icon": "footer"
             },
             {
-                "name": "instance_header-small-dark",
-                "title": "Header (Dark, small)",
-                "description": "1",
-                "attributes": {
-                    "slug": "header-small-dark",
-                    "theme": "twentytwentytwo",
-                    "area": "header"
-                },
-                "scope": [
-                    "inserter"
-                ],
-                "icon": "header",
-                "example": {
-                    "attributes": {
-                        "slug": "header-small-dark",
-                        "theme": "twentytwentytwo",
-                        "area": "header"
-                    }
-                }
-            },
-            {
                 "name": "instance_header",
                 "title": "Header",
                 "description": "1",
@@ -953,6 +932,27 @@
                 "example": {
                     "attributes": {
                         "slug": "header",
+                        "theme": "twentytwentytwo",
+                        "area": "header"
+                    }
+                }
+            },
+            {
+                "name": "instance_header-small-dark",
+                "title": "Header (Dark, small)",
+                "description": "1",
+                "attributes": {
+                    "slug": "header-small-dark",
+                    "theme": "twentytwentytwo",
+                    "area": "header"
+                },
+                "scope": [
+                    "inserter"
+                ],
+                "icon": "header",
+                "example": {
+                    "attributes": {
+                        "slug": "header-small-dark",
                         "theme": "twentytwentytwo",
                         "area": "header"
                     }

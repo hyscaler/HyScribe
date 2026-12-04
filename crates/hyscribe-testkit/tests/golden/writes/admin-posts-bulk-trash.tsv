@@ -1,25 +1,25 @@
 # The rows PHP WordPress writes for the action admin-posts-bulk-trash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:58:39 to 2026-11-15 09:58:40 UTC.
-# %wp_posts:1% is 8.
-# %wp_postmeta:1% is 15.
-# %wp_postmeta:2% is 16.
-# %wp_postmeta:3% is 17.
-# %wp_postmeta:4% is 18.
-# %wp_users:1% is 2.
-# %wp_usermeta:1% is 17.
-# %wp_usermeta:2% is 18.
-# %wp_usermeta:3% is 19.
-# %wp_usermeta:4% is 20.
-# %wp_usermeta:5% is 21.
-# %wp_usermeta:6% is 22.
-# %wp_usermeta:7% is 23.
-# %wp_usermeta:8% is 24.
-# %wp_usermeta:9% is 25.
-# %wp_usermeta:10% is 26.
-# %wp_usermeta:11% is 27.
-# %wp_usermeta:12% is 28.
-# %wp_usermeta:13% is 29.
-# %wp_usermeta:14% is 30.
+# %now% and %unix% stand for times from 2026-12-04 02:55:30 to 2026-12-04 02:55:30 UTC.
+# %wp_posts:1% is 9850.
+# %wp_postmeta:1% is 10547.
+# %wp_postmeta:2% is 10548.
+# %wp_postmeta:3% is 10549.
+# %wp_postmeta:4% is 10550.
+# %wp_users:1% is 21.
+# %wp_usermeta:1% is 807.
+# %wp_usermeta:2% is 808.
+# %wp_usermeta:3% is 809.
+# %wp_usermeta:4% is 810.
+# %wp_usermeta:5% is 811.
+# %wp_usermeta:6% is 812.
+# %wp_usermeta:7% is 813.
+# %wp_usermeta:8% is 814.
+# %wp_usermeta:9% is 815.
+# %wp_usermeta:10% is 816.
+# %wp_usermeta:11% is 817.
+# %wp_usermeta:12% is 818.
+# %wp_usermeta:13% is 819.
+# %wp_usermeta:14% is 820.
 wp_postmeta	%wp_postmeta:2%	+	meta_id	%wp_postmeta:2%
 wp_postmeta	%wp_postmeta:2%	+	meta_key	_wp_trash_meta_status
 wp_postmeta	%wp_postmeta:2%	+	meta_value	draft

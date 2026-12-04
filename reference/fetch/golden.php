@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Oracle for hyscribe-fetch: WordPress's wp_http_validate_url() and
-// WP_Http::make_absolute_url(), from a WordPress 7.1.3 tree, with the home
+// WP_Http::make_absolute_url(), from a WordPress 7.1.5 tree, with the home
 // http://example.org:8081, filters at their defaults and gethostbyname()
 // answered from the table below instead of DNS. Lines are
 //   validate<TAB>hex(url)<TAB>0|1

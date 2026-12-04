@@ -1,7 +1,7 @@
 # The rows PHP WordPress writes for the action delete-front-page-with-children (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:45:04 to 2026-11-14 19:45:04 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:34 to 2026-12-04 02:55:34 UTC.
 # %wp_posts:1% is 910.
-# %wp_posts:2% is 925.
+# %wp_posts:2% is 9894.
 wp_options	page_on_front	~	option_value	910	0
 wp_options	show_on_front	~	option_value	page	posts
 wp_posts	%wp_posts:1%	-	ID	%wp_posts:1%

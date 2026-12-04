@@ -1,13 +1,13 @@
 # The rows PHP WordPress writes for the action insert-reclaims-trashed-slug (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:06:11 to 2026-11-14 20:06:11 UTC.
-# %wp_posts:1% is 7.
-# %wp_posts:2% is 8.
-# %wp_postmeta:1% is 5.
-# %wp_postmeta:2% is 6.
-# %wp_postmeta:3% is 7.
-# %wp_postmeta:4% is 8.
-# %wp_postmeta:5% is 9.
-# %wp_options:1% is 131.
+# %now% and %unix% stand for times from 2026-12-04 02:55:33 to 2026-12-04 02:55:33 UTC.
+# %wp_posts:1% is 9882.
+# %wp_posts:2% is 9883.
+# %wp_postmeta:1% is 10614.
+# %wp_postmeta:2% is 10615.
+# %wp_postmeta:3% is 10616.
+# %wp_postmeta:4% is 10617.
+# %wp_postmeta:5% is 10618.
+# %wp_options:1% is 251.
 wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
 wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_desired_post_slug
 wp_postmeta	%wp_postmeta:3%	+	meta_value	taken

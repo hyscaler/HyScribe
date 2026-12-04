@@ -1541,8 +1541,8 @@
         }
     ],
     "template_files": [
-        "404",
-        "child-wide"
+        "child-wide",
+        "404"
     ],
     "part_files": [
         "footer",
@@ -1634,44 +1634,23 @@
                 }
             },
             {
-                "name": "instance_sidebar",
-                "title": "Sidebar",
+                "name": "instance_footer-columns",
+                "title": "Footer Columns",
                 "description": "1",
                 "attributes": {
-                    "slug": "sidebar",
+                    "slug": "footer-columns",
                     "theme": "hyscribe-fixture-child",
-                    "area": "uncategorized"
+                    "area": "footer"
                 },
                 "scope": [
                     "inserter"
                 ],
-                "icon": "layout",
+                "icon": "footer",
                 "example": {
                     "attributes": {
-                        "slug": "sidebar",
+                        "slug": "footer-columns",
                         "theme": "hyscribe-fixture-child",
-                        "area": "uncategorized"
-                    }
-                }
-            },
-            {
-                "name": "instance_header",
-                "title": "header",
-                "description": "1",
-                "attributes": {
-                    "slug": "header",
-                    "theme": "hyscribe-fixture-child",
-                    "area": "uncategorized"
-                },
-                "scope": [
-                    "inserter"
-                ],
-                "icon": "layout",
-                "example": {
-                    "attributes": {
-                        "slug": "header",
-                        "theme": "hyscribe-fixture-child",
-                        "area": "uncategorized"
+                        "area": "footer"
                     }
                 }
             },
@@ -1697,23 +1676,65 @@
                 }
             },
             {
-                "name": "instance_footer-columns",
-                "title": "Footer Columns",
+                "name": "instance_header-large-title",
+                "title": "Header with large title",
                 "description": "1",
                 "attributes": {
-                    "slug": "footer-columns",
+                    "slug": "header-large-title",
                     "theme": "hyscribe-fixture-child",
-                    "area": "footer"
+                    "area": "header"
                 },
                 "scope": [
                     "inserter"
                 ],
-                "icon": "footer",
+                "icon": "header",
                 "example": {
                     "attributes": {
-                        "slug": "footer-columns",
+                        "slug": "header-large-title",
                         "theme": "hyscribe-fixture-child",
-                        "area": "footer"
+                        "area": "header"
+                    }
+                }
+            },
+            {
+                "name": "instance_header",
+                "title": "header",
+                "description": "1",
+                "attributes": {
+                    "slug": "header",
+                    "theme": "hyscribe-fixture-child",
+                    "area": "uncategorized"
+                },
+                "scope": [
+                    "inserter"
+                ],
+                "icon": "layout",
+                "example": {
+                    "attributes": {
+                        "slug": "header",
+                        "theme": "hyscribe-fixture-child",
+                        "area": "uncategorized"
+                    }
+                }
+            },
+            {
+                "name": "instance_sidebar",
+                "title": "Sidebar",
+                "description": "1",
+                "attributes": {
+                    "slug": "sidebar",
+                    "theme": "hyscribe-fixture-child",
+                    "area": "uncategorized"
+                },
+                "scope": [
+                    "inserter"
+                ],
+                "icon": "layout",
+                "example": {
+                    "attributes": {
+                        "slug": "sidebar",
+                        "theme": "hyscribe-fixture-child",
+                        "area": "uncategorized"
                     }
                 }
             },
@@ -1733,27 +1754,6 @@
                 "example": {
                     "attributes": {
                         "slug": "vertical-header",
-                        "theme": "hyscribe-fixture-child",
-                        "area": "header"
-                    }
-                }
-            },
-            {
-                "name": "instance_header-large-title",
-                "title": "Header with large title",
-                "description": "1",
-                "attributes": {
-                    "slug": "header-large-title",
-                    "theme": "hyscribe-fixture-child",
-                    "area": "header"
-                },
-                "scope": [
-                    "inserter"
-                ],
-                "icon": "header",
-                "example": {
-                    "attributes": {
-                        "slug": "header-large-title",
                         "theme": "hyscribe-fixture-child",
                         "area": "header"
                     }

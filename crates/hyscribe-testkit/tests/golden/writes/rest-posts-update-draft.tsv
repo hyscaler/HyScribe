@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action rest-posts-update-draft (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 08:52:57 to 2026-11-16 08:52:57 UTC.
-# %wp_posts:1% is 9.
+# %now% and %unix% stand for times from 2026-12-04 02:55:41 to 2026-12-04 02:55:41 UTC.
+# %wp_posts:1% is 10018.
 wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	comment_count	0
 wp_posts	%wp_posts:1%	+	comment_status	closed

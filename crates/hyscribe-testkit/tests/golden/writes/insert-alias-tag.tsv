@@ -1,13 +1,13 @@
 # The rows PHP WordPress writes for the action insert-alias-tag (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:00:41 to 2026-11-14 20:00:41 UTC.
-# %wp_terms:1% is 21.
-# %wp_terms:2% is 22.
-# %wp_terms:3% is 23.
-# %wp_terms:4% is 24.
-# %wp_term_taxonomy:1% is 21.
-# %wp_term_taxonomy:2% is 22.
-# %wp_term_taxonomy:3% is 23.
-# %wp_term_taxonomy:4% is 24.
+# %now% and %unix% stand for times from 2026-12-04 02:55:52 to 2026-12-04 02:55:52 UTC.
+# %wp_terms:1% is 9669.
+# %wp_terms:2% is 9670.
+# %wp_terms:3% is 9671.
+# %wp_terms:4% is 9672.
+# %wp_term_taxonomy:1% is 9669.
+# %wp_term_taxonomy:2% is 9670.
+# %wp_term_taxonomy:3% is 9671.
+# %wp_term_taxonomy:4% is 9672.
 wp_term_taxonomy	%wp_term_taxonomy:2%	+	count	0
 wp_term_taxonomy	%wp_term_taxonomy:2%	+	description	
 wp_term_taxonomy	%wp_term_taxonomy:2%	+	parent	0

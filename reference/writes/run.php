@@ -226,7 +226,12 @@ require '/var/www/html/wp-load.php';
 			}
 		}
 	}
+	// An action that should write and wrote nothing fails the run; one
+	// marked 'nothing' records an empty golden.
 	if ( ! $lines ) {
+		if ( ! empty( $case['nothing'] ) ) {
+			exit( 0 );
+		}
 		fwrite( STDERR, "{$argv[1]} wrote nothing\n" );
 		exit( 1 );
 	}

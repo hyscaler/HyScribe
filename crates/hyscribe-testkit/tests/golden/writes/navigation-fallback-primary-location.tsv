@@ -1,28 +1,28 @@
 # The rows PHP WordPress writes for the action navigation-fallback-primary-location (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-19 10:05:53 to 2026-11-19 10:05:53 UTC.
-# %wp_posts:1% is 16.
-# %wp_posts:2% is 17.
-# %wp_posts:3% is 18.
-# %wp_postmeta:1% is 75.
-# %wp_postmeta:2% is 76.
-# %wp_postmeta:3% is 77.
-# %wp_postmeta:4% is 78.
-# %wp_postmeta:5% is 79.
-# %wp_postmeta:6% is 80.
-# %wp_postmeta:7% is 81.
-# %wp_postmeta:8% is 82.
-# %wp_postmeta:9% is 83.
-# %wp_postmeta:10% is 84.
-# %wp_postmeta:11% is 85.
-# %wp_postmeta:12% is 86.
-# %wp_postmeta:13% is 87.
-# %wp_postmeta:14% is 88.
-# %wp_postmeta:15% is 89.
-# %wp_postmeta:16% is 90.
-# %wp_terms:1% is 5.
-# %wp_terms:2% is 6.
-# %wp_term_taxonomy:1% is 5.
-# %wp_term_taxonomy:2% is 6.
+# %now% and %unix% stand for times from 2026-12-04 02:55:22 to 2026-12-04 02:55:22 UTC.
+# %wp_posts:1% is 9734.
+# %wp_posts:2% is 9735.
+# %wp_posts:3% is 9736.
+# %wp_postmeta:1% is 9922.
+# %wp_postmeta:2% is 9923.
+# %wp_postmeta:3% is 9924.
+# %wp_postmeta:4% is 9925.
+# %wp_postmeta:5% is 9926.
+# %wp_postmeta:6% is 9927.
+# %wp_postmeta:7% is 9928.
+# %wp_postmeta:8% is 9929.
+# %wp_postmeta:9% is 9930.
+# %wp_postmeta:10% is 9931.
+# %wp_postmeta:11% is 9932.
+# %wp_postmeta:12% is 9933.
+# %wp_postmeta:13% is 9934.
+# %wp_postmeta:14% is 9935.
+# %wp_postmeta:15% is 9936.
+# %wp_postmeta:16% is 9937.
+# %wp_terms:1% is 9609.
+# %wp_terms:2% is 9610.
+# %wp_term_taxonomy:1% is 9609.
+# %wp_term_taxonomy:2% is 9610.
 wp_posts	%wp_posts:3%	+	ID	%wp_posts:3%
 wp_posts	%wp_posts:3%	+	comment_count	0
 wp_posts	%wp_posts:3%	+	comment_status	closed

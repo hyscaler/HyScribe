@@ -1,13 +1,13 @@
 # The rows PHP WordPress writes for the action trash-sticky-post (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:45:04 to 2026-11-14 19:45:04 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:34 to 2026-12-04 02:55:34 UTC.
 # %wp_posts:1% is 930.
-# %wp_posts:2% is 931.
-# %wp_postmeta:1% is 53.
-# %wp_postmeta:2% is 54.
-# %wp_postmeta:3% is 55.
-# %wp_postmeta:4% is 56.
-# %wp_postmeta:5% is 57.
-# %wp_options:1% is 141.
+# %wp_posts:2% is 9895.
+# %wp_postmeta:1% is 10642.
+# %wp_postmeta:2% is 10643.
+# %wp_postmeta:3% is 10644.
+# %wp_postmeta:4% is 10645.
+# %wp_postmeta:5% is 10646.
+# %wp_options:1% is 257.
 wp_options	sticky_posts	~	option_value	a:1:{i:0;i:930;}	a:0:{}
 wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
 wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_trash_meta_status

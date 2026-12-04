@@ -1,7 +1,7 @@
 # The rows PHP WordPress writes for the action admin-user-settings-mode (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:49:39 to 2026-11-15 09:49:39 UTC.
-# %wp_usermeta:1% is 22.
-# %wp_usermeta:2% is 23.
+# %now% and %unix% stand for times from 2026-12-04 02:55:07 to 2026-12-04 02:55:07 UTC.
+# %wp_usermeta:1% is 195.
+# %wp_usermeta:2% is 196.
 wp_usermeta	%wp_usermeta:1%	+	meta_key	wp_user-settings
 wp_usermeta	%wp_usermeta:1%	+	meta_value	mfold=f&posts_list_mode=excerpt
 wp_usermeta	%wp_usermeta:1%	+	umeta_id	%wp_usermeta:1%

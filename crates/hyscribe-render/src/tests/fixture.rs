@@ -16,7 +16,7 @@ use crate::site::{Archive, Request, Site, Taxonomy};
 
 fn dump() -> &'static Dump {
     static DUMP: OnceLock<Dump> = OnceLock::new();
-    DUMP.get_or_init(|| default_install("7.1.3").unwrap())
+    DUMP.get_or_init(|| default_install(hyscribe_testkit::TEST_INSTALL).unwrap())
 }
 
 /// A fixture dump and the home URL it is seen from.

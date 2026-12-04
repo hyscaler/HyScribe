@@ -1,17 +1,17 @@
 # The rows PHP WordPress writes for the action upload-async-m4a-cover-again (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-24 22:57:11 to 2026-11-24 22:57:11 UTC.
-# %wp_posts:1% is 8.
-# %wp_posts:2% is 9.
-# %wp_posts:3% is 10.
-# %wp_postmeta:1% is 11.
-# %wp_postmeta:2% is 12.
-# %wp_postmeta:3% is 13.
-# %wp_postmeta:4% is 14.
-# %wp_postmeta:5% is 15.
-# %wp_postmeta:6% is 16.
-# %wp_postmeta:7% is 17.
-# %wp_postmeta:8% is 18.
-# %wp_postmeta:9% is 19.
+# %now% and %unix% stand for times from 2026-12-04 02:56:12 to 2026-12-04 02:56:12 UTC.
+# %wp_posts:1% is 10108.
+# %wp_posts:2% is 10109.
+# %wp_posts:3% is 10110.
+# %wp_postmeta:1% is 10934.
+# %wp_postmeta:2% is 10935.
+# %wp_postmeta:3% is 10936.
+# %wp_postmeta:4% is 10937.
+# %wp_postmeta:5% is 10938.
+# %wp_postmeta:6% is 10939.
+# %wp_postmeta:7% is 10940.
+# %wp_postmeta:8% is 10941.
+# %wp_postmeta:9% is 10942.
 wp_postmeta	%wp_postmeta:7%	+	meta_id	%wp_postmeta:7%
 wp_postmeta	%wp_postmeta:7%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:7%	+	meta_value	%ym%/covered-1.m4a

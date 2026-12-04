@@ -742,6 +742,16 @@ async fn the_editor_s_preloads_are_answered() {
         assert!(
             matches!(embedded, Preloaded::Kept(data, _) if data.get_str("_embedded").is_some())
         );
+        // The query reaches the request: `_fields` keeps the ID alone.
+        let fields = preload(
+            &rest,
+            (1, b"127.0.0.1:8081", now()),
+            "GET",
+            b"/wp/v2/posts/1?_fields=id",
+        );
+        assert!(
+            matches!(fields, Preloaded::Kept(data, _) if data.get_str("id").is_some() && data.get_str("title").is_none())
+        );
     })
     .await
     .unwrap();

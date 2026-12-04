@@ -1,10 +1,10 @@
 # The rows PHP WordPress writes for the action rest-posts-trash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 08:52:58 to 2026-11-16 08:52:58 UTC.
-# %wp_posts:1% is 11.
-# %wp_postmeta:1% is 9.
-# %wp_postmeta:2% is 10.
-# %wp_postmeta:3% is 11.
-# %wp_postmeta:4% is 12.
+# %now% and %unix% stand for times from 2026-12-04 02:55:41 to 2026-12-04 02:55:41 UTC.
+# %wp_posts:1% is 10020.
+# %wp_postmeta:1% is 10781.
+# %wp_postmeta:2% is 10782.
+# %wp_postmeta:3% is 10783.
+# %wp_postmeta:4% is 10784.
 wp_comments	1	~	comment_approved	1	post-trashed
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_trash_meta_status

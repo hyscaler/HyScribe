@@ -329,20 +329,20 @@
     "block_styles_support": false,
     "styles": [],
     "template_files": [
-        "archive",
         "404",
-        "blog-alternative",
-        "search",
-        "index",
-        "single",
+        "archive",
         "blank",
+        "blog-alternative",
+        "home",
+        "index",
         "page",
-        "home"
+        "search",
+        "single"
     ],
     "part_files": [
-        "header",
         "comments",
         "footer",
+        "header",
         "post-meta"
     ],
     "theme_features": [
@@ -387,27 +387,6 @@
                 "icon": "footer"
             },
             {
-                "name": "instance_header",
-                "title": "Header",
-                "description": "1",
-                "attributes": {
-                    "slug": "header",
-                    "theme": "twentytwentythree",
-                    "area": "header"
-                },
-                "scope": [
-                    "inserter"
-                ],
-                "icon": "header",
-                "example": {
-                    "attributes": {
-                        "slug": "header",
-                        "theme": "twentytwentythree",
-                        "area": "header"
-                    }
-                }
-            },
-            {
                 "name": "instance_comments",
                 "title": "Comments Template Part",
                 "description": "1",
@@ -446,6 +425,27 @@
                         "slug": "footer",
                         "theme": "twentytwentythree",
                         "area": "footer"
+                    }
+                }
+            },
+            {
+                "name": "instance_header",
+                "title": "Header",
+                "description": "1",
+                "attributes": {
+                    "slug": "header",
+                    "theme": "twentytwentythree",
+                    "area": "header"
+                },
+                "scope": [
+                    "inserter"
+                ],
+                "icon": "header",
+                "example": {
+                    "attributes": {
+                        "slug": "header",
+                        "theme": "twentytwentythree",
+                        "area": "header"
                     }
                 }
             },

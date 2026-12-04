@@ -1,10 +1,10 @@
 # The rows PHP WordPress writes for the action untrash-post-without-desired-slug (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:06:11 to 2026-11-14 20:06:11 UTC.
-# %wp_posts:1% is 9.
-# %wp_posts:2% is 10.
-# %wp_postmeta:1% is 10.
-# %wp_postmeta:2% is 11.
-# %wp_options:1% is 132.
+# %now% and %unix% stand for times from 2026-12-04 02:55:36 to 2026-12-04 02:55:36 UTC.
+# %wp_posts:1% is 9921.
+# %wp_posts:2% is 9922.
+# %wp_postmeta:1% is 10679.
+# %wp_postmeta:2% is 10680.
+# %wp_options:1% is 266.
 wp_posts	%wp_posts:1%	~	post_status	trash	draft
 wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
 wp_posts	%wp_posts:2%	+	comment_count	0

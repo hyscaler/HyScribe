@@ -1,35 +1,35 @@
 # The rows PHP WordPress writes for the action cron-scheduled-delete (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 08:27:22 to 2026-11-16 08:27:22 UTC.
-# %wp_posts:1% is 902.
-# %wp_posts:2% is 903.
-# %wp_posts:3% is 904.
-# %wp_posts:4% is 905.
-# %wp_posts:5% is 906.
-# %wp_postmeta:1% is 5.
-# %wp_postmeta:2% is 6.
-# %wp_postmeta:3% is 7.
-# %wp_postmeta:4% is 8.
-# %wp_postmeta:5% is 9.
-# %wp_postmeta:6% is 10.
-# %wp_postmeta:7% is 11.
-# %wp_postmeta:8% is 12.
-# %wp_postmeta:9% is 13.
-# %wp_postmeta:10% is 14.
-# %wp_postmeta:11% is 15.
-# %wp_postmeta:12% is 16.
-# %wp_postmeta:13% is 17.
-# %wp_postmeta:14% is 18.
-# %wp_postmeta:15% is 19.
+# %now% and %unix% stand for times from 2026-12-04 02:55:05 to 2026-12-04 02:55:05 UTC.
+# %wp_posts:1% is 907.
+# %wp_posts:2% is 908.
+# %wp_posts:3% is 909.
+# %wp_posts:4% is 910.
+# %wp_posts:5% is 911.
+# %wp_postmeta:1% is 30.
+# %wp_postmeta:2% is 31.
+# %wp_postmeta:3% is 32.
+# %wp_postmeta:4% is 33.
+# %wp_postmeta:5% is 34.
+# %wp_postmeta:6% is 35.
+# %wp_postmeta:7% is 36.
+# %wp_postmeta:8% is 37.
+# %wp_postmeta:9% is 38.
+# %wp_postmeta:10% is 39.
+# %wp_postmeta:11% is 40.
+# %wp_postmeta:12% is 41.
+# %wp_postmeta:13% is 42.
+# %wp_postmeta:14% is 43.
+# %wp_postmeta:15% is 44.
 # %wp_comments:1% is 901.
 # %wp_comments:2% is 902.
 # %wp_comments:3% is 903.
-# %wp_commentmeta:1% is 1.
-# %wp_commentmeta:2% is 2.
-# %wp_commentmeta:3% is 3.
-# %wp_commentmeta:4% is 4.
-# %wp_commentmeta:5% is 5.
-# %wp_commentmeta:6% is 6.
-# %wp_options:1% is 131.
+# %wp_commentmeta:1% is 31.
+# %wp_commentmeta:2% is 32.
+# %wp_commentmeta:3% is 33.
+# %wp_commentmeta:4% is 34.
+# %wp_commentmeta:5% is 35.
+# %wp_commentmeta:6% is 36.
+# %wp_options:1% is 151.
 wp_commentmeta	%wp_commentmeta:1%	-	comment_id	%wp_comments:1%
 wp_commentmeta	%wp_commentmeta:1%	-	meta_id	%wp_commentmeta:1%
 wp_commentmeta	%wp_commentmeta:1%	-	meta_key	_wp_trash_meta_status

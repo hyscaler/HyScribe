@@ -76,7 +76,7 @@ Every release runs the switch-back suite (`reference/switch-back/run.sh`) on a f
 - REST writes of posts, pages, navigation menus and synced patterns: created, updated, trashed and deleted
 - A restart with `EMPTY_TRASH_DAYS=0`, after which trashing deletes for good
 
-Then PHP WordPress 7.1.3, on the same database with `WP_DEBUG` on, checks:
+Then PHP WordPress 7.1.5, on the same database with `WP_DEBUG` on, checks:
 
 - Every option and meta value unserializes, and every user loads with a role WordPress knows
 - The stored comment and term counts equal the ones WordPress recomputes

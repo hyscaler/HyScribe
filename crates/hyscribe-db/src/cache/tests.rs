@@ -25,6 +25,7 @@ fn tables_are_named_as_wordpress_names_them() {
 #[test]
 fn a_set_holds_the_tables_added() {
     let set = Tables::NONE.with(Table::Posts).with(Table::Links);
+    assert_eq!(set.union(set), set);
     assert!(set.contains(Table::Posts) && set.contains(Table::Links));
     assert!(!set.contains(Table::Postmeta));
     assert!(!set.is_empty() && Tables::NONE.is_empty());
@@ -322,9 +323,11 @@ async fn reads_are_answered_until_their_tables_change() {
     let mut posts = Changes::default();
     posts.unnamed(Table::Posts);
     db.site.changed(&posts);
+    let bytes = db.cache_stats().bytes;
     let fresh = db.all(read()).await.unwrap();
     assert!(!Arc::ptr_eq(&first, &fresh));
-    assert_eq!(db.cache_stats().entries, 1);
+    let stats = db.cache_stats();
+    assert_eq!((stats.entries, stats.bytes), (1, bytes));
 
     let tables = Tables::NONE.with(Table::Posts);
     let key = Key::new("SELECT 2", &[]);
@@ -441,7 +444,7 @@ async fn the_stamp_file_carries_writes_between_processes() {
     std::fs::write(&dir, "not a folder").unwrap();
     blocked.changed(&options);
     std::fs::remove_file(&dir).unwrap();
-    assert_eq!(write_stamp(Path::new("/")), None);
+    assert_eq!(write_stamp(Path::new("/"), &None), None);
 }
 
 /// The answer decides too: a secret's row or column is never kept, however
@@ -500,5 +503,120 @@ async fn a_commit_does_not_hide_another_process_s_commit() {
     service.all(read()).await.unwrap();
     assert_eq!(service.cache_stats().hits, 0);
     assert!(dir.join("object-cache.lock").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A site's own settings take over until given back to the process's.
+#[tokio::test]
+async fn a_site_runs_with_its_own_settings_until_given_back() {
+    let db = cached(settings(false)).await;
+    db.configure_cache(Some(settings(true)));
+    assert!(db.cache_stats().on);
+    db.configure_cache(None);
+    assert_eq!(db.cache_stats().on, process().on);
+}
+
+/// An entry of exactly a sixteenth of the size is kept; one byte more is not.
+#[tokio::test]
+async fn an_entry_of_a_sixteenth_of_the_size_is_kept() {
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    let measure = cached(settings(true)).await;
+    measure.all(read()).await.unwrap();
+    let weight = measure.cache_stats().bytes;
+    for (bytes, kept) in [(16 * weight, 1), (16 * weight - 1, 0)] {
+        let db = cached(Settings {
+            bytes,
+            ..settings(true)
+        })
+        .await;
+        db.all(read()).await.unwrap();
+        assert_eq!(db.cache_stats().entries, kept, "{bytes}");
+    }
+}
+
+/// A stamp replaced with the same time and length is still told apart.
+#[cfg(unix)]
+#[test]
+fn a_stamp_replaced_alike_is_another() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-alike-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("stamp");
+    std::fs::write(&path, "1").unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let before = stamp_of(&path);
+    let temp = dir.join("temp");
+    std::fs::write(&temp, "2").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&temp)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    std::fs::rename(&temp, &path).unwrap();
+    let after = stamp_of(&path);
+    assert_eq!(before.map(|s| (s.0, s.1)), after.map(|s| (s.0, s.1)));
+    assert_ne!(before, after);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The role definitions are read apart from the other autoloaded options,
+/// never from the cache, and the answer is the table's, in its order.
+#[tokio::test]
+async fn role_definitions_are_never_kept_with_the_autoloaded_options() {
+    let plain = crate::tests::fixture().await;
+    let db = cached(settings(true)).await;
+    let expected = plain.autoload_options().await.unwrap();
+    assert!(expected.iter().any(|(name, _)| name == "wp_user_roles"));
+    assert_eq!(db.autoload_options().await.unwrap(), expected);
+    let stats = db.cache_stats();
+    assert_eq!(db.autoload_options().await.unwrap(), expected);
+    let after = db.cache_stats();
+    assert_eq!(
+        (after.hits, after.refused),
+        (stats.hits + 1, stats.refused + 1)
+    );
+    let meta = "SELECT option_value FROM {prefix}options WHERE option_name = ?";
+    assert_eq!(readable(meta, &[Bind::Text("WP_USER_ROLES ".into())]), None);
+}
+
+/// No answer is kept for a while after a commit whose end was not seen.
+#[test]
+fn answers_wait_after_a_commit_whose_end_was_not_seen() {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    static LATER: AtomicU64 = AtomicU64::new(0);
+    fn clock() -> Instant {
+        *START + Duration::from_secs(LATER.load(Ordering::SeqCst))
+    }
+    let site = Site::new(Settings {
+        clock,
+        ..settings(true)
+    });
+    let tables = Tables::NONE.with(Table::Posts);
+    let keep = |n: u64| {
+        let key = Key::new("SELECT", &[Bind::Int(n)]);
+        site.store(key, tables, site.before(tables), Arc::from(Vec::new()));
+        site.stats().entries
+    };
+    site.unsettled();
+    assert_eq!(keep(1), 0);
+    LATER.store(9, Ordering::SeqCst);
+    assert_eq!(keep(2), 0);
+    LATER.store(10, Ordering::SeqCst);
+    assert_eq!(keep(3), 1);
+}
+
+/// Each stamp is dated past the last, to the nanosecond, even when the
+/// last is dated ahead of the clock.
+#[test]
+fn each_stamp_is_dated_past_the_last() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-dated-{}", std::process::id()));
+    let path = dir.join("stamp");
+    let first = write_stamp(&path, &None);
+    let second = write_stamp(&path, &first);
+    let time = |stamp: &Stamp| stamp.and_then(|(modified, _, _)| modified).unwrap();
+    assert!(time(&second) > time(&first));
+    let ahead = SystemTime::now() + Duration::from_secs(3600);
+    let after = write_stamp(&path, &Some((Some(ahead), 0, 0)));
+    assert_eq!(time(&after), ahead + Duration::from_nanos(1));
     std::fs::remove_dir_all(&dir).unwrap();
 }

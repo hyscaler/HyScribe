@@ -1,5 +1,5 @@
 # The rows PHP WordPress writes for the action rest-notes-reply (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-03 19:47:34 to 2026-12-03 19:47:34 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:49 to 2026-12-04 02:55:49 UTC.
 # %wp_posts:1% is 19.
 # %wp_posts:2% is 20.
 # %wp_comments:1% is 9.
@@ -8,7 +8,7 @@
 # %wp_comments:4% is 12.
 # %wp_comments:5% is 13.
 # %wp_comments:6% is 14.
-# %wp_comments:7% is 16.
+# %wp_comments:7% is 983.
 # %wp_commentmeta:1% is 10.
 wp_comments	%wp_comments:7%	+	comment_ID	%wp_comments:7%
 wp_comments	%wp_comments:7%	+	comment_agent	

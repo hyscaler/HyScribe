@@ -12,7 +12,7 @@
 # reference/themes/fixtures (10.3, a child block theme: its own files, and the
 # patterns, style partials and registrations of the theme it runs with, its
 # parent's too). Needs reference/default-install/php.sh up (for a theme
-# WordPress 7.1.3 does not bundle, themes/pinned.tsv, run
+# WordPress 7.1.5 does not bundle, themes/pinned.tsv, run
 # reference/themes/pin.sh first, which php.sh then mounts). The PHP
 # runs with that theme active through a must-use plugin (theme.php), which
 # is removed after, whatever theme the database has.

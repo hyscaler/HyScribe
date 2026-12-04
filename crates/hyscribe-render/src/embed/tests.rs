@@ -106,7 +106,7 @@ impl Site for Embeds {
         }
         assert!(
             args.user_agent
-                .starts_with(b"WordPress/7.1.3; http://127.0.0.1:8081")
+                .starts_with(b"WordPress/7.1.5; http://127.0.0.1:8081")
         );
         self.fetches.then(|| testing::get(url, args.limit))
     }

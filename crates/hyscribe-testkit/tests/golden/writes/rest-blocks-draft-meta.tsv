@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action rest-blocks-draft-meta (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 22:03:25 to 2026-11-16 22:03:25 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:46 to 2026-12-04 02:55:46 UTC.
 # %wp_posts:1% is 851.
 # %wp_posts:2% is 852.
 # %wp_posts:3% is 853.
 # %wp_posts:4% is 854.
-# %wp_posts:5% is 857.
-# %wp_postmeta:1% is 5.
+# %wp_posts:5% is 10033.
+# %wp_postmeta:1% is 10795.
 # %wp_terms:1% is 861.
 # %wp_terms:2% is 862.
 # %wp_term_taxonomy:1% is 861.

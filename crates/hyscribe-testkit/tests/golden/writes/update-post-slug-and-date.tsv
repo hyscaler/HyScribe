@@ -1,12 +1,12 @@
 # The rows PHP WordPress writes for the action update-post-slug-and-date (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:46:26 to 2026-11-14 19:46:26 UTC.
-# %wp_posts:1% is 5.
-# %wp_posts:2% is 6.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_postmeta:3% is 5.
-# %wp_postmeta:4% is 6.
-# %wp_options:1% is 130.
+# %now% and %unix% stand for times from 2026-12-04 02:55:32 to 2026-12-04 02:55:32 UTC.
+# %wp_posts:1% is 9876.
+# %wp_posts:2% is 9877.
+# %wp_postmeta:1% is 10603.
+# %wp_postmeta:2% is 10604.
+# %wp_postmeta:3% is 10605.
+# %wp_postmeta:4% is 10606.
+# %wp_options:1% is 247.
 wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
 wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_old_slug
 wp_postmeta	%wp_postmeta:3%	+	meta_value	a-write-oracle-post

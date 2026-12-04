@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Oracle for hyscribe-auth's wp_verify_fast_hash(): WordPress's own function
-// and its phpass class, from a WordPress 7.1.3 tree, over fast hashes,
+// and its phpass class, from a WordPress 7.1.5 tree, over fast hashes,
 // portable phpass hashes as WordPress before 6.8 stored reset keys, bcrypt
 // through crypt(), hashes of neither kind and a phpass hash of a message
 // up to and over 4096 bytes. Lines are

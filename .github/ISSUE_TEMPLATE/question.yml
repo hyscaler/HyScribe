@@ -22,4 +22,4 @@ body:
     id: wordpress
     attributes:
       label: WordPress version of the site
-      placeholder: "7.1.3"
+      placeholder: "7.1.5"

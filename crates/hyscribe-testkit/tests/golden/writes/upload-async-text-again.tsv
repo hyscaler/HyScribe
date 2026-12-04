@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action upload-async-text-again (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-19 00:44:50 to 2026-11-19 00:44:50 UTC.
-# %wp_posts:1% is 12.
-# %wp_posts:2% is 13.
-# %wp_postmeta:1% is 17.
-# %wp_postmeta:2% is 18.
-# %wp_postmeta:3% is 19.
-# %wp_postmeta:4% is 20.
+# %now% and %unix% stand for times from 2026-12-04 02:56:10 to 2026-12-04 02:56:10 UTC.
+# %wp_posts:1% is 10087.
+# %wp_posts:2% is 10088.
+# %wp_postmeta:1% is 10882.
+# %wp_postmeta:2% is 10883.
+# %wp_postmeta:3% is 10884.
+# %wp_postmeta:4% is 10885.
 wp_postmeta	%wp_postmeta:3%	+	meta_id	%wp_postmeta:3%
 wp_postmeta	%wp_postmeta:3%	+	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:3%	+	meta_value	%ym%/plain-1.txt

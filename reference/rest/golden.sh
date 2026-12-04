@@ -277,7 +277,7 @@ if [ $# -gt 0 ]; then
   [ "$before" = "$after" ] || { echo "a REST request wrote to the database" >&2; diff <(echo "$before") <(echo "$after") >&2; exit 1; }
   while IFS=$'\t' read -r method target flags _; do
     [[ "$flags" == *writes* ]] || continue
-    curl_args administrator "$flags" "${NONCE[administrator]}"
+    curl_args administrator "$flags" "${NONCE[administrator]}" ""
     curl -s -o /dev/null -X "$method" "${args[@]}" "$BASE$target"
     [ "$(checksums)" != "$after" ] || { echo "$target did not write" >&2; exit 1; }
     after=$(checksums)

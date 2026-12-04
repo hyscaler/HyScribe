@@ -14,7 +14,7 @@ use hyscribe_phpser::{Key, Value, json_decode, md5, parse_str};
 const DEPENDENCIES: &[u8] = include_bytes!("../../../wordpress/wp-includes/dependencies.json");
 
 /// The WordPress version the loaders report, `$wp_version`.
-const WP_VERSION: &str = "7.1.3";
+const WP_VERSION: &str = "7.1.5";
 
 /// A year, the loaders' `$expires_offset`.
 const EXPIRES: u64 = 31_536_000;

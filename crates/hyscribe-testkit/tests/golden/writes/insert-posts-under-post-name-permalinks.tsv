@@ -1,16 +1,16 @@
 # The rows PHP WordPress writes for the action insert-posts-under-post-name-permalinks (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 05:52:30 to 2026-11-15 05:52:30 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:40 to 2026-12-04 02:55:40 UTC.
 # %wp_posts:1% is 910.
 # %wp_posts:2% is 911.
-# %wp_posts:3% is 930.
-# %wp_posts:4% is 931.
-# %wp_posts:5% is 932.
-# %wp_posts:6% is 933.
-# %wp_posts:7% is 934.
-# %wp_posts:8% is 935.
-# %wp_postmeta:1% is 9.
-# %wp_postmeta:2% is 10.
-# %wp_options:1% is 133.
+# %wp_posts:3% is 9987.
+# %wp_posts:4% is 9988.
+# %wp_posts:5% is 9989.
+# %wp_posts:6% is 9990.
+# %wp_posts:7% is 9991.
+# %wp_posts:8% is 9992.
+# %wp_postmeta:1% is 10750.
+# %wp_postmeta:2% is 10751.
+# %wp_options:1% is 286.
 wp_options	cron	~	option_value	a:6:{i:1793088495;a:3:{s:32:"recovery_mode_clean_expired_keys";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}s:34:"wp_privacy_delete_old_export_files";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:41:"wp_privacy_personal_data_cleanup_requests";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}i:1793092095;a:1:{s:16:"wp_version_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793093895;a:1:{s:17:"wp_update_plugins";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793095695;a:1:{s:16:"wp_update_themes";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793174895;a:1:{s:30:"wp_site_health_scheduled_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"weekly";s:4:"args";a:0:{}s:8:"interval";i:604800;}}}s:7:"version";i:2;}	a:8:{i:1793088495;a:3:{s:32:"recovery_mode_clean_expired_keys";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}s:34:"wp_privacy_delete_old_export_files";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:41:"wp_privacy_personal_data_cleanup_requests";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}i:1793092095;a:1:{s:16:"wp_version_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793093895;a:1:{s:17:"wp_update_plugins";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793095695;a:1:{s:16:"wp_update_themes";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:10:"twicedaily";s:4:"args";a:0:{}s:8:"interval";i:43200;}}}i:1793174895;a:1:{s:30:"wp_site_health_scheduled_check";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"weekly";s:4:"args";a:0:{}s:8:"interval";i:604800;}}}i:%unix%;a:1:{s:8:"do_pings";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:2:{s:8:"schedule";b:0;s:4:"args";a:0:{}}}}i:1893492000;a:1:{s:19:"publish_future_post";a:2:{s:32:"56e1ebe8a710a8de0abb02645769587d";a:2:{s:8:"schedule";b:0;s:4:"args";a:1:{i:0;i:910;}}s:32:"e143139f429e3d93cd07780680bed0f9";a:2:{s:8:"schedule";b:0;s:4:"args";a:1:{i:0;i:911;}}}}s:7:"version";i:2;}
 wp_options	fresh_site	~	option_value	1	0
 wp_options	wp_calendar_block_has_published_posts	+	autoload	auto

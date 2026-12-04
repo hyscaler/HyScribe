@@ -1368,6 +1368,11 @@ async fn the_site_health_status_tab() {
     assert!(!page.contains("Outdated SQL server"));
     let info = page_of(get(&site, "/hs-admin/site-health?tab=debug", host, &cookies).await).await;
     assert!(info.contains("\"direct\":[]"));
+    // The object cache's rows come from the site's own cache.
+    let ttl = site.db.cache_stats().ttl.as_secs();
+    let row = "Object cache time to live (OBJECT_CACHE_TTL)</th><td>";
+    assert!(info.contains(&format!("{row}{ttl} seconds")), "{ttl}");
+    assert!(ttl > 0);
     let mut gone = Arc::try_unwrap(site).ok().unwrap();
     gone.options.insert("template".into(), b"gone".to_vec());
     let response = get(&Arc::new(gone), path, host, &cookies).await;

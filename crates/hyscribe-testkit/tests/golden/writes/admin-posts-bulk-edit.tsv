@@ -1,12 +1,12 @@
 # The rows PHP WordPress writes for the action admin-posts-bulk-edit (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:58:42 to 2026-11-15 09:58:42 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:31 to 2026-12-04 02:55:31 UTC.
 # %wp_posts:1% is 960.
-# %wp_posts:2% is 961.
-# %wp_posts:3% is 962.
-# %wp_postmeta:1% is 40.
-# %wp_postmeta:2% is 41.
-# %wp_terms:1% is 2.
-# %wp_term_taxonomy:1% is 2.
+# %wp_posts:2% is 9856.
+# %wp_posts:3% is 9857.
+# %wp_postmeta:1% is 10572.
+# %wp_postmeta:2% is 10573.
+# %wp_terms:1% is 9632.
+# %wp_term_taxonomy:1% is 9632.
 wp_options	sticky_posts	~	option_value	a:0:{}	a:2:{i:0;i:1;i:1;i:960;}
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_edit_last

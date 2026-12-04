@@ -4292,9 +4292,8 @@ async fn author_archives_off_answer_404() {
     }
 }
 
-/// The queries a page waits on, beside its main query: a list reads its
-/// posts' meta and terms at once, as `update_post_caches()` does, so a
-/// longer list does not ask more.
+/// The queries a page waits on beside its main query, which a list's meta
+/// and terms read at once keep from growing with the list.
 #[tokio::test(flavor = "multi_thread")]
 async fn pages_keep_to_their_query_budgets() {
     use std::sync::atomic::Ordering::Relaxed;

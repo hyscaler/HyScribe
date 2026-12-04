@@ -3047,8 +3047,7 @@ mod passwords;
 mod revisions;
 
 /// The posts list reads its posts' meta, terms and held comments with the
-/// list, as `update_post_caches()` and `get_pending_comments_num()` do, and
-/// answers what a read of each post answers.
+/// list, and answers what a read of each post answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_posts_list_reads_its_posts_at_once() {
     let mut config = crate::tests::fixture_config();

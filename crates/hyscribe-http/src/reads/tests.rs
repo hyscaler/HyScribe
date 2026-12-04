@@ -39,9 +39,8 @@ async fn a_failed_comment_form_read_fails_the_page() {
     .unwrap();
 }
 
-/// A list's posts come with their meta and terms, as `update_post_caches()`
-/// primes them: reading them asks nothing more and answers what a read of
-/// each answers.
+/// A list's posts come with their meta and terms: reading them asks nothing
+/// more and answers what a read of each answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_query_primes_its_posts_meta_and_terms() {
     let db = hyscribe_db::Db::connect(&fixture_config()).await.unwrap();

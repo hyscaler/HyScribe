@@ -599,7 +599,7 @@ async fn stale_missing_and_damaged_entries_miss() {
 #[tokio::test]
 async fn eviction_keeps_the_size_limit() {
     let dir = tempfile::tempdir().unwrap();
-    let size = entry_size();
+    let size = MIN_WEIGHT;
     let cache = cache_in(dir.path(), 600, size * 3);
     let renders = Arc::new(AtomicUsize::new(0));
     let app = app(&cache, Answer::default(), &renders);
@@ -623,15 +623,6 @@ async fn eviction_keeps_the_size_limit() {
     let health = cache.health();
     assert_eq!((health.ttl, health.max_size), (600, size * 3));
     assert_eq!((health.pages, health.bytes), (3, size * 3));
-}
-
-fn entry_size() -> u64 {
-    let response = Response::builder()
-        .header("content-type", "text/html; charset=UTF-8")
-        .body(())
-        .unwrap();
-    let body = Answer::default().body;
-    Entry::new(0, &response.into_parts().0, body).encode().len() as u64
 }
 
 /// Past the second's fills, or when the folder cannot be written, the
@@ -763,7 +754,15 @@ async fn changes_purge_unless_quiet() {
 
 /// Whether the route marks the visitor's answer to `target` cacheable.
 async fn marked(site: &Arc<crate::Site>, target: &str) -> (StatusCode, bool) {
-    let asked = axum::http::Request::builder().uri(target);
+    marked_with(site, target, "").await
+}
+
+/// [`marked`] with a `Cookie` header, none when `cookie` is empty.
+async fn marked_with(site: &Arc<crate::Site>, target: &str, cookie: &str) -> (StatusCode, bool) {
+    let mut asked = axum::http::Request::builder().uri(target);
+    if !cookie.is_empty() {
+        asked = asked.header(header::COOKIE, cookie);
+    }
     let app = crate::layered(
         Router::new()
             .fallback(crate::page)
@@ -777,9 +776,9 @@ async fn marked(site: &Arc<crate::Site>, target: &str) -> (StatusCode, bool) {
     (response.status(), mark)
 }
 
-/// Rendered pages, posts feeds, sitemaps and robots.txt are marked for a
-/// visitor; comment feeds, the REST API, login, admin, files and redirects
-/// never are.
+/// Rendered pages, posts feeds and sitemaps are marked for a visitor;
+/// robots.txt, comment feeds, the REST API, login, admin, files, redirects
+/// and a commenter's view never are.
 #[tokio::test]
 async fn routes_mark_only_visitors_pages() {
     let site = crate::tests::oracle_site().await;
@@ -791,7 +790,6 @@ async fn routes_mark_only_visitors_pages() {
         "/?feed=rss2",
         "/?feed=atom",
         "/?sitemap=index",
-        "/?robots=1",
         "/?p=1&embed=true",
     ] {
         assert_eq!(
@@ -819,6 +817,16 @@ async fn routes_mark_only_visitors_pages() {
         let cookie = format!("{name}=x");
         assert_eq!(keyed("/", &[("cookie", &cookie)]), None, "{name}");
     }
+    assert!(
+        !marked(&site, "/robots.txt?p=1").await.1,
+        "robots with a query"
+    );
+    let names = crate::login::Names::new(&site);
+    let commenter = format!("%63omment_author_email_{}=a%40b.test", names.hash);
+    assert!(
+        !marked_with(&site, "/?p=1", &commenter).await.1,
+        "a commenter's view"
+    );
     let (status, mark) = marked(&site, "/?p=999999").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(mark, "a 404 is marked but its status keeps it out");
@@ -920,7 +928,7 @@ fn keys_not_kept_pass_until_a_purge() {
     cache.lock().passed.insert(key, now());
     assert!(matches!(cache.begin(key), Begun::Fill(_)), "expired");
     for n in 0..MAX_PASSED {
-        let other = keyed(&format!("/?p={n}"), &[]).unwrap();
+        let other = keyed(&format!("/?p={}", n + 1), &[]).unwrap();
         cache.lock().passed.insert(other, u64::MAX);
     }
     cache.pass(key, generation);
@@ -1015,4 +1023,125 @@ async fn another_process_s_stamp_purges_at_once() {
     get(&app, "GET", "/", &[]).await;
     assert_eq!(renders.load(Ordering::SeqCst), 2, "purged by the stamp");
     db.configure_cache(None);
+}
+
+/// Cookie names are read as rendering reads them, percent and plus decoded,
+/// and any encoded name gets no key, so no encoding of a login, password or
+/// commenter cookie reaches a cached page.
+#[test]
+fn encoded_cookie_names_are_refused() {
+    for name in [
+        "%63omment_author_email_abc",
+        "comment%5Fauthor_abc",
+        "%77ordpress_logged_in_abc",
+        "%68yscribe_abc",
+        "wp%2Dpostpass_abc",
+        "wp%5Fsettings",
+        "%2577ordpress_x",
+        "+comment_author_x",
+        "_ga%20",
+    ] {
+        let cookie = format!("a=1; {name}=x");
+        assert_eq!(keyed("/", &[("cookie", &cookie)]), None, "{name}");
+    }
+    assert_eq!(keyed("/", &[("cookie", "a=%2B1; b=x+y")]), keyed("/", &[]));
+}
+
+/// Repeated query vars and numbers not written as WordPress writes them get
+/// no key, so a request cannot make variants of a page without bound.
+#[test]
+fn query_variants_are_refused() {
+    for target in [
+        "/?cat=1&cat=1",
+        "/?paged=02",
+        "/?paged=2x",
+        "/?p=",
+        "/?p=1+",
+        "/?m=123456789012345",
+        "/?year=0",
+    ] {
+        assert_eq!(keyed(target, &[]), None, "{target}");
+    }
+    for target in [
+        "/?paged=2",
+        "/?m=202601",
+        "/?cat=1&tag=a",
+        "/?name=hello-world",
+    ] {
+        assert!(keyed(target, &[]).is_some(), "{target}");
+    }
+}
+
+/// Small entries weigh at least a block, and the count of entries is capped.
+#[tokio::test]
+async fn entries_weigh_a_block_and_are_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 3 * 4096);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    for p in 1..=4 {
+        get(&app, "GET", &format!("/?p={p}"), &[]).await;
+    }
+    let (pages, bytes) = cache.held();
+    assert!(pages <= 3 && bytes <= 3 * 4096, "{pages} {bytes}");
+    assert_eq!(bytes % 4096, 0);
+    let many = cache_in(dir.path(), 600, 1 << 40);
+    many.lock().entries.extend((0..MAX_ENTRIES).map(|n| {
+        let key = keyed(&format!("/?p={}", n + 1000), &[]).unwrap();
+        (
+            key,
+            Indexed {
+                size: 4096,
+                created: now(),
+                used: 0,
+            },
+        )
+    }));
+    let app = super::tests::app(&many, Answer::default(), &renders);
+    get(&app, "GET", "/?p=1", &[]).await;
+    assert!(many.held().0 <= MAX_ENTRIES);
+}
+
+/// A plain answer also says it varies by `Accept-Encoding`.
+#[tokio::test]
+async fn plain_answers_vary_by_encoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    let plain = get(&app, "GET", "/", &[]).await;
+    assert_eq!(plain.headers["vary"], "Accept-Encoding");
+}
+
+/// The cache folder is the service's alone.
+#[cfg(unix)]
+#[test]
+fn the_cache_folder_is_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    PageCache::open(&cache, "h", 1, 1).unwrap();
+    for folder in [&cache, &cache.join("pages")] {
+        let mode = std::fs::metadata(folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{folder:?}");
+    }
+}
+
+/// A temporary file is made new: a link left in its place is replaced, never
+/// written through.
+#[cfg(unix)]
+#[tokio::test]
+async fn temporary_files_are_made_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let target = dir.path().join("elsewhere");
+    std::fs::write(&target, "kept").unwrap();
+    let tmp = dir.path().join("pages/tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let key = keyed("/", &[]).unwrap();
+    std::os::unix::fs::symlink(&target, tmp.join(key.hex())).unwrap();
+    let renders = Arc::new(AtomicUsize::new(0));
+    let app = app(&cache, Answer::default(), &renders);
+    get(&app, "GET", "/", &[]).await;
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+    assert_eq!(cache.held().0, 1);
 }

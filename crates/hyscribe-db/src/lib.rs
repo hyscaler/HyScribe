@@ -297,6 +297,7 @@ fn post(row: &Row) -> Result<Post, DbError> {
 pub struct Db {
     pool: sqlx::Pool<Backend>,
     prefix: Prefix,
+    site: std::sync::Arc<cache::Site>,
 }
 
 impl Db {
@@ -308,7 +309,21 @@ impl Db {
         Ok(Db {
             pool,
             prefix: config.prefix.clone(),
+            site: cache::Site::of(config),
         })
+    }
+
+    /// Calls `listener` with what each committed action of any [`Writer`]
+    /// of this site wrote, once it is committed, and on each flush. It runs
+    /// on the committing task, so it must return quickly (ADR 0026).
+    pub fn on_change(&self, listener: cache::Listener) {
+        self.site.listen(listener);
+    }
+
+    /// Forgets everything cached of the site, after a change made without
+    /// HyScribe's writer.
+    pub fn flush(&self) {
+        self.site.changed(&cache::Changes::everything());
     }
 
     /// Every option WordPress loads on each request, in table order.
@@ -2615,6 +2630,7 @@ impl Sql {
 #[cfg(test)]
 mod tests;
 
+pub mod cache;
 pub mod delta;
 mod dialect;
 mod install;

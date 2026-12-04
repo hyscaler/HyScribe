@@ -331,7 +331,7 @@ async fn writes_are_refused_unless_db_version_is_supported() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let result = Write::start(&writer, Ok(tx)).await;
+        let result = Write::start(&writer, Ok(tx), false).await;
         assert_eq!(result.is_err(), refused, "{value}");
         if let Err(err) = result {
             assert_eq!(
@@ -348,9 +348,9 @@ async fn writes_are_refused_unless_db_version_is_supported() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let err = Write::start(&writer, Ok(tx)).await.err().unwrap();
+    let err = Write::start(&writer, Ok(tx), false).await.err().unwrap();
     assert!(err.to_string().contains("(missing)"), "{err}");
-    let err = Write::start(&writer, Err(sqlx::Error::PoolClosed))
+    let err = Write::start(&writer, Err(sqlx::Error::PoolClosed), false)
         .await
         .err()
         .unwrap();
@@ -1420,6 +1420,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         tx: writer.pool.begin().await.unwrap(),
         budget: None,
         failed: None,
+        changes: crate::cache::Changes::default(),
+        nested: false,
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {
@@ -1947,4 +1949,85 @@ async fn own_tables_of_another_installation() {
     assert!(write.other_installation(&own).await.is_err());
     drop(write);
     run("DROP TABLE wp_shop_options, wp_shop_posts").await;
+}
+
+/// The site hears what each committed action wrote, and nothing of an
+/// action dropped or failed (ADR 0026).
+#[tokio::test]
+async fn a_commit_tells_the_site_what_it_wrote() {
+    use crate::cache::{Changes, Tables};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let key = "hyscribe_change_test";
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = std::sync::Arc::clone(&heard);
+    db.on_change(Box::new(move |changes: &Changes| {
+        if changes.meta_keys.iter().any(|(_, k)| k == key) || changes.loud {
+            kept.lock().unwrap().push(changes.clone());
+        }
+    }));
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    write.fail_after(0);
+    assert!(write.update_option(key, b"b").await.is_err());
+    assert!(write.commit().await.is_err());
+    assert!(heard.lock().unwrap().is_empty());
+
+    let mut write = writer.begin().await.unwrap();
+    let id = write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    write
+        .update_meta(Meta::Term, 1, key, Some(b"b"))
+        .await
+        .unwrap();
+    write
+        .update_meta_from(Meta::Term, (1, key), b"b", Some(b"c"))
+        .await
+        .unwrap();
+    assert_eq!(write.update_option(key, b"b").await.unwrap(), 0);
+    write
+        .update_option_autoload(key, b"b", "off")
+        .await
+        .unwrap();
+    write.delete_option(key).await.unwrap();
+    write.add_option(key, b"b", "off").await.unwrap();
+    write.delete_option(key).await.unwrap();
+    assert_eq!(write.delete_meta(Meta::Term, &[id]).await.unwrap(), 1);
+    write.commit().await.unwrap();
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let mut outer = sqlx::Connection::begin(&mut *conn).await.unwrap();
+    let mut write = writer.begin_on(&mut outer).await.unwrap();
+    write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    drop(outer);
+    let termmeta = Tables::NONE.with(Table::Termmeta);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [Changes {
+            tables: termmeta.with(Table::Options),
+            unnamed: termmeta,
+            options: vec![key.into()],
+            meta_keys: vec![(Table::Termmeta, key.into())],
+            loud: false,
+        }]
+    );
+    db.flush();
+    assert_eq!(heard.lock().unwrap().len(), 2);
+    crate::cache::flush(&fixture_config());
+    assert_eq!(heard.lock().unwrap()[2], Changes::everything());
 }

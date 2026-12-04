@@ -321,6 +321,18 @@ async fn an_activation_writes_user_meta_as_php() {
     .await;
 }
 
+/// An activation adding its role from another's, giving capabilities and
+/// bringing the role in line with another's (SDK 0.8) writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_adds_roles_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let roles = (&[][..], None, Some("roles"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-roles", roles, activate, Some(dir.path())).await;
+}
+
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
 async fn answer(
     (writer, conn): (&Writer, &mut Connection),
@@ -1407,7 +1419,29 @@ async fn the_extension_s_admin_pages_are_php_s() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 12);
+    // Its page's load action (SDK 0.8): wp_die() and wp_safe_redirect().
+    for line in golden.lines().filter(|line| line.starts_with("x29")) {
+        let [variant, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut write = writer.begin().await.unwrap();
+        let asked = Value::String(variant.trim_start_matches("x29").as_bytes().to_vec());
+        update_option(&mut write, "ext_hooks", &asked, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{variant}");
+        let location = response.headers().get(axum::http::header::LOCATION);
+        let location = location.map(|to| format!("Location: {}\n", to.to_str().unwrap()));
+        let ours = location.unwrap_or_default() + &page_of(response).await;
+        same(&compared(&php), &compared(&ours), variant);
+        seen += 1;
+    }
+    assert_eq!(seen, 16);
     let mut write = writer.begin().await.unwrap();
     delete_option(&mut write, "ext_hooks").await.unwrap();
     write.commit().await.unwrap();
@@ -1616,11 +1650,12 @@ fn basics(case: &hyscribe_testkit::RestCase) -> bool {
 
 /// `case` as `who` logs in with `cookies`, sending their `nonce`, as the
 /// oracle was asked: PHP's status, headers and body, the site's URLs under
-/// hs-admin's and the login screen's paths.
+/// hs-admin's and the login screen's paths, its uploads folder in `dir`.
 async fn basics_are_php_s(
     site: &std::sync::Arc<crate::Site>,
     case: &hyscribe_testkit::RestCase,
     (cookies, nonce): (&str, &str),
+    dir: &Path,
 ) {
     // hs-admin answers `admin-ajax.php` under its own path.
     let target = case.target.replace("%nonce%", nonce);
@@ -1670,6 +1705,12 @@ async fn basics_are_php_s(
     php.sort();
     assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
     let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(case.body.clone()).unwrap());
+    let uploads = dir
+        .join("uploads")
+        .display()
+        .to_string()
+        .replace('/', "\\/");
+    let php = php.replace("\\/var\\/www\\/html\\/wp-content\\/uploads", &uploads);
     assert_eq!(crate::admin::tests::page_of(response).await, php, "{what}");
 }
 
@@ -1750,7 +1791,12 @@ async fn user_meta_follows_the_visitor_rule() {
             .with_extensions(plugins.path(), plugins.path())
             .with_writer(open().await)
             .with_author_archives(author_archives)
-            .with_public_users(public_users);
+            .with_public_users(public_users)
+            .with_uploads(crate::Uploads::new(
+                dir.path().join("uploads"),
+                1,
+                hyscribe_config::ImageLimits::default(),
+            ));
         std::sync::Arc::new(site)
     };
     let site = variant(false, true).await;
@@ -1777,10 +1823,10 @@ async fn user_meta_follows_the_visitor_rule() {
     let mut count = 0;
     for case in replayed {
         let (_, cookies, nonce) = &who[case.who.as_str()];
-        basics_are_php_s(&site, case, (cookies, nonce)).await;
+        basics_are_php_s(&site, case, (cookies, nonce), dir.path()).await;
         count += 1;
     }
-    assert_eq!(count, 6 * 7 + 1 + 27);
+    assert_eq!(count, 6 * 8 + 1 + 28);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))

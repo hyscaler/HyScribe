@@ -609,6 +609,25 @@ fn add_role(
     site.add_role(&role, &display_name, &caps).map_err(failed)
 }
 
+/// `add_role( $role, $display_name, get_role( $from )->capabilities )` of a
+/// role it adds, from any role (SDK 0.8).
+fn add_role_from(
+    state: &State,
+    (role, display_name, from): (String, String, String),
+) -> Result<bool, SdkError> {
+    state.grants.role(&role).map_err(denied)?;
+    let site = state.site()?;
+    site.add_role_from(&role, &display_name, &from)
+        .map_err(failed)
+}
+
+/// A role it adds brought in line with `from` (SDK 0.8): each capability
+/// they share takes `from`'s value.
+fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
+    state.grants.role(&role).map_err(denied)?;
+    state.site()?.sync_role(&role, &from).map_err(failed)
+}
+
 fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
     state.grants.role(role).map_err(denied)?;
     state.site()?.remove_role(role).map_err(failed)
@@ -616,7 +635,7 @@ fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
 
 /// A role's capability given, denied, or taken away without a grant.
 fn role_cap(state: &State, role: &str, cap: &str, grant: Option<bool>) -> Result<bool, SdkError> {
-    state.grants.capability(cap).map_err(denied)?;
+    state.grants.role_capability(role, cap).map_err(denied)?;
     state.site()?.role_cap(role, cap, grant).map_err(failed)
 }
 
@@ -1517,6 +1536,10 @@ const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 /// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
 const AJAX: &str = "wp_ajax_";
 
+/// The beginning of the action an admin page's `load-{$page_hook}` fires,
+/// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
+const LOAD: &str = "load-";
+
 fn add_rule(
     state: &mut State,
     (regex, query, top): (String, String, bool),
@@ -1558,15 +1581,21 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
 /// The request an answer goes to, when one of `hooks` is running.
 fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
     let (_, shared, _) = state.live()?;
-    let on = shared.current().is_some_and(|hook| {
-        hooks.contains(&hook.as_str()) || hooks.contains(&AJAX) && hook.starts_with(AJAX)
+    let prefix = |hook: &&str| [AJAX, LOAD].contains(hook);
+    let on = shared.current().is_some_and(|current| {
+        hooks
+            .iter()
+            .any(|hook| *hook == current || prefix(hook) && current.starts_with(hook))
     });
     if on {
         Ok(shared)
     } else {
-        let named: Vec<&str> = hooks
+        let named: Vec<String> = hooks
             .iter()
-            .map(|hook| if *hook == AJAX { "wp_ajax_*" } else { hook })
+            .map(|hook| match prefix(hook) {
+                true => format!("{hook}*"),
+                false => (*hook).to_string(),
+            })
             .collect();
         let why = format!("answered on {} only", named.join(" or "));
         Err(SdkError::Denied(why))
@@ -1602,8 +1631,18 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "a redirection status, and a location and name of at most 1024 bytes";
         return Err(SdkError::Invalid(why.into()));
     }
-    let shared = answering(state, &ANSWERED_ON)?;
+    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
     answer_request(&shared, Reply::Redirect(location, status, by))
+}
+
+/// `wp_die( $message, $title, array( 'response' => $status ) )` in an
+/// admin page's `load-{$page_hook}` (SDK 0.8): its page, the message markup.
+fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Result<(), SdkError> {
+    if !(100..600).contains(&status) {
+        return Err(SdkError::Invalid("a status from 100 to 599".into()));
+    }
+    let shared = answering(state, &[LOAD])?;
+    answer_request(&shared, Reply::Died(message, title, status))
 }
 
 fn set_404(state: &State) -> Result<(), SdkError> {
@@ -1690,6 +1729,28 @@ fn next_scheduled(state: &State, (hook, args): (String, Vec<Lifted>)) -> Option<
 fn send(state: &State, message: &Message) -> Result<bool, SdkError> {
     state.grants.mail(&message.attachments).map_err(denied)?;
     state.site()?.mail(message).map_err(failed)
+}
+
+/// `map_meta_cap` for one of the extension's own capabilities (SDK 0.8):
+/// wherever core checks it, the core capabilities it maps to are asked instead.
+fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result<(), SdkError> {
+    if !state.grants.own_capability(&cap) {
+        return Err(denied(format!(
+            "{cap} is not its own capability in [roles] capabilities"
+        )));
+    }
+    if caps.len() > MAX_HEADERS {
+        return Err(SdkError::Invalid("at most 64 capabilities".into()));
+    }
+    if let Some(other) = caps.iter().find(|cap| !crate::grants::core_capability(cap)) {
+        return Err(denied(format!(
+            "{other} is not one of WordPress's capabilities"
+        )));
+    }
+    let registered = state.registering()?;
+    registered.meta_caps.retain(|(mapped, _)| *mapped != cap);
+    registered.meta_caps.push((cap, caps));
+    Ok(())
 }
 
 fn user_can(state: &State, (capability, args): (String, Vec<Lifted>)) -> bool {
@@ -1996,7 +2057,15 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     match name {
         "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
-        "get_author_posts_url" | "count_user_posts" | "get_users" | "get_user_by" => {
+        "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
+            Some(b"login") => state.grants.users(true).map_err(denied),
+            Some(b"email") if !state.grants.database.personal => {
+                state.grants.users(false).map_err(denied)?;
+                Err(denied("user_email needs [database] personal".into()))
+            }
+            _ => state.grants.users(false).map_err(denied),
+        },
+        "get_author_posts_url" | "count_user_posts" | "get_users" => {
             state.grants.users(false).map_err(denied)
         }
         "get_the_author_meta" => {
@@ -2330,7 +2399,8 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
 }
 
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 6] = [
+const SERVER: [&str; 7] = [
+    "REQUEST_URI",
     "REMOTE_ADDR",
     "HTTP_USER_AGENT",
     "HTTP_REFERER",
@@ -2341,7 +2411,7 @@ const SERVER: [&str; 6] = [
 
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and
-/// the site's host and `HTTPS` with them.
+/// the site's host and `HTTPS` with them; `REQUEST_URI` (SDK 0.8) needs none.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let site = state.site()?;
     if !SERVER.contains(&name) {
@@ -2349,7 +2419,9 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
             "$_SERVER['{name}'] is not served"
         )));
     }
-    state.grants.client().map_err(denied)?;
+    if name != "REQUEST_URI" {
+        state.grants.client().map_err(denied)?;
+    }
     let superglobals = site.superglobals();
     let set = superglobals.server.iter().find(|(key, _)| key == name);
     Ok(set.map(|(_, value)| value.clone()))
@@ -2534,6 +2606,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action)),))
             },
         }),
+        interface!(linker, "auth", 7, {
+            func_wrap "map-meta-cap" => |mut cx: Cx<'_>, args| answer(map_meta_cap(cx.data_mut(), args)),
+        }),
         interface!(linker, "i18n", 0, {
             func_wrap "translate" => |cx: Cx<'_>, args| Ok((translate(cx.data(), args),)),
             func_wrap "translate-plural" => |cx: Cx<'_>, args| Ok((translate_plural(cx.data(), args),)),
@@ -2557,6 +2632,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(role_cap(cx.data(), &role, &cap, None))
             },
         }),
+        interface!(linker, "roles", 7, {
+            func_wrap "add-from" => |cx: Cx<'_>, args| answer(add_role_from(cx.data(), args)),
+            func_wrap "sync" => |cx: Cx<'_>, args| answer(sync_role(cx.data(), args)),
+        }),
         interface!(linker, "admin", 3, {
             func_new "add-page" => dynamic(|state, params| {
                 result_val(add_page(state, admin_page(params)).map(|()| None))
@@ -2566,6 +2645,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-field" => |mut cx: Cx<'_>, args| answer(add_field(cx.data_mut(), args)),
             func_wrap "sections" => |cx: Cx<'_>, (page,): (String,)| Ok((sections(cx.data(), &page),)),
             func_wrap "settings-fields" => |cx: Cx<'_>, (group,): (String,)| answer(settings_fields(cx.data(), &group)),
+        }),
+        interface!(linker, "admin", 7, {
+            func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
         }),
         interface!(linker, "rewrite", 5, {
             func_wrap "add-rule" => |mut cx: Cx<'_>, args| answer(add_rule(cx.data_mut(), args)),

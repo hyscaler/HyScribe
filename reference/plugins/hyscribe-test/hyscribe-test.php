@@ -116,6 +116,26 @@ register_activation_hook(
 			add_user_meta( 1, '_ext_bio', 'Three', true );
 			delete_user_meta( 1, '_ext_bio', 'One' );
 		}
+		// Its role made from the author's, given its own capabilities and
+		// those core lets it, then brought in line with the administrator's,
+		// as Yoast SEO does when its role exists (SDK 0.8).
+		if ( 'roles' === get_option( 'ext_hooks' ) ) {
+			add_role( 'ext_manager', 'Ext Manager', get_role( 'author' )->capabilities );
+			add_role( 'ext_manager', 'Again', get_role( 'author' )->capabilities );
+			get_role( 'administrator' )->add_cap( 'ext_cap' );
+			$role = get_role( 'ext_manager' );
+			$role->add_cap( 'ext_cap', false );
+			$role->add_cap( 'view_site_health_checks' );
+			$role->add_cap( 'read' );
+			$from = get_role( 'administrator' );
+			foreach ( $role->capabilities as $cap => $grant ) {
+				if ( isset( $from->capabilities[ $cap ] ) ) {
+					$role->add_cap( $cap, $from->capabilities[ $cap ] );
+				}
+			}
+			get_role( 'editor' )->add_cap( 'ext_cap' );
+			get_role( 'editor' )->remove_cap( 'ext_cap' );
+		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
 		}
@@ -894,7 +914,9 @@ add_action(
 			'read',
 			'hyscribe-test-top',
 			function () {
-				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p></div>';
+				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p>';
+				wp_nonce_field( 'hyscribe_test-options' );
+				echo '</div>';
 			}
 		);
 		add_submenu_page(
@@ -929,6 +951,28 @@ add_action(
 				echo '<div class="wrap"><h1>HyScribe Test Admin</h1><p id="ext-admin">true</p></div>';
 			}
 		);
+	}
+);
+
+// Its top level page's load action (SDK 0.8): wp_die() or
+// wp_safe_redirect() while `ext_hooks` asks for one.
+add_action(
+	'load-toplevel_page_hyscribe-test-top',
+	function () {
+		switch ( get_option( 'ext_hooks' ) ) {
+			case 'die':
+				wp_die( '<p>Not <em>now</em>.</p>', 'Stopped', array( 'response' => 403 ) );
+				break;
+			case 'die-plain':
+				wp_die( 'Plain.' );
+				break;
+			case 'redirect':
+				wp_safe_redirect( admin_url( 'options-general.php?page=hyscribe-test' ) );
+				exit;
+			case 'away':
+				wp_safe_redirect( 'https://evil.test/x', 301 );
+				exit;
+		}
 	}
 );
 
@@ -1812,9 +1856,40 @@ add_action(
 	}
 );
 
+// Its own capabilities mapped to core's, as Contact Form 7 maps its own
+// (SDK 0.8).
+add_filter(
+	'map_meta_cap',
+	function ( $caps, $cap ) {
+		$meta_caps = array(
+			'ext_edit'   => 'edit_posts',
+			'ext_manage' => 'manage_options',
+		);
+		$caps      = array_diff( $caps, array_keys( $meta_caps ) );
+		if ( isset( $meta_caps[ $cap ] ) ) {
+			$caps[] = $meta_caps[ $cap ];
+		}
+		return $caps;
+	},
+	10,
+	2
+);
+
+/**
+ * What `get_user_by()` shows of a user found: the public profile.
+ */
+function hyscribe_test_profile( $user ) {
+	return array(
+		'ID'            => $user->ID,
+		'display_name'  => $user->display_name,
+		'user_nicename' => $user->user_nicename,
+		'user_url'      => $user->user_url,
+	);
+}
+
 /**
  * What the WordPress basics of SDK 0.8 answer, by group: `urls`, `request`,
- * `context`, `site`, `users`.
+ * `context`, `site`, `users`, `caps`, `uploads`.
  * Its own file is where the plugin is installed, as the extension's is,
  * though the REST goldens load it as a must-use plugin.
  */
@@ -1915,18 +1990,26 @@ function hyscribe_test_basics( $part ) {
 			$by    = get_user_by( 'id', 1 );
 			$drawn = wp_rand( 1, 3 );
 			return array(
-				'current' => $current,
-				'id'      => get_current_user_id(),
-				'by_id'   => array(
-					'ID'            => $by->ID,
-					'display_name'  => $by->display_name,
-					'user_nicename' => $by->user_nicename,
-					'user_url'      => $by->user_url,
-				),
-				'by_none' => get_user_by( 'id', 99999 ),
-				'rand'    => wp_rand( 5, 5 ),
-				'drawn'   => $drawn >= 1 && $drawn <= 3,
+				'current'   => $current,
+				'id'        => get_current_user_id(),
+				'by_id'     => hyscribe_test_profile( $by ),
+				'by_none'   => get_user_by( 'id', 99999 ),
+				'by_slug'   => hyscribe_test_profile( get_user_by( 'slug', ' admin ' ) ),
+				'by_login'  => hyscribe_test_profile( get_user_by( 'login', '<b>admin</b>' ) ),
+				'by_nobody' => get_user_by( 'slug', 'nobody' ),
+				'rand'      => wp_rand( 5, 5 ),
+				'drawn'     => $drawn >= 1 && $drawn <= 3,
 			);
+		case 'caps':
+			return array(
+				'ext_edit'   => current_user_can( 'ext_edit' ),
+				'ext_manage' => current_user_can( 'ext_manage' ),
+				'ext_cap'    => current_user_can( 'ext_cap' ),
+				'ext_edit_1' => current_user_can( 'ext_edit', 1 ),
+				'edit_posts' => current_user_can( 'edit_posts' ),
+			);
+		case 'uploads':
+			return array( 'month' => wp_upload_dir( '2026/05' ) );
 	}
 	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
 }

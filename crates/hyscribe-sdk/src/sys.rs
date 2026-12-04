@@ -697,7 +697,18 @@ pub mod auth {
     }
 
     pub fn user_can(capability: &str, _: &[Wire]) -> bool {
-        live("auth.user-can", |state| state.caps.contains(capability)).unwrap_or_default()
+        live("auth.user-can", |state| {
+            let asked = state.meta_caps.get(capability).cloned();
+            let asked = asked.unwrap_or_else(|| alloc::vec![capability.into()]);
+            asked.iter().all(|cap| state.caps.contains(cap))
+        })
+        .unwrap_or_default()
+    }
+
+    pub fn map_meta_cap(capability: &str, caps: &[String]) -> Result<(), super::types::SdkError> {
+        super::registering("auth.map-meta-cap", |state| {
+            state.meta_caps.insert(capability.into(), caps.to_vec());
+        })
     }
 
     pub fn create_nonce(action: &str) -> String {
@@ -781,6 +792,32 @@ pub mod roles {
 
     pub fn remove(role: &str) -> Result<bool, SdkError> {
         live("roles.remove", |state| state.roles.remove(role).is_some())
+    }
+
+    pub fn add_from(role: &str, display_name: &str, from: &str) -> Result<bool, SdkError> {
+        live("roles.add-from", |state| {
+            let copied = state.roles.get(from).map(|(_, caps)| caps.clone());
+            let added = !state.roles.contains_key(role) && copied.is_some();
+            if let (true, Some(caps)) = (added, copied) {
+                state.roles.insert(role.into(), (display_name.into(), caps));
+            }
+            added
+        })
+    }
+
+    pub fn sync(role: &str, from: &str) -> Result<bool, SdkError> {
+        live("roles.sync", |state| {
+            let source = state.roles.get(from).map(|(_, caps)| caps.clone());
+            let (Some(source), Some((_, caps))) = (source, state.roles.get_mut(role)) else {
+                return false;
+            };
+            for (cap, grant) in caps.iter_mut() {
+                if let Some((_, value)) = source.iter().find(|(held, _)| held == cap) {
+                    *grant = *value;
+                }
+            }
+            true
+        })
     }
 
     /// A role's capability given, denied, or taken away without a grant.
@@ -1251,6 +1288,13 @@ pub mod admin {
         live("admin.settings-fields", |state| {
             let named = alloc::format!("settings_fields[{group}]");
             state.printed.get(&named).cloned().unwrap_or_default()
+        })
+    }
+
+    pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
+        live("admin.wp-die", |state| {
+            let died = crate::test::Answer::Died(message.into(), title.into(), status);
+            state.answer = Some(died);
         })
     }
 }

@@ -19,7 +19,7 @@ use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
     meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals, template,
-    transients, urls, user_options, widgets,
+    transients, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -664,6 +664,16 @@ fn users_translations_roles_and_requests() {
     });
     assert_eq!(auth::current_user(), 3);
     assert!(auth::can("edit_posts", &[Value::Int(1)]));
+    assert!(auth::map_meta_cap("ext_edit", &["edit_posts"]).is_err());
+    host.state(|state| state.registering = true);
+    assert_eq!(auth::map_meta_cap("ext_edit", &["edit_posts"]), Ok(()));
+    assert_eq!(
+        auth::map_meta_cap("ext_manage", &["manage_options"]),
+        Ok(())
+    );
+    host.state(|state| state.registering = false);
+    assert!(auth::can("ext_edit", &[]));
+    assert!(!auth::can("ext_manage", &[]));
     assert_eq!(auth::create_nonce("save"), "nonce-save");
     assert_eq!(auth::verify_nonce("nonce-save", "save"), 1);
     assert_eq!(auth::verify_nonce("nonce-x", "save"), 0);
@@ -687,6 +697,19 @@ fn users_translations_roles_and_requests() {
     assert_eq!(roles::get("demo"), Ok(Some(vec![("edit".into(), true)])));
     assert_eq!(roles::add_cap("none", "read", true), Ok(false));
     assert_eq!(roles::remove_cap("none", "read"), Ok(false));
+    assert_eq!(roles::add_from("copy", "Copy", "demo"), Ok(true));
+    assert_eq!(roles::add_from("copy", "Again", "demo"), Ok(false));
+    assert_eq!(roles::add_from("other", "Other", "none"), Ok(false));
+    assert_eq!(roles::get("other"), Ok(None));
+    assert_eq!(roles::add_cap("copy", "edit", false), Ok(true));
+    assert_eq!(roles::add_cap("copy", "own", true), Ok(true));
+    assert_eq!(roles::sync("copy", "demo"), Ok(true));
+    assert_eq!(
+        roles::get("copy"),
+        Ok(Some(vec![("edit".into(), true), ("own".into(), true)]))
+    );
+    assert_eq!(roles::sync("copy", "none"), Ok(false));
+    assert_eq!(roles::sync("none", "demo"), Ok(false));
     assert_eq!(roles::remove("demo"), Ok(true));
     assert_eq!(roles::remove("demo"), Ok(false));
     let answer: Response = (200, vec![("x".into(), b"1".to_vec())], b"ok".to_vec());
@@ -1154,6 +1177,12 @@ fn admin_pages_and_settings() {
     );
     assert_eq!(admin::settings_fields("demo"), Ok(b"<input>".to_vec()));
     assert_eq!(admin::settings_fields("other"), Ok(Vec::new()));
+    assert_eq!(admin::wp_die("<p>No.</p>", "Stop", 403), Ok(()));
+    let died = Answer::Died("<p>No.</p>".into(), "Stop".into(), 403);
+    host.state(|state| assert_eq!(state.answer, Some(died)));
+    assert_eq!(admin::wp_safe_redirect("/x", 301), Ok(()));
+    let away = Answer::Redirect("/x".into(), 301, "WordPress".into());
+    host.state(|state| assert_eq!(state.answer, Some(away)));
     assert!(admin::SUBMIT_BUTTON.contains("value=\"Save Changes\"  />"));
 }
 
@@ -1514,6 +1543,8 @@ fn urls_are_the_host_s() {
         ("wp_login_url[Text(\"/\"), Bool(true)]", "l"),
         ("wp_registration_url", "rg"),
         ("wp_lostpassword_url[Text(\"\")]", "lp"),
+        ("wp_upload_dir[Text(\"2026/05\")]", "u"),
+        ("wp_upload_dir[Null]", "n"),
     ];
     host.state(|state| {
         let held = held.map(|(name, url)| (name.to_string(), text(url)));
@@ -1537,6 +1568,8 @@ fn urls_are_the_host_s() {
         urls::wp_login_url("/", true),
         urls::wp_registration_url(),
         urls::wp_lostpassword_url(""),
+        crate::format::text(urls::wp_upload_dir(Some("2026/05"))),
+        crate::format::text(urls::wp_upload_dir(None)),
     ];
     let expected = held.map(|(_, url)| Ok(url.to_string()));
     assert_eq!(answers, expected);
@@ -1757,10 +1790,23 @@ fn host_helpers_are_the_host_s() {
 #[test]
 fn nonce_helpers_use_the_current_user_s_nonces() {
     let host = host();
-    let field = crate::wp::wp_nonce_field("save", "_wpnonce");
+    let field = crate::wp::wp_nonce_field("save", "_wpnonce", false);
     let expected =
         "<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"nonce-save\" />";
-    assert_eq!(field, expected);
+    assert_eq!(field, Ok(expected.into()));
+    let removed = "remove_query_arg[Json(\"[\\\"_wp_http_referer\\\"]\"), Text(\"/x?a=1\")]";
+    host.state(|state| {
+        state
+            .server
+            .insert("REQUEST_URI".into(), Some(b"/x?a=1".to_vec()));
+        state.values.insert(removed.into(), Value::from("/x?a=1"));
+        state
+            .values
+            .insert("esc_url[Text(\"/x?a=1\")]".into(), Value::from("/x?a=1"));
+    });
+    let referer = "<input type=\"hidden\" name=\"_wp_http_referer\" value=\"/x?a=1\" />";
+    let with = crate::wp::wp_nonce_field("save", "_wpnonce", true);
+    assert_eq!(with, Ok(alloc::format!("{expected}{referer}")));
     let added =
         "add_query_arg[Json(\"{\\\"_wpnonce\\\":\\\"nonce-go\\\"}\"), Text(\"/x?a=1&b=2\")]";
     let checked = "check_admin_referer[Text(\"go\"), Text(\"_wpnonce\")]";
@@ -1778,4 +1824,43 @@ fn nonce_helpers_use_the_current_user_s_nonces() {
     );
     host.state(|state| state.values.insert(checked.into(), Value::Bool(false)));
     assert_eq!(crate::wp::check_admin_referer("go", "_wpnonce"), Ok(None));
+}
+
+/// The users calls of SDK 0.8 answer what the host holds, and user meta
+/// goes through the `meta` interface.
+#[test]
+fn users_are_the_host_s() {
+    let host = host();
+    let held = [
+        ("wp_get_current_user", "c"),
+        ("get_user_by[Text(\"id\"), Int(1)]", "i"),
+        ("get_user_by[Text(\"slug\"), Text(\"admin\")]", "s"),
+        ("get_user_by[Text(\"login\"), Text(\"admin\")]", "l"),
+        ("get_user_by[Text(\"email\"), Text(\"a@b.test\")]", "e"),
+        ("wp_rand[Int(1), Int(3)]", "x"),
+    ];
+    host.state(|state| {
+        let held = held.map(|(name, value)| (name.to_string(), Value::from(value)));
+        state.values.extend(held);
+        state
+            .values
+            .insert("wp_rand[Int(5), Int(5)]".into(), Value::Int(5));
+        state.user = 2;
+    });
+    let answers = [
+        users::wp_get_current_user(),
+        users::get_user_by_id(1),
+        users::get_user_by_slug("admin"),
+        users::get_user_by_login("admin"),
+        users::get_user_by_email("a@b.test"),
+    ];
+    let expected = ["c", "i", "s", "l", "e"].map(|value| Ok(Value::from(value)));
+    assert_eq!(answers, expected);
+    assert_eq!(users::get_current_user_id(), 2);
+    assert_eq!(users::wp_rand(5, 5), Ok(5));
+    assert!(users::wp_rand(1, 3).is_err());
+    let value = Value::from("v");
+    assert_eq!(users::add_user_meta(2, "_ext", &value, false), Ok(Some(1)));
+    assert_eq!(users::update_user_meta(2, "_ext", &value), Ok(false));
+    assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(true));
 }

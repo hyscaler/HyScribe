@@ -129,6 +129,11 @@ impl Uploads {
         }
     }
 
+    /// The uploads folder.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// `UPLOAD_MAX_SIZE`.
     pub(crate) fn max_size(&self) -> u64 {
         self.max_size

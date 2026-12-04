@@ -7,10 +7,11 @@
 //! when public on the site, and a list up to its `number`.
 
 use hyscribe_kses::{esc_attr, strip_tags};
-use hyscribe_model::{Post, PostQuery, Term, User, UserOrder, UserQuery};
-use hyscribe_phpser::{Key, Maybe, Value, lookup, maybe_unserialize};
+use hyscribe_model::{Post, PostQuery, Term, User, UserField, UserOrder, UserQuery};
+use hyscribe_phpser::{Key, Maybe, Value, is_empty_string, lookup, maybe_unserialize, php_trim};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::balance::force_balance_tags;
+use hyscribe_render::formatting::sanitize_user;
 use hyscribe_render::permalinks::{author_posts_url, permalink, search_link, term_link};
 use hyscribe_render::post::the_title;
 use hyscribe_render::site::Site as _;
@@ -145,9 +146,32 @@ pub(super) fn answer(
             let count = reads.wait(site.db.count_posts(&query));
             Value::String(count.to_string().into_bytes())
         }
-        // By ID only: the other fields are not served.
         ("get_user_by", [Value::String(field), id]) if field.eq_ignore_ascii_case(b"id") => {
             match public_user((site, reads), positive(id)?) {
+                Some(user) => public_profile(&user),
+                None => Value::Bool(false),
+            }
+        }
+        // `trim()`med, and a login as `sanitize_user()` leaves it.
+        ("get_user_by", [Value::String(field), Value::String(value)]) => {
+            let value = php_trim(value);
+            let found = match &field[..] {
+                _ if is_empty_string(value) => None,
+                b"slug" => {
+                    let asked = UserQuery {
+                        nicenames: vec![value.to_vec()],
+                        ..UserQuery::default()
+                    };
+                    reads
+                        .wait(site.db.user_query(&asked))
+                        .first()
+                        .map(|user| user.id)
+                }
+                b"login" => by(reads, site, UserField::Login, &sanitize_user(value)),
+                b"email" => by(reads, site, UserField::Email, value),
+                _ => return Err(UNSERVED),
+            };
+            match found.and_then(|id| public_user((site, reads), id)) {
                 Some(user) => public_profile(&user),
                 None => Value::Bool(false),
             }
@@ -261,6 +285,12 @@ fn public_user((site, reads): (&Site, &Reads<'_>), id: u64) -> Option<User> {
     let author = || shows_authors(site) && reads.wait(site.db.has_posts(id, &types));
     let public = site.author_archives || author();
     reads.user(id).filter(|_| public)
+}
+
+/// The ID of the user whose `field` is `value`, the first by ID.
+fn by(reads: &Reads<'_>, site: &Site, field: UserField, value: &[u8]) -> Option<u64> {
+    let found = reads.wait(site.db.credentials(field, value));
+    found.map(|found| found.id)
 }
 
 /// The post `id`, none when there is none.

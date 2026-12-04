@@ -1235,7 +1235,10 @@ async fn page(
         running.superglobals.set(extensions::superglobals(
             &site,
             read,
-            (original.query().unwrap_or_default(), post),
+            (
+                original.path_and_query().map_or("", |uri| uri.as_str()),
+                post,
+            ),
         ));
     }
     front::set_query_vars(&site, &query);

@@ -73,7 +73,7 @@ pub(crate) fn response(
                 }
             }
         }
-        Answer::NotFound => return None,
+        Answer::NotFound | Answer::Died(..) => return None,
     };
     let html = (header::CONTENT_TYPE, "text/html; charset=UTF-8".to_string());
     let core = std::iter::once(html).chain(sent);

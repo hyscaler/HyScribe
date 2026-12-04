@@ -104,6 +104,58 @@ pub async fn add_role(
     Ok(true)
 }
 
+/// `add_role( $role, $display_name, get_role( $from )->capabilities )`: the
+/// capabilities copied as stored; false, writing nothing, for an empty
+/// name, a role that exists or no role `from`.
+pub async fn add_role_from(
+    write: &mut Write<'_>,
+    role: &str,
+    display_name: &str,
+    from: &str,
+) -> Result<bool, Error> {
+    let (option, mut roles) = load(write).await?;
+    let Some(copied) = find(&mut roles, from)
+        .and_then(capabilities)
+        .map(|caps| caps.clone())
+    else {
+        return Ok(false);
+    };
+    if is_empty_string(role.as_bytes()) || find(&mut roles, role).is_some() {
+        return Ok(false);
+    }
+    let name = Value::String(display_name.as_bytes().to_vec());
+    let entry = vec![
+        (key("name"), name),
+        (key("capabilities"), Value::Array(copied)),
+    ];
+    set(&mut roles, key(role), Value::Array(entry));
+    update_option(write, &option, &Value::Array(roles), None).await?;
+    Ok(true)
+}
+
+/// `$role->add_cap( $cap, $from->capabilities[ $cap ] )` for each
+/// capability `role` holds that `from` holds too, as a plugin brings its
+/// role in line with another; false, writing nothing, for either missing.
+pub async fn sync_role(write: &mut Write<'_>, role: &str, from: &str) -> Result<bool, Error> {
+    let (option, mut roles) = load(write).await?;
+    let Some(source) = find(&mut roles, from)
+        .and_then(capabilities)
+        .map(|caps| caps.clone())
+    else {
+        return Ok(false);
+    };
+    let Some(caps) = find(&mut roles, role).and_then(capabilities) else {
+        return Ok(false);
+    };
+    for (cap, grant) in caps.iter_mut() {
+        if let Some((_, value)) = source.iter().find(|(held, _)| held == cap) {
+            *grant = value.clone();
+        }
+    }
+    update_option(write, &option, &Value::Array(roles), None).await?;
+    Ok(true)
+}
+
 /// `remove_role( $role )`: the role gone, and `default_role` back to
 /// `subscriber` when it named it; false for no such role.
 pub async fn remove_role(write: &mut Write<'_>, role: &str) -> Result<bool, Error> {

@@ -193,7 +193,7 @@ fn with(plugins: &'static dyn Plugins, pretty: bool) -> Oracle {
 #[test]
 fn the_test_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/extension.tsv"));
-    assert_eq!(cases.len(), 6 * 75 + 28);
+    assert_eq!(cases.len(), 6 * 76 + 29);
     let mut fatal = 0;
     let site_s = [
         "/ext/v1/query/",

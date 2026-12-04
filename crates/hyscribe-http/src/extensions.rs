@@ -39,7 +39,7 @@ use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
     wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
-use hyscribe_write::roles::{add_role, get_role, remove_role, set_cap};
+use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
@@ -307,11 +307,12 @@ impl Held {
 }
 
 /// A request's superglobals and files, a POST's form read as PHP reads it
-/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from `query`.
+/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from the query
+/// of `uri`, its path and query.
 pub(crate) fn superglobals(
     site: &Site,
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    (query, post): (&str, bool),
+    (uri, post): (&str, bool),
 ) -> (Superglobals, Uploads) {
     let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
     let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
@@ -329,21 +330,23 @@ pub(crate) fn superglobals(
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
-    let superglobals = globals(site, (headers, remote), (query, post), files);
+    let superglobals = globals(site, (headers, remote), (uri, post), files);
     (superglobals, uploads)
 }
 
-/// The superglobals of a request from `remote` whose form is `post`, with
-/// `$_GET` from `query`.
+/// The superglobals of a request from `remote` to `uri`, its path and
+/// query, whose form is `post`.
 pub(crate) fn globals(
     site: &Site,
     (headers, remote): (&HeaderMap, Vec<u8>),
-    (query, post): (&str, Value),
+    (uri, post): (&str, Value),
     files: Value,
 ) -> Superglobals {
+    let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
     let sent = [
+        ("REQUEST_URI", Some(uri.as_bytes().to_vec())),
         (
             "REMOTE_ADDR",
             Some(remote).filter(|remote| !remote.is_empty()),
@@ -878,6 +881,20 @@ impl hyscribe_ext::Site for Live {
         let (role, name, caps) = (role.to_string(), display_name.to_string(), caps.to_vec());
         self.ask(Box::new(move |write| {
             Box::pin(async move { add_role(write, &role, &name, &caps).await })
+        }))
+    }
+
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+        let (role, name, from) = (role.to_string(), display_name.to_string(), from.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { add_role_from(write, &role, &name, &from).await })
+        }))
+    }
+
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+        let (role, from) = (role.to_string(), from.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { sync_role(write, &role, &from).await })
         }))
     }
 
@@ -1654,9 +1671,14 @@ pub async fn uninstall(
         at.map(|at| request.uninstall(at))
     });
     match acted.run(&mut write, run).await {
-        Some(Ok(())) => write.commit().await.map_err(failed),
-        fault => Err(format!("its uninstall failed: {fault:?}")),
+        Some(Ok(())) => {}
+        fault => return Err(format!("its uninstall failed: {fault:?}")),
     }
+    // The roles it added go with it, as no code is left to manage them.
+    for role in &installed.manifest.grants.roles {
+        remove_role(&mut write, role).await.map_err(failed)?;
+    }
+    write.commit().await.map_err(failed)
 }
 
 /// Whether PHP's `is_admin()` is true for a request to `path`: hs-admin's,

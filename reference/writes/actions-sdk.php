@@ -67,6 +67,33 @@ return array(
 			wp_roles()->add_cap( 'oracle_missing', 'oracle_cap' );
 		},
 	),
+	'roles-copy'            => array(
+		'setup'  => function () {
+			add_role(
+				'oracle_synced',
+				'Synced',
+				array(
+					'read'         => false,
+					'edit_posts'   => false,
+					'oracle_cap'   => true,
+					'upload_files' => true,
+				)
+			);
+		},
+		'action' => function () {
+			add_role( 'oracle_copy', 'Copy', get_role( 'author' )->capabilities );
+			add_role( 'editor', 'Again', get_role( 'author' )->capabilities );
+			add_role( '', 'Empty', get_role( 'author' )->capabilities );
+			// A role brought in line with another, as Yoast SEO does.
+			$role = get_role( 'oracle_synced' );
+			$from = get_role( 'contributor' );
+			foreach ( $role->capabilities as $cap => $grant ) {
+				if ( isset( $from->capabilities[ $cap ] ) ) {
+					$role->add_cap( $cap, $from->capabilities[ $cap ] );
+				}
+			}
+		},
+	),
 	'roles-remove'          => array(
 		'setup'  => function () {
 			add_role( 'oracle_gone', 'Gone', array( 'read' => true ) );

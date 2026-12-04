@@ -25,6 +25,23 @@ pub fn get_user_by_id(id: u64) -> Result<Value, SdkError> {
     context::get("get_user_by", &[Value::from("id"), Value::Int(id)])
 }
 
+/// `get_user_by( 'slug', $nicename )`, as [`get_user_by_id`] answers.
+pub fn get_user_by_slug(nicename: &str) -> Result<Value, SdkError> {
+    context::get("get_user_by", &[Value::from("slug"), Value::from(nicename)])
+}
+
+/// `get_user_by( 'login', $login )`, as [`get_user_by_id`] answers; with
+/// `[users] logins`.
+pub fn get_user_by_login(login: &str) -> Result<Value, SdkError> {
+    context::get("get_user_by", &[Value::from("login"), Value::from(login)])
+}
+
+/// `get_user_by( 'email', $email )`, as [`get_user_by_id`] answers; with
+/// `[database] personal`.
+pub fn get_user_by_email(email: &str) -> Result<Value, SdkError> {
+    context::get("get_user_by", &[Value::from("email"), Value::from(email)])
+}
+
 /// `wp_rand( $min, $max )`, each bound at most 4294967295 from 0.
 pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
     match context::get("wp_rand", &[Value::Int(min), Value::Int(max)])? {

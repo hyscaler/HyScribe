@@ -281,6 +281,37 @@ async fn users_are_read_when_public_on_the_site() {
     assert_eq!(name(&archived, 802), "\"Rae Reader\"");
 }
 
+/// `get_user_by()` by slug, login or email: the value trimmed, a login
+/// sanitized, and only a user the site shows found.
+#[tokio::test(flavor = "multi_thread")]
+async fn users_are_found_by_slug_login_and_email() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let by = |theme: &Theme, field: &str, value: &str| {
+        let args = json_encode(&Value::Array(vec![
+            (Key::Int(0), Value::String(field.into())),
+            (Key::Int(1), Value::String(value.into())),
+        ]))
+        .unwrap();
+        let found = told(theme, "get_user_by", &String::from_utf8(args).unwrap()).unwrap();
+        found.split(',').next().unwrap_or_default().to_string()
+    };
+    let (public, _site) = reading(true).await;
+    let reader = "{\"ID\":802";
+    assert_eq!(by(&public, "slug", " reader\n"), reader);
+    assert_eq!(by(&public, "login", "<b>reader</b>"), reader);
+    assert_eq!(by(&public, "email", "reader@example.test"), reader);
+    for (field, value) in [("slug", "nobody"), ("login", " "), ("email", "0")] {
+        assert_eq!(by(&public, field, value), "false", "{field} {value}");
+    }
+    let (private, _site) = reading(false).await;
+    assert_eq!(by(&private, "slug", "reader"), "false");
+    assert_eq!(by(&private, "slug", "writer-one"), "{\"ID\":801");
+    assert_eq!(
+        told(&public, "get_user_by", "[\"nicename\", \"reader\"]"),
+        unserved()
+    );
+}
+
 /// Outside a request that serves the site nothing is read, and a database
 /// error is the call's.
 #[tokio::test(flavor = "multi_thread")]

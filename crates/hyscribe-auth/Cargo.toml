@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 blake2 = { version = "0.10.6", default-features = false }
 blowfish = { version = "0.10", features = ["bcrypt"] }
+hyscribe-model.workspace = true
 hyscribe-phpser.workspace = true
 sha2.workspace = true
 

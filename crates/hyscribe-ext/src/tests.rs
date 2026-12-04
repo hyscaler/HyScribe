@@ -192,6 +192,26 @@ impl Site for TestSite {
         Ok(true)
     }
 
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+        let copied = self.role(from)?;
+        match copied {
+            Some(caps) => self.add_role(role, display_name, &caps),
+            None => Ok(false),
+        }
+    }
+
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+        let (Some(caps), Some(source)) = (self.role(role)?, self.role(from)?) else {
+            return Ok(false);
+        };
+        for (cap, _) in caps {
+            if let Some((_, grant)) = source.iter().find(|(held, _)| *held == cap) {
+                self.role_cap(role, &cap, Some(*grant))?;
+            }
+        }
+        Ok(true)
+    }
+
     fn remove_role(&self, role: &str) -> Result<bool, String> {
         fails(role)?;
         let mut roles = held(&self.roles);
@@ -1564,13 +1584,20 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     assert_eq!(request.query_vars(), added);
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let init = r#"Err(SdkError::Denied("registered in init only"))"#;
-    let front = "parse_request or template_redirect";
     let off = [
         init,
         init,
         &denied("parse_request or template_redirect or wp_ajax_*"),
-        &denied(front),
+        &denied("parse_request or template_redirect or load-*"),
         &denied("template_redirect"),
+        &denied("load-*"),
+        r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
+        init,
+        r#"Err(SdkError::Denied("edit_posts is not its own capability in [roles] capabilities"))"#,
+        r#"Err(SdkError::Denied("ext_cap is not one of WordPress's capabilities"))"#,
+        init,
+        r#"Err(SdkError::Invalid("at most 64 capabilities"))"#,
+        init,
     ];
     assert_eq!(round(&request, "ext_rewrite"), off.join(" "));
     let asked = |vars: &[(&str, &str)]| {
@@ -1641,6 +1668,34 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         request.answer(),
         Some(Answer::Sent(200, early_plain, refused))
     );
+    assert_eq!(request.answer(), None);
+    Ok(())
+}
+
+/// An admin page's load action (SDK 0.8) answers with `wp_die()` or
+/// `wp_safe_redirect()`, or lets the page print.
+#[test]
+fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    let died =
+        |message: &str, title: &str, status| Answer::Died(message.into(), title.into(), status);
+    for (hooks, answer) in [
+        ("die", died("<p>Not <em>now</em>.</p>", "Stopped", 403)),
+        ("die-plain", died("Plain.", "", 500)),
+        (
+            "away",
+            Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into()),
+        ),
+    ] {
+        site.set_option("ext_hooks", hooks);
+        request.action(load, &[]);
+        assert_eq!(request.answer(), Some(answer), "{hooks}");
+    }
+    site.set_option("ext_hooks", "off");
+    request.action(load, &[]);
     assert_eq!(request.answer(), None);
     Ok(())
 }
@@ -2455,6 +2510,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let owned =
         |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_string()).collect() };
     let joined = |users: Vec<Vec<String>>| [terms.to_vec(), users.concat()].concat().join(" ");
+    let by_slug = r#"Ok(Text("get_user_by(slug,a)"))"#.to_string();
+    let no_email = denied("user_email needs [database] personal");
     let all = joined(vec![
         owned(&lists),
         owned(&profile),
@@ -2463,6 +2520,11 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         owned(&profile_meta),
         own_meta.to_vec(),
         never.to_vec(),
+        vec![
+            by_slug.clone(),
+            r#"Ok(Text("get_user_by(login,a)"))"#.into(),
+            no_email.clone(),
+        ],
     ]);
     assert_eq!(reads_with(grants())?, all);
     let no_logins = denied("[users] logins is not in the manifest");
@@ -2474,7 +2536,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         owned(&lists),
         owned(&profile),
-        vec![no_logins; 2],
+        vec![no_logins.clone(); 2],
         vec![unlisted("")],
         owned(&profile_meta),
         vec![
@@ -2483,8 +2545,16 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
             unlisted("ext_other"),
         ],
         never.to_vec(),
+        vec![by_slug, no_logins.clone(), no_email],
     ]);
     assert_eq!(reads_with(profiles_only)?, expected);
+    let mut personal = grants();
+    personal.database.personal = true;
+    let found = reads_with(personal)?;
+    assert!(
+        found.ends_with(r#"Ok(Text("get_user_by(email,a)"))"#),
+        "{found}"
+    );
     // The sign in names alone grant nothing; the extension's own meta
     // needs no profiles.
     let no_profiles = denied("[users] profiles is not in the manifest");
@@ -2496,9 +2566,10 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         vec![no_profiles.clone(); 8],
         vec![unlisted("")],
-        vec![no_profiles; 2],
+        vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
         never.to_vec(),
+        vec![no_profiles; 3],
     ]);
     assert_eq!(reads_with(without_profiles)?, expected);
     Ok(())

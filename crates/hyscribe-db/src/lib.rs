@@ -554,11 +554,7 @@ impl Db {
         );
         list(&mut sql, post_ids.iter().map(|id| Bind::Int(*id)));
         sql.push(" ORDER BY meta_id");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -586,11 +582,7 @@ impl Db {
         ));
         list(&mut sql, object_ids.iter().map(|id| Bind::Int(*id)));
         sql.push(" ORDER BY t.name ASC");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -613,11 +605,7 @@ impl Db {
         );
         list(&mut sql, post_ids.iter().map(|id| Bind::Int(*id)));
         sql.push(" GROUP BY comment_post_ID");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);

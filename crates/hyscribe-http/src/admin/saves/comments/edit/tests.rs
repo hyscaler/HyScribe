@@ -190,6 +190,7 @@ async fn odd_requests_save_nothing() {
         "comment_ID=1&comment_meta[k]=v",
         "comment_ID=1&newcomment_author[]=x",
         "comment_ID=1&user_id=-1",
+        "comment_ID=1&user_id=1a",
         "comment_ID=1&comment_author[]=x",
         "comment_ID=1&comment_karma[]=1",
         "comment_ID=1&comment_status[]=1",

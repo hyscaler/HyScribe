@@ -26,6 +26,8 @@ POST	/?rest_route=/wp/v2/templates/twentytwentyfive//index	json,restore	{"title"
 PATCH	/?rest_route=/wp/v2/template-parts/twentytwentyfive//header	json,restore	{"area":"footer","description":"Moved"}
 POST	/?rest_route=/wp/v2/templates/twentytwentyfive//page-no-title	json,restore	{"source":"theme"}
 POST	/?rest_route=/wp/v2/templates/twentytwentyfive//nope	json,restore	{"title":"Nope"}
+POST	/?rest_route=/wp/v2/templates/twentytwentyfive//taxonomy-post_format-post-format-aside	json,restore	{"author":999}
+POST	/?rest_route=/wp/v2/templates/twentytwentyfive//my-custom	json,restore	{"author":999}
 DELETE	/?rest_route=/wp/v2/templates/twentytwentyfive//my-custom	restore
 DELETE	/?rest_route=/wp/v2/templates/twentytwentyfive//my-custom&force=true	restore
 DELETE	/?rest_route=/wp/v2/templates/twentytwentyfive//page	restore

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Media types reference/json-media/golden.sh gives wp_is_json_media_type(),
+# one a line, with C escapes (stripcslashes()).
+application/json
+APPLICATION/JSON; charset=utf-8
+text/html, application/json;q=0.9
+application/vnd.api+json
+application/ld+json
+application/json+oembed
+application/json+oembed,
+foo,application/json
+x\tapplication/json
+x\x0bapplication/json
+x\x0capplication/json
+application/a+b+json
+application/a+b+json+oembed
+application/json\t
+application/json,x
+application/json;
+x, application/vnd.api+json;
+a,application/a-b+json
+application/_!#$.&^+json
+application/A_1+json
+application/a&b+json
+application/a-b+json
+application/a^b+json
+application/a.b+json
+application/a!b+json
+application/a#b+json
+application/a$b+json
+application/'+json
+application/(+json
+application/)+json
+application/*+json
+application/,+json
+application//+json
+application/0+json
+application/:+json
+application/;+json
+application/<+json
+application/=+json
+application/>+json
+application/?+json
+application/@+json
+application/[+json
+application/\\+json
+application/]+json
+application/%+json
+application/"+json
+application/~+json
+application/{+json
+application/a~+json
+
+application/
+application/jsonp
+application/jsonx
+application/json-patch
+text/json
+text/plain
+xapplication/json
+application/+json
+application/json+
+application/json+oembedx
+application/json+oembed+
+application/ json

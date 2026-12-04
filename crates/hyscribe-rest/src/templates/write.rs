@@ -201,9 +201,10 @@ fn changes(
     }
     let author = params.get("author").map_or(0, Value::to_int);
     if author != 0 {
+        let current = template.map_or(0, |template| template.author);
         let known = u64::try_from(author)
             .ok()
-            .filter(|&author| author == context.user || context.site.user(author).is_some());
+            .filter(|known| [context.user, current].contains(known) || context.is_member(author));
         let invalid = || RestError::status("rest_invalid_author", "Invalid author ID.", 400);
         save.author = Some(known.ok_or_else(invalid)?);
     }

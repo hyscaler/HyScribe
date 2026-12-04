@@ -287,44 +287,6 @@ fn the_handler_follows_wp_die() {
 }
 
 #[test]
-fn json_media_types_match_the_regex() {
-    for media in [
-        "application/json",
-        "APPLICATION/JSON; charset=utf-8",
-        "text/html, application/json;q=0.9",
-        "application/vnd.api+json",
-        "application/ld+json",
-        "application/json+oembed",
-        "foo,application/json",
-        "x\tapplication/json",
-        "x\x0bapplication/json",
-        "application/a+b+json",
-        "application/json\t",
-        "application/json,x",
-        "application/_!#$.&^+json",
-        "application/(+json",
-    ] {
-        assert!(is_json_media_type(media.as_bytes()), "{media}");
-    }
-    for media in [
-        "",
-        "application/",
-        "application/jsonp",
-        "application/json-patch",
-        "text/json",
-        "xapplication/json",
-        "application/+json",
-        "application/json+",
-        "application/json+oembedx",
-        "application/json+oembed+",
-        "application/ json",
-        "application/{+json",
-    ] {
-        assert!(!is_json_media_type(media.as_bytes()), "{media}");
-    }
-}
-
-#[test]
 fn xml_requests_match_by_accept_or_exact_content_type() {
     for accept in [
         "text/xml",

@@ -468,10 +468,11 @@ pub(crate) fn planned_save(
     dates(context, params, existing.as_ref(), &mut save);
     save.slug = params.get("slug").map(Value::to_php_string);
     if field(kind, "author") && set(params, "author") {
-        let author = params.get("author").map_or(0, Value::to_int);
-        let author = u64::try_from(author)
+        let current = existing.as_ref().map_or(0, |post| post.author);
+        let given = params.get("author").map_or(0, Value::to_int);
+        let author = u64::try_from(given)
             .ok()
-            .filter(|&author| author == context.user || context.site.user(author).is_some());
+            .filter(|author| [context.user, current].contains(author) || context.is_member(given));
         let invalid = || invalid("rest_invalid_author", "Invalid author ID.");
         save.author = Some(author.ok_or_else(invalid)?);
     }

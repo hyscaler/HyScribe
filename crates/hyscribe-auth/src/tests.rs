@@ -229,3 +229,18 @@ fn passwords_are_generated() {
     assert!(plain.chars().all(|c| c.is_ascii_alphanumeric()));
     assert!(plain.contains(|c: char| c.is_ascii_digit()));
 }
+
+/// `wp_rand()` draws within its bounds, either way round, as `absint()`
+/// gives the draw; one bound draws it.
+#[test]
+fn wp_rand_draws_within_its_bounds() {
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..400 {
+        let drawn = wp_rand(7, 3).unwrap();
+        assert!((3..=7).contains(&drawn), "{drawn}");
+        seen.insert(drawn);
+    }
+    assert_eq!(seen.len(), 5);
+    assert_eq!(wp_rand(-4, -4).unwrap(), 4);
+    assert!(wp_rand(i64::MIN, i64::MAX).unwrap() >= 0);
+}

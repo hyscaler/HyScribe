@@ -158,6 +158,25 @@ pub fn wp_array_set(value: &mut Value, path: &[&str], new: Value) {
     }
 }
 
+/// `array_merge( $first, $second )`: string keys of `second` replace
+/// `first`'s, integer keys are numbered afresh.
+pub fn array_merge(first: Vec<(Key, Value)>, second: Vec<(Key, Value)>) -> Vec<(Key, Value)> {
+    let mut merged: Vec<(Key, Value)> = Vec::new();
+    let mut next = 0;
+    for (key, value) in first.into_iter().chain(second) {
+        if let Key::Int(_) = key {
+            merged.push((Key::Int(next), value));
+            next += 1;
+            continue;
+        }
+        match merged.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, held)) => *held = value,
+            None => merged.push((key, value)),
+        }
+    }
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +266,21 @@ mod tests {
         assert_eq!(nested.get_path(&[]), Some(&nested));
         assert_eq!(nested.get_path(&["outer", "a", "b"]), None);
         assert_eq!(nested.get_path(&["none", "a"]), None);
+    }
+
+    /// `array_merge()`: integer keys numbered afresh, string keys replaced.
+    #[test]
+    fn arrays_merge_as_php_merges_them() {
+        let key = |name: &str| Key::String(name.as_bytes().to_vec());
+        let merged = array_merge(
+            vec![(Key::Int(5), Value::Int(1)), (key("a"), Value::Int(2))],
+            vec![(key("a"), Value::Int(3)), (Key::Int(5), Value::Int(4))],
+        );
+        let expected = vec![
+            (Key::Int(0), Value::Int(1)),
+            (key("a"), Value::Int(3)),
+            (Key::Int(1), Value::Int(4)),
+        ];
+        assert_eq!(merged, expected);
     }
 }

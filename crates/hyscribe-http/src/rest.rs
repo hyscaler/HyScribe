@@ -80,6 +80,8 @@ struct Routes<'a> {
     site: Arc<Site>,
     handle: Handle,
     now: i64,
+    /// The logged in cookie's session token, the REST API's user's.
+    token: Vec<u8>,
 }
 
 impl hyscribe_rest::Plugins for Routes<'_> {
@@ -106,11 +108,11 @@ impl hyscribe_rest::Plugins for Routes<'_> {
     ) -> Option<Value> {
         let (site, handle, now) = (Arc::clone(&self.site), self.handle.clone(), self.now);
         let can = move |cap: &str, args: &[Value]| {
-            let reads = LoginReads::new(&site, handle.clone(), now);
-            let caps = Capabilities::load(&reads, site.db.prefix(), user);
-            user != 0 && caps.has_cap(&reads, cap, args)
+            crate::extensions::user_can((&site, handle.clone(), now), user, (cap, args))
         };
         self.running.viewer.set(user, Arc::new(can));
+        let token = if user == 0 { &[][..] } else { &self.token[..] };
+        self.running.viewer.session(token);
         self.running.request.route(route.place, callback, args)
     }
 }
@@ -326,6 +328,7 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         site: Arc::clone(shared),
         handle: handle.clone(),
         now,
+        token: token.clone(),
     });
     let rest = Rest {
         reads,
@@ -343,7 +346,8 @@ fn answer(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respon
         .then(|| crate::uploads::form(&asked.headers, &asked.body, max))
         .flatten();
     let read = (&asked.headers, &asked.body, asked.peer);
-    let superglobals = crate::extensions::superglobals(site, read, post);
+    let query = asked.uri.query().unwrap_or_default();
+    let superglobals = crate::extensions::superglobals(site, read, (query, post));
     let (form, files) = match upload {
         Some((form, files)) => (entries(form), files),
         None => (entries(superglobals.0.post.clone()), Vec::new()),

@@ -26,7 +26,8 @@
 # fourth column, recorded as sent: JSON with the flag json, a URL-encoded
 # form with form, a multipart/form-data body with the boundary B, as printf
 # '%b' reads the column, with multipart. The flag agent sends the user agent
-# HyScribe-Test/1.0 and referer the Referer http://127.0.0.1:8081/?p=1.
+# HyScribe-Test/1.0 and referer the Referer http://127.0.0.1:8081/?p=1;
+# cookie sends a visitor's cookies of the test extension and a setting.
 # A logged in user sends the nonce admin-ajax.php's rest-nonce action gives
 # them as X-WP-Nonce, unless flags has nononce; %nonce% in a target, the
 # headers and the body stands for the user's nonce (a visitor's for a
@@ -196,6 +197,7 @@ curl_args() {
   [[ ",$flags," == *,multipart,* ]] && args+=(-H "Content-Type: multipart/form-data; boundary=B")
   [[ ",$flags," == *,agent,* ]] && args+=(-H "User-Agent: HyScribe-Test/1.0")
   [[ ",$flags," == *,referer,* ]] && args+=(-H "Referer: http://127.0.0.1:8081/?p=1")
+  [[ ",$flags," == *,cookie,* ]] && args+=(-H "Cookie: ext_pref=dark%20blue; ext_c_1=it%27s; wp-settings-1=x")
   if [[ ",$flags," == *,multipart,* ]]; then printf '%b' "$4" > "$TMP/sent"; else printf '%s' "$4" > "$TMP/sent"; fi
   [ -z "$4" ] || args+=(--data-binary "@$TMP/sent")
   return 0

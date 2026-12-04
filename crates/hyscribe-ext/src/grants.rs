@@ -73,14 +73,24 @@ pub struct Grants {
     pub hash_schemes: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
+    /// `[options] read`: options it only reads, never writes (SDK 0.8).
+    pub read_options: BTreeSet<String>,
+    /// `[request] cookies`: the cookies it reads, a name or a prefix ending
+    /// in `*`, never WordPress's own (SDK 0.8).
+    pub cookies: BTreeSet<String>,
+    /// The plugin file it stands in for, `replaces`, which
+    /// `plugin_basename()` answers (SDK 0.8); none for a theme.
+    pub plugin_file: Option<String>,
 }
 
 /// The options an extension reads without a grant: what a visitor can read
 /// from any page of the site (`get_bloginfo()`, the feeds, the date and time
-/// formats). `admin_email` (the owner's address) and `disallowed_keys` (the
-/// owner's moderation list) are not here: they need the manifest's grant. A
-/// write needs it always.
-const OPEN_OPTIONS: [&str; 11] = [
+/// formats), and since SDK 0.8 the settings every page shows a visitor:
+/// the charset and language in its head, `blog_public` in `robots`, the
+/// permalinks in its URLs, its paging, its front page and its theme's files. `admin_email` (the owner's address)
+/// and `disallowed_keys` (the owner's moderation list) are not here: they
+/// need the manifest's grant. A write needs it always.
+const OPEN_OPTIONS: [&str; 24] = [
     "blogname",
     "blogdescription",
     "home",
@@ -92,6 +102,29 @@ const OPEN_OPTIONS: [&str; 11] = [
     "time_format",
     "start_of_week",
     "show_avatars",
+    "blog_charset",
+    "blog_public",
+    "WPLANG",
+    "permalink_structure",
+    "category_base",
+    "tag_base",
+    "posts_per_page",
+    "posts_per_rss",
+    "show_on_front",
+    "page_on_front",
+    "page_for_posts",
+    "template",
+    "stylesheet",
+];
+
+/// The beginnings of WordPress's own cookies: the login cookies, the
+/// settings, a post's password and a commenter's details.
+const CORE_COOKIES: [&str; 5] = [
+    "wordpress",
+    "wp-settings",
+    "wp-postpass",
+    "wp_lang",
+    "comment_author",
 ];
 
 /// WordPress's own roles, which no extension removes or adds anew.
@@ -205,6 +238,10 @@ impl Grants {
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
+            (
+                "Options it only reads",
+                self.read_options.iter().cloned().collect(),
+            ),
             ("Post types", self.post_types.iter().cloned().collect()),
             ("Meta keys", self.meta.iter().cloned().collect()),
             ("Meta keys it only reads", only_read),
@@ -237,6 +274,7 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
@@ -285,6 +323,11 @@ impl Grants {
         if let Some(key) = self.user_meta.iter().find(|key| secret_user_meta(key)) {
             return Err(format!("{key} is user meta no extension reads"));
         }
+        if let Some(cookie) = self.cookies.iter().find(|name| core_cookie(name)) {
+            return Err(format!(
+                "{cookie} is WordPress's own cookie: no extension reads it"
+            ));
+        }
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -302,12 +345,13 @@ impl Grants {
         let plain = |name: &&String| {
             name.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && !name.ends_with(' ')
         };
-        if let Some(option) = self.options.iter().find(|option| !plain(option)) {
+        let options = self.options.iter().chain(&self.read_options);
+        if let Some(option) = options.clone().find(|option| !plain(option)) {
             return Err(format!(
                 "option {option:?} is not printable ASCII without a trailing space"
             ));
         }
-        if let Some(option) = self.options.iter().find(|option| secret_option(option)) {
+        if let Some(option) = options.clone().find(|option| secret_option(option)) {
             return Err(format!(
                 "{option} holds a key, a salt or the roles: no extension reads or writes it"
             ));
@@ -364,7 +408,7 @@ impl Grants {
     /// as site information (`get_bloginfo()` and the date and time settings)
     /// need no grant, and every other option its name in the manifest.
     pub(crate) fn option_read(&self, name: &str) -> Result<(), String> {
-        if OPEN_OPTIONS.contains(&name) {
+        if OPEN_OPTIONS.contains(&name) || self.read_options.contains(name) {
             return Ok(());
         }
         self.option(name)
@@ -495,6 +539,13 @@ impl Grants {
         })
     }
 
+    /// `$_COOKIE[ $name ]`: a cookie it names, never WordPress's own.
+    pub(crate) fn cookie(&self, name: &str) -> Result<(), String> {
+        allow(!core_cookie(name) && named(&self.cookies, name), || {
+            format!("cookie {name} is not in the manifest's [request] cookies")
+        })
+    }
+
     /// `wp_hash()` with the scheme `name`: one the manifest names, and never
     /// WordPress's own, whatever the manifest says.
     pub(crate) fn hash_scheme(&self, name: &str) -> Result<(), String> {
@@ -520,6 +571,15 @@ impl Grants {
             Err(format!("{path} is not in a folder the manifest grants"))
         })
     }
+}
+
+/// Whether the cookie or prefix `name` could name one of WordPress's own,
+/// `*` among them.
+fn core_cookie(name: &str) -> bool {
+    let name = name.strip_suffix('*').unwrap_or(name).to_ascii_lowercase();
+    CORE_COOKIES
+        .iter()
+        .any(|core| name.starts_with(core) || core.starts_with(name.as_str()))
 }
 
 /// A path inside a folder: relative, no `..` or `.` step, no empty step,

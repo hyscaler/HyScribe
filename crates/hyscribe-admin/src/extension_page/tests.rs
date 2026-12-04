@@ -45,7 +45,8 @@ fn printed(site: &Role, slug: &str, uri: &str) -> String {
 #[test]
 fn extension_pages_are_php_s() {
     let mut failures = Vec::new();
-    for line in GOLDEN.lines() {
+    // The admin hooks' views (SDK 0.8) are `hyscribe-http`'s to replay.
+    for line in GOLDEN.lines().filter(|line| line.starts_with("x14page\t")) {
         let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };

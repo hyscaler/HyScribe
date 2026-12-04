@@ -439,3 +439,20 @@ An extension read user meta two ways. Through the `[users]` grants it got only t
 
 - PHP's answers, where the rule shows the user: `reference/rest/extension.list` reads `_ext_bio` of the administrator (an author of published posts), the editor and the subscriber of `reference/rest/users.sql` through the route `ext/v1/user-meta/<id>` of the plugin the test extension stands in for, over `extension.sql`; `user_meta_follows_the_visitor_rule` replays it as each role logged in as its own user and answers PHP's values where the reader may see the user, their own or, as the administrator, any user's
 - PHP has no visitor rule, so the hidden cases are HyScribe's own and are tested directly: the same test answers no values where PHP answers the editor's and the subscriber's to the other roles, a visitor sees every user with author archives on and none with the users list off, and, while `ext_hooks` is `usermeta`, the dashboard's footer and the front page's body classes show what an administrator, the editor and the subscriber read there; `a_users_meta_shows_as_the_site_shows_its_users` checks each reader and setting on the host alone, and `meta_is_checked_against_its_grant` the call's own branch
+
+## Amendment: SDK 0.8, the WordPress basics (2026-12-04)
+
+The WordPress functions the most installed plugins call most, which a port could not reach, chosen from their calls (an open question's decision, OQ-67). docs/EXTENSIONS.md lists what each answers.
+
+### Decision
+
+- **Names before types.** The site's URLs, the plugin's own file, site information, users, the request's conditionals and the host's text helpers are `context` names, as SDK 0.6's page context is, so the WIT grows by name. New WIT functions only where a type is new: `superglobals.get`, `request` and `cookie`, and `assets.localize`, `dequeue`, `deregister` and `is`
+- **Cookies by name.** `[request] cookies` names the cookies an extension reads, as `[transients]` names transients; WordPress's own cookies (the login cookies, the settings, a post's password, a commenter's details) can never be named, so no grant reaches a session
+- **The current user everywhere a request knows one.** The `auth` calls answer for the REST route's user, an action's acting user, or the logged in user of an hs-admin screen or a page, with that user's capabilities and session nonces, never more; before, only the REST route's. PHP's plugins see the same user, so nothing is shown an extension that the page does not already show the user
+- **User meta writes stay under `[meta] keys`**, and never reach WordPress's own user meta or a key under the table prefix, whatever the manifest names
+- **The admin's hooks run where PHP fires them**, among core's in PHP's order, the plugins' callbacks after `default-filters.php` and before `admin-filters.php`; Ajax actions core answers are never an extension's
+- **Pure helpers in the component, the rest through the host.** The SDK is Apache-2.0 OR MIT and HyScribe's ports of WordPress's code are AGPL, so the SDK carries only what is written for it and checked against PHP (`absint`, `sanitize_key`); `sanitize_text_field`, `sanitize_email`, `esc_js`, `wp_kses_post`, `wp_kses` and the query argument functions are the host's own ports, called by name
+
+### Tests
+
+- PHP's answers of the plugin the test extension stands in for: its REST route `ext/v1/basics/<group>` and its Ajax actions for a visitor and each role logged in as its own user (`reference/rest/extension.list`), its admin hooks (`reference/plugins/golden.sh`, `x28admin`), its asset helpers (`x25scripts`), its user meta writes (`reference/writes/golden.sh admin-plugins-activate-usermeta`) and the helpers (`reference/sdk/helpers-golden.php`)

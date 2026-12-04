@@ -23,7 +23,8 @@
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
  *   while it is `locale`, activation adds `ext_locale`, what the locale
  *   calls answer in an action; while it is `hash`, activation signs with
- *   the plugin's own scheme, which stores the site's `secret_key`
+ *   the plugin's own scheme, which stores the site's `secret_key`; while
+ *   it is `usermeta-write`, activation writes user meta of its own
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls, and
  *   `body_class` a class for what `parse_request` read and one showing a
@@ -31,7 +32,9 @@
  *   what the page context and the escaping functions answer instead (SDK 0.6)
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
- *   `comment-reply` (SDK 0.6), and its stylesheets
+ *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
+ *   script, takes a script and a style back out and adds what
+ *   `wp_script_is()` and `wp_style_is()` answer (SDK 0.8)
  * - the shortcode `[ext]` prints its attributes, content and tag as JSON
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
@@ -43,6 +46,8 @@
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
+ * - the REST route `ext/v1/basics/<group>`, what the WordPress basics of
+ *   SDK 0.8 answer, a group a request
  * - front end URLs of its own rewrite rules and query vars, answered on
  *   `parse_request` and `template_redirect`, with core's sitemaps off
  * - while `ext_hooks` is `table`, activation makes its own table with
@@ -78,6 +83,14 @@ register_activation_hook(
 		}
 		if ( 'hash' === get_option( 'ext_hooks' ) ) {
 			wp_hash( 'admin1', 'ext_scheme' );
+		}
+		// User meta of its own, as Yoast SEO keeps it for every user (SDK 0.8).
+		if ( 'usermeta-write' === get_option( 'ext_hooks' ) ) {
+			update_user_meta( 1, '_ext_note', 'Updated' );
+			add_user_meta( 1, '_ext_bio', 'One' );
+			add_user_meta( 1, '_ext_bio', 'Two' );
+			add_user_meta( 1, '_ext_bio', 'Three', true );
+			delete_user_meta( 1, '_ext_bio', 'One' );
 		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
@@ -260,6 +273,21 @@ $hyscribe_test_context = function () {
 		'is_rtl'           => is_rtl(),
 		'in_the_loop'      => in_the_loop(),
 		'is_feed'          => is_feed(),
+		'is_attachment'    => is_attachment(),
+		'is_date'          => is_date(),
+		'is_day'           => is_day(),
+		'is_month'         => is_month(),
+		'is_year'          => is_year(),
+		'is_time'          => is_time(),
+		'is_embed'         => is_embed(),
+		'is_preview'       => is_preview(),
+		'is_privacy'       => is_privacy_policy(),
+		'is_tax'           => is_tax(),
+		'is_page_template' => is_page_template(),
+		'is_admin'         => is_admin(),
+		'doing_ajax'       => wp_doing_ajax(),
+		'logged_in'        => is_user_logged_in(),
+		'is_ssl'           => is_ssl(),
 		'supports_html5'           => current_theme_supports( 'html5' ),
 		'supports_html5_script'    => current_theme_supports( 'html5', 'script' ),
 		'supports_html5_nope'      => current_theme_supports( 'html5', 'nope' ),
@@ -404,6 +432,33 @@ add_action(
 		wp_register_style( 'ext-print', $css . 'print.css', array(), false, 'print' );
 		wp_enqueue_style( 'ext-style' );
 		wp_enqueue_style( 'ext-print' );
+		// SDK 0.8's helpers: data for a script, a script and a style taken
+		// back out, and what wp_script_is() and wp_style_is() answer.
+		$data = array(
+			'url'  => home_url( '/' ),
+			'n'    => 3,
+			'on'   => true,
+			'html' => '&amp; <b>',
+			'list' => array( 1, 2 ),
+		);
+		wp_localize_script( 'ext-app', 'extData', $data );
+		wp_register_script( 'ext-gone', $js . 'gone.js', array(), '1.0' );
+		wp_enqueue_script( 'ext-gone' );
+		wp_dequeue_script( 'ext-gone' );
+		wp_deregister_script( 'ext-gone' );
+		wp_dequeue_style( 'ext-print' );
+		$is = array(
+			wp_script_is( 'ext-app' ),
+			wp_script_is( 'ext-lib' ),
+			wp_script_is( 'jquery-core' ),
+			wp_script_is( 'ext-gone', 'registered' ),
+			wp_script_is( 'ext-app', 'registered' ),
+			wp_script_is( 'ext-app', 'done' ),
+			wp_style_is( 'ext-style' ),
+			wp_style_is( 'ext-print' ),
+			wp_style_is( 'ext-style-rtl', 'registered' ),
+		);
+		wp_add_inline_script( 'ext-app', 'var extIs = "' . implode( '', array_map( 'intval', $is ) ) . '";' );
 	}
 );
 
@@ -1015,6 +1070,18 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+		// What SDK 0.8's WordPress basics answer, a group a request.
+		register_rest_route(
+			'ext/v1',
+			'/basics/(?P<part>[a-z]+)',
+			array(
+				'methods'             => array( 'GET', 'POST' ),
+				'callback'            => function ( WP_REST_Request $request ) {
+					return hyscribe_test_basics( $request['part'] );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
 		// A user's `_ext_bio` values, as the `meta` interface reads them.
 		register_rest_route(
 			'ext/v1',
@@ -1360,3 +1427,233 @@ add_action(
 	},
 	1
 );
+
+// The admin hooks while `ext_hooks` is `admin` (SDK 0.8): its own stylesheet
+// and footer script, marks in the head, the notices and the footer, a
+// settings link among its actions and a docs link among its row's meta.
+$hyscribe_test_admin = function () {
+	return 'admin' === get_option( 'ext_hooks' );
+};
+add_action(
+	'admin_enqueue_scripts',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			wp_register_style( 'ext-admin', plugins_url( 'css/admin.css', __FILE__ ), array(), '1.0', 'all' );
+			wp_enqueue_style( 'ext-admin' );
+			wp_register_script( 'ext-admin', plugins_url( 'js/admin.js', __FILE__ ), array( 'jquery' ), '1.0', true );
+			wp_enqueue_script( 'ext-admin' );
+		}
+	}
+);
+add_action(
+	'admin_head',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<meta name="ext-admin-head" content="' . did_action( 'admin_enqueue_scripts' ) . '">' . "\n";
+		}
+	}
+);
+add_action(
+	'admin_notices',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<div class="notice notice-info"><p>HyScribe Test notice, admin ' . ( is_admin() ? 'true' : 'false' ) . '.</p></div>' . "\n";
+		}
+	}
+);
+add_action(
+	'all_admin_notices',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<div class="notice"><p>HyScribe Test, all notices.</p></div>' . "\n";
+		}
+	}
+);
+add_action(
+	'admin_footer',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<div id="ext-admin-footer">' . did_action( 'admin_init' ) . '</div>' . "\n";
+		}
+	}
+);
+add_filter(
+	'plugin_action_links_hyscribe-test/hyscribe-test.php',
+	function ( $links ) use ( $hyscribe_test_admin ) {
+		if ( ! $hyscribe_test_admin() ) {
+			return $links;
+		}
+		$settings = '<a href="' . esc_url( admin_url( 'options-general.php?page=hyscribe-test' ) ) . '">Settings</a>';
+		return array_merge( array( 'settings' => $settings ), $links );
+	}
+);
+add_filter(
+	'plugin_row_meta',
+	function ( $meta, $file ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() && plugin_basename( __FILE__ ) === $file ) {
+			$meta[] = '<a href="https://hyscribe.com/docs/">Docs</a>';
+		}
+		return $meta;
+	},
+	10,
+	2
+);
+
+// Its admin-ajax.php actions (SDK 0.8): an answer of its own as JSON, a
+// refusal to visitors, what a handler prints, a nonce checked and wp_die().
+add_action(
+	'wp_ajax_ext_ping',
+	function () {
+		wp_send_json_success(
+			array(
+				'post'  => wp_unslash( $_POST ),
+				'user'  => get_current_user_id(),
+				'ajax'  => wp_doing_ajax(),
+				'admin' => is_admin(),
+			)
+		);
+	}
+);
+add_action(
+	'wp_ajax_nopriv_ext_ping',
+	function () {
+		wp_send_json_error( array( 'login' => wp_login_url() ), 401 );
+	}
+);
+$hyscribe_test_echo_ajax = function () {
+	echo 'pong';
+};
+add_action( 'wp_ajax_ext_echo', $hyscribe_test_echo_ajax );
+add_action( 'wp_ajax_nopriv_ext_echo', $hyscribe_test_echo_ajax );
+add_action(
+	'wp_ajax_ext_nonce',
+	function () {
+		check_ajax_referer( 'wp_rest' );
+		wp_send_json( array( 'ok' => 1 ) );
+	}
+);
+add_action(
+	'wp_ajax_ext_die',
+	function () {
+		wp_die( 'Nope', '', 403 );
+	}
+);
+
+/**
+ * What the WordPress basics of SDK 0.8 answer, by group: `urls`, `request`,
+ * `context`, `site`, `users`.
+ * Its own file is where the plugin is installed, as the extension's is,
+ * though the REST goldens load it as a must-use plugin.
+ */
+function hyscribe_test_basics( $part ) {
+	$file = WP_PLUGIN_DIR . '/hyscribe-test/hyscribe-test.php';
+	switch ( $part ) {
+		case 'urls':
+			return array(
+				'site'          => site_url(),
+				'site_path'     => site_url( 'x.php?a=1' ),
+				'site_relative' => site_url( '/x/', 'relative' ),
+				'site_https'    => site_url( 'x', 'https' ),
+				'home_relative' => home_url( '/a/', 'relative' ),
+				'home_zero'     => home_url( '0' ),
+				'admin'         => admin_url(),
+				'admin_page'    => admin_url( 'options-general.php?page=hyscribe-test' ),
+				'admin_ajax'    => admin_url( 'admin-ajax.php', 'relative' ),
+				'network_admin' => network_admin_url( 'edit.php' ),
+				'self_admin'    => self_admin_url( '/profile.php' ),
+				'network_site'  => network_site_url( 'x.php' ),
+				'network_home'  => network_home_url(),
+				'includes'      => includes_url( 'js/jquery/jquery.js' ),
+				'content'       => content_url(),
+				'content_path'  => content_url( '/uploads/x.png' ),
+				'rest'          => rest_url( 'ext/v1/basics' ),
+				'plugins'       => plugins_url( 'js/a.js', $file ),
+				'plugins_bare'  => plugins_url( '', $file ),
+				'plugin_dir'    => plugin_dir_url( $file ),
+				'basename'      => plugin_basename( $file ),
+				'login'         => wp_login_url(),
+				'login_back'    => wp_login_url( 'http://127.0.0.1:8081/?p=1&x=a b', true ),
+				'register'      => wp_registration_url(),
+				'lost'          => wp_lostpassword_url( '/back/' ),
+			);
+		case 'request':
+			return array(
+				'get'     => wp_unslash( $_GET ),
+				'post'    => wp_unslash( $_POST ),
+				'request' => wp_unslash( $_REQUEST ),
+				'pref'    => isset( $_COOKIE['ext_pref'] ) ? wp_unslash( $_COOKIE['ext_pref'] ) : null,
+				'c_1'     => isset( $_COOKIE['ext_c_1'] ) ? wp_unslash( $_COOKIE['ext_c_1'] ) : null,
+				'is_ssl'  => is_ssl(),
+			);
+		case 'context':
+			return array(
+				'is_admin'       => is_admin(),
+				'is_blog_admin'  => is_blog_admin(),
+				'network_admin'  => is_network_admin(),
+				'multisite'      => is_multisite(),
+				'doing_ajax'     => wp_doing_ajax(),
+				'doing_cron'     => wp_doing_cron(),
+				'logged_in'      => is_user_logged_in(),
+				'user'           => get_current_user_id(),
+				'edit_posts'     => current_user_can( 'edit_posts' ),
+				'manage_options' => current_user_can( 'manage_options' ),
+				'edit_post_1'    => current_user_can( 'edit_post', 1 ),
+				'is_ssl'         => is_ssl(),
+			);
+		case 'site':
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			$theme = wp_get_theme();
+			$info  = array();
+			foreach ( array( 'name', 'description', 'wpurl', 'url', 'charset', 'html_type', 'language', 'text_direction', 'rss2_url', 'atom_url', 'comments_rss2_url', 'pingback_url', 'stylesheet_url', 'stylesheet_directory', 'template_url' ) as $show ) {
+				$info[ $show ] = get_bloginfo( $show );
+			}
+			return array(
+				'info'         => $info,
+				'name_display' => get_bloginfo( 'name', 'display' ),
+				'active'       => is_plugin_active( 'akismet/akismet.php' ),
+				'inactive'     => is_plugin_inactive( 'akismet/akismet.php' ),
+				'theme'        => array(
+					'Name'       => $theme->get( 'Name' ),
+					'Version'    => $theme->get( 'Version' ),
+					'TextDomain' => $theme->get( 'TextDomain' ),
+					'Template'   => $theme->get_template(),
+					'Stylesheet' => $theme->get_stylesheet(),
+				),
+				'locale'       => get_locale(),
+				'determined'   => determine_locale(),
+				'per_page'     => get_option( 'posts_per_page' ),
+				'on_front'     => get_option( 'show_on_front' ),
+				'structure'    => get_option( 'permalink_structure' ),
+			);
+		case 'users':
+			$user    = wp_get_current_user();
+			$current = array(
+				'ID'    => $user->ID,
+				'roles' => array_values( $user->roles ),
+			);
+			if ( $user->ID ) {
+				$current += array(
+					'display_name'  => $user->display_name,
+					'user_nicename' => $user->user_nicename,
+					'user_url'      => $user->user_url,
+					'user_login'    => $user->user_login,
+				);
+			}
+			$by    = get_user_by( 'id', 1 );
+			$drawn = wp_rand( 1, 3 );
+			return array(
+				'current' => $current,
+				'id'      => get_current_user_id(),
+				'by_id'   => array(
+					'ID'            => $by->ID,
+					'display_name'  => $by->display_name,
+					'user_nicename' => $by->user_nicename,
+					'user_url'      => $by->user_url,
+				),
+				'by_none' => get_user_by( 'id', 99999 ),
+				'rand'    => wp_rand( 5, 5 ),
+				'drawn'   => $drawn >= 1 && $drawn <= 3,
+			);
+	}
+	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
+}

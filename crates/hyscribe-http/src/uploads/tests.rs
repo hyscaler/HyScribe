@@ -323,7 +323,7 @@ async fn superglobals_hold_a_post_s_form_only() {
     let form = HeaderValue::from_static("application/x-www-form-urlencoded");
     headers.insert(header::CONTENT_TYPE, form);
     let body = axum::body::Bytes::from_static(b"a=1");
-    let read = |post| crate::extensions::superglobals(&site, (&headers, &body, None), post).0;
+    let read = |post| crate::extensions::superglobals(&site, (&headers, &body, None), ("", post)).0;
     assert_eq!(read(false).post, Value::Array(Vec::new()));
     let posted = read(true);
     assert_eq!(
@@ -340,7 +340,7 @@ async fn superglobals_hold_a_post_s_form_only() {
     headers.insert(header::HOST, HeaderValue::from_static("evil.test"));
     let mut secure = site_with(&[("siteurl", b"HTTPS://example.com/wp")]).await;
     secure.home = "https://example.com/blog".into();
-    let server = crate::extensions::superglobals(&secure, (&headers, &body, None), true).0;
+    let server = crate::extensions::superglobals(&secure, (&headers, &body, None), ("", true)).0;
     let own = [
         named("SERVER_NAME", "example.com"),
         named("HTTP_HOST", "example.com"),

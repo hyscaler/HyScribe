@@ -193,6 +193,9 @@ impl Site for Quiet {
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Ok(true)
     }
+    fn asset_call(&self, _: &hyscribe_ext::AssetCall) -> Result<Value, String> {
+        Ok(Value::Bool(true))
+    }
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -264,10 +267,14 @@ pub fn grants() -> Grants {
              render_block render_block_core/site-title the_password_form \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu",
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts",
+            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
+             admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
+             wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
+             wp_ajax_ext_nonce wp_ajax_ext_die",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
@@ -286,6 +293,8 @@ pub fn grants() -> Grants {
         capabilities: names("ext_cap read"),
         hosts: names("api.test redirect.test"),
         client: true,
+        cookies: names("ext_pref ext_c_*"),
+        read_options: names("users_can_register"),
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_*"),
@@ -296,5 +305,6 @@ pub fn grants() -> Grants {
             write: names("ext_fields postmeta"),
             ..hyscribe_ext::Tables::default()
         },
+        plugin_file: Some("hyscribe-test/hyscribe-test.php".into()),
     }
 }

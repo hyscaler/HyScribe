@@ -167,6 +167,8 @@ pub struct State {
     pub data: Vec<(AssetKind, String, String, String)>,
     /// `wp_set_script_translations()`: handle, domain and path.
     pub translations: Vec<(String, String, Option<String>)>,
+    /// `wp_localize_script()`: handle, object name and data.
+    pub localized: Vec<(String, String, String)>,
     /// Scheduled events.
     pub events: Vec<Event>,
     /// Mail sent.
@@ -249,8 +251,14 @@ pub struct State {
     pub pieces: BTreeMap<String, Vec<Piece>>,
     /// `$_SERVER`'s served names, each set or not; any other is refused.
     pub server: BTreeMap<String, Option<Vec<u8>>>,
+    /// `$_GET` as JSON.
+    pub get: String,
     /// `$_POST` as JSON.
     pub post: String,
+    /// `$_REQUEST` as JSON.
+    pub request: String,
+    /// `$_COOKIE`, by name.
+    pub cookies: BTreeMap<String, Vec<u8>>,
     /// `$_FILES` as JSON.
     pub files: String,
     /// The bytes of each file that arrived, by its `tmp_name`.

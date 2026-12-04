@@ -37,6 +37,9 @@ fn grants() -> Grants {
             write: set(&["shared_log"]),
             personal: true,
         },
+        cookies: set(&[]),
+        read_options: set(&["blog_public"]),
+        plugin_file: None,
     }
 }
 
@@ -365,6 +368,7 @@ fn lists_what_it_asks_for() {
         labels,
         [
             "Options",
+            "Options it only reads",
             "Post types",
             "Meta keys",
             "Meta keys it only reads",
@@ -391,34 +395,35 @@ fn lists_what_it_asks_for() {
             "Personal data in the database",
         ]
     );
-    assert_eq!(listed[1].1, ["wpcf7_contact_form"]);
+    assert_eq!(listed[1].1, ["blog_public"]);
+    assert_eq!(listed[2].1, ["wpcf7_contact_form"]);
     // A key it also writes is listed once, under the keys it writes.
-    assert_eq!(listed[3].1, ["_thumbnail_id"]);
-    assert_eq!(listed[10].1, ["wp_mail()"]);
+    assert_eq!(listed[4].1, ["_thumbnail_id"]);
+    assert_eq!(listed[11].1, ["wp_mail()"]);
     assert_eq!(
-        listed[17].1,
+        listed[18].1,
         ["the client's address, user agent and referer"]
     );
     assert_eq!(
-        listed[18].1,
+        listed[19].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[19].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[20].1, ["wpcf7_submission"]);
-    assert_eq!(listed[21].1, ["cf7_log"]);
+    assert_eq!(listed[20].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[21].1, ["wpcf7_submission"]);
+    assert_eq!(listed[22].1, ["cf7_log"]);
     assert_eq!(
-        listed[22].1,
+        listed[23].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[23].1, ["shared_log"]);
+    assert_eq!(listed[24].1, ["shared_log"]);
     assert_eq!(
-        listed[24].1,
+        listed[25].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(Grants::default().listed(), []);

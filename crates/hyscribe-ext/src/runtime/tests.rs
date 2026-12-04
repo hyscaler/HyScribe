@@ -479,7 +479,9 @@ fn upgrades_wait_until_their_version_ran() {
 fn earlier_sdks_never_upgrade() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
-    let earlier = manifest.replace("sdk = \"0.7\"", "sdk = \"0.6\"").replace(
+    let earlier = manifest.replace("sdk = \"0.8\"", "sdk = \"0.6\"");
+    let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
+    let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
         "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",
         "\n",
     );

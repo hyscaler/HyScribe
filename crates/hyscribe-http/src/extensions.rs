@@ -43,9 +43,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
 
+mod helpers;
 mod query;
 mod reads;
+mod site_info;
 mod theme;
+mod urls;
 pub(crate) use theme::{Failed, Theme};
 
 /// What a host call answers that this host does not serve yet.
@@ -133,6 +136,8 @@ pub(crate) struct Viewer {
     rest: std::sync::Mutex<Option<(u64, Can)>>,
     /// The screen's or the page's user, and whether they may list users there.
     logged_in: std::sync::Mutex<Option<(u64, bool)>>,
+    /// The current user's session token, which their nonces are made with.
+    token: std::sync::Mutex<Vec<u8>>,
     shown: Shown,
 }
 
@@ -174,6 +179,76 @@ impl Viewer {
     fn logged_in(&self) -> (u64, bool) {
         lock(&self.logged_in).unwrap_or_default()
     }
+
+    /// The current user's session token, once their login is read.
+    pub(crate) fn session(&self, token: &[u8]) {
+        *lock(&self.token) = token.to_vec();
+    }
+}
+
+/// `wp_rand()`'s default `$max`, and the furthest from 0 a bound may be.
+const MAX_RAND: u64 = 4_294_967_295;
+
+/// `wp_get_current_user()` of user `id`: its ID and roles, its profile
+/// when `shown`, and its sign in name with it; ID 0 for no one.
+fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
+    use hyscribe_render::site::Site as _;
+    let reads = crate::reads::Reads::new(site, Handle::current());
+    let user = reads.user(id);
+    let prefix = site.db.prefix();
+    let caps = user.as_ref().and_then(|user| {
+        let caps = reads.wait(site.db.user_meta(user.id, &format!("{prefix}capabilities")));
+        caps.and_then(|caps| hyscribe_phpser::unserialize(&caps))
+    });
+    let defined =
+        hyscribe_phpser::unserialize(site.option(&format!("{prefix}user_roles")).as_bytes());
+    let defined = defined
+        .as_ref()
+        .and_then(Value::as_array)
+        .unwrap_or_default();
+    let held = caps.as_ref().and_then(Value::as_array).unwrap_or_default();
+    let roles = held
+        .iter()
+        .filter(|(role, held)| !held.is_empty() && defined.iter().any(|(known, _)| known == role));
+    let name = |role: &Key| match role {
+        Key::String(role) => role.clone(),
+        Key::Int(n) => n.to_string().into_bytes(),
+    };
+    let roles = (0_i64..)
+        .zip(roles)
+        .map(|(n, (role, _))| (Key::Int(n), Value::String(name(role))));
+    let mut fields = vec![
+        (
+            "ID",
+            Value::Int(
+                user.as_ref()
+                    .map_or(0, |user| i64::try_from(user.id).unwrap_or(0)),
+            ),
+        ),
+        ("roles", Value::Array(roles.collect())),
+    ];
+    if let (Some(user), true) = (&user, profile) {
+        fields.push(("display_name", Value::String(user.display_name.clone())));
+        fields.push(("user_nicename", Value::String(user.nicename.clone())));
+        fields.push(("user_url", Value::String(user.url.clone())));
+        if login {
+            fields.push(("user_login", Value::String(user.login.clone())));
+        }
+    }
+    // A failed read reads as no user, as the reads of `[users]` do.
+    let _ = reads.finish();
+    crate::admin::object(fields)
+}
+
+/// `user_can( $user, $cap, ...$args )` on `site`: no one can do anything.
+pub(crate) fn user_can(
+    (site, handle, now): (&Site, Handle, i64),
+    user: u64,
+    (cap, args): (&str, &[Value]),
+) -> bool {
+    let reads = crate::login::LoginReads::new(site, handle, now);
+    let caps = hyscribe_auth::caps::User::load(&reads, site.db.prefix(), user);
+    user != 0 && caps.has_cap(&reads, cap, args)
 }
 
 /// Who an action's extensions write posts as (`wp_insert_post()`): the
@@ -228,11 +303,11 @@ impl Held {
 }
 
 /// A request's superglobals and files, a POST's form read as PHP reads it
-/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`.
+/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from `query`.
 pub(crate) fn superglobals(
     site: &Site,
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    post: bool,
+    (query, post): (&str, bool),
 ) -> (Superglobals, Uploads) {
     let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
     let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
@@ -250,6 +325,18 @@ pub(crate) fn superglobals(
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
+    let superglobals = globals(site, (headers, remote), (query, post), files);
+    (superglobals, uploads)
+}
+
+/// The superglobals of a request from `remote` whose form is `post`, with
+/// `$_GET` from `query`.
+pub(crate) fn globals(
+    site: &Site,
+    (headers, remote): (&HeaderMap, Vec<u8>),
+    (query, post): (&str, Value),
+    files: Value,
+) -> Superglobals {
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
     let sent = [
@@ -274,12 +361,18 @@ pub(crate) fn superglobals(
     let server = sent
         .into_iter()
         .filter_map(|(name, value)| Some((name.to_string(), value?)));
-    let superglobals = Superglobals {
+    let get = hyscribe_phpser::parse_str(query.as_bytes());
+    let entries = |value: &Value| value.as_array().unwrap_or_default().to_vec();
+    let request = hyscribe_phpser::array_merge(entries(&get), entries(&post));
+    let cookies = headers.get_all(header::COOKIE).iter();
+    Superglobals {
         server: server.collect(),
+        get,
         post,
+        request: Value::Array(request),
+        cookies: crate::login::cookies(cookies.map(HeaderValue::as_bytes)),
         files,
-    };
-    (superglobals, uploads)
+    }
 }
 
 /// `host` without its port, as `$_SERVER['SERVER_NAME']` names the site.
@@ -617,6 +710,15 @@ impl Live {
         Ok(locale.map_or(b"en_US".to_vec(), |locale| locale.to_php_string()))
     }
 
+    /// `nonce` over the current user's login, none where the site is not read.
+    fn nonces<T>(&self, nonce: impl FnOnce(&crate::login::LoginReads<'_>) -> T) -> Option<T> {
+        let site = self.2.site()?;
+        let mut reads = crate::login::LoginReads::new(&site, Handle::current(), crate::now());
+        let user = hyscribe_ext::Site::current_user(self);
+        reads.act_as(user, lock(&self.4.token).clone());
+        Some(nonce(&reads))
+    }
+
     /// Who reads user meta through the `meta` interface, and whether they
     /// may list users where they read it: the REST route's user, an action's
     /// acting user, else the hs-admin screen's or the page's logged in user.
@@ -947,22 +1049,42 @@ impl hyscribe_ext::Site for Live {
         Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
     }
 
-    /// The REST request's user in an extension's route; elsewhere not
-    /// served yet: no one, who can do nothing.
+    /// The REST route's user, an action's acting user, else the hs-admin
+    /// screen's or the page's logged in user, as [`Live::reader`] reads them.
     fn current_user(&self) -> u64 {
-        self.4.user()
+        match (self.4.rest_reader(), &self.6) {
+            (Some((user, _)), _) => user,
+            (None, Some(posting)) => posting.user,
+            (None, None) => self.4.logged_in().0,
+        }
     }
 
+    /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
-        self.4.can(capability, args)
+        if self.4.rest_reader().is_some() {
+            return self.4.can(capability, args);
+        }
+        let user = self.current_user();
+        let site = self.2.site();
+        let on = |site: Arc<Site>| {
+            user_can(
+                (&site, Handle::current(), crate::now()),
+                user,
+                (capability, args),
+            )
+        };
+        site.is_some_and(on)
     }
 
-    fn create_nonce(&self, _: &str) -> String {
-        String::new()
+    /// `wp_create_nonce( $action )` for the current user and their session.
+    fn create_nonce(&self, action: &str) -> String {
+        self.nonces(|reads| hyscribe_admin::login::Site::nonce(reads, action))
+            .unwrap_or_default()
     }
 
-    fn verify_nonce(&self, _: &str, _: &str) -> u8 {
-        0
+    fn verify_nonce(&self, nonce: &str, action: &str) -> u8 {
+        let state = self.nonces(|reads| reads.nonce_state(nonce.as_bytes(), action));
+        state.unwrap_or_default()
     }
 
     /// `__()` with no translation loaded: the text as it is.
@@ -1021,6 +1143,10 @@ impl hyscribe_ext::Site for Live {
         self.2.set_script_translations(handle)
     }
 
+    fn asset_call(&self, call: &hyscribe_ext::AssetCall) -> Result<Value, String> {
+        self.2.asset_call(call)
+    }
+
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
         self.2.answer(call)
     }
@@ -1030,9 +1156,31 @@ impl hyscribe_ext::Site for Live {
         call: &hyscribe_ext::ContextCall,
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String> {
-        use hyscribe_ext::ContextCall::{Get, Hash};
+        use hyscribe_ext::ContextCall::{Conditional, Get, Hash};
         match call {
             Hash(data, scheme) => self.wp_hash(data, scheme, &hyscribe_auth::generate_key),
+            Get(name, args) if name == "wp_get_current_user" => {
+                let site = self.2.site().ok_or(UNSERVED)?;
+                let shown = (
+                    args.first() == Some(&Value::Bool(true)),
+                    args.get(1) == Some(&Value::Bool(true)),
+                );
+                let user = hyscribe_ext::Site::current_user(self);
+                Ok(tokio::task::block_in_place(|| {
+                    current_user(&site, user, shown)
+                }))
+            }
+            Get(name, args) if name == "wp_rand" => {
+                let bound = |at: usize, default| match args.get(at) {
+                    None | Some(Value::Null) => Ok(default),
+                    Some(Value::Int(n)) if n.unsigned_abs() <= MAX_RAND => Ok(*n),
+                    _ => Err(String::from(UNSERVED)),
+                };
+                let (min, max) = (bound(0, 0)?, bound(1, MAX_RAND as i64)?);
+                hyscribe_auth::wp_rand(min, max)
+                    .map(Value::Int)
+                    .map_err(failed)
+            }
             Get(name, args) => match (name.as_str(), args.as_slice()) {
                 ("determine_locale", []) => self.determine_locale().map(Value::String),
                 ("switch_to_locale", [Value::String(locale)]) => self.switch_to_locale(locale),
@@ -1040,6 +1188,9 @@ impl hyscribe_ext::Site for Live {
                 ("restore_previous_locale", []) => Ok(Value::Bool(false)),
                 _ => self.2.context(call, readable),
             },
+            Conditional(name, args) if args.is_empty() && name == "is_user_logged_in" => {
+                Ok(Value::Bool(self.current_user() != 0))
+            }
             _ => self.2.context(call, readable),
         }
     }

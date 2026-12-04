@@ -25,11 +25,14 @@ const MAX_NAME: usize = 255;
 const MAX_TEXT: usize = 1_000;
 
 /// The SDK versions the host links (ADR 0022).
-pub const SDK: [&str; 7] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7"];
+pub const SDK: [&str; 8] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8"];
 
 /// The SDK version that brought `[database]`, the `db` interface and the
 /// `upgrade` and `uninstall` exports (ADR 0025).
 pub const DATABASE: &str = "0.7";
+
+/// The first SDK with the WordPress basics, `[request] cookies` among them.
+pub const BASICS: &str = "0.8";
 
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
@@ -108,6 +111,7 @@ impl Manifest {
         let mut request = taken("request");
         let mut users = taken("users");
         let mut database = taken("database");
+        let mut options = taken("options");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -120,7 +124,7 @@ impl Manifest {
             _ => None,
         };
         let id = extension.text("id").filter(|id| slug(id));
-        let manifest = Manifest {
+        let mut manifest = Manifest {
             kind: kind.unwrap_or(Kind::Plugin),
             id: id.clone().unwrap_or_default(),
             version: extension.required("version", version),
@@ -157,6 +161,8 @@ impl Manifest {
                 capabilities: roles.names("capabilities"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
+                cookies: request.names("cookies"),
+                read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
                 user_meta: users.names("meta"),
@@ -167,6 +173,7 @@ impl Manifest {
                     write: database.names("write"),
                     personal: database.flag("personal"),
                 },
+                plugin_file: None,
             },
             limits: limits.limits()?,
         };
@@ -194,10 +201,12 @@ impl Manifest {
             request,
             users,
             database,
+            options,
         ] {
             keys.done()?;
         }
         manifest.check()?;
+        manifest.grants.plugin_file = manifest.replaces.clone();
         Ok(manifest)
     }
 
@@ -237,6 +246,12 @@ impl Manifest {
         }
         if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
+        }
+        if !self.grants.cookies.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[request] cookies needs SDK {BASICS} or later"));
+        }
+        if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[options] read needs SDK {BASICS} or later"));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());

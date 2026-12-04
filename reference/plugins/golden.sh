@@ -15,6 +15,9 @@
 #   (the Location's nonces masked as the body's)
 #   the options as the action left them: value and autoload, or - for none,
 #   recently_activated's times as %time%.
+# - the admin hooks of SDK 0.8 in x28admin (ext_hooks admin): the
+#   extension's page and the Plugins screen, into the same
+#   extension-admin.tsv
 # - the extension's admin pages (SDK 0.4) in the x14page variant, the
 #   plugin active and ext_title set (a top level page asked under Media
 #   by one without its capability: "Cannot load"), as
@@ -102,6 +105,7 @@ state() {
     x16context) active="a:1:{i:0;s:31:\"$file\";}" hooks=context key=1 ;;
     x25scripts) active="a:1:{i:0;s:31:\"$file\";}" hooks=scripts ;;
     x26vars) active="a:1:{i:0;s:31:\"$file\";}" hooks=vars ;;
+    x28admin) active="a:1:{i:0;s:31:\"$file\";}" hooks=admin ;;
     x13fail) hooks=trap ;;
     x13missing) active="a:2:{i:0;s:31:\"$file\";i:1;s:19:\"missing/missing.php\";}" ;;
     x13other) active="a:1:{i:0;s:23:\"wordfence/wordfence.php\";}" ;;
@@ -190,6 +194,15 @@ for asked in administrator:options-general.php?page=hyscribe-test administrator:
   : > "$TMP"
   status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x14page" "$BASE/wp-admin/$path")
   printf '%s\t%s\t%s\t%s\t%s\n' x14page "$path" "$role" "$status" "$(mask "$TMP")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+# The admin hooks of SDK 0.8 (x28admin): the extension's page, the
+# dashboard and the Plugins screen as the administrator.
+for path in admin.php?page=hyscribe-test-top plugins.php; do
+  state x28admin
+  : > "$TMP"
+  status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x28admin" "$BASE/wp-admin/$path")
+  printf '%s\t%s\t%s\t%s\t%s\n' x28admin "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
   sql < "$OPTIONS"
 done
 # The front end as a visitor: user 1 no longer logged in, the client

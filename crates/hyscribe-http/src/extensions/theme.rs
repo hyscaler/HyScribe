@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, Weak};
 
 use hyscribe_admin::assets::{Assets, without_tags};
 use hyscribe_db::DbError;
-use hyscribe_ext::{Asset, AssetKind, ContextCall, Part, TemplateFile, ThemeCall, locate};
+use hyscribe_ext::{
+    Asset, AssetCall, AssetKind, ContextCall, Part, TemplateFile, ThemeCall, locate,
+};
 use hyscribe_model::hooks::do_action;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
@@ -26,7 +28,7 @@ use hyscribe_render::theme::{GlobalStyles, POST_FORMATS};
 use hyscribe_render::{avatar_url, the_excerpt, user_name};
 use tokio::runtime::Handle;
 
-use super::{UNSERVED, lock, reads};
+use super::{UNSERVED, helpers, lock, reads, site_info, urls};
 use crate::Site;
 use crate::login::LoginReads;
 use crate::reads::Reads;
@@ -42,6 +44,17 @@ fn folder(themes: &[String; 2], slug: &str) -> &'static str {
     }
 }
 
+/// The conditionals of the request rather than its page (SDK 0.8),
+/// answered anywhere in it.
+const REQUEST: [&str; 6] = [
+    "is_admin",
+    "is_blog_admin",
+    "wp_doing_ajax",
+    "wp_doing_cron",
+    "is_multisite",
+    "is_network_admin",
+];
+
 /// What a template tag answers outside a page's rendering.
 const NO_PAGE: &str = "no page is being rendered";
 
@@ -51,7 +64,7 @@ const NO_SITE: &str = "the site is not read here";
 
 /// The conditional tags and values an extension's `context` reads (SDK
 /// 0.6), answered as a theme's tags are.
-const CONDITIONALS: [&str; 15] = [
+const CONDITIONALS: [&str; 26] = [
     "is_feed",
     "is_front_page",
     "is_home",
@@ -67,15 +80,23 @@ const CONDITIONALS: [&str; 15] = [
     "is_paged",
     "is_rtl",
     "in_the_loop",
+    "is_attachment",
+    "is_date",
+    "is_day",
+    "is_month",
+    "is_year",
+    "is_time",
+    "is_embed",
+    "is_preview",
+    "is_privacy_policy",
+    "is_tax",
+    "is_page_template",
 ];
-const VALUES: [&str; 7] = [
+const VALUES: [&str; 4] = [
     "get_queried_object",
     "get_queried_object_id",
     "get_the_ID",
     "REQUEST_URI",
-    "home_url",
-    "get_rest_url",
-    "get_locale",
 ];
 
 /// What `get_the_ID()` and `in_the_loop()` answer while a block template
@@ -203,6 +224,35 @@ struct State {
     classic: bool,
     /// Whether the request asks for the user's locale, `_locale=user`.
     user_locale: bool,
+    /// Whether the request is `admin-ajax.php`'s, `wp_doing_ajax()`.
+    ajax: bool,
+    /// The extensions' asset calls on an hs-admin screen, in order.
+    admin_assets: Vec<AdminAsset>,
+}
+
+/// An extension's asset call on an hs-admin screen (SDK 0.8), replayed
+/// into the screen's own scripts and styles.
+#[derive(Clone)]
+enum AdminAsset {
+    Helper(AssetCall),
+    Register(String, Asset),
+    Enqueue(AssetKind, String),
+    Inline(AssetKind, String, String, bool),
+    Data(String, String, String),
+}
+
+impl AdminAsset {
+    fn kind(&self) -> AssetKind {
+        match self {
+            AdminAsset::Register(_, asset) => asset.kind,
+            AdminAsset::Helper(AssetCall::Dequeue(kind, _) | AssetCall::Deregister(kind, _)) => {
+                *kind
+            }
+            AdminAsset::Helper(_) => AssetKind::Script,
+            AdminAsset::Enqueue(kind, _) | AdminAsset::Inline(kind, ..) => *kind,
+            AdminAsset::Data(..) => AssetKind::Script,
+        }
+    }
 }
 
 /// The page a classic theme renders: what its template tags read, and
@@ -309,6 +359,12 @@ impl Theme {
         lock(&self.0).site = Some((Arc::downgrade(site), Handle::current()));
     }
 
+    /// The request's site, none in the Plugins screen's actions.
+    pub(crate) fn site(&self) -> Option<Arc<Site>> {
+        let site = lock(&self.0).site.clone();
+        site.and_then(|(site, _)| site.upgrade())
+    }
+
     /// A link or a read of [`reads::NAMES`], as the page's viewer when one
     /// is rendering, else as a visitor.
     fn read(
@@ -326,10 +382,18 @@ impl Theme {
         tokio::task::block_in_place(|| {
             let mut reading = Reads::new(&site, handle);
             reading.read_as(viewer);
-            let answer = reads::answer((&site, &reading), name, args, readable);
+            let answer = match site_info::NAMES.contains(&name) {
+                true => site_info::answer((&site, &reading), name, args),
+                false => reads::answer((&site, &reading), name, args, readable),
+            };
             reading.finish().map_err(super::failed)?;
             answer.map_err(String::from)
         })
+    }
+
+    /// The request is `admin-ajax.php`'s: `wp_doing_ajax()` is true.
+    pub(crate) fn doing_ajax(&self) {
+        lock(&self.0).ajax = true;
     }
 
     /// Whether the request is the admin's, where `is_admin()` is true.
@@ -565,6 +629,14 @@ impl Theme {
     /// `wp_register_script()` with `in_footer`.
     pub(crate) fn register_asset(&self, slug: &str, asset: &Asset) -> Result<(), String> {
         let mut state = lock(&self.0);
+        if state.admin {
+            if asset.kind == AssetKind::Style && !asset.deps.is_empty() {
+                return Err(UNSERVED.into());
+            }
+            let call = AdminAsset::Register(slug.into(), asset.clone());
+            state.admin_assets.push(call);
+            return Ok(());
+        }
         if asset.kind == AssetKind::Style {
             state.assets.push((slug.into(), asset.clone()));
             return Ok(());
@@ -597,6 +669,12 @@ impl Theme {
     /// registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
+        if state.admin {
+            state
+                .admin_assets
+                .push(AdminAsset::Enqueue(kind, handle.into()));
+            return Ok(());
+        }
         let page = state.page.clone().ok_or(NO_PAGE)?;
         if kind == AssetKind::Script {
             state.scripts.enqueue_script(handle);
@@ -638,6 +716,11 @@ impl Theme {
     ) -> Result<bool, String> {
         let mut state = lock(&self.0);
         match (kind, key) {
+            (AssetKind::Script, "strategy" | "fetchpriority") if state.admin => {
+                let call = AdminAsset::Data(handle.into(), key.into(), value.into());
+                state.admin_assets.push(call);
+                Ok(true)
+            }
             (AssetKind::Script, "strategy" | "fetchpriority") => {
                 Ok(state.scripts.add_script_data(handle, key, value))
             }
@@ -675,6 +758,108 @@ impl Theme {
         }
     }
 
+    /// The extensions' asset calls on an hs-admin screen, those of their
+    /// `styles` or their scripts, made on `assets`: their files under
+    /// `plugins/` or `themes/`.
+    pub(crate) fn admin_assets(&self, assets: &mut Assets, styles: bool) {
+        let state = lock(&self.0);
+        let wanted = if styles {
+            AssetKind::Style
+        } else {
+            AssetKind::Script
+        };
+        for call in state
+            .admin_assets
+            .iter()
+            .filter(|call| call.kind() == wanted)
+        {
+            match call {
+                AdminAsset::Register(slug, asset) => {
+                    let src = Some(asset.src.as_str()).filter(|src| !src.is_empty());
+                    let folder = folder(&state.themes, slug);
+                    let src = src.map_or(String::new(), |src| {
+                        format!("/wp-content/{folder}/{slug}/{src}")
+                    });
+                    let version = asset.version.as_deref().unwrap_or_default();
+                    if asset.kind == AssetKind::Style {
+                        assets.register_style(&asset.handle, &src, version);
+                        continue;
+                    }
+                    assets.register_script(&asset.handle, &src, &asset.deps, version);
+                    if asset.placement == "true" {
+                        assets.add_script_data(&asset.handle, "group", "1");
+                    }
+                }
+                AdminAsset::Enqueue(AssetKind::Style, handle) => assets.enqueue_style(handle),
+                AdminAsset::Enqueue(AssetKind::Script, handle) => assets.enqueue_script(handle),
+                AdminAsset::Inline(AssetKind::Script, handle, data, before) => {
+                    let position = if *before { "before" } else { "after" };
+                    assets.add_inline_script(handle, position, data);
+                }
+                AdminAsset::Inline(AssetKind::Style, handle, data, _) => {
+                    let css = Value::String(without_tags(data, "style").into_bytes());
+                    let after = Value::Array(vec![(Key::Int(0), css)]);
+                    assets.set_style_data(handle, "after", after);
+                }
+                AdminAsset::Data(handle, key, value) => {
+                    assets.add_script_data(handle, key, value);
+                }
+                AdminAsset::Helper(call) => drop(helper(assets, call)),
+            }
+        }
+    }
+
+    /// An extension's asset helper (SDK 0.8): on an hs-admin screen kept to
+    /// replay, where `wp_*_is()` is not served; on a page, the scripts'
+    /// queue and the extensions' own styles.
+    pub(crate) fn asset_call(&self, call: &AssetCall) -> Result<Value, String> {
+        let mut state = lock(&self.0);
+        match call {
+            AssetCall::Is(..) if state.admin => Err(UNSERVED.into()),
+            call if state.admin => {
+                state.admin_assets.push(AdminAsset::Helper(call.clone()));
+                Ok(Value::Bool(true))
+            }
+            AssetCall::Localize(..)
+            | AssetCall::Dequeue(AssetKind::Script, _)
+            | AssetCall::Deregister(AssetKind::Script, _)
+            | AssetCall::Is(AssetKind::Script, ..) => helper(&mut state.scripts, call),
+            AssetCall::Dequeue(AssetKind::Style, handle) => {
+                if let Some(page) = &state.page {
+                    lock(&page.enqueued).dequeue_style(handle);
+                }
+                Ok(Value::Null)
+            }
+            AssetCall::Deregister(AssetKind::Style, handle) => {
+                let before = state.assets.len();
+                state.assets.retain(|(_, asset)| asset.handle != *handle);
+                match state.assets.len() < before {
+                    true => Ok(Value::Null),
+                    false => Err(UNSERVED.into()),
+                }
+            }
+            AssetCall::Is(AssetKind::Style, handle, status) => {
+                let registered = || {
+                    state
+                        .assets
+                        .iter()
+                        .any(|(_, asset)| asset.handle == *handle)
+                };
+                let enqueued = || {
+                    state
+                        .page
+                        .as_ref()
+                        .is_some_and(|page| lock(&page.enqueued).is_enqueued(handle))
+                };
+                match status.as_str() {
+                    "registered" => Ok(Value::Bool(registered())),
+                    "enqueued" | "queue" => Ok(Value::Bool(enqueued())),
+                    _ => Err(UNSERVED.into()),
+                }
+            }
+        }
+    }
+
     /// The stylesheets the extensions enqueued on the page, in order.
     pub(crate) fn styles(&self) -> Vec<Link> {
         let page = lock(&self.0).page.clone();
@@ -706,14 +891,40 @@ impl Theme {
             ContextCall::Conditional(name, args) if name == "current_theme_supports" => {
                 self.supports(args)
             }
+            ContextCall::Conditional(name, args) if args.is_empty() && name == "is_ssl" => {
+                let site = self.site().ok_or(NO_SITE)?;
+                Ok(Value::Bool(crate::login::is_ssl(&site)))
+            }
+            ContextCall::Conditional(name, args)
+                if args.is_empty() && REQUEST.contains(&name.as_str()) =>
+            {
+                let state = lock(&self.0);
+                Ok(Value::Bool(match name.as_str() {
+                    "is_admin" | "is_blog_admin" => state.admin,
+                    "wp_doing_ajax" => state.ajax,
+                    // Cron runs no extension's events, a single site has no network.
+                    _ => false,
+                }))
+            }
             ContextCall::Conditional(name, args) if CONDITIONALS.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Conditional(name.clone(), args.clone()))
             }
             ContextCall::Get(name, args) if VALUES.contains(&name.as_str()) => {
                 self.answer(&ThemeCall::Get(name.clone(), args.clone()))
             }
-            ContextCall::Get(name, args) if reads::NAMES.contains(&name.as_str()) => {
+            ContextCall::Get(name, args)
+                if reads::NAMES.contains(&name.as_str())
+                    || site_info::NAMES.contains(&name.as_str()) =>
+            {
                 self.read(name, args, readable)
+            }
+            ContextCall::Get(name, args) if helpers::NAMES.contains(&name.as_str()) => {
+                let site = self.site().ok_or(NO_SITE)?;
+                helpers::answer(&site, name, args).map_err(String::from)
+            }
+            ContextCall::Get(name, args) if urls::NAMES.contains(&name.as_str()) => {
+                let site = self.site().ok_or(NO_SITE)?;
+                urls::answer(&site, name, args).map_err(String::from)
             }
             ContextCall::Get(name, args) => self.site_value(name, args, readable),
             ContextCall::Conditional(..) | ContextCall::Hash(..) => Err(UNSERVED.into()),
@@ -784,6 +995,11 @@ impl Theme {
     ) -> Result<(), String> {
         let page = {
             let mut state = lock(&self.0);
+            if state.admin {
+                let call = AdminAsset::Inline(kind, handle.into(), data.into(), before);
+                state.admin_assets.push(call);
+                return Ok(());
+            }
             if kind == AssetKind::Script {
                 let position = if before { "before" } else { "after" };
                 state.scripts.add_inline_script(handle, position, data);
@@ -880,6 +1096,30 @@ impl Theme {
         }
         let rendered = rendered.map_err(Failed::Theme)?;
         Ok(hoist(&rendered, &page.enqueued, &page.hole))
+    }
+}
+
+/// A script helper of SDK 0.8, or a style's on an hs-admin screen, on
+/// `assets`.
+fn helper(assets: &mut Assets, call: &AssetCall) -> Result<Value, String> {
+    let script = |kind: &AssetKind| *kind == AssetKind::Script;
+    match call {
+        AssetCall::Localize(handle, name, l10n) => {
+            let entries = l10n.as_array().unwrap_or_default();
+            Ok(Value::Bool(assets.localize_script(handle, name, entries)))
+        }
+        AssetCall::Dequeue(kind, handle) => {
+            assets.dequeue(script(kind), handle);
+            Ok(Value::Null)
+        }
+        AssetCall::Deregister(kind, handle) => match assets.deregister(script(kind), handle) {
+            true => Ok(Value::Null),
+            false => Err(UNSERVED.into()),
+        },
+        AssetCall::Is(kind, handle, status) => {
+            let is = assets.is(script(kind), handle, status);
+            is.map(Value::Bool).ok_or(UNSERVED.into())
+        }
     }
 }
 

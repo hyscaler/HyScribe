@@ -57,7 +57,7 @@ A committed write purges the whole page cache, unless everything it wrote is one
 
 A purge is a generation number: the purge raises it in memory, empties the index and removes the files in the background. A fill remembers the generation it started under and stores nothing if it changed before its rename, so a render that read the database before a write is never stored after it. A change purges again two seconds later, for a commit still finishing when it was announced (a request cut by its time limit mid-commit).
 
-Writes from another HyScribe process (`hyscribe cron run`, `hyscribe plugin delete`) replace the object cache's stamp file (ADR 0026); the service asks the database layer at most once a second, on a lookup or a fill, whether the stamp changed, which then announces a change of everything and purges. `hyscribe cache flush` does the same.
+Writes from another HyScribe process (`hyscribe cron run`, `hyscribe plugin delete`) replace the object cache's stamp file (ADR 0026); the service asks the database layer on every lookup and fill whether the stamp changed (one look at the file's identity), which then announces a change of everything and purges, so no hit is older than the last change any HyScribe process announced. `hyscribe cache flush` does the same.
 
 Writes made outside HyScribe cannot be seen. The safe default: the cache is on by default only in primary mode, where HyScribe makes the writes; in shadow mode, where PHP WordPress writes, it is off unless `PAGE_CACHE=on`, and then `PAGE_CACHE_TTL` bounds how long a page stays stale. After editing the database by hand, run `hyscribe cache flush`.
 

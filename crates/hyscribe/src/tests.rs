@@ -1987,8 +1987,6 @@ fn registry_flags_are_read() {
     assert!(!(none.downgrade || none.new_grants || none.replace_local));
 }
 
-mod cache;
-
 /// The service serves visitors' pages through the page cache in cache/pages
 /// with `PAGE_CACHE=on`, `cache flush` empties it while it runs, and a cache
 /// folder that cannot be made stops the start (ADR 0027).
@@ -2022,8 +2020,6 @@ fn the_page_cache_serves_and_flushes() {
     let before = std::fs::metadata(&pages).unwrap().ino();
     let flushed = run(&["cache", "flush"]);
     assert_eq!(flushed.code, 0, "{}", flushed.err);
-    // The service asks the stamp at most once a second.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
     let third = http_get(site_port(home), "/?p=1");
     assert_eq!(without_date(&first), without_date(&third));
     let after = std::fs::metadata(&pages).unwrap().ino();
@@ -2059,3 +2055,5 @@ fn server_env_leaves_out_the_allocator_options() {
     assert_eq!(names, ["DB_HOST", "MIMALLOC"]);
     assert_eq!(kept[0].1, "db");
 }
+
+mod cache;

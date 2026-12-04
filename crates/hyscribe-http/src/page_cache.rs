@@ -78,9 +78,6 @@ const FILLS_PER_SECOND: u32 = 100;
 /// How long a miss waits for another request filling its key.
 const FILL_WAIT: Duration = Duration::from_secs(10);
 
-/// How often the database is asked whether another process wrote.
-const REFRESH_EVERY: Duration = Duration::from_secs(1);
-
 /// How long after a purge for a change it is made again, for a commit
 /// still under way when its change was announced.
 const REPURGE_AFTER: Duration = Duration::from_secs(2);
@@ -127,9 +124,14 @@ impl Key {
     /// The entry's file below the cache folder: a folder of the hash's first
     /// two hex digits, then the rest.
     pub fn relative_path(&self) -> PathBuf {
-        let hex: String = self.0.iter().map(|b| format!("{b:02x}")).collect();
+        let hex = self.hex();
         let (folder, file) = hex.split_at(2);
         Path::new(folder).join(file)
+    }
+
+    /// The hash in hex.
+    fn hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 
@@ -217,9 +219,11 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The entry of a response made at `created`, with `body`.
+    /// The entry of a response made at `created`, with `body`; its length
+    /// is left to the server, which sets it for the copy it sends.
     fn new(created: u64, response: &axum::http::response::Parts, body: Vec<u8>) -> Entry {
         let headers = response.headers.iter();
+        let headers = headers.filter(|(name, _)| *name != header::CONTENT_LENGTH);
         Entry {
             created,
             status: response.status,
@@ -277,9 +281,7 @@ impl Entry {
         *response.status_mut() = self.status;
         let headers = response.headers_mut();
         for (name, value) in &self.headers {
-            if !(gzip && name == header::CONTENT_LENGTH) {
-                headers.append(name, value.clone());
-            }
+            headers.append(name, value.clone());
         }
         if gzip {
             headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
@@ -347,8 +349,6 @@ struct Index {
     passed: HashMap<Key, u64>,
     /// The second and the entries filled in it.
     fills: (u64, u32),
-    /// When the database was last asked whether another process wrote.
-    refreshed: Option<Instant>,
     /// When a change's purge is made again.
     repurge: Option<Instant>,
 }
@@ -387,6 +387,16 @@ impl PageCache {
             check: false,
             index: Mutex::default(),
         })
+    }
+
+    /// In check mode, that a stored entry reads back from its file as it was.
+    #[cfg(test)]
+    fn read_back(&self, stored: bool, key: Key, entry: &Entry) {
+        if self.check && stored {
+            let path = self.root.join(key.relative_path());
+            let read = std::fs::read(path).ok().and_then(|b| Entry::decode(&b));
+            assert_eq!(read.as_ref(), Some(entry), "the stored entry reads back");
+        }
     }
 
     /// The cache in check mode, for tests.
@@ -460,20 +470,11 @@ impl PageCache {
         }
     }
 
-    /// Asks the database, at most once every [`REFRESH_EVERY`], whether
-    /// another process wrote, which then purges through [`PageCache::changed`].
+    /// Asks the database whether another process wrote since (one look at
+    /// the stamp file), which then purges through [`PageCache::changed`], so
+    /// no hit is older than the last change any process announced.
     fn refresh(&self) {
-        let due = {
-            let mut index = self.lock();
-            let due = index
-                .refreshed
-                .is_none_or(|at| at.elapsed() >= REFRESH_EVERY);
-            if due {
-                index.refreshed = Some(Instant::now());
-            }
-            due
-        };
-        if let Some(db) = self.db.as_ref().filter(|_| due) {
+        if let Some(db) = &self.db {
             db.refresh();
         }
     }
@@ -568,7 +569,8 @@ impl PageCache {
     fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
         let bytes = entry.encode();
         let tmp = self.root.join("tmp");
-        let name = tmp.join(format!("{:032x}", tmp_name(key, generation)));
+        // One fill per key at a time, so the key names its temporary file.
+        let name = tmp.join(key.hex());
         let written = std::fs::create_dir_all(&tmp).and_then(|()| std::fs::write(&name, &bytes));
         self.refresh();
         let mut index = self.lock();
@@ -622,23 +624,6 @@ impl PageCache {
             self.forget(index, key);
         }
     }
-}
-
-/// A name for a fill's temporary file no other fill shares.
-fn tmp_name(key: Key, generation: u64) -> u128 {
-    let mut hash = Sha256::new();
-    hash.update(key.0);
-    hash.update(generation.to_be_bytes());
-    hash.update(format!(
-        "{:?} {:?}",
-        Instant::now(),
-        std::thread::current().id()
-    ));
-    let digest: [u8; 32] = hash.finalize().into();
-    digest
-        .iter()
-        .take(16)
-        .fold(0u128, |n, b| n << 8 | u128::from(*b))
 }
 
 /// What a miss does: fill its key, wait for the fill under way, or render
@@ -732,11 +717,7 @@ pub(crate) async fn serve(
     };
     drop(filling);
     #[cfg(test)]
-    if stored && cache.check {
-        let path = cache.root.join(key.relative_path());
-        let read = std::fs::read(path).ok().and_then(|b| Entry::decode(&b));
-        assert_eq!(read.as_ref(), Some(&entry), "the stored entry reads back");
-    }
+    cache.read_back(stored, key, &entry);
     match stored {
         true => entry.response(gzip),
         false => Response::from_parts(parts, axum::body::Body::from(entry.body)),

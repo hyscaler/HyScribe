@@ -19,10 +19,17 @@ $themes_base = function () {
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '%wp_theme_files_patterns-%' OR option_name IN ( 'theme_mods_twentytwentyfive', 'theme_mods_hyscribe-fixture-child' )" );
 	wp_cache_flush();
 	update_option( 'theme_mods_twentytwentyfive', array( 'custom_css_post_id' => -1 ) );
-	// A switch involving a child theme makes PHP scan its themes folder and
-	// keep the roots it finds in a transient, which depends on the folder
-	// and which HyScribe, with no folder, does not keep: the scan is made
-	// here, so that the case finds the transient as it is and writes none.
+};
+
+// A switch involving a child theme makes PHP scan its themes folder and keep
+// the roots it finds in a transient, which depends on the folder and which
+// HyScribe, with no folder, does not keep. Every case starts with that
+// transient made and kept (before its transaction, as a first page view
+// leaves it), so that a case finds it as it is and writes none, and the IDs
+// the masks number from do not depend on the cases recorded before it.
+$themes_roots = function () {
+	delete_site_transient( 'theme_roots' );
+	wp_cache_flush();
 	search_theme_directories( true );
 };
 
@@ -54,15 +61,16 @@ $themes_next_load = function () {
 };
 
 // A case: its setup after the site every case starts from, and its action.
-$themes_case = function ( $setup, $action ) use ( $themes_base ) {
+$themes_case = function ( $setup, $action ) use ( $themes_base, $themes_roots ) {
 	return array(
-		'setup'  => function () use ( $themes_base, $setup ) {
+		'prepare' => $themes_roots,
+		'setup'   => function () use ( $themes_base, $setup ) {
 			$themes_base();
 			if ( $setup ) {
 				$setup();
 			}
 		},
-		'action' => $action,
+		'action'  => $action,
 	);
 };
 

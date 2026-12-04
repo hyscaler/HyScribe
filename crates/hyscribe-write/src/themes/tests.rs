@@ -164,31 +164,17 @@ async fn the_next_load_is_php_s() {
     .await;
 }
 
-/// What the oracle's `$themes_base` leaves for the cases of a child theme:
-/// the roots PHP finds scanning its themes folder, which a switch involving
-/// a child makes it keep and which HyScribe does not (the rows only take
-/// the option IDs the golden numbers from).
-async fn roots(write: &mut Write<'_>) {
-    let found = Value::Array(vec![(Key::String(CHILD.0.into()), text("/themes"))]);
-    set_site_transient(write, "theme_roots", &found, 1800)
-        .await
-        .unwrap();
-}
-
 /// A child theme is switched to with its parent as the `template`, and
 /// switched from as any theme is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_theme_is_switched_as_php_switches_it() {
     let to_child = async |write: &mut Write<'_>| {
-        roots(write).await;
         switch_theme(write, CHILD, FIVE.0, FIVE).await.unwrap();
     };
     check_case(
         "admin-themes-activate-hyscribe-fixture-child",
-        roots,
-        async |write, ()| {
-            switch_theme(write, CHILD, FIVE.0, FIVE).await.unwrap();
-        },
+        async |_| {},
+        async |write, ()| to_child(write).await,
     )
     .await;
     let there = async |write: &mut Write<'_>| {

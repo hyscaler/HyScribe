@@ -1,10 +1,10 @@
 # The rows PHP WordPress writes for the action rest-media-delete-unattached (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-18 20:31:37 to 2026-11-18 20:31:37 UTC.
+# %now% and %unix% stand for times from 2026-12-04 17:00:44 to 2026-12-04 17:00:44 UTC.
 # %wp_posts:1% is 9301.
-# %wp_postmeta:1% is 47.
-# %wp_postmeta:2% is 48.
-# %wp_postmeta:3% is 49.
-# %wp_postmeta:4% is 50.
+# %wp_postmeta:1% is 15.
+# %wp_postmeta:2% is 16.
+# %wp_postmeta:3% is 17.
+# %wp_postmeta:4% is 18.
 wp_postmeta	%wp_postmeta:1%	-	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	-	meta_key	_wp_attached_file
 wp_postmeta	%wp_postmeta:1%	-	meta_value	%ym%/oracle.jpg

@@ -30,7 +30,7 @@ M1 continues. Everything is at 100% line and region coverage with no surviving m
 | M3 | Read-only front end (routing, templates, content rendering) | In progress |
 | M4 | Authentication and users | In progress |
 | M5 | Write path (REST API, admin, media) | In progress (REST writes, admin actions, the editors' saves, the media library and uploads of every type PHP allows are done; PDF previews, some audio and video metadata, media trash and the theme and plugin actions are not) |
-| M6 | Extension SDK and runtime | In progress (the runtime and SDK 0.7 ship in v0.2.2: admin pages, the settings API, REST routes, uploads, a plugin's own tables and SQL under grants; a database account per extension in progress; no popular plugin ported yet) |
+| M6 | Extension SDK and runtime | In progress (the runtime ships SDK 0.8 on the development branch (v0.2.2 holds 0.7): the WordPress basics, post writes, save actions, content reads, own capabilities and roles, beside admin pages, the settings API, REST routes, uploads, a plugin's own tables and SQL under grants and a database account per extension; no popular plugin ported yet) |
 | M7 | Theme system (block and classic ports) | In progress |
 | M8 | Agent porting pipeline | Not started |
 | M9 | Breadth (multisite, cron, XML-RPC, i18n) | In progress (cron runs in the service, ADR 0017; the rest not started) |

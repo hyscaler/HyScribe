@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: Extension SDK 0.8
+
+- The `hyscribe:sdk` WIT package and the SDK move to 0.8.0, holding every interface the previous days' entries name: the WordPress basics plugins call most (`[options]` reads, the locale, nonce fields, `get_user_by()` by slug, login and email), the post writes, user options and dates, the save actions, the posts' content, URLs, attachments and widget areas an extension reads, its own capabilities mapped to core capabilities, its admin pages' load actions, the uploads folder and its roles
+- An own capability is one with the extension's prefix and maps only to core capabilities; `user_email` needs `[database] personal` and logins `[users] logins`; `[roles] capabilities` names only own capabilities plus `read` and `view_site_health_checks`
+- The goldens recorded over 7.1.3 by those branches (the Plugins screen, extension admin, head, content and REST routes) are re-recorded from the 7.1.5 oracle
+
 ## 2026-12-05: v0.2.2
 
 - The 0.2.2 security release, from `main` on the owner's word. Since 0.2.1: HyScribe serves and is checked against WordPress 7.1.5, with the escaping, parsing, authorization and sanitizing fixes of WordPress 7.1.4 and 7.1.5 ported (advisory GHSA-43p3-9665-7qpx); a password hash whose bcrypt cost is not two digits is rehashed at login; extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow; the comment form greets a logged in user (issue #3)

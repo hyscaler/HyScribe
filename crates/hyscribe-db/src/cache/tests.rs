@@ -325,7 +325,7 @@ async fn reads_are_answered_until_their_tables_change() {
 
     let tables = Tables::NONE.with(Table::Posts);
     let key = Key::new("SELECT 2", &[]);
-    let before = db.site.generation(tables);
+    let before = db.site.before(tables);
     db.site.changed(&posts);
     db.site.store(key, tables, before, Arc::clone(&fresh));
     assert!(db.site.lookup(&Key::new("SELECT 2", &[]), tables).is_none());
@@ -470,4 +470,30 @@ async fn an_answer_holding_a_secret_is_never_kept() {
         .await
         .unwrap();
     assert!(!holds_secret(&Record::all(&rows).unwrap()));
+}
+
+/// A process's own commit never hides another's: the writer checks the
+/// stamp under the writers' lock before it replaces it.
+#[tokio::test]
+async fn a_commit_does_not_hide_another_process_s_commit() {
+    let dir = std::env::temp_dir().join(format!("hyscribe-turns-{}", std::process::id()));
+    let stamped = || Settings {
+        stamp: Some(dir.join("object-cache.stamp")),
+        ..settings(true)
+    };
+    let service = cached(stamped()).await;
+    let cron = Site::new(stamped());
+    let read = || sql("SELECT ID FROM {prefix}posts WHERE ID = 1");
+    service.all(read()).await.unwrap();
+    let mut posts = Changes::default();
+    posts.unnamed(Table::Posts);
+    cron.changed(&posts);
+    let mut options = Changes::default();
+    options.option("blogname");
+    service.site.changed(&options);
+    assert_eq!(service.cache_stats().entries, 0);
+    service.all(read()).await.unwrap();
+    assert_eq!(service.cache_stats().hits, 0);
+    assert!(dir.join("object-cache.lock").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

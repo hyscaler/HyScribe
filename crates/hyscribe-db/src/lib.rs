@@ -325,10 +325,9 @@ impl Db {
             tests::emitted(&sql.portable);
             return Ok(records);
         }
-        let generation = self.site.generation(tables);
+        let before = self.site.before(tables);
         let records = self.fetch(sql).await?;
-        self.site
-            .store(key, tables, generation, Arc::clone(&records));
+        self.site.store(key, tables, before, Arc::clone(&records));
         Ok(records)
     }
 

@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action admin-privacy-create (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 10:12:05 to 2026-11-15 10:12:05 UTC.
-# %wp_posts:1% is 5.
+# %now% and %unix% stand for times from 2026-12-04 02:55:27 to 2026-12-04 02:55:27 UTC.
+# %wp_posts:1% is 9841.
 wp_options	wp_page_for_privacy_policy	~	option_value	3	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	comment_count	0

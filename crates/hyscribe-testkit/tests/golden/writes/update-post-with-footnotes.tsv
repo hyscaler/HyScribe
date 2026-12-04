@@ -1,12 +1,12 @@
 # The rows PHP WordPress writes for the action update-post-with-footnotes (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:45:02 to 2026-11-14 19:45:02 UTC.
-# %wp_posts:1% is 915.
-# %wp_posts:2% is 916.
-# %wp_postmeta:1% is 30.
-# %wp_postmeta:2% is 31.
-# %wp_postmeta:3% is 32.
-# %wp_postmeta:4% is 33.
-# %wp_options:1% is 136.
+# %now% and %unix% stand for times from 2026-12-04 02:55:33 to 2026-12-04 02:55:33 UTC.
+# %wp_posts:1% is 9884.
+# %wp_posts:2% is 9885.
+# %wp_postmeta:1% is 10619.
+# %wp_postmeta:2% is 10620.
+# %wp_postmeta:3% is 10621.
+# %wp_postmeta:4% is 10622.
+# %wp_options:1% is 252.
 wp_postmeta	%wp_postmeta:4%	+	meta_id	%wp_postmeta:4%
 wp_postmeta	%wp_postmeta:4%	+	meta_key	footnotes
 wp_postmeta	%wp_postmeta:4%	+	meta_value	[{"id":"n1","content":"A note."}]

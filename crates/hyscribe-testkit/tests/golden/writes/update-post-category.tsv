@@ -1,12 +1,12 @@
 # The rows PHP WordPress writes for the action update-post-category (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 04:35:49 to 2026-11-15 04:35:49 UTC.
-# %wp_posts:1% is 5.
-# %wp_posts:2% is 6.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
+# %now% and %unix% stand for times from 2026-12-04 02:55:34 to 2026-12-04 02:55:34 UTC.
+# %wp_posts:1% is 9898.
+# %wp_posts:2% is 9899.
+# %wp_postmeta:1% is 10649.
+# %wp_postmeta:2% is 10650.
 # %wp_terms:1% is 950.
 # %wp_term_taxonomy:1% is 950.
-# %wp_options:1% is 130.
+# %wp_options:1% is 259.
 wp_posts	%wp_posts:2%	+	ID	%wp_posts:2%
 wp_posts	%wp_posts:2%	+	comment_count	0
 wp_posts	%wp_posts:2%	+	comment_status	closed

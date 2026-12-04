@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action new-comment-unchecked (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 20:23:26 to 2026-11-14 20:23:26 UTC.
-# %wp_comments:1% is 5.
+# %now% and %unix% stand for times from 2026-12-04 02:55:01 to 2026-12-04 02:55:01 UTC.
+# %wp_comments:1% is 946.
 wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
 wp_comments	%wp_comments:1%	+	comment_agent	Oracle
 wp_comments	%wp_comments:1%	+	comment_approved	1

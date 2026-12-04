@@ -1,22 +1,22 @@
 # The rows PHP WordPress writes for the action insert-posts-in-categories-under-permalinks (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 05:52:31 to 2026-11-15 05:52:31 UTC.
-# %wp_posts:1% is 942.
-# %wp_posts:2% is 943.
-# %wp_posts:3% is 944.
-# %wp_posts:4% is 945.
-# %wp_posts:5% is 946.
-# %wp_postmeta:1% is 13.
-# %wp_postmeta:2% is 14.
-# %wp_postmeta:3% is 15.
-# %wp_postmeta:4% is 16.
-# %wp_postmeta:5% is 17.
-# %wp_postmeta:6% is 18.
-# %wp_terms:1% is 2.
-# %wp_terms:2% is 3.
-# %wp_term_taxonomy:1% is 2.
-# %wp_term_taxonomy:2% is 3.
-# %wp_options:1% is 136.
-# %wp_options:2% is 137.
+# %now% and %unix% stand for times from 2026-12-04 02:55:40 to 2026-12-04 02:55:40 UTC.
+# %wp_posts:1% is 9999.
+# %wp_posts:2% is 10000.
+# %wp_posts:3% is 10001.
+# %wp_posts:4% is 10002.
+# %wp_posts:5% is 10003.
+# %wp_postmeta:1% is 10754.
+# %wp_postmeta:2% is 10755.
+# %wp_postmeta:3% is 10756.
+# %wp_postmeta:4% is 10757.
+# %wp_postmeta:5% is 10758.
+# %wp_postmeta:6% is 10759.
+# %wp_terms:1% is 9635.
+# %wp_terms:2% is 9636.
+# %wp_term_taxonomy:1% is 9635.
+# %wp_term_taxonomy:2% is 9636.
+# %wp_options:1% is 289.
+# %wp_options:2% is 290.
 wp_options	category_children	+	autoload	auto
 wp_options	category_children	+	option_id	%wp_options:1%
 wp_options	category_children	+	option_name	category_children

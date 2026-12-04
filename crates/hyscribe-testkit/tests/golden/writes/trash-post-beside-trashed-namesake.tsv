@@ -1,16 +1,16 @@
 # The rows PHP WordPress writes for the action trash-post-beside-trashed-namesake (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 03:05:31 to 2026-11-15 03:05:31 UTC.
-# %wp_posts:1% is 22.
-# %wp_posts:2% is 23.
-# %wp_posts:3% is 24.
-# %wp_postmeta:1% is 20.
-# %wp_postmeta:2% is 21.
-# %wp_postmeta:3% is 22.
-# %wp_postmeta:4% is 23.
-# %wp_postmeta:5% is 24.
-# %wp_postmeta:6% is 25.
-# %wp_postmeta:7% is 26.
-# %wp_options:1% is 135.
+# %now% and %unix% stand for times from 2026-12-04 02:55:38 to 2026-12-04 02:55:38 UTC.
+# %wp_posts:1% is 9951.
+# %wp_posts:2% is 9952.
+# %wp_posts:3% is 9953.
+# %wp_postmeta:1% is 10719.
+# %wp_postmeta:2% is 10720.
+# %wp_postmeta:3% is 10721.
+# %wp_postmeta:4% is 10722.
+# %wp_postmeta:5% is 10723.
+# %wp_postmeta:6% is 10724.
+# %wp_postmeta:7% is 10725.
+# %wp_options:1% is 276.
 wp_postmeta	%wp_postmeta:5%	+	meta_id	%wp_postmeta:5%
 wp_postmeta	%wp_postmeta:5%	+	meta_key	_wp_trash_meta_status
 wp_postmeta	%wp_postmeta:5%	+	meta_value	publish

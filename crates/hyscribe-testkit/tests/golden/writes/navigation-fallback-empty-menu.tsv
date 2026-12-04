@@ -1,8 +1,8 @@
 # The rows PHP WordPress writes for the action navigation-fallback-empty-menu (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-19 13:09:38 to 2026-11-19 13:09:38 UTC.
-# %wp_posts:1% is 6.
-# %wp_terms:1% is 2.
-# %wp_term_taxonomy:1% is 2.
+# %now% and %unix% stand for times from 2026-12-04 02:55:22 to 2026-12-04 02:55:22 UTC.
+# %wp_posts:1% is 9741.
+# %wp_terms:1% is 9613.
+# %wp_term_taxonomy:1% is 9613.
 wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	comment_count	0
 wp_posts	%wp_posts:1%	+	comment_status	closed

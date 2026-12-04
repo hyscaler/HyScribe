@@ -1,13 +1,13 @@
 # The rows PHP WordPress writes for the action rest-navigation-trash (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 18:49:38 to 2026-11-16 18:49:38 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:42 to 2026-12-04 02:55:42 UTC.
 # %wp_posts:1% is 851.
 # %wp_posts:2% is 852.
 # %wp_posts:3% is 853.
 # %wp_posts:4% is 854.
-# %wp_posts:5% is 857.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_postmeta:3% is 5.
+# %wp_posts:5% is 10024.
+# %wp_postmeta:1% is 10785.
+# %wp_postmeta:2% is 10786.
+# %wp_postmeta:3% is 10787.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_wp_trash_meta_status
 wp_postmeta	%wp_postmeta:1%	+	meta_value	publish

@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action rest-comments-create (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 15:19:56 to 2026-11-16 15:19:56 UTC.
-# %wp_comments:1% is 2.
+# %now% and %unix% stand for times from 2026-12-04 02:55:44 to 2026-12-04 02:55:44 UTC.
+# %wp_comments:1% is 981.
 wp_comments	%wp_comments:1%	+	comment_ID	%wp_comments:1%
 wp_comments	%wp_comments:1%	+	comment_agent	
 wp_comments	%wp_comments:1%	+	comment_approved	0

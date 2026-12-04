@@ -1,9 +1,11 @@
 # The rows PHP WordPress writes for the action admin-themes-widgets-emptied (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-20 10:50:49 to 2026-11-20 10:50:49 UTC.
-# %wp_options:1% is 146.
-# %wp_options:2% is 147.
-# %wp_options:3% is 148.
-# %wp_options:4% is 149.
+# %now% and %unix% stand for times from 2026-12-04 02:55:57 to 2026-12-04 02:55:57 UTC.
+# %wp_options:1% is 493.
+# %wp_options:2% is 494.
+# %wp_options:3% is 495.
+# %wp_options:4% is 496.
+# %wp_options:5% is 497.
+# %wp_options:6% is 498.
 wp_options	current_theme	~	option_value	Twenty Twenty-Four	Twenty Twenty-Five
 wp_options	sidebars_widgets	~	option_value	a:3:{s:19:"wp_inactive_widgets";a:0:{}s:9:"sidebar-1";a:0:{}s:13:"array_version";i:3;}	a:4:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:2:{i:0;s:7:"block-2";i:1;s:7:"block-3";}s:9:"sidebar-2";a:2:{i:0;s:7:"block-4";i:1;s:7:"block-5";}s:13:"array_version";i:3;}
 wp_options	stylesheet	~	option_value	twentytwentyfour	twentytwentyfive

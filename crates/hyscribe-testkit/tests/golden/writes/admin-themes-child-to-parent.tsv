@@ -1,12 +1,12 @@
 # The rows PHP WordPress writes for the action admin-themes-child-to-parent (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-20 19:11:34 to 2026-11-20 19:11:34 UTC.
-# %wp_options:1% is 142.
-# %wp_options:2% is 143.
-# %wp_options:3% is 144.
-# %wp_options:4% is 145.
-# %wp_options:5% is 146.
-# %wp_options:6% is 147.
-# %wp_options:7% is 148.
+# %now% and %unix% stand for times from 2026-12-04 02:55:55 to 2026-12-04 02:55:55 UTC.
+# %wp_options:1% is 378.
+# %wp_options:2% is 379.
+# %wp_options:3% is 380.
+# %wp_options:4% is 381.
+# %wp_options:5% is 382.
+# %wp_options:6% is 383.
+# %wp_options:7% is 384.
 wp_options	current_theme	~	option_value	HyScribe Fixture Child	Twenty Twenty-Five
 wp_options	stylesheet	~	option_value	hyscribe-fixture-child	twentytwentyfive
 wp_options	theme_mods_hyscribe-fixture-child	~	autoload	on	off

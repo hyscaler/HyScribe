@@ -1,16 +1,16 @@
 # The rows PHP WordPress writes for the action meta-update (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-14 19:47:51 to 2026-11-14 19:47:51 UTC.
-# %wp_postmeta:1% is 6.
-# %wp_postmeta:2% is 7.
-# %wp_postmeta:3% is 8.
-# %wp_postmeta:4% is 9.
-# %wp_postmeta:5% is 10.
-# %wp_postmeta:6% is 11.
-# %wp_postmeta:7% is 12.
-# %wp_postmeta:8% is 13.
-# %wp_postmeta:9% is 14.
-# %wp_termmeta:1% is 2.
-# %wp_usermeta:1% is 47.
+# %now% and %unix% stand for times from 2026-12-04 02:56:17 to 2026-12-04 02:56:17 UTC.
+# %wp_postmeta:1% is 10950.
+# %wp_postmeta:2% is 10951.
+# %wp_postmeta:3% is 10952.
+# %wp_postmeta:4% is 10953.
+# %wp_postmeta:5% is 10954.
+# %wp_postmeta:6% is 10955.
+# %wp_postmeta:7% is 10956.
+# %wp_postmeta:8% is 10957.
+# %wp_postmeta:9% is 10958.
+# %wp_termmeta:1% is 3.
+# %wp_usermeta:1% is 1108.
 wp_postmeta	%wp_postmeta:3%	~	meta_value	b	c
 wp_postmeta	%wp_postmeta:4%	~	meta_value	a	z
 wp_postmeta	%wp_postmeta:5%	~	meta_value	b	z

@@ -1,10 +1,10 @@
 # The rows PHP WordPress writes for the action rest-blocks-update (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-16 18:49:40 to 2026-11-16 18:49:40 UTC.
+# %now% and %unix% stand for times from 2026-12-04 02:55:42 to 2026-12-04 02:55:42 UTC.
 # %wp_posts:1% is 851.
 # %wp_posts:2% is 852.
 # %wp_posts:3% is 853.
 # %wp_posts:4% is 854.
-# %wp_posts:5% is 859.
+# %wp_posts:5% is 10026.
 wp_posts	%wp_posts:3%	~	post_content	<!-- wp:paragraph -->\n<p>Synced call to action</p>\n<!-- /wp:paragraph -->	<!-- wp:paragraph -->\n<p>Changed</p>\n<!-- /wp:paragraph -->
 wp_posts	%wp_posts:3%	~	post_modified	2026-11-03 10:00:00	%now%
 wp_posts	%wp_posts:3%	~	post_modified_gmt	2026-11-03 10:00:00	%now%

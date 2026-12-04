@@ -1,11 +1,11 @@
 # The rows PHP WordPress writes for the action admin-quickdraft-save (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-11-15 09:53:19 to 2026-11-15 09:53:19 UTC.
-# %wp_posts:1% is 9.
-# %wp_posts:2% is 10.
-# %wp_posts:3% is 11.
-# %wp_postmeta:1% is 3.
-# %wp_postmeta:2% is 4.
-# %wp_usermeta:1% is 19.
+# %now% and %unix% stand for times from 2026-12-04 02:55:06 to 2026-12-04 02:55:06 UTC.
+# %wp_posts:1% is 927.
+# %wp_posts:2% is 928.
+# %wp_posts:3% is 929.
+# %wp_postmeta:1% is 62.
+# %wp_postmeta:2% is 63.
+# %wp_usermeta:1% is 192.
 wp_postmeta	%wp_postmeta:1%	+	meta_id	%wp_postmeta:1%
 wp_postmeta	%wp_postmeta:1%	+	meta_key	_edit_last
 wp_postmeta	%wp_postmeta:1%	+	meta_value	1

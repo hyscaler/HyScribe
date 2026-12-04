@@ -353,7 +353,7 @@ impl Db {
     /// The first row `sql` selects, which must be there.
     async fn one(&self, sql: Sql) -> Result<Record, DbError> {
         let first = self.optional(sql).await?;
-        first.ok_or_else(|| db_error(sqlx::Error::RowNotFound))
+        first.ok_or(sqlx::Error::RowNotFound).map_err(db_error)
     }
 
     /// What the object cache holds and has answered for this site.
@@ -1719,7 +1719,7 @@ impl Db {
     /// The `latest` time `sql` selects, `None` for none.
     async fn latest(&self, sql: Sql) -> Result<Option<String>, DbError> {
         let row = self.one(sql).await?;
-        let latest = row.cell("latest").map_err(db_error)?.1;
+        let latest = row.cell("latest").ok().and_then(|(_, latest)| latest);
         Ok(latest.map(|latest| String::from_utf8_lossy(latest).into_owned()))
     }
 }

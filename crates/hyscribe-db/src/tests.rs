@@ -529,6 +529,7 @@ async fn every_query() -> Vec<DbError> {
         db.date_counts(Period::Week(1)).await.unwrap_err(),
         db.date_counts(Period::Week(3)).await.unwrap_err(),
         db.term_query(&slugs).await.unwrap_err(),
+        db.term_query_count(&slugs).await.unwrap_err(),
         db.term_query(&include).await.unwrap_err(),
         db.comment_query(&comments).await.unwrap_err(),
         db.user_query(&users).await.unwrap_err(),

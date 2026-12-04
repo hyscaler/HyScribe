@@ -847,8 +847,12 @@ async fn a_reset_shows_to_the_next_read() {
         .unwrap()
     };
     let row = async || site.db.user(706).await.unwrap().unwrap().display_name;
+    let _on = hyscribe_testkit::cache::on(&site.db).await;
     let (was, refused) = (login().await, site.db.cache_stats().refused);
-    let kept = hyscribe_testkit::cache::cached(&site.db, &row).await;
+    let kept = row().await;
+    let hits = site.db.cache_stats().hits;
+    assert_eq!(row().await, kept);
+    assert!(site.db.cache_stats().hits > hits);
     let (handle, shared) = (Handle::current(), Arc::clone(&site));
     let answered = tokio::task::spawn_blocking(move || {
         let reads = LoginReads::new(&shared, handle, crate::now());

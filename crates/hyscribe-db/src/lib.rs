@@ -382,12 +382,27 @@ impl Db {
     /// Every option WordPress loads on each request, in table order.
     pub async fn autoload_options(&self) -> Result<Vec<(String, Vec<u8>)>, DbError> {
         // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
-        let sql = Sql::new(
-            "SELECT option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') ORDER BY option_id",
-        );
-        let rows = sql.all(self).await?;
-        rows.iter()
+        // The role definitions are read on their own, never cached (ADR 0026).
+        let roles = format!("{}user_roles", self.prefix.as_str());
+        let roles = Sql::new(
+            "SELECT option_id, option_name, option_value FROM {prefix}options \
+             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_name = ?",
+        )
+        .and(roles.as_str());
+        let roles = roles.optional(self).await?;
+        let id = roles
+            .as_ref()
+            .and_then(|row| integer::<u64>(row, "option_id").ok());
+        let rest = Sql::new(
+            "SELECT option_id, option_name, option_value FROM {prefix}options \
+             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_id <> ? \
+             ORDER BY option_id",
+        )
+        .and(id.unwrap_or_default());
+        let rest = rest.all(self).await?;
+        let mut rows: Vec<&Record> = rest.iter().chain(roles.as_ref()).collect();
+        rows.sort_by_key(|row| integer::<u64>(row, "option_id").unwrap_or_default());
+        rows.into_iter()
             .map(|row| {
                 let mut c = Columns::new(row);
                 let option = (c.text("option_name"), c.bytes("option_value"));

@@ -5,12 +5,17 @@ use std::os::unix::fs::symlink;
 #[cfg(windows)]
 use std::os::windows::fs::symlink_dir as symlink;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode, header};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use tower::ServiceExt;
 
-use super::{http_date, installed_theme_file, static_file};
+use super::{
+    FOLDER_TTL, PREPARED, Prepared, Statics, conditional, http_date, installed_theme_file,
+    prepared, static_file,
+};
+use crate::Site;
 
 /// The forms and checks of APR's `apr_date_parse_http()`.
 #[test]
@@ -172,4 +177,235 @@ async fn body(response: axum::response::Response) -> axum::body::Bytes {
     axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap()
+}
+
+const JQUERY: &str = "/wp-includes/js/jquery/jquery.min.js";
+
+/// The fixture's site whose own address is under `/blog`, though the
+/// database's is not.
+async fn blog() -> Arc<Site> {
+    let mut site = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
+    let address = b"http://example.test/blog".to_vec();
+    site.options.insert("siteurl".into(), address);
+    Arc::new(site)
+}
+
+async fn answer(
+    statics: &Statics,
+    method: &Method,
+    path: &str,
+) -> Option<axum::response::Response> {
+    statics.answer(method, path, &HeaderMap::new()).await
+}
+
+fn kept(statics: &Statics) -> (String, std::time::Instant) {
+    let kept = statics.folder.lock().unwrap();
+    (kept.0.to_string(), kept.1)
+}
+
+/// A file is found below the folder the site's address names, and only
+/// there, for a GET or a HEAD.
+#[tokio::test(flavor = "multi_thread")]
+async fn static_files_are_sent_below_the_sites_folder() {
+    let statics = Statics::new(blog().await, FOLDER_TTL);
+    assert_eq!(kept(&statics).0, "/blog");
+    let inside = format!("/blog{JQUERY}");
+    for method in [Method::GET, Method::HEAD] {
+        let found = answer(&statics, &method, &inside).await.unwrap();
+        assert_eq!(found.status(), StatusCode::OK, "{method}");
+    }
+    for tree in [
+        "/blog/wp-content/themes/twentytwentyfive/style.css",
+        "/blog/hs-admin/images/hyscribe-mark.svg",
+    ] {
+        let found = answer(&statics, &Method::GET, tree).await.unwrap();
+        assert_eq!(found.status(), StatusCode::OK, "{tree}");
+    }
+    assert!(answer(&statics, &Method::GET, JQUERY).await.is_none());
+    assert!(
+        answer(&statics, &Method::GET, "/blog/hello/")
+            .await
+            .is_none()
+    );
+    assert!(answer(&statics, &Method::GET, "/hello/").await.is_none());
+    assert!(answer(&statics, &Method::POST, &inside).await.is_none());
+    assert!(answer(&statics, &Method::PUT, &inside).await.is_none());
+    // A request with a body goes the long way, as does one for a screen's
+    // `.php` name, which the page's route redirects.
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_LENGTH, "1".parse().unwrap());
+    assert!(
+        statics
+            .answer(&Method::GET, &inside, &headers)
+            .await
+            .is_none()
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(header::TRANSFER_ENCODING, "chunked".parse().unwrap());
+    assert!(
+        statics
+            .answer(&Method::GET, &inside, &headers)
+            .await
+            .is_none()
+    );
+    let screen = "/blog/hs-admin/images/hyscribe-mark.svg.php";
+    assert!(answer(&statics, &Method::GET, screen).await.is_none());
+    // The folder is kept until its time is up.
+    assert_eq!(kept(&statics).0, "/blog");
+}
+
+/// A request that finds the folder stale reads the site again, once; one
+/// that comes while it does, or after the database failed, goes on with
+/// the folder it had.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_is_read_again_when_it_is_stale() {
+    let statics = Statics::new(blog().await, Duration::ZERO);
+    let (_, before) = kept(&statics);
+    assert_eq!(&*statics.folder().await, "");
+    let (folder, after) = kept(&statics);
+    assert_eq!(folder, "");
+    assert!(after > before);
+    assert!(!statics.asking.load(std::sync::atomic::Ordering::Acquire));
+    let found = answer(&statics, &Method::GET, JQUERY).await;
+    assert_eq!(found.unwrap().status(), StatusCode::OK);
+    // Another request is asking: this one does not.
+    let busy = Statics::new(blog().await, Duration::ZERO);
+    busy.asking
+        .store(true, std::sync::atomic::Ordering::Release);
+    let (_, before) = kept(&busy);
+    assert_eq!(&*busy.folder().await, "/blog");
+    assert_eq!(kept(&busy).1, before);
+    assert!(busy.asking.load(std::sync::atomic::Ordering::Acquire));
+    // The database does not answer: the folder stays, and the next try waits.
+    let mut config = crate::tests::fixture_config();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    let db = crate::Db::connect(&config).await.unwrap();
+    let mut site = Arc::into_inner(blog().await).unwrap();
+    site.db = db;
+    let lost = Statics::new(Arc::new(site), Duration::ZERO);
+    let (_, before) = kept(&lost);
+    assert_eq!(&*lost.folder().await, "/blog");
+    let (folder, after) = kept(&lost);
+    assert_eq!(folder, "/blog");
+    assert!(after > before);
+    assert!(!lost.asking.load(std::sync::atomic::Ordering::Acquire));
+}
+
+/// A refresh dropped half way (a client that left) does not stop the next.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_refresh_lets_the_next_one_run() {
+    let statics = Statics::new(blog().await, Duration::ZERO);
+    let refresh = statics.folder();
+    // Polled once, it has set the flag and waits on the database.
+    let polled = tokio::time::timeout(Duration::ZERO, refresh).await;
+    assert!(polled.is_err());
+    assert!(!statics.asking.load(std::sync::atomic::Ordering::Acquire));
+    assert_eq!(&*statics.folder().await, "");
+}
+
+/// A file with a body to read is sent by the page's route, as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_static_request_with_a_body_is_still_answered() {
+    let site = crate::tests::oracle_site().await;
+    let plain = Request::builder().uri(JQUERY);
+    let plain = plain.body(Body::empty()).unwrap();
+    let plain = crate::router(Arc::clone(&site))
+        .oneshot(plain)
+        .await
+        .unwrap();
+    let with = Request::builder()
+        .uri(JQUERY)
+        .header(header::CONTENT_LENGTH, "1");
+    let with = with.body(Body::from("x")).unwrap();
+    let with = crate::router(site).oneshot(with).await.unwrap();
+    assert_eq!(with.status(), StatusCode::OK);
+    assert_eq!(with.headers(), plain.headers());
+    assert_eq!(body(with).await, body(plain).await);
+}
+
+/// An upload's `.php` name is the page's route's to answer, which sends it
+/// as a download.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_named_php_goes_the_long_way() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("run.php"), b"<?php").unwrap();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, Default::default());
+    let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
+    let statics = Statics::new(Arc::new(site.with_uploads(uploads)), FOLDER_TTL);
+    let path = "/wp-content/uploads/run.php";
+    assert!(answer(&statics, &Method::GET, path).await.is_none());
+}
+
+/// An upload is read from the disk for each request: a file replaced or
+/// deleted is never sent as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_are_never_sent_from_an_old_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = crate::Uploads::new(dir.path().into(), 1 << 20, Default::default());
+    let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
+    let site = Arc::new(site.with_uploads(uploads));
+    let file = dir.path().join("a.txt");
+    let path = "/wp-content/uploads/a.txt";
+    let get = || {
+        let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+        crate::router(Arc::clone(&site)).oneshot(request)
+    };
+    assert_eq!(get().await.unwrap().status(), StatusCode::NOT_FOUND);
+    std::fs::write(&file, b"first").unwrap();
+    let first = get().await.unwrap();
+    let tag = first.headers()[header::ETAG].clone();
+    assert_eq!(&body(first).await[..], b"first");
+    std::fs::write(&file, b"second one").unwrap();
+    let second = get().await.unwrap();
+    assert_ne!(second.headers()[header::ETAG], tag);
+    assert_eq!(&body(second).await[..], b"second one");
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(get().await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+
+/// An embedded file's headers are made once, and a request with no
+/// preconditions gets what the general route would send.
+#[test]
+fn embedded_files_are_prepared_once() {
+    let first = prepared("wp-includes/js/jquery/jquery.min.js").unwrap();
+    let again = prepared("wp-includes/js/jquery/jquery.min.js").unwrap();
+    assert!(std::ptr::eq(first, again));
+    assert!(prepared("wp-includes/js/nope.js").is_none());
+    assert!(
+        !PREPARED
+            .read()
+            .unwrap()
+            .contains_key("wp-includes/js/nope.js")
+    );
+    let general = |file: &Prepared| {
+        let (kind, bytes) = (file.content_type, file.bytes);
+        let tag = file.etag.clone();
+        conditional(&HeaderMap::new(), (kind, bytes), (file.modified, tag), 0)
+    };
+    for path in [
+        "wp-includes/js/jquery/jquery.min.js",
+        "hs-admin/images/hyscribe-mark.svg",
+        "hs-admin/css/colors/coffee/colors.min.css",
+    ] {
+        let file = prepared(path).unwrap();
+        let sent = file.respond(&HeaderMap::new(), 0);
+        let expected = general(file);
+        assert_eq!(sent.status(), StatusCode::OK, "{path}");
+        let names = |response: &axum::response::Response| {
+            response
+                .headers()
+                .iter()
+                .map(|(n, v)| (n.clone(), v.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&sent), names(&expected), "{path}");
+    }
+    // A file of no known type has none sent.
+    let bare = Prepared::new("", b"x", (None, "\"t\"".into()));
+    let sent = bare.respond(&HeaderMap::new(), 0);
+    assert!(!sent.headers().contains_key(header::CONTENT_TYPE));
+    assert!(!sent.headers().contains_key(header::LAST_MODIFIED));
+    assert_eq!(sent.headers()[header::ETAG], "\"t\"");
+    let general = general(&bare);
+    assert_eq!(sent.headers().len(), general.headers().len());
 }

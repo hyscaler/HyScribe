@@ -10,6 +10,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - mimalloc in secure mode is the allocator of the Linux musl builds (ADR 0028, accepted), so threads no longer queue on musl's allocator lock; the release archive build needs musl's headers
 - A list's post meta and terms are read at once as `update_post_caches()` does, batched reads pass through the object cache, posts and comments sort along their date indexes, and a visitor's main query posts are kept for later reads of them
 - hs-admin's script printer finds what is enqueued and what depends on a handle once, and prints every script that needs a handle
+- Less CPU per request on the slow routes: style variations, global styles CSS, admin font faces and the editor's block scripts are kept per theme or site styles, capability checks no longer copy the user's capabilities, and text formatting, JSON encoding and the script printer copy runs of text instead of single bytes; every response is byte for byte as before
+- Static files (embedded assets, uploads and theme files) are answered before the site loads, with an embedded file's headers made once; uploads and theme files are still read from disk on each request, and conditional requests keep their answers
 - Fuzz targets for the page cache's key and entry files; cargo vet audits for mimalloc and libmimalloc-sys
 
 ## 2026-12-05: wasmtime 50.0.4

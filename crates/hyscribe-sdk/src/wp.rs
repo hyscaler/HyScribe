@@ -25,7 +25,7 @@ pub fn absint(value: &Value) -> u64 {
 /// A float's magnitude cast to an integer, toward zero; none for one that
 /// is not finite, as PHP casts it.
 fn int_of_float(f: f64) -> u64 {
-    let magnitude = if f < 0.0 { -f } else { f };
+    let magnitude = f.max(-f);
     match f.is_finite() {
         true => magnitude.min(i64::MAX as f64) as u64,
         false => 0,

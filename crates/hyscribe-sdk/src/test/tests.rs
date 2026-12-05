@@ -1760,7 +1760,7 @@ fn host_helpers_are_the_host_s() {
         ("sanitize_email[Text(\"a b@x.test\")]", "ab@x.test"),
         ("esc_js[Text(\"'\")]", "\\'"),
         ("wp_kses_post[Text(\"<b>\")]", "<b></b>"),
-        ("wp_kses[Text(\"<i>\"), Text(\"{}\")]", ""),
+        ("wp_kses[Text(\"<i>\"), Text(\"{}\")]", "kept"),
         (
             "add_query_arg[Json(\"{\\\"a\\\":\\\"1\\\",\\\"b\\\":false}\"), Text(\"/x\")]",
             "/x?a=1",
@@ -1864,7 +1864,10 @@ fn users_are_the_host_s() {
     let value = Value::from("v");
     assert_eq!(users::add_user_meta(2, "_ext", &value, false), Ok(Some(1)));
     assert_eq!(users::update_user_meta(2, "_ext", &value), Ok(false));
+    let other = Value::from("w");
+    assert_eq!(users::update_user_meta(2, "_ext", &other), Ok(true));
     assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(true));
+    assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(false));
 }
 
 /// A helper whose host answer is not held, or whose call fails, gives the

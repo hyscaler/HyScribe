@@ -442,6 +442,7 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(url_to_postid(state, "/x"), Err(none()));
     assert_eq!(insert_post(state, "{}"), Err(none()));
     assert_eq!(update_post(state, "{}"), Err(none()));
+    assert_eq!(remove_post(state, 1, Removal::Trash), Err(none()));
     assert_eq!(cookie(state, "k"), Err(none()));
     let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
     assert_eq!(get("wp_get_current_user", Vec::new()), Err(none()));

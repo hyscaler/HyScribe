@@ -192,7 +192,7 @@ pub(super) async fn suffix_trashed(write: &mut Write<'_>, id: u64) -> Result<Vec
     let mut trashed = truncate(&name, 191)?;
     trashed.extend_from_slice(b"__trashed");
     write.set_post_name(id, &trashed).await?;
-    super::fired::clean_post_cache(write, id).await?;
+    super::fired::clean_post_cache(write, id);
     Ok(trashed)
 }
 

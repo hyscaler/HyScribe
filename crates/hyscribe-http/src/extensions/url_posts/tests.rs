@@ -104,4 +104,9 @@ async fn a_failed_lookup_fails_the_url() {
     let site = broken(self::site("http://site.test", &ids).await).await;
     let url = "http://site.test/archives/1";
     assert!(url_to_postid(&site, url).await.is_err());
+    // A date structure names no page, so the name is looked up by itself.
+    let dated = [("permalink_structure", "/%year%/%monthnum%/%day%/%postname%/")];
+    let site = broken(self::site("http://site.test", &dated).await).await;
+    let url = "http://site.test/2020/01/01/hello-world/";
+    assert!(url_to_postid(&site, url).await.is_err());
 }

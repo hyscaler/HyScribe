@@ -99,13 +99,9 @@ async fn cache(write: &mut Write<'_>, id: u64) -> std::result::Result<(), DbErro
     Ok(())
 }
 
-/// `clean_post_cache( $id )`: its action given the post as the cache
-/// holds it, else as it is now, which then leaves the cache.
-pub(crate) async fn clean_post_cache(
-    write: &mut Write<'_>,
-    id: u64,
-) -> std::result::Result<(), DbError> {
-    load(write, id).await?;
+/// `clean_post_cache( $id )` of a post `load` has just put in the cache: its
+/// action given the post as the cache holds it, which then leaves the cache.
+pub(crate) fn clean_post_cache(write: &mut Write<'_>, id: u64) {
     if let Some((row, comments)) = write.uncache_post(id) {
         let post = wp_post(id, &row, comments);
         do_action(
@@ -114,7 +110,6 @@ pub(crate) async fn clean_post_cache(
             vec![Value::Int(id.cast_signed()), post],
         );
     }
-    Ok(())
 }
 
 /// The actions `wp_transition_post_status( $new, $old, $post )` fires:

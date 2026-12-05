@@ -623,7 +623,7 @@ pub async fn wp_publish_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> R
         }
     }
     write.set_post_status(id, "publish").await?;
-    fired::clean_post_cache(write, id).await?;
+    fired::clean_post_cache(write, id);
     // Only the status changed, as PHP changes it on the post it read.
     let status = (("publish", post.status.as_str()), post.post_type.as_str());
     let value = fired::saved_post(write, id, status, None).await?;
@@ -942,7 +942,7 @@ async fn store(
         let status = (fields.status.as_str(), kind, fields.post_type.as_str());
         fields.name = slug::unique(write, title, id, status, parent).await?;
         write.set_post_name(id, &fields.name).await?;
-        fired::clean_post_cache(write, id).await?;
+        fired::clean_post_cache(write, id);
     }
     if kind == Kind::Post {
         fired::load(write, id).await?;
@@ -967,7 +967,7 @@ async fn store(
         };
         write.set_post_guid(id, &guid).await?;
     }
-    fired::clean_post_cache(write, id).await?;
+    fired::clean_post_cache(write, id);
     fired::load(write, id).await?;
     if let Some(file) = &file {
         // update_attached_file(); an attachment fires `add_attachment` alone.

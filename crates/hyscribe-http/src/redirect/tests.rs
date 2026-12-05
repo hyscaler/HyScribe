@@ -50,3 +50,16 @@ fn the_home_host_matches_in_either_case() {
         b"F"
     );
 }
+
+/// A safe redirect keeps a location on the home host, falls back from
+/// another host and strips what a header may not carry.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_safe_redirect_is_validated_and_sanitised() {
+    let site = crate::tests::oracle_site().await;
+    let home = site.home.clone();
+    let safe = |location: &[u8]| wp_safe_redirect(&site, location, "FALLBACK");
+    let own = format!("{home}/a?b=1");
+    assert_eq!(safe(own.as_bytes()), own);
+    assert_eq!(safe(b"http://evil.example/a"), "FALLBACK");
+    assert_eq!(safe(b"/a b\r\n"), "/ab");
+}

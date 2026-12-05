@@ -545,3 +545,53 @@ async fn an_admin_screen_schedules_the_cron_events_first() {
     assert_eq!(nowhere.status(), StatusCode::NOT_IMPLEMENTED);
     assert_eq!(events().await, [true, true]);
 }
+
+/// A Settings view's page, and a Permalinks view's page, each write alone:
+/// the notices shown are deleted, the rules refreshed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_or_a_permalinks_view_writes_on_its_own() {
+    use hyscribe_write::options::{delete_option, get_option};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, handle.clone(), crate::now());
+        reads.act_as(1, Vec::new());
+        let user = reads.reads.wait(site.db.user(1)).unwrap();
+        let mut admin = Admin::new(&reads, &site, user);
+        let ok = |_: &Admin| Response::new(axum::body::Body::empty());
+        handle.block_on(async {
+            let mut write = writer.begin().await.unwrap();
+            set(&mut write, &[("permalink_structure", "/%postname%/")]).await;
+            set(&mut write, &[("_transient_settings_errors", "a:0:{}")]).await;
+            delete_option(&mut write, "rewrite_rules").await.unwrap();
+            write.commit().await.unwrap();
+        });
+        let read = |name: &'static str| {
+            handle.block_on(async {
+                let mut write = writer.begin().await.unwrap();
+                get_option(&mut write, name).await.unwrap()
+            })
+        };
+        assert!(!read("_transient_settings_errors").is_empty());
+        viewed(&mut admin, &writer, view(true, false), &ok);
+        assert!(read("_transient_settings_errors").is_empty());
+        assert!(read("rewrite_rules").is_empty());
+        viewed(&mut admin, &writer, view(false, true), &ok);
+        assert!(!read("rewrite_rules").is_empty());
+    })
+    .await
+    .unwrap();
+}

@@ -198,11 +198,16 @@ pub struct Write<'w> {
 struct Announce<'a> {
     site: &'a Site,
     changes: Changes,
+    /// Whether the commit was seen to succeed.
+    settled: bool,
 }
 
 impl Drop for Announce<'_> {
     fn drop(&mut self) {
         if !self.changes.tables.is_empty() {
+            if !self.settled {
+                self.site.unsettled();
+            }
             self.site.changed(&self.changes);
         }
     }
@@ -277,11 +282,16 @@ impl<'w> Write<'w> {
             return Err(err);
         }
         // Heard even when the caller stops waiting during the commit.
-        let _announce = (!self.nested).then(|| Announce {
+        let mut announce = (!self.nested).then(|| Announce {
             site: &self.writer.site,
             changes: self.changes,
+            settled: false,
         });
-        self.tx.commit().await.map_err(db_error)
+        let committed = self.tx.commit().await.map_err(db_error);
+        if let Some(announce) = &mut announce {
+            announce.settled = committed.is_ok();
+        }
+        committed
     }
 
     /// The table prefix, which names the user meta keys of the site, as

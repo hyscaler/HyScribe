@@ -2070,3 +2070,46 @@ fn a_statement_marked_with_another_table_fails() {
     let query = sqlx::query("UPDATE wp_posts SET post_title = ?").bind("a");
     let _ = marked(Table::Postmeta, query, "wp_");
 }
+
+/// A commit whose end was seen lets answers be kept at once; one whose end
+/// was not holds them back, as it may reach the server after.
+#[test]
+fn an_unseen_commit_end_holds_answers_back() {
+    use crate::cache::{Changes, Key, Settings, Site, Tables};
+    let site = Site::new(Settings {
+        on: true,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: None,
+        clock: std::time::Instant::now,
+    });
+    let tables = Tables::NONE.with(Table::Posts);
+    let keep = |n: u64| {
+        let key = Key::new("SELECT", &[crate::Bind::Int(n)]);
+        site.store(
+            key,
+            tables,
+            site.before(tables),
+            std::sync::Arc::from(Vec::new()),
+        );
+        site.stats().refused
+    };
+    let mut changes = Changes::default();
+    changes.unnamed(Table::Posts);
+    let announce = |settled| Announce {
+        site: &site,
+        changes: changes.clone(),
+        settled,
+    };
+    drop(announce(true));
+    assert_eq!(keep(1), 0);
+    drop(announce(false));
+    assert_eq!(keep(2), 1);
+    // An action that wrote nothing announces nothing, seen or not.
+    drop(Announce {
+        site: &site,
+        changes: Changes::default(),
+        settled: false,
+    });
+    assert_eq!(site.stats().refused, 1);
+}

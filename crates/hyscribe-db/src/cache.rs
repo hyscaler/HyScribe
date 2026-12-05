@@ -193,7 +193,7 @@ impl Changes {
 /// What hears of a site's changes, after each commit and flush.
 pub type Listener = Box<Heard>;
 
-/// A listener's call.
+/// What a listener runs with each change.
 pub type Heard = dyn Fn(&Changes) + Send + Sync;
 
 /// How the object cache runs in this process (ADR 0026).
@@ -239,7 +239,7 @@ impl Settings {
     }
 }
 
-/// The settings sites made from now on take.
+/// The settings [`configure`] set, which new sites take.
 static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
 
 /// The settings [`configure`] set, else the environment's.
@@ -335,16 +335,20 @@ const VOLATILE: [&str; 17] = [
     "MYSQL.",
 ];
 
+/// How long after a commit whose end was not seen no answer is kept.
+const UNSETTLED: Duration = Duration::from_secs(10);
+
 /// Columns and meta keys that hold secrets or a user's role, never cached,
 /// as stems: the server compares names and keys without case and trailing
 /// spaces. A role changed outside HyScribe must count at once.
-const SECRETS: [&str; 6] = [
+const SECRETS: [&str; 7] = [
     "user_pass",
     "activation",
     "session",
     "application_password",
     "capabilities",
     "user_level",
+    "user_roles",
 ];
 
 /// Whether `text` names a secret, in any case.
@@ -488,11 +492,17 @@ fn writers_turn(path: &Path) -> Option<fs::File> {
 
 /// Replaces the stamp file, written beside it and renamed: the version it
 /// wrote, which the rename keeps.
-fn write_stamp(path: &Path) -> Stamp {
+fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
-    let written = dir.and_then(|()| fs::write(&temp, std::process::id().to_string()));
-    let version = written.ok().and_then(|()| stamp_of(&temp));
+    // Dated past the last version to the nanosecond, as the file system's
+    // own clock may not move between two writes.
+    let after = last.and_then(|(modified, _, _)| modified);
+    let after = after.map(|time| time + Duration::from_nanos(1));
+    let modified = after.map_or(SystemTime::now(), |after| after.max(SystemTime::now()));
+    let made = dir.and_then(|()| fs::File::create(&temp));
+    let dated = made.and_then(|file| file.set_modified(modified));
+    let version = dated.ok().and_then(|()| stamp_of(&temp));
     let renamed = fs::rename(&temp, path).ok();
     renamed.and(version)
 }
@@ -507,6 +517,8 @@ pub(crate) struct Site {
     store: Mutex<Store>,
     /// The version of the stamp file last seen or written here.
     stamp: Mutex<Stamp>,
+    /// Until when no answer is kept, after a commit whose end was not seen.
+    unsettled: Mutex<Option<Instant>>,
     hits: AtomicU64,
     misses: AtomicU64,
     refused: AtomicU64,
@@ -551,6 +563,7 @@ impl Site {
             misses: AtomicU64::new(0),
             refused: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
+            unsettled: Mutex::new(None),
         }
     }
 
@@ -594,14 +607,23 @@ impl Site {
             let mut seen = lock(&self.stamp);
             // Writers take turns, so another process's stamp is never replaced unseen.
             let _turn = writers_turn(&path);
-            let other = stamp_of(&path) != *seen;
-            *seen = write_stamp(&path);
+            let last = stamp_of(&path);
+            let other = last != *seen;
+            *seen = write_stamp(&path, &last);
             other
         });
         match other {
             true => self.forget(&Changes::everything()),
             false => self.forget(changes),
         }
+    }
+
+    /// Records a commit whose end was not seen, as when its caller stopped
+    /// waiting: it may reach the server after its announcement, so answers
+    /// read until [`UNSETTLED`] has passed are not kept.
+    pub(crate) fn unsettled(&self) {
+        let until = (self.settings().clock)() + UNSETTLED;
+        *lock(&self.unsettled) = Some(until);
     }
 
     /// Moves the generations of what `changes` changed, drops every entry
@@ -707,7 +729,8 @@ impl Site {
         let Before { generation, born } = before;
         let size = self.settings().bytes;
         let weight = ENTRY + key.weight() + Record::weight(&records);
-        if weight > size / 16 || holds_secret(&records) {
+        let unsettled = lock(&self.unsettled).is_some_and(|until| born < until);
+        if weight > size / 16 || holds_secret(&records) || unsettled {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return;
         }

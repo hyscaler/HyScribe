@@ -134,6 +134,9 @@ pub struct Site {
     writer: Option<Arc<hyscribe_db::Writer>>,
     /// The constants of `home` and `siteurl` the configuration sets.
     defined: Vec<&'static str>,
+    /// The addresses those constants set, by option name, read in place of
+    /// the options so the shared map is never copied.
+    urls: Vec<(&'static str, Vec<u8>)>,
     /// `REST_PUBLIC_USERS`: the public users REST endpoint is on.
     public_users: bool,
     /// `AUTHOR_ARCHIVES`: author archives are served, as WordPress serves
@@ -239,6 +242,7 @@ impl Site {
             sessions: None,
             writer: None,
             defined: Vec::new(),
+            urls: Vec::new(),
             public_users: true,
             author_archives: false,
             proxies: None,
@@ -262,7 +266,7 @@ impl Site {
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
                 let url = url.trim_end_matches(['/', '\\']).as_bytes().to_vec();
-                Arc::make_mut(&mut site.options).insert(name.to_string(), url);
+                site.urls.push((name, url));
                 site.defined.push(constant);
             }
         }
@@ -273,14 +277,9 @@ impl Site {
     /// (ADR 0012): the autoloaded options in one query, as
     /// `wp_load_alloptions()` reads them, under the configured addresses.
     async fn reloaded(&self) -> Result<Site, DbError> {
-        let mut options = self.db.autoload_options().await?;
-        for (name, constant) in URL_CONSTANTS {
-            if self.defined.contains(&constant) {
-                let url = self.raw_option(name).to_vec();
-                Arc::make_mut(&mut options).insert(name.to_string(), url);
-            }
-        }
-        let home = String::from_utf8_lossy(options.get("home").map_or(&[][..], Vec::as_slice))
+        let options = self.db.autoload_options().await?;
+        let found = |name: &str| self.url(name).or(options.get(name).map(Vec::as_slice));
+        let home = String::from_utf8_lossy(found("home").unwrap_or_default())
             .trim_end_matches('/')
             .to_string();
         let stylesheet = options.get("stylesheet").map_or(&[][..], Vec::as_slice);
@@ -300,6 +299,7 @@ impl Site {
             sessions: self.sessions.clone(),
             writer: self.writer.clone(),
             defined: self.defined.clone(),
+            urls: self.urls.clone(),
             public_users: self.public_users,
             author_archives: self.author_archives,
             proxies: self.proxies.clone(),
@@ -587,7 +587,14 @@ impl Site {
     }
 
     fn raw_option(&self, name: &str) -> &[u8] {
-        self.options.get(name).map_or(&[][..], Vec::as_slice)
+        let stored = self.options.get(name).map(Vec::as_slice);
+        self.url(name).or(stored).unwrap_or_default()
+    }
+
+    /// The address a configured constant sets for the option `name`.
+    fn url(&self, name: &str) -> Option<&[u8]> {
+        let (_, url) = self.urls.iter().find(|(option, _)| *option == name)?;
+        Some(url)
     }
 
     /// The site's time zone, `wp_timezone()`.

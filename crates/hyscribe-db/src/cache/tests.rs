@@ -627,3 +627,145 @@ fn each_stamp_is_dated_past_the_last() {
     assert_eq!(time(&after), ahead + Duration::from_nanos(1));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The decoded options leave with the answer they came from.
+mod decoded_options {
+    use super::*;
+
+    fn decode(_: &[Record]) -> Result<Options, ()> {
+        Ok(Options::new())
+    }
+
+    fn kept(site: &Site) -> bool {
+        lock(&site.alloptions).is_some()
+    }
+
+    fn tables() -> Tables {
+        Tables::NONE.with(Table::Options)
+    }
+
+    fn key(n: u64) -> Key {
+        Key::new("SELECT", &[Bind::Int(n)])
+    }
+
+    /// Stores an answer under `n` as a read does and decodes its options
+    /// from the one reference that read holds.
+    fn read(site: &Site, n: u64) -> Arc<Options> {
+        let records: Arc<[Record]> = Arc::from(Vec::new());
+        site.store(
+            key(n),
+            tables(),
+            site.before(tables()),
+            Arc::clone(&records),
+        );
+        site.alloptions(records, decode).unwrap()
+    }
+
+    /// Decodes the options of an answer the store does not hold.
+    fn unstored(site: &Site) -> Arc<Options> {
+        site.alloptions(Arc::from(Vec::new()), decode).unwrap()
+    }
+
+    #[test]
+    fn a_flush_clears_them() {
+        let site = Site::new(settings(true));
+        read(&site, 1);
+        assert!(kept(&site));
+        site.changed(&Changes::everything());
+        assert!(!kept(&site));
+    }
+
+    #[test]
+    fn a_site_configured_off_holds_none() {
+        let site = Site::new(settings(true));
+        read(&site, 1);
+        assert!(kept(&site));
+        site.configure(Some(settings(false)));
+        assert!(!kept(&site));
+        unstored(&site);
+        assert!(!kept(&site));
+    }
+
+    #[test]
+    fn an_answer_the_store_refused_is_not_kept() {
+        let site = Site::new(Settings {
+            bytes: 16,
+            ..settings(true)
+        });
+        read(&site, 1);
+        assert_eq!(site.stats().refused, 1);
+        assert!(!kept(&site));
+    }
+
+    #[test]
+    fn eviction_drops_them() {
+        let site = Site::new(Settings {
+            bytes: 3200,
+            ..settings(true)
+        });
+        read(&site, 0);
+        assert!(kept(&site));
+        let mut n = 1;
+        while site.stats().evicted == 0 {
+            let records = Arc::from(Vec::new());
+            site.store(key(n), tables(), site.before(tables()), records);
+            n += 1;
+        }
+        assert!(!kept(&site));
+    }
+
+    #[test]
+    fn expiry_drops_them() {
+        static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+        static LATER: AtomicU64 = AtomicU64::new(0);
+        fn clock() -> Instant {
+            *START + Duration::from_secs(LATER.load(Ordering::SeqCst))
+        }
+        let site = Site::new(Settings {
+            clock,
+            ..settings(true)
+        });
+        read(&site, 1);
+        assert!(kept(&site));
+        LATER.store(61, Ordering::SeqCst);
+        assert!(site.lookup(&key(1), tables()).is_none());
+        assert!(!kept(&site));
+    }
+
+    #[test]
+    fn the_same_answer_is_reused_and_another_replaces_it() {
+        let site = Site::new(settings(true));
+        let first = read(&site, 1);
+        let again = site.lookup(&key(1), tables()).unwrap();
+        let reused = site.alloptions(again, decode).unwrap();
+        assert!(Arc::ptr_eq(&first, &reused));
+        let other = read(&site, 2);
+        assert!(!Arc::ptr_eq(&first, &other));
+    }
+
+    /// Decoding holds no lock, so a decoder may itself ask for options.
+    #[test]
+    fn decoding_holds_no_lock() {
+        let site = Site::new(settings(false));
+        let options = site
+            .alloptions(Arc::from(Vec::new()), |_| {
+                unstored(&site);
+                Ok::<_, ()>(Options::new())
+            })
+            .unwrap();
+        assert!(options.is_empty());
+    }
+
+    #[test]
+    fn a_failed_decode_keeps_nothing() {
+        let site = Site::new(settings(true));
+        read(&site, 1);
+        let failed = site.alloptions(Arc::from(Vec::new()), |_| Err("no"));
+        assert_eq!(failed.unwrap_err(), "no");
+        assert!(kept(&site));
+        site.changed(&Changes::everything());
+        let failed = site.alloptions(Arc::from(Vec::new()), |_| Err("no"));
+        assert!(failed.is_err());
+        assert!(!kept(&site));
+    }
+}

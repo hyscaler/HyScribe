@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock, RwLockReadGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use hashlink::LinkedHashMap;
@@ -426,7 +426,7 @@ pub(crate) fn secret_row(record: &Record) -> bool {
 pub type Options = HashMap<String, Vec<u8>>;
 
 /// An answer and the options decoded from it.
-type Decoded = (Arc<[Record]>, Arc<Options>);
+type Decoded = (Weak<[Record]>, Arc<Options>);
 
 /// When a statement began: its tables' generations and the time, which its
 /// answer is kept under, so it ages from before it was read.
@@ -529,7 +529,8 @@ pub(crate) struct Site {
     stamp: Mutex<Stamp>,
     /// Until when no answer is kept, after a commit whose end was not seen.
     unsettled: Mutex<Option<Instant>>,
-    /// The autoloaded options decoded from the answer beside them.
+    /// The autoloaded options decoded from an answer the store holds, gone
+    /// with it.
     alloptions: Mutex<Option<Decoded>>,
     hits: AtomicU64,
     misses: AtomicU64,
@@ -647,6 +648,7 @@ impl Site {
         }
         if changes.tables == Tables::ALL {
             lock(&self.store).clear();
+            *lock(&self.alloptions) = None;
         }
         let listeners = lock(&self.listeners).clone();
         for listener in listeners {
@@ -723,6 +725,7 @@ impl Site {
         let answer = match fresh {
             Some(None) => {
                 store.remove(key);
+                self.release_alloptions();
                 None
             }
             Some(found) => found,
@@ -761,27 +764,44 @@ impl Site {
         store.entries.insert(key, entry);
         store.bytes += weight;
         let evicted = store.evict(size);
+        drop(store);
         self.evicted.fetch_add(evicted, Ordering::Relaxed);
+        self.release_alloptions();
     }
 
     /// The options `decode` makes of `records`, decoded again only when
-    /// `records` is not the answer they were last decoded from.
+    /// `records` is not the answer they were last decoded from. They are
+    /// kept only while the store holds that answer, so the weighing and
+    /// the clearing of the store apply to them too.
     pub(crate) fn alloptions<E>(
         &self,
         records: Arc<[Record]>,
         decode: impl FnOnce(&[Record]) -> Result<Options, E>,
     ) -> Result<Arc<Options>, E> {
-        let mut kept = lock(&self.alloptions);
-        if let Some((from, options)) = kept.as_ref()
-            && Arc::ptr_eq(from, &records)
-        {
-            return Ok(Arc::clone(options));
+        let found = lock(&self.alloptions).as_ref().and_then(|(from, options)| {
+            let from = from.upgrade()?;
+            Arc::ptr_eq(&from, &records).then(|| Arc::clone(options))
+        });
+        if let Some(options) = found {
+            return Ok(options);
         }
-        decode(&records).map(|options| {
-            let options = Arc::new(options);
-            *kept = Some((records, Arc::clone(&options)));
-            options
-        })
+        let options = Arc::new(decode(&records)?);
+        // The store's own reference is the second one.
+        if Arc::strong_count(&records) > 1 {
+            *lock(&self.alloptions) = Some((Arc::downgrade(&records), Arc::clone(&options)));
+        }
+        Ok(options)
+    }
+
+    /// Drops the decoded options once the store no longer holds their answer.
+    fn release_alloptions(&self) {
+        let mut kept = lock(&self.alloptions);
+        if kept
+            .as_ref()
+            .is_some_and(|(from, _)| from.strong_count() == 0)
+        {
+            *kept = None;
+        }
     }
 
     pub(crate) fn stats(&self) -> Stats {

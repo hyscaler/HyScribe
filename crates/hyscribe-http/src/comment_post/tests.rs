@@ -502,6 +502,7 @@ async fn a_failed_read_is_the_database_error_page() {
         sessions: Some(Arc::new(hyscribe_auth::sessions::Sessions::new(dir.path()))),
         writer: writer.unwrap().map(Arc::new),
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,

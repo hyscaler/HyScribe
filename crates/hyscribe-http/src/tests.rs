@@ -201,7 +201,9 @@ async fn configured_addresses_replace_their_options() {
     )
     .await
     .unwrap();
-    assert_eq!(site.options["home"], b"http://home.test");
+    assert_eq!(site.raw_option("home"), b"http://home.test");
+    assert_eq!(site.raw_option("siteurl"), b"http://site.test/wp");
+    assert_eq!(site.option("home"), "http://home.test");
     assert_eq!(site.home, "http://home.test");
     let reply = request(&Arc::new(site), "GET", "/?p=1&replytocom=1").await;
     assert!(
@@ -264,6 +266,7 @@ async fn database_errors_show_no_details() {
         sessions: None,
         writer: None,
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,
@@ -1045,6 +1048,7 @@ async fn the_front_page_links_to_home() {
         sessions: None,
         writer: None,
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,
@@ -1239,6 +1243,7 @@ async fn failed_reads_answer_defaults() {
         sessions: None,
         writer: None,
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,
@@ -2596,6 +2601,7 @@ async fn sitemaps_and_robots_follow_blog_public() {
     let mut hidden = Arc::into_inner(site).unwrap();
     Arc::make_mut(&mut hidden.options).insert("blog_public".into(), b"0".to_vec());
     // do_robots() names the admin under the site URL's path.
+    hidden.urls.retain(|(name, _)| *name != "siteurl");
     Arc::make_mut(&mut hidden.options)
         .insert("siteurl".into(), b"http://127.0.0.1:8081/wp".to_vec());
     let hidden = Arc::new(hidden);

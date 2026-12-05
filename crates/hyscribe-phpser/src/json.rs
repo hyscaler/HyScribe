@@ -506,7 +506,15 @@ fn encode_indented(
 fn encode_string(text: &[u8], flags: Flags, out: &mut Vec<u8>) -> Option<()> {
     let text = std::str::from_utf8(text).ok()?;
     out.push(b'"');
-    for c in text.chars() {
+    // The characters from `copied` on go out as they are.
+    let mut copied = 0;
+    for (at, c) in text.char_indices() {
+        // Plain printable characters no flag changes are copied in runs.
+        if matches!(c, ' '..='~' | '\u{7f}') && !matches!(c, '"' | '\\' | '/' | '<' | '>' | '&') {
+            continue;
+        }
+        out.extend_from_slice(text.get(copied..at).unwrap_or_default().as_bytes());
+        copied = at + c.len_utf8();
         match c {
             '"' => out.extend_from_slice(b"\\\""),
             '\\' => out.extend_from_slice(b"\\\\"),
@@ -538,6 +546,7 @@ fn encode_string(text: &[u8], flags: Flags, out: &mut Vec<u8>) -> Option<()> {
             }
         }
     }
+    out.extend_from_slice(text.get(copied..).unwrap_or_default().as_bytes());
     out.push(b'"');
     Some(())
 }
@@ -554,6 +563,24 @@ mod tests {
         decode(json).map_or("error".to_string(), |v| {
             String::from_utf8(crate::encode(&v)).unwrap()
         })
+    }
+
+    /// Runs of plain text around the characters a flag changes.
+    #[test]
+    fn plain_runs_around_escapes() {
+        let text = Value::String("ab/cd<e>&f\"g\u{e9}h".as_bytes().to_vec());
+        let encoded = |encode: fn(&Value) -> Option<Vec<u8>>| {
+            String::from_utf8(encode(&text).unwrap()).unwrap()
+        };
+        assert_eq!(encoded(json_encode), r#""ab\/cd<e>&f\"g\u00e9h""#);
+        assert_eq!(
+            encoded(json_encode_hex_amp),
+            r#""ab/cd\u003Ce\u003E\u0026f\"g\u00e9h""#
+        );
+        assert_eq!(
+            encoded(json_encode_script_data),
+            "\"ab/cd\\u003Ce\\u003E&f\\\"g\u{e9}h\""
+        );
     }
 
     #[test]

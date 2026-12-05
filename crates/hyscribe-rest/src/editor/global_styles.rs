@@ -254,7 +254,7 @@ fn item(context: &Context, params: &Params) -> Result<Response, RestError> {
 fn variations(context: &Context, params: &Params) -> Result<Response, RestError> {
     active(context, params)?;
     Ok(Response::new(
-        list(context.site.theme().style_variations()),
+        list(context.site.theme().style_variations().to_vec()),
         200,
     ))
 }

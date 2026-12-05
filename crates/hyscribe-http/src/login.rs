@@ -366,6 +366,10 @@ impl Urls for LoginReads<'_> {
     }
 
     fn fill(&self, text: &str) -> String {
+        // Every placeholder has a percent sign.
+        if !text.contains('%') {
+            return text.to_owned();
+        }
         let rest_url = if self.site.permalinks().pretty() {
             format!("{}/wp-json/", self.site.home)
         } else {

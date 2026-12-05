@@ -72,6 +72,30 @@ pub struct GlobalStyles {
     /// A classic theme without a `theme.json`, whose stylesheet has only the
     /// base layout styles.
     base_layout: bool,
+    /// What the stylesheet needs of the data that does not change with the
+    /// page, built on first use.
+    memo: Memo,
+}
+
+/// Values derived from a [`GlobalStyles`] once. A copy starts empty, and two
+/// of them are never told apart: they are not part of what the styles are.
+#[derive(Debug, Default)]
+struct Memo {
+    /// The stylesheet without block styles, then the global custom CSS.
+    inline_base: std::sync::OnceLock<String>,
+    block_css: std::sync::OnceLock<Vec<(String, String)>>,
+}
+
+impl Clone for Memo {
+    fn clone(&self) -> Memo {
+        Memo::default()
+    }
+}
+
+impl PartialEq for Memo {
+    fn eq(&self, _: &Memo) -> bool {
+        true
+    }
 }
 
 /// `WP_Duotone::get_slug_from_attribute( $duotone_attr )`: the slug of
@@ -127,6 +151,7 @@ impl GlobalStyles {
             data,
             blocks,
             base_layout: false,
+            memo: Memo::default(),
         }
     }
 
@@ -138,6 +163,7 @@ impl GlobalStyles {
             data,
             blocks,
             base_layout: sources.theme.is_none(),
+            memo: Memo::default(),
         }
     }
 
@@ -328,18 +354,20 @@ impl GlobalStyles {
 
     /// The CSS of every block style node (`get_styles_block_nodes()` and
     /// `get_styles_for_block()`): `(block name, css)`, possibly empty.
-    pub fn block_css(&self) -> Vec<(String, String)> {
-        let tree = self.tree();
-        tree.block_nodes(false)
-            .iter()
-            .map(|node| {
-                let name = node
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| block_name_from_path(&node.path));
-                (name, tree.styles_for_block(node))
-            })
-            .collect()
+    pub fn block_css(&self) -> &[(String, String)] {
+        self.memo.block_css.get_or_init(|| {
+            let tree = self.tree();
+            tree.block_nodes(false)
+                .iter()
+                .map(|node| {
+                    let name = node
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| block_name_from_path(&node.path));
+                    (name, tree.styles_for_block(node))
+                })
+                .collect()
+        })
     }
 
     /// The content of `<style id='global-styles-inline-css'>` as
@@ -349,24 +377,27 @@ impl GlobalStyles {
     /// is true (blocks outside `core/` always). Customizer CSS is not
     /// included.
     pub fn inline_css(&self, on_page: &dyn Fn(&str) -> bool) -> String {
-        let mut stylesheet = self.main_stylesheet(false);
-        let custom = Types {
-            variables: false,
-            styles: false,
-            presets: false,
-            custom_css: true,
-        };
-        stylesheet.push_str(&self.tree().stylesheet(
-            custom,
-            &STYLESHEET_ORIGINS,
-            Options::default(),
-        ));
+        let stylesheet = self.memo.inline_base.get_or_init(|| {
+            let mut stylesheet = self.main_stylesheet(false);
+            let custom = Types {
+                variables: false,
+                styles: false,
+                presets: false,
+                custom_css: true,
+            };
+            stylesheet.push_str(&self.tree().stylesheet(
+                custom,
+                &STYLESHEET_ORIGINS,
+                Options::default(),
+            ));
+            stylesheet
+        });
         if stylesheet.is_empty() {
-            return stylesheet;
+            return String::new();
         }
-        let mut parts = vec![stylesheet];
+        let mut parts = vec![stylesheet.as_str()];
         for (name, css) in self.block_css() {
-            let wanted = !name.is_empty() && (!name.starts_with("core/") || on_page(&name));
+            let wanted = !name.is_empty() && (!name.starts_with("core/") || on_page(name));
             if wanted && !css.is_empty() && css != "0" {
                 parts.push(css);
             }

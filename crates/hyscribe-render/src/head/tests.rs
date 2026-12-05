@@ -806,6 +806,30 @@ fn the_admin_font_faces() {
     ));
 }
 
+/// The faces are kept for an address and `with_theme`, up to four sets of
+/// them, and the same each time.
+#[test]
+fn the_admin_font_faces_are_kept() {
+    let theme = crate::theme::twentytwentyfive();
+    let first = theme.admin_font_faces("http://a", true);
+    assert_eq!(theme.admin_font_faces("http://a", true), first);
+    assert!(
+        theme
+            .admin_font_faces("http://b", true)
+            .starts_with(b"<style")
+    );
+    // Another address, and another `with_theme`, each have their own.
+    assert_ne!(theme.admin_font_faces("http://b", true), first);
+    assert_ne!(theme.admin_font_faces("http://a", false), first);
+    assert_eq!(theme.admin_fonts.lock().unwrap().len(), 3);
+    for url in ["http://c", "http://d", "http://e"] {
+        theme.admin_font_faces(url, true);
+    }
+    // The fifth set empties the store first: d, then e, are all it holds.
+    assert_eq!(theme.admin_fonts.lock().unwrap().len(), 2);
+    assert_eq!(theme.admin_font_faces("http://a", true), first);
+}
+
 /// An embed's secret is ten letters and digits, `wp_generate_password()`'s
 /// alphabet, drawn afresh each time.
 #[test]
@@ -1021,4 +1045,15 @@ fn the_toolbar_s_styles_and_scripts() {
     let at = |id: &str| footer.find(&format!("id=\"{id}\"")).unwrap();
     assert!(at("hoverintent-js-js") < at("admin-bar-js"));
     assert!(at("admin-bar-js") < at("comment-reply-js"));
+}
+
+/// Only `<script` and `</script` ended by a space, `/` or `>` are escaped.
+#[test]
+fn script_text_escapes_only_whole_tags() {
+    assert_eq!(script_text(b"a<script>b"), b"a<\\u0073cript>b");
+    assert_eq!(script_text(b"</SCRIPT x"), b"</\\u0053CRIPT x");
+    // Named but not ended, ended but not named.
+    assert_eq!(script_text(b"<scripts x"), b"<scripts x");
+    assert_eq!(script_text(b"<abcdef>"), b"<abcdef>");
+    assert_eq!(script_text(b"1 < 2 <"), b"1 < 2 <");
 }

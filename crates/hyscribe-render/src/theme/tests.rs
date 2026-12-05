@@ -122,6 +122,12 @@ fn style_variations_are_read() {
     assert_eq!(titles.len(), 23);
     assert_eq!(titles[0], b"Evening");
     assert!(std::ptr::eq(theme.global_styles(), &theme.global));
+    // Built once per theme: the same slice answers every call.
+    assert!(std::ptr::eq(
+        theme.style_variations(),
+        theme.style_variations()
+    ));
+    assert!(std::ptr::eq(theme.raw_variations(), theme.raw_variations()));
 }
 
 /// `get_file_data()` reads `Version` from `style.css`, case-insensitively

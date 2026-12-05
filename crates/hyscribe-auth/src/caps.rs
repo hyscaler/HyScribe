@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use hyscribe_phpser::{Key, Maybe, Value, isset, json_decode, maybe_unserialize};
+use hyscribe_phpser::{Key, Maybe, Value, isset, json_decode, lookup, maybe_unserialize};
 
 /// What `map_meta_cap()` reads of the post types, taxonomies and statuses.
 const REGISTRY: &[u8] = include_bytes!("../../../wordpress/wp-includes/capabilities.json");
@@ -243,36 +243,23 @@ impl User {
         let numeric = Value::String(cap.as_bytes().to_vec()).is_numeric();
         let cap = if numeric { level.as_str() } else { cap };
         let caps = map_meta_cap(data, self, cap, args);
-        let mut allcaps = self.allcaps.clone();
-        let granted = |allcaps: &[(Key, Value)], name: &str| {
-            allcaps
-                .iter()
-                .rev()
-                .find(|(key, _)| key.to_php_string() == name.as_bytes())
-                .is_some_and(|(_, value)| !value.is_empty())
+        let stored =
+            |name: &str| lookup(&self.allcaps, name).is_some_and(|value| !value.is_empty());
+        // The `user_has_cap` filters core adds, each giving a capability
+        // when the user has the ones it depends on. `install_languages`
+        // is one of them, but file modifications are never granted here,
+        // so no check asks for it.
+        let plugins = stored("activate_plugins");
+        let themes = stored("switch_themes");
+        let health = stored("install_plugins");
+        let granted = |name: &str| match name {
+            "resume_plugins" => plugins || stored(name),
+            "resume_themes" => themes || stored(name),
+            "view_site_health_checks" => health || stored(name),
+            "exist" => true,
+            _ => stored(name),
         };
-        // The `user_has_cap` filters core adds.
-        let grant = |allcaps: &mut Vec<(Key, Value)>, name: &str, when: bool| {
-            if when {
-                merge(
-                    allcaps,
-                    &[(Key::String(name.as_bytes().to_vec()), Value::Bool(true))],
-                );
-            }
-        };
-        let languages = ["update_core", "install_plugins", "install_themes"]
-            .iter()
-            .any(|name| granted(&allcaps, name));
-        grant(&mut allcaps, "install_languages", languages);
-        let plugins = granted(&allcaps, "activate_plugins");
-        grant(&mut allcaps, "resume_plugins", plugins);
-        let themes = granted(&allcaps, "switch_themes");
-        grant(&mut allcaps, "resume_themes", themes);
-        let health = granted(&allcaps, "install_plugins");
-        grant(&mut allcaps, "view_site_health_checks", health);
-        grant(&mut allcaps, "exist", true);
-        caps.iter()
-            .all(|cap| cap != "do_not_allow" && granted(&allcaps, cap))
+        caps.iter().all(|cap| cap != "do_not_allow" && granted(cap))
     }
 }
 

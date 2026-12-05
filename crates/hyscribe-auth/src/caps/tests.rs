@@ -272,7 +272,7 @@ fn filter_grants_come_from_others_or_the_user() {
     ] {
         assert!(!bare.has_cap(&data, cap, &[]), "{cap}");
     }
-    let given = br#"a:3:{s:15:"activate_plugins";b:1;s:13:"switch_themes";b:1;s:15:"install_plugins";b:1;}"#;
+    let given = br#"a:3:{s:16:"activate_plugins";b:1;s:13:"switch_themes";b:1;s:15:"install_plugins";b:1;}"#;
     data.users.push((90_003, given.to_vec()));
     let derived = User::load(&data, "wp_", 90_003);
     for cap in [

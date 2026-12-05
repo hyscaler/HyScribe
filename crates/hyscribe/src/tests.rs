@@ -1815,6 +1815,54 @@ fn plugin_delete_uninstalls_first() {
         })
     };
     assert!(roles().contains("ext_manager"));
+    // A role that cannot be removed fails the delete after the uninstall
+    // ran: the plugin and the role stay. The trigger is dropped whatever
+    // the outcome.
+    let sql = |statements: &[&str]| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use sqlx::Connection as _;
+            let db = hyscribe_testkit::fixture_database();
+            let options = sqlx::mysql::MySqlConnectOptions::new()
+                .host(&db.host)
+                .port(db.port)
+                .database("wordpress_saves")
+                .username(&db.user)
+                .password(db.password.expose());
+            let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+            for statement in statements {
+                let ran = sqlx::raw_sql(sqlx::AssertSqlSafe((*statement).to_string()))
+                    .execute(&mut conn)
+                    .await;
+                ran.unwrap();
+            }
+        });
+    };
+    struct Untrigger<'a>(&'a dyn Fn(&[&str]));
+    impl Drop for Untrigger<'_> {
+        fn drop(&mut self) {
+            (self.0)(&["DROP TRIGGER IF EXISTS no_role_updates"]);
+        }
+    }
+    sql(&[
+        "DROP TRIGGER IF EXISTS no_role_updates",
+        "UPDATE wp_options SET option_value = 'none' WHERE option_name = 'ext_hooks'",
+        "CREATE TRIGGER no_role_updates BEFORE UPDATE ON wp_options FOR EACH ROW BEGIN IF NEW.option_name = 'wp_user_roles' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'; END IF; END",
+    ]);
+    let untrigger = Untrigger(&sql);
+    let stuck = delete(&[], &[]);
+    assert_eq!(stuck.code, 1, "{}", stuck.err);
+    assert!(
+        stuck.err.contains("cannot run hyscribe-test's uninstall: ") && stuck.err.contains("no"),
+        "{}",
+        stuck.err
+    );
+    assert!(folder.is_dir() && roles().contains("ext_manager"));
+    drop(untrigger);
+    sql(&["UPDATE wp_options SET option_value = 'table' WHERE option_name = 'ext_hooks'"]);
     let done = delete(&[], &[]);
     assert_eq!((done.code, done.err.as_str()), (0, ""));
     assert!(!folder.exists());

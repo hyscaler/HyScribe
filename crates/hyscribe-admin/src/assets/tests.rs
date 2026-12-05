@@ -279,4 +279,13 @@ fn helpers_answer_over_the_screen_s_queues() {
     assets.dequeue(false, "plain");
     assert_eq!(assets.is(false, "plain", "enqueued"), Some(false));
     assert_eq!(assets.is(false, "plain", "unknown"), None);
+    assets
+        .scripts
+        .all_deps(&["jquery".to_string()], false, None);
+    assert_eq!(assets.is(true, "jquery", "to_do"), Some(true));
+    assert_eq!(assets.is(true, "jquery", "done"), Some(false));
+    assets.scripts_done(&["jquery".to_string()]);
+    assert_eq!(assets.is(true, "jquery", "to_do"), Some(false));
+    assert_eq!(assets.is(true, "jquery", "done"), Some(true));
+    assert_eq!(assets.is(true, "jquery", "printed"), Some(true));
 }

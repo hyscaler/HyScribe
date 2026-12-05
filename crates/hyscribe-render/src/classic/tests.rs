@@ -666,3 +666,34 @@ fn inline_script_tags_print_as_the_html_api_builds_them() {
     });
     assert_eq!(printed, Err(Unserved));
 }
+
+/// `comment_form()` takes the reply title and its wrapping as arguments and
+/// no other, which are not ported.
+#[test]
+fn comment_form_takes_the_reply_title_arguments() {
+    let site = Fixture::default();
+    let open = Post {
+        comment_status: "open".into(),
+        ..post(1, "post")
+    };
+    let form = |args: Vec<(&str, &str)>| {
+        let args = Value::Array(
+            args.into_iter()
+                .map(|(name, value)| (Key::String(name.into()), text(value)))
+                .collect(),
+        );
+        on_page(&site, vec![open.clone()], (&|_| false, true), |page, scope| {
+            page.print(scope, ("comment_form", std::slice::from_ref(&args)))
+        })
+    };
+    let html = String::from_utf8(form(vec![("title_reply", "Say it")]).unwrap()).unwrap();
+    assert!(html.contains("Say it"), "{html}");
+    let named = form(vec![
+        ("title_reply_before", "<h5 id=\"b\">"),
+        ("title_reply_after", "</h5>"),
+    ]);
+    let html = String::from_utf8(named.unwrap()).unwrap();
+    assert!(html.contains("<h5 id=\"b\">"), "{html}");
+    assert!(html.contains("</h5>"), "{html}");
+    assert_eq!(form(vec![("class_form", "x")]), Err(Unserved));
+}

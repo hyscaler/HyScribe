@@ -480,3 +480,28 @@ fn defaults_filters_and_fields_arguments_that_stray() {
     let page = marked(&site, vec![entry("fields", fields)]);
     assert_eq!(page.matches("name=\"comment\"").count(), 1, "{page}");
 }
+
+/// A percent sign, digits and no `s` or `%` after them stays as written.
+#[test]
+fn sprintf_keeps_what_it_does_not_format() {
+    assert_eq!(sprintf("%5s", &["a"]), "%5s");
+    assert_eq!(sprintf("%5%%", &["a"]), "%5%");
+}
+
+/// A logged in user gets the fields an extension adds, not the visitor's.
+#[test]
+fn a_logged_in_user_gets_only_the_extension_s_fields() {
+    let site = Logins {
+        user: Some(LoggedIn {
+            name: b"Ann".to_vec(),
+            profile: b"http://127.0.0.1:8081/hs-admin/profile".to_vec(),
+            login: b"http://127.0.0.1:8081/hs-login".to_vec(),
+            logout_nonce: "0123456789".into(),
+            unfiltered_html: None,
+        }),
+        ..visitor_site()
+    };
+    let page = marked(&site, Vec::new());
+    assert!(page.contains("<p>Ext</p>"), "{page}");
+    assert!(!page.contains("comment-form-author"), "{page}");
+}

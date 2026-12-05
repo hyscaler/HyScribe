@@ -111,11 +111,18 @@ fn a_dequeued_style_leaves_the_queue_unless_printed() {
     enqueued.dequeue_style("absent");
     assert_eq!(
         enqueued.styles,
-        [Queued::Core("core"), Queued::Link(link("a")), Queued::Link(link("b"))]
+        [
+            Queued::Core("core"),
+            Queued::Link(link("a")),
+            Queued::Link(link("b"))
+        ]
     );
     enqueued.printed = 1;
     enqueued.dequeue_style("b");
-    assert_eq!(enqueued.styles, [Queued::Core("core"), Queued::Link(link("a"))]);
+    assert_eq!(
+        enqueued.styles,
+        [Queued::Core("core"), Queued::Link(link("a"))]
+    );
     assert!(enqueued.is_enqueued("a"));
     assert!(enqueued.is_enqueued("core"));
     assert!(!enqueued.is_enqueued("b"));

@@ -1420,7 +1420,10 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
 fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
     let user = |profile: bool, login: bool| {
         let args = vec![Value::Bool(profile), Value::Bool(login)];
-        format!("context {:?}", ContextCall::Get("wp_get_current_user".into(), args))
+        format!(
+            "context {:?}",
+            ContextCall::Get("wp_get_current_user".into(), args)
+        )
     };
     let users = |grants: Grants| basics_asked(grants, "users");
     assert!(users(grants())?.contains(&user(true, true)));

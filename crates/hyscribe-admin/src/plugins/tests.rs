@@ -397,12 +397,7 @@ fn row_filters_are_given_the_plugin_s_data() {
     let watching = std::sync::Arc::new(Watching::default());
     let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = watching.clone();
     let page = hyscribe_model::hooks::scoped(&dispatch, || {
-        plugins(
-            &site,
-            &request,
-            (&[installed()], false),
-            &Args::default(),
-        )
+        plugins(&site, &request, (&[installed()], false), &Args::default())
     });
     assert!(matches!(page, Some(Answer::Page(_))));
     let text = |text: &str| Value::String(text.as_bytes().to_vec());

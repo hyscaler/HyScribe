@@ -739,3 +739,48 @@ fn commenter_cookies_are_sanitized_as_php() {
 
 /// The lines of `reference/comments/cookies-golden.php`'s golden.
 const COOKIE_CASES: usize = 81;
+
+/// Records the actions fired on `transition_comment_status`, the one hook
+/// it is attached to.
+#[derive(Default)]
+struct Transitions(std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Transitions {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "transition_comment_status"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[hyscribe_phpser::Value]) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(hook.into());
+    }
+}
+
+/// A deleted comment's transition fires when it is the only one of the
+/// two delete hooks a callback is on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_fires_the_transition_alone() {
+    let seen = std::sync::Arc::new(Transitions::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        let id = insert(write, reader("1")).await;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            assert!(delete_comment(write, context(), id, true).await.unwrap());
+        })
+        .await;
+    })
+    .await;
+    let fired = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(fired, ["transition_comment_status"]);
+}

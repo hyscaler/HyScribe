@@ -679,9 +679,12 @@ fn the_comment_form_takes_its_titles() {
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
     let form = |given: Vec<(Key, Value)>| {
         let given = [Value::Array(given)];
-        on_page(&site, vec![open.clone()], (&|_| false, false), |page, scope| {
-            page.print(scope, ("comment_form", &given))
-        })
+        on_page(
+            &site,
+            vec![open.clone()],
+            (&|_| false, false),
+            |page, scope| page.print(scope, ("comment_form", &given)),
+        )
     };
     let titled = form(vec![
         (key("title_reply"), text("Say hi")),

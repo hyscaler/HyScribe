@@ -507,7 +507,10 @@ fn an_extension_s_image_tag_is_the_default_tag() {
     let attr = [("class", b"mine".to_vec())];
     let tag = attachment_image_tag(&site, 20, Size::Named("medium"), &attr);
     let html = String::from_utf8(tag.clone()).unwrap();
-    assert!(html.starts_with("<img width=\"300\" height=\"150\" src="), "{html}");
+    assert!(
+        html.starts_with("<img width=\"300\" height=\"150\" src="),
+        "{html}"
+    );
     assert!(html.contains("class=\"mine\""), "{html}");
     let same = wp_get_attachment_image(
         &site,

@@ -45,6 +45,7 @@ hyscribe_sdk::callbacks! {
         Options => options_round,
         Cron => cron_round,
         Echo => echo,
+        MetaCap => meta_cap,
         Meta => meta_round,
         Query => query_round,
         Mail => mail_round,
@@ -237,6 +238,21 @@ fn order_a(args: Vec<Value>) -> Answer {
 
 fn echo(args: Vec<Value>) -> Answer {
     Ok(args.into_iter().next().unwrap_or(Value::Null))
+}
+
+/// `map_meta_cap`: what the probe capabilities map to, a core capability
+/// for `ext_probe` and `edit_pages`, one that is not for `ext_bad`, and the
+/// capabilities as they were for any other.
+fn meta_cap(args: Vec<Value>) -> Answer {
+    let cap = match args.get(1) {
+        Some(Value::Text(cap)) => cap.as_str(),
+        _ => "",
+    };
+    match cap {
+        "ext_probe" | "edit_pages" => Ok(Value::Json(r#"["publish_posts"]"#.into())),
+        "ext_bad" => Ok(Value::Json(r#"["ext_junk"]"#.into())),
+        _ => echo(args),
+    }
 }
 
 /// An answer in place of any value: on the REST hooks around the checks,
@@ -2125,6 +2141,7 @@ fn lookups_round(_: Vec<Value>) -> Answer {
         &post_content::the_content(3),
         &post_content::the_content(41),
         &post_content::the_content(42).map(|content| content.map(|c| c.len())),
+        &post_content::the_content(44).map(|content| content.map(|c| c.len())),
         &post_content::the_content(43),
         &post_content::the_content(99),
         &urls::url_to_postid("http://x/a"),
@@ -2157,6 +2174,7 @@ fn lookups_round(_: Vec<Value>) -> Answer {
         &widgets::dynamic_sidebar(&Value::Int(2)),
         &widgets::dynamic_sidebar(&Value::Bool(true)),
         &widgets::dynamic_sidebar(&Value::Text("huge".into())),
+        &widgets::dynamic_sidebar(&Value::Text("exact".into())).map(|printed| printed.len()),
         &widgets::dynamic_sidebar(&Value::Text("fail".into())),
         &widgets::registered_sidebars(),
     ])
@@ -2383,6 +2401,7 @@ fn options_round(_: Vec<Value>) -> Answer {
         &options::get("ext"),
         &options::get("admin_email"),
         &site_info::get_bloginfo("admin_email"),
+        &site_info::get_bloginfo("name"),
         &options::set("siteurl", &one, None),
         &options::add("siteurl", &one, None),
         &options::delete("siteurl"),
@@ -2436,6 +2455,7 @@ fn meta_round(_: Vec<Value>) -> Answer {
         &meta::get(ObjectKind::User, 1, "_ext_capabilities"),
         &meta::update(ObjectKind::User, 1, "_ext_user_level", &"a".into(), None),
         &meta::update(ObjectKind::User, 1, "nickname", &"a".into(), None),
+        &meta::update(ObjectKind::User, 1, "wp_user_level", &"a".into(), None),
         &meta::get(post, 1, "_ext_capabilities"),
         &meta::update(ObjectKind::User, 1, "_ext_title", &"u".into(), None),
         &meta::get(ObjectKind::User, 1, "_ext_title"),
@@ -3137,7 +3157,7 @@ const FILTERS: [(&str, Cb, i32, u32); 65] = [
     ("ext_error", Cb::Refuse, 10, 1),
     ("ext_stack", Cb::Deep, 10, 1),
     ("ext_count", Cb::Count, 10, 2),
-    ("map_meta_cap", Cb::Echo, 10, 1),
+    ("map_meta_cap", Cb::MetaCap, 10, 2),
     ("rest_pre_dispatch", Cb::Answers, 10, 3),
     ("rest_pre_insert_post", Cb::Answers, 10, 2),
     ("ext_nest", Cb::Nest, 10, 1),

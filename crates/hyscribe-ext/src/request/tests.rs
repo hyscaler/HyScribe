@@ -190,6 +190,35 @@ fn own_capabilities_map_to_core_s() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A `map_meta_cap` callback runs for its extension's own capabilities and
+/// its answer is taken only when it is a list of core ones; an extension
+/// that maps a capability is attached to the hook with no callback on it.
+#[test]
+fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let ask = |cap: &str| {
+        let asked = [Value::String(cap.as_bytes().to_vec()), Value::Int(1), caps(&[])];
+        request.filter(MAP_META_CAP, caps(&[cap]), &asked)
+    };
+    assert_eq!(ask("ext_probe"), caps(&["publish_posts"]));
+    assert_eq!(ask("ext_bad"), caps(&["ext_bad"]));
+    assert_eq!(ask("edit_pages"), caps(&["edit_pages"]));
+    let bare = Arc::new(Extensions {
+        list: loaded.extensions.list.clone(),
+        chains: std::collections::BTreeMap::new(),
+    });
+    let request = Request::new(&loaded.host, &bare, site);
+    assert!(request.attached(MAP_META_CAP));
+    assert!(!request.attached("ext_echo"));
+    bare.list[0]
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(!request.attached(MAP_META_CAP));
+    Ok(())
+}
+
 /// A `map_meta_cap` callback's answer is taken only as a list of core
 /// capabilities.
 #[test]

@@ -496,6 +496,7 @@ impl Site for TestSite {
             ThemeCall::Print(name, index) if name == "dynamic_sidebar" => {
                 match index.first().map(Value::to_php_string).as_deref() {
                     Some(b"huge") => Value::String(vec![b'x'; (8 << 20) + 1]),
+                    Some(b"exact") => Value::String(vec![b'x'; 8 << 20]),
                     Some(b"fail") => return Err(FAIL.into()),
                     _ => text("<aside>"),
                 }
@@ -724,6 +725,7 @@ impl Site for TestSite {
         match id {
             41 => Err(Unread::Hidden("not published".into())),
             42 => Ok(Some(vec![b'x'; (8 << 20) + 1])),
+            44 => Ok(Some(vec![b'x'; 8 << 20])),
             43 => Err(Unread::Failed(FAIL.into())),
             id => Ok(Some(format!("<p>{id}</p>").into_bytes())),
         }
@@ -1063,6 +1065,7 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         "Ok(true) Ok(false) Ok(false) Ok(true) Ok(Some(Int(2))) Ok(true) Ok(false) Ok(None)",
         mail,
         mail,
+        r#"Ok("get_bloginfo(name)")"#,
         denied,
         denied,
         denied,
@@ -1185,6 +1188,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Denied("_ext_capabilities is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("_ext_user_level is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("nickname is WordPress's own user meta"))"#,
+        r#"Err(SdkError::Denied("wp_user_level is WordPress's own user meta"))"#,
         "Ok([])",
         r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
         failed,
@@ -1379,6 +1383,31 @@ fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
         next.filter("ext_chain", text("y"), &[]),
         text("y1@ext2@ext")
     );
+    Ok(())
+}
+
+/// The basics route's current user and plugin URLs reach the site as the
+/// manifest grants them: the profile and login grants with the user, the
+/// plugin's own main file with each plugin path.
+#[test]
+fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let routes = request.routes();
+    let (at, route) = routes
+        .iter()
+        .find(|(_, route)| route.path.contains("basics"))
+        .unwrap();
+    let ask = |part: &str| {
+        let params = Value::Array(vec![(Key::String("part".into()), text(part))]);
+        let asking = Value::Array(vec![(Key::String("params".into()), params)]);
+        request.route(*at, route.callback, &[asking]);
+    };
+    ask("users");
+    ask("urls");
+    let logged = site.logged().join("\n");
+    assert_eq!(logged, "");
     Ok(())
 }
 
@@ -2428,6 +2457,7 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
         secret,
         hidden,
         r#"Err(SdkError::Failed("the content is over 8 MiB"))"#,
+        "Ok(Some(8388608))",
         failed,
         failed,
         "Ok(10)",
@@ -2460,6 +2490,7 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
         aside,
         r#"Err(SdkError::Invalid("a sidebar is a name or a number"))"#,
         r#"Err(SdkError::Failed("the widget area is over 8 MiB"))"#,
+        "Ok(8388608)",
         failed,
         r#"Ok("7")"#,
     ];
@@ -2469,7 +2500,7 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
     assert!(request.0.rendering().is_none());
     // Only the content waits for the call rendering; post 2 is none to render.
     let running = r#"Err(SdkError::Invalid("the_content is rendering a post already"))"#;
-    for at in [0, 3, 4, 5] {
+    for at in [0, 3, 4, 5, 6] {
         expected[at] = running;
     }
     assert_eq!(round(&request, "ext_lookups"), expected.join(" "));

@@ -1505,6 +1505,58 @@ async fn a_read_while_an_action_fires_is_made_in_the_write() {
     assert_eq!(*probing.1.lock().unwrap(), Some(1));
 }
 
+/// A page view, with no writer to ask, reads on the read session: rows
+/// and columns.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_view_reads_on_the_read_session() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let live = Live(
+        Through::Own(None, reader().await, None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+    );
+    let own = BTreeSet::new();
+    let read = BTreeSet::from(["options".to_string()]);
+    let scopes = hyscribe_ext::sql::Scopes {
+        options_read: BTreeSet::from(["blogname".to_string()]),
+        ..Default::default()
+    };
+    let policy = hyscribe_ext::sql::Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &read,
+        write: &own,
+        personal: false,
+        scopes: &scopes,
+    };
+    let query = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+    let query = hyscribe_ext::sql::Prepared::raw(query).unwrap();
+    let checked = hyscribe_ext::sql::check(policy, &query).unwrap();
+    let bounds = Bounds {
+        time: std::time::Duration::from_secs(5),
+        rows: 10,
+        bytes: 1000,
+    };
+    let (rows, columns) = asked(&Arc::new(live), move |live| {
+        (
+            live.statement("hyscribe-test", &checked, bounds),
+            live.columns("wp_options"),
+        )
+    })
+    .await;
+    assert_eq!(rows.unwrap().rows.len(), 1);
+    assert!(columns.unwrap().iter().any(|column| column.0 == "option_name"));
+}
+
 /// A post type whose arguments the writes do not port fails every post
 /// write of it.
 #[tokio::test(flavor = "multi_thread")]

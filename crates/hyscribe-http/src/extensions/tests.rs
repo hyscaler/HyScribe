@@ -1418,6 +1418,93 @@ async fn the_current_user_shows_its_login_when_asked() {
     assert!(without.contains("\"user_url\"") && !without.contains("user_login"));
 }
 
+/// `wp_get_current_user()`'s roles are those the user holds that the site
+/// defines.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_current_user_s_roles_are_the_defined_ones() {
+    let site = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
+    let mut other = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
+    other.options.insert(
+        format!("{}user_roles", other.db.prefix()),
+        br#"a:1:{s:6:"editor";a:0:{}}"#.to_vec(),
+    );
+    let roles = |site: Site| {
+        tokio::task::spawn_blocking(move || {
+            let user = current_user(&site, 1, (false, false));
+            String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
+        })
+    };
+    let defined = roles(site).await.unwrap();
+    assert!(defined.contains(r#""roles":["administrator"]"#), "{defined}");
+    let undefined = roles(other).await.unwrap();
+    assert!(undefined.contains(r#""roles":[]"#), "{undefined}");
+}
+
+/// Answers `ext_probe` by writing an option in the firing write, then
+/// reading it through the extension's database call.
+struct Probing(Arc<Live>, std::sync::Mutex<Option<usize>>);
+
+impl Dispatch for Probing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "ext_probe"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {
+        let job: hyscribe_write::actions::Job = Box::new(|write| {
+            Box::pin(async move {
+                update_option(write, "ext_probe", &Value::Int(1), None)
+                    .await
+                    .unwrap();
+            })
+        });
+        assert!(hyscribe_write::actions::run_in_firing_write(job).is_ok());
+        let own = BTreeSet::new();
+        let read = BTreeSet::from(["options".to_string()]);
+        let scopes = hyscribe_ext::sql::Scopes {
+            options_read: BTreeSet::from(["ext_probe".to_string()]),
+            ..Default::default()
+        };
+        let policy = hyscribe_ext::sql::Policy {
+            prefix: "wp_",
+            own: &own,
+            read: &read,
+            write: &own,
+            personal: false,
+            scopes: &scopes,
+        };
+        let query = "SELECT option_value FROM wp_options WHERE option_name = 'ext_probe'";
+        let query = hyscribe_ext::sql::Prepared::raw(query).unwrap();
+        let checked = hyscribe_ext::sql::check(policy, &query).unwrap();
+        let bounds = Bounds {
+            time: std::time::Duration::from_secs(5),
+            rows: 10,
+            bytes: 1000,
+        };
+        let rows = self.0.statement("hyscribe-test", &checked, bounds).unwrap();
+        *self.1.lock().unwrap() = Some(rows.rows.len());
+    }
+}
+
+/// An extension's read while a write fires its action is made in that
+/// write, which sees what the write has done and the reader does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_while_an_action_fires_is_made_in_the_write() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let probing = Arc::new(Probing(live, std::sync::Mutex::new(None)));
+    let dispatch: Arc<dyn Dispatch> = probing.clone();
+    let mut write = writer.begin().await.unwrap();
+    hyscribe_model::hooks::within(Some(dispatch), async {
+        hyscribe_write::actions::do_action(&mut write, "ext_probe", Vec::new());
+    })
+    .await;
+    assert_eq!(*probing.1.lock().unwrap(), Some(1));
+}
+
 /// A post type whose arguments the writes do not port fails every post
 /// write of it.
 #[tokio::test(flavor = "multi_thread")]

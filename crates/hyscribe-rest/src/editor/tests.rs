@@ -36,7 +36,8 @@ fn as_who(case: &RestCase, who: &str) -> RestCase {
 /// embedded themes (`themes-<stylesheet>.tsv` holds PHP's).
 fn lists_themes(case: &RestCase) -> bool {
     let route = "/?rest_route=/wp/v2/themes";
-    case.target.starts_with(route) && !case.target[route.len()..].starts_with('/')
+    let rest = case.target.strip_prefix(route);
+    rest.is_some_and(|rest| !rest.starts_with('/'))
 }
 
 /// `case`, skipped as `who`: the themes list is served, but for the one that

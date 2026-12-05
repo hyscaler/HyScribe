@@ -199,3 +199,111 @@ fn reads_a_cover_box_of_its_header_alone() {
     movie.cover(&atom(b"data", b"")).unwrap();
     assert_eq!(movie.picture, Some((Vec::new(), None)));
 }
+
+/// `str_replace()` takes every match, left to right, and what removing one
+/// joins is not matched again.
+#[test]
+fn removes_as_str_replace_does() {
+    assert_eq!(
+        remove(b"com.apple.quicktime.make", b"com.apple.quicktime."),
+        b"make"
+    );
+    assert_eq!(remove(b"aXbXc", b"X"), b"abc");
+    assert_eq!(remove(b"XXX", b"XX"), b"X");
+    assert_eq!(remove(b"pic.Xture", b"."), b"picXture");
+    assert_eq!(remove(b"", b"X"), b"");
+    let joined = remove(b"piccom.android.ture", b"com.android.");
+    assert_eq!(joined, b"picture");
+}
+
+/// A keys table's keys lie in it; one naming the picture or the chapters,
+/// in any namespace PHP takes off, is left, as is a key cut short.
+#[test]
+fn reads_keys_inside_their_table() {
+    let table = |keys: &[&[u8]], count: u32| {
+        let mut data = [&[0; 4][..], &count.to_be_bytes()].concat();
+        for key in keys {
+            let size = u32::try_from(8 + key.len()).unwrap();
+            data.extend([&size.to_be_bytes()[..], b"mdta", key].concat());
+        }
+        data
+    };
+    assert!(keys(&table(&[b"com.apple.quicktime.make", b""], 2)).is_ok());
+    assert!(keys(&table(&[b"com.apple.quicktime.make"], 0)).is_ok());
+    assert!(keys(&table(&[b"make"], 2)).is_err());
+    for name in [
+        &b"picture"[..],
+        b"com.android.chapters",
+        b"com.apple.quicktime.picture",
+    ] {
+        assert!(keys(&table(&[name], 1)).is_err(), "{name:?}");
+    }
+    assert!(keys(&table(&[b"pictures"], 1)).is_ok());
+    let mut short = table(&[b"make"], 1);
+    short[11] = 7;
+    assert!(keys(&short).is_err());
+}
+
+/// A compressed movie's output counts with the bytes held: past them, or
+/// compressed within itself deeper than the nesting, it is left.
+#[test]
+fn bounds_compressed_movies() {
+    use miniz_oxide::deflate::compress_to_vec_zlib;
+    let compressed = |inner: &[u8]| {
+        let stream = [&[0; 4][..], &compress_to_vec_zlib(inner, 9)].concat();
+        atom(b"cmov", &atom(b"cmvd", &stream))
+    };
+    let movie = mp4("mp4-video.mp4");
+    let header = movie.windows(4).position(|w| w == b"mvhd").unwrap() - 4;
+    let inner = atom(b"moov", &movie[header..header + 108]);
+    let file = |inner: &[u8], padding: usize| {
+        let moov = atom(
+            b"moov",
+            &[compressed(inner), atom(b"free", &vec![0; padding])].concat(),
+        );
+        [&mp4("mp4-no-moov.mp4")[..], &moov].concat()
+    };
+    let read = video(&file(&inner, 0)).unwrap();
+    assert!(read.contains(&(key("length"), Value::Int(2))));
+    // The bytes held: the movie's less its header, and the file type's
+    // read eight bytes past its end.
+    let held = file(&inner, 0).len() - mp4("mp4-no-moov.mp4").len() - 8 + 32;
+    let room = HELD - held - inner.len();
+    assert!(video(&file(&inner, room)).is_ok());
+    assert_eq!(video(&file(&inner, room + 1)), Err(Unported));
+    // An atom after it adds its bytes, and the movie's eight past its end.
+    let after = |padding: usize| [file(&inner, padding), atom(b"free", &[0; 8])].concat();
+    assert!(video(&after(room - 16)).is_ok());
+    assert_eq!(video(&after(room - 15)), Err(Unported));
+    let mut nested = inner.clone();
+    for _ in 0..DEPTH {
+        nested = atom(b"moov", &compressed(&nested));
+    }
+    assert_eq!(
+        video(&[&mp4("mp4-no-moov.mp4")[..], &nested].concat()),
+        Err(Unported)
+    );
+}
+
+/// An atom of a numbered name is a list, and what is left inside it is
+/// left.
+#[test]
+fn reads_numbered_atoms_as_lists() {
+    let mut movie = Movie::new(b"");
+    let inside = atom(b"free", b"");
+    let read = movie.atom(
+        b"\0\0\0\x01",
+        &[inside.clone(), inside].concat(),
+        b"ilst",
+        1,
+        0,
+        None,
+    );
+    assert_eq!(read.unwrap().numbered, Some(2));
+    let left = atom(b"gps ", b"");
+    assert!(
+        movie
+            .atom(b"\0\0\0\x01", &left, b"ilst", 1, 0, None)
+            .is_err()
+    );
+}

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: Fragmented, compressed and iPhone MP4 and QuickTime uploads
+
+- Uploads of fragmented movies (`moof`), compressed movies (`cmov`) and iPhone and Android recordings with metadata `keys` and numbered items no longer answer 501: they read as getID3 reads them, matched to PHP over new samples of `reference/getid3/mp4-samples.py` (ADR 0020 amendment)
+- The compressed movie's zlib stream is read by HyScribe's own inflater, as the crates at hand take degenerate Huffman codes zlib refuses; its output counts with the 16 MiB of bytes held, so a decompression bomb answers 501
+
 ## 2026-12-05: The themes list over REST (issue #5)
 
 - `GET /wp-json/wp/v2/themes` without a status answers the list of every installed theme (the embedded ones) as `WP_REST_Themes_Controller::get_items()` does: ordered by name as `WP_Theme::_name_sort()` orders, the `status` filter (`active`, `inactive`, both, or an empty list), `X-WP-Total`, and the permission rules for a visitor and each role. An inactive theme has `status` `inactive`, none of the theme supports, template types or template part areas, no export link, and a global styles link only when it has a published `wp_global_styles` post. The item route of an inactive theme and a site whose active theme is not embedded still answer 501

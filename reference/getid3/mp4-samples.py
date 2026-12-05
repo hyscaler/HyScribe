@@ -5,7 +5,9 @@
 # takes or leaves: video, audio and both, the movie before or after its
 # data, the sample descriptions of MP4 and QuickTime, edit and time tables,
 # tags and cover pictures, 64 bit and zero sizes, cut, nested and hostile
-# files. The samples are headers over filler, not recordings. Deterministic.
+# files, fragmented and compressed movies, iPhone recordings' metadata keys
+# and numbered items. The samples are headers over filler, not recordings.
+# Deterministic.
 import os
 import struct
 import sys
@@ -477,3 +479,242 @@ put('edge-64-moov-mdat.mp4', ftyp() + mdat() + be32(1) + b'moov' + struct.pack('
     + moov(V)[8:] + atom(b'mdat', bytes(8)))
 put('edge-two-codecs.mp4', movie(video(entry=stsd(visual(), visual(b'2vuY')))))
 put('edge-named-then-svq3.mov', movie(video(entry=stsd(visual(vendor=b'FFMP', name=b'Named'), visual(b'SVQ3'))), brand=QT))
+
+# Fragmented movies: an empty movie, its extends box, then fragments of a
+# header, a track fragment and their media data, and the fragment index.
+def trex(track):
+    return atom(b'trex', full(), be32(track), be32(1), be32(0), be32(0), be32(0))
+
+
+def fragment(seq, track=1, decode=0, samples=10, payload=PAYLOAD[:400]):
+    run = atom(b'trun', full(0, 0x301), be32(samples), be32(0),
+               *(be32(512) + be32(len(payload) // samples) for _ in range(samples)))
+    traf = atom(b'traf', atom(b'tfhd', full(0, 0x20000), be32(track)), atom(b'tfdt', full(1), struct.pack('>Q', decode)), run)
+    return atom(b'moof', atom(b'mfhd', full(), be32(seq)), traf) + mdat(payload)
+
+
+MFRA = atom(b'mfra', atom(b'tfra', full(1), be32(1), be32(0), be32(1), struct.pack('>QQ', 0, 0), b'\x01\x01\x01'),
+            atom(b'mfro', full(), be32(16)))
+FRAG = ftyp(b'iso5', (b'iso5', b'iso6', b'mp41'))
+FV = trak(1, tkhd(1, 0, 160, 120), 12800, 0, b'vide', visual(), stts(), 0)
+FA = trak(2, tkhd(2, 0), 22050, 0, b'soun', sound(), stts(), 0)
+put('frag-video.mp4', FRAG + moov(FV, atom(b'mvex', trex(1)), head=mvhd(1000, 0)) + fragment(1) + fragment(2, decode=5120) + MFRA)
+put('frag-both.mp4', FRAG + moov(FV, FA, atom(b'mvex', atom(b'mehd', full(), be32(2000)), trex(1), trex(2)), head=mvhd(1000, 2000))
+    + fragment(1) + fragment(1, 2) + fragment(2, decode=5120) + fragment(2, 2, 1024) + MFRA)
+put('frag-audio.m4a', ftyp(b'M4A ', (b'M4A ', b'iso5')) + moov(trak(1, tkhd(1, 0), 22050, 0, b'soun', sound(), stts(), 0),
+                                                               atom(b'mvex', trex(1)), head=mvhd(1000, 1500)) + fragment(1) + fragment(2))
+put('frag-segments.mp4', FRAG + moov(FV, atom(b'mvex', trex(1)), head=mvhd(1000, 4000)) + atom(b'styp', b'msdh', be32(0), b'msdh')
+    + atom(b'sidx', full(1), be32(1), be32(12800), struct.pack('>QQ', 0, 0), be16(0), be16(1), be32(500), be32(5120), be32(0x90000000))
+    + fragment(1) + fragment(2))
+put('frag-moof-first.mp4', FRAG + fragment(1) + moov(FV, atom(b'mvex', trex(1)), head=mvhd(1000, 1000)))
+put('frag-empty.mp4', FRAG + moov(FV, atom(b'mvex', trex(1)), head=mvhd(1000, 1000)) + atom(b'moof') + atom(b'moof', atom(b'traf')) + mdat())
+put('frag-tables.mp4', FRAG + moov(video(), atom(b'mvex', trex(1)), head=mvhd(1000, 3000)) + fragment(1) + fragment(2))
+
+
+# Compressed movies: a zlib stream of the movie in `cmvd`, in each shape
+# of stream zlib reads or refuses.
+def cmov(stream, size=1000, dcom=b'zlib'):
+    return atom(b'moov', atom(b'cmov', atom(b'dcom', dcom), atom(b'cmvd', be32(size), stream)))
+
+
+def deflate(data, level=9, strategy=zlib.Z_DEFAULT_STRATEGY, wbits=15):
+    c = zlib.compressobj(level, zlib.DEFLATED, wbits, 9, strategy)
+    return c.compress(data) + c.flush()
+
+
+class Bits:
+    def __init__(self):
+        self.out, self.bits, self.count = bytearray(), 0, 0
+
+    def put(self, value, n):
+        self.bits |= value << self.count
+        self.count += n
+        while self.count >= 8:
+            self.out.append(self.bits & 0xff)
+            self.bits >>= 8
+            self.count -= 8
+
+    def code(self, value, n):
+        for i in reversed(range(n)):
+            self.put((value >> i) & 1, 1)
+
+    def done(self):
+        if self.count:
+            self.out.append(self.bits & 0xff)
+        return bytes(self.out)
+
+
+def canonical(lengths):
+    codes, code = {}, 0
+    for length in range(1, 16):
+        for symbol, l in enumerate(lengths):
+            if l == length:
+                codes[symbol] = (code, length)
+                code += 1
+        code <<= 1
+    return codes
+
+
+def one_distance(data, distance_bits):
+    """A zlib stream of one dynamic block: literals of nine bits, the end
+    and one length of three in two bits, and a single distance code of
+    `distance_bits` bits, which zlib takes only at one bit."""
+    lit = [9] * 256 + [2, 2]
+    clen = {9: 1, 2: 2, 1: 2} if distance_bits == 1 else {9: 1, 2: 1}
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    clens = [clen.get(s, 0) for s in range(19)]
+    ccodes, lcodes = canonical(clens), canonical(lit)
+    w = Bits()
+    w.put(1, 1)
+    w.put(2, 2)
+    w.put(1, 5)
+    w.put(0, 5)
+    w.put(14, 4)
+    for s in order[:18]:
+        w.put(clens[s], 3)
+    for length in lit + [distance_bits]:
+        w.code(*ccodes[length])
+    at, matched = 0, False
+    while at < len(data):
+        if not matched and 0 < at < len(data) - 2 and data[at - 1] == data[at] == data[at + 1] == data[at + 2]:
+            w.code(*lcodes[257])
+            w.code(0, distance_bits)
+            at, matched = at + 3, True
+            continue
+        w.code(*lcodes[data[at]])
+        at += 1
+    w.code(*lcodes[256])
+    return b'\x78\xda' + w.done() + struct.pack('>I', zlib.adler32(data))
+
+
+INNER = moov(MOV_VIDEO, A, head=mvhd(600, 1800, 3786825600))
+BIG_INNER = moov(*(video(n + 1, 16 * (n + 1), 12 * (n + 1)) for n in range(6)), A)
+put('cmov-both.mov', QT + cmov(deflate(INNER)) + mdat())
+put('cmov-first.mov', QT + mdat() + cmov(deflate(INNER), 0, b'zlib'))
+put('cmov-stored.mov', QT + cmov(deflate(INNER, 0)) + mdat())
+put('cmov-fixed.mov', QT + cmov(deflate(INNER, 6, zlib.Z_FIXED)) + mdat())
+put('cmov-huffman.mov', QT + cmov(deflate(BIG_INNER, 9, zlib.Z_HUFFMAN_ONLY)) + mdat())
+put('cmov-rle.mov', QT + cmov(deflate(BIG_INNER, 9, zlib.Z_RLE)) + mdat())
+put('cmov-dynamic.mov', QT + cmov(deflate(BIG_INNER)) + mdat())
+put('cmov-window.mov', QT + cmov(deflate(BIG_INNER, 9, wbits=9)) + mdat())
+put('cmov-trailing.mov', QT + cmov(deflate(INNER) + b'trailing bytes') + mdat())
+stream = deflate(INNER)
+put('cmov-bad-sum.mov', QT + cmov(stream[:-1] + bytes([stream[-1] ^ 1])) + mdat())
+put('cmov-cut.mov', QT + cmov(stream[:-5]) + mdat())
+put('cmov-cut-sum.mov', QT + cmov(stream[:-2]) + mdat())
+for pad in range(4096):
+    padded = moov(MOV_VIDEO, A, atom(b'free', bytes(pad)))
+    if zlib.adler32(padded) & 0xff == 0:
+        break
+put('cmov-sum-zero-end.mov', QT + cmov(deflate(padded)[:-1]) + mdat())
+put('cmov-dictionary.mov', QT + cmov(b'\x78\xbb' + deflate(INNER)[2:]) + mdat())
+put('cmov-header.mov', QT + cmov(b'\x78\x9d' + deflate(INNER)[2:]) + mdat())
+put('cmov-method.mov', QT + cmov(b'\x79\x18' + deflate(INNER)[2:]) + mdat())
+put('cmov-wide-window.mov', QT + cmov(b'\x88\x98' + deflate(INNER)[2:]) + mdat())
+put('cmov-zero.mov', QT + cmov(deflate(b'0')) + mdat())
+put('cmov-empty.mov', QT + cmov(deflate(b'')) + mdat())
+put('cmov-no-stream.mov', QT + atom(b'moov', atom(b'cmov', atom(b'cmvd', be16(1)))) + mdat())
+put('cmov-garbage.mov', QT + cmov(b'\x78\x9c' + bytes(range(256)) * 3) + mdat())
+put('cmov-one-bit-distance.mov', QT + cmov(one_distance(INNER, 1)) + mdat())
+put('cmov-two-bit-distance.mov', QT + cmov(one_distance(INNER, 2)) + mdat())
+put('cmov-bomb.mov', QT + cmov(deflate(INNER + atom(b'free', bytes(17 << 20)))) + mdat())
+put('cmov-beside-tracks.mp4', ftyp() + mdat() + atom(b'moov', mvhd(created=3786825600), V,
+                                                        atom(b'cmov', atom(b'dcom', b'zlib'), atom(b'cmvd', be32(0), deflate(INNER)))))
+
+
+# iPhone recordings: HEVC video turned for a portrait, AAC audio, timed
+# metadata tracks, and the movie's metadata keys and numbered items.
+def keys(*names, namespace=b'mdta'):
+    return atom(b'keys', full(), be32(len(names)), *(be32(8 + len(n)) + namespace + n for n in names))
+
+
+def numbered(*values):
+    return atom(b'ilst', *(atom(be32(n + 1), data_box(v, kind)) for n, (v, kind) in enumerate(values)))
+
+
+def mdta(names, values):
+    return atom(b'meta', atom(b'hdlr', full(), be32(0), b'mdta', bytes(12), b'\0'), keys(*names), numbered(*values))
+
+
+IPHONE = [
+    (b'com.apple.quicktime.location.accuracy.horizontal', b'14.989691', 1),
+    (b'com.apple.quicktime.location.ISO6709', b'+51.5074-000.1278+012.345/', 1),
+    (b'com.apple.quicktime.make', b'Apple', 1),
+    (b'com.apple.quicktime.model', b'iPhone 15 Pro', 1),
+    (b'com.apple.quicktime.software', b'17.1', 1),
+    (b'com.apple.quicktime.creationdate', b'2023-11-05T12:00:00+0100', 1),
+    (b'com.apple.quicktime.full-frame-rate-playback-intent', b'\x01', 22),
+    (b'com.apple.quicktime.camera.focal_length.35mm_equivalent', be16(24), 22),
+    (b'com.apple.quicktime.camera.lens_model', b'iPhone 15 Pro back camera 6.765mm f/1.78', 1),
+    (b'com.apple.quicktime.live-photo.auto', b'\x01', 22),
+    (b'com.apple.quicktime.content.identifier', b'8C1E0F53-7A2B-4D7E-9B1F-2E5A6C3D4F10', 1),
+]
+
+
+def iphone_meta(entries=IPHONE):
+    return mdta([n for n, _, _ in entries], [(v, k) for _, v, k in entries])
+
+
+def iphone_video(vendor=b'\0\0\0\0', rotation=90):
+    children = (atom(b'hvcC', b'\x01\x01\x60\0\0\0\xb0\0\0\0\0\0\x7b\xf0\0\xfc\xfd\xf8\xf8\0\0\x0f\x00')
+                + atom(b'colr', b'nclx', be16(1), be16(1), be16(1), b'\0') + atom(b'pasp', be32(1), be32(1)))
+    entry = visual(b'hvc1', 1920, 1080, vendor, b'HEVC', 24, children)
+    stbl = atom(b'stbl', stsd(entry), stts((30, 20)), atom(b'stss', full(), be32(1), be32(1)),
+                atom(b'sdtp', full(), bytes(30)), tables(30)[:-len(atom(b'stco', full(), be32(1), be32(0)))],
+                atom(b'co64', full(), be32(1), struct.pack('>Q', 48)),
+                atom(b'sgpd', full(1), b'tscl', be32(0), be32(0)), atom(b'sbgp', full(), b'tscl', be32(0)))
+    tapt = atom(b'tapt', atom(b'clef', full(), fixed(1920), fixed(1080)), atom(b'prof', full(), fixed(1920), fixed(1080)),
+                atom(b'enof', full(), fixed(1920), fixed(1080)))
+    minf = atom(b'minf', atom(b'vmhd', full(0, 1), bytes(8)), hdlr(b'dhlr', b'Core Media Data Handler', b'alis', b'appl'), dinf(), stbl)
+    return atom(b'trak', tkhd(1, 1000, 1920, 1080, rotation=rotation, created=3782000000), tapt,
+                atom(b'edts', atom(b'elst', full(), be32(1), be32(1000), be32(0), be32(0x10000))),
+                atom(b'mdia', mdhd(600, 600, 3782000000), hdlr(b'vide', b'Core Media Video', None, b'appl'), minf))
+
+
+def iphone_audio(wave=False):
+    if wave:
+        entry = sound(version=1, children=bytes(16) + atom(b'wave', atom(b'frma', b'mp4a'), atom(b'mp4a', bytes(4)),
+                                                                 esds(96000), bytes(8)))
+    else:
+        entry = sound(channels=2, rate=44100, children=esds(96000) + atom(b'chan', full(), be32(0x650002), be32(0), be32(0)))
+    return trak(2, tkhd(2, 1000, created=3782000000), 44100, 44100, b'soun', entry, stts((43, 1024)), 43)
+
+
+def mebx_track(track, name):
+    entry = (be32(16 + 8 + 8 + 8 + 4 + len(name) + 16) + b'mebx' + bytes(6) + be16(1)
+             + atom(b'keys', atom(be32(1), atom(b'keyd', b'mdta' + name), atom(b'dtyp', be32(0), be32(66)))))
+    stbl = atom(b'stbl', stsd(entry), stts((1, 600)), tables(1))
+    minf = atom(b'minf', atom(b'nmhd', full()), hdlr(b'dhlr', b'Core Media Data Handler', b'alis', b'appl'), dinf(), stbl)
+    return atom(b'trak', tkhd(track, 1000, flags=0), atom(b'tref', atom(b'cdsc', be32(1))),
+                atom(b'mdia', mdhd(600, 600), hdlr(b'meta', b'Core Media Metadata', b'mdta', b'appl'), minf))
+
+
+def iphone(*parts, vendor=b'\0\0\0\0', wave=False, meta=None):
+    tracks = (iphone_video(vendor), iphone_audio(wave), mebx_track(3, b'com.apple.quicktime.video-orientation'),
+              mebx_track(4, b'com.apple.quicktime.live-photo-info'))
+    return (QT + atom(b'wide') + mdat() + moov(*tracks, *parts, iphone_meta() if meta is None else meta,
+                                                head=mvhd(600, 600, 3782000000)))
+
+
+put('iphone-hevc.mov', iphone())
+put('iphone-hevc-vendor.mov', iphone(vendor=b'appl'))
+put('iphone-hevc-wave.mov', iphone(wave=True))
+put('iphone-keys-two.mov', iphone(mdta([b'com.apple.quicktime.make'], [(b'Apple', 1)])))
+put('iphone-picture-key.mov', iphone(meta=iphone_meta(IPHONE + [(b'com.apple.quicktime.picture', png(), 14)])))
+put('iphone-chapters-key.mov', iphone(meta=iphone_meta(IPHONE[:2] + [(b'chapters', b'One', 1)])))
+put('iphone-android-picture-key.mov', iphone(meta=iphone_meta([(b'com.android.picture', b'x', 1)])))
+put('android.mp4', movie(V, A, head=mvhd() + mdta([b'com.android.version', b'com.android.capture.fps'],
+                                                  [(b'14', 1), (struct.pack('>f', 240.0), 23)])))
+put('keys-short.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', keys(), atom(b'keys', full(), be32(1), be32(4), b'mdta'))))
+put('keys-overclaim.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'keys', full(), be32(3), be32(12), b'mdta', b'make'))))
+put('keys-past.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'keys', full(), be32(1), be32(40), b'mdta', b'make'))))
+put('keys-other-space.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + mdta([b'udta.picture'], [(b'x', 1)])))
+item_nam = item(b'\xa9nam', data_box(b'A title'))
+put('numbered-empty.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'ilst', atom(be32(1), data_box(b'x')), atom(be32(2))))))
+put('numbered-empty-after-named.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'ilst', item_nam, atom(be32(1))))))
+put('numbered-empty-after-two.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'ilst', atom(be32(1), data_box(b'x'), data_box(b'y')), atom(be32(2))))))
+put('numbered-four-zeros.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'ilst', atom(be32(1), bytes(4))))))
+put('numbered-then-named.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'ilst', atom(be32(1), data_box(b'x')), item_nam))))
+put('numbered-zero-name.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'meta', atom(b'ilst', atom(bytes(4), data_box(b'x'))))))
+put('numbered-outside.mov', movie(MOV_VIDEO, brand=QT, head=mvhd() + atom(b'udta', atom(be32(7)))))
+put('numbered-cover.m4a', movie(audio(1), head=mvhd() + ilst(atom(be32(1), data_box(b'x')), item(b'covr', data_box(png(), 14)))))

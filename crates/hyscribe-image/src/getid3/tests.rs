@@ -74,7 +74,8 @@ fn matches_getid3() {
 
 /// The QuickTime and MP4 files left, each for a reason of the ADR 0020
 /// amendment.
-const LEFT_MOVIES: [&str; 47] = [
+const LEFT_MOVIES: [&str; 52] = [
+    "cmov-bomb.mov",
     "codec-short-entry.mp4",
     "codec-short-zero-vendor.mp4",
     "count-free-top.mp4",
@@ -85,6 +86,12 @@ const LEFT_MOVIES: [&str; 47] = [
     "cover-unknown.m4a",
     "cover-unknown.mp4",
     "esds-gps-inside.m4a",
+    "iphone-android-picture-key.mov",
+    "iphone-chapters-key.mov",
+    "iphone-picture-key.mov",
+    "keys-overclaim.mov",
+    "keys-past.mov",
+    "keys-short.mov",
     "mdat-chapter-newline.mp4",
     "mdat-chapters.mp4",
     "mdat-mpeg-after.mp4",
@@ -98,7 +105,8 @@ const LEFT_MOVIES: [&str; 47] = [
     "mvhd-zero-scale.mp4",
     "nest-40.mp4",
     "nest-70.mp4",
-    "other-cmov.mov",
+    "numbered-empty.mov",
+    "numbered-four-zeros.mov",
     "other-dref-overclaim.mp4",
     "other-dss.mp4",
     "other-elst-overclaim.mp4",
@@ -108,7 +116,6 @@ const LEFT_MOVIES: [&str; 47] = [
     "other-id32.mp4",
     "other-iods-overclaim.mp4",
     "other-mk.mp4",
-    "other-moof.mp4",
     "other-small.mp4",
     "other-tagged.mp4",
     "other-thumbnail.mov",
@@ -119,13 +126,11 @@ const LEFT_MOVIES: [&str; 47] = [
     "size-two-top.mp4",
     "stts-half-milli.mp4",
     "stts-huge-count.mp4",
-    "tags-keys.mov",
-    "tags-meta-numeric.mov",
     "tkhd-short.mp4",
 ];
 
 /// How many golden files are read.
-const READ: usize = 691;
+const READ: usize = 738;
 
 /// A WAVE file of `size` bytes of 8 bit mono samples.
 fn wave(size: usize) -> Vec<u8> {

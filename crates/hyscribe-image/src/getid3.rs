@@ -16,6 +16,7 @@ mod mp3;
 mod quicktime;
 mod tables;
 mod wav;
+mod zlib;
 
 /// An entry of the metadata array.
 type Entry = (Key, Value);

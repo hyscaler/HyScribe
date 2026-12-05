@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! HyScribe's extension SDK 0.7 (ADR 0022): a WordPress plugin or classic
-//! theme (ADR 0023) ported to Rust and built as a WebAssembly component
-//! for `wasm32-wasip2`.
+//! `hyscribe-sdk`, SDK 0.7 (ADR 0022): the crate a WordPress plugin, or with
+//! the `theme` feature a classic theme (ADR 0023), is ported to Rust with
+//! and built as a WebAssembly component for `wasm32-wasip2`. The SDK's
+//! version is the one a package's manifest names in `sdk = "0.7"`, not the
+//! crate's own release number.
 //!
 //! WordPress's functions keep their names and argument order
 //! (docs/EXTENSIONS.md): [`hooks::on_filter`] is `add_filter()`,

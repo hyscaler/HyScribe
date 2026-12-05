@@ -9,7 +9,7 @@ WordPress has tens of thousands of plugins. Hand-porting does not scale, so port
         |
    1. Analyze  -----> inventory.json (hooks, shortcodes, blocks, routes, options, tables, cron, assets)
         |
-   2. Specify  -----> port-spec.md (behaviour to reproduce, scope, known gaps, SDK mapping)
+   2. Specify  -----> port-spec.md (behaviour to reproduce, scope, known gaps, HyScribe SDK mapping)
         |
    3. Fixture  -----> fixture site with the plugin active + recorded HTTP/DB traces from PHP WordPress
         |
@@ -46,7 +46,7 @@ Spin up PHP WordPress with the plugin in the reference environment, apply script
 
 ### 4. Generate
 
-An agent writes the Rust crate using only the SDK. Data formats must match the original exactly (same option names, same serialized shapes, same custom tables), because the database must remain usable by the PHP plugin after switching back.
+An agent writes the Rust crate using only the HyScribe SDK (the `hyscribe-sdk` crate, version 0.7 in v0.2.2; the manifest's `sdk` key names the version). To start a plugin, copy the shape of the test extension in `crates/hyscribe-ext/guest` (a `cdylib` crate built for `wasm32-wasip2`, with a `hyscribe.ext.toml`) and see [EXTENSIONS.md](EXTENSIONS.md) for the manifest and the SDK surface. Data formats must match the original exactly (same option names, same serialized shapes, same custom tables), because the database must remain usable by the PHP plugin after switching back.
 
 ### 5 and 6. Verify and iterate
 
@@ -54,7 +54,7 @@ The differential harness ([TESTING.md](TESTING.md)) replays the recorded scenari
 
 ### 7. Review
 
-- Full test coverage of the port, measured natively against the SDK test host, with no surviving mutants
+- Full test coverage of the port, measured natively against the HyScribe SDK's test host, with no surviving mutants
 - Security review is mandatory and blocking (see [SECURITY_MODEL.md](SECURITY_MODEL.md#porting-and-security)): minimal capabilities, input handling, no string-built SQL, no `unsafe`, regression tests proving the original plugin's published vulnerabilities are not reproduced
 - License check (ADR 0004): "GPLv2 or later" plugins are ported as AGPL-3.0-or-later with original copyright notices kept; "GPLv2 only" and non-GPL plugins are refused unless the copyright holder relicenses; premium plugins need explicit permission from the vendor. The analyzer reads the license header in stage 1 so refusals happen before any generation work
 - Registry entry: slug, supported plugin versions, compatibility level, known gaps
@@ -79,7 +79,7 @@ Same pipeline with a theme-specific analyzer: template files, template hierarchy
 
 ## Starting set
 
-The first ports are chosen for coverage of SDK features, not popularity alone. A proposed pilot:
+The first ports are chosen for coverage of HyScribe SDK features, not popularity alone. A proposed pilot:
 
 - a shortcode-heavy plugin (forms)
 - an SEO plugin (head output, sitemaps, metadata)

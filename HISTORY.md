@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: hyscribe-sdk documentation brought up to date
+
+- The README's plugin section, FAQ and status paragraph, docs/EXTENSIONS.md, docs/PORTING.md, the glossary entry, the crate description and its doc comment now present the HyScribe SDK (the `hyscribe-sdk` crate), saying what it is, that it builds plugins and classic themes (ADR 0023), that its version (0.7 in v0.2.2, the `hyscribe:sdk@0.7.0` WIT package) is separate from HyScribe's release number and named in a manifest's `sdk` key, and how to start a plugin
+- The crate's description said 0.6 and now says 0.7; no name or code changed
+
 ## 2026-12-05: The toolbar on a classic theme's pages
 
 - A logged in user who shows the toolbar now sees it on a classic theme's pages as PHP shows it: `wp_head` prints the `admin-bar` styles and the 32px margin, `wp_footer` the `admin-bar` scripts, `body_class()` the `admin-bar` and `no-customize-support` classes, and `wp_body_open()` the Customizer's support script and the toolbar; a template that never calls `wp_body_open()` gets them in `wp_footer`, with the skip link, as PHP prints them

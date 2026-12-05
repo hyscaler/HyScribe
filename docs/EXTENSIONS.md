@@ -5,6 +5,7 @@
 - Extensions are Rust packages
 - Installing or activating an extension must not require recompiling `hyscribe`
 - The API should feel familiar to WordPress developers so that ports are mechanical
+- Plugins and classic themes are written against the HyScribe SDK (the `hyscribe-sdk` crate); its calls and their WordPress equivalents are in [SDK surface](#sdk-surface-wordpress-equivalents), and a manifest's `sdk` key names the HyScribe SDK version it needs (0.7 in v0.2.2)
 - A buggy or malicious extension must not be able to crash the server or read data it did not ask for
 - One extension maps to one WordPress plugin or theme slug, so the `active_plugins` and `template`/`stylesheet` options keep their meaning
 
@@ -17,7 +18,7 @@
 | **WebAssembly components (wasmtime)** | Sandboxed, hot-loadable, portable across OS/arch, typed interfaces via WIT, still written in Rust | Call overhead per hook; host API must be designed carefully |
 | Embedded scripting (Lua, Rhai) | Easy hot reload | Not Rust packages; slower |
 
-**Proposal (ADR 0002):** extensions are Rust crates compiled to `wasm32-wasip2` components and loaded by wasmtime. First-party core features can still be compiled in natively behind the same hook API. The host's design, SDK 0.1's WIT world, limits and package format: ADR 0022.
+**Proposal (ADR 0002):** extensions are Rust crates compiled to `wasm32-wasip2` components and loaded by wasmtime. First-party core features can still be compiled in natively behind the same hook API. The host's design, HyScribe SDK 0.1's WIT world, limits and package format: ADR 0022.
 
 ## Package format
 
@@ -120,7 +121,7 @@ A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the styles
 
 ## SDK surface (WordPress equivalents)
 
-`hyscribe-sdk` (`crates/hyscribe-sdk`, Apache-2.0 OR MIT) is a `no_std` crate over the WIT world of ADR 0022: 0.1 since MVP 11.2, 0.2 (11.4) adding transients, roles and outbound requests, 0.3 (10.5) the `theme` world of ADR 0023 for classic themes, 0.4 (11.4) admin pages and the settings API, 0.5 the REST routes served, 0.6 the page context and escaping for every extension, and 0.7 the extension's own tables and the `upgrade` and `uninstall` exports (ADR 0025). A plugin implements `Plugin` (`init`, `activate`, `deactivate`, `invoke`, and SDK 0.7's `upgrade` and `uninstall`, which do nothing unless it says), numbers its callbacks with `callbacks!` and exports itself with `plugin!`, which also gives the component its allocator and comparisons without `std`, so it imports nothing from WASI. The test extension in `crates/hyscribe-ext/guest` drives every call below.
+The HyScribe SDK is the `hyscribe-sdk` crate (`crates/hyscribe-sdk`, Apache-2.0 OR MIT, imported as `hyscribe_sdk`) that plugin authors write against, and it builds classic themes too through its `theme` feature (ADR 0023). Its version is the SDK version of the manifest's `sdk` key and the WIT package (`hyscribe:sdk@0.7.0` in v0.2.2), separate from HyScribe's release number. It is a `no_std` crate over the WIT world of ADR 0022: 0.1 since MVP 11.2, 0.2 (11.4) adding transients, roles and outbound requests, 0.3 (10.5) the `theme` world of ADR 0023 for classic themes, 0.4 (11.4) admin pages and the settings API, 0.5 the REST routes served, 0.6 the page context and escaping for every extension, and 0.7 the extension's own tables and the `upgrade` and `uninstall` exports (ADR 0025). A plugin implements `Plugin` (`init`, `activate`, `deactivate`, `invoke`, and SDK 0.7's `upgrade` and `uninstall`, which do nothing unless it says), numbers its callbacks with `callbacks!` and exports itself with `plugin!`, which also gives the component its allocator and comparisons without `std`, so it imports nothing from WASI. The test extension in `crates/hyscribe-ext/guest` drives every call below.
 
 | WordPress | HyScribe SDK |
 | --- | --- |

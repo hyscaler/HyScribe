@@ -2705,10 +2705,9 @@ async fn cache_loads_end_with_the_database_error() {
     let trashed = async |w: &mut Write<'_>| {
         let named = PostArgs {
             name: Some(b"same-name".to_vec()),
-            ..oracle_post("publish")
+            ..oracle_post("trash")
         };
         let id = wp_insert_post(w, &ctx, named).await.unwrap();
-        wp_trash_post(w, &ctx, id).await.unwrap();
         w.uncache_post(id);
     };
     crate::tests::fails_at_each_step(trashed, async |w, ()| {

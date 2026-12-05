@@ -2764,3 +2764,51 @@ async fn cache_loads_end_with_the_database_error() {
     }
     assert!(budget > 5);
 }
+
+/// Records the posts `clean_post_cache` was fired for.
+#[derive(Default)]
+struct CleanedPosts(std::sync::Mutex<Vec<i64>>);
+
+impl hyscribe_model::hooks::Dispatch for CleanedPosts {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "clean_post_cache"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, args: &[Value]) {
+        let id = args.first().map_or(0, |id| match id {
+            Value::Int(id) => *id,
+            _ => -1,
+        });
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(id);
+    }
+}
+
+/// Deleting a post of a type that is not hierarchical cleans the cache of
+/// that post alone, whatever posts name it their parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_flat_post_cleans_no_child() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let seen = std::sync::Arc::new(CleanedPosts::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    let deleted = rolled_back(async |w, ctx| {
+        let parent = wp_insert_post(w, ctx, oracle_post("draft")).await?;
+        let child = PostArgs {
+            parent,
+            ..oracle_post("draft")
+        };
+        wp_insert_post(w, ctx, child).await?;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            wp_delete_post(w, ctx, parent, true).await
+        })
+        .await?;
+        Ok(parent)
+    })
+    .await
+    .unwrap();
+    let cleaned = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(cleaned, [deleted.cast_signed()]);
+}

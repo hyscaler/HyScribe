@@ -784,3 +784,45 @@ async fn a_delete_fires_the_transition_alone() {
     let fired = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
     assert_eq!(fired, ["transition_comment_status"]);
 }
+
+/// Records the actions fired on the one hook it is attached to.
+struct Only(&'static str, std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Only {
+    fn attached(&self, hook: &str) -> bool {
+        hook == self.0
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, hook: &str, _: &[hyscribe_phpser::Value]) {
+        let mut fired = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        fired.push(hook.into());
+    }
+}
+
+/// A stored comment count is told to a callback on either of the two
+/// actions that follow it, alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_count_is_told_to_either_action() {
+    for hook in ["edit_post", "clean_post_cache"] {
+        let seen = std::sync::Arc::new(Only(hook, Default::default()));
+        let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+        rolled_back(async |write| {
+            hyscribe_model::hooks::within(Some(dispatch), async {
+                insert(write, reader("1")).await;
+            })
+            .await;
+        })
+        .await;
+        let fired = seen.1.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(fired.iter().any(|fired| fired == hook), "{hook}: {fired:?}");
+    }
+}

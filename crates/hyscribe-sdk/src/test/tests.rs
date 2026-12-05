@@ -358,6 +358,11 @@ fn posts_inserted_and_the_clock() {
     assert_eq!(user_options::update("seen", &text("own"), false), Ok(false));
     assert_eq!(user_options::get("seen"), Ok(Some(text("own"))));
     host.state(|state| {
+        let mut keys: Vec<&String> = state.user_options.keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["seen", "wp_seen"]);
+    });
+    host.state(|state| {
         for (call, answer) in [
             (r#"wp_date("Y", None)"#, "2026"),
             (r#"date_i18n("Y", Some(0), true)"#, "1970"),

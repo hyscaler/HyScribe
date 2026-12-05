@@ -183,10 +183,6 @@ fn refuses_what_the_format_does_not_allow() {
             "session_tokens is user meta no extension reads",
         ),
         (
-            "[request]\ncookies = ['wordpress_logged_in_x']\n",
-            "wordpress_logged_in_x is WordPress's own cookie: no extension reads it",
-        ),
-        (
             "[transients]\nnames = ['*']\n",
             "a transient grant names its transients",
         ),
@@ -397,4 +393,10 @@ fn cookies_and_option_reads_need_sdk_0_8() {
         let new = sdk(&plugin(extra), "sdk = \"0.8\"");
         assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
     }
+    let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
+    let own = sdk(&own, "sdk = \"0.8\"");
+    assert_eq!(
+        refused(&own),
+        "wordpress_logged_in_x is WordPress's own cookie: no extension reads it"
+    );
 }

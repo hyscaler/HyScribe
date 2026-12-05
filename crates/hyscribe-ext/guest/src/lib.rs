@@ -113,6 +113,8 @@ hyscribe_sdk::callbacks! {
         Block => block,
         SiteTitle => site_title,
         PasswordForm => password_form,
+        CformAction => cform_action,
+        CformFilter => cform_filter,
         ImageAttributes => image_attributes,
         MenuArgs => menu_args,
         MenuClasses => menu_classes,
@@ -727,6 +729,92 @@ fn site_title(args: Vec<Value>) -> Answer {
     valued(args, |content, _| {
         appended(content, "<!--ext-site-title-->")
     })
+}
+
+/// Whether `ext_hooks` is `cform`: the comment form's hooks mark the form.
+fn cform_on() -> bool {
+    switched().as_deref() == Some("cform")
+}
+
+/// `value` with the member `name` of its JSON object set to `to`.
+fn with_member(value: Value, name: &str, to: &str) -> Value {
+    let Value::Json(json) = value else {
+        return value;
+    };
+    let old = format!("{}:{}", json::string(name), member(&json, name));
+    let new = format!("{}:{}", json::string(name), json::string(to));
+    Value::Json(json.replacen(&old, &new, 1))
+}
+
+/// The comment form's actions: a comment naming the hook, and what the
+/// hooks that are handed something were handed.
+fn cform_action(args: Vec<Value>) -> Answer {
+    let Some(hook) = hooks::current().filter(|_| cform_on()) else {
+        return Ok(Value::Null);
+    };
+    let mark = match hook.as_str() {
+        "comment_form" => format!("comment_form:{}", json_of(args.first())),
+        "comment_form_logged_in_after" => format!(
+            "logged_in_after:{}{}",
+            json_of(args.first()),
+            json_of(args.get(1))
+        ),
+        hook => hook.to_string(),
+    };
+    text(format!("<!--ext-cf:{mark}-->"))
+}
+
+/// The comment form's filters: a mark after each string, a field of its own
+/// and other defaults in the arrays.
+fn cform_filter(args: Vec<Value>) -> Answer {
+    let hook = hooks::current().unwrap_or_default();
+    let value = args.first().cloned().unwrap_or(Value::Null);
+    if !cform_on() {
+        return Ok(value);
+    }
+    let unquoted = |json: String| json.trim_matches('"').to_string();
+    let named = |name: &str| unquoted(member(&json_of(args.get(1)), name).into());
+    let mark = match hook.as_str() {
+        "comment_form_default_fields" => {
+            let field = "\"ext\":\"<p class=\\\"comment-form-ext\\\">Ext</p>\"";
+            return with_members(value, field);
+        }
+        "comment_form_defaults" => {
+            let value = with_member(value, "title_reply", "Say it");
+            let value = with_member(value, "label_submit", "Send");
+            let value = with_member(value, "class_submit", "submit ext-submit");
+            let Value::Json(json) = &value else {
+                return Ok(value);
+            };
+            return Ok(Value::Json(with_more(
+                json,
+                "comment_notes_before",
+                "<!--ext-cf:defaults-->",
+            )));
+        }
+        "comment_form_fields" => {
+            let Value::Json(json) = &value else {
+                return Ok(value);
+            };
+            return Ok(Value::Json(with_more(json, "comment", "<!--ext-cf:fields-->")));
+        }
+        "comment_form_logged_in" => format!("logged_in:{}", json_of(args.get(2))),
+        "comment_form_submit_button" => {
+            format!("button:{}{}", named("name_submit"), named("id_form"))
+        }
+        "comment_form_submit_field" => {
+            format!("submit-field:{}", member(&json_of(args.get(1)), "format"))
+        }
+        "comment_id_fields" => {
+            format!("ids:{}:{}", json_of(args.get(1)), json_of(args.get(2)))
+        }
+        "cancel_comment_reply_link" => {
+            let (url, label) = (first(&args[1..]), first(&args[2..]));
+            format!("cancel:{url}:{label}")
+        }
+        hook => format!("field-{}", hook.trim_start_matches("comment_form_field_")),
+    };
+    appended(value, &format!("<!--ext-cf:{mark}-->"))
 }
 
 /// `the_password_form`: the post's ID and title, and the message.
@@ -2377,7 +2465,7 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 None"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 64] = [
+const FILTERS: [(&str, Cb, i32, u32); 75] = [
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -2447,6 +2535,17 @@ const FILTERS: [(&str, Cb, i32, u32); 64] = [
     ("nav_menu_submenu_css_class", Cb::SubmenuClasses, 10, 3),
     ("wp_nav_menu_items", Cb::MenuItems, 10, 2),
     ("wp_nav_menu", Cb::Menu, 10, 1),
+    ("comment_form_default_fields", Cb::CformFilter, 10, 1),
+    ("comment_form_defaults", Cb::CformFilter, 10, 1),
+    ("comment_form_fields", Cb::CformFilter, 10, 1),
+    ("comment_form_field_comment", Cb::CformFilter, 10, 1),
+    ("comment_form_field_author", Cb::CformFilter, 10, 1),
+    ("comment_form_field_ext", Cb::CformFilter, 10, 1),
+    ("comment_form_logged_in", Cb::CformFilter, 10, 3),
+    ("comment_form_submit_button", Cb::CformFilter, 10, 2),
+    ("comment_form_submit_field", Cb::CformFilter, 10, 2),
+    ("comment_id_fields", Cb::CformFilter, 10, 3),
+    ("cancel_comment_reply_link", Cb::CformFilter, 10, 3),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.
@@ -2522,6 +2621,19 @@ impl Plugin for Guest {
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
+        }
+        for (hook, accepted) in [
+            ("comment_form_before", 0),
+            ("comment_form_top", 0),
+            ("comment_form_before_fields", 0),
+            ("comment_form_after_fields", 0),
+            ("comment_form_after", 0),
+            ("comment_form_must_log_in_after", 0),
+            ("comment_form_comments_closed", 0),
+            ("comment_form", 1),
+            ("comment_form_logged_in_after", 2),
+        ] {
+            hooks::on_action(hook, Cb::CformAction, 10, accepted).map_err(why)?;
         }
         hooks::on_action("save_post_ext_item", Cb::Saved, 10, 3).map_err(why)?;
         hooks::on_action("wp_enqueue_scripts", Cb::Scripts, 10, 0).map_err(why)?;

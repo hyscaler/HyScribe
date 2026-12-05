@@ -16,7 +16,7 @@ use super::navigation::navigation_markup;
 use super::{Classic, Scope, Unserved};
 use crate::attachment::{ImageOptions, post_thumbnail_id, wp_get_attachment_image};
 use crate::content::wp_link_pages;
-use crate::core_blocks::{Look, REPLY, Style, TITLE, Thread, comments_open_at, open_comment_form};
+use crate::core_blocks::{Look, Style, Thread, comments_open_at, open_comment_form};
 use crate::excerpt::EXCERPT_LENGTH;
 use crate::formatting::{CORE_SHORTCODE_TAGS, convert_chars, encode_ampersands, wptexturize};
 use crate::media::Loading;
@@ -271,26 +271,23 @@ impl Classic {
                 navigation_markup(links.as_bytes(), b"comment-navigation", labels.0, labels.1)?
             }
             ("comment_form", 0 | 1) => {
-                let (mut before, mut after) = (TITLE.0.to_string(), TITLE.1.to_string());
-                let mut title = REPLY.to_string();
+                let mut explicit = Vec::new();
                 for (key, value) in args.first().and_then(Value::as_array).unwrap_or_default() {
                     let value = String::from_utf8_lossy(&value.to_php_string()).into_owned();
-                    match key_name(key) {
-                        b"title_reply" => title = value,
-                        b"title_reply_before" => before = value,
-                        b"title_reply_after" => after = value,
+                    let name = match key_name(key) {
+                        b"title_reply" => "title_reply",
+                        b"title_reply_before" => "title_reply_before",
+                        b"title_reply_after" => "title_reply_after",
                         _ => return Err(Unserved),
-                    }
+                    };
+                    explicit.push((name, value));
                 }
                 let look = Look {
-                    title: &title,
-                    title_before: &before,
-                    title_after: &after,
-                    submit_field: "form-submit",
-                    submit_class: "submit",
+                    args: explicit,
+                    block: None,
                 };
                 let post = self.needs_post(request)?;
-                open_comment_form(&self.renderer(scope, post).context, post, &look)
+                open_comment_form(&self.renderer(scope, post).context, Some(post), &look)
             }
             ("the_archive_title", 0..=2) => {
                 let title = self.archive_title(scope);

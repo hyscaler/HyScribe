@@ -263,10 +263,16 @@ pub fn grants() -> Grants {
              render_block render_block_core/site-title the_password_form \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu",
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu comment_form_default_fields comment_form_defaults \
+             comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
+             comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
+             cancel_comment_reply_link",
         ),
         actions: names(
-            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts",
+            "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
+             comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
+             comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
+             comment_form_logged_in_after",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),

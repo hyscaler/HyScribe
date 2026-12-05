@@ -5,6 +5,7 @@
 //! `prepare_attributes_for_render()` leaves them.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_protocols, url_host, url_scheme};
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_model::{Comment, Post, StatusFilter, User};
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, isset, php_trim, urlencode};
 
@@ -554,10 +555,33 @@ fn comment_author_name(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     .concat()
 }
 
-/// `render_block_core_comment_edit_link()`: only for those who may edit the
-/// comment, and visitors may not.
-fn comment_edit_link(_context: &Context<'_>, _block: &Block<'_>) -> Vec<u8> {
-    vec![]
+/// `render_block_core_comment_edit_link()`: the Edit link, for the user who
+/// may edit the comment.
+fn comment_edit_link(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
+    let Some(comment) = &context.comment else {
+        return Vec::new();
+    };
+    let Some(link) = context.site.edit_comment_link(comment.id) else {
+        return Vec::new();
+    };
+    let filter_args: [&dyn std::any::Any; 2] = [&(comment.id as i64), &"display".to_string()];
+    let link = apply_filters("get_edit_comment_link", link, &filter_args);
+    let target = block
+        .attribute("linkTarget")
+        .filter(|v| !v.is_empty())
+        .map(|target| format!("target=\"{}\"", esc_attr(&target.to_php_string())))
+        .unwrap_or_default();
+    [
+        format!(
+            "<div {}>",
+            block.wrapper(context, &align_link_classes(block, Vec::new()))
+        )
+        .as_bytes(),
+        b"<a href=\"",
+        &esc_url(&link),
+        format!("\" {target}>Edit</a></div>").as_bytes(),
+    ]
+    .concat()
 }
 
 /// `render_block_core_comment_reply_link()`: the reply link in a
@@ -744,7 +768,7 @@ pub(crate) fn legacy_comments_ran(
         .filter(|post| legacy && (comments_open(context, post) || post.comment_count > 0))
 }
 
-pub(crate) use comment_form::{Look, REPLY, TITLE, open_comment_form};
+pub(crate) use comment_form::{Look, open_comment_form};
 pub(crate) use legacy_comments::{Style, Thread, legacy_cpage};
 
 /// `render_block_core_comments_title()`: how many responses the post has,

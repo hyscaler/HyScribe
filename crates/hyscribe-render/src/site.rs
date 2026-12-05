@@ -51,6 +51,12 @@ pub trait Site {
         None
     }
 
+    /// `get_edit_comment_link( $id )` before its filter: none for a user
+    /// who may not edit the comment.
+    fn edit_comment_link(&self, _id: u64) -> Option<Vec<u8>> {
+        None
+    }
+
     /// `get_the_terms( $post_id, $taxonomy )`, in WordPress's order.
     fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term>;
 

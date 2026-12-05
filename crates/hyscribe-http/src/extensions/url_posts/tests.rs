@@ -81,3 +81,27 @@ async fn post_ids_in_the_path() {
     let url = "http://site.test/index.php/hello-world/";
     assert_eq!(named(&site, url).await, Some(1));
 }
+
+/// A database that fails any lookup fails the URL's, wherever it is made.
+#[tokio::test]
+async fn a_failed_lookup_fails_the_url() {
+    let gone = hyscribe_config::Database {
+        prefix: hyscribe_config::Prefix::new("missing_").unwrap(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let broken = |site: Arc<Site>| async {
+        let mut site = Arc::into_inner(site).unwrap();
+        site.db = hyscribe_db::Db::connect(&gone).await.unwrap();
+        Arc::new(site)
+    };
+    let front = [("show_on_front", "page"), ("page_on_front", "2")];
+    let site = broken(site("http://site.test", &front).await).await;
+    assert!(url_to_postid(&site, "http://site.test/").await.is_err());
+    let site = broken(self::site("http://site.test", &[]).await).await;
+    let url = "http://site.test/hello-world/";
+    assert!(url_to_postid(&site, url).await.is_err());
+    let ids = [("permalink_structure", "/archives/%post_id%")];
+    let site = broken(self::site("http://site.test", &ids).await).await;
+    let url = "http://site.test/archives/1";
+    assert!(url_to_postid(&site, url).await.is_err());
+}

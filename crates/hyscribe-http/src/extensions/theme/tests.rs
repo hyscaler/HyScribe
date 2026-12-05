@@ -3059,6 +3059,12 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
         theme.asset_call(&handle(AssetKind::Script, "head")),
         Ok(Value::Bool(true))
     );
+    assert_eq!(
+        theme.add_data(AssetKind::Script, "foot", ("fetchpriority", "low")),
+        Ok(true)
+    );
+    let deregister = AssetCall::Deregister(AssetKind::Script, "head".into());
+    assert_eq!(theme.asset_call(&deregister), Ok(Value::Bool(true)));
     let is = AssetCall::Is(AssetKind::Script, "foot".into(), "queue".into());
     assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
     let mut styles = Assets::new(false);
@@ -3107,6 +3113,9 @@ fn style_and_script_helpers_refuse_what_is_not_registered() {
     );
     let is = AssetCall::Is(AssetKind::Style, "plain".into(), "to_do".into());
     assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
+    // With no page rendering, there is no queue to take a style from.
+    let dequeue = AssetCall::Dequeue(AssetKind::Style, "plain".into());
+    assert_eq!(theme.asset_call(&dequeue), Ok(Value::Null));
 }
 
 /// The text helpers of the `context` call read the site's options, so they
@@ -3121,6 +3130,10 @@ async fn context_helpers_need_a_site() {
             vec![Value::String(b" <b>a</b>  b ".to_vec())],
         );
         assert_eq!(theme.context(&call, &|_| false), Err(NO_SITE.into()));
+        let url = ContextCall::Get(urls::NAMES[0].into(), Vec::new());
+        assert_eq!(theme.context(&url, &|_| false), Err(NO_SITE.into()));
+        let ssl = ContextCall::Conditional("is_ssl".into(), Vec::new());
+        assert_eq!(theme.context(&ssl, &|_| false), Err(NO_SITE.into()));
         theme.read_from(&site);
         assert_eq!(
             theme.context(&call, &|_| false),

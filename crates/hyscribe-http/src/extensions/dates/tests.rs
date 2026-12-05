@@ -50,6 +50,7 @@ fn dates_answer_in_the_site_s_zone() {
     let to = ask(DateCall::ToGmt(s("2027-01-01 05:30:00"), ymd.clone()));
     assert_eq!(to, text("2027-01-01 00:00"));
     assert!(ask(DateCall::ToGmt(s("soon"), ymd.clone())).is_err());
+    assert!(ask(DateCall::FromGmt(s("soon"), ymd.clone())).is_err());
     let mysql = |format: &str, date: &str| ask(DateCall::Mysql2Date(s(format), s(date), true));
     assert_eq!(mysql("Y", ""), Ok(Value::Bool(false)));
     assert_eq!(mysql("Y", "0"), Ok(Value::Bool(false)));

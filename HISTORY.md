@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: hyscribe-sdk documentation brought up to date
+
+- The README's plugin section, FAQ and status paragraph, docs/EXTENSIONS.md, docs/PORTING.md, the glossary entry, the crate description and its doc comment now present the HyScribe SDK (the `hyscribe-sdk` crate), saying what it is, that it builds plugins and classic themes (ADR 0023), that its version (0.7 in v0.2.2, the `hyscribe:sdk@0.7.0` WIT package) is separate from HyScribe's release number and named in a manifest's `sdk` key, and how to start a plugin
+- The crate's description said 0.6 and now says 0.7; no name or code changed
+
 ## 2026-12-05: v0.2.3
 
 - The speed release. An object cache of database reads inside `hyscribe-db` (ADR 0026, accepted): in memory, bounded by `OBJECT_CACHE_SIZE`, forgotten per table at every committed write, a stamp file telling other HyScribe processes of a write, `OBJECT_CACHE_TTL` bounding writes made elsewhere; secrets and a user's role are always read from the database

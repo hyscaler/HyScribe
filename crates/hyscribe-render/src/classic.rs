@@ -6,7 +6,7 @@
 //! `loop_end` and `loop_no_results` pass the query object and cross to no
 //! extension yet.
 
-use hyscribe_model::hooks::{apply_filters, do_action_printing};
+use hyscribe_model::hooks::{Core, apply_filters, do_action_printing};
 use hyscribe_phpser::{Key, Value, is_empty_string, rawurlencode};
 
 use crate::attachment::ImageOptions;
@@ -16,7 +16,7 @@ use crate::media::Loading;
 use crate::navigation::{NavMenu, NavMenuArgs, Printed, has_location, wp_nav_menu};
 use crate::permalinks::Permalinks;
 use crate::post::{body_classes, page_template_slug};
-use crate::site::{Archive, Request, Site, Taxonomy};
+use crate::site::{Archive, ClassicBar, Request, Site, Taxonomy};
 use crate::theme::Theme;
 
 mod inline_script;
@@ -75,6 +75,8 @@ pub struct Classic {
     comments: Option<crate::core_blocks::Thread>,
     /// The last number `wp_unique_id()` gave out, in the page's blocks too.
     unique_id: u64,
+    /// Whether the template has called `wp_body_open()`.
+    body_opened: bool,
 }
 
 impl Classic {
@@ -91,7 +93,13 @@ impl Classic {
             autop_restored: false,
             comments: None,
             unique_id: 0,
+            body_opened: false,
         }
+    }
+
+    /// `did_action( 'wp_body_open' )` is not zero.
+    pub fn body_opened(&self) -> bool {
+        self.body_opened
     }
 
     /// `have_posts()`: past the last post the loop ends and rewinds.
@@ -219,7 +227,16 @@ impl Classic {
                 let classes = body_classes(site, request, theme, supports("responsive-embeds"));
                 [&b"class=\""[..], &classes, b"\""].concat()
             }
-            "wp_body_open" => do_action_printing("wp_body_open", &[], Vec::new()),
+            "wp_body_open" => {
+                self.body_opened = true;
+                // `wp_admin_bar_render()`, at priority 0.
+                let bar = ClassicBar {
+                    body_opened: true,
+                    ..ClassicBar::of(supports)
+                };
+                let toolbar = Core::at(0, || site.toolbar(request, &bar).into_bytes());
+                do_action_printing("wp_body_open", &[], vec![toolbar])
+            }
             // Its `loading` is given, so where it prints does not count.
             "the_custom_logo" => {
                 let options = ImageOptions::default();

@@ -34,6 +34,6 @@ On the development branch since v0.2.1: extensions read and write WordPress's op
 - Multisite and XML-RPC are not supported.
 - A site on a theme other than the built-in block themes is served with Twenty Twenty-Five, and classic themes are served only in part.
 - No popular plugin is ported, and extensions' arbitrary SQL beyond their grants is not supported.
-- A classic theme's pages show no toolbar to a logged in user, and comment edit links for logged in editors and the `comment_form` hooks are not there.
+- Comment edit links for logged in editors and the `comment_form` hooks are not there.
 - PDF previews, some audio and video metadata, media trash and the theme and plugin actions answer `501`: the full list is in [operators/not-supported.md](operators/not-supported.md).
 - The macOS archives are not signed by Apple, and HyScribe has had no external security audit.

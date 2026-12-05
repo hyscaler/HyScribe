@@ -2405,7 +2405,7 @@ pub(crate) fn as_hyscribe(mut php: String) -> String {
 
 /// Our page as a golden's hash takes PHP's: with WordPress's names, and
 /// without the RSD tag, which the golden script takes out.
-fn as_wordpress(mut ours: String) -> String {
+pub(crate) fn as_wordpress(mut ours: String) -> String {
     for (wordpress, hyscribe) in generator_names() {
         ours = ours.replace(&hyscribe, wordpress);
     }
@@ -4254,7 +4254,7 @@ async fn a_write_cut_off_by_the_time_limit_rolls_back() {
 pub(crate) mod classic;
 pub(crate) mod comment_form;
 pub(crate) mod private_views;
-mod toolbar;
+pub(crate) mod toolbar;
 
 /// `AUTHOR_ARCHIVES` off, the default: every author-shaped request answers
 /// the plain 404 page, with no redirect, under plain and pretty permalinks

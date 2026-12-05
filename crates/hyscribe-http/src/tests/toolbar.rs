@@ -13,7 +13,7 @@ use crate::router;
 
 /// Our page as PHP's: hs-admin's screens and login under WordPress's
 /// files, and the logout link's nonce as the golden masks it.
-fn as_php(page: &str) -> String {
+pub(crate) fn as_php(page: &str) -> String {
     let mut out = String::new();
     let mut rest = page;
     while let Some((head, tail)) = rest.split_once("/hs-admin/") {
@@ -131,4 +131,82 @@ async fn a_failed_user_read_is_a_visitor() {
     site.db = hyscribe_db::Db::connect(&config).await.unwrap();
     let site = Arc::new(site);
     assert!(crate::viewer::of_user(&site, 1).await.is_none());
+}
+
+/// A classic page's toolbar is empty for a user who turns it off, and a
+/// failed read of the user leaves it empty and fails the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_toolbar_needs_the_user_and_a_read() {
+    use hyscribe_render::site::{ClassicBar, Request, Site as _};
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), "").await;
+    let off = crate::viewer::of_user(&site, 704).await.unwrap();
+    assert!(!off.toolbar);
+    execute(
+        &db,
+        include_str!("../../../../reference/admin-bar/front.sql"),
+    )
+    .await;
+    let on = crate::viewer::of_user(&site, 1).await.unwrap();
+    assert!(on.toolbar);
+    let mut config = fixture_config();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    let mut broken = crate::Site::load(
+        hyscribe_db::Db::connect(&fixture_config()).await.unwrap(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let broken = Arc::new(broken);
+    let answers = tokio::task::spawn_blocking(move || {
+        let handle = tokio::runtime::Handle::current();
+        let bar = |site: &Arc<crate::Site>, viewer: &Arc<crate::viewer::Viewer>| {
+            let mut reads = crate::reads::Reads::new(site, handle.clone());
+            reads.read_page_as(Some(viewer.clone()));
+            let bar = reads.toolbar(&Request::default(), &ClassicBar::default());
+            (bar, reads.finish().is_err())
+        };
+        [bar(&site, &off), bar(&site, &on), bar(&broken, &on)]
+    })
+    .await
+    .unwrap();
+    assert_eq!(answers[0], (String::new(), false));
+    assert!(answers[1].0.contains("wpadminbar") && !answers[1].1);
+    assert_eq!(answers[2], (String::new(), true));
+}
+
+/// The Customizer's address is the page's, on the scheme of a site served
+/// over HTTPS.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_customizer_opens_the_page_on_an_https_site() {
+    use hyscribe_render::site::{ClassicBar, Request, Site as _};
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    execute(
+        &db,
+        include_str!("../../../../reference/admin-bar/front.sql"),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), "siteurl=https%3A%2F%2Fexample.test").await;
+    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
+    let bar = tokio::task::spawn_blocking(move || {
+        let mut reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
+        reads.read_page_as(Some(viewer));
+        let request = Request {
+            uri: b"/?p=1".to_vec(),
+            ..Request::default()
+        };
+        reads.toolbar(&request, &ClassicBar::default())
+    })
+    .await
+    .unwrap();
+    assert!(
+        bar.contains("customize?url=https%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1"),
+        "{bar}"
+    );
 }

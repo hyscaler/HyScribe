@@ -16,7 +16,7 @@ use hyscribe_model::{
 };
 use hyscribe_phpser::Value;
 use hyscribe_render::outbound::{Get, Response};
-use hyscribe_render::site::{LoggedIn, Site as RenderSite};
+use hyscribe_render::site::{ClassicBar, LoggedIn, Request, Site as RenderSite};
 use hyscribe_write::posts::custom_css_none_kept;
 use tokio::runtime::Handle;
 
@@ -73,6 +73,13 @@ impl<'a> Reads<'a> {
     /// Shows the toolbar on the page.
     pub(crate) fn show_toolbar(&mut self) {
         self.toolbar = true;
+    }
+
+    /// Reads for a page as `viewer`, who sees the toolbar when they show
+    /// it: `is_admin_bar_showing()` of a classic theme's page.
+    pub(crate) fn read_page_as(&mut self, viewer: Option<std::sync::Arc<crate::viewer::Viewer>>) {
+        self.toolbar = viewer.as_deref().is_some_and(|viewer| viewer.toolbar);
+        self.viewer = viewer;
     }
 
     /// The first database error a read met, if any.
@@ -235,6 +242,18 @@ impl RenderSite for Reads<'_> {
         let admin_url =
             |path: &str| format!("{siteurl}/hs-admin/{}", hyscribe_admin::menu::link(path));
         hyscribe_admin::admin_bar::bar_style(&admin_url)
+    }
+
+    fn toolbar(&self, request: &Request, theme: &ClassicBar) -> String {
+        let Some(viewer) = self.viewer.as_deref().filter(|_| self.toolbar) else {
+            return String::new();
+        };
+        let built = crate::admin::toolbar::classic(self.site, viewer, request, theme);
+        // A failed read fails the page, as any other.
+        built.unwrap_or_else(|err| {
+            self.error.borrow_mut().get_or_insert(err);
+            String::new()
+        })
     }
 
     fn can_read_post(&self, id: u64) -> bool {

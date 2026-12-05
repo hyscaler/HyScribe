@@ -6,7 +6,7 @@ use hyscribe_config::Database;
 use sqlx::{Connection, Executor};
 
 use super::*;
-use crate::tests::classic::{page_of, site_on};
+use crate::tests::classic::{page_as, page_of, site_on};
 
 /// The title of a page with none, on a site with no name.
 fn untitled() -> DocumentTitle {
@@ -1362,6 +1362,183 @@ async fn hello_s_head_and_footer_print_as_php() {
 async fn twenty_twenty_one_s_head_and_footer_print_as_php() {
     let golden = include_str!("../../../tests/golden/classic-head-twentytwentyone.tsv");
     heads_print_as_php(golden, (None, &TT1_SUPPORTS), None, 68).await;
+}
+
+/// The toolbar of a classic theme's pages as each role logged in sees it,
+/// `reference/classic-toolbar/golden.sh`: Twenty Twenty-One's core head and
+/// footer, with and without a `wp_body_open()` in the template, and with
+/// its menus and footer sidebar as its setup registers them.
+#[tokio::test(flavor = "multi_thread")]
+async fn twenty_twenty_one_s_toolbar_prints_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-toolbar-twentytwentyone.tsv");
+    // Its custom background, whose arguments the toolbar does not read, and
+    // the embeds its body class names.
+    let background = ThemeCall::AddSupport("custom-background".into(), vec![array(&[])]);
+    let embeds = ThemeCall::AddSupport("responsive-embeds".into(), Vec::new());
+    let calls = [tt1_setup().calls, vec![background, embeds]].concat();
+    toolbars_print_as_php(golden, (None, &TT1_SUPPORTS), calls, 320).await;
+}
+
+/// The same for Hello Elementor, which registers menus and no sidebar.
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_s_toolbar_prints_as_php() {
+    let golden = include_str!("../../../tests/golden/classic-toolbar-hello-elementor.tsv");
+    let supports = HELLO_SUPPORTS.map(|feature| (feature, ""));
+    let calls = hello_setup().calls;
+    toolbars_print_as_php(golden, (Some(HELLO_THEME_JSON), &supports), calls, 160).await;
+}
+
+/// The user a golden's role logs in as, in `reference/rest/users.sql`.
+fn user_of(role: &str) -> u64 {
+    match role {
+        "administrator" => 1,
+        "editor" => 701,
+        "author" => 702,
+        "contributor" => 703,
+        _ => 704,
+    }
+}
+
+/// A classic theme's pages as `golden` has PHP print them for each role
+/// with the toolbar on: the head, the body's start when the template calls
+/// `wp_body_open()`, and the footer. `setup` is what the theme registers.
+async fn toolbars_print_as_php(
+    golden: &str,
+    (json, supports): (Option<&'static [u8]>, &[(&'static str, &'static str)]),
+    setup: Vec<ThemeCall>,
+    lines: usize,
+) {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = crate::tests::private_views::database().await;
+    crate::tests::private_views::execute(
+        &db,
+        include_str!("../../../../../reference/admin-bar/front.sql"),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut sites: HashMap<String, Arc<Site>> = HashMap::new();
+    let mut viewers = HashMap::new();
+    let (mut failures, mut pages) = (Vec::new(), 0);
+    // PHP's pages, when recorded here, to show where ours differ.
+    let kept = format!(
+        "../../target/pages/{}",
+        golden_name(golden).unwrap_or_default()
+    );
+    let raw = std::fs::read_to_string(kept).unwrap_or_default();
+    for (at, line) in golden.lines().enumerate() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let (role, options) = (fields[0], fields[1]);
+        let path = String::from_utf8(hyscribe_testkit::unhex(fields[2])).unwrap();
+        let site = match sites.get(options) {
+            Some(site) => site.clone(),
+            None => {
+                let site = crate::tests::private_views::site(&db, dir.path(), options).await;
+                sites.insert(options.into(), site.clone());
+                site
+            }
+        };
+        let viewer = match viewers.get(&(options, role)) {
+            Some(viewer) => Option::clone(viewer),
+            None => {
+                let viewer = crate::viewer::of_user(&site, user_of(role)).await;
+                viewers.insert((options, role), viewer.clone());
+                viewer
+            }
+        };
+        assert!(viewer.as_ref().is_some_and(|viewer| viewer.toolbar));
+        let Some((request, _, title)) = page_as(&site, &path, viewer.as_ref()).await else {
+            failures.push(format!("{role} {options} {path}: no page"));
+            continue;
+        };
+        let mut calls: Vec<ThemeCall> = supports
+            .iter()
+            .map(|(feature, json)| {
+                let args = hyscribe_phpser::json_decode(json.as_bytes());
+                ThemeCall::AddSupport((*feature).into(), args.into_iter().collect())
+            })
+            .collect();
+        calls.extend(setup.iter().cloned());
+        let added = options.split('&').find_map(|o| o.strip_prefix("_support="));
+        for feature in added.iter().flat_map(|added| added.split(',')) {
+            calls.push(ThemeCall::AddSupport(feature.into(), Vec::new()));
+        }
+        let body = options.split('&').any(|option| option == "_body=1");
+        let ours = tokio::task::spawn_blocking(move || {
+            let probe = Theme::default();
+            for call in &calls {
+                probe.answer(call).unwrap();
+            }
+            let support = |feature: &str| probe.theme_support(feature);
+            let global = hyscribe_render::theme::classic_global_styles(json, None, &support);
+            let theme = Arc::new(Theme::default());
+            theme.for_site(&site);
+            theme.view_as(viewer);
+            for call in &calls {
+                theme.answer(call).unwrap();
+            }
+            theme.begin(
+                (&site, &request),
+                &hello_files(),
+                (&title, Some(Arc::new(global))),
+            );
+            let tag = |name: &str| told(&theme, ThemeCall::Print(name.into(), Vec::new()));
+            let start = if body {
+                [
+                    &b"<body "[..],
+                    &tag("body_class"),
+                    b">\n",
+                    &tag("wp_body_open"),
+                ]
+                .concat()
+            } else {
+                b"<body>\n".to_vec()
+            };
+            let head = tag("wp_head");
+            let page = [
+                &b"<head>\n"[..],
+                &head,
+                b"</head>\n",
+                &start,
+                &tag("wp_footer"),
+                b"</body>\n",
+            ];
+            let page = theme.end(Ok(page.concat())).unwrap();
+            String::from_utf8(page).unwrap()
+        })
+        .await
+        .unwrap();
+        let ours = crate::tests::toolbar::as_php(&crate::tests::as_wordpress(ours));
+        if fields[3] != "200" && fields[3] != "404"
+            || crate::admin::tests::sha256(&ours) != fields[4]
+        {
+            let php = raw.lines().nth(at).and_then(|l| l.split('\t').nth(4));
+            let php = php.map(|hex| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap());
+            let differ = php.map(|php| crate::tests::first_difference(&php, &ours));
+            failures.push(format!("{role} {options} {path}: {differ:?}"));
+        }
+        pages += 1;
+    }
+    assert_eq!(pages, lines);
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// The file `reference/classic-toolbar/golden.sh` keeps PHP's pages in, by
+/// the theme of the golden's first line.
+fn golden_name(golden: &str) -> Option<String> {
+    let options = golden.lines().next()?.split('\t').nth(1)?;
+    let slug = options
+        .split('&')
+        .find_map(|o| o.strip_prefix("template="))?;
+    Some(format!("classic-toolbar-{slug}.tsv"))
 }
 
 /// The features Twenty Twenty-One adds in `after_setup_theme` that its

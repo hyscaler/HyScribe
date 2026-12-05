@@ -491,7 +491,7 @@ impl Theme {
         let page = lock(&self.0).page.clone().ok_or(NO_PAGE)?;
         let mut classic = lock(&page.progress).classic.clone();
         let mut reads = Reads::new(&page.site, page.handle.clone());
-        reads.read_as(page.viewer.clone());
+        reads.read_page_as(page.viewer.clone());
         let answer = tag(&mut classic, &reads, &page);
         let failed = reads.finish().err();
         let mut progress = lock(&page.progress);
@@ -537,7 +537,7 @@ impl Theme {
         let supports = lock(&self.0).supports.clone();
         let supported = |feature: &str| supports.iter().any(|s| s == feature);
         let mut reads = Reads::new(&page.site, page.handle.clone());
-        reads.read_as(page.viewer.clone());
+        reads.read_page_as(page.viewer.clone());
         let stylesheet = page.site.option("stylesheet");
         let classic = ClassicPage {
             theme: &page.site.theme,
@@ -549,6 +549,7 @@ impl Theme {
             stylesheet: &stylesheet,
             enqueued: &page.enqueued,
             hole: &page.hole,
+            body_opened: lock(&page.progress).classic.body_opened(),
         };
         let printed = if head {
             classic.wp_head()

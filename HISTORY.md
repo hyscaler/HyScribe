@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: The toolbar on a classic theme's pages
+
+- A logged in user who shows the toolbar now sees it on a classic theme's pages as PHP shows it: `wp_head` prints the `admin-bar` styles and the 32px margin, `wp_footer` the `admin-bar` scripts, `body_class()` the `admin-bar` and `no-customize-support` classes, and `wp_body_open()` the Customizer's support script and the toolbar; a template that never calls `wp_body_open()` gets them in `wp_footer`, with the skip link, as PHP prints them
+- The site menu has the Widgets, Menus, Background and Header items the theme supports, and the toolbar the Customize item, for a user who may edit the theme's options; the edit item and the other nodes are the block themes'
+- Checked against PHP by `reference/classic-toolbar/golden.sh`: 16 pages as each of the five roles, with and without `wp_body_open()`, over Twenty Twenty-One (also with a custom background and header added) and Hello Elementor (480 pages)
+
 ## 2026-12-05: Fragmented, compressed and iPhone MP4 and QuickTime uploads
 
 - Uploads of fragmented movies (`moof`), compressed movies (`cmov`) and iPhone and Android recordings with metadata `keys` and numbered items no longer answer 501: they read as getID3 reads them, matched to PHP over new samples of `reference/getid3/mp4-samples.py` (ADR 0020 amendment)

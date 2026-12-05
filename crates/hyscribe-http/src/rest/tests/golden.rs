@@ -155,7 +155,7 @@ async fn site(database: &str, pretty: bool) -> Site {
     let home = Some("http://127.0.0.1:8081".to_string());
     let mut site = Site::load(db, home.clone(), home).await.unwrap();
     if pretty {
-        site.options
+        Arc::make_mut(&mut site.options)
             .insert("permalink_structure".into(), b"/%postname%/".to_vec());
         site.build_rewriter();
     }

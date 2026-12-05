@@ -2020,10 +2020,20 @@ fn the_page_cache_serves_and_flushes() {
     let before = std::fs::metadata(&pages).unwrap().ino();
     let flushed = run(&["cache", "flush"]);
     assert_eq!(flushed.code, 0, "{}", flushed.err);
-    let third = http_get(site_port(home), "/?p=1");
-    assert_eq!(without_date(&first), without_date(&third));
-    let after = std::fs::metadata(&pages).unwrap().ino();
-    assert_ne!(before, after, "purged and filled again");
+    // The service hears of the flush through the stamp, and purges again
+    // two seconds later, so ask until a request has filled a new folder.
+    let mut refilled = false;
+    for _ in 0..600 {
+        let third = http_get(site_port(home), "/?p=1");
+        assert_eq!(without_date(&first), without_date(&third));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let after = std::fs::metadata(&pages).map(|meta| meta.ino());
+        refilled = after.is_ok_and(|after| after != before) && stored() == 1;
+        if refilled {
+            break;
+        }
+    }
+    assert!(refilled, "purged and filled again");
     let stopped = run(&["service", "stop"]);
     assert_eq!(stopped.code, 0, "{}", stopped.err);
     std::fs::remove_dir_all(home.join("cache")).unwrap();

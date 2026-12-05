@@ -559,22 +559,29 @@ fn a_stamp_replaced_alike_is_another() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The role definitions are read apart from the other autoloaded options,
-/// never from the cache, and the answer is the table's, in its order.
+/// The autoloaded options are kept without the role definitions, with the
+/// cache on and off, and decoded again only when the answer is read again.
 #[tokio::test]
 async fn role_definitions_are_never_kept_with_the_autoloaded_options() {
     let plain = crate::tests::fixture().await;
     let db = cached(settings(true)).await;
     let expected = plain.autoload_options().await.unwrap();
-    assert!(expected.iter().any(|(name, _)| name == "wp_user_roles"));
-    assert_eq!(db.autoload_options().await.unwrap(), expected);
+    assert!(!expected.contains_key("wp_user_roles"));
+    assert!(expected.contains_key("blogname"));
+    let first = db.autoload_options().await.unwrap();
+    assert_eq!(first, expected);
     let stats = db.cache_stats();
-    assert_eq!(db.autoload_options().await.unwrap(), expected);
-    let after = db.cache_stats();
-    assert_eq!(
-        (after.hits, after.refused),
-        (stats.hits + 1, stats.refused + 1)
-    );
+    let again = db.autoload_options().await.unwrap();
+    assert!(Arc::ptr_eq(&first, &again));
+    assert_eq!(db.cache_stats().hits, stats.hits + 1);
+    db.flush();
+    let read = db.autoload_options().await.unwrap();
+    assert!(!Arc::ptr_eq(&first, &read));
+    assert_eq!(read, expected);
+    let off = cached(settings(false)).await;
+    let read = off.autoload_options().await.unwrap();
+    assert_eq!(read, expected);
+    assert!(!Arc::ptr_eq(&read, &off.autoload_options().await.unwrap()));
     let meta = "SELECT option_value FROM {prefix}options WHERE option_name = ?";
     assert_eq!(readable(meta, &[Bind::Text("WP_USER_ROLES ".into())]), None);
 }

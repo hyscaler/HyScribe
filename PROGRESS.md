@@ -249,6 +249,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-05 (ADR 0026 amendment): the object cache keeps the autoloaded options without secret and role rows, read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing.
+
 Done 2026-12-03 (issue #3): the comment form for a logged in user as PHP's `comment_form()` prints it (the logged in note, no visitor fields, the form where registration is required), matched against PHP for a visitor and each role on Twenty Twenty-Five and Twenty Twenty-One (`reference/comment-form/golden.sh`, 42 cases).
 
 Done 2026-12-02 and 2026-12-03 (ADR 0025 amendment): extensions' SQL reads and writes of the options, meta tables and users as row scoped tables limited to their grants, secrets in no scope, the scopes filtering before an extension's expressions, writes to core tables as granted; checked on the fixture over MariaDB and MySQL.

@@ -2868,9 +2868,7 @@ async fn the_embedded_theme_answers_when_it_is_active() {
         Ok(Value::Bool(true))
     );
     let mut other = Arc::try_unwrap(site).ok().unwrap();
-    other
-        .options
-        .insert("stylesheet".into(), b"installed-theme".to_vec());
+    Arc::make_mut(&mut other.options).insert("stylesheet".into(), b"installed-theme".to_vec());
     let theme = Theme::new(false);
     theme.for_site(&other);
     assert_eq!(supports(&theme, &["html5"]), Err(UNSERVED.into()));

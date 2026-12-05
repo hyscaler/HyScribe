@@ -400,7 +400,7 @@ async fn a_reset_mail_not_sent_is_php_s_error() {
 fn registering(site: Arc<Site>, open: bool) -> Arc<Site> {
     let mut site = Arc::try_unwrap(site).unwrap();
     let on = if open { b"1".to_vec() } else { b"0".to_vec() };
-    site.options.insert("users_can_register".into(), on);
+    Arc::make_mut(&mut site.options).insert("users_can_register".into(), on);
     Arc::new(site)
 }
 

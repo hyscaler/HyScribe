@@ -37,7 +37,7 @@ pub(crate) async fn site_on(config: &hyscribe_config::Database, options: &str) -
     let named = options.split('&').filter_map(|o| o.split_once('='));
     for (name, value) in named.filter(|(name, _)| !name.starts_with('_')) {
         let value = hyscribe_phpser::urldecode(value.as_bytes());
-        site.options.insert(name.into(), value);
+        Arc::make_mut(&mut site.options).insert(name.into(), value);
     }
     if !options
         .split('&')

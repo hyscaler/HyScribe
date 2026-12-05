@@ -323,8 +323,14 @@ impl Db {
     /// The rows `sql` selects, from the object cache when it holds them
     /// (ADR 0026).
     async fn all(&self, sql: Sql) -> Result<Arc<[Record]>, DbError> {
+        self.read(sql, false).await
+    }
+
+    /// The rows `sql` selects, without those holding a secret when
+    /// `unsecret`, from the object cache when it holds them.
+    async fn read(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
-            return self.fetch(sql).await;
+            return self.fetch(sql, unsecret).await;
         };
         let key = cache::Key::new(&sql.text, &sql.binds);
         if let Some(records) = self.site.lookup(&key, tables) {
@@ -333,16 +339,18 @@ impl Db {
             return Ok(records);
         }
         let before = self.site.before(tables);
-        let records = self.fetch(sql).await?;
+        let records = self.fetch(sql, unsecret).await?;
         self.site.store(key, tables, before, Arc::clone(&records));
         Ok(records)
     }
 
-    /// The rows `sql` selects, from the database.
-    async fn fetch(&self, sql: Sql) -> Result<Arc<[Record]>, DbError> {
+    /// The rows `sql` selects, from the database, without those holding a
+    /// secret when `unsecret`.
+    async fn fetch(&self, sql: Sql, unsecret: bool) -> Result<Arc<[Record]>, DbError> {
         let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
-        let records = rows.map(|rows| Record::all(&rows));
-        records.map(Arc::from).map_err(db_error)
+        let mut records = rows.map(|rows| Record::all(&rows)).map_err(db_error)?;
+        records.retain(|record| !(unsecret && cache::secret_row(record)));
+        Ok(Arc::from(records))
     }
 
     /// The first row `sql` selects, if any.
@@ -386,36 +394,23 @@ impl Db {
         self.site.changed(&cache::Changes::everything());
     }
 
-    /// Every option WordPress loads on each request, in table order.
-    pub async fn autoload_options(&self) -> Result<Vec<(String, Vec<u8>)>, DbError> {
+    /// Every option WordPress loads on each request, but those whose names
+    /// are secrets or roles, which are read by name when asked (ADR 0026).
+    pub async fn autoload_options(&self) -> Result<Arc<cache::Options>, DbError> {
         // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
-        // The role definitions are read on their own, never cached (ADR 0026).
-        let roles = format!("{}user_roles", self.prefix.as_str());
-        let roles = Sql::new(
-            "SELECT option_id, option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_name = ?",
-        )
-        .and(roles.as_str());
-        let roles = roles.optional(self).await;
-        let id = roles.as_ref().ok().and_then(Option::as_ref);
-        let id = id.and_then(|row| integer::<u64>(row, "option_id").ok());
-        let rest = Sql::new(
-            "SELECT option_id, option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_id <> ? \
-             ORDER BY option_id",
-        )
-        .and(id.unwrap_or_default());
-        let rest = rest.all(self).await;
-        let (roles, rest) = roles.and_then(|roles| rest.map(|rest| (roles, rest)))?;
-        let mut rows: Vec<&Record> = rest.iter().chain(roles.as_ref()).collect();
-        rows.sort_by_key(|row| integer::<u64>(row, "option_id").unwrap_or_default());
-        rows.into_iter()
-            .map(|row| {
+        let sql = Sql::new(
+            "SELECT option_name, option_value FROM {prefix}options \
+             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') ORDER BY option_id",
+        );
+        let records = self.read(sql, true).await?;
+        self.site.alloptions(records, |records| {
+            let options = records.iter().map(|row| {
                 let mut c = Columns::new(row);
                 let option = (c.text("option_name"), c.bytes("option_value"));
                 c.finish(option)
-            })
-            .collect()
+            });
+            options.collect()
+        })
     }
 
     /// One post by ID, whatever its type and status.

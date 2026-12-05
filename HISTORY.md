@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: Object cache: options and cron
+
+- Object cache: the autoloaded options are kept without secret and role rows, which are read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing (ADR 0026 amendment).
+
 ## 2026-12-04: A declared "GPLv2 or later" is enough to port
 
 - A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)

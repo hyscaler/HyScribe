@@ -76,12 +76,12 @@ async fn reads_the_default_install() {
             .iter()
             .any(|(name, value)| name == "template" && value == b"twentytwentyfive")
     );
-    // Autoloaded serialized values come back byte for byte.
-    let roles = options
-        .iter()
-        .find(|(name, _)| name == "wp_user_roles")
-        .unwrap();
-    assert!(roles.1.starts_with(b"a:5:{s:13:\"administrator\""));
+    // Autoloaded serialized values come back byte for byte; the role
+    // definitions are read by name.
+    assert!(options["sidebars_widgets"].starts_with(b"a:"));
+    assert!(!options.contains_key("wp_user_roles"));
+    let roles = db.option("wp_user_roles").await.unwrap().unwrap();
+    assert!(roles.starts_with(b"a:5:{s:13:\"administrator\""));
 
     let hello = db.post(1).await.unwrap().unwrap();
     assert_eq!(hello.title, b"Hello world!");

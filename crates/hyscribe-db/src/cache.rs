@@ -411,12 +411,22 @@ pub(crate) fn readable(sql: &str, binds: &[Bind]) -> Option<Tables> {
 /// Whether an answer holds a secret: a column named as one, or a row whose
 /// meta key or option name is one, whatever the statement looked like.
 fn holds_secret(records: &[Record]) -> bool {
-    let mut cells = records.iter().flat_map(Record::cells);
-    cells.any(|(name, value)| {
+    records.iter().any(secret_row)
+}
+
+/// Whether `record` holds a secret, as [`holds_secret`] judges it.
+pub(crate) fn secret_row(record: &Record) -> bool {
+    record.cells().any(|(name, value)| {
         let key = ["meta_key", "option_name"].contains(&name.to_ascii_lowercase().as_str());
         named(name.as_bytes()) || (key && value.is_some_and(named))
     })
 }
+
+/// The autoloaded options by name, as `wp_load_alloptions()` keeps them.
+pub type Options = HashMap<String, Vec<u8>>;
+
+/// An answer and the options decoded from it.
+type Decoded = (Arc<[Record]>, Arc<Options>);
 
 /// When a statement began: its tables' generations and the time, which its
 /// answer is kept under, so it ages from before it was read.
@@ -519,6 +529,8 @@ pub(crate) struct Site {
     stamp: Mutex<Stamp>,
     /// Until when no answer is kept, after a commit whose end was not seen.
     unsettled: Mutex<Option<Instant>>,
+    /// The autoloaded options decoded from the answer beside them.
+    alloptions: Mutex<Option<Decoded>>,
     hits: AtomicU64,
     misses: AtomicU64,
     refused: AtomicU64,
@@ -564,6 +576,7 @@ impl Site {
             refused: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
             unsettled: Mutex::new(None),
+            alloptions: Mutex::new(None),
         }
     }
 
@@ -749,6 +762,26 @@ impl Site {
         store.bytes += weight;
         let evicted = store.evict(size);
         self.evicted.fetch_add(evicted, Ordering::Relaxed);
+    }
+
+    /// The options `decode` makes of `records`, decoded again only when
+    /// `records` is not the answer they were last decoded from.
+    pub(crate) fn alloptions<E>(
+        &self,
+        records: Arc<[Record]>,
+        decode: impl FnOnce(&[Record]) -> Result<Options, E>,
+    ) -> Result<Arc<Options>, E> {
+        let mut kept = lock(&self.alloptions);
+        if let Some((from, options)) = kept.as_ref()
+            && Arc::ptr_eq(from, &records)
+        {
+            return Ok(Arc::clone(options));
+        }
+        decode(&records).map(|options| {
+            let options = Arc::new(options);
+            *kept = Some((records, Arc::clone(&options)));
+            options
+        })
     }
 
     pub(crate) fn stats(&self) -> Stats {

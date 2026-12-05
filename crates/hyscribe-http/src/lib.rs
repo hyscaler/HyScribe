@@ -112,7 +112,8 @@ const URL_CONSTANTS: [(&str, &str); 2] = [("home", "WP_HOME"), ("siteurl", "WP_S
 #[derive(Debug)]
 pub struct Site {
     db: Db,
-    options: HashMap<String, Vec<u8>>,
+    /// Shared by the requests that read the same answer (ADR 0026).
+    options: Arc<hyscribe_db::cache::Options>,
     home: String,
     theme: Arc<Theme>,
     /// The theme as built for the site's global styles post's content,
@@ -223,7 +224,7 @@ impl Site {
         let theme = Arc::new(theme::twentytwentyfive());
         let mut site = Site {
             db,
-            options: HashMap::new(),
+            options: Arc::default(),
             home: String::new(),
             styled: Arc::new(tokio::sync::Mutex::new((
                 theme.slug().to_owned(),
@@ -261,7 +262,7 @@ impl Site {
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
                 let url = url.trim_end_matches(['/', '\\']).as_bytes().to_vec();
-                site.options.insert(name.to_string(), url);
+                Arc::make_mut(&mut site.options).insert(name.to_string(), url);
                 site.defined.push(constant);
             }
         }
@@ -272,11 +273,11 @@ impl Site {
     /// (ADR 0012): the autoloaded options in one query, as
     /// `wp_load_alloptions()` reads them, under the configured addresses.
     async fn reloaded(&self) -> Result<Site, DbError> {
-        let mut options: HashMap<String, Vec<u8>> =
-            self.db.autoload_options().await?.into_iter().collect();
+        let mut options = self.db.autoload_options().await?;
         for (name, constant) in URL_CONSTANTS {
             if self.defined.contains(&constant) {
-                options.insert(name.to_string(), self.raw_option(name).to_vec());
+                let url = self.raw_option(name).to_vec();
+                Arc::make_mut(&mut options).insert(name.to_string(), url);
             }
         }
         let home = String::from_utf8_lossy(options.get("home").map_or(&[][..], Vec::as_slice))

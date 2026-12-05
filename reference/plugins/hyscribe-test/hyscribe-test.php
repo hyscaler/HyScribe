@@ -38,6 +38,8 @@
  *   while it is `vars`, `wp_head` prints the query vars `s`, `cat` and `ext_n`
  * - while it is `values`, hooks whose values are arrays or objects (a block,
  *   a post, image attributes, a menu's arguments and items) mark the page
+ * - while it is `cform`, the comment form's actions and filters each mark the
+ *   form with an `<!--ext-cf:...-->` comment, and it gains a field of its own
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
  *   many `_ext_bio` values users 1, 701 and 704 have
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
@@ -1359,4 +1361,128 @@ add_action(
 		exit;
 	},
 	1
+);
+
+// While `ext_hooks` is `cform`: the comment form's hooks, each marking the
+// form with what it was handed.
+$hyscribe_test_cform = function () {
+	return 'cform' === get_option( 'ext_hooks' );
+};
+
+foreach ( array( 'comment_form_before', 'comment_form_top', 'comment_form_before_fields', 'comment_form_after_fields', 'comment_form_after', 'comment_form_must_log_in_after', 'comment_form_comments_closed' ) as $hyscribe_test_hook ) {
+	add_action(
+		$hyscribe_test_hook,
+		function () use ( $hyscribe_test_hook, $hyscribe_test_cform ) {
+			if ( $hyscribe_test_cform() ) {
+				echo "<!--ext-cf:$hyscribe_test_hook-->";
+			}
+		}
+	);
+}
+
+add_action(
+	'comment_form',
+	function ( $post_id ) use ( $hyscribe_test_cform ) {
+		if ( $hyscribe_test_cform() ) {
+			echo "<!--ext-cf:comment_form:$post_id-->";
+		}
+	}
+);
+
+add_action(
+	'comment_form_logged_in_after',
+	function ( $commenter, $identity ) use ( $hyscribe_test_cform ) {
+		if ( $hyscribe_test_cform() ) {
+			echo '<!--ext-cf:logged_in_after:' . wp_json_encode( $commenter ) . wp_json_encode( $identity ) . '-->';
+		}
+	},
+	10,
+	2
+);
+
+add_filter(
+	'comment_form_default_fields',
+	function ( $fields ) use ( $hyscribe_test_cform ) {
+		if ( $hyscribe_test_cform() ) {
+			$fields['ext'] = '<p class="comment-form-ext">Ext</p>';
+		}
+		return $fields;
+	}
+);
+
+add_filter(
+	'comment_form_defaults',
+	function ( $defaults ) use ( $hyscribe_test_cform ) {
+		if ( $hyscribe_test_cform() ) {
+			$defaults['title_reply']          = 'Say it';
+			$defaults['label_submit']         = 'Send';
+			$defaults['class_submit']         = 'submit ext-submit';
+			$defaults['comment_notes_before'] .= '<!--ext-cf:defaults-->';
+		}
+		return $defaults;
+	}
+);
+
+add_filter(
+	'comment_form_fields',
+	function ( $fields ) use ( $hyscribe_test_cform ) {
+		if ( $hyscribe_test_cform() ) {
+			$fields['comment'] .= '<!--ext-cf:fields-->';
+		}
+		return $fields;
+	}
+);
+
+foreach ( array( 'comment', 'author', 'ext' ) as $hyscribe_test_name ) {
+	add_filter(
+		"comment_form_field_$hyscribe_test_name",
+		function ( $field ) use ( $hyscribe_test_name, $hyscribe_test_cform ) {
+			return $hyscribe_test_cform() ? $field . "<!--ext-cf:field-$hyscribe_test_name-->" : $field;
+		}
+	);
+}
+
+add_filter(
+	'comment_form_logged_in',
+	function ( $html, $commenter, $identity ) use ( $hyscribe_test_cform ) {
+		return $hyscribe_test_cform() ? $html . '<!--ext-cf:logged_in:' . wp_json_encode( $identity ) . '-->' : $html;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'comment_form_submit_button',
+	function ( $button, $args ) use ( $hyscribe_test_cform ) {
+		return $hyscribe_test_cform() ? $button . '<!--ext-cf:button:' . $args['name_submit'] . $args['id_form'] . '-->' : $button;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'comment_form_submit_field',
+	function ( $field, $args ) use ( $hyscribe_test_cform ) {
+		return $hyscribe_test_cform() ? $field . '<!--ext-cf:submit-field:' . wp_json_encode( $args['format'] ) . '-->' : $field;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'comment_id_fields',
+	function ( $fields, $post_id, $reply_to ) use ( $hyscribe_test_cform ) {
+		return $hyscribe_test_cform() ? $fields . "<!--ext-cf:ids:$post_id:$reply_to-->" : $fields;
+	},
+	10,
+	3
+);
+
+add_filter(
+	'cancel_comment_reply_link',
+	function ( $html, $url, $text ) use ( $hyscribe_test_cform ) {
+		return $hyscribe_test_cform() ? $html . "<!--ext-cf:cancel:$url:$text-->" : $html;
+	},
+	10,
+	3
 );

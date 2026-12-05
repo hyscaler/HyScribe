@@ -66,6 +66,7 @@ moderate-bulk-unspam	GET	edit-comments.php?doaction=undo&action=unspam&ids=1	-	b
 moderate-bulk-trash	GET	edit-comments.php?action=trash&delete_comments[]=1&_wp_http_referer=%2Fwp-admin%2Fedit-comments.php	-	bulk-comments	_wpnonce
 moderate-bulk-untrash	GET	edit-comments.php?action=untrash&ids=1&_wp_http_referer=%2Fwp-admin%2Fedit-comments.php%3Fcomment_status%3Dtrash	-	bulk-comments	_wpnonce
 moderate-unapprove	GET	comment.php?action=unapprovecomment&c=1	-	approve-comment_1	_wpnonce
+moderate-approve-bare	GET	comment.php?c=1&action=approvecomment	-	approve-comment_1	_wpnonce
 moderate-approve	GET	comment.php?action=approvecomment&c=1&_wp_http_referer=%2Fwp-admin%2Fedit-comments.php%3Fcomment_status%3Dmoderated%26approved%3D2	-	approve-comment_1	_wpnonce
 moderate-spam	GET	comment.php?action=spamcomment&c=1&noredir=1&_wp_http_referer=%2Fwp-admin%2Fedit-comments.php	-	delete-comment_1	_wpnonce
 moderate-unspam	GET	comment.php?action=unspamcomment&c=1&_wp_original_http_referer=%2Fwp-admin%2Fedit-comments.php%3Fp%3D1	-	delete-comment_1	_wpnonce

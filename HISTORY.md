@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: Comment edit links and the comment form's hooks
+
+- `core/comment-edit-link` prints the Edit link of `edit_comment_link()` for a user who may edit the comment (the `edit_comment` capability: administrators and editors, authors on their own posts), with the block's alignment and target, through `get_edit_comment_link`; checked against PHP for a visitor and each role by `reference/comment-edit-link/golden.sh`
+- The comment form is built from the arguments' array as `comment_form()` builds it and fires WordPress's hooks under their names and argument order: `comment_form_defaults`, `comment_form_default_fields`, `comment_form_fields`, `comment_form_field_{$name}`, `comment_form_logged_in`, `comment_form_before`, `comment_form_top`, `comment_form_before_fields`, `comment_form_after_fields`, `comment_form_submit_button`, `comment_form_submit_field`, `comment_id_fields`, `comment_form`, `comment_form_after`, `comment_form_must_log_in_after`, `comment_form_logged_in_after`, `comment_form_comments_closed` and `cancel_comment_reply_link`; extensions attach to them as to any hook (docs/EXTENSIONS.md), checked against the plugin the test extension stands in for by `reference/plugins/comment-form-golden.sh`
+- Approving a comment through its row link without a `Referer` goes back to the post's comments as `comment.php` does (`edit-comments?p=<post>&approved=1`); a golden case and an end to end test now hold it
+
 ## 2026-12-05: Site Health checks and the attachment edit screen (issues #4 and #5)
 
 - The five Site Health Ajax checks the dashboard widget sends no longer answer 501. `health-check-site-status-result` keeps the Status tab's counts as the transient PHP keeps; the four checks HyScribe has no test for pass PHP's nonce and capability checks and answer `wp_send_json_error()`. Checked against PHP by `reference/action-checks/golden.sh` and the write golden `admin-ajax-site-status-result`

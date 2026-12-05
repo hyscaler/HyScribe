@@ -55,6 +55,7 @@ moderate-bulk-unspam	302	/wp-admin/edit-comments.php?doaction=undo&action=unspam
 moderate-bulk-trash	302	/wp-admin/edit-comments.php?paged=1&trashed=1&ids=1	
 moderate-bulk-untrash	302	/wp-admin/edit-comments.php?comment_status=trash&paged=1&untrashed=1	
 moderate-unapprove	302	http://127.0.0.1:8081/wp-admin/edit-comments.php?p=1&unapproved=1	
+moderate-approve-bare	302	http://127.0.0.1:8081/wp-admin/edit-comments.php?p=1&approved=1	
 moderate-approve	302	/wp-admin/edit-comments.php?comment_status=moderated&approved=1	
 moderate-spam	302	http://127.0.0.1:8081/wp-admin/edit-comments.php?spammed=1&ids=1	
 moderate-unspam	302	/wp-admin/edit-comments.php?p=1&unspammed=1	

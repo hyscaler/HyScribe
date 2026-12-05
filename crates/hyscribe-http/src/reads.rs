@@ -254,6 +254,17 @@ impl RenderSite for Reads<'_> {
         Some(format!("{siteurl}/hs-admin/{screen}").into_bytes())
     }
 
+    fn edit_comment_link(&self, id: u64) -> Option<Vec<u8>> {
+        let viewer = self.viewer.as_deref()?;
+        if !viewer.can_now(self.site, self.handle.clone(), "edit_comment", id) {
+            return None;
+        }
+        let screen =
+            hyscribe_admin::menu::link(&format!("comment.php?action=editcomment&amp;c={id}"));
+        let siteurl = self.site.option("siteurl");
+        Some(format!("{siteurl}/hs-admin/{screen}").into_bytes())
+    }
+
     fn post_terms(&self, post_id: u64, taxonomy: &str) -> Vec<Term> {
         self.memo(&self.terms, (post_id, taxonomy.to_string()), || {
             self.wait(self.site.db.post_terms(post_id, taxonomy))

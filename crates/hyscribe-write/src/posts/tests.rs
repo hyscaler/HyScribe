@@ -2685,10 +2685,13 @@ async fn cache_loads_end_with_the_database_error() {
         watched(Box::pin(async { wp_publish_post(w, &ctx, id).await })).await
     })
     .await;
+    // The post is not in the cache when it is trashed, as in a request of its own.
     let published = async |w: &mut Write<'_>| {
-        wp_insert_post(w, &ctx, oracle_post("publish"))
+        let id = wp_insert_post(w, &ctx, oracle_post("publish"))
             .await
-            .unwrap()
+            .unwrap();
+        w.uncache_post(id);
+        id
     };
     crate::tests::fails_at_each_step(published, async |w, id| {
         watched(Box::pin(async {

@@ -6,6 +6,7 @@ HyScribe reads its settings from `.env` in the `hyscribe/` folder, next to the b
 
 - One `KEY=value` per line; `#` starts a comment. Values may be double quoted, as the wizard writes them
 - `.env` must be readable by its owner only (`chmod 600 .env`). Any group or other permission bit stops the start
+- With `PAGE_CACHE` on, `cache/` and `cache/pages/` belong to the service alone: HyScribe creates them with mode 0700, and a folder it cannot set to 0700 (one owned by another user, made ahead of time or mounted) stops the start with `cannot open the page cache in cache/pages`. Let HyScribe create the folder, or give it to the user the service runs as
 - Real environment variables override `.env`, key by key, so a container or a supervisor can inject a setting
 - `HYSCRIBE_HOME`, from the environment only, names another folder as the installation's, where `.env`, `logs/` and the rest live instead of the binary's folder: an absolute path to an existing folder, or the start stops with an error. The container image sets it to `/hyscribe` ([docker.md](docker.md))
 - No `.env` and no `DB_NAME` in the environment means the site is not set up: the binary starts the setup wizard instead of the site

@@ -145,7 +145,9 @@ pub(super) fn bundled(context: &Context) -> bool {
 
 /// The `status` argument as the strings it lists, none when it is not given.
 fn statuses(params: &Params) -> Option<Vec<Vec<u8>>> {
-    let listed = params.get("status")?.as_array()?;
+    let Some(Value::Array(listed)) = params.get("status") else {
+        return None;
+    };
     Some(
         listed
             .iter()
@@ -157,9 +159,6 @@ fn statuses(params: &Params) -> Option<Vec<Vec<u8>>> {
 /// `get_items()`: the embedded themes by name, those whose status
 /// (`active` or `inactive`) `status` lists, or all when it is not given.
 fn items(context: &Context, params: &Params) -> Result<Response, RestError> {
-    if !bundled(context) {
-        return Err(RestError::not_ported());
-    }
     let active = context.site.theme().slug();
     let mut slugs: Vec<(&str, Vec<u8>)> = theme::slugs().map(|slug| (slug, name(slug))).collect();
     slugs.sort_by(|a, b| strnatcasecmp(&a.1, &b.1));

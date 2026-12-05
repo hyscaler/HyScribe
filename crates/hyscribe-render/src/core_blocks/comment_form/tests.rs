@@ -301,9 +301,7 @@ fn extensions_change_the_form() {
         "{page}"
     );
     assert!(
-        page.contains(
-            "</textarea></p><comment_form_field_comment><p>After</p>"
-        ),
+        page.contains("</textarea></p><comment_form_field_comment><p>After</p>"),
         "{page}"
     );
     // `aria-describedby` names notes that are gone.
@@ -461,4 +459,24 @@ fn filters_that_answer_oddly_leave_the_form_standing() {
     let page = run(bare);
     assert!(page.contains("Click here to cancel reply."), "{page}");
     assert!(!page.contains("comment-form-email"), "{page}");
+}
+
+/// An answer to `comment_form_defaults` may bring an argument the defaults
+/// lack, or no array at all; and a `fields` argument that names the comment
+/// field does not add it twice.
+#[test]
+fn defaults_filters_and_fields_arguments_that_stray() {
+    let site = visitor_site();
+    let run = |answer: Value| {
+        let dispatch: Arc<dyn Dispatch> =
+            Arc::new(Answers(vec![("comment_form_defaults", answer)]));
+        scoped(&dispatch, || form(&site))
+    };
+    let page = run(Value::Array(vec![entry("an_extra_argument", text("x"))]));
+    assert!(page.contains("<form "), "{page}");
+    let page = run(Value::Null);
+    assert!(page.contains("<form "), "{page}");
+    let fields = Value::Array(vec![entry("comment", text("<p>mine</p>"))]);
+    let page = marked(&site, vec![entry("fields", fields)]);
+    assert_eq!(page.matches("name=\"comment\"").count(), 1, "{page}");
 }

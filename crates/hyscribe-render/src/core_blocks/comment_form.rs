@@ -244,12 +244,12 @@ fn parsed_args(defaults: &[(Key, Value)], look: &Look) -> Vec<(Key, Value)> {
     if let Some((button, field)) = look.block {
         core.push((
             10,
-            Box::new(move |mut value: Value| {
-                if let Value::Array(entries) = &mut value {
-                    put(entries, "submit_button", text(button));
-                    put(entries, "submit_field", text(field));
-                }
-                value
+            Box::new(move |value: Value| {
+                // The host keeps the filtered value an array.
+                let mut entries = value.as_array().map(<[_]>::to_vec).unwrap_or_default();
+                put(&mut entries, "submit_button", text(button));
+                put(&mut entries, "submit_field", text(field));
+                Value::Array(entries)
             }),
         ));
     }

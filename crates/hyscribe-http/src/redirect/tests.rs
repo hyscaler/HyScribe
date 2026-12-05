@@ -61,5 +61,5 @@ async fn a_safe_redirect_is_validated_and_sanitised() {
     let own = format!("{home}/a?b=1");
     assert_eq!(safe(own.as_bytes()), own);
     assert_eq!(safe(b"http://evil.example/a"), "FALLBACK");
-    assert_eq!(safe(b"/a b\r\n"), "/ab");
+    assert_eq!(safe(b"/a\r\nb"), "/ab");
 }

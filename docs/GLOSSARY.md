@@ -7,7 +7,7 @@
 | Extension | A HyScribe plugin or theme, a Rust crate compiled to a WASM component, installed in `hyscribe/plugins/<slug>` or `hyscribe/themes/<slug>` |
 | Hook | A WordPress action or filter; the main extension point in both systems |
 | Hook catalogue | Generated list of every core hook with its arguments and HyScribe status |
-| HyScribe SDK | The Rust crate `hyscribe-sdk` (imported as `hyscribe_sdk`) that plugins and, with its `theme` feature, classic themes are written against; also "the SDK"; versioned separately from HyScribe (0.7 in v0.2.2), named in a manifest's `sdk` key |
+| HyScribe SDK | The Rust crate `hyscribe-sdk` (imported as `hyscribe_sdk`) that plugins and, with its `theme` feature, classic themes are written against; also "the SDK"; versioned separately from HyScribe (0.7 since v0.2.2), named in a manifest's `sdk` key |
 | Port | A HyScribe extension that replaces a specific WordPress plugin or theme |
 | Port spec | Agent-written, human-editable description of the behaviour a port must reproduce |
 | Primary mode | HyScribe serves the site and writes to the database |

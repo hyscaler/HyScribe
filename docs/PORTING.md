@@ -46,7 +46,7 @@ Spin up PHP WordPress with the plugin in the reference environment, apply script
 
 ### 4. Generate
 
-An agent writes the Rust crate using only the HyScribe SDK (the `hyscribe-sdk` crate, version 0.7 in v0.2.2; the manifest's `sdk` key names the version). To start a plugin, copy the shape of the test extension in `crates/hyscribe-ext/guest` (a `cdylib` crate built for `wasm32-wasip2`, with a `hyscribe.ext.toml`) and see [EXTENSIONS.md](EXTENSIONS.md) for the manifest and the SDK surface. Data formats must match the original exactly (same option names, same serialized shapes, same custom tables), because the database must remain usable by the PHP plugin after switching back.
+An agent writes the Rust crate using only the HyScribe SDK (the `hyscribe-sdk` crate, version 0.7 since v0.2.2; the manifest's `sdk` key names the version). To start a plugin, copy the shape of the test extension in `crates/hyscribe-ext/guest` (a `cdylib` crate built for `wasm32-wasip2`, with a `hyscribe.ext.toml`) and see [EXTENSIONS.md](EXTENSIONS.md) for the manifest and the SDK surface. Data formats must match the original exactly (same option names, same serialized shapes, same custom tables), because the database must remain usable by the PHP plugin after switching back.
 
 ### 5 and 6. Verify and iterate
 

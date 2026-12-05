@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: wasmtime 50.0.4
+
+- The extension host moves from wasmtime 50.0.2 to 50.0.4 (and Cranelift 0.137.2 to 0.137.4), which fixes the wasmtime advisories RUSTSEC-2026-0633 to 0644 and 0646 to 0648, among them memory corruption when a component instantiates a module it does not export, Cranelift code generation faults on very large frames and jump offsets, and missing Spectre guards on bulk memory operations; `cargo deny` refused 50.0.2 for them
+- RUSTSEC-2026-0648 (a list of a type with no size on the host is lifted without charging hostcall fuel) does not reach HyScribe: no type in the SDK's WIT lifts to a zero sized Rust type (its variants all have two or more cases or a payload, and enums are not affected), so every list a guest passes to the host or returns was already charged hostcall fuel; the async and garbage collection advisories need wasmtime features the host leaves off (ADR 0022)
+- The new crates are covered by the Bytecode Alliance's imported audits of its own releases; no exemption is added
+
 ## 2026-12-05: Extension SDK 0.8
 
 - The `hyscribe:sdk` WIT package and the SDK move to 0.8.0, holding every interface the previous days' entries name: the WordPress basics plugins call most (`[options]` reads, the locale, nonce fields, `get_user_by()` by slug, login and email), the post writes, user options and dates, the save actions, the posts' content, URLs, attachments and widget areas an extension reads, its own capabilities mapped to core capabilities, its admin pages' load actions, the uploads folder and its roles

@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: wasmtime 50.0.4
+
+- The extension host moves from wasmtime 50.0.2 to 50.0.4 (and Cranelift 0.137.2 to 0.137.4), which fixes the wasmtime advisories RUSTSEC-2026-0633 to 0644 and 0646 to 0648, among them memory corruption when a component instantiates a module it does not export, Cranelift code generation faults on very large frames and jump offsets, and missing Spectre guards on bulk memory operations; `cargo deny` refused 50.0.2 for them
+- RUSTSEC-2026-0648 (a list of a type with no size on the host is lifted without charging hostcall fuel) does not reach HyScribe: no type in the SDK's WIT lifts to a zero sized Rust type (its variants all have two or more cases or a payload, and enums are not affected), so every list a guest passes to the host or returns was already charged hostcall fuel; the async and garbage collection advisories need wasmtime features the host leaves off (ADR 0022)
+- The new crates are covered by the Bytecode Alliance's imported audits of its own releases; no exemption is added
+
 ## 2026-12-04: A declared "GPLv2 or later" is enough to port
 
 - A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)

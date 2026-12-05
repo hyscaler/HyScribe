@@ -15,7 +15,7 @@ The draft left ten questions, all decided on 2026-11-20; the decisions are writt
 
 ### wasmtime as a dependency
 
-- `wasmtime = "=50.0.2"`, the newest release (2026-11-16), pinned exactly and moved to each patch release as it comes out, since wasmtime's patch releases carry its security fixes
+- `wasmtime = "=50.0.4"` (50.0.2, the newest release on 2026-11-16, when this was decided; 50.0.4 since 2026-12-05 for its security fixes), pinned exactly and moved to each patch release as it comes out, since wasmtime's patch releases carry its security fixes
 - Features: `component-model`, `cranelift`, `runtime`, `std`, with `default-features = false`
 - Off: Winch (never on by default), `async` and `component-model-async` (no fibers), `cache` (no compiled code on disk), `wat`, `gc` and its collectors, `threads`, `stack-switching`, `pooling-allocator`, `parallel-compilation`, `profiling`, `coredump`, `debug`, `debug-builtins`, `addr2line`, `demangle`, `wit-parser` and `compile-time-builtins`
 - Off by leaving the crates out: `wasmtime-wasi` (no WASI preview 1 or 2 at all) and `wasmtime-wasi-http`

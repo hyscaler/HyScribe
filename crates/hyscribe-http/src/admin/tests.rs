@@ -3044,6 +3044,31 @@ async fn the_site_health_info_tab() {
     }
 }
 
+/// The info tab's HyScribe section shows the page cache the site runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_health_info_tab_shows_the_page_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, cookies) = logged_in("wordpress", dir.path()).await;
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await).unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = salted(site.with_install(oracle_install())).with_sessions(sessions);
+    let on = hyscribe_config::PageCache {
+        on: true,
+        ttl: 600,
+        max_size: 1 << 20,
+    };
+    let site = Arc::new(
+        site.with_page_cache_in(&dir.path().join("cache"), on)
+            .unwrap(),
+    );
+    let path = "/hs-admin/site-health?tab=debug";
+    let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
+    assert!(
+        page.contains("Page cache time to live (PAGE_CACHE_TTL)"),
+        "{page}"
+    );
+}
+
 mod clean_urls;
 mod comment_saves;
 mod folder;

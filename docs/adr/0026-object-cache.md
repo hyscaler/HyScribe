@@ -1,7 +1,7 @@
 # 0026: The object cache
 
-- Status: Proposed (project decision 2026-12-04: database and disk caching are a priority)
-- Date: 2026-12-04
+- Status: Accepted (2026-12-05)
+- Date: 2026-12-05
 
 ## Context
 

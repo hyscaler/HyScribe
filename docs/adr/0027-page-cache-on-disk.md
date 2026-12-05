@@ -1,7 +1,7 @@
 # 0027: The page cache on disk
 
-- Status: Proposed
-- Date: 2026-12-04
+- Status: Accepted (2026-12-05)
+- Date: 2026-12-05
 
 ## Context
 

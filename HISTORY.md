@@ -2,6 +2,16 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: v0.2.3
+
+- The speed release. An object cache of database reads inside `hyscribe-db` (ADR 0026, accepted): in memory, bounded by `OBJECT_CACHE_SIZE`, forgotten per table at every committed write, a stamp file telling other HyScribe processes of a write, `OBJECT_CACHE_TTL` bounding writes made elsewhere; secrets and a user's role are always read from the database
+- A page cache of visitors' pages on disk in `cache/pages/` (ADR 0027, accepted): a hit is byte for byte the page the same request would get without it, logged in users, commenters, previews, searches and anything but a plain page, posts feed or sitemap are always rendered, every write HyScribe makes empties it, `PAGE_CACHE_TTL` and `PAGE_CACHE_MAX_SIZE` bound it. `hyscribe cache flush` empties both caches, and Site Health reports them
+- Both caches are on when unset in primary mode and off in shadow mode; the test suites run with them on and off, over MariaDB and MySQL
+- mimalloc in secure mode is the allocator of the Linux musl builds (ADR 0028, accepted), so threads no longer queue on musl's allocator lock; the release archive build needs musl's headers
+- A list's post meta and terms are read at once as `update_post_caches()` does, batched reads pass through the object cache, posts and comments sort along their date indexes, and a visitor's main query posts are kept for later reads of them
+- hs-admin's script printer finds what is enqueued and what depends on a handle once, and prints every script that needs a handle
+- Fuzz targets for the page cache's key and entry files; cargo vet audits for mimalloc and libmimalloc-sys
+
 ## 2026-12-04: A declared "GPLv2 or later" is enough to port
 
 - A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)

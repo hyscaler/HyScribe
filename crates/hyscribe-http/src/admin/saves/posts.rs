@@ -773,7 +773,7 @@ async fn set_post_format(write: &mut Write<'_>, id: u64, format: &Value) -> Resu
 }
 
 /// `update_post_meta( $id, $key, $value )` of a value with no slashes.
-pub(super) async fn update_post_meta(
+pub(in crate::admin) async fn update_post_meta(
     write: &mut Write<'_>,
     id: u64,
     key: &str,

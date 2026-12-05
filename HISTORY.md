@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: Site Health checks and the attachment edit screen (issues #4 and #5)
+
+- The five Site Health Ajax checks the dashboard widget sends no longer answer 501. `health-check-site-status-result` keeps the Status tab's counts as the transient PHP keeps; the four checks HyScribe has no test for pass PHP's nonce and capability checks and answer `wp_send_json_error()`. Checked against PHP by `reference/action-checks/golden.sh` and the write golden `admin-ajax-site-status-result`
+- The attachment edit screen is served for an attachment no one else is editing: the view takes the user's edit lock as `wp_set_post_lock()` does and prints the lock field and the taken-over dialog. Checked against PHP by the `a8lockfree` variants of `reference/attachment-edit/golden.sh` and the write golden `media-edit-lock`
+
 ## 2026-12-05: v0.2.2
 
 - The 0.2.2 security release, from `main` on the owner's word. Since 0.2.1: HyScribe serves and is checked against WordPress 7.1.5, with the escaping, parsing, authorization and sanitizing fixes of WordPress 7.1.4 and 7.1.5 ported (advisory GHSA-43p3-9665-7qpx); a password hash whose bcrypt cost is not two digits is rehashed at login; extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow; the comment form greets a logged in user (issue #3)

@@ -764,6 +764,18 @@ fn author_box(site: &dyn AttachmentSite, post: &Post) -> String {
     )
 }
 
+/// `_admin_notice_post_locked()` for a post no one else holds: the hidden
+/// dialog a user who loses the lock sees.
+fn taken_over_dialog(site: &dyn AttachmentSite) -> String {
+    let back = BarSite::admin_url(site, "edit.php?post_type=attachment");
+    let spinner = BarSite::admin_url(site, "images/spinner-2x.gif");
+    format!(
+        "\t<div id=\"post-lock-dialog\" class=\"notification-dialog-wrap hidden\">\n\t<div class=\"notification-dialog-background\"></div>\n\t<div class=\"notification-dialog\">\n\t\t\t<div class=\"post-taken-over\">\n\t\t\t<div class=\"post-locked-avatar\"></div>\n\t\t\t<p class=\"wp-tab-first\" tabindex=\"0\">\n\t\t\t<span class=\"currently-editing\"></span><br />\n\t\t\t<span class=\"locked-saving hidden\"><img src=\"{}\" width=\"16\" height=\"16\" alt=\"\" /> Saving revision&hellip;</span>\n\t\t\t<span class=\"locked-saved hidden\">Your latest changes were saved as a revision.</span>\n\t\t\t</p>\n\t\t\t\t\t\t<p><a class=\"button button-primary wp-tab-last\" href=\"{}\">Media</a></p>\n\t\t</div>\n\t\t\t</div>\n\t</div>\n\t",
+        String::from_utf8_lossy(&esc_url(spinner.as_bytes())),
+        String::from_utf8_lossy(&esc_url(back.as_bytes())),
+    )
+}
+
 /// `_admin_notice_post_locked()` for a lock `holder` has, the user
 /// sent back to `referer` when they came from another screen.
 fn lock_dialog(
@@ -815,8 +827,9 @@ fn lock_dialog(
 }
 
 /// The screen for the attachment `args` names, or PHP's refusals for a
-/// post or page: `None` for what is not ported, which a view that would
-/// write its own edit lock and the block editor's page are.
+/// post or page: `None` for what is not ported, which the block editor's
+/// page is. A view with no one else's lock takes it (`wp_set_post_lock()`),
+/// which the caller writes.
 pub fn attachment_edit(
     site: &dyn AttachmentSite,
     args: &AttachmentArgs,
@@ -865,7 +878,7 @@ pub fn attachment_edit(
         return None;
     }
     let status = post_status(site, &post);
-    let holder = lock_holder(site, &post)?;
+    let holder = lock_holder(site, &post);
     let (view, sample) = attachment_links(site, &post, &status)?;
     let state = State {
         meta,
@@ -886,7 +899,8 @@ struct State {
     size: i64,
     kind: Kind,
     status: String,
-    holder: User,
+    /// Who else holds a fresh lock; none when the view takes it.
+    holder: Option<User>,
     view: String,
     sample: String,
 }
@@ -1183,6 +1197,7 @@ impl Form<'_> {
                     "referredby",
                     String::from_utf8_lossy(&esc_url(referer_url.as_bytes())).into_owned(),
                 ),
+                ("lock", self.active_lock()),
                 ("original", original),
                 ("id", id.to_string()),
                 ("order_nonce", site.nonce("meta-box-order")),
@@ -1226,16 +1241,26 @@ impl Form<'_> {
         (content, played)
     }
 
+    /// The `active_post_lock` field of a view that took the lock.
+    fn active_lock(&self) -> String {
+        if self.state.holder.is_some() {
+            return String::new();
+        }
+        let now = self.site.clock().1;
+        let user = self.site.user_id();
+        format!("<input type=\"hidden\" id=\"active_post_lock\" value=\"{now}:{user}\" />\n\t")
+    }
+
     /// The footer: the lock dialog, the media library's templates for songs
     /// and videos, the backup notice and the list tables' variables; and the
     /// library's script data.
     fn footer(&self, referer: Option<&str>) -> (String, Option<[(&'static str, String); 3]>) {
         let (site, post, state) = (self.site, self.post, self.state);
         let users = Value::String(site.option("user_count").unwrap_or(b"-1".to_vec())).to_int();
-        let mut footer = if users > 1 {
-            lock_dialog(site, post, (&state.holder, &state.view), referer)
-        } else {
-            String::new()
+        let mut footer = match (&state.holder, users > 1) {
+            (Some(holder), true) => lock_dialog(site, post, (holder, &state.view), referer),
+            (None, true) => taken_over_dialog(site),
+            (_, false) => String::new(),
         };
         // `wp_enqueue_media()` for songs and videos, with their featured image.
         let library = state.kind.plays().then(|| {

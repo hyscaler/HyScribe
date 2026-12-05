@@ -77,3 +77,8 @@ ajax-color-scheme-unknown	POST	admin-ajax.php	action=save-user-color-scheme&colo
 ajax-send-password-reset	POST	admin-ajax.php	action=send-password-reset&user_id=801	reset-password-for-801	nonce
 ajax-destroy-sessions	POST	admin-ajax.php	action=destroy-sessions&user_id=801	update-user_801	nonce
 ajax-destroy-sessions-missing	POST	admin-ajax.php	action=destroy-sessions&user_id=999	update-user_999	nonce
+ajax-health-site-status-result	POST	admin-ajax.php	action=health-check-site-status-result&counts[good]=5&counts[recommended]=1&counts[critical]=0	health-check-site-status-result	_wpnonce
+ajax-health-dotorg	POST	admin-ajax.php	action=health-check-dotorg-communication	health-check-site-status	_wpnonce
+ajax-health-background-updates	POST	admin-ajax.php	action=health-check-background-updates	health-check-site-status	_wpnonce
+ajax-health-loopback	POST	admin-ajax.php	action=health-check-loopback-requests	health-check-site-status	_wpnonce
+ajax-health-get-sizes	POST	admin-ajax.php	action=health-check-get-sizes	health-check-site-status-result	_wpnonce

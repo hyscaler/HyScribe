@@ -1,0 +1,7 @@
+# The rows PHP WordPress writes for the action admin-ajax-site-status-result (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-04 17:03:11 to 2026-12-04 17:03:11 UTC.
+# %wp_options:1% is 128.
+wp_options	_transient_health-check-site-status-result	+	autoload	on
+wp_options	_transient_health-check-site-status-result	+	option_id	%wp_options:1%
+wp_options	_transient_health-check-site-status-result	+	option_name	_transient_health-check-site-status-result
+wp_options	_transient_health-check-site-status-result	+	option_value	{"good":"5","recommended":"1","critical":"0"}

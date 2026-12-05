@@ -89,6 +89,8 @@ The Info tab (`site-health?tab=debug`) shows `WP_Debug_Data::debug_data()`'s sec
 
 The Status tab (`site-health`) is PHP's page: the same frame, text, tabs and script data (`SiteHealth`), byte for byte in the goldens of `reference/site-health/golden.sh`. PHP's browser script sorts the `direct` results the page's data carries into the critical, recommended and good lists; HyScribe sends its own six checks in place of PHP's 22, and no `async` test, so no check calls another site. Each result has WordPress's shape (label, status, badge, description, actions, test). The tab is served for the bundled theme only, as the Info tab is, and answers `501` for any other argument.
 
+The Status tab's counts are posted to `admin-ajax` (`health-check-site-status-result`) and kept as the transient the dashboard's widget reads, as PHP keeps them. The four checks HyScribe has no test for (`health-check-dotorg-communication`, `health-check-background-updates`, `health-check-loopback-requests` and `health-check-get-sizes`) are refused with PHP's nonce and capability checks and then answer `wp_send_json_error()`'s `{"success":false}`, as no browser asks for them: the Status tab lists no asynchronous test. A request without a writer, or counts that are not UTF-8, answers `501`.
+
 | Check (`test`) | Counterpart | States |
 | --- | --- | --- |
 | `hyscribe_version`: "Your version of HyScribe (x.y.z)" | `wordpress_version`, without its update check | Always good; it names HyScribe's version and the WordPress version it stands in for, and says updating means replacing the binary |

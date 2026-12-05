@@ -13,9 +13,10 @@
 #   variant<TAB>screen?query<TAB>role<TAB>hex(page)
 # A refusal is kept as 403<TAB>page, a missing post as 404<TAB>page and one in
 # the Trash as 409<TAB>page. Masks
-# and hashes as reference/media/golden.sh. Only locked views are recorded: an
-# unlocked one writes the user's edit lock. Start from a fresh db.sh up, then
-# php.sh up, and take both down after.
+# and hashes as reference/media/golden.sh. The edit lock a view of a post free
+# to edit writes is dropped by the variants (the a8lockfree ones), and its
+# time masked as %now%. Start from a fresh db.sh up, then php.sh up, and take
+# both down after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
@@ -121,6 +122,18 @@ else
   done
   record a8lock 'post.php?post=811&action=edit' contributor
   record a8lock 'post.php?post=803&action=edit' editor
+  for id in 801 802 803 805 807 808 810 811 812 813 815; do
+    record a8lockfree "post.php?post=$id&action=edit" administrator
+  done
+  for role in editor author contributor subscriber; do
+    record a8lockfree 'post.php?post=801&action=edit' "$role"
+  done
+  record a8lockfree 'post.php?post=802&action=edit' author
+  record a8lockfreecount 'post.php?post=801&action=edit' administrator
+  record a8lockfreecount 'post.php?post=802&action=edit' author
+  for variant in a8lockold a8lockself a8lockzero a8lockgone; do
+    record "$variant" 'post.php?post=801&action=edit' administrator
+  done
   record a8lock 'post.php?post=808&action=edit' contributor
   record a8lockcount 'post.php?post=802&action=edit' administrator
   for variant in a8lockcount a8lockref a8lockrefpost a8locklayout a8lockchrome a8locknorich a8lockfirefox \

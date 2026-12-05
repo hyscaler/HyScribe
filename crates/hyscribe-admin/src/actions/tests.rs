@@ -209,6 +209,22 @@ fn golden_request(case: &str, variant: &str) -> (String, Option<String>, bool) {
     (target, data, fields.len() > 6)
 }
 
+/// The Site Health checks that run a test HyScribe does not have: with a valid
+/// nonce, PHP answers the test's result, and HyScribe `wp_send_json_error()`.
+const UNTESTED: [&str; 4] = [
+    "ajax-health-dotorg",
+    "ajax-health-background-updates",
+    "ajax-health-loopback",
+    "ajax-health-get-sizes",
+];
+
+fn is_untested(refusal: &Refusal, status: u16, php: &[u8]) -> bool {
+    refusal.status == 200
+        && status == 200
+        && sent(refusal) == b"{\"success\":false}"
+        && php.starts_with(b"{\"success\":true,\"data\":")
+}
+
 /// Every action of `reference/action-checks/golden.sh`, as each role with
 /// each nonce, is refused as PHP refuses it, and answered 501 where PHP
 /// goes on: to its first write, or to an answer that is not ported.
@@ -217,7 +233,8 @@ fn refusals_match_php() {
     let cases = include_str!("../../../../reference/action-checks/cases.list");
     let golden = include_str!("../../tests/golden/action-checks.tsv");
     let referer = b"http://127.0.0.1:8081/wp-admin/edit.php?paged=2&updated=1";
-    let (mut refused, mut accepted, mut failures) = (0, 0, Vec::new());
+    let (mut refused, mut accepted, mut untested) = (0, 0, 0);
+    let mut failures = Vec::new();
     for row in golden.lines() {
         let [who, name, variant, status, body] = row.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{row}");
@@ -234,6 +251,10 @@ fn refusals_match_php() {
         let php = hyscribe_testkit::unhex(body);
         match ours {
             Err(refusal) if refusal.status == status && sent(&refusal) == php => refused += 1,
+            // PHP runs a check HyScribe has no test for, which answers an error.
+            Err(refusal) if UNTESTED.contains(&name) && is_untested(&refusal, status, &php) => {
+                untested += 1;
+            }
             Ok(()) if !is_refusal(status, &php) => accepted += 1,
             ours => failures.push(format!(
                 "{what}: {ours:?}\n  php: {status} {}",
@@ -243,6 +264,8 @@ fn refusals_match_php() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(refused > 0 && accepted > 0);
+    // Each of the four, as the administrator with a valid nonce.
+    assert_eq!(untested, UNTESTED.len());
 }
 
 /// The checks' outcome: none for a request that is not an action, the

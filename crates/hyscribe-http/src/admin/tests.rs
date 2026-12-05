@@ -3045,3 +3045,148 @@ mod folder;
 mod list_search;
 mod passwords;
 mod revisions;
+
+/// The attachment edit screen of a post nobody else is editing takes the
+/// user's edit lock in primary mode and answers 501 in shadow mode, which
+/// writes nothing; another user's fresh lock stays, with the dialog.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attachment_edit_screen_takes_the_lock() {
+    use hyscribe_db::Meta;
+    use sqlx::{Connection as _, Executor as _};
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let content = include_str!("../../../../reference/attachment-edit/content.sql");
+    let content = content.split("-- cleanup").next().unwrap().to_string();
+    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(content)))
+        .await
+        .unwrap();
+    let held = format!("{}:2", crate::now() + 100);
+    let held = format!(
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (803, '_edit_lock', '{held}')"
+    );
+    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(held)))
+        .await
+        .unwrap();
+    let open = async || {
+        let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+        writer.unwrap()
+    };
+    let writer = open().await.unwrap();
+    let lock = async |id: u64| {
+        let mut write = writer.begin().await.unwrap();
+        let lock = write
+            .meta_value(Meta::Post, id, "_edit_lock")
+            .await
+            .unwrap();
+        lock.map(|lock| String::from_utf8(lock).unwrap())
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (shadow, cookies) = logged_in(&db.name, dir.path()).await;
+    let view = |id: u64| format!("/hs-admin/post?post={id}&action=edit");
+    let host = "127.0.0.1:8081";
+    let shut = get(&shadow, &view(801), host, &cookies).await;
+    assert_eq!(shut.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(lock(801).await, None);
+    let site = Arc::try_unwrap(shadow).ok().unwrap();
+    let site = Arc::new(site.with_writer(open().await));
+    let page = page_of(get(&site, &view(801), host, &cookies).await).await;
+    assert!(page.contains("id=\"active_post_lock\" value=\""));
+    let stored = lock(801).await.unwrap();
+    assert!(stored.ends_with(":1"), "{stored}");
+    assert!(page.contains(&format!("id=\"active_post_lock\" value=\"{stored}\"")));
+    // Another user's fresh lock is not taken over.
+    let before = lock(803).await;
+    let page = page_of(get(&site, &view(803), host, &cookies).await).await;
+    assert!(!page.contains("id=\"active_post_lock\""));
+    assert_eq!(lock(803).await, before);
+    // A screen that is not served, or not an attachment's, writes no lock.
+    let response = get(&site, &view(9999), host, &cookies).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(lock(9999).await, None);
+    let response = get(&site, "/hs-admin/post?post=-5&action=edit", host, &cookies).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // A post's lock is the block editor's to take.
+    let before = lock(1).await;
+    let response = get(&site, &view(1), host, &cookies).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(lock(1).await, before);
+    // Nor does an attachment in the Trash.
+    let trashed = "UPDATE wp_posts SET post_status = 'trash' WHERE ID = 805";
+    conn.execute(sqlx::raw_sql(trashed)).await.unwrap();
+    let response = get(&site, &view(805), host, &cookies).await;
+    assert_ne!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(lock(805).await, None);
+}
+
+/// The Site Health checks over `admin-ajax.php`: the Status tab's counts
+/// are kept as the transient the dashboard reads, the checks HyScribe has
+/// no test for answer an error, and counts that PHP would repair are 501.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_health_checks_answer_over_ajax() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let result = session_nonce(&site, &cookies, "health-check-site-status-result").await;
+    let status = session_nonce(&site, &cookies, "health-check-site-status").await;
+    let open = async || {
+        let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary).await;
+        writer.unwrap()
+    };
+    let writer = open().await.unwrap();
+    let site = Arc::try_unwrap(site).ok().unwrap();
+    let site = Arc::new(site.with_writer(open().await));
+    let ajax = async |body: String| {
+        let form = Some(("application/x-www-form-urlencoded", body.as_str()));
+        let response = send(&site, "POST", "/hs-admin/admin-ajax", &cookies, form).await;
+        (response.status(), page_of(response).await)
+    };
+    let counts = "counts[good]=5&counts[recommended]=1&counts[critical]=0";
+    let sent = ajax(format!(
+        "action=health-check-site-status-result&_wpnonce={result}&{counts}"
+    ));
+    assert_eq!(sent.await, (StatusCode::OK, "{\"success\":true}".into()));
+    let mut write = writer.begin().await.unwrap();
+    let kept = write
+        .option_value("_transient_health-check-site-status-result")
+        .await;
+    let kept = kept.unwrap().unwrap();
+    assert_eq!(kept, br#"{"good":"5","recommended":"1","critical":"0"}"#);
+    drop(write);
+    for (action, nonce) in [
+        ("health-check-dotorg-communication", &status),
+        ("health-check-background-updates", &status),
+        ("health-check-loopback-requests", &status),
+        ("health-check-get-sizes", &result),
+    ] {
+        let sent = ajax(format!("action={action}&_wpnonce={nonce}")).await;
+        assert_eq!(
+            sent,
+            (StatusCode::OK, "{\"success\":false}".into()),
+            "{action}"
+        );
+        let sent = ajax(format!("action={action}&_wpnonce=0123456789")).await;
+        assert_eq!(sent, (StatusCode::FORBIDDEN, "-1".into()), "{action}");
+    }
+    let bad = format!("action=health-check-site-status-result&_wpnonce={result}&counts=%FF");
+    assert_eq!(ajax(bad).await.0, StatusCode::NOT_IMPLEMENTED);
+}

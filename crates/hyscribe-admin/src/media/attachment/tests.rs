@@ -104,6 +104,8 @@ fn compare(golden: &str, ttd: bool) -> (Vec<String>, usize) {
             continue;
         }
         let php = String::from_utf8(unhex(f[3])).unwrap();
+        // The time the view took the lock at, as the test clock has it.
+        let php = php.replace("%now%", "1794500000");
         let php = if php.starts_with("40") {
             php
         } else {
@@ -134,7 +136,7 @@ fn pages_are_php_s() {
         "{}",
         failures[..failures.len().min(3)].join("\n")
     );
-    assert_eq!(pages, 87);
+    assert_eq!(pages, 109);
 }
 
 /// Every page of `reference/attachment-edit/golden.sh` over the Theme Test
@@ -165,17 +167,12 @@ fn other_arguments_are_not_ported() {
     }
 }
 
-/// Where PHP writes the user's own edit lock, or the screen does not port
-/// the attachment's state, nothing is answered.
+/// Where the screen does not port the attachment's state, nothing is answered.
 #[test]
 fn unported_states_answer_nothing() {
     for (variant, post) in [
         ("a8lock", "0"),
         ("a8lock", "1"),
-        ("a8lockold", "801"),
-        ("a8lockself", "801"),
-        ("a8lockzero", "801"),
-        ("a8lockgone", "801"),
         ("a8lock", "901"),
         ("a8lock", "903"),
         ("a8lock", "904"),

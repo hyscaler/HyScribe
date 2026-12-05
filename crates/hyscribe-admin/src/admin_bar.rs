@@ -7,6 +7,7 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, str_contains, wp_strip_all_tags};
 use hyscribe_render::number_format;
+use hyscribe_render::site::ClassicBar;
 
 pub use crate::look::bar_style;
 use crate::menu::MenuUser;
@@ -331,9 +332,11 @@ impl Bar {
     }
 
     /// `wp_admin_bar_site_menu()`: the site's name, with its icon if it has
-    /// one, and Visit Site; on the `front` end the Dashboard, Themes and
-    /// Plugins for who may reach them.
-    fn site_menu(&mut self, site: &dyn BarSite, front: bool) {
+    /// one, and Visit Site; on the front end the Dashboard, Themes and
+    /// Plugins for who may reach them, and a classic theme's widgets,
+    /// menus, background and header.
+    fn site_menu(&mut self, site: &dyn BarSite, screen: Screen) {
+        let front = !matches!(screen, Screen::Admin);
         let mut blogname = site.blogname();
         if hyscribe_phpser::is_empty_string(blogname.as_bytes()) {
             // `get_home_url()`, which has no trailing slash.
@@ -401,6 +404,11 @@ impl Bar {
                     Meta::default(),
                 );
             }
+            if let Screen::Classic(theme) = screen
+                && site.can("edit_theme_options")
+            {
+                self.appearance_items(site, theme);
+            }
             if site.can("activate_plugins") {
                 let plugins = site.admin_url("plugins.php");
                 self.add(
@@ -412,6 +420,65 @@ impl Bar {
                 );
             }
         }
+    }
+
+    /// The rest of `wp_admin_bar_appearance_menu()`, for a user who may edit
+    /// the theme's options: what the classic theme supports.
+    fn appearance_items(&mut self, site: &dyn BarSite, theme: &ClassicBar) {
+        let items = [
+            (theme.widgets, "widgets", "Widgets", "widgets.php", ""),
+            (
+                theme.menus || theme.widgets,
+                "menus",
+                "Menus",
+                "nav-menus.php",
+                "",
+            ),
+            (
+                theme.background,
+                "background",
+                "Background",
+                "themes.php?page=custom-background",
+                "hide-if-customize",
+            ),
+            (
+                theme.header,
+                "header",
+                "Header",
+                "themes.php?page=custom-header",
+                "hide-if-customize",
+            ),
+        ];
+        for (supported, id, title, path, class) in items {
+            if supported {
+                let meta = Meta {
+                    class: class.into(),
+                    ..Meta::default()
+                };
+                let href = site.admin_url(path);
+                self.add(id, "appearance", title.into(), href, meta);
+            }
+        }
+    }
+
+    /// `wp_admin_bar_customize_menu()`, for a classic theme and a user who
+    /// may customize: the Customizer on the page at `address`.
+    fn customize_menu(&mut self, site: &dyn BarSite, address: &str) {
+        let url = format!(
+            "customize.php?url={}",
+            String::from_utf8_lossy(&hyscribe_phpser::urlencode(address.as_bytes()))
+        );
+        let meta = Meta {
+            class: "hide-if-no-customize".into(),
+            ..Meta::default()
+        };
+        self.add(
+            "customize",
+            "",
+            "Customize".into(),
+            site.admin_url(&url),
+            meta,
+        );
     }
 
     /// `wp_admin_bar_command_palette_menu()`, its shortcut as `browser`'s
@@ -548,12 +615,18 @@ impl Bar {
         self.add("hyscribe", "", mark, site.admin_url(""), Meta::default());
     }
 
-    /// `WP_Admin_Bar::render()`, for `browser`.
-    fn render(mut self, browser: &Browser) -> String {
+    /// `WP_Admin_Bar::render()`, for `browser`, with a link to skip it when
+    /// the page did not open its body with `wp_body_open()`.
+    fn render(mut self, browser: &Browser, skip_link: bool) -> String {
         let root = self.bind();
         let mobile = if browser.is_mobile() { " mobile" } else { "" };
+        let skip = if skip_link {
+            "\t\t\t\t\t\t\t<a class=\"screen-reader-shortcut\" href=\"#wp-toolbar\" tabindex=\"1\">Skip to toolbar</a>\n"
+        } else {
+            ""
+        };
         let mut out = format!(
-            "<div id=\"wpadminbar\" class=\"nojq nojs{mobile}\">\n\t\t\t\t\t\t<div class=\"quicklinks\" id=\"wp-toolbar\" role=\"navigation\" aria-label=\"Toolbar\">\n\t\t\t\t",
+            "<div id=\"wpadminbar\" class=\"nojq nojs{mobile}\">\n{skip}\t\t\t\t\t\t<div class=\"quicklinks\" id=\"wp-toolbar\" role=\"navigation\" aria-label=\"Toolbar\">\n\t\t\t\t",
         );
         for group in self
             .nodes
@@ -586,7 +659,7 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str
     let toggle = format!("{ICON}<span class=\"screen-reader-text\">Menu</span>");
     bar.add("menu-toggle", "", toggle, "#".into(), Meta::default());
     bar.hyscribe_item(site);
-    bar.site_menu(site, false);
+    bar.site_menu(site, Screen::Admin);
     bar.command_palette_menu(browser);
     bar.comments_menu(site);
     bar.new_content_menu(site);
@@ -597,33 +670,68 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str
     // wp_admin_bar_add_secondary_groups().
     bar.add_group("top-secondary", "", "ab-top-secondary");
     bar.my_account_item(site);
-    bar.render(browser)
+    bar.render(browser, false)
 }
 
-/// What a front end page of a block theme adds to its toolbar.
+/// The theme a front end page is rendered from.
+pub enum PageTheme<'a> {
+    /// A block theme: `$_wp_current_template_id`, the block template the
+    /// page was rendered from, as `theme//slug`.
+    Block(&'a str),
+    /// A classic theme, with what it supports and the page's address
+    /// (`( is_ssl() ? 'https://' : 'http://' ) . $_SERVER['HTTP_HOST'] .
+    /// $_SERVER['REQUEST_URI']`), which the Customizer opens.
+    Classic(&'a ClassicBar, &'a str),
+}
+
+/// Where a toolbar is shown, which decides what its site menu has.
+#[derive(Clone, Copy)]
+enum Screen<'a> {
+    Admin,
+    Block,
+    Classic(&'a ClassicBar),
+}
+
+/// What a front end page adds to its toolbar.
 pub struct FrontPage<'a> {
-    /// `$_wp_current_template_id`: the block template the page was rendered
-    /// from, as `theme//slug`.
-    pub template: &'a str,
+    /// The theme the page is rendered from.
+    pub theme: PageTheme<'a>,
     /// `wp_admin_bar_edit_menu()`'s item for the queried object, if the
     /// user may edit it: its label and its edit screen's link.
     pub edit: Option<(&'a str, String)>,
 }
 
-/// The toolbar of a front end page of a block theme, for `browser`.
+/// `wp_customize_support_script()`: it prints before the toolbar of a page
+/// where the Customizer is offered, on a site where the admin is on the
+/// home's host.
+const CUSTOMIZE_SCRIPT: &str = "<script>\n\t\t(function() {\n\t\t\tvar request, b = document.body, c = 'className', cs = 'customize-support', rcs = new RegExp('(^|\\\\s+)(no-)?'+cs+'(\\\\s+|$)');\n\n\t\t\t\trequest = true;\n\t\n\t\t\tb[c] = b[c].replace( rcs, ' ' );\n\t\t\t// The customizer requires postMessage and CORS (if the site is cross domain).\n\t\t\tb[c] += ( window.postMessage && request ? ' ' : ' no-' ) + cs;\n\t\t}());\n\t\n//# sourceURL=wp_customize_support_script\n</script>\n";
+
+/// The toolbar of a front end page, for `browser`, as it prints in the
+/// page: after its indent, without the line break that ends it, and for a
+/// classic theme after the Customizer's script.
 pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> String {
     let mut bar = Bar::default();
+    let screen = match &page.theme {
+        PageTheme::Block(_) => Screen::Block,
+        PageTheme::Classic(theme, _) => Screen::Classic(theme),
+    };
     bar.my_account_menu(site);
     bar.hyscribe_item(site);
-    bar.site_menu(site, true);
+    bar.site_menu(site, screen);
     // wp_admin_bar_edit_site_menu().
-    if site.can("edit_theme_options") {
-        let path = format!(
-            "site-editor.php?postType=wp_template&postId={}&canvas=edit",
-            page.template
-        );
+    if let PageTheme::Block(template) = &page.theme
+        && site.can("edit_theme_options")
+    {
+        let path = format!("site-editor.php?postType=wp_template&postId={template}&canvas=edit");
         let href = site.admin_url(&path);
         bar.add("site-editor", "", "Edit Site".into(), href, Meta::default());
+    }
+    let mut script = "";
+    if let PageTheme::Classic(_, address) = &page.theme
+        && site.can("customize")
+    {
+        bar.customize_menu(site, address);
+        script = CUSTOMIZE_SCRIPT;
     }
     bar.comments_menu(site);
     bar.new_content_menu(site);
@@ -633,7 +741,10 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
     bar.add_group("top-secondary", "", "ab-top-secondary");
     bar.my_account_item(site);
     bar.search_menu(site);
-    bar.render(browser)
+    let skip = matches!(screen, Screen::Classic(theme) if !theme.body_opened);
+    let rendered = bar.render(browser, skip);
+    let rendered = rendered.strip_suffix('\n').unwrap_or(&rendered);
+    format!("{script}\t\t{rendered}")
 }
 
 #[cfg(test)]

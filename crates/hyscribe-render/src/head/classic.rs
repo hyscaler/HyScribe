@@ -5,9 +5,10 @@
 //! they answer, and WordPress 6.9's template
 //! output buffer, which loads block assets on demand and moves the global
 //! styles and the styles enqueued after the head into it once the page is
-//! done (`wp_hoist_late_printed_styles()`). Not ported yet: the late core
-//! block styles, which no template tag served enqueues yet, font faces, a
-//! site icon, a `custom_css` post's styles and the admin bar.
+//! done (`wp_hoist_late_printed_styles()`), and the toolbar of a user who
+//! shows it. Not ported yet: the late core block styles, which no template
+//! tag served enqueues yet, font faces, a site icon and a `custom_css`
+//! post's styles.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -17,9 +18,9 @@ use hyscribe_theme_json::GlobalStyles;
 use super::footer::{footer_actions, footer_scripts, siteurl};
 use super::{
     AUTO_SIZES_CSS, Assets, COMMON_CSS, COMMON_SRC, DocumentTitle, EMOJI_CSS, Head, Style,
-    normalize_relative_css_links, style_text,
+    normalize_relative_css_links, style_text, toolbar_styles,
 };
-use crate::site::{Request, Site};
+use crate::site::{ClassicBar, Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
 
@@ -127,6 +128,9 @@ pub struct ClassicPage<'a> {
     pub enqueued: &'a Mutex<Enqueued>,
     /// Where the head leaves the global styles to hoist: unique to the page.
     pub hole: &'a str,
+    /// Whether the template has called `wp_body_open()`, where the toolbar
+    /// rendered if the user shows it.
+    pub body_opened: bool,
 }
 
 impl ClassicPage<'_> {
@@ -202,11 +206,17 @@ impl ClassicPage<'_> {
         } else {
             &["wp-block-library", "wp-block-styles-placeholder"]
         };
-        let core = vec![
+        let mut core = Vec::new();
+        // `wp_enqueue_admin_bar_bump_styles()` and
+        // `wp_enqueue_admin_bar_header_styles()`, which core adds first.
+        if self.site.viewer().toolbar {
+            core.push(enqueue(&["dashicons", "admin-bar"]));
+        }
+        core.extend([
             enqueue(&["wp-emoji-styles"]),
             enqueue(library),
             enqueue(&["wp-global-styles-placeholder"]),
-        ];
+        ]);
         do_action_printing("wp_enqueue_scripts", &[], core)
     }
 
@@ -231,6 +241,15 @@ impl ClassicPage<'_> {
             Queued::Core("wp-emoji-styles") => {
                 Style::inline("wp-emoji-styles", EMOJI_CSS).print("")
             }
+            Queued::Core(handle @ ("dashicons" | "admin-bar")) => {
+                let [dashicons, admin_bar] = toolbar_styles(self.site);
+                let style = if *handle == "dashicons" {
+                    dashicons
+                } else {
+                    admin_bar
+                };
+                style.print(&siteurl(self.site))
+            }
             Queued::Core("wp-block-library") => block_library(),
             Queued::Core("classic-theme-styles") => Style {
                 inlined_src: Some(CLASSIC_SRC.into()),
@@ -250,13 +269,21 @@ impl ClassicPage<'_> {
     pub fn wp_footer(&self) -> Vec<u8> {
         let siteurl = siteurl(self.site);
         let assets = Assets::default();
-        let core = vec![
+        let mut core = vec![
             Core::at(10, || footer_actions(self.site, &siteurl, &assets)),
             Core::at(20, || {
                 self.capture();
                 footer_scripts(self.site, &assets)
             }),
         ];
+        // `wp_admin_bar_render()`, for a template that never called
+        // `wp_body_open()`.
+        if !self.body_opened {
+            let bar = ClassicBar::of(self.supports);
+            core.push(Core::at(1000, move || {
+                self.site.toolbar(self.request, &bar).into_bytes()
+            }));
+        }
         do_action_printing("wp_footer", &[], core)
     }
 

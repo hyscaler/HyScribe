@@ -64,6 +64,15 @@ pub(crate) async fn page_of(
     site: &Arc<Site>,
     path: &str,
 ) -> Option<(Request, Vec<String>, hyscribe_render::head::DocumentTitle)> {
+    page_as(site, path, None).await
+}
+
+/// [`page_of`] for a logged in user, who sees private posts.
+pub(crate) async fn page_as(
+    site: &Arc<Site>,
+    path: &str,
+    viewer: Option<&Arc<crate::viewer::Viewer>>,
+) -> Option<(Request, Vec<String>, hyscribe_render::head::DocumentTitle)> {
     let uri: Uri = path.parse().unwrap();
     let Query(mut query) = Query::<HashMap<String, String>>::try_from_uri(&uri).unwrap_or_default();
     // As the front end, a search given as an array is an empty search.
@@ -77,7 +86,7 @@ pub(crate) async fn page_of(
         return None;
     }
     let (asked, query) = pretty_request(site, uri.clone(), query).await.unwrap();
-    let Ok((Outcome::Page(page), _)) = outcome(site, (&asked, &uri), &query, None).await else {
+    let Ok((Outcome::Page(page), _)) = outcome(site, (&asked, &uri), &query, viewer).await else {
         return None;
     };
     // The query vars and the request as the front end sets them.

@@ -604,6 +604,21 @@ fn comments_template_needs_the_theme_s_file() {
     assert_eq!(comments(vec![locked], true), Err(Unserved));
 }
 
+/// `wp_body_open()` prints nothing of its own for a site with no toolbar,
+/// and from then on the page has opened its body.
+#[test]
+fn wp_body_open_opens_the_body() {
+    let site = Fixture::default();
+    let (before, printed, after) =
+        on_page(&site, Vec::new(), (&|_| false, false), |page, scope| {
+            let before = page.body_opened();
+            let printed = page.print(scope, ("wp_body_open", &[]));
+            (before, printed, page.body_opened())
+        });
+    assert_eq!((before, after), (false, true));
+    assert_eq!(printed, Ok(Vec::new()));
+}
+
 /// `wp_print_inline_script_tag()`: the script types served, each kind of
 /// attribute, and `<script` escaped only where it would open or close a tag.
 #[test]

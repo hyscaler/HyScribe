@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The toolbar of a front end page of a block theme, for a logged in user
-//! who shows it (`wp_admin_bar_render()` on `wp_body_open`).
+//! The toolbar of a front end page, for a logged in user who shows it
+//! (`wp_admin_bar_render()` on `wp_body_open`, or on `wp_footer` for a
+//! classic theme's template that never calls it).
 
-use hyscribe_admin::admin_bar::{Browser, FrontPage, front_bar};
+use hyscribe_admin::admin_bar::{Browser, FrontPage, PageTheme, front_bar};
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_db::DbError;
-use hyscribe_render::site::{Archive, Request, Taxonomy};
+use hyscribe_render::site::{Archive, ClassicBar, Request, Taxonomy};
 use tokio::runtime::Handle;
 
 use super::Admin;
@@ -23,13 +24,45 @@ pub(crate) fn toolbar(
     request: &Request,
     template: &str,
 ) -> Result<String, DbError> {
+    on_page(site, viewer, request, PageTheme::Block(template))
+}
+
+/// The toolbar for `viewer` on the page of `request` that a classic theme
+/// with `theme` renders.
+pub(crate) fn classic(
+    site: &Site,
+    viewer: &Viewer,
+    request: &Request,
+    theme: &ClassicBar,
+) -> Result<String, DbError> {
+    // `$_SERVER['HTTP_HOST']` is the home URL's, as the extensions see it.
+    let scheme = if crate::login::is_ssl(site) {
+        "https"
+    } else {
+        "http"
+    };
+    let host = hyscribe_render::link::host(site.home.as_bytes());
+    let address = format!(
+        "{scheme}://{}{}",
+        String::from_utf8_lossy(&host),
+        String::from_utf8_lossy(&request.uri)
+    );
+    on_page(site, viewer, request, PageTheme::Classic(theme, &address))
+}
+
+fn on_page(
+    site: &Site,
+    viewer: &Viewer,
+    request: &Request,
+    theme: PageTheme<'_>,
+) -> Result<String, DbError> {
     let mut reads = LoginReads::new(site, Handle::current(), now());
     reads.act_as(viewer.seen.user, viewer.token.clone());
     let user = reads.reads.wait(site.db.user(viewer.seen.user));
     let admin = Admin::reading(&reads, site, user.unwrap_or_default());
     let edit = edit_item(&admin, request);
     let page = FrontPage {
-        template,
+        theme,
         edit: edit.as_ref().map(|(title, href)| (*title, href.clone())),
     };
     let (user_agent, mobile_hint) = &viewer.browser;

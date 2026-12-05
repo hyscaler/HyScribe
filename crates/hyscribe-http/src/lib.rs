@@ -1857,7 +1857,7 @@ fn render_page(
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
     reads.read_as(viewer.clone());
     // is_admin_bar_showing(), which an embed never shows; a classic theme's
-    // toolbar is not served (docs/operators/not-supported.md).
+    // page reads it from the viewer.
     let toolbar = viewer
         .clone()
         .filter(|viewer| viewer.toolbar && !request.embed);
@@ -1913,9 +1913,7 @@ fn render_page(
         let built = toolbar.map(|viewer| admin::toolbar::toolbar(site, &viewer, request, &id));
         let built = built.transpose();
         let shown = built.as_ref().ok().and_then(Option::as_ref);
-        let bar = shown.map_or_else(String::new, |bar| {
-            format!("\t\t{}", bar.strip_suffix('\n').unwrap_or(bar))
-        });
+        let bar = shown.cloned().unwrap_or_default();
         // A failed read of the toolbar fails the page, as any other.
         extensions_read = extensions_read.and(built.map(drop));
         layout(

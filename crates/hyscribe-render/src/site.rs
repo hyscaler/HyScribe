@@ -11,6 +11,36 @@ use hyscribe_phpser::Value;
 use crate::head::classic::Link;
 pub use crate::outbound::{EmbedHosts, Get, Hooks, NavMenuItem, Response};
 
+/// What a classic theme decides of its toolbar: the features its setup
+/// added, and whether its template opened the body with `wp_body_open()`
+/// before the toolbar rendered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClassicBar {
+    /// `current_theme_supports( 'widgets' )`.
+    pub widgets: bool,
+    /// `current_theme_supports( 'menus' )`.
+    pub menus: bool,
+    /// `current_theme_supports( 'custom-background' )`.
+    pub background: bool,
+    /// `current_theme_supports( 'custom-header' )`.
+    pub header: bool,
+    /// `did_action( 'wp_body_open' )`.
+    pub body_opened: bool,
+}
+
+impl ClassicBar {
+    /// What a theme with `supports` decides, before `wp_body_open()` ran.
+    pub fn of(supports: &dyn Fn(&str) -> bool) -> ClassicBar {
+        ClassicBar {
+            widgets: supports("widgets"),
+            menus: supports("menus"),
+            background: supports("custom-background"),
+            header: supports("custom-header"),
+            body_opened: false,
+        }
+    }
+}
+
 /// The site's data, as blocks read it while rendering.
 pub trait Site {
     /// `get_option( $name )` as stored, `None` when the option is missing.
@@ -36,6 +66,13 @@ pub trait Site {
     /// The CSS of the toolbar's HyScribe item (ADR 0008), which follows the
     /// `admin-bar` stylesheet.
     fn toolbar_style(&self) -> String {
+        String::new()
+    }
+
+    /// The toolbar `wp_admin_bar_render()` prints on a classic theme's page
+    /// for the logged in user, with the markup before it, or nothing when the
+    /// page shows none.
+    fn toolbar(&self, _request: &Request, _theme: &ClassicBar) -> String {
         String::new()
     }
 

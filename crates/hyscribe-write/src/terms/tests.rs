@@ -618,3 +618,52 @@ async fn every_failed_statement_fails_the_action() {
     })
     .await;
 }
+
+/// Records the `deleted_option` actions, with the option's name.
+#[derive(Default)]
+struct Deletions(std::sync::Mutex<Vec<String>>);
+
+impl hyscribe_model::hooks::Dispatch for Deletions {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "deleted_option"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, hook: &str, args: &[hyscribe_phpser::Value]) {
+        let name = args.first().map(|name| name.to_php_string());
+        let name = String::from_utf8_lossy(&name.unwrap_or_default()).into_owned();
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push(format!("{hook} {name}"));
+    }
+}
+
+/// A hierarchical taxonomy's `_children` option, deleted when it was there,
+/// is told to the callbacks on `deleted_option`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_children_option_is_told() {
+    let seen = std::sync::Arc::new(Deletions::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    rolled_back(async |write| {
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            let parent = category(write, b"A parent", 0).await.term_id;
+            let told = |seen: &Deletions| seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            category(write, b"A child", parent).await;
+            category(write, b"Another child", parent).await;
+            let told = told(&seen);
+            assert!(
+                told.contains(&"deleted_option category_children".to_string()),
+                "{told:?}"
+            );
+        })
+        .await;
+    })
+    .await;
+}

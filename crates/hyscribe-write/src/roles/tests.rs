@@ -205,3 +205,19 @@ async fn roles_return_each_database_error() {
     })
     .await;
 }
+
+/// A synced capability takes its own value from the other role, not
+/// another capability's, and a capability the other lacks is kept.
+#[tokio::test]
+async fn syncs_each_capability_to_its_own_value() {
+    rolled_back(async |write| {
+        let target = caps(&[("a", true), ("b", true), ("c", false)]);
+        add_role(write, "target", "Target", &target).await.unwrap();
+        let source = caps(&[("a", false), ("b", true), ("d", true)]);
+        add_role(write, "source", "Source", &source).await.unwrap();
+        assert!(sync_role(write, "target", "source").await.unwrap());
+        let synced = caps(&[("a", false), ("b", true), ("c", false)]);
+        assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
+    })
+    .await;
+}

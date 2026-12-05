@@ -1083,6 +1083,24 @@ async fn attachments_keep_their_old_slugs_while_they_inherit() {
     );
 }
 
+/// An attachment keeps no revisions when it is updated, as it supports none.
+#[tokio::test]
+async fn an_updated_attachment_has_no_revisions() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let revisions = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+        wp_update_post(w, ctx, id, &|args| args.title = b"A renamed file".to_vec()).await?;
+        Ok(w.revision_ids(id).await?)
+    })
+    .await;
+    assert_eq!(revisions.unwrap(), Vec::<u64>::new());
+}
+
 /// What no ported function takes, a post of a type other than the ported
 /// ones, is refused by each of them.
 #[tokio::test]

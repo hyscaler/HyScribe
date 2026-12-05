@@ -255,31 +255,19 @@ fn filter_grants_come_from_others_or_the_user() {
     let own = br#"a:3:{s:14:"resume_plugins";b:1;s:13:"resume_themes";b:1;s:23:"view_site_health_checks";b:1;}"#;
     data.users.push((90_001, own.to_vec()));
     let direct = User::load(&data, "wp_", 90_001);
-    for cap in [
-        "resume_plugins",
-        "resume_themes",
-        "view_site_health_checks",
-    ] {
+    for cap in ["resume_plugins", "resume_themes", "view_site_health_checks"] {
         assert!(direct.has_cap(&data, cap, &[]), "{cap}");
     }
     let none = br#"a:1:{s:5:"xyzzy";b:1;}"#;
     data.users.push((90_002, none.to_vec()));
     let bare = User::load(&data, "wp_", 90_002);
-    for cap in [
-        "resume_plugins",
-        "resume_themes",
-        "view_site_health_checks",
-    ] {
+    for cap in ["resume_plugins", "resume_themes", "view_site_health_checks"] {
         assert!(!bare.has_cap(&data, cap, &[]), "{cap}");
     }
     let given = br#"a:3:{s:16:"activate_plugins";b:1;s:13:"switch_themes";b:1;s:15:"install_plugins";b:1;}"#;
     data.users.push((90_003, given.to_vec()));
     let derived = User::load(&data, "wp_", 90_003);
-    for cap in [
-        "resume_plugins",
-        "resume_themes",
-        "view_site_health_checks",
-    ] {
+    for cap in ["resume_plugins", "resume_themes", "view_site_health_checks"] {
         assert!(derived.has_cap(&data, cap, &[]), "{cap}");
     }
 }

@@ -492,3 +492,30 @@ fn sizes_are_constrained_for_the_editor() {
     assert_eq!(constrained("1536x1536"), (1536, 768));
     assert_eq!(constrained("full"), (2000, 1000));
 }
+
+/// An extension's image tag is the image tag of the loop's defaults, with
+/// the attributes it gives.
+#[test]
+fn an_extension_s_image_tag_is_the_default_tag() {
+    let mut site = site(vec![("medium_size_w", "300"), ("medium_size_h", "300")]);
+    site.posts = vec![attachment(20, "image/jpeg", "")];
+    let stored = r#"{"file":"2020/a.jpg","width":1000,"height":500,"sizes":{"medium":{"file":"a-300x150.jpg","width":300,"height":150,"mime-type":"image/jpeg"}}}"#;
+    site.meta = vec![
+        (20, "_wp_attached_file", b"2020/a.jpg".to_vec()),
+        (20, "_wp_attachment_metadata", meta(stored)),
+    ];
+    let attr = [("class", b"mine".to_vec())];
+    let tag = attachment_image_tag(&site, 20, Size::Named("medium"), &attr);
+    let html = String::from_utf8(tag.clone()).unwrap();
+    assert!(html.starts_with("<img width=\"300\" height=\"150\" src="), "{html}");
+    assert!(html.contains("class=\"mine\""), "{html}");
+    let same = wp_get_attachment_image(
+        &site,
+        &Loading::default(),
+        20,
+        "medium",
+        &attr,
+        &ImageOptions::default(),
+    );
+    assert_eq!(tag, same);
+}

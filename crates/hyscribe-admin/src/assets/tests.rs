@@ -289,3 +289,24 @@ fn helpers_answer_over_the_screen_s_queues() {
     assert_eq!(assets.is(true, "jquery", "done"), Some(true));
     assert_eq!(assets.is(true, "jquery", "printed"), Some(true));
 }
+
+/// A status answers for the handle asked: a script is enqueued when it is
+/// queued or a dependency of one that is, and a handle that is in none of
+/// the lists is in none of them.
+#[test]
+fn a_status_is_the_handle_s_own() {
+    let mut assets = Assets::new(false);
+    assets.register_script("dep", "d.js", &[], "1");
+    assets.register_script("top", "t.js", &["dep".to_string()], "1");
+    assets.enqueue_script("top");
+    assert_eq!(assets.is(true, "top", "enqueued"), Some(true));
+    assert_eq!(assets.is(true, "dep", "enqueued"), Some(true));
+    assert_eq!(assets.is(true, "absent", "enqueued"), Some(false));
+    assert_eq!(assets.is(true, "absent", "queue"), Some(false));
+    assets.scripts.all_deps(&["top".to_string()], false, None);
+    assert_eq!(assets.is(true, "dep", "to_do"), Some(true));
+    assert_eq!(assets.is(true, "absent", "to_do"), Some(false));
+    assets.scripts_done(&["top".to_string()]);
+    assert_eq!(assets.is(true, "top", "done"), Some(true));
+    assert_eq!(assets.is(true, "absent", "done"), Some(false));
+}

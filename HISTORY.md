@@ -8,8 +8,6 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The comment form is built from the arguments' array as `comment_form()` builds it and fires WordPress's hooks under their names and argument order: `comment_form_defaults`, `comment_form_default_fields`, `comment_form_fields`, `comment_form_field_{$name}`, `comment_form_logged_in`, `comment_form_before`, `comment_form_top`, `comment_form_before_fields`, `comment_form_after_fields`, `comment_form_submit_button`, `comment_form_submit_field`, `comment_id_fields`, `comment_form`, `comment_form_after`, `comment_form_must_log_in_after`, `comment_form_logged_in_after`, `comment_form_comments_closed` and `cancel_comment_reply_link`; extensions attach to them as to any hook (docs/EXTENSIONS.md), checked against the plugin the test extension stands in for by `reference/plugins/comment-form-golden.sh`
 - Approving a comment through its row link without a `Referer` goes back to the post's comments as `comment.php` does (`edit-comments?p=<post>&approved=1`); a golden case and an end to end test now hold it
 
-## 2026-12-05: v0.2.2
-
 ## 2026-12-04: A declared "GPLv2 or later" is enough to port
 
 - A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)

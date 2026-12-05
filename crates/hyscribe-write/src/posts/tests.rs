@@ -2700,6 +2700,28 @@ async fn cache_loads_end_with_the_database_error() {
         .await
     })
     .await;
+    // A post named as a trashed one takes the trashed one's name apart, which
+    // loads it, uncached as it is in a request of its own.
+    let trashed = async |w: &mut Write<'_>| {
+        let named = PostArgs {
+            name: Some(b"same-name".to_vec()),
+            ..oracle_post("publish")
+        };
+        let id = wp_insert_post(w, &ctx, named).await.unwrap();
+        wp_trash_post(w, &ctx, id).await.unwrap();
+        w.uncache_post(id);
+    };
+    crate::tests::fails_at_each_step(trashed, async |w, ()| {
+        watched(Box::pin(async {
+            let named = PostArgs {
+                name: Some(b"same-name".to_vec()),
+                ..oracle_post("publish")
+            };
+            wp_insert_post(w, &ctx, named).await.map(drop)
+        }))
+        .await
+    })
+    .await;
     // A page template the post does not keep is read before it is refused.
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;

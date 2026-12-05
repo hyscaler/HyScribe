@@ -5,7 +5,6 @@
 use super::*;
 use axum::Router;
 use axum::body::Body;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
@@ -665,6 +664,18 @@ fn opening_empties_the_folder() {
     std::fs::create_dir(dir.path().join("x")).unwrap();
     std::fs::write(dir.path().join("x/pages"), "").unwrap();
     assert!(PageCache::open(&dir.path().join("x"), "h", 1, 1).is_err());
+    let cache = cache_in(dir.path(), 600, 1);
+    std::fs::remove_dir_all(dir.path().join("pages")).unwrap();
+    cache.purge();
+    assert!(!dir.path().join("pages").exists());
+}
+
+/// A folder the process cannot write is an error when the cache opens.
+#[cfg(unix)]
+#[test]
+fn opening_needs_a_writable_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
     let locked = dir.path().join("y/pages/ab");
     std::fs::create_dir_all(&locked).unwrap();
     std::fs::write(locked.join("cd"), "").unwrap();
@@ -677,10 +688,6 @@ fn opening_empties_the_folder() {
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o500)).unwrap();
     assert!(PageCache::open(&sealed.join("cache"), "h", 1, 1).is_err());
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let cache = cache_in(dir.path(), 600, 1);
-    std::fs::remove_dir_all(dir.path().join("pages")).unwrap();
-    cache.purge();
-    assert!(!dir.path().join("pages").exists());
 }
 
 fn changes(options: &[&str], meta: &[(Table, &str)]) -> Changes {
@@ -1121,6 +1128,7 @@ async fn plain_answers_vary_by_encoding() {
 #[cfg(unix)]
 #[test]
 fn the_cache_folder_is_private() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("cache");
     PageCache::open(&cache, "h", 1, 1).unwrap();

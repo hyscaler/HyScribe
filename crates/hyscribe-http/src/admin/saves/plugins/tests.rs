@@ -525,7 +525,18 @@ async fn served(
     writer: Option<Writer>,
     dir: &Path,
 ) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
-    let (plugins, _) = plugins();
+    served_with(database, writer, dir, MANIFEST).await
+}
+
+/// [`served`] with the test extension's manifest replaced by `manifest`.
+async fn served_with(
+    database: &str,
+    writer: Option<Writer>,
+    dir: &Path,
+    manifest: &str,
+) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
+    let (plugins, folder) = plugins();
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
     let (site, cookies) = crate::admin::tests::logged_in(database, dir).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     // The oracle's `upload_max_filesize`, for the forms posted.
@@ -2396,7 +2407,11 @@ async fn the_extension_s_statements_run_end_to_end() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    // The statements' time is the call's: a loaded database must not end the
+    // activation at the default 50 ms.
+    let manifest = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
+    let (site, cookies, plugins) =
+        served_with("wordpress_saves", writer, dir.path(), &manifest).await;
     let act = async |action: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
         let uri = format!(

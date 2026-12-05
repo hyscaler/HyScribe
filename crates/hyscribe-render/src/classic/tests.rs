@@ -627,9 +627,12 @@ fn wp_body_open_opens_the_body() {
 #[test]
 fn wp_body_open_hands_the_theme_to_the_toolbar() {
     let supports = |feature: &str| matches!(feature, "menus" | "custom-header");
-    let printed = on_page(&Fixture::default(), Vec::new(), (&supports, false), |page, scope| {
-        page.print(scope, ("wp_body_open", &[]))
-    });
+    let printed = on_page(
+        &Fixture::default(),
+        Vec::new(),
+        (&supports, false),
+        |page, scope| page.print(scope, ("wp_body_open", &[])),
+    );
     let bar = ClassicBar {
         widgets: false,
         menus: true,

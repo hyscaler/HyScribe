@@ -13,6 +13,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 hyscribe = { path = "../crates/hyscribe" }
 hyscribe-admin = { path = "../crates/hyscribe-admin" }
 hyscribe-auth = { path = "../crates/hyscribe-auth" }

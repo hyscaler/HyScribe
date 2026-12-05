@@ -1,12 +1,14 @@
 # Progress
 
-Last updated: 2026-12-03
+Last updated: 2026-12-05
 
 ## Current phase
 
 **The MVP is met (9.1, 2026-11-20, at `54a73e35`, [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)).** Every criterion of GOALS.md passes, and CI ran them all on that commit (checks, coverage, package, switch-back, screenshots, fuzz). CI now runs for a release tag and by hand; the same gates run before every merge.
 
 **Releases.** v0.1.0 (2026-11-26) was the first. v0.2.0 (2026-12-02) added Windows and macOS archives beside Linux amd64 and arm64, a container image for amd64 and arm64 on GitHub Container Registry and Docker Hub, the extension SDK with sandboxed grants, CPU time limits, database access for extensions (their own tables through a `dbDelta()` port) and uploads up to `UPLOAD_MAX_SIZE`. v0.2.1 (2026-12-03) supports MySQL 8.4 as MariaDB's equal with TLS to the database when offered (`DB_SSL_MODE`, `DB_SSL_CA`), fixes issue #1, shows the front end toolbar to a logged in user on block themes (issue #2) and ends an extension statement that uses up its call's time at once. The macOS archives are not signed yet. v0.2.2 (2026-12-04, the latest) is a security release: it serves and is checked against WordPress 7.1.5 with the security fixes of 7.1.4 and 7.1.5 ported, and extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow. Every release says it is not production ready and supports only a standard WordPress database with no plugins.
+
+**MP4 and QuickTime uploads (2026-12-05).** Fragmented movies, compressed movies (`cmov`, read by HyScribe's own inflater on zlib's rules) and the metadata keys and numbered items of iPhone and Android recordings now read as getID3 reads them, matched to PHP on 52 more sample files (ADR 0020 amendment); HEIF, `gps `, `ID32` and the other cases that ADR lists still answer 501.
 
 **Known limits.** plugins that need their own arbitrary SQL beyond those grants, a classic theme's toolbar, comment edit links for logged in editors, the `comment_form` hooks, signed macOS archives and an external security audit.
 

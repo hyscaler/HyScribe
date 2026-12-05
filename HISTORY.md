@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-05: Fragmented, compressed and iPhone MP4 and QuickTime uploads
+
+- Uploads of fragmented movies (`moof`), compressed movies (`cmov`) and iPhone and Android recordings with metadata `keys` and numbered items no longer answer 501: they read as getID3 reads them, matched to PHP over new samples of `reference/getid3/mp4-samples.py` (ADR 0020 amendment)
+- The compressed movie's zlib stream is read by HyScribe's own inflater, as the crates at hand take degenerate Huffman codes zlib refuses; its output counts with the 16 MiB of bytes held, so a decompression bomb answers 501
+
 ## 2026-12-04: A declared "GPLv2 or later" is enough to port
 
 - A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)

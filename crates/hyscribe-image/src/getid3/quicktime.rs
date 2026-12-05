@@ -5,15 +5,18 @@
 //! A QuickTime or MP4 file as getID3's `audio-video.quicktime` module reads
 //! it, with the sums `getID3::analyze()` makes after it: the movie and track
 //! headers, the sample descriptions and time tables, the AAC bitrate and the
-//! first cover picture. A file whose reading would depend on PHP's memory
+//! first cover picture, in plain, fragmented and compressed movies. A file
+//! whose reading would depend on PHP's memory
 //! limit, reach another getID3 module or read in ways not ported is
-//! [`Unported`]. Every read is a slice of the upload; the time is linear in
-//! its size, with fixed limits on nesting, atoms and the bytes held.
+//! [`Unported`]. Every read is a slice of the upload or of a compressed
+//! movie's stream, whose output counts with the bytes held; the time is
+//! linear in its size, with fixed limits on nesting, atoms and the bytes
+//! held.
 
 use hyscribe_phpser::{Float, Value, is_empty_string};
 
 use super::mp3::{Audio, Num};
-use super::{Entry, key, playtime_string, text};
+use super::{Entry, key, playtime_string, text, zlib};
 use crate::meta::Unported;
 
 /// getID3's read buffer of an atom, a quarter of PHP's memory limit, for
@@ -138,21 +141,20 @@ const HEIF: [&[u8]; 8] = [
     b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs",
 ];
 
-/// The atoms getID3 reads with effects not ported: compressed, fragmented
-/// and image movies, GPS tables and Nikon and Kodak pictures it reads from
-/// elsewhere in the file, an ID3 tag, metadata keys, and the track lists
-/// it keeps a number of per four bytes.
-const LEFT: [&[u8]; 31] = [
-    b"moof", b"traf", b"cmov", b"cmvd", b"gps ", b"ID32", b"NCDT", b"NCTH", b"NCVW", b"NCM1",
-    b"NCM2", b"NCTG", b"frea", b"thma", b"scra", b"keys", b"pitm", b"iloc", b"iinf", b"iref",
-    b"iprp", b"tfdt", b"tfhd", b"mfhd", b"trun", b"tmcd", b"chap", b"sync", b"scpt", b"ssrc",
-    b"imgt",
+/// The atoms getID3 reads with effects not ported: image movies, GPS
+/// tables and Nikon and Kodak pictures it reads from elsewhere in the file,
+/// an ID3 tag, and the track lists it keeps a number of per four bytes.
+const LEFT: [&[u8]; 22] = [
+    b"gps ", b"ID32", b"NCDT", b"NCTH", b"NCVW", b"NCM1", b"NCM2", b"NCTG", b"frea", b"thma",
+    b"scra", b"pitm", b"iloc", b"iinf", b"iref", b"iprp", b"tmcd", b"chap", b"sync", b"scpt",
+    b"ssrc", b"imgt",
 ];
 
-/// The atoms getID3 reads as lists of others.
-const CONTAINERS: [&[u8]; 16] = [
-    b"moov", b"trak", b"edts", b"tref", b"mdia", b"minf", b"dinf", b"udta", b"clip", b"matt",
-    b"nmhd", b"rmra", b"rmda", b"gmhd", b"ilst", b"meta",
+/// The atoms getID3 reads as lists of others, the movie fragments and the
+/// compressed movie among them.
+const CONTAINERS: [&[u8]; 18] = [
+    b"moov", b"moof", b"trak", b"traf", b"edts", b"tref", b"mdia", b"minf", b"dinf", b"udta",
+    b"clip", b"matt", b"nmhd", b"cmov", b"rmra", b"rmda", b"gmhd", b"meta",
 ];
 
 /// The `uuid` of 360fly sensor data, which getID3 splits into an array per
@@ -199,6 +201,8 @@ struct Parsed {
     /// A `moov`'s: that of its first atom.
     first: Option<i64>,
     table: Table,
+    /// An atom of a numbered name: how many atoms it holds.
+    numbered: Option<usize>,
 }
 
 /// Where a top level atom lies, for the media data's checks.
@@ -341,21 +345,28 @@ impl<'a> Movie<'a> {
         if self.atoms > ATOMS || depth > DEPTH || held > 2 * HELD {
             return Err(Unported);
         }
-        // A name of three zero bytes and a number is read as a list whose
-        // compaction PHP may stop on with a fatal error.
-        if name.starts_with(&[0, 0, 0]) || LEFT.contains(&name) {
+        if LEFT.contains(&name) {
             return Err(Unported);
         }
         let mut parsed = Parsed {
             created: None,
             first: None,
             table: Table::None,
+            numbered: None,
         };
+        // A name of three zero bytes and a number is read as a list.
+        if name.starts_with(&[0, 0, 0]) {
+            parsed.numbered = Some(self.container(data, name, depth, held)?.len());
+            return Ok(parsed);
+        }
         match name {
             _ if CONTAINERS.contains(&name) => {
                 let found = self.container(data, name, depth, held)?;
                 parsed.first = found.first().and_then(|atom| atom.created);
             }
+            b"ilst" => ilst(&self.container(data, name, depth, held)?)?,
+            b"cmvd" => self.cmvd(data, depth, held)?,
+            b"keys" => keys(data)?,
             b"stbl" => self.stbl(data, depth, held)?,
             b"stsd" => parsed.table = self.stsd(data, depth, held)?,
             b"stts" => parsed.table = stts(data)?,
@@ -422,6 +433,17 @@ impl<'a> Movie<'a> {
             self.seconds = Some(Num::Int(duration).div(Num::Int(scale as i64)));
         }
         Ok(created)
+    }
+
+    /// A compressed movie: the atoms its zlib stream holds, which PHP
+    /// keeps besides the stream, so that they count with the bytes held.
+    fn cmvd(&mut self, data: &[u8], depth: usize, held: usize) -> Result<(), Unported> {
+        let stream = data.get(4..).unwrap_or_default();
+        if let Some(movie) = zlib::gzuncompress(stream, HELD - self.held)? {
+            self.held += movie.len();
+            self.container(&movie, b"cmvd", depth, held + movie.len())?;
+        }
+        Ok(())
     }
 
     /// A sample table: the frame rate of a video's.
@@ -796,6 +818,53 @@ fn stts(data: &[u8]) -> Result<Table, Unported> {
     } else {
         Table::Times(times)
     })
+}
+
+/// An item list, whose items of numbered names PHP compacts while each
+/// holds one atom: one holding none stops it with a fatal error.
+fn ilst(items: &[Parsed]) -> Result<(), Unported> {
+    for item in items {
+        match item.numbered {
+            Some(0) => return Err(Unported),
+            Some(1) => {}
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
+/// `str_replace( $search, '', $subject )`.
+fn remove(subject: &[u8], search: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(rest) = subject.get(at..).filter(|rest| !rest.is_empty()) {
+        if rest.starts_with(search) {
+            at += search.len();
+        } else {
+            out.extend(rest.first());
+            at += 1;
+        }
+    }
+    out
+}
+
+/// A metadata keys table, whose keys name the comments of the `data`
+/// atoms after it: each key must lie in the table, as PHP reads keys past
+/// its end or below the size of their header in ways not ported, and none
+/// may name the comments getID3 reads again (`picture`, `chapters`).
+fn keys(data: &[u8]) -> Result<(), Unported> {
+    let mut at = 8;
+    for _ in 0..be(data, 4, 4).unwrap_or(0) {
+        let size = be(data, at, 4).unwrap_or(0) as usize;
+        let rest = data.get(at..).unwrap_or_default();
+        let key = rest.get(8..size).ok_or(Unported)?;
+        let name = remove(&remove(key, b"com.apple.quicktime."), b"com.android.");
+        if name == b"picture" || name == b"chapters" {
+            return Err(Unported);
+        }
+        at += size;
+    }
+    Ok(())
 }
 
 /// A data reference table, whose entries must each lie in it: PHP walks

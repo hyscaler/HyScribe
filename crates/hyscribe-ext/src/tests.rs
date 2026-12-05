@@ -343,7 +343,7 @@ impl Site for TestSite {
             3 => Ok(Some(post(3, "secret"))),
             70 | 71 => Ok(Some(post(id, "ext_item"))),
             72 => Ok(Some(post(72, "ext_item_named_too_long"))),
-            41..=43 => Ok(Some(post(id, "post"))),
+            41..=44 => Ok(Some(post(id, "post"))),
             _ => Ok(None),
         }
     }
@@ -1188,7 +1188,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Denied("_ext_capabilities is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("_ext_user_level is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("nickname is WordPress's own user meta"))"#,
-        r#"Err(SdkError::Denied("wp_user_level is WordPress's own user meta"))"#,
+        r#"Err(SdkError::Denied("wp_user_level is user meta no extension reads"))"#,
         "Ok([])",
         r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
         failed,
@@ -1386,28 +1386,68 @@ fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
     Ok(())
 }
 
+/// What the site is asked on the basics route's `part` with `grants`.
+fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.8",
+        slug: "ext",
+        wasm: guest::component(),
+        grants,
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site = TestSite::new();
+    let request = Request::new(&host, &extensions, site.clone());
+    let routes = request.routes();
+    let (at, route) = routes
+        .iter()
+        .find(|(_, route)| route.path.contains("basics"))
+        .ok_or(Fault::Disabled)?;
+    let params = Value::Array(vec![(Key::String("part".into()), text(part))]);
+    let asking = Value::Array(vec![(Key::String("params".into()), params)]);
+    request.route(*at, route.callback, &[asking]);
+    Ok(site.logged())
+}
+
 /// The basics route's current user and plugin URLs reach the site as the
 /// manifest grants them: the profile and login grants with the user, the
 /// plugin's own main file with each plugin path.
 #[test]
 fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
-    let site = TestSite::new();
-    let request = loaded.request(&site);
-    let routes = request.routes();
-    let (at, route) = routes
-        .iter()
-        .find(|(_, route)| route.path.contains("basics"))
-        .unwrap();
-    let ask = |part: &str| {
-        let params = Value::Array(vec![(Key::String("part".into()), text(part))]);
-        let asking = Value::Array(vec![(Key::String("params".into()), params)]);
-        request.route(*at, route.callback, &[asking]);
+    let user = |profile: bool, login: bool| {
+        let args = vec![Value::Bool(profile), Value::Bool(login)];
+        format!("context {:?}", ContextCall::Get("wp_get_current_user".into(), args))
     };
-    ask("users");
-    ask("urls");
-    let logged = site.logged().join("\n");
-    assert_eq!(logged, "");
+    let users = |grants: Grants| basics_asked(grants, "users");
+    assert!(users(grants())?.contains(&user(true, true)));
+    let profiles_only = Grants {
+        logins: false,
+        ..grants()
+    };
+    assert!(users(profiles_only)?.contains(&user(true, false)));
+    let mut logins_only = Grants {
+        profiles: false,
+        ..grants()
+    };
+    logins_only.database.read.remove("users");
+    assert!(users(logins_only)?.contains(&user(false, false)));
+    let file = Value::String(b"hyscribe-test/hyscribe-test.php".to_vec());
+    let plugin = |name: &str, path: &str| {
+        let args = vec![Value::String(path.as_bytes().to_vec()), file.clone()];
+        format!("context {:?}", ContextCall::Get(name.into(), args))
+    };
+    let logged = basics_asked(grants(), "urls")?;
+    for expected in [
+        plugin("plugins_url", "js/a.js"),
+        plugin("plugins_url", ""),
+        plugin("plugin_dir_url", ""),
+    ] {
+        assert!(logged.contains(&expected), "{expected} in {logged:?}");
+    }
     Ok(())
 }
 
@@ -2443,7 +2483,10 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
 /// grants and bounds, a post's content one call at a time in a request.
 #[test]
 fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
-    let loaded = load(&["ext"], Limits::default())?;
+    // Room and time for the 8 MiB answers that sit on the bound.
+    let roomy = Limits::asked(&[("memory_mib", 64), ("call_ms", 500), ("request_ms", 2000)])
+        .map_err(Fault::Refused)?;
+    let loaded = load(&["ext"], roomy)?;
     let request = loaded.request(&TestSite::new());
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
     let long_url = r#"Err(SdkError::Invalid("a URL is at most 8 KiB"))"#;
@@ -2494,7 +2537,9 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
         failed,
         r#"Ok("7")"#,
     ];
-    assert_eq!(round(&request, "ext_lookups"), expected.join(" "));
+    let answered = round(&request, "ext_lookups");
+    assert_eq!(request.reports(), Vec::new());
+    assert_eq!(answered, expected.join(" "));
     let rendering = request.0.rendering();
     assert!(rendering.is_some());
     assert!(request.0.rendering().is_none());

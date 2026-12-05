@@ -320,7 +320,7 @@ pub fn grants() -> Grants {
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
         roles: names("ext_manager ext_fail"),
-        capabilities: names("ext_cap ext_edit ext_manage read view_site_health_checks"),
+        capabilities: names("ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks"),
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),

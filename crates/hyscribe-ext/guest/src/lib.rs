@@ -45,7 +45,6 @@ hyscribe_sdk::callbacks! {
         Options => options_round,
         Cron => cron_round,
         Echo => echo,
-        MetaCap => meta_cap,
         Meta => meta_round,
         Query => query_round,
         Mail => mail_round,
@@ -150,6 +149,7 @@ hyscribe_sdk::callbacks! {
         AjaxNonce => ajax_nonce,
         AjaxDie => ajax_die,
         Lookups => lookups_round,
+        MetaCap => meta_cap,
     }
 }
 

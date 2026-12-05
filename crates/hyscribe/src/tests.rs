@@ -2013,17 +2013,24 @@ fn the_page_cache_serves_and_flushes() {
         let folders = std::fs::read_dir(&pages).into_iter().flatten().flatten();
         let hashed = folders.filter(|f| f.file_name().len() == 2);
         hashed
-            .flat_map(|f| std::fs::read_dir(f.path()).unwrap())
+            .flat_map(|f| std::fs::read_dir(f.path()).into_iter().flatten())
             .count()
     };
     assert_eq!(stored(), 1);
     let before = std::fs::metadata(&pages).unwrap().ino();
     let flushed = run(&["cache", "flush"]);
     assert_eq!(flushed.code, 0, "{}", flushed.err);
-    let third = http_get(site_port(home), "/?p=1");
-    assert_eq!(without_date(&first), without_date(&third));
-    let after = std::fs::metadata(&pages).unwrap().ino();
-    assert_ne!(before, after, "purged and filled again");
+    // The service may hear of the flush during a fill, which it then drops,
+    // and purges once more a moment later, so the page is asked again until
+    // a new folder holds it.
+    let refilled = (0..50).any(|_| {
+        let again = http_get(site_port(home), "/?p=1");
+        assert_eq!(without_date(&first), without_date(&again));
+        let after = std::fs::metadata(&pages).map(|m| m.ino());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        after.is_ok_and(|after| after != before) && stored() == 1
+    });
+    assert!(refilled, "purged and filled again");
     let stopped = run(&["service", "stop"]);
     assert_eq!(stopped.code, 0, "{}", stopped.err);
     std::fs::remove_dir_all(home.join("cache")).unwrap();

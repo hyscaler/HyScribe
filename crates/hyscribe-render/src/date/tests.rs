@@ -231,6 +231,10 @@ fn date_create_reads_iso_times_in_a_zone() {
         Some(1_714_979_289)
     );
     assert_eq!(
+        date_create("2024-05-06T07:08:09+02:00", kolkata),
+        Some(1_714_972_089)
+    );
+    assert_eq!(
         date_create("0000-00-00 00:00:00", kolkata),
         Some(-62_170_003_800)
     );

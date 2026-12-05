@@ -666,3 +666,30 @@ fn inline_script_tags_print_as_the_html_api_builds_them() {
     });
     assert_eq!(printed, Err(Unserved));
 }
+
+/// `comment_form()` takes its title and the markup around it from the
+/// arguments, and refuses any other.
+#[test]
+fn the_comment_form_takes_its_titles() {
+    let site = Fixture::default();
+    let open = Post {
+        comment_status: "open".into(),
+        ..post(1, "post")
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let form = |given: Vec<(Key, Value)>| {
+        let given = [Value::Array(given)];
+        on_page(&site, vec![open.clone()], (&|_| false, false), |page, scope| {
+            page.print(scope, ("comment_form", &given))
+        })
+    };
+    let titled = form(vec![
+        (key("title_reply"), text("Say hi")),
+        (key("title_reply_before"), text("<h9>")),
+        (key("title_reply_after"), text("</h9>")),
+    ])
+    .unwrap();
+    let html = String::from_utf8(titled).unwrap();
+    assert!(html.contains("<h9>Say hi</h9>"), "{html}");
+    assert_eq!(form(vec![(key("class_form"), text("x"))]), Err(Unserved));
+}

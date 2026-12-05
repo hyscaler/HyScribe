@@ -219,3 +219,14 @@ fn plugin_headers_keep_what_php_keeps() {
     );
     assert_eq!(wp_kses_plugin_data(header, false), b"A <em>B</em> c's");
 }
+
+/// `wp_kses()` of a list given as JSON keeps what the list names.
+#[test]
+fn a_json_list_names_what_is_kept() {
+    let kept = wp_kses_json(
+        b"<a href=\"x\" onclick=\"y\">t</a><b>u</b>",
+        br#"{"a":{"href":true}}"#,
+        b"",
+    );
+    assert_eq!(kept, b"<a href=\"x\">t</a>u");
+}

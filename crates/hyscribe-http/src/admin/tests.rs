@@ -3118,11 +3118,15 @@ async fn an_attachment_edit_screen_takes_the_lock() {
     assert_eq!(lock(9999).await, None);
     let response = get(&site, "/hs-admin/post?post=-5&action=edit", host, &cookies).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // Nor does a query that does not ask to edit, or has an argument not ported.
+    for query in ["post=801", "post=801&action=edit&other=1"] {
+        let before = lock(801).await;
+        get(&site, &format!("/hs-admin/post?{query}"), host, &cookies).await;
+        assert_eq!(lock(801).await, before, "{query}");
+    }
     // A post's lock is the block editor's to take.
-    let before = lock(1).await;
     let response = get(&site, &view(1), host, &cookies).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(lock(1).await, before);
     // Nor does an attachment in the Trash.
     let trashed = "UPDATE wp_posts SET post_status = 'trash' WHERE ID = 805";
     conn.execute(sqlx::raw_sql(trashed)).await.unwrap();

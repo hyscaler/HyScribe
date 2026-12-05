@@ -582,3 +582,19 @@ async fn an_attachment_view_takes_the_lock_as_php() {
     let report = check_writes(&fixture_database(), "media-edit-lock", setup, action).await;
     report.unwrap();
 }
+
+/// Only an attachment outside the Trash that the user may edit and no one
+/// else holds has its lock taken by the view.
+#[test]
+fn only_a_free_attachment_takes_the_lock() {
+    let post = |kind: &str, status: &str| Post {
+        post_type: kind.into(),
+        status: status.into(),
+        ..Post::default()
+    };
+    assert!(takes_lock(&post("attachment", "inherit"), true, true));
+    assert!(!takes_lock(&post("post", "publish"), true, true));
+    assert!(!takes_lock(&post("attachment", "trash"), true, true));
+    assert!(!takes_lock(&post("attachment", "inherit"), false, true));
+    assert!(!takes_lock(&post("attachment", "inherit"), true, false));
+}

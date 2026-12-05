@@ -131,10 +131,15 @@ pub(super) fn free_attachment(admin: &Admin, query: &str) -> Option<u64> {
     let args = AttachmentArgs::parse(query, None)?;
     let id = u64::try_from(Value::String(args.post.into_bytes()).to_int()).ok()?;
     let post = PostsSite::post(admin, id)?;
-    let editable = post.post_type == "attachment"
-        && post.status != "trash"
-        && PostsSite::can_post(admin, "edit_post", &post);
-    (editable && lock_holder(admin, &post).is_none()).then_some(id)
+    let can = PostsSite::can_post(admin, "edit_post", &post);
+    let free = lock_holder(admin, &post).is_none();
+    takes_lock(&post, can, free).then_some(id)
+}
+
+/// Whether the edit screen of `post` takes the user's lock: an attachment
+/// outside the Trash, which the user may edit and no one else holds.
+fn takes_lock(post: &Post, can: bool, free: bool) -> bool {
+    post.post_type == "attachment" && post.status != "trash" && can && free
 }
 
 /// Whether `paths` but those naming the theme's global styles post, which

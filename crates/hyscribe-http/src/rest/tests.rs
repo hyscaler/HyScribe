@@ -711,7 +711,7 @@ async fn the_editor_s_preloads_are_answered() {
             ("GET", "/wp/v2/posts/999".to_string()),
             ("GET", "/wp/v2/types".to_string()),
         ];
-        let unported = [("GET", "/wp/v2/themes?status=inactive".to_string())];
+        let unported = [("GET", "/wp/v2/themes/twentytwentyfour".to_string())];
         assert_eq!(
             preloads(&rest.reads, (1, "127.0.0.1:8081"), &unported),
             None

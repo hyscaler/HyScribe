@@ -14,3 +14,6 @@ GET	/?rest_route=/wp/v2/themes/twentytwentyfive&context=edit	restore
 GET	/?rest_route=/wp/v2/themes/twentytwentyfive&_fields=_links	restore
 GET	/?rest_route=/wp/v2/themes/twentytwentyfive&_fields=stylesheet	restore
 HEAD	/?rest_route=/wp/v2/themes/twentytwentyfive	restore
+GET	/?rest_route=/wp/v2/themes&_fields=stylesheet,_links	restore
+GET	/?rest_route=/wp/v2/themes&status=active,inactive	restore
+GET	/?rest_route=/wp/v2/themes&status=inactive&_fields=stylesheet,_links	restore

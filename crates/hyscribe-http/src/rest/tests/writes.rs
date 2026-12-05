@@ -181,7 +181,7 @@ async fn editor_saves_match_php() {
 async fn theme_reads_create_the_styles_post_as_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/theme-writes.tsv");
     let state = include_str!("../../../../../reference/rest/theme-writes.sql");
-    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 9, 0));
+    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 12, 0));
 }
 
 /// PHP's answers to the navigation fallback route over a site without a

@@ -611,3 +611,25 @@ async fn scheduling_an_admin_page_view_s_events_stops_at_a_database_error() {
     )
     .await;
 }
+
+/// An admin view begins no action when the request's `cron` option holds
+/// every event it schedules, or a version PHP would upgrade first.
+#[test]
+fn an_admin_view_needs_no_action_once_its_events_are_scheduled() {
+    let stored = |hooks: &[&str], version: bool| {
+        let events: Vec<(&str, Option<u64>)> = hooks.iter().map(|hook| (*hook, None)).collect();
+        let mut crons = vec![at(Key::Int(NOW), &events)];
+        if version {
+            crons.push((name("version"), Value::Int(2)));
+        }
+        encode(&Value::Array(crons))
+    };
+    assert!(admin_events_scheduled(&stored(&VIEW_EVENTS, true)));
+    for missing in 0..VIEW_EVENTS.len() {
+        let mut hooks = VIEW_EVENTS.to_vec();
+        hooks.remove(missing);
+        assert!(!admin_events_scheduled(&stored(&hooks, true)));
+    }
+    assert!(admin_events_scheduled(&stored(&[], false)));
+    assert!(!admin_events_scheduled(b""));
+}

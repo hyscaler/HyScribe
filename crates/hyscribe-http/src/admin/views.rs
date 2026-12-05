@@ -18,7 +18,7 @@ use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
 use hyscribe_phpser::Value;
 use hyscribe_write::Error;
-use hyscribe_write::cron::schedule_admin_events;
+use hyscribe_write::cron::{admin_events_scheduled, schedule_admin_events};
 use hyscribe_write::options::settings_errors_shown;
 use hyscribe_write::posts::{Context, Edited, block_editor_view, site_editor_view};
 use tokio::runtime::Handle;
@@ -27,6 +27,7 @@ use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
 use super::saves::screen::{Found, Synced, save_settings, sync};
 use super::{Admin, Preloads, failed, with_cookies};
+use crate::Site;
 use crate::login::{Names, cookie, is_ssl, php_cookie};
 
 /// What a page view writes.
@@ -218,8 +219,13 @@ pub(super) async fn written<'w>(
 /// in an action of its own before the screen: the cron events HyScribe runs
 /// (ADR 0017). As in PHP, where a failed `update_option()` goes on, a
 /// database error is only printed, and a `cron` option older than version 2,
-/// which PHP upgrades, is left as it is.
-pub(super) fn scheduled(writer: &Writer, now: i64) {
+/// which PHP upgrades, is left as it is. No action is begun when the
+/// request's autoloaded `cron` option holds every event (ADR 0026).
+pub(super) fn scheduled(site: &Site, writer: &Writer, now: i64) {
+    let cron = site.options.get("cron").map_or(&[][..], Vec::as_slice);
+    if admin_events_scheduled(cron) {
+        return;
+    }
     let done = Handle::current().block_on(async { schedule(writer.begin().await, now).await });
     if let Err(err) = done {
         eprintln!("cron events not scheduled: {err:?}");

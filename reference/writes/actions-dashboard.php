@@ -156,6 +156,23 @@ return array(
 			$views_run( 'wp_ajax_update_welcome_panel', true );
 		},
 	),
+	// The Status tab's counts, kept as a transient for the dashboard's widget.
+	'admin-ajax-site-status-result' => array(
+		'action' => function () use ( $views_run, $views_post ) {
+			$views_post(
+				array(
+					'counts' => array(
+						'good'        => '5',
+						'recommended' => '1',
+						'critical'    => '0',
+					),
+				),
+				'health-check-site-status-result',
+				'_wpnonce'
+			);
+			$views_run( 'wp_ajax_health_check_site_status_result', true );
+		},
+	),
 	// admin.php's set_screen_options() for the posts list.
 	'admin-screen-options'         => array(
 		'action' => function () use ( $views_run, $views_post ) {

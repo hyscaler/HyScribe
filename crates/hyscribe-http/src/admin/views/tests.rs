@@ -5,6 +5,8 @@ use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::options::update_option;
 
+use sqlx::Executor as _;
+
 use super::*;
 use crate::admin::saves::tests::{SITE, settled, writer};
 
@@ -18,6 +20,7 @@ fn view(settings: bool, rules: bool) -> View {
         recent: false,
         editor: None,
         site_editor: false,
+        lock: None,
     }
 }
 
@@ -544,4 +547,54 @@ async fn an_admin_screen_schedules_the_cron_events_first() {
     let nowhere = send(&site, "GET", "/hs-admin/nowhere", &cookies, None).await;
     assert_eq!(nowhere.status(), StatusCode::NOT_IMPLEMENTED);
     assert_eq!(events().await, [true, true]);
+}
+
+/// An attachment's edit screen writes the user's edit lock before its
+/// header, as `wp_set_post_lock()` does, failing with its statement.
+#[tokio::test]
+async fn an_attachment_view_takes_the_lock_as_php() {
+    let writer = writer().await;
+    let setup = async |conn: &mut Connection| {
+        let sql = include_str!("../../../../../reference/attachment-edit/content.sql");
+        let sql = sqlx::AssertSqlSafe(sql.to_string());
+        conn.execute(sqlx::raw_sql(sql))
+            .await
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    };
+    let locked = View {
+        lock: Some(801),
+        ..view(false, false)
+    };
+    let ctx = context(1, SITE, SITE, Default::default());
+    let action = async |conn: &mut Connection, ()| {
+        let saved = settled(async |budget| {
+            let mut write = writer.begin_on(conn).await;
+            if let Ok(write) = &mut write {
+                write.fail_after(budget);
+            }
+            let (write, _) = written(write, &ctx, &locked, true).await?;
+            write.commit().await?;
+            Ok(())
+        });
+        saved.await.map_err(|err| format!("{err:?}"))
+    };
+    let report = check_writes(&fixture_database(), "media-edit-lock", setup, action).await;
+    report.unwrap();
+}
+
+/// Only an attachment outside the Trash that the user may edit and no one
+/// else holds has its lock taken by the view.
+#[test]
+fn only_a_free_attachment_takes_the_lock() {
+    let post = |kind: &str, status: &str| Post {
+        post_type: kind.into(),
+        status: status.into(),
+        ..Post::default()
+    };
+    assert!(takes_lock(&post("attachment", "inherit"), true, true));
+    assert!(!takes_lock(&post("post", "publish"), true, true));
+    assert!(!takes_lock(&post("attachment", "trash"), true, true));
+    assert!(!takes_lock(&post("attachment", "inherit"), false, true));
+    assert!(!takes_lock(&post("attachment", "inherit"), true, false));
 }

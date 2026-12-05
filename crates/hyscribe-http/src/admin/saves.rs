@@ -33,6 +33,7 @@ pub(super) mod media;
 pub(super) mod options;
 pub(super) mod plugins;
 mod posts;
+pub(super) use posts::update_post_meta;
 pub(super) mod screen;
 mod terms;
 pub(crate) mod themes;
@@ -235,6 +236,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"save-user-color-scheme" => Some(user_edit::color_scheme),
         b"send-password-reset" => Some(user_edit::password_reset),
         b"update-welcome-panel" => Some(dashboard::update_welcome_panel),
+        b"health-check-site-status-result" => Some(dashboard::site_status_result),
         b"closed-postboxes" => Some(screen::closed_postboxes),
         b"hidden-columns" => Some(screen::hidden_columns),
         b"meta-box-order" => Some(screen::meta_box_order),

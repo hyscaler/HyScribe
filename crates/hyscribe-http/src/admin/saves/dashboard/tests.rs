@@ -157,3 +157,16 @@ async fn quick_drafts_follow_unfiltered_html() {
     let paragraph = "<!-- wp:paragraph --><script>x</script><!-- /wp:paragraph -->";
     assert_eq!(String::from_utf8(content).unwrap(), paragraph);
 }
+
+/// The Status tab's counts are kept as the transient PHP keeps.
+#[tokio::test]
+async fn the_site_status_counts_are_php_s() {
+    let counts = "counts[good]=5&counts[recommended]=1&counts[critical]=0";
+    ajax(
+        "health-check-site-status-result",
+        "admin-ajax-site-status-result",
+        counts,
+        super::super::Ajax::Json("{\"success\":true}".into()),
+    )
+    .await;
+}

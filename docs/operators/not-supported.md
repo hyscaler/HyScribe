@@ -54,7 +54,7 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 - Categories, Tags, term edit
 - Users list, Add User, Profile, Edit User
 - Settings: General, Writing, Reading, Discussion, Media, Permalinks, Privacy
-- Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in theme), Plugins (the list, and activating and deactivating installed extensions)
+- Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in theme), Plugins (the list, and activating and deactivating installed extensions)
 - Profile and Edit User also when the site is reached over HTTPS, with the application passwords list
 - Updates, refused as PHP refuses it (no user holds `update_core`)
 

@@ -331,4 +331,11 @@ return array(
 	'media-post-delete-live-media-trash'       => $media_post( 801, 'delete' ),
 	'media-post-trash-media-trash'             => $media_post( 801, 'trash' ),
 	'media-post-untrash-media-trash'           => $media_post( 810, 'untrash' ),
+	// post.php's edit screen for an attachment nobody else is editing.
+	'media-edit-lock'                          => array(
+		'setup'  => $media_content,
+		'action' => function () {
+			wp_set_post_lock( 801 );
+		},
+	),
 );

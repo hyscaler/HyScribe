@@ -12,7 +12,9 @@ use axum::response::Response;
 use hyscribe_admin::dashboard::DashboardSite;
 use hyscribe_admin::editor::page::preload_paths;
 use hyscribe_admin::editor::{Target, target};
+use hyscribe_admin::media::AttachmentArgs;
 use hyscribe_admin::menu::MenuUser;
+use hyscribe_admin::posts::{PostsSite, lock_holder};
 use hyscribe_admin::site_editor;
 use hyscribe_db::{DbError, Write, Writer};
 use hyscribe_model::Post;
@@ -26,6 +28,7 @@ use tokio::runtime::Handle;
 use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
 use super::saves::screen::{Found, Synced, save_settings, sync};
+use super::saves::update_post_meta;
 use super::{Admin, Preloads, failed, with_cookies};
 use crate::login::{Names, cookie, is_ssl, php_cookie};
 
@@ -47,6 +50,8 @@ pub(super) struct View {
     editor: Option<Target>,
     /// Whether the view is the site editor's page, its preloads answered.
     site_editor: bool,
+    /// The attachment whose edit screen takes the user's edit lock.
+    lock: Option<u64>,
 }
 
 /// The Settings screens, whose `options-head.php` shows a save's notices.
@@ -114,7 +119,27 @@ pub(super) fn plan(
         recent: path == "/hs-admin/plugins",
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
         site_editor: path == "/hs-admin/site-editor" && site_editor_before(admin, query, &preloads),
+        lock: (path == "/hs-admin/post")
+            .then(|| free_attachment(admin, query))
+            .flatten(),
     }
+}
+
+/// The attachment `post.php?action=edit` names that the user may edit and
+/// no one else is editing: its view takes the lock (`wp_set_post_lock()`).
+pub(super) fn free_attachment(admin: &Admin, query: &str) -> Option<u64> {
+    let args = AttachmentArgs::parse(query, None)?;
+    let id = u64::try_from(Value::String(args.post.into_bytes()).to_int()).ok()?;
+    let post = PostsSite::post(admin, id)?;
+    let can = PostsSite::can_post(admin, "edit_post", &post);
+    let free = lock_holder(admin, &post).is_none();
+    takes_lock(&post, can, free).then_some(id)
+}
+
+/// Whether the edit screen of `post` takes the user's lock: an attachment
+/// outside the Trash, which the user may edit and no one else holds.
+fn takes_lock(post: &Post, can: bool, free: bool) -> bool {
+    post.post_type == "attachment" && post.status != "trash" && can && free
 }
 
 /// Whether `paths` but those naming the theme's global styles post, which
@@ -178,6 +203,7 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         recent: false,
         editor: None,
         site_editor: false,
+        lock: None,
     }
 }
 
@@ -198,6 +224,11 @@ pub(super) async fn written<'w>(
     // `prepare_items()` runs before the header.
     if view.recent && page {
         super::saves::plugins::keep_recent(&mut write, ctx.now).await?;
+    }
+    // `post.php` takes the lock before its screen's header syncs the settings.
+    if let Some(id) = view.lock.filter(|_| page) {
+        let lock = Value::String(format!("{}:{}", ctx.now, ctx.user).into_bytes());
+        update_post_meta(&mut write, id, "_edit_lock", lock).await?;
     }
     save_settings(&mut write, ctx.user, &view.synced, (ctx.now, page)).await?;
     if let Some(shown) = view.welcome.filter(|_| page) {
@@ -321,7 +352,8 @@ pub(super) fn viewed(
         || view.welcome.is_some()
         || view.settings
         || view.rules
-        || view.recent;
+        || view.recent
+        || view.lock.is_some();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.
         Some((write, _)) => handle.block_on(write.commit()).map_err(Error::from),

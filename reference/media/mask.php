@@ -19,6 +19,7 @@ foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) {
 	$page = str_replace( $nonce, "%nonce:$action%", $page );
 }
 $page = preg_replace( '/"time":"[0-9]+"/', '"time":"%time%"', $page );
+$page = preg_replace( '/(id="active_post_lock" value=")[0-9]+:/', '$1%now%:', $page );
 // Refusals and redirects hold none of the fixture's content.
 if ( empty( $argv[3] ) || preg_match( "/^(302|403)\t/", $page ) ) {
 	echo bin2hex( $page );

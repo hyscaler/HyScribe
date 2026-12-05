@@ -2,7 +2,8 @@
 
 //! The dashboard's writes: the Quick Draft form's auto-draft and
 //! its save (`post.php`'s `post-quickdraft-save`), and the welcome panel's
-//! state (`?welcome=` and `update-welcome-panel`).
+//! state (`?welcome=` and `update-welcome-panel`), and the Status tab's counts
+//! (`health-check-site-status-result`).
 
 use hyscribe_admin::actions::{Asked, quickdraft_field};
 use hyscribe_admin::posts::Answer;
@@ -10,6 +11,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::Write;
 use hyscribe_phpser::{Value, lookup, stripslashes};
 use hyscribe_write::Error;
+use hyscribe_write::options::set_transient;
 use hyscribe_write::posts::{Context, get_default_post_to_edit, wp_update_post};
 
 use super::posts::update_post_meta;
@@ -152,6 +154,24 @@ pub(super) fn update_welcome_panel<'a>(
         let visible = lookup(asked.post, "visible").is_some_and(|v| !v.is_empty());
         welcome(write, asked.user, visible).await?;
         Ok(Ajax::Text("1".into()))
+    })
+}
+
+/// `wp_ajax_health_check_site_status_result()` once checked: the counts the
+/// Status tab sent, kept as the transient the dashboard's widget reads.
+pub(super) fn site_status_result<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let counts = lookup(asked.post, "counts").cloned().unwrap_or(Value::Null);
+        // `wp_json_encode()` repairs a string that is not UTF-8, which is not ported.
+        let json = hyscribe_phpser::json_encode(&counts)
+            .ok_or(Error::Unported("counts that are not valid UTF-8"))?;
+        let name = "health-check-site-status-result";
+        set_transient(write, name, &Value::String(json), 0).await?;
+        Ok(Ajax::Json("{\"success\":true}".into()))
     })
 }
 

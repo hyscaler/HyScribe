@@ -1656,6 +1656,10 @@ fn screen(
         // only the refusals.
         "/hs-admin/post" => {
             let args = AttachmentArgs::parse(query, admin.referer.clone())?;
+            // The view takes the user's edit lock, which shadow mode does not.
+            if admin.site.writer.is_none() && views::free_attachment(admin, query).is_some() {
+                return None;
+            }
             attachment_edit(admin, &args, &request).or_else(|| block_editor(admin, &request))?
         }
         "/hs-admin/post-new" => hyscribe_admin::editor::post_new(admin, query)

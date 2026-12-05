@@ -367,7 +367,7 @@ impl Role {
     fn a8_lock(&self, key: &str) -> Option<&'static str> {
         let lock = match (self.variant(), key) {
             ("a8locklast", "_edit_last") => "2",
-            (_, "_edit_last") => return None,
+            (_, "_edit_last") | ("a8lockfree" | "a8lockfreecount", _) => return None,
             ("a8lockold", _) => "1794499850:2",
             ("a8locknew", _) => "1794499851:2",
             ("a8lockself", _) => "1794500000:1",
@@ -1934,7 +1934,7 @@ impl crate::posts::PostsSite for Role {
             return Some(icon.to_vec());
         }
         match (self.variant(), name) {
-            ("a8lockcount" | "a8lockref" | "a8lockrefpost", "user_count") => {
+            ("a8lockcount" | "a8lockref" | "a8lockrefpost" | "a8lockfreecount", "user_count") => {
                 return Some(b"2".to_vec());
             }
             (variant, "user_count") if variant.starts_with("a8ttd") => return Some(b"3".to_vec()),

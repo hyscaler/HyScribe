@@ -1233,6 +1233,14 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
     ajax_action(site, asked, &action)
 }
 
+/// `wp_send_json_error()` with no data.
+fn site_health_error() -> Refusal {
+    Refusal {
+        status: 200,
+        body: Body::Json("{\"success\":false}"),
+    }
+}
+
 /// `wp_die( -1 )` unless `can`.
 fn allowed(can: bool) -> Checked {
     if can { Ok(()) } else { Err(ajax(200, "-1")) }
@@ -1413,6 +1421,27 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
                         "{\"success\":false,\"data\":{\"message\":\"Could not log out user sessions. Please try again.\"}}",
                     ),
                 })
+            }
+        }
+        // The checks HyScribe has no tests for: past `check_ajax_referer()` and
+        // the capability, `wp_send_json_error()`, as the Status tab lists none.
+        "health-check-dotorg-communication"
+        | "health-check-background-updates"
+        | "health-check-loopback-requests"
+        | "health-check-get-sizes" => {
+            let nonce = match action {
+                "health-check-get-sizes" => "health-check-site-status-result",
+                _ => "health-check-site-status",
+            };
+            ajax_referer(site, asked, nonce, None)?;
+            Err(site_health_error())
+        }
+        "health-check-site-status-result" => {
+            ajax_referer(site, asked, "health-check-site-status-result", None)?;
+            if site.current_user_can("view_site_health_checks", &[]) {
+                Ok(())
+            } else {
+                Err(site_health_error())
             }
         }
         _ => Ok(()),

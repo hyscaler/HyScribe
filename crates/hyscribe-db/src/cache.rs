@@ -778,19 +778,25 @@ impl Site {
         records: Arc<[Record]>,
         decode: impl FnOnce(&[Record]) -> Result<Options, E>,
     ) -> Result<Arc<Options>, E> {
-        let found = lock(&self.alloptions).as_ref().and_then(|(from, options)| {
-            let from = from.upgrade()?;
-            Arc::ptr_eq(&from, &records).then(|| Arc::clone(options))
-        });
+        let same = |(from, _): &&Decoded| {
+            from.upgrade()
+                .is_some_and(|from| Arc::ptr_eq(&from, &records))
+        };
+        let found = lock(&self.alloptions)
+            .as_ref()
+            .filter(same)
+            .map(|(_, options)| Arc::clone(options));
         if let Some(options) = found {
             return Ok(options);
         }
-        let options = Arc::new(decode(&records)?);
-        // The store's own reference is the second one.
-        if Arc::strong_count(&records) > 1 {
-            *lock(&self.alloptions) = Some((Arc::downgrade(&records), Arc::clone(&options)));
-        }
-        Ok(options)
+        decode(&records).map(|options| {
+            let options = Arc::new(options);
+            // The store's own reference is the second one.
+            if Arc::strong_count(&records) > 1 {
+                *lock(&self.alloptions) = Some((Arc::downgrade(&records), Arc::clone(&options)));
+            }
+            options
+        })
     }
 
     /// Drops the decoded options once the store no longer holds their answer.

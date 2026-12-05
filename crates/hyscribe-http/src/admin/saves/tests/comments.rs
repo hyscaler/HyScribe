@@ -469,3 +469,35 @@ async fn administrators_post_unfiltered_html_when_the_site_allows_it() {
         assert_eq!(saved, content.as_bytes(), "{id}");
     }
 }
+
+/// Approving through the row's link in a new tab, which sends no
+/// `Referer`, goes back to the post's comments, as `comment.php` does
+/// (`moderate-approve-bare` in `reference/admin-saves/cases.list`), not
+/// to the Posts list.
+#[tokio::test(flavor = "multi_thread")]
+async fn approving_without_a_referer_returns_to_the_posts_comments() {
+    use crate::admin::tests::{SAVES, logged_in, send, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
+    let site = std::sync::Arc::new(std::sync::Arc::into_inner(site).unwrap().with_writer(writer));
+    let nonce = session_nonce(&site, &cookies, "approve-comment_1").await;
+    let uri = format!("/hs-admin/comment?action=approvecomment&c=1&_wpnonce={nonce}");
+    let response = send(&site, "GET", &uri, &cookies, None).await;
+    assert_eq!(response.status(), 302);
+    let location = response.headers().get("location").unwrap().to_str().unwrap();
+    assert_eq!(
+        location,
+        "http://127.0.0.1:8081/hs-admin/edit-comments?p=1&approved=1"
+    );
+}

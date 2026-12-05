@@ -705,3 +705,13 @@ fn inline_script_tags_print_as_the_html_api_builds_them() {
     });
     assert_eq!(printed, Err(Unserved));
 }
+
+/// A site that does not show the toolbar prints none.
+#[test]
+fn a_site_without_a_toolbar_prints_none() {
+    let bar = ClassicBar::of(&|_| true);
+    assert_eq!(
+        crate::fixture::NoData.toolbar(&Request::default(), &bar),
+        ""
+    );
+}

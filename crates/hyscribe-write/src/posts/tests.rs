@@ -2812,3 +2812,14 @@ async fn deleting_a_flat_post_cleans_no_child() {
     let cleaned = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
     assert_eq!(cleaned, [deleted.cast_signed()]);
 }
+
+/// A trashed suffix on a post ends with the database's error at each of its
+/// statements, the load of the post first.
+#[tokio::test]
+async fn a_trashed_suffix_ends_with_each_database_error() {
+    every_cut(
+        async |w, ctx| wp_insert_post(w, ctx, oracle_post("publish")).await,
+        async |w, _, id| slug::suffix_trashed(w, id).await.map(drop),
+    )
+    .await;
+}

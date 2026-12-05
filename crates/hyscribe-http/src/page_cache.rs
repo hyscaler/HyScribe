@@ -66,6 +66,30 @@ const CONDITIONAL: [HeaderName; 7] = [
     header::AUTHORIZATION,
 ];
 
+/// The query vars whose values are numbers; any other way of writing one
+/// (a leading zero, a sign, more digits than a date) is never cached.
+const NUMBERS: [&str; 13] = [
+    "p",
+    "page_id",
+    "cat",
+    "paged",
+    "page",
+    "cpage",
+    "m",
+    "year",
+    "monthnum",
+    "day",
+    "w",
+    "author",
+    "attachment_id",
+];
+
+/// The least an entry weighs: a file takes a block, however small.
+const MIN_WEIGHT: u64 = 4096;
+
+/// The most entries kept, so files never run out the disk's inodes.
+const MAX_ENTRIES: usize = 65_536;
+
 /// The largest entry, its body and compressed copy together.
 const MAX_ENTRY: usize = 8 << 20;
 
@@ -145,20 +169,18 @@ pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Optio
     if CONDITIONAL.iter().any(|name| headers.contains_key(name)) {
         return None;
     }
-    let cookies = headers.get_all(header::COOKIE).iter();
-    let named = cookies.flat_map(|value| value.as_bytes().split(|&b| b == b';'));
-    let mut names = named.map(|pair| {
-        let name = pair.split(|&b| b == b'=').next().unwrap_or_default();
-        name.trim_ascii()
-    });
-    if names.any(|name| COOKIES.iter().any(|p| name.starts_with(p))) {
+    if identified(headers) {
         return None;
     }
     let query = uri.query();
-    let args = query.into_iter().flat_map(|q| q.split('&'));
-    let mut vars = args.map(|arg| arg.split('=').next().unwrap_or_default());
-    if !vars.all(|var| QUERY_VARS.contains(&var)) {
-        return None;
+    let mut seen = Vec::new();
+    for arg in query.into_iter().flat_map(|q| q.split('&')) {
+        let (var, value) = arg.split_once('=').unwrap_or((arg, ""));
+        let number = !NUMBERS.contains(&var) || canonical(value);
+        if !QUERY_VARS.contains(&var) || seen.contains(&var) || !number {
+            return None;
+        }
+        seen.push(var);
     }
     let mut hash = Sha256::new();
     for part in [MAGIC.as_slice(), home.as_bytes(), uri.path().as_bytes()] {
@@ -186,6 +208,28 @@ pub fn key_of(method: &[u8], target: &[u8], headers: &[(&[u8], &[u8])]) -> Optio
         map.append(name, HeaderValue::from_bytes(value).ok()?);
     }
     key("http://site.test", &method, &uri, &map)
+}
+
+/// Whether the request carries a cookie of a login, a post password, the
+/// settings or a comment author, its name read as rendering reads it
+/// (`login::cookies`), or any cookie whose name is written encoded.
+pub(crate) fn identified(headers: &HeaderMap) -> bool {
+    let values = || headers.get_all(header::COOKIE).iter();
+    let pairs = values().flat_map(|v| v.as_bytes().split(|&b| b == b';'));
+    let mut names = pairs.map(|pair| pair.split(|&b| b == b'=').next().unwrap_or_default());
+    let encoded = names.any(|name| name.contains(&b'%') || name.contains(&b'+'));
+    let jar = crate::login::cookies(values().map(HeaderValue::as_bytes));
+    encoded
+        || jar
+            .iter()
+            .any(|(name, _)| COOKIES.iter().any(|p| name.starts_with(p)))
+}
+
+/// A number as WordPress writes one in its links: digits without a leading
+/// zero, at most 14 of them.
+fn canonical(value: &str) -> bool {
+    let digits = value.bytes().all(|b| b.is_ascii_digit());
+    digits && !value.is_empty() && value.len() <= 14 && !value.starts_with('0')
 }
 
 /// Whether `Accept-Encoding` takes gzip: named, or `*` when gzip is not,
@@ -283,9 +327,9 @@ impl Entry {
         for (name, value) in &self.headers {
             headers.append(name, value.clone());
         }
+        headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
         if gzip {
             headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-            headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
         }
         response
     }
@@ -327,6 +371,19 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     out.extend(crc32fast::hash(data).to_le_bytes());
     out.extend((data.len() as u32).to_le_bytes());
     out
+}
+
+/// Makes `folder` the service's alone.
+#[cfg(unix)]
+fn keep_private(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Windows's access lists are not set (docs/SECURITY_MODEL.md).
+#[cfg(not(unix))]
+fn keep_private(_: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// The seconds since the epoch.
@@ -387,7 +444,9 @@ impl PageCache {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
             _ => {}
         }
-        std::fs::create_dir_all(&root)?;
+        std::fs::create_dir_all(&root)
+            .and_then(|()| keep_private(cache))
+            .and_then(|()| keep_private(&root))?;
         Ok(PageCache {
             root,
             db: None,
@@ -579,7 +638,14 @@ impl PageCache {
         let tmp = self.root.join("tmp");
         // One fill per key at a time, so the key names its temporary file.
         let name = tmp.join(key.hex());
-        let written = std::fs::create_dir_all(&tmp).and_then(|()| std::fs::write(&name, &bytes));
+        // Made new, so nothing left in its place, a link in particular, is
+        // written through.
+        let written = std::fs::create_dir_all(&tmp).and_then(|()| {
+            let _ = std::fs::remove_file(&name);
+            let mut options = std::fs::OpenOptions::new();
+            let file = options.write(true).create_new(true).open(&name);
+            file.and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
+        });
         self.refresh();
         let mut index = self.lock();
         self.follow(&mut index);
@@ -602,7 +668,7 @@ impl PageCache {
         }
         index.fills.1 += 1;
         index.clock += 1;
-        let size = bytes.len() as u64;
+        let size = (bytes.len() as u64).max(MIN_WEIGHT);
         let indexed = Indexed {
             size,
             created: entry.created,
@@ -616,17 +682,17 @@ impl PageCache {
         true
     }
 
-    /// Removes the least recently used entries past `PAGE_CACHE_MAX_SIZE`,
-    /// down to nine tenths of it.
+    /// Removes the least recently used entries past `PAGE_CACHE_MAX_SIZE`
+    /// or [`MAX_ENTRIES`], down to nine tenths of them.
     fn evict(&self, index: &mut Index) {
-        if index.total <= self.max_size {
+        if index.total <= self.max_size && index.entries.len() <= MAX_ENTRIES {
             return;
         }
         let mut by_use: Vec<(u64, Key)> = index.entries.iter().map(|(k, e)| (e.used, *k)).collect();
         by_use.sort_unstable_by_key(|(used, _)| *used);
         let target = self.max_size / 10 * 9;
         for (_, key) in by_use {
-            if index.total <= target {
+            if index.total <= target && index.entries.len() <= MAX_ENTRIES / 10 * 9 {
                 break;
             }
             self.forget(index, key);
@@ -728,7 +794,15 @@ pub(crate) async fn serve(
     cache.read_back(stored, key, &entry);
     match stored {
         true => entry.response(gzip),
-        false => Response::from_parts(parts, axum::body::Body::from(entry.body)),
+        false => {
+            let mut response = Response::from_parts(parts, axum::body::Body::from(entry.body));
+            // A page that fits varies as its hits will; one too large never has hits.
+            if fits {
+                let vary = HeaderValue::from_static("Accept-Encoding");
+                response.headers_mut().append(header::VARY, vary);
+            }
+            response
+        }
     }
 }
 

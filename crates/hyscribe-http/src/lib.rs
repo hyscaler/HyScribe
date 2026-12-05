@@ -1305,8 +1305,9 @@ async fn page(
     let handled_page = handled && matches!(outcome, Outcome::Page(_));
     // What the page cache may keep, a visitor's answer (ADR 0027).
     let cacheable = viewer.is_none()
+        && !page_cache::identified(&headers)
         && match &outcome {
-            Outcome::Page(_) | Outcome::Xml(_) | Outcome::Robots(_) => true,
+            Outcome::Page(_) | Outcome::Xml(_) => true,
             Outcome::Feed(_, feed) => !feed.lists_comments(),
             _ => false,
         };

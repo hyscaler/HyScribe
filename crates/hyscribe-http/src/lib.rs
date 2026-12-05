@@ -728,8 +728,9 @@ fn live(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
     let cache = site.page_cache.clone();
+    let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
     let routes = cached(Router::new().fallback(current).with_state(site), cache);
-    layered(routes, limit, time)
+    layered(routes, limit, time, statics)
 }
 
 /// `routes` behind the page cache, when there is one: inside the time limit,
@@ -752,8 +753,9 @@ fn router(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
     let cache = page_cache::tests::from_env(&site);
+    let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
     let routes = cached(Router::new().fallback(page).with_state(site), cache);
-    layered(routes, limit, time)
+    layered(routes, limit, time, statics)
 }
 
 /// The body an upload may send: `UPLOAD_MAX_SIZE` and its form around it.
@@ -764,7 +766,15 @@ fn upload_limit(site: &Site) -> usize {
         .saturating_add(FORM_ALLOWANCE)
 }
 
-fn layered(router: Router, upload_limit: usize, time_limit: Duration) -> Router {
+/// `router` inside the limits and headers every answer has. A static file is
+/// sent before the body and time limits: it has no body to read, and the
+/// site is not loaded for it.
+fn layered(
+    router: Router,
+    upload_limit: usize,
+    time_limit: Duration,
+    statics: Arc<files::Statics>,
+) -> Router {
     let uploading = Arc::new(Semaphore::new(UPLOADS_AT_ONCE));
     router
         .layer(axum::extract::DefaultBodyLimit::disable())
@@ -776,6 +786,7 @@ fn layered(router: Router, upload_limit: usize, time_limit: Duration) -> Router 
             (upload_limit, uploading, time_limit),
             body_limit,
         ))
+        .layer(axum::middleware::from_fn_with_state(statics, files::fast))
         .layer(axum::middleware::from_fn(request_line_limit))
         .layer(axum::middleware::map_response(security_headers))
 }

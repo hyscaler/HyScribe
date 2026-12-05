@@ -772,6 +772,7 @@ async fn marked_with(site: &Arc<crate::Site>, target: &str, cookie: &str) -> (St
             .with_state(Arc::clone(site)),
         1 << 20,
         Duration::from_secs(30),
+        crate::files::Statics::new(Arc::clone(site), crate::files::FOLDER_TTL),
     );
     let response = app.oneshot(asked.body(Body::empty()).unwrap()).await;
     let response = response.unwrap();

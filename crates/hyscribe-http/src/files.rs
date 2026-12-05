@@ -6,19 +6,116 @@
 //! the files of an installed theme's package, from its `public/`.
 //! HyScribe's own files under `/hs-admin/` (ADR 0008) have an `ETag` only.
 
-use std::time::{Duration, UNIX_EPOCH};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::body::Bytes;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hyscribe_assets::{hyscribe_file, release_file, wp_admin, wp_includes};
 use hyscribe_phpser::urldecode;
 use hyscribe_render::date::days_from_civil;
 use hyscribe_render::theme::theme_file;
 
-use crate::Site;
 use crate::uploads::stays;
+use crate::{Site, home_path, now, under_folder};
 
 const THEMES: &str = "wp-content/themes/";
+
+/// How long the site's folder, as the database gave it last, answers where
+/// the static files are, before the next request asks again.
+pub(crate) const FOLDER_TTL: Duration = Duration::from_secs(5);
+
+/// What a request for a static file needs of the site: the folder it is
+/// installed in, read from the database at most every [`FOLDER_TTL`], so
+/// the file is sent without the work of loading the page's site.
+pub(crate) struct Statics {
+    site: Arc<Site>,
+    folder: Mutex<(Arc<str>, Instant)>,
+    asking: AtomicBool,
+    ttl: Duration,
+}
+
+/// Ends a refresh of the folder, even one dropped half way.
+struct Asking<'a>(&'a AtomicBool);
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl Statics {
+    /// Static files for `site`, whose own address gives the folder until
+    /// `ttl` has passed.
+    pub(crate) fn new(site: Arc<Site>, ttl: Duration) -> Arc<Statics> {
+        let folder = Arc::from(home_path(&site.option("siteurl")));
+        Arc::new(Statics {
+            site,
+            folder: Mutex::new((folder, Instant::now())),
+            asking: AtomicBool::new(false),
+            ttl,
+        })
+    }
+
+    /// The site's folder; the request that finds it stale asks the
+    /// database again while the others go on with the old one. A database
+    /// that does not answer leaves it as it was.
+    async fn folder(&self) -> Arc<str> {
+        let read = || self.folder.lock().unwrap_or_else(PoisonError::into_inner);
+        let stale = read().1.elapsed() >= self.ttl;
+        if stale && !self.asking.swap(true, Ordering::AcqRel) {
+            let _asking = Asking(&self.asking);
+            let fresh = self.site.reloaded().await;
+            let folder = fresh.map(|fresh| Arc::from(home_path(&fresh.option("siteurl"))));
+            let mut kept = read();
+            if let Ok(folder) = folder {
+                kept.0 = folder;
+            }
+            kept.1 = Instant::now();
+        }
+        Arc::clone(&read().0)
+    }
+
+    /// The file a request asks for, if it is a GET or HEAD for one: an
+    /// upload, an embedded file or an installed theme's, as the page's
+    /// route would send it.
+    async fn answer(&self, method: &Method, path: &str, headers: &HeaderMap) -> Option<Response> {
+        let candidate = ["/wp-includes/", "/wp-content/", "/hs-admin/"]
+            .iter()
+            .any(|tree| path.contains(tree));
+        let bodiless = !headers.contains_key(header::CONTENT_LENGTH)
+            && !headers.contains_key(header::TRANSFER_ENCODING);
+        if !(method == Method::GET || method == Method::HEAD) || !candidate || !bodiless {
+            return None;
+        }
+        let folder = self.folder().await;
+        // The screens' `.php` names are redirected by the page's route.
+        let inner = under_folder(&folder, path).filter(|inner| !inner.ends_with(".php"))?;
+        let now = now() as u64;
+        crate::uploads::serve::serve(&self.site, inner, headers, now)
+            .or_else(|| static_file(inner, headers, now))
+            .or_else(|| installed_theme_file(&self.site, inner, headers, now))
+    }
+}
+
+/// Sends a static file before anything loads the site, and anything else
+/// on to `next`.
+pub(crate) async fn fast(
+    State(statics): State<Arc<Statics>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let (method, uri, headers) = (request.method(), request.uri(), request.headers());
+    match statics.answer(method, uri.path(), headers).await {
+        Some(response) => response,
+        None => next.run(request).await,
+    }
+}
 
 /// The types the web server sends files with, by extension, as for the
 /// embedded themes' files; a file of another kind gets none.
@@ -89,40 +186,118 @@ pub(crate) fn installed_theme_file(
     ))
 }
 
-/// The file at `path`, answering `headers`' preconditions at Unix time
-/// `now`.
+/// What an embedded file is sent with, made once: its headers as values
+/// ready to copy, since the file never changes while the binary runs.
+struct Prepared {
+    content_type: &'static str,
+    bytes: &'static [u8],
+    modified: Option<u64>,
+    etag: String,
+    headers: [(header::HeaderName, Option<HeaderValue>); 3],
+}
+
+impl Prepared {
+    fn new(
+        content_type: &'static str,
+        bytes: &'static [u8],
+        (modified, etag): (Option<u64>, String),
+    ) -> Prepared {
+        let kind = HeaderValue::from_static(content_type);
+        let last_modified = modified
+            .map(|modified| httpdate::fmt_http_date(UNIX_EPOCH + Duration::from_secs(modified)))
+            .and_then(|date| HeaderValue::try_from(date).ok());
+        let tag = HeaderValue::try_from(etag.as_str()).ok();
+        Prepared {
+            content_type,
+            bytes,
+            modified,
+            headers: [
+                (
+                    header::CONTENT_TYPE,
+                    Some(kind).filter(|kind| !kind.is_empty()),
+                ),
+                (header::LAST_MODIFIED, last_modified),
+                (header::ETAG, tag),
+            ],
+            etag,
+        }
+    }
+
+    /// The file, answering `headers`' preconditions at `now`. A request
+    /// with none gets the headers as they were made.
+    fn respond(&self, headers: &HeaderMap, now: u64) -> Response {
+        if PRECONDITIONS.iter().any(|name| headers.contains_key(name)) {
+            let (kind, bytes) = (self.content_type, self.bytes);
+            return conditional(
+                headers,
+                (kind, bytes),
+                (self.modified, self.etag.clone()),
+                now,
+            );
+        }
+        let mut response = Response::new(axum::body::Body::from(Bytes::from_static(self.bytes)));
+        let set = response.headers_mut();
+        for (name, value) in &self.headers {
+            if let Some(value) = value {
+                set.insert(name.clone(), value.clone());
+            }
+        }
+        response
+    }
+}
+
+/// The request headers [`precondition`] reads.
+const PRECONDITIONS: [header::HeaderName; 4] = [
+    header::IF_MATCH,
+    header::IF_UNMODIFIED_SINCE,
+    header::IF_NONE_MATCH,
+    header::IF_MODIFIED_SINCE,
+];
+
+/// The embedded files made so far, by path. Only paths of files in the
+/// binary get an entry, so it holds no more than they are.
+static PREPARED: RwLock<BTreeMap<String, &'static Prepared>> = RwLock::new(BTreeMap::new());
+
+/// The embedded file at `path` (without its leading slash): HyScribe's own
+/// under `hs-admin/`, which have an `ETag` only, or the release's with the
+/// modification time it has there.
+fn prepared(path: &str) -> Option<&'static Prepared> {
+    let kept = || PREPARED.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = kept().get(path) {
+        return Some(known);
+    }
+    let made =
+        if let Some((kind, bytes, sha)) = path.strip_prefix("hs-admin/").and_then(hyscribe_file) {
+            Prepared::new(kind, bytes, (None, format!("\"{sha}\"")))
+        } else {
+            let (kind, bytes) = path
+                .strip_prefix(THEMES)
+                .and_then(|theme| theme.split_once('/'))
+                .and_then(|(slug, file)| theme_file(slug, file))
+                .or_else(|| wp_includes(path.strip_prefix("wp-includes/")?))
+                .or_else(|| wp_admin(path.strip_prefix("hs-admin/")?))?;
+            // Every served file is in the release (`theme_files_match_php`),
+            // the admin's under `wp-admin`.
+            let release = match path.strip_prefix("hs-admin/") {
+                Some(admin) => format!("wp-admin/{admin}"),
+                None => path.to_string(),
+            };
+            let (modified, sha) = release_file(&release).unwrap_or_default();
+            Prepared::new(kind, bytes, (Some(modified), format!("\"{sha}\"")))
+        };
+    let made: &'static Prepared = Box::leak(Box::new(made));
+    PREPARED
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(path.to_string(), made);
+    Some(made)
+}
+
+/// The embedded file at `path`, answering `headers`' preconditions at Unix
+/// time `now`.
 pub(crate) fn static_file(path: &str, headers: &HeaderMap, now: u64) -> Option<Response> {
     let path = path.strip_prefix('/').unwrap_or(path);
-    if let Some((content_type, bytes, sha)) = path.strip_prefix("hs-admin/").and_then(hyscribe_file)
-    {
-        let etag = format!("\"{sha}\"");
-        return Some(conditional(
-            headers,
-            (content_type, bytes),
-            (None, etag),
-            now,
-        ));
-    }
-    let (content_type, bytes) = path
-        .strip_prefix(THEMES)
-        .and_then(|theme| theme.split_once('/'))
-        .and_then(|(slug, file)| theme_file(slug, file))
-        .or_else(|| wp_includes(path.strip_prefix("wp-includes/")?))
-        .or_else(|| wp_admin(path.strip_prefix("hs-admin/")?))?;
-    // Every served file is in the release (`theme_files_match_php`), the
-    // admin's under `wp-admin`.
-    let release = match path.strip_prefix("hs-admin/") {
-        Some(admin) => format!("wp-admin/{admin}"),
-        None => path.to_string(),
-    };
-    let (modified, sha) = release_file(&release).unwrap_or_default();
-    let etag = format!("\"{sha}\"");
-    Some(conditional(
-        headers,
-        (content_type, bytes),
-        (Some(modified), etag),
-        now,
-    ))
+    Some(prepared(path)?.respond(headers, now))
 }
 
 /// A file of `content_type` (none if empty) last modified at Unix time

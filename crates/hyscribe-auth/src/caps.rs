@@ -246,15 +246,13 @@ impl User {
         let stored =
             |name: &str| lookup(&self.allcaps, name).is_some_and(|value| !value.is_empty());
         // The `user_has_cap` filters core adds, each giving a capability
-        // when the user has the ones it depends on.
-        let languages = ["update_core", "install_plugins", "install_themes"]
-            .iter()
-            .any(|name| stored(name));
+        // when the user has the ones it depends on. `install_languages`
+        // is one of them, but file modifications are never granted here,
+        // so no check asks for it.
         let plugins = stored("activate_plugins");
         let themes = stored("switch_themes");
         let health = stored("install_plugins");
         let granted = |name: &str| match name {
-            "install_languages" => languages || stored(name),
             "resume_plugins" => plugins || stored(name),
             "resume_themes" => themes || stored(name),
             "view_site_health_checks" => health || stored(name),

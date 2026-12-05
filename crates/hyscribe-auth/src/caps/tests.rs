@@ -252,11 +252,10 @@ fn registered_types_and_taxonomies() {
 #[test]
 fn filter_grants_come_from_others_or_the_user() {
     let mut data = fixture();
-    let own = br#"a:4:{s:17:"install_languages";b:1;s:14:"resume_plugins";b:1;s:13:"resume_themes";b:1;s:23:"view_site_health_checks";b:1;}"#;
+    let own = br#"a:3:{s:14:"resume_plugins";b:1;s:13:"resume_themes";b:1;s:23:"view_site_health_checks";b:1;}"#;
     data.users.push((90_001, own.to_vec()));
     let direct = User::load(&data, "wp_", 90_001);
     for cap in [
-        "install_languages",
         "resume_plugins",
         "resume_themes",
         "view_site_health_checks",
@@ -267,7 +266,6 @@ fn filter_grants_come_from_others_or_the_user() {
     data.users.push((90_002, none.to_vec()));
     let bare = User::load(&data, "wp_", 90_002);
     for cap in [
-        "install_languages",
         "resume_plugins",
         "resume_themes",
         "view_site_health_checks",
@@ -278,7 +276,6 @@ fn filter_grants_come_from_others_or_the_user() {
     data.users.push((90_003, given.to_vec()));
     let derived = User::load(&data, "wp_", 90_003);
     for cap in [
-        "install_languages",
         "resume_plugins",
         "resume_themes",
         "view_site_health_checks",

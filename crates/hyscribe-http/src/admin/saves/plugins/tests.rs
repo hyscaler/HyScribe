@@ -1895,6 +1895,14 @@ async fn user_meta_follows_the_visitor_rule() {
     // without them.
     let core = live(&site, "/hs-admin/admin-ajax?action=heartbeat", "").await;
     assert_eq!(core.status().as_u16(), 200);
+    // No action, or one that is not UTF-8, is no extension's: refused as
+    // an action that is not registered.
+    for target in ["/hs-admin/admin-ajax", "/hs-admin/admin-ajax?action=%FF"] {
+        for cookies in ["", who["administrator"].1.as_str()] {
+            let refused = live(&site, target, cookies).await;
+            assert_eq!(refused.status().as_u16(), 400, "{target}");
+        }
+    }
 }
 
 /// ADR 0025's row scopes over the fixture: a statement over `options`,

@@ -1394,4 +1394,50 @@ async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
     let past = Value::Int(4_294_967_296);
     assert_eq!(rand(vec![past]).await, Err(UNSERVED.into()));
     assert_eq!(rand(vec![Value::Bool(true)]).await, Err(UNSERVED.into()));
+    let bad_max = vec![Value::Int(1), Value::Bool(true)];
+    assert_eq!(rand(bad_max).await, Err(UNSERVED.into()));
+    // The current user is read from a site, which this one never read.
+    let user = asked(&live, |live| context_get(live, "wp_get_current_user", &[]));
+    assert_eq!(user.await, Err(UNSERVED.into()));
+}
+
+/// `wp_get_current_user()`'s profile shows the login only when it is asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_current_user_shows_its_login_when_asked() {
+    let site = crate::tests::site_at(None, None).await;
+    let shown = |login: bool| {
+        let site = site.clone();
+        tokio::task::spawn_blocking(move || {
+            let user = current_user(&site, 1, (true, login));
+            String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
+        })
+    };
+    let with = shown(true).await.unwrap();
+    let without = shown(false).await.unwrap();
+    assert!(with.contains("\"user_login\":\"admin\""), "{with}");
+    assert!(without.contains("\"user_url\"") && !without.contains("user_login"));
+}
+
+/// A post type whose arguments the writes do not port fails every post
+/// write of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let own = OwnType {
+        name: "ext_item".into(),
+        args: hyscribe_phpser::json_decode(br#"{"query_var":"x"}"#).unwrap(),
+        taxonomies: Vec::new(),
+    };
+    let failed = asked(&live, move |live| {
+        let none = Value::Null;
+        (
+            live.update_post(&none, &own),
+            live.remove_post(1, &own, Removal::Trash),
+        )
+    })
+    .await;
+    let refused = Err(failed.0.clone().unwrap_err());
+    assert!(refused.clone().unwrap_err().contains("query_var"));
+    assert_eq!(failed.1, refused.map(|()| false));
 }

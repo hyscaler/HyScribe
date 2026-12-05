@@ -82,6 +82,7 @@ async fn arguments_not_ported_are_not_served() {
         ("count_user_posts", "[1, [], true]"),
         ("count_user_posts", "[1, [1], true]"),
         ("count_user_posts", "[1, 1, true]"),
+        ("get_user_by", "[\"id\", 0]"),
         ("get_users", "[1]"),
         (
             "get_users",

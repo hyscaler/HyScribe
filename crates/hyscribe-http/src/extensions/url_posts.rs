@@ -31,8 +31,8 @@ fn host(url: &str) -> Vec<u8> {
 /// `preg_match( '#[?&](p|page_id|attachment_id)=(\d+)#' )`'s number,
 /// through `absint()`.
 fn id_arg(url: &str) -> Option<u64> {
-    url.match_indices(['?', '&']).find_map(|(at, _)| {
-        let rest = url.get(at + 1..)?;
+    // Each piece after a `?` or `&` runs to the next one, which no number crosses.
+    url.split(['?', '&']).skip(1).find_map(|rest| {
         let value = ["p=", "page_id=", "attachment_id="]
             .iter()
             .find_map(|name| rest.strip_prefix(name))?;
@@ -115,27 +115,22 @@ pub(super) async fn url_to_postid(site: &Arc<Site>, url: &str) -> Result<Option<
         .filter(|(name, _)| is_query_var(name))
         .map(|(name, value)| (name, lossy(&value)))
         .collect();
-    let id = match single_post(&query) {
-        Some((_, id, post_type)) => match site.db.post(id).await? {
-            Some(post) if post.post_type == post_type => {
-                return Ok(Some(Named::Post(Box::new(post))));
-            }
-            _ => return Ok(None),
-        },
+    // A post named by its ID must be of the type the rule names.
+    let (id, post_type) = match single_post(&query) {
+        Some((_, id, post_type)) => (id, Some(post_type)),
         None => match by_slug(site, None, &query, None).await? {
             Some(Slug::Attachment(post, _)) => return Ok(Some(Named::Post(post))),
-            Some(Slug::Post((_, id, _))) => id,
-            Some(Slug::Moved(_)) | None => 0,
+            Some(Slug::Post((_, id, _))) => (id, None),
+            Some(Slug::Moved(_)) | None => (0, None),
         },
     };
     // The page for posts lists the posts: no singular query.
-    if id == 0 || site.posts_page() == Some(id) {
+    if post_type.is_none() && (id == 0 || site.posts_page() == Some(id)) {
         return Ok(None);
     }
-    Ok(site
-        .db
-        .post(id)
-        .await?
+    let found = site.db.post(id).await?;
+    Ok(found
+        .filter(|post| post_type.is_none_or(|post_type| post.post_type == post_type))
         .map(|post| Named::Post(Box::new(post))))
 }
 

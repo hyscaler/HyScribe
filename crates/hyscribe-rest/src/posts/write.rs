@@ -839,23 +839,34 @@ fn finish(
         }
         // `WP_Error::add_data()` keeps wpdb's error as additional data.
         Outcome::InvalidText(last_error) => {
-            let (code, message) = match &plan.write {
+            let (code, message, status): (_, _, u16) = match &plan.write {
                 Write::Save(save) if save.id == 0 => (
                     "db_insert_error",
                     "Could not insert post into the database.",
+                    500,
                 ),
-                _ => ("db_update_error", "Could not update post in the database."),
+                // The attachments controller answers 400 for an insert.
+                Write::Upload(_) => (
+                    "db_insert_error",
+                    "Could not insert attachment into the database.",
+                    400,
+                ),
+                _ => (
+                    "db_update_error",
+                    "Could not update post in the database.",
+                    500,
+                ),
             };
             let data = object([
                 ("code", text(code)),
                 ("message", text(message)),
-                ("data", object([("status", Value::Int(500))])),
+                ("data", object([("status", Value::Int(i64::from(status)))])),
                 (
                     "additional_data",
                     Value::Array(vec![(Key::Int(0), text(last_error))]),
                 ),
             ]);
-            return Ok(Response::new(data, 500));
+            return Ok(Response::new(data, status));
         }
         _ => {
             let message = "The post cannot be deleted.";

@@ -940,7 +940,7 @@ impl ProfileSite for Admin<'_> {
     }
     fn validate_redirect(&self, location: &[u8], fallback: &str) -> Vec<u8> {
         let host = hyscribe_kses::url_host(self.site.home.as_bytes()).unwrap_or_default();
-        crate::redirect::wp_validate_redirect(location, &host, fallback.as_bytes())
+        crate::redirect::wp_validate_redirect(location, &host, fallback.as_bytes(), "")
     }
     fn application_passwords(&self, id: u64) -> Option<Vec<u8>> {
         self.reads.user_meta(id, "_application_passwords")

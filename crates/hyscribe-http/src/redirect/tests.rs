@@ -14,7 +14,7 @@ fn redirects_are_checked_as_php_checks_them() {
         let (location, sanitized, validated) = (&fields[0], &fields[1], &fields[2]);
         let ours = (
             wp_sanitize_redirect(location),
-            wp_validate_redirect(location, b"127.0.0.1", b"FALLBACK"),
+            wp_validate_redirect(location, b"127.0.0.1", b"FALLBACK", ""),
         );
         if ours != (sanitized.clone(), validated.clone()) {
             failures.push(format!(
@@ -41,12 +41,29 @@ fn redirects_are_checked_as_php_checks_them() {
 fn the_home_host_matches_in_either_case() {
     for location in ["http://Example.TEST/x", "http://example.test/x"] {
         assert_eq!(
-            wp_validate_redirect(location.as_bytes(), b"Example.TEST", b"F"),
+            wp_validate_redirect(location.as_bytes(), b"Example.TEST", b"F", ""),
             location.as_bytes()
         );
     }
     assert_eq!(
-        wp_validate_redirect(b"http://EXAMPLE.test/x", b"Example.TEST", b"F"),
+        wp_validate_redirect(b"http://EXAMPLE.test/x", b"Example.TEST", b"F", ""),
         b"F"
     );
+}
+
+/// A relative location goes after the folder of the request, as PHP's
+/// `dirname( REQUEST_URI )` puts it, and after the root without one.
+#[test]
+fn a_relative_location_follows_the_folder_of_the_request() {
+    for (folder, expected) in [
+        ("", "/x/y?a=1"),
+        ("/", "/x/y?a=1"),
+        ("/blog", "/blog/x/y?a=1"),
+        ("/a/b/", "/a/b/x/y?a=1"),
+    ] {
+        let got = wp_validate_redirect(b"x/y?a=1", b"h", b"F", folder);
+        assert_eq!(got, expected.as_bytes(), "{folder}");
+    }
+    // An absolute path is not moved.
+    assert_eq!(wp_validate_redirect(b"/x", b"h", b"F", "/blog"), b"/x");
 }

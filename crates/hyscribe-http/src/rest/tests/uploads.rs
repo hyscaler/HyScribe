@@ -398,7 +398,7 @@ async fn upload_routes_match_php() {
     let logins = logins(&site).await;
     let cases = cases();
     let golden = include_str!("../../../tests/golden/uploads.tsv");
-    let (mut matched, mut unported, mut stricter) = (0, 0, 0);
+    let (mut matched, mut unported) = (0, 0);
     for line in golden.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let (who, n) = (f[0], f[1].parse::<usize>().unwrap());
@@ -433,16 +433,6 @@ async fn upload_routes_match_php() {
             continue;
         }
         let month = format_unix("Y/m/", start, Zone::Utc);
-        // A form's file named in bytes that are not UTF-8, for the REST API:
-        // PHP's insert fails on the title and leaves the file it stored;
-        // here the database error page answers and nothing is left.
-        if past_checks && case.contains("restfile,crafted\tsmall.jpg:%9D.jpg") {
-            assert_eq!((f[2], f[5], f[6]), ("400", "%ym%/unnamed-file.jpg", ""));
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{what}");
-            assert!(written.is_empty() && added(&month).await.is_empty());
-            stricter += 1;
-            continue;
-        }
         assert_eq!(status.as_u16().to_string(), f[2], "{what}");
         let mut php_headers: Vec<String> = String::from_utf8(unhex(f[3]))
             .unwrap()
@@ -489,13 +479,13 @@ async fn upload_routes_match_php() {
         assert_eq!(written, php_files, "{what}");
         assert_eq!(added(&month).await, unhex(f[6]), "{what}");
         matched += 1;
-        if status.is_success() || status.is_redirection() {
+        if status.is_success() || status.is_redirection() || !php_files.is_empty() {
             reset().await;
             emptied(&uploads);
             site = uploading(sessions.path(), &uploads).await;
         }
     }
-    assert_eq!((matched, unported, stricter), (6 * 168 - 33, 30, 3));
+    assert_eq!((matched, unported), (6 * 168 - 30, 30));
 }
 
 /// An upload's plan is written by `rest::uploads`, never by `act()`.

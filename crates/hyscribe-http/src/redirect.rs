@@ -49,9 +49,15 @@ pub fn wp_sanitize_redirect(location: &[u8]) -> Vec<u8> {
     deep_replace(wp_kses_no_null(&out))
 }
 
-/// `wp_validate_redirect( $location, $fallback )` for a request to the
-/// login screen at the site's root, on a site whose home URL has `host`.
-pub fn wp_validate_redirect(location: &[u8], host: &[u8], fallback: &[u8]) -> Vec<u8> {
+/// `wp_validate_redirect( $location, $fallback )` for a request to a screen
+/// in `folder` (the `dirname()` of its path: empty at the root, else
+/// `/blog`), on a site whose home URL has `host`.
+pub fn wp_validate_redirect(
+    location: &[u8],
+    host: &[u8],
+    fallback: &[u8],
+    folder: &str,
+) -> Vec<u8> {
     let trimmed = location
         .iter()
         .position(|b| !b" \t\n\r\0\x08\x0B".contains(b))
@@ -83,8 +89,14 @@ pub fn wp_validate_redirect(location: &[u8], host: &[u8], fallback: &[u8]) -> Ve
         .as_deref()
         .is_some_and(|path| !hyscribe_phpser::is_empty_string(path) && path.first() != Some(&b'/'));
     if parts.host.is_none() && relative {
-        // `dirname()` of the login screen's path is the root.
-        location = [&b"/"[..], &location].concat();
+        // `'/' . ltrim( $path . '/', '/' )`, the folder of the request.
+        let folder = folder.trim_matches('/');
+        let base = if folder.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{folder}/")
+        };
+        location = [base.as_bytes(), &location].concat();
     }
     // `parse_url()` gives credentials and a port only with a host.
     if parts.host.is_none() && parts.scheme.is_some() {
@@ -103,11 +115,12 @@ pub fn wp_validate_redirect(location: &[u8], host: &[u8], fallback: &[u8]) -> Ve
     }
 }
 
-/// `wp_safe_redirect()`'s location: `location` kept on the site's host,
-/// else `fallback`, sanitized.
+/// `wp_safe_redirect()`'s location, of a request to a screen in the site's
+/// folder: `location` kept on the site's host, else `fallback`, sanitized.
 pub(crate) fn wp_safe_redirect(site: &crate::Site, location: &[u8], fallback: &str) -> String {
     let host = hyscribe_kses::url_host(site.home.as_bytes()).unwrap_or_default();
-    let location = wp_validate_redirect(location, &host, fallback.as_bytes());
+    let folder = hyscribe_render::permalinks::home_path(&site.home);
+    let location = wp_validate_redirect(location, &host, fallback.as_bytes(), folder);
     String::from_utf8_lossy(&wp_sanitize_redirect(&location)).into_owned()
 }
 

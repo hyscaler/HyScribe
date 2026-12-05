@@ -289,6 +289,9 @@ async fn metadata_not_ported_stops_an_upload() {
     ] {
         assert_eq!(Refused::from(err), Refused::Unported);
     }
+    // A row wpdb refuses keeps PHP's message, and is no other failure.
+    let invalid = hyscribe_write::Error::InvalidText("refused".into());
+    assert_eq!(Refused::from(invalid), Refused::Invalid("refused".into()));
     let random = hyscribe_write::Error::Random(std::io::ErrorKind::Other.into());
     assert!(matches!(Refused::from(random), Refused::Failed(_)));
 }

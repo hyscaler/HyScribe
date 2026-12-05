@@ -6,12 +6,15 @@
 // through rest_do_request(), on an attachment inserted as the tests insert
 // it (no file on disk, so a delete leaves the files alone: what it deletes
 // is tested on files of its own). The attachment is the first image of
-// 2026/11, a child of post 1 with an alt text, a caption, a description,
-// two sizes and a backup of the original, with the ID 9301 (a slug taken by
-// another has 9300), as the tests give theirs: an ID is the value of a
-// featured image's meta, which the oracle's mask leaves alone.
+// the month the run starts in (the oracle's mask names it %ym%, so a
+// recording does not depend on the month), a child of post 1 with an alt
+// text, a caption, a description, two sizes and a backup of the original,
+// with the ID 9301 (a slug taken by another has 9300), as the tests give
+// theirs: an ID is the value of a featured image's meta, which the oracle's
+// mask leaves alone.
 
 $media_attachment = function ( $args = array(), $parent = 1 ) {
+	$file = gmdate( 'Y/m' ) . '/oracle.jpg';
 	$id = wp_insert_attachment(
 		$args + array(
 			'import_id'      => 9301,
@@ -21,7 +24,7 @@ $media_attachment = function ( $args = array(), $parent = 1 ) {
 			'post_mime_type' => 'image/jpeg',
 			'post_author'    => 1,
 		),
-		'2026/11/oracle.jpg',
+		$file,
 		$parent
 	);
 	$size = fn( $name, $width, $height, $bytes ) => array(
@@ -36,7 +39,7 @@ $media_attachment = function ( $args = array(), $parent = 1 ) {
 		array(
 			'width'      => 1200,
 			'height'     => 800,
-			'file'       => '2026/11/oracle.jpg',
+			'file'       => $file,
 			'filesize'   => 345678,
 			'sizes'      => array(
 				'medium'    => $size( 'medium', 300, 200, 12345 ),

@@ -59,6 +59,10 @@ require '/var/www/html/wp-load.php';
 
 	global $wpdb;
 	wp_set_current_user( 1 );
+	// A case's `prepare` makes the state it starts from, kept, before its transaction.
+	if ( isset( $case['prepare'] ) ) {
+		$case['prepare']();
+	}
 	$wpdb->query( 'START TRANSACTION' );
 	$start  = time();
 	$fresh  = $snapshot();

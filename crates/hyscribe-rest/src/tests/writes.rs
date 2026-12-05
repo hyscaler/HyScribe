@@ -1360,6 +1360,12 @@ fn uploads_plan_their_fields() {
     let (_, served) = on(&site, &asked, refused);
     assert_eq!(served.status, 400);
     assert!(text_of(&served).contains(r#""code":"rest_upload_no_data""#));
+    // An attachment wpdb refuses is the attachments controller's 400.
+    let invalid = Outcome::InvalidText("wpdb's".into());
+    let (_, served) = on(&site, &asked, invalid);
+    assert_eq!(served.status, 400);
+    let expected = r#"{"code":"db_insert_error","message":"Could not insert attachment into the database.","data":{"status":400},"additional_data":["wpdb's"]}"#;
+    assert_eq!(text_of(&served), expected);
     // The draft's image 97 and post 1's revision 99 are no parents.
     for parent in [97, 99] {
         let body = format!(r#"{{"post":{parent}}}"#);

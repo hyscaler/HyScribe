@@ -412,3 +412,53 @@ fn the_edit_link_is_for_those_who_may_edit() {
         "{aligned}"
     );
 }
+
+/// Answers each filter of `answers` with its value, passing the rest on.
+struct Answers(Vec<(&'static str, Value)>);
+
+impl Dispatch for Answers {
+    fn attached(&self, _: &str) -> bool {
+        true
+    }
+
+    fn filter(&self, hook: &str, value: Value, _: &[Value]) -> Value {
+        match self.0.iter().find(|(name, _)| *name == hook) {
+            Some((_, answer)) => answer.clone(),
+            None => value,
+        }
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A filter that answers what is no array leaves the form without its
+/// fields, as PHP's `foreach` over it does; a form with no email field and
+/// no notes needs no `aria-describedby` removed, and an empty cancel link
+/// text is WordPress's own.
+#[test]
+fn filters_that_answer_oddly_leave_the_form_standing() {
+    let site = visitor_site();
+    let run = |answers: Vec<(&'static str, Value)>| {
+        let dispatch: Arc<dyn Dispatch> = Arc::new(Answers(answers));
+        scoped(&dispatch, || form(&site))
+    };
+    let page = run(vec![
+        ("comment_form_default_fields", Value::Null),
+        ("comment_form_fields", Value::Null),
+    ]);
+    assert!(page.contains("<form "), "{page}");
+    assert!(!page.contains("comment-form-author"), "{page}");
+    let bare = vec![
+        ("comment_form_default_fields", Value::Array(Vec::new())),
+        (
+            "comment_form_defaults",
+            Value::Array(vec![
+                entry("comment_notes_before", text("")),
+                entry("cancel_reply_link", text("")),
+            ]),
+        ),
+    ];
+    let page = run(bare);
+    assert!(page.contains("Click here to cancel reply."), "{page}");
+    assert!(!page.contains("comment-form-email"), "{page}");
+}

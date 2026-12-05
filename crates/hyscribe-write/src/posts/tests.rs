@@ -2640,3 +2640,85 @@ async fn database_errors_end_auto_drafts() {
     )
     .await;
 }
+
+/// An extension on `clean_post_cache`.
+struct CacheWatcher;
+
+impl hyscribe_model::hooks::Dispatch for CacheWatcher {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "clean_post_cache"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// With an extension on `clean_post_cache`, every place a post is loaded
+/// into the cache for it returns the database's error.
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_loads_end_with_the_database_error() {
+    let watcher: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(CacheWatcher);
+    let watched = async |action: std::pin::Pin<Box<dyn Future<Output = Result<()>> + '_>>| {
+        hyscribe_model::hooks::within(Some(watcher.clone()), action).await
+    };
+    let ctx = admin();
+    let draft =
+        async |w: &mut Write<'_>| wp_insert_post(w, &ctx, oracle_post("draft")).await.unwrap();
+    // Inserting a post and a page, publishing one, and trashing one.
+    crate::tests::fails_at_each_step(
+        async |_: &mut Write<'_>| 0,
+        async |w, _| {
+            watched(Box::pin(async {
+                wp_insert_post(w, &ctx, oracle_post("publish"))
+                    .await
+                    .map(drop)
+            }))
+            .await
+        },
+    )
+    .await;
+    crate::tests::fails_at_each_step(draft, async |w, id| {
+        watched(Box::pin(async { wp_publish_post(w, &ctx, id).await })).await
+    })
+    .await;
+    let published = async |w: &mut Write<'_>| {
+        wp_insert_post(w, &ctx, oracle_post("publish"))
+            .await
+            .unwrap()
+    };
+    crate::tests::fails_at_each_step(published, async |w, id| {
+        watched(Box::pin(async {
+            wp_trash_post(w, &ctx, id).await.map(drop)
+        }))
+        .await
+    })
+    .await;
+    // A page template the post does not keep is read before it is refused.
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut budget = 0;
+    loop {
+        let mut w = writer.begin().await.unwrap();
+        w.fail_after(budget);
+        let args = PostArgs {
+            page_template: b"themed.php".to_vec(),
+            ..oracle_post("publish")
+        };
+        let result = watched(Box::pin(async {
+            wp_insert_post(&mut w, &ctx, args).await.map(drop)
+        }))
+        .await;
+        match result {
+            Err(Error::Db(_)) => budget += 1,
+            other => {
+                assert!(unported(other));
+                break;
+            }
+        }
+    }
+    assert!(budget > 5);
+}

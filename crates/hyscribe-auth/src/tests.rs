@@ -230,6 +230,16 @@ fn passwords_are_generated() {
     assert!(plain.contains(|c: char| c.is_ascii_digit()));
 }
 
+/// A failing random source is the draw's error.
+#[test]
+fn wp_rand_passes_a_failing_source_on() {
+    let failing = |_: &mut [u8]| Err(io::Error::other("no entropy"));
+    assert_eq!(
+        drawn_between(failing, 1, 9).unwrap_err().to_string(),
+        "no entropy"
+    );
+}
+
 /// `wp_rand()` draws within its bounds, either way round, as `absint()`
 /// gives the draw; one bound draws it.
 #[test]

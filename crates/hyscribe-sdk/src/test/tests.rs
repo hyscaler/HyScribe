@@ -1824,6 +1824,8 @@ fn nonce_helpers_use_the_current_user_s_nonces() {
     );
     host.state(|state| state.values.insert(checked.into(), Value::Bool(false)));
     assert_eq!(crate::wp::check_admin_referer("go", "_wpnonce"), Ok(None));
+    // A host that holds no answer refuses the call.
+    assert!(crate::wp::check_admin_referer("other", "_wpnonce").is_err());
 }
 
 /// The users calls of SDK 0.8 answer what the host holds, and user meta

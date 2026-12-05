@@ -391,4 +391,8 @@ fn query_args_answer_as_php() {
         seen += 1;
     }
     assert_eq!(seen, 6);
+    // A numeric key is an integer key to PHP.
+    let args = vec![lifted(Kind::Json, r#"{"0":"a"}"#), lifted(Kind::Text, "/x")];
+    let answer = context_get(store.data(), "add_query_arg".into(), args);
+    assert_eq!(answer, Ok(Value::String(b"/x?0=a".to_vec())));
 }

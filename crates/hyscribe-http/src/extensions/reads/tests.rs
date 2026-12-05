@@ -336,3 +336,13 @@ async fn reads_need_the_request_s_site() {
     let error = told(&theme, "get_permalink", "[1]").unwrap_err();
     assert!(error.contains("missing_"), "{error}");
 }
+
+/// `get_post_field( 'post_content' )` reads the stored content of a post of
+/// a readable type, as the other text fields do.
+#[tokio::test(flavor = "multi_thread")]
+async fn post_content_is_a_field_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (theme, _site) = reading(true).await;
+    let content = told(&theme, "get_post_field", "[\"post_content\", 1]").unwrap();
+    assert!(content.starts_with("\"<!-- wp:paragraph"), "{content}");
+}

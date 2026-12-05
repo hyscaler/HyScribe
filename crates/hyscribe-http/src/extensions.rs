@@ -214,13 +214,9 @@ fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
     let roles = held
         .iter()
         .filter(|(role, held)| !held.is_empty() && defined.iter().any(|(known, _)| known == role));
-    let name = |role: &Key| match role {
-        Key::String(role) => role.clone(),
-        Key::Int(n) => n.to_string().into_bytes(),
-    };
     let roles = (0_i64..)
         .zip(roles)
-        .map(|(n, (role, _))| (Key::Int(n), Value::String(name(role))));
+        .map(|(n, (role, _))| (Key::Int(n), Value::String(role.to_php_string())));
     let mut fields = vec![
         (
             "ID",
@@ -1074,11 +1070,7 @@ impl hyscribe_ext::Site for Live {
     /// The REST route's user, an action's acting user, else the hs-admin
     /// screen's or the page's logged in user, as [`Live::reader`] reads them.
     fn current_user(&self) -> u64 {
-        match (self.4.rest_reader(), &self.6) {
-            (Some((user, _)), _) => user,
-            (None, Some(posting)) => posting.user,
-            (None, None) => self.4.logged_in().0,
-        }
+        self.current()
     }
 
     /// The current user's own capabilities, never more.

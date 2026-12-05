@@ -70,6 +70,15 @@ async fn urls_follow_the_site_s_address() {
         asked(&site, "plugin_dir_url", &dir),
         "https://a.test/wp/wp-content/plugins/my-plugin/"
     );
+    // `trailingslashit()` takes every trailing slash and backslash off first.
+    for path in ["/", "\\"] {
+        let given = [text(path), text("my-plugin/main.php")];
+        assert_eq!(
+            asked(&site, "plugin_dir_url", &given),
+            "https://a.test/wp/wp-content/plugins/my-plugin/",
+            "{path}"
+        );
+    }
     assert_eq!(
         asked(&site, "get_rest_url", &[Value::Null, text("/x")]),
         "https://a.test/index.php?rest_route=/x"

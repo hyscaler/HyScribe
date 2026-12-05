@@ -243,4 +243,9 @@ fn wp_rand_draws_within_its_bounds() {
     assert_eq!(seen.len(), 5);
     assert_eq!(wp_rand(-4, -4).unwrap(), 4);
     assert!(wp_rand(i64::MIN, i64::MAX).unwrap() >= 0);
+    // Half the draws of a span of 2^63 fall past the last whole multiple and
+    // are drawn again: 64 of them all come back inside it.
+    for _ in 0..64 {
+        assert!(wp_rand(0, i64::MAX).unwrap() >= 0);
+    }
 }

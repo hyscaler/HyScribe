@@ -253,3 +253,30 @@ fn scripts_never_need_themselves() {
         assert_eq!(without_tags(given, "script"), kept, "{given:?}");
     }
 }
+
+/// An extension's helpers over the screen's queues (SDK 0.8): `jquery`'s
+/// data goes to `jquery-core`, localizing twice keeps the first data first,
+/// an unregistered script is refused, a registered handle of the request is
+/// deregistered and core's stays, a style is dequeued, and a status that
+/// WordPress has none for answers nothing.
+#[test]
+fn helpers_answer_over_the_screen_s_queues() {
+    let mut assets = Assets::new(false);
+    assert!(!assets.localize_script("unregistered", "o", &[]));
+    assert!(assets.localize_script("jquery", "first", &[]));
+    assert!(assets.localize_script("jquery", "second", &[]));
+    let data = assets.scripts.data("jquery-core", "data").unwrap();
+    let data = String::from_utf8(data.to_php_string()).unwrap();
+    assert!(data.starts_with("var first = "), "{data}");
+    assert!(data.ends_with("var second = [];"), "{data}");
+    assets.register_script("mine", "m.js", &[], "1");
+    assert!(assets.deregister(true, "mine"));
+    assert_eq!(assets.is(true, "mine", "registered"), Some(false));
+    assert!(!assets.deregister(true, "jquery"));
+    assets.register_style("plain", "p.css", "1");
+    assets.enqueue_style("plain");
+    assert_eq!(assets.is(false, "plain", "enqueued"), Some(true));
+    assets.dequeue(false, "plain");
+    assert_eq!(assets.is(false, "plain", "enqueued"), Some(false));
+    assert_eq!(assets.is(false, "plain", "unknown"), None);
+}

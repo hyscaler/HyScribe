@@ -3010,3 +3010,119 @@ async fn a_classic_comment_form_greets_the_user() {
     }
     assert_eq!(lines.len(), 18);
 }
+
+/// The extensions' asset calls on an hs-admin screen are kept and replayed
+/// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
+/// code, script data and the helpers, styles and scripts apart; a style
+/// with a dependency, and a `wp_*_is()` question, are not served.
+#[test]
+fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
+    let theme = Theme::new(true);
+    let asset = |kind, handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: src.into(),
+        deps: deps.iter().map(|dep| (*dep).into()).collect(),
+        version: Some("1.0".into()),
+        placement: placement.into(),
+    };
+    let needs = asset(AssetKind::Style, "needs", "n.css", &["other"], "all");
+    assert_eq!(theme.register_asset("plug", &needs), Err(UNSERVED.into()));
+    let kept = [
+        asset(AssetKind::Style, "plain", "p.css", &[], "all"),
+        asset(AssetKind::Script, "foot", "f.js", &["jquery"], "true"),
+        asset(AssetKind::Script, "head", "", &[], "false"),
+    ];
+    for one in &kept {
+        theme.register_asset("plug", one).unwrap();
+    }
+    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    theme.enqueue(AssetKind::Script, "foot").unwrap();
+    theme.enqueue(AssetKind::Script, "head").unwrap();
+    theme
+        .add_inline(AssetKind::Script, "foot", ("a();", false))
+        .unwrap();
+    theme
+        .add_inline(AssetKind::Script, "foot", ("b();", true))
+        .unwrap();
+    theme
+        .add_inline(AssetKind::Style, "plain", ("<style>x{}</style>", false))
+        .unwrap();
+    assert_eq!(
+        theme.add_data(AssetKind::Script, "foot", ("strategy", "defer")),
+        Ok(true)
+    );
+    let handle = |kind, name: &str| AssetCall::Dequeue(kind, name.into());
+    let localize = AssetCall::Localize("foot".into(), "extData".into(), Value::Array(Vec::new()));
+    assert_eq!(theme.asset_call(&localize), Ok(Value::Bool(true)));
+    assert_eq!(
+        theme.asset_call(&handle(AssetKind::Script, "head")),
+        Ok(Value::Bool(true))
+    );
+    let is = AssetCall::Is(AssetKind::Script, "foot".into(), "queue".into());
+    assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
+    let mut styles = Assets::new(false);
+    theme.admin_assets(&mut styles, true);
+    assert_eq!(styles.is(false, "plain", "registered"), Some(true));
+    assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
+    let mut scripts = Assets::new(false);
+    theme.admin_assets(&mut scripts, false);
+    assert_eq!(scripts.is(true, "foot", "registered"), Some(true));
+    assert_eq!(scripts.is(true, "foot", "enqueued"), Some(true));
+    assert_eq!(scripts.is(true, "head", "enqueued"), Some(false));
+}
+
+/// A page's style helpers answer as PHP does: a style of an extension is
+/// deregistered once, a handle no one registered is refused, and a
+/// `wp_style_is()` status that WordPress has none for is not served; the
+/// script helpers refuse a deregistered handle too.
+#[test]
+fn style_and_script_helpers_refuse_what_is_not_registered() {
+    let theme = Theme::default();
+    let style = Asset {
+        kind: AssetKind::Style,
+        handle: "plain".into(),
+        src: "p.css".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    theme.register_asset("plug", &style).unwrap();
+    let deregister = |kind, name: &str| AssetCall::Deregister(kind, name.into());
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Style, "plain")),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Style, "plain")),
+        Err(UNSERVED.into())
+    );
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Script, "never")),
+        Err(UNSERVED.into())
+    );
+    let is = AssetCall::Is(AssetKind::Style, "plain".into(), "to_do".into());
+    assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
+}
+
+/// The text helpers of the `context` call read the site's options, so they
+/// need a site: none refuses, one answers as PHP's `sanitize_text_field()`.
+#[tokio::test(flavor = "multi_thread")]
+async fn context_helpers_need_a_site() {
+    let (site, _) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let call = ContextCall::Get(
+            "sanitize_text_field".into(),
+            vec![Value::String(b" <b>a</b>  b ".to_vec())],
+        );
+        assert_eq!(theme.context(&call, &|_| false), Err(NO_SITE.into()));
+        theme.read_from(&site);
+        assert_eq!(
+            theme.context(&call, &|_| false),
+            Ok(Value::String(b"a b".to_vec()))
+        );
+    })
+    .await
+    .unwrap();
+}

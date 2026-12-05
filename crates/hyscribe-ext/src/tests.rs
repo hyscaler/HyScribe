@@ -1062,6 +1062,7 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
     let expected = [
         "Ok(true) Ok(false) Ok(false) Ok(true) Ok(Some(Int(2))) Ok(true) Ok(false) Ok(None)",
         mail,
+        mail,
         denied,
         denied,
         denied,
@@ -1183,6 +1184,7 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         read_only,
         r#"Err(SdkError::Denied("_ext_capabilities is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("_ext_user_level is user meta no extension reads"))"#,
+        r#"Err(SdkError::Denied("nickname is WordPress's own user meta"))"#,
         "Ok([])",
         r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
         failed,

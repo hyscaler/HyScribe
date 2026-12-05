@@ -529,6 +529,35 @@ async fn auth_answers_for_the_rest_request_s_user() {
     assert!(!live.user_can("edit_posts", &[]));
 }
 
+/// A logged in user of an hs-admin screen or a page has their own
+/// capabilities on the site the request reads, the administrator all of
+/// them and no one nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_answers_for_the_logged_in_user() {
+    let reader = reader().await;
+    let site = crate::tests::classic::site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let theme = Arc::new(Theme::default());
+    theme.read_from(&site);
+    let viewer = Arc::new(Viewer::default());
+    let live = Live(
+        Through::Own(None, reader, None, Handle::current()),
+        None,
+        theme,
+        Arc::default(),
+        viewer.clone(),
+        None,
+        None,
+        Arc::default(),
+        None,
+    );
+    assert!(!live.user_can("read", &[]));
+    viewer.log_in(1, true);
+    assert_eq!(live.current_user(), 1);
+    assert!(live.user_can("manage_options", &[]));
+    viewer.log_in(0, false);
+    assert!(!live.user_can("read", &[]));
+}
+
 /// Without a writer, or over a database it cannot write, a call fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn calls_fail_where_nothing_can_be_written() {
@@ -1332,4 +1361,34 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
         shows(failed, &[701]).await.unwrap(),
         [Err(READ_ONLY.into())]
     );
+}
+
+/// `wp_rand()` draws from zero to 4294967295 when it is given no bound or
+/// a null one, and serves no bound past that.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
+    let reader = reader().await;
+    let live = Arc::new(Live(
+        Through::Own(None, reader, None, Handle::current()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::new(Viewer::default()),
+        None,
+        None,
+        Arc::default(),
+        None,
+    ));
+    let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
+    let drawn = rand(Vec::new()).await.unwrap();
+    assert!(matches!(drawn, Value::Int(0..=4_294_967_295)));
+    assert_eq!(
+        rand(vec![Value::Null, Value::Int(2)])
+            .await
+            .map(|n| n.to_int() <= 2),
+        Ok(true)
+    );
+    let past = Value::Int(4_294_967_296);
+    assert_eq!(rand(vec![past]).await, Err(UNSERVED.into()));
+    assert_eq!(rand(vec![Value::Bool(true)]).await, Err(UNSERVED.into()));
 }

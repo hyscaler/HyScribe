@@ -688,6 +688,9 @@ fn ajax_refuse(_: Vec<Value>) -> Answer {
 }
 
 fn ajax_echo(_: Vec<Value>) -> Answer {
+    if switched().as_deref() == Some("ajax-away") {
+        admin::wp_safe_redirect("https://evil.test/x", 301).map_err(why)?;
+    }
     Ok(Value::Text("pong".into()))
 }
 
@@ -2378,6 +2381,7 @@ fn options_round(_: Vec<Value>) -> Answer {
         &options::delete("ext"),
         &options::get("ext"),
         &options::get("admin_email"),
+        &site_info::get_bloginfo("admin_email"),
         &options::set("siteurl", &one, None),
         &options::add("siteurl", &one, None),
         &options::delete("siteurl"),
@@ -2430,6 +2434,7 @@ fn meta_round(_: Vec<Value>) -> Answer {
         &meta::delete(post, 1, "_thumbnail_id", None),
         &meta::get(ObjectKind::User, 1, "_ext_capabilities"),
         &meta::update(ObjectKind::User, 1, "_ext_user_level", &"a".into(), None),
+        &meta::update(ObjectKind::User, 1, "nickname", &"a".into(), None),
         &meta::get(post, 1, "_ext_capabilities"),
         &meta::update(ObjectKind::User, 1, "_ext_title", &"u".into(), None),
         &meta::get(ObjectKind::User, 1, "_ext_title"),

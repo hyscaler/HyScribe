@@ -1893,8 +1893,11 @@ async fn user_meta_follows_the_visitor_rule() {
     }
     // A core action, which no extension answers, goes on as it does
     // without them.
-    let core = live(&site, "/hs-admin/admin-ajax?action=heartbeat", "").await;
-    assert_eq!(core.status().as_u16(), 200);
+    // The test extension hooks `wp_ajax_heartbeat` too; core's goes first.
+    for cookies in ["", who["administrator"].1.as_str()] {
+        let core = live(&site, "/hs-admin/admin-ajax?action=heartbeat", cookies).await;
+        assert_eq!(core.status().as_u16(), 200);
+    }
     // No action, or one that is not UTF-8, is no extension's: refused as
     // an action that is not registered.
     for target in ["/hs-admin/admin-ajax", "/hs-admin/admin-ajax?action=%FF"] {

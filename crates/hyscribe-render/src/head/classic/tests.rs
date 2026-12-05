@@ -167,7 +167,7 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
     let dashicons = head.find("dashicons.min.css").unwrap();
     let bar = head.find("admin-bar.min.css").unwrap();
     assert!(dashicons < bar);
-    assert!(head[bar..].contains("margin-top: 32px"));
+    assert!(head.split_at(bar).1.contains("margin-top: 32px"));
     assert_eq!(footer.matches("<bar>").count(), 1);
     let (_, footer) = page(&Bar(true), true);
     assert!(!footer.contains("<bar>"));

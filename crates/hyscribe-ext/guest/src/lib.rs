@@ -1493,6 +1493,10 @@ fn superglobals_round(_: Vec<Value>) -> Answer {
         &superglobals::cookie("other"),
         &context::get("check_admin_referer", &["a".into(), "n".into()]),
         &context::get("check_ajax_referer", &["a".into(), Value::Bool(false)]),
+        &context::get("check_ajax_referer", &["a".into(), "n".into()]),
+        &context::get("check_ajax_referer", &[Value::Json("[1]".into())]),
+        &context::get("check_admin_referer", &["a".into(), Value::Json("[1]".into())]),
+        &context::get("check_admin_referer", &[Value::Json("[1]".into()), "n".into()]),
     ])
 }
 

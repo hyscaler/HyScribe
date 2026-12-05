@@ -2392,10 +2392,11 @@ fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<V
             "{name} is not a JavaScript name"
         )));
     }
-    let Value::Array(_) = json(l10n)? else {
+    let l10n = json(l10n)?;
+    let Value::Array(_) = l10n else {
         return Err(SdkError::Invalid("$l10n is a JSON object or array".into()));
     };
-    asset_call(state, AssetCall::Localize(handle, name, json(l10n)?))
+    asset_call(state, AssetCall::Localize(handle, name, l10n))
 }
 
 /// The names of `$_SERVER` the host serves.

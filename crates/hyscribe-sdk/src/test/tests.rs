@@ -1866,3 +1866,29 @@ fn users_are_the_host_s() {
     assert_eq!(users::update_user_meta(2, "_ext", &value), Ok(false));
     assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(true));
 }
+
+/// A helper whose host answer is not held, or whose call fails, gives the
+/// error, whatever the step it was on.
+#[test]
+fn an_unheld_answer_is_an_error() {
+    let host = host();
+    assert!(ajax::check_ajax_referer("none", None).is_err());
+    assert!(site::is_plugin_active("a/a.php").is_err());
+    assert!(site::is_plugin_inactive("a/a.php").is_err());
+    assert!(users::wp_rand(9, 9).is_err());
+    assert!(crate::wp::wp_nonce_url("/x", "go", "_wpnonce").is_err());
+    // No `REQUEST_URI`, then no `remove_query_arg()` answer, then no
+    // `esc_url()` answer.
+    assert!(crate::wp::wp_nonce_field("save", "_wpnonce", true).is_err());
+    host.state(|state| {
+        state
+            .server
+            .insert("REQUEST_URI".into(), Some(b"/x".to_vec()));
+    });
+    assert!(crate::wp::wp_referer_field().is_err());
+    let removed = "remove_query_arg[Json(\"[\\\"_wp_http_referer\\\"]\"), Text(\"/x\")]";
+    host.state(|state| state.values.insert(removed.into(), Value::from("/x")));
+    assert!(crate::wp::wp_referer_field().is_err());
+    host.state(|state| state.fails.insert("dates"));
+    assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
+}

@@ -2292,7 +2292,10 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         "Ok(None)".into(),
         r#"Err(SdkError::Denied("cookie wp-settings-1 is not in the manifest's [request] cookies"))"#.into(),
         r#"Err(SdkError::Denied("cookie other is not in the manifest's [request] cookies"))"#.into(),
-        "Ok(Int(1)) Ok(Bool(false))".into(),
+        "Ok(Int(1)) Ok(Bool(false)) Ok(Int(1))".into(),
+        r#"Err(SdkError::Invalid("check_ajax_referer takes text"))"#.into(),
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#.into(),
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#.into(),
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
@@ -2323,8 +2326,14 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false))",
-        expected[3], expected[6], expected[15], expected[16]
+        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
+        expected[3],
+        expected[6],
+        expected[15],
+        expected[16],
+        expected[18],
+        expected[19],
+        expected[20]
     );
     assert_eq!(round(&request, "ext_superglobals"), expected);
     *held(&site.superglobals) = Arc::new(Superglobals {
@@ -2392,7 +2401,10 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         &cookie("ext_c_9"),
         &cookie("wp-settings-1"),
         &cookie("other"),
-        "Ok(Bool(false)) Ok(Bool(false))",
+        "Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false))",
+        r#"Err(SdkError::Invalid("check_ajax_referer takes text"))"#,
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#,
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#,
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     Ok(())

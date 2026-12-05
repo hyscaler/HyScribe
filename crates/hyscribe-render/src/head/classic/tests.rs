@@ -94,3 +94,84 @@ fn a_site_that_writes_nothing_keeps_no_lookup() {
     let installed = crate::fixture::DefaultInstall { home: Vec::new() };
     installed.custom_css_post_lookup("hello-elementor");
 }
+
+/// A site whose user shows the toolbar, or not, and whose toolbar is a mark.
+struct Bar(bool);
+
+impl Site for Bar {
+    fn option(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        b"http://x".to_vec()
+    }
+
+    fn post(&self, _: u64) -> Option<hyscribe_model::Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<hyscribe_model::Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
+        Vec::new()
+    }
+
+    fn viewer(&self) -> hyscribe_model::Viewer {
+        hyscribe_model::Viewer {
+            toolbar: self.0,
+            ..Default::default()
+        }
+    }
+
+    fn toolbar(&self, _: &Request, _: &ClassicBar) -> String {
+        "<bar>".into()
+    }
+}
+
+/// The head links the toolbar's styles first, for a user who shows it, and
+/// the footer renders it only when the template never opened the body.
+#[test]
+fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
+    let theme = crate::theme::load("twentytwentyfive", None);
+    let request = Request::default();
+    let title = DocumentTitle {
+        title: String::new(),
+        page: None,
+        context: crate::head::title::Context::Site(String::new()),
+    };
+    let page = |site: &'static Bar, body_opened| {
+        let queue = Mutex::new(Enqueued::default());
+        let page = ClassicPage {
+            theme: &theme,
+            global: theme.global_styles(),
+            site,
+            request: &request,
+            title: &title,
+            supports: &|_| false,
+            stylesheet: "t",
+            enqueued: &queue,
+            hole: "<!-- hole -->",
+            body_opened,
+        };
+        let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        (text(page.wp_head()), text(page.wp_footer()))
+    };
+    let (head, footer) = page(&Bar(true), false);
+    let dashicons = head.find("dashicons.min.css").unwrap();
+    let bar = head.find("admin-bar.min.css").unwrap();
+    assert!(dashicons < bar);
+    assert!(head[bar..].contains("margin-top: 32px"));
+    assert_eq!(footer.matches("<bar>").count(), 1);
+    let (_, footer) = page(&Bar(true), true);
+    assert!(!footer.contains("<bar>"));
+    let (head, _) = page(&Bar(false), false);
+    assert!(!head.contains("admin-bar.min.css"));
+    assert!(!head.contains("dashicons"));
+}

@@ -47,6 +47,10 @@ impl Site for Fixture {
     fn edit_post_link(&self, _: u64) -> Option<Vec<u8>> {
         self.edit.map(<[u8]>::to_vec)
     }
+
+    fn toolbar(&self, _: &Request, theme: &ClassicBar) -> String {
+        format!("{theme:?}")
+    }
 }
 
 fn post(id: u64, post_type: &str) -> Post {
@@ -616,7 +620,24 @@ fn wp_body_open_opens_the_body() {
             (before, printed, page.body_opened())
         });
     assert_eq!((before, after), (false, true));
-    assert_eq!(printed, Ok(Vec::new()));
+    assert!(printed.is_ok());
+}
+
+/// The toolbar is told what the theme supports and that the body opened.
+#[test]
+fn wp_body_open_hands_the_theme_to_the_toolbar() {
+    let supports = |feature: &str| matches!(feature, "menus" | "custom-header");
+    let printed = on_page(&Fixture::default(), Vec::new(), (&supports, false), |page, scope| {
+        page.print(scope, ("wp_body_open", &[]))
+    });
+    let bar = ClassicBar {
+        widgets: false,
+        menus: true,
+        background: false,
+        header: true,
+        body_opened: true,
+    };
+    assert_eq!(printed, Ok(format!("{bar:?}").into_bytes()));
 }
 
 /// `wp_print_inline_script_tag()`: the script types served, each kind of

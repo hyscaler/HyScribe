@@ -1549,7 +1549,9 @@ fn themes_reads_plan_the_global_styles_post() {
     };
     let creates = Write::StylesPost(Some("twentytwentyfive".into()));
     for target in [
+        "/wp/v2/themes",
         "/wp/v2/themes&status[]=active",
+        "/wp/v2/themes&status[]=active&status[]=inactive",
         "/wp/v2/themes&status[]=active&context=edit",
         "/wp/v2/themes/twentytwentyfive",
         "/wp/v2/themes/twentytwentyfive&_fields=_links",
@@ -1564,6 +1566,7 @@ fn themes_reads_plan_the_global_styles_post() {
     for target in [
         "/wp/v2/themes&status[]=active&_fields=stylesheet",
         "/wp/v2/themes&status[]=inactive",
+        "/wp/v2/themes&_fields=stylesheet",
         "/wp/v2/themes/twentytwentyfour",
         "/wp/v2/themes/twentytwentyfive&_fields=stylesheet",
     ] {

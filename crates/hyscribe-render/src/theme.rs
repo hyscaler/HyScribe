@@ -83,6 +83,17 @@ pub fn screen_entry(slug: &str) -> Option<Value> {
     registered.get_str("themes_screen").cloned()
 }
 
+/// The fields of the embedded theme `slug` that the themes route answers,
+/// as `reference/rest/registered.php` exports them with the theme active.
+pub fn rest_entry(slug: &str) -> Option<Vec<(Key, Value)>> {
+    let data = THEMES.iter().find(|data| data.slug == slug)?;
+    let registered = json_decode(data.registered).unwrap_or_default();
+    registered
+        .get_str("rest")
+        .and_then(Value::as_array)
+        .map(<[_]>::to_vec)
+}
+
 /// The template of the embedded theme `slug`, `get_template()`: its
 /// parent's slug when it is a child theme, else its own.
 pub fn template_of(slug: &str) -> Option<&'static str> {

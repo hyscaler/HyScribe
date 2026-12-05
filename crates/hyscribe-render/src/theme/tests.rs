@@ -373,6 +373,17 @@ fn the_themes_screen_lists_embedded_themes() {
     assert!(screen_entry("gone").is_none());
 }
 
+/// The themes route's fields of an embedded theme, and none for another.
+#[test]
+fn the_themes_route_has_the_fields_of_embedded_themes() {
+    let entry = rest_entry("twentytwentyfour").unwrap();
+    let stylesheet = entry
+        .iter()
+        .find(|(key, _)| key.to_php_string() == b"stylesheet");
+    assert_eq!(stylesheet.unwrap().1.to_php_string(), b"twentytwentyfour");
+    assert!(rest_entry("gone").is_none());
+}
+
 /// The block styles a theme's own stylesheets enqueue in the editor, and
 /// whether it adds an editor stylesheet, as its registered data says.
 #[test]

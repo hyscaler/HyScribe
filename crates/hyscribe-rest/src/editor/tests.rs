@@ -31,6 +31,28 @@ fn as_who(case: &RestCase, who: &str) -> RestCase {
     }
 }
 
+/// The themes list, which PHP's answer to depends on the themes its site
+/// has: recorded as no identity that may read it, answered here from the
+/// embedded themes (`themes-<stylesheet>.tsv` holds PHP's).
+fn lists_themes(case: &RestCase) -> bool {
+    let route = "/?rest_route=/wp/v2/themes";
+    case.target.starts_with(route) && !case.target[route.len()..].starts_with('/')
+}
+
+/// `case`, skipped as `who`: the themes list is served, but for the one that
+/// has the active theme's links, whose global styles post this site lacks, so
+/// that reading it writes (`theme-writes.list` has it); the rest is refused.
+fn skipped_as(case: &RestCase, who: &str) {
+    let case = as_who(case, who);
+    if lists_themes(&case) && who == "administrator" {
+        let writes = case.target.ends_with("/wp/v2/themes");
+        let status = serve_case(&case).status;
+        assert_eq!(status, if writes { 501 } else { 200 }, "{}", case.target);
+    } else {
+        not_ported(&case);
+    }
+}
+
 fn not_ported(case: &RestCase) {
     let served = serve_case(case);
     let what = format!("{} {} {}", case.who, case.method, case.target);
@@ -43,7 +65,7 @@ fn not_ported(case: &RestCase) {
 
 /// Every recorded answer is PHP's; a request PHP answers by writing, or
 /// was not sent as an identity because it would, is answered 501, as is
-/// an inactive theme, which HyScribe does not have.
+/// an inactive theme's own route, which HyScribe does not serve.
 #[test]
 fn answers_match_php() {
     let cases = rest_cases(include_str!("../../tests/golden/editor.tsv"));
@@ -56,9 +78,7 @@ fn answers_match_php() {
             continue;
         }
         if let Some((_, skipped)) = case.flags.split_once("skip=") {
-            skipped
-                .split('+')
-                .for_each(|who| not_ported(&as_who(case, who)));
+            skipped.split('+').for_each(|who| skipped_as(case, who));
         }
         if case.who == "administrator" && case.target == "/?rest_route=/wp/v2/themes/nope" {
             not_ported(case);
@@ -127,9 +147,13 @@ fn themed(slug: &str) -> &'static Content {
 /// active is PHP's, as each identity: the larger bodies by hash, the
 /// footer's credit naming HyScribe.
 fn themed_answers(slug: &str, golden: &str, count: usize) {
+    answers_over(themed(slug), golden, count);
+}
+
+/// Every answer of `golden` over `content`, as [`themed_answers`].
+fn answers_over(content: &'static Content, golden: &str, count: usize) {
     let cases = rest_cases(golden);
     assert_eq!(cases.len(), count);
-    let content = themed(slug);
     for case in &cases {
         let served = serve_over(content, case);
         let what = format!("{} {} {}", case.who, case.method, case.target);
@@ -167,6 +191,39 @@ fn the_fixture_child_s_answers_match_php() {
     themed_answers("hyscribe-fixture-child", golden, 396);
 }
 
+/// A site over `sql`, kept for the run of the tests.
+fn leaked(sql: &str) -> &'static Content {
+    Box::leak(Box::new(default_install_with(sql)))
+}
+
+/// The themes list, `reference/rest/themes.list` over the default install,
+/// where Twenty Twenty-Five is active and the others' global styles posts
+/// are `reference/rest/themes.sql`'s, and over a site with Twenty
+/// Twenty-Four or the fixture child active: every installed theme, the
+/// status filter, the fields and links of each, as PHP answers each identity.
+#[test]
+fn the_themes_list_matches_php() {
+    let sql = include_str!("../../../../reference/rest/themes-twentytwentyfive.sql");
+    let golden = include_str!("../../tests/golden/themes-twentytwentyfive.tsv");
+    answers_over(leaked(sql), golden, 24 * 6);
+}
+
+#[test]
+fn the_themes_list_over_twenty_twenty_four_matches_php() {
+    let golden = include_str!("../../tests/golden/themes-twentytwentyfour.tsv");
+    let sql = include_str!("../../../../reference/rest/themes-twentytwentyfour.sql");
+    let options = "INSERT INTO `wp_options` VALUES (9901,'template','twentytwentyfour','yes'),(9902,'stylesheet','twentytwentyfour','yes');\n";
+    answers_over(leaked(&format!("{options}{sql}")), golden, 24 * 6);
+}
+
+#[test]
+fn the_themes_list_over_the_fixture_child_matches_php() {
+    let golden = include_str!("../../tests/golden/themes-hyscribe-fixture-child.tsv");
+    let sql = include_str!("../../../../reference/rest/themes-hyscribe-fixture-child.sql");
+    let options = "INSERT INTO `wp_options` VALUES (9901,'template','twentytwentyfive','yes'),(9902,'stylesheet','hyscribe-fixture-child','yes');\n";
+    answers_over(leaked(&format!("{options}{sql}")), golden, 24 * 6);
+}
+
 fn preloads() -> &'static Content {
     static CONTENT: OnceLock<Content> = OnceLock::new();
     CONTENT.get_or_init(|| {
@@ -181,8 +238,8 @@ const UNDESCRIBED: [&str; 2] = [
 ];
 
 /// Every ported route's description, the active theme and the site
-/// editor's preloads are PHP's, the larger bodies by hash; other themes are
-/// not ported.
+/// editor's preloads are PHP's, the larger bodies by hash; an inactive theme's
+/// own route is not ported.
 #[test]
 fn preloads_match_php() {
     let cases = rest_cases(include_str!("../../tests/golden/preloads.tsv"));
@@ -192,7 +249,12 @@ fn preloads_match_php() {
         if let Some((_, skipped)) = case.flags.split_once("skip=") {
             for who in skipped.split('+') {
                 let served = serve_over(preloads(), &as_who(case, who));
-                assert_eq!(served.status, 501, "{who} {}", case.target);
+                let status = if lists_themes(case) && who == "administrator" {
+                    200
+                } else {
+                    501
+                };
+                assert_eq!(served.status, status, "{who} {}", case.target);
             }
         }
         let served = serve_over(preloads(), case);
@@ -299,6 +361,7 @@ fn a_missing_theme_is_not_ported() {
     let content: &'static Content = Box::leak(Box::new(default_install_with(state)));
     for target in [
         "/?rest_route=/wp/v2/themes&status=active&_fields=stylesheet",
+        "/?rest_route=/wp/v2/themes&_fields=stylesheet",
         "/?rest_route=/wp/v2/themes/twentytwentyfive&_fields=stylesheet",
         "/?rest_route=/wp/v2/block-patterns/patterns",
         "/?rest_route=/wp/v2/block-patterns/patterns&_fields=name",

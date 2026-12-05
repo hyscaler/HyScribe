@@ -1849,12 +1849,12 @@ add_action(
 		wp_send_json( array( 'ok' => 1 ) );
 	}
 );
-add_action(
-	'wp_ajax_ext_die',
-	function () {
-		wp_die( 'Nope', '', 403 );
-	}
-);
+$hyscribe_test_die_ajax = function () {
+	wp_die( 'Nope', '', 403 );
+};
+add_action( 'wp_ajax_ext_die', $hyscribe_test_die_ajax );
+// A core action, which core answers first.
+add_action( 'wp_ajax_heartbeat', $hyscribe_test_die_ajax );
 
 // Its own capabilities mapped to core's, as Contact Form 7 maps its own
 // (SDK 0.8).

@@ -304,7 +304,7 @@ pub fn grants() -> Grants {
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
              admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
              wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
-             wp_ajax_ext_nonce wp_ajax_ext_die load-toplevel_page_hyscribe-test-top",
+             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),

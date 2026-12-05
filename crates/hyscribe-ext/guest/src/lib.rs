@@ -3302,6 +3302,8 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_echo", Cb::AjaxEcho),
             ("wp_ajax_ext_nonce", Cb::AjaxNonce),
             ("wp_ajax_ext_die", Cb::AjaxDie),
+            // A core action, which no extension answers.
+            ("wp_ajax_heartbeat", Cb::AjaxDie),
         ] {
             hooks::on_action(hook, callback, 10, 1).map_err(why)?;
         }

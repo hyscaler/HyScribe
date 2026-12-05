@@ -1046,3 +1046,14 @@ fn the_toolbar_s_styles_and_scripts() {
     assert!(at("hoverintent-js-js") < at("admin-bar-js"));
     assert!(at("admin-bar-js") < at("comment-reply-js"));
 }
+
+/// Only `<script` and `</script` ended by a space, `/` or `>` are escaped.
+#[test]
+fn script_text_escapes_only_whole_tags() {
+    assert_eq!(script_text(b"a<script>b"), b"a<\\u0073cript>b");
+    assert_eq!(script_text(b"</SCRIPT x"), b"</\\u0053CRIPT x");
+    // Named but not ended, ended but not named.
+    assert_eq!(script_text(b"<scripts x"), b"<scripts x");
+    assert_eq!(script_text(b"<abcdef>"), b"<abcdef>");
+    assert_eq!(script_text(b"1 < 2 <"), b"1 < 2 <");
+}

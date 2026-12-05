@@ -2000,8 +2000,9 @@ fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Respons
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
             ajax_text(status, kind, [printed, body].concat())
         }
-        Some(_) => not_ported(),
-        None => ajax_text(StatusCode::OK, HTML, [printed, b"0".to_vec()].concat()),
+        // An Ajax callback answers only with `respond`: the others are
+        // refused in its context.
+        _ => ajax_text(StatusCode::OK, HTML, [printed, b"0".to_vec()].concat()),
     })
 }
 

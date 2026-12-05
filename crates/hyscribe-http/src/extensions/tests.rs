@@ -539,7 +539,7 @@ async fn auth_answers_for_the_logged_in_user() {
     let theme = Arc::new(Theme::default());
     theme.read_from(&site);
     let viewer = Arc::new(Viewer::default());
-    let live = Live(
+    let live = Arc::new(Live(
         Through::Own(None, reader, None, Handle::current()),
         None,
         theme,
@@ -549,13 +549,16 @@ async fn auth_answers_for_the_logged_in_user() {
         None,
         Arc::default(),
         None,
-    );
-    assert!(!live.user_can("read", &[]));
+    ));
+    let can = async |capability: &'static str| {
+        asked(&live, move |live| live.user_can(capability, &[])).await
+    };
+    assert!(!can("read").await);
     viewer.log_in(1, true);
     assert_eq!(live.current_user(), 1);
-    assert!(live.user_can("manage_options", &[]));
+    assert!(can("manage_options").await);
     viewer.log_in(0, false);
-    assert!(!live.user_can("read", &[]));
+    assert!(!can("read").await);
 }
 
 /// Without a writer, or over a database it cannot write, a call fails.

@@ -1891,18 +1891,8 @@ async fn user_meta_follows_the_visitor_rule() {
             "{role}"
         );
     }
-    // An Ajax callback that redirects is not ported: 501, where a core
-    // action, which no extension answers, goes on as it does without them.
-    let mut write = writer.begin().await.unwrap();
-    let away = Value::String(b"ajax-away".to_vec());
-    update_option(&mut write, "ext_hooks", &away, None)
-        .await
-        .unwrap();
-    write.commit().await.unwrap();
-    for (cookies, status) in [(&who["administrator"].1, 501), (&who["visitor"].1, 501)] {
-        let asked = live(&site, "/hs-admin/admin-ajax?action=ext_echo", cookies).await;
-        assert_eq!(asked.status().as_u16(), status);
-    }
+    // A core action, which no extension answers, goes on as it does
+    // without them.
     let core = live(&site, "/hs-admin/admin-ajax?action=heartbeat", "").await;
     assert_eq!(core.status().as_u16(), 200);
 }

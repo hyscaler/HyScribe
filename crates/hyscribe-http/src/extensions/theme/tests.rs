@@ -3075,7 +3075,7 @@ fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
 /// A page's style helpers answer as PHP does: a style of an extension is
 /// deregistered once, a handle no one registered is refused, and a
 /// `wp_style_is()` status that WordPress has none for is not served; the
-/// script helpers refuse a deregistered handle too.
+/// script helpers refuse core's handles, which stay registered.
 #[test]
 fn style_and_script_helpers_refuse_what_is_not_registered() {
     let theme = Theme::default();
@@ -3099,6 +3099,10 @@ fn style_and_script_helpers_refuse_what_is_not_registered() {
     );
     assert_eq!(
         theme.asset_call(&deregister(AssetKind::Script, "never")),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Script, "jquery")),
         Err(UNSERVED.into())
     );
     let is = AssetCall::Is(AssetKind::Style, "plain".into(), "to_do".into());

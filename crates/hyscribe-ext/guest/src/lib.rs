@@ -688,9 +688,6 @@ fn ajax_refuse(_: Vec<Value>) -> Answer {
 }
 
 fn ajax_echo(_: Vec<Value>) -> Answer {
-    if switched().as_deref() == Some("ajax-away") {
-        admin::wp_safe_redirect("https://evil.test/x", 301).map_err(why)?;
-    }
     Ok(Value::Text("pong".into()))
 }
 

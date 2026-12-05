@@ -97,6 +97,9 @@ async fn the_main_account_must_create_users_and_grant_on_the_database() {
         "CREATE USER hs_t_nogrant@'%' IDENTIFIED BY 'Strong-pw-1'; \
          GRANT CREATE USER ON *.* TO hs_t_nogrant@'%'; \
          GRANT ALL ON wordpress.* TO hs_t_nogrant@'%'; \
+         CREATE USER hs_t_other@'%' IDENTIFIED BY 'Strong-pw-1'; \
+         GRANT CREATE USER ON *.* TO hs_t_other@'%' WITH GRANT OPTION; \
+         GRANT SELECT, INSERT, UPDATE, DELETE ON wordpress.* TO hs_t_other@'%'; \
          CREATE USER hs_t_nocreate@'%' IDENTIFIED BY 'Strong-pw-1'; \
          GRANT ALL ON wordpress.* TO hs_t_nocreate@'%' WITH GRANT OPTION; \
          CREATE USER hs_t_may@'%' IDENTIFIED BY 'Strong-pw-1'; \
@@ -113,12 +116,13 @@ async fn the_main_account_must_create_users_and_grant_on_the_database() {
         writer(&config).await.accounts(&config).await
     };
     assert!(detected("hs_t_nogrant").await.is_none());
+    assert!(detected("hs_t_other").await.is_none());
     assert!(detected("hs_t_nocreate").await.is_none());
     let may = detected("hs_t_may").await.unwrap();
     assert_eq!(may.host, "%");
     as_root(
         &admin,
-        "DROP USER hs_t_nogrant@'%', hs_t_nocreate@'%', hs_t_may@'%'",
+        "DROP USER hs_t_nogrant@'%', hs_t_other@'%', hs_t_nocreate@'%', hs_t_may@'%'",
     )
     .await;
     let gone = writer(&root()).await;

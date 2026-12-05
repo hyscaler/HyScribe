@@ -295,6 +295,8 @@ async fn the_folder_is_read_again_when_it_is_stale() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_refresh_lets_the_next_one_run() {
     let statics = Statics::new(blog().await, Duration::ZERO);
+    // With the object cache on, a kept answer would finish the first poll.
+    statics.site.db.flush();
     let refresh = statics.folder();
     // Polled once, it has set the flag and waits on the database.
     let polled = tokio::time::timeout(Duration::ZERO, refresh).await;

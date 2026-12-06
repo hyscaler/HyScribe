@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-06: Renamed ports keep the original plugin's file
+
+- A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)
+- Each folder of `/wp-content/plugins/` belongs to one installed plugin, as its id or its `replaces` folder: an install that would share one is refused, naming the plugin that holds it, and a plugin file two folders claim runs neither; a `replaces` folder beginning with `hyscribe` is only that extension's own
+- The extension for a plugin file is found by its `replaces` in any folder, and `hyscribe plugin delete` refuses a plugin while `active_plugins` names its `replaces`, where it looked only for files in the folder of its id
+
 ## 2026-12-05: hyscribe-sdk documentation brought up to date
 
 - The README's plugin section, FAQ and status paragraph, docs/EXTENSIONS.md, docs/PORTING.md, the glossary entry, the crate description and its doc comment now present the HyScribe SDK (the `hyscribe-sdk` crate), saying what it is, that it builds plugins and classic themes (ADR 0023), that its version (0.7 in v0.2.2, the `hyscribe:sdk@0.7.0` WIT package) is separate from HyScribe's release number and named in a manifest's `sdk` key, and how to start a plugin

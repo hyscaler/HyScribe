@@ -428,10 +428,10 @@ fn delete_plugin(
     let active = || configured(home, env).and_then(|config| active_plugins(&config));
     if let Some(found) = installed.as_ref().filter(schema) {
         let config = configured(home, env)?;
-        let prefix = format!("{id}/");
+        let replaces = found.manifest.replaces.as_ref();
         if active_plugins(&config)?
             .iter()
-            .any(|file| file.starts_with(&prefix))
+            .any(|file| Some(file) == replaces)
         {
             return Err(format!(
                 "{id} is active: deactivate it from the Plugins screen first; nothing was changed"

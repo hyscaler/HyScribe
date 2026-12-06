@@ -46,7 +46,7 @@ kind = "plugin"                         # or "theme"
 id = "contact-form-7"                  # WordPress slug; also the install folder name
 version = "0.1.0"
 sdk = "0.1"
-replaces = "contact-form-7/wp-contact-form-7.php"   # the WordPress slug it stands in for
+replaces = "contact-form-7/wp-contact-form-7.php"   # the plugin file it stands in for, as active_plugins names it
 replaces_versions = ">=5.8"
 compatibility = "partial"
 license = "AGPL-3.0-or-later"          # original plugin must be GPL-2.0-or-later (ADR 0004)
@@ -120,6 +120,8 @@ db_mib = 16                             # 8 to 32: the bytes of its values
 The host only grants what the manifest declares, and the admin shows the capability list before activation. The manifest is read strictly (ADR 0022's 11.3 amendment): a TOML subset, every table and key known, so a key this page does not show, such as `[capabilities] db_tables`, refuses the package. `sdk = "0.2"` brings `[transients]`, `[roles]` and `[http]` (ADR 0022's 11.4 amendment), 0.6 `[request]` and `[users]`, 0.7 `[database]`, and 0.8 `[request] cookies` and `[options] read`; a component's imports must be of the SDK its manifest names.
 
 The time limits count the time the extension itself runs, read from its thread's CPU clock (ADR 0022's 2026-11-30 amendment): time in host calls is the host's, but for a database statement's, which counts as the extension's own (ADR 0025), and time its thread waits for a busy machine is nobody's. Wall time bounds a call and a request's calls at ten times the budget (500 ms and 2.5 seconds by default), host calls left out, and `REQUEST_TIME_LIMIT` bounds everything. A call that runs past its budget is a timeout, which counts towards disabling the extension; a call stopped at the wall time ceiling with time of its own left is a stall, which ends the extension's part of the request, is logged, and counts nothing. An `init` that stalls runs again from the package already compiled, after a wait of 1 second that doubles at each further stall to 30 seconds at most; the extension is left out of requests meanwhile. On Windows the budgets count wall time.
+
+A plugin's `replaces` is the original plugin's file, `<folder>/<file>.php`, both parts slugs; its folder may differ from the `id`, as a port renamed for HyScribe keeps the original's entry in `active_plugins` (for example `id = "hyscribe-contact-forms"` with `replaces = "contact-form-7/wp-contact-form-7.php"`; ADR 0022's 2026-12-06 amendment). Each folder of `/wp-content/plugins/` belongs to one installed plugin, as its id or as the folder of its `replaces`: `hyscribe plugin install` refuses a package whose `replaces` shares a folder with another installed plugin's `replaces` or id, or whose id is the folder of another's `replaces`, naming the plugin that holds it. A folder beginning with `hyscribe` is HyScribe's own: only the extension of that id may name it. An update to another `replaces` asks for approval again.
 
 A classic theme's manifest (ADR 0023) says `kind = "theme"`, its `id` the stylesheet slug, with `version`, `sdk` (0.3 or later, the first with the `theme` world), `replaces_versions`, `compatibility`, `license` and the same grant tables; it has no `replaces`, and no `name`, `description`, `author`, `author_uri` or `plugin_uri`, as the Themes screen reads those from the package's `public/style.css` as PHP reads a theme's headers. A component loads as the kind its manifest says: a plugin importing the theme world's interfaces is refused, and a theme without the `theme-guest` export is.
 

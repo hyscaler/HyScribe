@@ -74,6 +74,10 @@ pub struct Runtime {
     cache: Mutex<Cache>,
     /// Each plugin file's files as they stood when it needed no upgrade.
     upgraded: Mutex<BTreeMap<String, Version>>,
+    /// The plugins folder as it stood, and each plugin file one installed
+    /// plugin alone claims with its id, read again when the folder changes
+    /// (an install or a deletion renames a folder in it).
+    claims: Mutex<(Version, BTreeMap<String, String>)>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -146,6 +150,7 @@ impl Runtime {
             host: OnceLock::new(),
             cache: Mutex::default(),
             upgraded: Mutex::default(),
+            claims: Mutex::default(),
         }
     }
 
@@ -246,14 +251,26 @@ impl Runtime {
         (extension, fault.map(|fault| loading(key, fault)))
     }
 
-    /// The plugin standing in for `file`.
+    /// The folder of the plugin claiming `file`, whatever its id, and the
+    /// plugins folder's stamp; no folder when none claims it.
+    fn claimed(&self, file: &str) -> (Option<PathBuf>, Version) {
+        let now = stats(&self.plugins, &["."]);
+        let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        if claims.0 != now {
+            *claims = (now.clone(), installed::claims(&self.plugins));
+        }
+        let id = claims.1.get(file);
+        (id.map(|id| self.plugins.join(id)), now)
+    }
+
+    /// The plugin standing in for `file`: its folder's files are its
+    /// version, or the plugins folder's while none claims it.
     fn plugin(&self, cache: &mut Cache, file: &str) -> (Option<Arc<Extension>>, Option<Report>) {
-        let id = file.split_once('/').map(|(id, _)| id);
-        let folder = id
-            .filter(|id| manifest::slug(id))
-            .map(|id| self.plugins.join(id));
-        let now = folder.map(|folder| version(&folder));
-        self.active(cache, file, now, || installed::find(&self.plugins, file))
+        let (folder, unclaimed) = self.claimed(file);
+        let now = folder.map_or(unclaimed, |folder| version(&folder));
+        self.active(cache, file, Some(now), || {
+            installed::find(&self.plugins, file)
+        })
     }
 
     /// The active theme's component, with its parent installed beside it
@@ -362,14 +379,10 @@ impl Runtime {
         let mut done = self.upgraded.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut pending, mut reports) = (Vec::new(), Vec::new());
         for file in files {
-            let id = file
-                .split_once('/')
-                .map(|(id, _)| id)
-                .filter(|id| manifest::slug(id));
-            let Some(id) = id else {
+            let Some(folder) = self.claimed(file).0 else {
                 continue;
             };
-            let now = stats(&self.plugins.join(id), &STAMPED);
+            let now = stats(&folder, &STAMPED);
             if done.get(file) == Some(&now) {
                 continue;
             }

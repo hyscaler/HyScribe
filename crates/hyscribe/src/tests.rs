@@ -1700,6 +1700,59 @@ fn plugin_delete() {
     assert!(!folder.exists() && !kept.exists());
 }
 
+/// A renamed port, its id not the folder of the plugin file it stands in
+/// for, is active while `active_plugins` names that file: `plugin delete`
+/// neither runs its `uninstall` nor removes it, and a file in a folder
+/// named as its id is not its own.
+#[test]
+fn plugin_delete_knows_a_renamed_port_active() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let active = |value: &str| {
+        let value = value.replace('\'', "''");
+        saves_with(&[format!(
+            "UPDATE wp_options SET option_value = '{value}' WHERE option_name = 'active_plugins'"
+        )]);
+    };
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let manifest = include_str!("../../hyscribe-ext/guest/hyscribe.ext.toml")
+        .replace("id = \"hyscribe-test\"", "id = \"renamed\"")
+        .replace(
+            "\"hyscribe-test/hyscribe-test.php\"",
+            "\"contact-form-7/wp-contact-form-7.php\"",
+        );
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest.as_bytes(), true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.join("renamed-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home);
+    assert_eq!(installed.code, 0, "{}", installed.err);
+    let told = "into plugins/renamed/, standing in for contact-form-7/wp-contact-form-7.php";
+    assert!(installed.out.contains(told), "{}", installed.out);
+    let delete = || {
+        let mut env = site_env(home);
+        env.insert("DB_NAME".into(), "wordpress_saves".into());
+        env.insert("MODE".into(), "primary".into());
+        let args = ["plugin", "delete", "renamed", "--keep-data"];
+        run_as(&args, env, home, USER, child_server())
+    };
+    let folder = home.join("plugins/renamed");
+    active("a:1:{i:0;s:36:\"contact-form-7/wp-contact-form-7.php\";}");
+    let refused = delete();
+    assert_eq!(refused.code, 1);
+    let why = "renamed is active: deactivate it";
+    assert!(refused.err.contains(why), "{}", refused.err);
+    assert!(folder.is_dir());
+    active("a:1:{i:0;s:19:\"renamed/renamed.php\";}");
+    let done = delete();
+    assert_eq!((done.code, done.err.as_str()), (0, ""));
+    assert!(!folder.exists());
+    active("a:0:{}");
+}
+
 /// `plugin delete` runs an extension's `uninstall` first (SDK 0.7, ADR
 /// 0025), which drops its own table; `--keep-data` skips it, and an
 /// uninstall that cannot run or fails deletes nothing.

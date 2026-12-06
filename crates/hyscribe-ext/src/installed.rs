@@ -4,6 +4,7 @@
 //! what `hyscribe plugin install` unpacks there, and what the Plugins
 //! screen lists, activates and deactivates.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
@@ -53,11 +54,60 @@ pub fn list(plugins: &Path) -> Vec<Installed> {
         .collect()
 }
 
-/// The installed plugin whose `replaces` is `file`, `<id>/<file>.php`.
+/// The installed plugin whose `replaces` is `file`, in whatever folder;
+/// none when two claim it, which an install never lets happen.
 pub fn find(plugins: &Path, file: &str) -> Option<Installed> {
-    let (id, _) = file.split_once('/')?;
-    let found = read(plugins, id, Kind::Plugin);
-    found.filter(|installed| installed.manifest.replaces.as_deref() == Some(file))
+    let mut claiming = list(plugins)
+        .into_iter()
+        .filter(|installed| installed.manifest.replaces.as_deref() == Some(file));
+    let found = claiming.next();
+    found.filter(|_| claiming.next().is_none())
+}
+
+/// Each plugin file one installed plugin alone claims, with its id.
+pub(crate) fn claims(plugins: &Path) -> BTreeMap<String, String> {
+    let mut claims = BTreeMap::new();
+    let mut twice = Vec::new();
+    for installed in list(plugins) {
+        let file = installed.manifest.replaces.unwrap_or_default();
+        if claims.insert(file.clone(), installed.manifest.id).is_some() {
+            twice.push(file);
+        }
+    }
+    for file in twice {
+        claims.remove(&file);
+    }
+    claims
+}
+
+/// Why `manifest` cannot be installed beside `other`, another plugin: a
+/// folder of `/wp-content/plugins/` is one plugin's, as its id or as the
+/// folder of its `replaces`, so no two stand in for one plugin file or
+/// share a folder's URLs.
+fn claimed(manifest: &Manifest, other: &Manifest) -> Option<String> {
+    let folder = |manifest: &Manifest| {
+        let replaces = manifest.replaces.as_deref().unwrap_or_default();
+        manifest::replaced_folder(replaces)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (mine, theirs) = (folder(manifest), folder(other));
+    let (id, file) = (&other.id, other.replaces.as_deref().unwrap_or_default());
+    if mine == theirs {
+        Some(format!(
+            "{id} already stands in for {file}, a plugin file of the folder {mine}/; delete it first"
+        ))
+    } else if mine == *id {
+        Some(format!(
+            "its replaces is in {mine}/, the folder of the installed plugin {id}; delete it first"
+        ))
+    } else if theirs == manifest.id {
+        Some(format!(
+            "its id is the folder of {file}, which the installed plugin {id} stands in for; delete it first"
+        ))
+    } else {
+        None
+    }
 }
 
 /// The theme `stylesheet` installed in `themes/<stylesheet>/`; a child
@@ -201,6 +251,9 @@ pub fn install(
         .into_iter()
         .filter(|other| other.manifest.id != manifest.id);
     for other in others {
+        if let Some(why) = claimed(manifest, &other.manifest) {
+            return Err(why);
+        }
         let tables = &manifest.grants.database;
         if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
             return Err(format!(
@@ -279,10 +332,11 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
 }
 
 /// `hyscribe plugin delete`: removes `plugins/<id>/` and the plugin's kept
-/// packages, unless `active` (asked only of an installed plugin) lists one
-/// of its files. The folder is renamed aside, then removed, so a crash
-/// leaves no plugin that loads; a symlink in its place, or in `packages/`,
-/// is removed itself, and nothing is followed out of the folders. A failure
+/// packages, unless `active` (asked only of an installed plugin) lists its
+/// `replaces`, in whatever folder. The folder is renamed aside, then
+/// removed, so a crash leaves no plugin that loads; a symlink in its
+/// place, or in `packages/`, is removed itself, and nothing is followed out
+/// of the folders. A failure
 /// is reported once the rest is done, and running the command again
 /// finishes the removal. It answers the file names of the packages removed;
 /// each package's signature beside it goes with it.
@@ -303,8 +357,12 @@ pub fn delete(
     if !(present(&folder) || present(&aside) || !owned.is_empty()) {
         return Err(format!("{id} is not installed"));
     }
-    let prefix = format!("{id}/");
-    if active()?.iter().any(|file| file.starts_with(&prefix)) {
+    // Its plugin file, from the folder or from one a crash left aside.
+    let replaces = [&folder, &aside]
+        .into_iter()
+        .find_map(|folder| manifest_in(folder, manifest::FILE))
+        .and_then(|manifest| manifest.replaces);
+    if active()?.iter().any(|file| Some(file) == replaces.as_ref()) {
         return Err(format!(
             "{id} is active: deactivate it from the Plugins screen first; nothing was changed"
         ));

@@ -311,6 +311,11 @@ async fn users_are_found_by_slug_login_and_email() {
         told(&public, "get_user_by", "[\"nicename\", \"reader\"]"),
         unserved()
     );
+    // An empty value finds no one before its field is looked at.
+    assert_eq!(
+        told(&public, "get_user_by", "[\"nicename\", \" \"]"),
+        Ok("false".to_string())
+    );
 }
 
 /// Outside a request that serves the site nothing is read, and a database

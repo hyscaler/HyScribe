@@ -1427,24 +1427,40 @@ async fn the_current_user_shows_its_login_when_asked() {
 /// defines.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_current_user_s_roles_are_the_defined_ones() {
-    let site = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
-    let mut other = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
-    std::sync::Arc::make_mut(&mut other.options).insert(
-        format!("{}user_roles", other.db.prefix()),
-        br#"a:1:{s:6:"editor";a:0:{}}"#.to_vec(),
-    );
-    let roles = |site: Site| {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let oracle = Some("http://127.0.0.1:8081".to_string());
+    let site = Arc::new(Site::load(db, oracle.clone(), oracle).await.unwrap());
+    let roles = async || {
+        let site = Arc::clone(&site);
         tokio::task::spawn_blocking(move || {
             let user = current_user(&site, 1, (false, false));
             String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
         })
+        .await
+        .unwrap()
     };
-    let defined = roles(site).await.unwrap();
+    let defined = roles().await;
     assert!(
         defined.contains(r#""roles":["administrator"]"#),
         "{defined}"
     );
-    let undefined = roles(other).await.unwrap();
+    let roles_only = r#"a:1:{s:6:"editor";a:0:{}}"#;
+    let update = format!(
+        "UPDATE wp_options SET option_value = '{roles_only}' WHERE option_name = 'wp_user_roles'"
+    );
+    hyscribe_testkit::writes::run_sql(&config, update)
+        .await
+        .unwrap();
+    hyscribe_db::cache::flush(&config);
+    let undefined = roles().await;
     assert!(undefined.contains(r#""roles":[]"#), "{undefined}");
 }
 

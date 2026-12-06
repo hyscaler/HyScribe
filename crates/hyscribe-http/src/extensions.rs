@@ -204,8 +204,10 @@ fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
         let caps = reads.wait(site.db.user_meta(user.id, &format!("{prefix}capabilities")));
         caps.and_then(|caps| hyscribe_phpser::unserialize(&caps))
     });
-    let defined =
-        hyscribe_phpser::unserialize(site.option(&format!("{prefix}user_roles")).as_bytes());
+    let defined = reads
+        .option(&format!("{prefix}user_roles"))
+        .unwrap_or_default();
+    let defined = hyscribe_phpser::unserialize(&defined);
     let defined = defined
         .as_ref()
         .and_then(Value::as_array)

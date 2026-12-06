@@ -145,3 +145,40 @@ async fn the_upload_dir_is_the_uploads_folder() {
     site.options.insert("upload_path".into(), b"files".to_vec());
     assert_eq!(answer(&site, "wp_upload_dir", &[]), Err(UNSERVED));
 }
+
+/// Records the arguments `login_url` filters are given.
+struct Recording(std::sync::Mutex<Vec<Vec<Value>>>);
+
+impl hyscribe_model::hooks::Dispatch for Recording {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "login_url"
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        self.0.lock().unwrap().push(args.to_vec());
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `login_url` is told whether a reauthentication was asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_login_url_filter_is_told_of_reauthentication() {
+    let site = crate::tests::site_at(None, None).await;
+    let recording = Arc::new(Recording(Default::default()));
+    let dispatch: Arc<dyn hyscribe_model::hooks::Dispatch> = recording.clone();
+    hyscribe_model::hooks::scoped(&dispatch, || {
+        for reauth in [Value::Bool(true), Value::Bool(false)] {
+            answer(&site, "wp_login_url", &[text("/x"), reauth]).unwrap();
+        }
+    });
+    let told = recording.0.lock().unwrap().clone();
+    assert_eq!(
+        told,
+        vec![
+            vec![text("/x"), Value::Bool(true)],
+            vec![text("/x"), Value::Bool(false)]
+        ]
+    );
+}

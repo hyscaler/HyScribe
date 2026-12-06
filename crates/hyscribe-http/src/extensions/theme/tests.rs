@@ -3094,6 +3094,9 @@ fn style_and_script_helpers_refuse_what_is_not_registered() {
         placement: String::new(),
     };
     theme.register_asset("plug", &style).unwrap();
+    let registered = |name: &str| AssetCall::Is(AssetKind::Style, name.into(), "registered".into());
+    assert_eq!(theme.asset_call(&registered("plain")), Ok(Value::Bool(true)));
+    assert_eq!(theme.asset_call(&registered("other")), Ok(Value::Bool(false)));
     let deregister = |kind, name: &str| AssetCall::Deregister(kind, name.into());
     assert_eq!(
         theme.asset_call(&deregister(AssetKind::Style, "plain")),

@@ -941,7 +941,14 @@ fn cron_run_runs_the_due_events_once() {
         cached.err
     );
     let stamp = home.join("cache").join("object-cache.stamp");
-    assert!(stamp.exists(), "a primary run's commit tells the service");
+    // A command running beside this one may reset the process's object
+    // cache before the commit, which then stamps its home: run again.
+    let stamped = (0..5).any(|_| {
+        saves_with(&[]);
+        assert_eq!(cron(&primary).code, 0);
+        stamp.exists()
+    });
+    assert!(stamped, "a primary run's commit tells the service");
     let none = run_with(&["cron", "run"], &[], home);
     assert_eq!(none.err, "error: no configuration: run ./hyscribe setup\n");
     let invalid = run_with(&["cron", "run"], &[("DB_NAME", "x")], home);

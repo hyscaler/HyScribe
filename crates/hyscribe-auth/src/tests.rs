@@ -230,14 +230,29 @@ fn passwords_are_generated() {
     assert!(plain.contains(|c: char| c.is_ascii_digit()));
 }
 
-/// A failing random source is the draw's error.
+/// A failing random source is the draw's error, and a draw past the last
+/// whole multiple of the span is drawn again, from one source throughout.
 #[test]
 fn wp_rand_passes_a_failing_source_on() {
-    let failing = |_: &mut [u8]| Err(io::Error::other("no entropy"));
+    let mode = std::cell::Cell::new(0);
+    let mut source = |bytes: &mut [u8]| match mode.get() {
+        0 => Err(io::Error::other("no entropy")),
+        1 => {
+            mode.set(2);
+            bytes.fill(0xff);
+            Ok(())
+        }
+        _ => {
+            bytes.fill(0);
+            Ok(())
+        }
+    };
     assert_eq!(
-        drawn_between(failing, 1, 9).unwrap_err().to_string(),
+        drawn_between(&mut source, 1, 9).unwrap_err().to_string(),
         "no entropy"
     );
+    mode.set(1);
+    assert_eq!(drawn_between(&mut source, 1, 9).unwrap(), 1);
 }
 
 /// `wp_rand()` draws within its bounds, either way round, as `absint()`

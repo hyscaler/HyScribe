@@ -2552,6 +2552,15 @@ async fn list_actions_match_php() {
     })
     .await;
     assert!(unported(themed));
+    // The same template, once the post keeps it, is written again.
+    let kept = rolled_back(async |w, ctx| {
+        let name = Value::String(b"page-no-title".to_vec());
+        crate::options::add_metadata(w, Meta::Post, 2, "_wp_page_template", &name, false).await?;
+        let template = |args: &mut PostArgs| args.page_template = b"page-no-title".to_vec();
+        wp_update_post(w, ctx, 2, &template).await.map(drop)
+    })
+    .await;
+    assert!(kept.is_ok(), "{kept:?}");
     let listed = rolled_back(async |w, _| {
         set(w, "sticky_posts", b"none").await?;
         unstick_post(w, 1).await?;

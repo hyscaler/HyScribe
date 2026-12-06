@@ -737,7 +737,9 @@ impl Site for TestSite {
         let int = |n: usize| Value::Int(i64::try_from(n).unwrap_or_default());
         Ok(match call {
             AttachmentCall::Url(41) => return Err(Unread::Hidden("not published".into())),
-            AttachmentCall::Url(43) => return Err(Unread::Failed(FAIL.into())),
+            AttachmentCall::Url(43) | AttachmentCall::ImageSrc(43, _) => {
+                return Err(Unread::Failed(FAIL.into()));
+            }
             AttachmentCall::Url(1) => text("http://x/a.jpg"),
             AttachmentCall::ImageSrc(1, _) => Value::Array(vec![
                 (Key::Int(0), text("http://x/a-150x150.jpg")),
@@ -2518,6 +2520,7 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
         failed,
         r#"Ok(Some(("http://x/a-150x150.jpg", 150, 150, true)))"#,
         "Ok(None)",
+        failed,
         size,
         size,
         r#"Ok(Some("{\"width\":150}"))"#,
@@ -2526,6 +2529,7 @@ fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
         "Ok(2)",
         secret,
         failed,
+        "Ok(3)",
         r#"Ok("1 String([108, 97, 114, 103, 101]) [(\"class\", [120])]")"#,
         r#"Ok("1 String([116, 104, 117, 109, 98, 110, 97, 105, 108]) []")"#,
         r#"Err(SdkError::Invalid("the attribute width is not ported"))"#,

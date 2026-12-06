@@ -828,3 +828,40 @@ async fn registrations_are_capped_per_address() {
         assert_eq!(found.is_some(), made, "{}", String::from_utf8_lossy(login));
     }
 }
+
+/// A password reset shows to the next read of the credentials, which the
+/// cache never keeps, and leaves the user's own cached row as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reset_shows_to_the_next_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = loaded("").await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), true).await;
+    let login = async || {
+        let (handle, shared) = (Handle::current(), Arc::clone(&site));
+        tokio::task::spawn_blocking(move || {
+            let reads = LoginReads::new(&shared, handle, crate::now());
+            reads.user_by_login(b"lost-reset").unwrap()
+        })
+        .await
+        .unwrap()
+    };
+    let row = async || site.db.user(706).await.unwrap().unwrap().display_name;
+    let _on = hyscribe_testkit::cache::on(&site.db).await;
+    let (was, refused) = (login().await, site.db.cache_stats().refused);
+    let kept = row().await;
+    let hits = site.db.cache_stats().hits;
+    assert_eq!(row().await, kept);
+    assert!(site.db.cache_stats().hits > hits);
+    let (handle, shared) = (Handle::current(), Arc::clone(&site));
+    let answered = tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&shared, handle, crate::now());
+        let (query, form) = (parse_str(b""), parse_str(b""));
+        reset(&reads, &posted(&query, &form), "resetpass", (706, b"new")).0
+    });
+    assert_eq!(answered.await.unwrap().0, StatusCode::OK);
+    let now = login().await;
+    assert!(check_password(b"new", &now.pass) && now.pass != was.pass);
+    assert!(site.db.cache_stats().refused > refused);
+    assert_eq!(row().await, kept);
+}

@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+pub mod cache;
 pub mod hooks;
 pub mod hyx;
 pub mod minisign;

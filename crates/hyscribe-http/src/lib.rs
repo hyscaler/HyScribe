@@ -61,6 +61,7 @@ mod login;
 mod mail;
 mod multipart;
 mod outbound;
+mod page_cache;
 mod preview_nonce;
 use preview_nonce::Entry;
 pub mod query;
@@ -73,6 +74,7 @@ mod trackback;
 mod uploads;
 mod viewer;
 
+pub use page_cache::PageCache;
 pub use uploads::Uploads;
 
 pub use hyscribe_admin::site_health::Install;
@@ -87,6 +89,7 @@ pub mod fuzzing {
     pub use crate::multipart::{
         boundary as multipart_boundary, disposition_filename, read as multipart_form,
     };
+    pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
 }
 
@@ -167,6 +170,11 @@ pub struct Site {
     /// The filters rendering runs, under WordPress's names: none attached
     /// until the extension runtime (M6).
     hooks: Arc<dyn hyscribe_render::site::Hooks + Send + Sync>,
+    /// The page cache (ADR 0027), when `PAGE_CACHE` is on.
+    page_cache: Option<Arc<PageCache>>,
+    /// The queries the site's requests waited on, for the tests' budgets.
+    #[cfg(test)]
+    waits: Arc<std::sync::atomic::AtomicU32>,
 }
 
 /// A transport that sends nothing.
@@ -246,6 +254,9 @@ impl Site {
             embed_hosts: Arc::default(),
             mailer: Arc::new(mail_off()),
             hooks: Arc::new(()),
+            page_cache: None,
+            #[cfg(test)]
+            waits: Arc::default(),
         };
         for ((name, constant), url) in URL_CONSTANTS.into_iter().zip([home, siteurl]) {
             if let Some(url) = url {
@@ -304,6 +315,9 @@ impl Site {
             embed_hosts: Arc::clone(&self.embed_hosts),
             mailer: Arc::clone(&self.mailer),
             hooks: Arc::clone(&self.hooks),
+            page_cache: self.page_cache.clone(),
+            #[cfg(test)]
+            waits: Arc::clone(&self.waits),
         };
         site.build_rewriter();
         Ok(site)
@@ -320,6 +334,36 @@ impl Site {
             *styled = (slug.to_owned(), user, theme);
         }
         Ok(Arc::clone(&styled.2))
+    }
+
+    /// The site with the page cache `config` turns on in `cache`/pages/
+    /// (ADR 0027), emptied as it opens and told of every committed write
+    /// to the site's database; the site as it was when it is off.
+    pub fn with_page_cache_in(
+        self,
+        cache: &std::path::Path,
+        config: hyscribe_config::PageCache,
+    ) -> std::io::Result<Site> {
+        if !config.on {
+            return Ok(self);
+        }
+        let opened = PageCache::open(cache, &self.home, config.ttl, config.max_size)?;
+        let page_cache = Arc::new(opened.hearing(self.db.clone()));
+        let heard = Arc::downgrade(&page_cache);
+        self.db.on_change(Box::new(move |changes| {
+            if let Some(cache) = heard.upgrade() {
+                cache.changed(changes);
+            }
+        }));
+        Ok(Site {
+            page_cache: Some(page_cache),
+            ..self
+        })
+    }
+
+    /// The page cache, when it is on.
+    pub fn page_cache(&self) -> Option<Arc<PageCache>> {
+        self.page_cache.clone()
     }
 
     /// The site with the keys and salts `wp_hash()` signs with.
@@ -683,19 +727,35 @@ impl Site {
 fn live(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
-    layered(
-        Router::new().fallback(current).with_state(site),
-        limit,
-        time,
-    )
+    let cache = site.page_cache.clone();
+    let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
+    let routes = cached(Router::new().fallback(current).with_state(site), cache);
+    layered(routes, limit, time, statics)
+}
+
+/// `routes` behind the page cache, when there is one: inside the time limit,
+/// before any database work.
+fn cached(routes: Router, cache: Option<Arc<PageCache>>) -> Router {
+    match cache {
+        Some(cache) => routes.layer(axum::middleware::from_fn_with_state(
+            cache,
+            page_cache::serve,
+        )),
+        None => routes,
+    }
 }
 
 /// The router for `site` as it is, whatever the database holds now.
+/// With `HYSCRIBE_TEST_PAGE_CACHE=check`, every cacheable answer is stored
+/// in a page cache of its own and served as read back (ADR 0027).
 #[cfg(test)]
 fn router(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
-    layered(Router::new().fallback(page).with_state(site), limit, time)
+    let cache = page_cache::tests::from_env(&site);
+    let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
+    let routes = cached(Router::new().fallback(page).with_state(site), cache);
+    layered(routes, limit, time, statics)
 }
 
 /// The body an upload may send: `UPLOAD_MAX_SIZE` and its form around it.
@@ -706,7 +766,15 @@ fn upload_limit(site: &Site) -> usize {
         .saturating_add(FORM_ALLOWANCE)
 }
 
-fn layered(router: Router, upload_limit: usize, time_limit: Duration) -> Router {
+/// `router` inside the limits and headers every answer has. A static file is
+/// sent before the body and time limits: it has no body to read, and the
+/// site is not loaded for it.
+fn layered(
+    router: Router,
+    upload_limit: usize,
+    time_limit: Duration,
+    statics: Arc<files::Statics>,
+) -> Router {
     let uploading = Arc::new(Semaphore::new(UPLOADS_AT_ONCE));
     router
         .layer(axum::extract::DefaultBodyLimit::disable())
@@ -718,6 +786,7 @@ fn layered(router: Router, upload_limit: usize, time_limit: Duration) -> Router 
             (upload_limit, uploading, time_limit),
             body_limit,
         ))
+        .layer(axum::middleware::from_fn_with_state(statics, files::fast))
         .layer(axum::middleware::from_fn(request_line_limit))
         .layer(axum::middleware::map_response(security_headers))
 }
@@ -1245,6 +1314,14 @@ async fn page(
         Err(err) => return html(database_error(&site, &err)),
     };
     let handled_page = handled && matches!(outcome, Outcome::Page(_));
+    // What the page cache may keep, a visitor's answer (ADR 0027).
+    let cacheable = viewer.is_none()
+        && !page_cache::identified(&headers)
+        && match &outcome {
+            Outcome::Page(_) | Outcome::Xml(_) => true,
+            Outcome::Feed(_, feed) => !feed.lists_comments(),
+            _ => false,
+        };
     let mut response = match outcome {
         // Its own headers stand over `WP::send_headers()`'s, and its status.
         Outcome::Answered(response) => return response,
@@ -1311,6 +1388,9 @@ async fn page(
         .filter_map(|l| HeaderValue::try_from(l).ok())
     {
         response.headers_mut().append(header::LINK, link);
+    }
+    if cacheable && !post && !extensions::refuse_cache(&site) {
+        response.extensions_mut().insert(page_cache::Cacheable);
     }
     uncached(response, viewer.is_some())
 }
@@ -1856,6 +1936,12 @@ fn render_page(
 ) -> Result<String, extensions::Failed> {
     let mut reads = Reads::new(site, tokio::runtime::Handle::current());
     reads.read_as(viewer.clone());
+    reads.prime(&request.posts);
+    // A visitor's main query gives the posts as stored; a user's may be a
+    // preview's or dated now.
+    if viewer.is_none() {
+        reads.keep(&request.posts);
+    }
     // is_admin_bar_showing(), which an embed never shows; a classic theme's
     // page reads it from the viewer.
     let toolbar = viewer

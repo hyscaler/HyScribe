@@ -3070,3 +3070,82 @@ async fn site_editor_saves_leave_php_s_rows() {
     assert_eq!(site_rows().await, php);
     fresh().await;
 }
+
+/// Each REST write path commits through the writer, so the next read of
+/// what it wrote is the new data, not the cached one (ADR 0026).
+#[tokio::test(flavor = "multi_thread")]
+async fn rest_writes_show_to_the_next_read() {
+    use hyscribe_testkit::cache::through;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    fresh_with(include_str!(
+        "../../../../../reference/rest/media-writes.sql"
+    ))
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let login = log_in_as(&site, "admin", 1).await;
+    let db = &site.db;
+    let post = async || db.post(1).await.unwrap().unwrap().title;
+    let media = async || db.post(9301).await.unwrap().unwrap().title;
+    let term = async || db.term(1, "category").await.unwrap().unwrap().name;
+    let comment = async || db.comment(1).await.unwrap().unwrap().content;
+    let user = async || db.user(1).await.unwrap().unwrap().display_name;
+    let setting = async || db.option("blogname").await.unwrap().unwrap();
+    let writes = [
+        ("posts/1", r#"{"title":"Posted"}"#, "Posted"),
+        ("media/9301", r#"{"title":"Pictured"}"#, "Pictured"),
+        ("categories/1", r#"{"name":"Termed"}"#, "Termed"),
+        ("comments/1", r#"{"content":"Commented"}"#, "Commented"),
+        ("users/1", r#"{"name":"Usered"}"#, "Usered"),
+        ("settings", r#"{"title":"Settled"}"#, "Settled"),
+    ];
+    for (route, sent, expected) in writes {
+        let target = format!("/?rest_route=/wp/v2/{route}");
+        let write = async {
+            let (status, text) = sent_as(&site, &login, ("POST", &target, sent)).await;
+            assert_eq!(status, StatusCode::OK, "{route} {text}");
+        };
+        let (was, now) = match route.split('/').next().unwrap() {
+            "posts" => through(db, &post, write).await,
+            "media" => through(db, &media, write).await,
+            "categories" => through(db, &term, write).await,
+            "comments" => through(db, &comment, write).await,
+            "users" => through(db, &user, write).await,
+            _ => through(db, &setting, write).await,
+        };
+        assert_ne!(was, expected.as_bytes(), "{route}");
+        assert_eq!(now, expected.as_bytes(), "{route}");
+    }
+}
+
+/// The block editor's draft save and its publish show to the next read of
+/// the post, and of the posts of its status.
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_saves_show_to_the_next_read() {
+    use hyscribe_testkit::cache::{cached, through};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let state = include_str!("../../../../../reference/rest/editor-saves.sql");
+    fresh_with(state).await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = saves_site(dir.path()).await;
+    let login = log_in_as(&site, "admin", 1).await;
+    let db = &site.db;
+    let post = async || db.post(9601).await.unwrap().unwrap();
+    let published = async || {
+        db.count_posts(&hyscribe_model::PostQuery::default())
+            .await
+            .unwrap()
+    };
+    let target = "/?rest_route=/wp/v2/posts/9601&_locale=user";
+    let draft = r#"{"id":9601,"title":"First draft","content":"Drafted","status":"draft"}"#;
+    let publish = r#"{"id":9601,"title":"Published","content":"Drafted","status":"publish"}"#;
+    let save = async |sent: &str| {
+        let (status, text) = sent_as(&site, &login, ("POST", target, sent)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+    };
+    save(draft).await;
+    assert_eq!(cached(db, &post).await.status, "draft");
+    let (was, now) = through(db, &published, save(publish)).await;
+    assert_eq!(now, was + 1);
+    assert_eq!(post().await.status, "publish");
+}

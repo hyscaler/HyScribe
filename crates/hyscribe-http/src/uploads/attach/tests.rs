@@ -65,6 +65,22 @@ async fn uploaded(
         .await
         .unwrap()
         .unwrap();
+    uploaded_in(
+        (site, uploads),
+        (source, name),
+        how,
+        Actions::On(&writer, conn, None),
+    )
+    .await
+}
+
+/// [`uploaded`] in the transactions `actions` begin.
+async fn uploaded_in(
+    (site, uploads): (&Site, &Uploads),
+    (source, name): (&str, &str),
+    how: How,
+    actions: Actions<'_>,
+) -> Result<(), String> {
     let post = match &how {
         How::Media(post) => *post,
         How::Rest(_, upload) => upload.post,
@@ -80,9 +96,46 @@ async fn uploaded(
         }
     };
     let prepared = prepared.map_err(|refused| format!("{refused:?}"))?;
-    let (actions, ctx) = (Actions::On(&writer, conn, None), context());
+    let ctx = context();
     let completed = uploads.complete(site, actions, &ctx, &prepared);
     completed.await.map(drop).map_err(|e| format!("{e:?}"))
+}
+
+/// An upload commits in actions of its own, so the next read of the media
+/// shows its attachment.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_shows_to_the_next_read() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = crate::admin::tests::logged_in("wordpress_saves", dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
+    let media = async || site.db.posts_of_type("attachment").await.unwrap().len();
+    let file = ("small.jpg", "small.jpg");
+    let upload = uploaded_in(
+        (&site, &uploads),
+        file,
+        How::Media(0),
+        Actions::Pool(&writer),
+    );
+    let (was, now) = hyscribe_testkit::cache::through(&site.db, media, async {
+        upload.await.unwrap();
+    })
+    .await;
+    assert_eq!((was, now), (0, 1));
+    let meta = site.db.post_meta(
+        site.db.posts_of_type("attachment").await.unwrap()[0].id,
+        "_wp_attachment_metadata",
+    );
+    assert!(meta.await.unwrap().is_some());
 }
 
 /// Each upload of `reference/writes/actions-uploads.php` writes PHP's rows.

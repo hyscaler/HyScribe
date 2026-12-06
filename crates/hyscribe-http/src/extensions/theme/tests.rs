@@ -160,15 +160,8 @@ pub(in crate::extensions) async fn content_db(content: &str) -> Database {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&db.host)
-        .port(db.port)
-        .database(&db.name)
-        .username(&db.user)
-        .password(db.password.expose());
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    let statement = sqlx::AssertSqlSafe(content.to_string());
-    conn.execute(sqlx::raw_sql(statement)).await.unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(&db, content.to_string());
+    ran.await.unwrap();
     db
 }
 
@@ -1107,6 +1100,7 @@ async fn menus_reach_the_extensions_as_php_hands_them() {
         WHERE option_name = 'active_plugins'; \
         INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'values', 'auto')";
     conn.execute(sqlx::raw_sql(active)).await.unwrap();
+    hyscribe_db::cache::flush(&db);
     let dir = tempfile::tempdir().unwrap();
     let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
     let found =
@@ -1151,6 +1145,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
     let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
         WHERE option_name IN ('template', 'stylesheet')";
     conn.execute(active).await.unwrap();
+    hyscribe_db::cache::flush(&db);
     // The site's own global styles for the theme, which add nothing.
     let user = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, \
         post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, \
@@ -1164,6 +1159,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
         VALUES (9701, 9701, 'wp_theme', '', 1); \
         INSERT INTO wp_term_relationships (object_id, term_taxonomy_id) VALUES (9701, 9701)";
     conn.execute(sqlx::raw_sql(user)).await.unwrap();
+    hyscribe_db::cache::flush(&db);
     let dir = tempfile::tempdir().unwrap();
     let (site, folder) = with_test_theme(&db, dir.path()).await;
     let running = crate::extensions::request(&site, false).unwrap();
@@ -1204,6 +1200,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
         // Without `current_theme`, the theme's name is its headers'.
         if visit == 1 {
             conn.execute(named).await.unwrap();
+            hyscribe_db::cache::flush(&db);
         }
         let response = served(&site, "/?page_id=2").await;
         assert_eq!(response.status(), 200);
@@ -1234,6 +1231,7 @@ async fn the_front_end_renders_the_classic_theme_s_template() {
         \"isGlobalStylesUserThemeJSON\": true, \"styles\": {\"color\": {\"text\": \"#123456\"}}}' \
         WHERE ID = 9701";
     conn.execute(styled).await.unwrap();
+    hyscribe_db::cache::flush(&db);
     let page = crate::admin::tests::page_of(served(&site, "/?page_id=2").await).await;
     assert!(page.contains("#123456"), "{page}");
     // Without a `theme.json`, the classic theme styles.

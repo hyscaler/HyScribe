@@ -63,6 +63,11 @@ enum Command {
         #[command(subcommand)]
         command: CronCommand,
     },
+    /// The object cache of database reads (ADR 0026).
+    Cache {
+        #[command(subcommand)]
+        command: CacheCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -151,6 +156,13 @@ enum CronCommand {
     /// Run the due events of the hooks HyScribe runs once, as
     /// wp-cron.php does, then exit.
     Run,
+}
+
+#[derive(Debug, Subcommand)]
+enum CacheCommand {
+    /// Empty the running service's object cache, after the database was
+    /// changed without HyScribe (WP-CLI, SQL): it does so on its next read.
+    Flush,
 }
 
 #[derive(Debug, Subcommand)]
@@ -312,6 +324,14 @@ pub fn run(ctx: Context<'_>) -> u8 {
             .and_then(|()| configured(&home, &env))
             .and_then(|config| cron::run(&config, &home, &mut *term.out))
             .map(Reply::text),
+        Command::Cache {
+            command: CacheCommand::Flush,
+        } => refuse_root(euid)
+            .and_then(|()| configured(&home, &env))
+            .map(|config| {
+                hyscribe_db::cache::flush(&config.database);
+                Reply::text("The service's object cache is emptied on its next read.\n".into())
+            }),
     };
     let written = result.and_then(|reply| {
         out.write_all(reply.text.as_bytes())
@@ -480,9 +500,22 @@ fn configured(
     home: &Path,
     env: &HashMap<String, String>,
 ) -> Result<hyscribe_config::Config, String> {
-    hyscribe_config::load(home, env)
+    let config = hyscribe_config::load(home, env)
         .map_err(|err| err.to_string())?
-        .ok_or_else(|| "no configuration: run ./hyscribe setup".to_string())
+        .ok_or_else(|| "no configuration: run ./hyscribe setup".to_string())?;
+    object_cache(&config, home, false);
+    Ok(config)
+}
+
+/// Sets the object cache of `config`, with the installation's stamp file,
+/// which every process that writes replaces (ADR 0026); a command that
+/// does not serve reads too little to keep answers.
+fn object_cache(config: &Config, home: &Path, serving: bool) {
+    let stamp = home.join("cache").join("object-cache.stamp");
+    let mut settings =
+        hyscribe_db::cache::Settings::new(config.object_cache, config.mode, Some(stamp));
+    settings.on &= serving;
+    hyscribe_db::cache::configure(settings);
 }
 
 /// The parts of the context the server commands use.
@@ -627,6 +660,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                     }
                 },
             };
+            object_cache(&config, home, true);
             let db = hyscribe_db::Db::connect(&config.database)
                 .await
                 .map_err(|err| format!("cannot connect to the database: {err}"))?;
@@ -661,6 +695,9 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 .with_embed_hosts(config.embed_allowed.providers, &config.embed_allowed.hosts);
             let hooks = std::sync::Arc::new(hyscribe_mail::NoHooks);
             let (site, mailing) = site.with_mail(&config.mail, hooks);
+            let site = site
+                .with_page_cache_in(&home.join("cache"), config.page_cache)
+                .map_err(failed("cannot open the page cache in cache/pages".into()))?;
             // Logging in needs primary mode.
             let site = match config.mode {
                 Mode::Primary => site.with_sessions(Sessions::new(sessions_dir)),
@@ -789,6 +826,15 @@ fn outbound_line(client: Option<&hyscribe_fetch::Client>) -> &'static str {
     }
 }
 
+/// The server's environment: the caller's without mimalloc's `MIMALLOC_*`
+/// options, which mimalloc reads in any case (ADR 0028).
+fn server_env(env: &HashMap<String, String>) -> Vec<(String, String)> {
+    env.iter()
+        .filter(|(k, _)| !k.to_ascii_uppercase().starts_with("MIMALLOC_"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 fn failed(context: String) -> impl FnOnce(std::io::Error) -> String {
     move |err| format!("{context}: {err}")
 }
@@ -805,11 +851,7 @@ fn service(
         let spawn = Spawn {
             program: site.server.0.clone(),
             args: site.server.1.clone(),
-            env: site
-                .env
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            env: server_env(site.env),
         };
         let started = hyscribe_service::start(paths, &spawn, START_TIMEOUT).map_err(error)?;
         let mut text = format!("{started}\nlogs: {}\n", paths.log_file().display());

@@ -6,6 +6,7 @@ HyScribe reads its settings from `.env` in the `hyscribe/` folder, next to the b
 
 - One `KEY=value` per line; `#` starts a comment. Values may be double quoted, as the wizard writes them
 - `.env` must be readable by its owner only (`chmod 600 .env`). Any group or other permission bit stops the start
+- With `PAGE_CACHE` on, `cache/` and `cache/pages/` belong to the service alone: HyScribe creates them with mode 0700, and a folder it cannot set to 0700 (one owned by another user, made ahead of time or mounted) stops the start with `cannot open the page cache in cache/pages`. Let HyScribe create the folder, or give it to the user the service runs as
 - Real environment variables override `.env`, key by key, so a container or a supervisor can inject a setting
 - `HYSCRIBE_HOME`, from the environment only, names another folder as the installation's, where `.env`, `logs/` and the rest live instead of the binary's folder: an absolute path to an existing folder, or the start stops with an error. The container image sets it to `/hyscribe` ([docker.md](docker.md))
 - No `.env` and no `DB_NAME` in the environment means the site is not set up: the binary starts the setup wizard instead of the site
@@ -54,6 +55,9 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `BEHIND_PROXY` | `false` | `true` when a reverse proxy is in front: the last `X-Forwarded-For` address then names the client for login limits, comment flood checks, mail limits, the registration cap and a comment's stored address, when the connection comes from a peer in `TRUSTED_PROXIES` |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | With `BEHIND_PROXY` on, the peers `X-Forwarded-For` is believed from: up to 256 comma separated IP addresses or CIDR ranges, such as `10.0.0.0/8` or `fd00::/8`. A connection from any other peer counts as its own address, whatever header it sends, so a client that reaches the port directly cannot name its address. An invalid entry stops the start |
 | `REQUEST_TIME_LIMIT` | `30` | Seconds a request may run, from 1 to 86400. A request still running past it answers 503 and its unfinished write rolls back, so a write is never left half done. Cron and the mail queue run outside requests and are not cut by it |
+| `PAGE_CACHE` | `off` | On when unset in primary mode, off when unset in shadow mode, where PHP WordPress writes. Keeps visitors' pages in `cache/pages/` and serves them again without the database (ADR 0027). Logged in users, commenters, searches, previews and anything but a plain page, posts feed or sitemap are always rendered. Every write HyScribe makes empties it; run `hyscribe cache flush` after changing the database by other means |
+| `PAGE_CACHE_TTL` | `600` | Seconds a cached page is served, from 1 to 86400; the bound on how long a write made outside HyScribe stays unseen |
+| `PAGE_CACHE_MAX_SIZE` | `256M` | The most the cached pages take on disk, in bytes or with a K, M or G suffix; past it the least recently used are removed |
 
 ### Site
 
@@ -77,6 +81,16 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `IMAGE_MAX_HEIGHT` | `32000` | The tallest image whose sizes are made, in pixels, from 1 to 4294967295 |
 | `IMAGE_MAX_AREA` | `256000000` | The most pixels an image whose sizes are made may have |
 | `IMAGE_MAX_MEMORY` | `1G` | The most memory decoding one image may take, as a size. The defaults are the PHP oracle's ImageMagick policy |
+
+### Object cache
+
+HyScribe keeps the answers of database reads in memory and forgets them when it writes to their tables (ADR 0026). A write made by another program shows within `OBJECT_CACHE_TTL`; run `./hyscribe cache flush` after changing the database with WP-CLI or SQL, and set `OBJECT_CACHE=off` where another program writes to it as a habit.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `OBJECT_CACHE` | not set | `on` or `off`. Not set, it is on in primary mode and off in shadow mode, where PHP WordPress writes |
+| `OBJECT_CACHE_SIZE` | `64` | The most memory it holds, in MiB, from 1 to 65536 |
+| `OBJECT_CACHE_TTL` | `60` | How long an answer is used, in seconds, from 1 to 86400: the longest a write made outside HyScribe can go unseen |
 
 ### WordPress constants
 

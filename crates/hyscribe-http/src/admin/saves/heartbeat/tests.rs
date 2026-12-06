@@ -152,7 +152,10 @@ async fn heartbeat_edges() {
     let pass: String = query.fetch_one(&mut conn).await.unwrap();
     // The lock renewed is written as PHP writes it.
     let renew = format!("{body}&data[wp-refresh-post-lock][post_id]=1309");
+    let held = async || site.db.post_meta(1309, "_edit_lock").await.unwrap();
+    let before = hyscribe_testkit::cache::cached(&site.db, &held).await;
     let answer = page_of(beat(&site, &cookies, &renew).await).await;
+    assert_ne!(held().await, before);
     let lock =
         "SELECT meta_value FROM wp_postmeta WHERE post_id = 1309 AND meta_key = '_edit_lock'";
     let lock: String = sqlx::query_scalar(lock).fetch_one(&mut conn).await.unwrap();

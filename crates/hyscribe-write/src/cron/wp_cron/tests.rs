@@ -103,6 +103,25 @@ fn the_lock_is_written_as_php_formats_microtime() {
     assert_ne!(micro.fract(), 0.0);
 }
 
+/// A run's rescheduled events show to the next read of `cron`.
+#[tokio::test]
+async fn a_run_shows_to_the_next_read() {
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let config = Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let cron = async || db.option("cron").await.unwrap();
+    let run = async {
+        done(at(&writer, PHP_TIME + 60.0, &uploads).await);
+    };
+    let (was, now) = hyscribe_testkit::cache::through(&db, cron, run).await;
+    assert_ne!(was, now);
+}
+
 #[tokio::test]
 async fn a_lock_php_holds_waits_and_a_stale_one_is_taken() {
     let _saves = SAVES.lock().await;

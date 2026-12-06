@@ -36,7 +36,7 @@ pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }
 
-async fn fixture() -> Db {
+pub(crate) async fn fixture() -> Db {
     named(&fixture_config().name).await
 }
 
@@ -529,6 +529,7 @@ async fn every_query() -> Vec<DbError> {
         db.date_counts(Period::Week(1)).await.unwrap_err(),
         db.date_counts(Period::Week(3)).await.unwrap_err(),
         db.term_query(&slugs).await.unwrap_err(),
+        db.term_query_count(&slugs).await.unwrap_err(),
         db.term_query(&include).await.unwrap_err(),
         db.comment_query(&comments).await.unwrap_err(),
         db.user_query(&users).await.unwrap_err(),
@@ -553,6 +554,9 @@ async fn every_query() -> Vec<DbError> {
         db.post_meta(1, "x").await.unwrap_err(),
         db.post_meta_all(1, "x").await.unwrap_err(),
         db.post_terms(1, "category").await.unwrap_err(),
+        db.posts_meta(&[1]).await.unwrap_err(),
+        db.objects_terms(&[1]).await.unwrap_err(),
+        db.pending_comments_of(&[1]).await.unwrap_err(),
         db.term(1, "category").await.unwrap_err(),
         db.term_taxonomy(1).await.unwrap_err(),
         db.any_comment(1).await.unwrap_err(),
@@ -706,6 +710,7 @@ async fn a_row_without_the_columns_fails_to_decode() {
         .fetch_one(&db.pool)
         .await
         .unwrap();
+    let row = Record::of(&row);
     assert!(post(&row).is_err());
     assert!(date_count(&row).is_err());
     assert!(term_id(&row).is_err());
@@ -752,17 +757,18 @@ async fn integers_decode_whatever_type_the_server_reports() {
     .fetch_one(&db.pool)
     .await
     .unwrap();
-    assert_eq!(integer::<u32, _>(&row, "y").unwrap(), 2026);
-    assert_eq!(integer::<i64, _>(&row, "minus").unwrap(), -1);
-    let wrapped = integer::<u64, _>(&row, "minus").unwrap_err().to_string();
+    let row = Record::of(&row);
+    assert_eq!(integer::<u32>(&row, "y").unwrap(), 2026);
+    assert_eq!(integer::<i64>(&row, "minus").unwrap(), -1);
+    let wrapped = integer::<u64>(&row, "minus").unwrap_err().to_string();
     assert!(wrapped.contains("\"minus\": -1 is not a u64"), "{wrapped}");
-    assert_eq!(integer::<u64, _>(&row, "max").unwrap(), u64::MAX);
-    assert!(integer::<i64, _>(&row, "max").is_err());
-    assert_eq!(integer::<u64, _>(&row, "total").unwrap(), 6);
-    assert_eq!(integer::<u8, _>(&row, 4).unwrap(), 3);
-    assert!(integer::<u64, _>(&row, "word").is_err());
-    assert!(integer::<u64, _>(&row, "nothing").is_err());
-    assert!(integer::<u64, _>(&row, "absent").is_err());
+    assert_eq!(integer::<u64>(&row, "max").unwrap(), u64::MAX);
+    assert!(integer::<i64>(&row, "max").is_err());
+    assert_eq!(integer::<u64>(&row, "total").unwrap(), 6);
+    assert_eq!(integer::<u8>(&row, 4).unwrap(), 3);
+    assert!(integer::<u64>(&row, "word").is_err());
+    assert!(integer::<u64>(&row, "nothing").is_err());
+    assert!(integer::<u64>(&row, "absent").is_err());
 }
 
 /// `has_password`: only protected posts, or only posts without a password.
@@ -1132,6 +1138,22 @@ async fn options_meta_and_terms() {
         }]
     );
     assert!(db.post_terms(1, "post_tag").await.unwrap().is_empty());
+    // A list's meta and terms at once, as `update_post_caches()` reads them.
+    assert_eq!(
+        db.posts_meta(&[1, 2, 3]).await.unwrap(),
+        [
+            (2, b"_wp_page_template".to_vec(), b"default".to_vec()),
+            (3, b"_wp_page_template".to_vec(), b"default".to_vec()),
+        ]
+    );
+    assert_eq!(
+        db.objects_terms(&[1, 2]).await.unwrap(),
+        [(1, "category".to_string(), terms[0].clone())]
+    );
+    assert!(db.posts_meta(&[]).await.unwrap().is_empty());
+    assert!(db.objects_terms(&[]).await.unwrap().is_empty());
+    assert!(db.pending_comments_of(&[]).await.unwrap().is_empty());
+    assert!(db.pending_comments_of(&[1]).await.unwrap().is_empty());
     assert_eq!(
         db.term(1, "category").await.unwrap(),
         terms.into_iter().next()
@@ -1955,6 +1977,8 @@ async fn posts_list_reads() {
     assert_eq!(months.get(..2), Some(&[(2030, 1), (2026, 11)][..]));
     assert_eq!(ttd.pending_comments(155).await.unwrap(), 1);
     assert_eq!(ttd.pending_comments(1241).await.unwrap(), 0);
+    let held = ttd.pending_comments_of(&[1241, 155]).await.unwrap();
+    assert_eq!(held, [(155, 1)]);
     let ids = |users: Vec<User>| users.iter().map(|u| u.id).collect::<Vec<_>>();
     let editors = ["edit_posts".to_string(), "administrator".to_string()];
     let admins = ttd.users_with("wp_capabilities", &editors).await.unwrap();
@@ -2655,4 +2679,26 @@ async fn emitted_sql_is_portable() {
         assert_eq!(mysql_only(sql), None, "{sql}");
     }
     assert!(emitted.iter().any(|sql| sql.contains("/* dialect */")));
+}
+
+/// A post's and a comment's texts of dates are not named as their columns,
+/// so an `ORDER BY post_date` sorts the column, along its index.
+#[test]
+fn texts_are_not_named_as_their_columns() {
+    let posts = select_posts("").text;
+    let comments = select_comments("").text;
+    for (sql, column) in [
+        (&posts, "post_date"),
+        (&posts, "post_date_gmt"),
+        (&posts, "post_modified"),
+        (&posts, "post_modified_gmt"),
+        (&posts, "menu_order"),
+        (&comments, "comment_date"),
+        (&comments, "comment_date_gmt"),
+    ] {
+        let named = sql
+            .split(", ")
+            .any(|field| field.ends_with(&format!(" AS {column}")));
+        assert!(!named, "{column} in {sql}");
+    }
 }

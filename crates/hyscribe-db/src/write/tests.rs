@@ -8,6 +8,16 @@ use crate::Db;
 use crate::dialect::WORDPRESS_SQL_MODE;
 use crate::tests::fixture_config;
 use hyscribe_config::Secret;
+use sqlx::Row as _;
+
+/// `db` loaded afresh with the default install. The testkit's flush reaches
+/// its own build of this crate, so this one's cache is emptied here.
+async fn fresh_saves(db: &Database) {
+    hyscribe_testkit::writes::load_default_install(db)
+        .await
+        .unwrap();
+    crate::cache::flush(db);
+}
 
 /// An ID no row has: rolled back inserts still move the auto increment
 /// counters, so a small one is reached after enough tests.
@@ -331,7 +341,7 @@ async fn writes_are_refused_unless_db_version_is_supported() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let result = Write::start(&writer, Ok(tx)).await;
+        let result = Write::start(&writer, Ok(tx), false).await;
         assert_eq!(result.is_err(), refused, "{value}");
         if let Err(err) = result {
             assert_eq!(
@@ -348,9 +358,9 @@ async fn writes_are_refused_unless_db_version_is_supported() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let err = Write::start(&writer, Ok(tx)).await.err().unwrap();
+    let err = Write::start(&writer, Ok(tx), false).await.err().unwrap();
     assert!(err.to_string().contains("(missing)"), "{err}");
-    let err = Write::start(&writer, Err(sqlx::Error::PoolClosed))
+    let err = Write::start(&writer, Err(sqlx::Error::PoolClosed), false)
         .await
         .err()
         .unwrap();
@@ -1420,6 +1430,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         tx: writer.pool.begin().await.unwrap(),
         budget: None,
         failed: None,
+        changes: crate::cache::Changes::default(),
+        nested: false,
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {
@@ -1667,9 +1679,7 @@ async fn a_deadlocked_action_runs_nothing_after() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    hyscribe_testkit::writes::load_default_install(&db)
-        .await
-        .unwrap();
+    fresh_saves(&db).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let mut conn = writer.pool.acquire().await.unwrap();
     let mut write = writer.begin_on(&mut conn).await.unwrap();
@@ -1727,9 +1737,7 @@ async fn a_row_changed_by_another_client_is_written_over() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    hyscribe_testkit::writes::load_default_install(&db)
-        .await
-        .unwrap();
+    fresh_saves(&db).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let isolation: String = sqlx::query_scalar("SELECT @@transaction_isolation")
         .fetch_one(&writer.pool)
@@ -1922,9 +1930,7 @@ async fn own_tables_of_another_installation() {
         name: "wordpress_saves".into(),
         ..fixture_config()
     };
-    hyscribe_testkit::writes::load_default_install(&db)
-        .await
-        .unwrap();
+    fresh_saves(&db).await;
     let writer = Writer::open(&db, Mode::Primary).await.unwrap().unwrap();
     let run = async |sql: &str| {
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
@@ -1947,4 +1953,163 @@ async fn own_tables_of_another_installation() {
     assert!(write.other_installation(&own).await.is_err());
     drop(write);
     run("DROP TABLE wp_shop_options, wp_shop_posts").await;
+}
+
+/// The site hears what each committed action wrote, and nothing of an
+/// action dropped or failed (ADR 0026).
+#[tokio::test]
+async fn a_commit_tells_the_site_what_it_wrote() {
+    use crate::cache::{Changes, Tables};
+    let _one = ONE_AT_A_TIME.lock().await;
+    let key = "hyscribe_change_test";
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = std::sync::Arc::clone(&heard);
+    db.on_change(Box::new(move |changes: &Changes| {
+        if changes.meta_keys.iter().any(|(_, k)| k == key) || changes.loud {
+            kept.lock().unwrap().push(changes.clone());
+        }
+    }));
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    drop(write);
+    let mut write = writer.begin().await.unwrap();
+    write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    write.fail_after(0);
+    assert!(write.update_option(key, b"b").await.is_err());
+    assert!(write.commit().await.is_err());
+    assert!(heard.lock().unwrap().is_empty());
+
+    let mut write = writer.begin().await.unwrap();
+    let id = write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    write
+        .update_meta(Meta::Term, 1, key, Some(b"b"))
+        .await
+        .unwrap();
+    write
+        .update_meta_from(Meta::Term, (1, key), b"b", Some(b"c"))
+        .await
+        .unwrap();
+    assert_eq!(write.update_option(key, b"b").await.unwrap(), 0);
+    write
+        .update_option_autoload(key, b"b", "off")
+        .await
+        .unwrap();
+    write.delete_option(key).await.unwrap();
+    write.add_option(key, b"b", "off").await.unwrap();
+    write.delete_option(key).await.unwrap();
+    assert_eq!(write.delete_meta(Meta::Term, &[id]).await.unwrap(), 1);
+    write.commit().await.unwrap();
+    let mut conn = writer.pool.acquire().await.unwrap();
+    let mut outer = sqlx::Connection::begin(&mut *conn).await.unwrap();
+    let mut write = writer.begin_on(&mut outer).await.unwrap();
+    write
+        .add_meta(Meta::Term, 1, key, Some(b"a"))
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    drop(outer);
+    let termmeta = Tables::NONE.with(Table::Termmeta);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [Changes {
+            tables: termmeta.with(Table::Options),
+            unnamed: termmeta,
+            options: vec![key.into()],
+            meta_keys: vec![(Table::Termmeta, key.into())],
+            loud: false,
+        }]
+    );
+    db.flush();
+    assert_eq!(heard.lock().unwrap().len(), 2);
+    crate::cache::flush(&fixture_config());
+    assert_eq!(heard.lock().unwrap()[2], Changes::everything());
+}
+
+/// The table each writer statement writes, which its caller marks for the
+/// object cache.
+#[test]
+fn a_statement_writes_the_table_after_its_verb() {
+    for (sql, table) in [
+        ("INSERT INTO wp_posts (ID) VALUES (?)", Some("posts")),
+        (
+            "UPDATE wp_term_taxonomy SET count = ?",
+            Some("term_taxonomy"),
+        ),
+        (
+            "DELETE FROM wp_postmeta WHERE meta_id IN (?)",
+            Some("postmeta"),
+        ),
+        (
+            "DELETE a, b FROM wp_options a, wp_options b",
+            Some("options"),
+        ),
+        ("UPDATE wp_links\nSET link_owner = ?", Some("links")),
+        ("UPDATE other_posts SET post_title = ?", None),
+        ("SELECT 1 FROM wp_posts", None),
+    ] {
+        assert_eq!(written(sql, "wp_"), table, "{sql}");
+    }
+}
+
+/// A statement marked with a table it does not write fails in debug
+/// builds, so a wrong mark fails every test that writes through it.
+#[test]
+#[should_panic(expected = "UPDATE wp_posts SET post_title = ?")]
+fn a_statement_marked_with_another_table_fails() {
+    let query = sqlx::query("UPDATE wp_posts SET post_title = ?").bind("a");
+    let _ = marked(Table::Postmeta, query, "wp_");
+}
+
+/// A commit whose end was seen lets answers be kept at once; one whose end
+/// was not holds them back, as it may reach the server after.
+#[test]
+fn an_unseen_commit_end_holds_answers_back() {
+    use crate::cache::{Changes, Key, Settings, Site, Tables};
+    let site = Site::new(Settings {
+        on: true,
+        bytes: 1 << 20,
+        ttl: std::time::Duration::from_secs(60),
+        stamp: None,
+        clock: std::time::Instant::now,
+    });
+    let tables = Tables::NONE.with(Table::Posts);
+    let keep = |n: u64| {
+        let key = Key::new("SELECT", &[crate::Bind::Int(n)]);
+        site.store(
+            key,
+            tables,
+            site.before(tables),
+            std::sync::Arc::from(Vec::new()),
+        );
+        site.stats().refused
+    };
+    let mut changes = Changes::default();
+    changes.unnamed(Table::Posts);
+    let announce = |settled| Announce {
+        site: &site,
+        changes: changes.clone(),
+        settled,
+    };
+    drop(announce(true));
+    assert_eq!(keep(1), 0);
+    drop(announce(false));
+    assert_eq!(keep(2), 1);
+    // An action that wrote nothing announces nothing, seen or not.
+    drop(Announce {
+        site: &site,
+        changes: Changes::default(),
+        settled: false,
+    });
+    assert_eq!(site.stats().refused, 1);
 }

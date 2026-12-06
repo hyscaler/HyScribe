@@ -525,7 +525,18 @@ async fn served(
     writer: Option<Writer>,
     dir: &Path,
 ) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
-    let (plugins, _) = plugins();
+    served_with(database, writer, dir, MANIFEST).await
+}
+
+/// [`served`] with the test extension's manifest replaced by `manifest`.
+async fn served_with(
+    database: &str,
+    writer: Option<Writer>,
+    dir: &Path,
+    manifest: &str,
+) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
+    let (plugins, folder) = plugins();
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
     let (site, cookies) = crate::admin::tests::logged_in(database, dir).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     // The oracle's `upload_max_filesize`, for the forms posted.
@@ -844,17 +855,8 @@ const VALUES_GONE: &str = "DELETE FROM wp_posts WHERE ID BETWEEN 7301 AND 7306; 
 
 /// Runs `sql` on the database `config` names.
 async fn raw_sql(config: &hyscribe_config::Database, sql: &str) {
-    use sqlx::{Connection as _, Executor as _};
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&config.host)
-        .port(config.port)
-        .database(&config.name)
-        .username(&config.user)
-        .password(config.password.expose());
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string())))
-        .await
-        .unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(config, sql.to_string());
+    ran.await.unwrap();
 }
 
 /// What `reference/plugins/values-golden.sh` keeps of a page: the plugin's
@@ -969,6 +971,16 @@ async fn the_extension_runs_as_its_hooks_say() {
         let response = response.unwrap();
         (response.status(), page_of(response).await)
     };
+    // The page cache keeps a page no extension runs on, not one whose
+    // extension read the request's superglobals (ADR 0027).
+    let cacheable = async |path: &str| {
+        let response = live(&site, path, "").await;
+        response
+            .extensions()
+            .get::<crate::page_cache::Cacheable>()
+            .is_some()
+    };
+    assert!(cacheable("/").await);
     let before = rest("GET", "").await;
     assert_eq!(act("activate").await, done("activate"));
     assert_eq!(option("ext_active").await.as_deref(), Some(&b"1"[..]));
@@ -985,6 +997,7 @@ async fn the_extension_runs_as_its_hooks_say() {
     drop(write);
     assert_eq!(front("/").await, php_body("x13fail", "/"));
     hooks("on").await;
+    assert!(!cacheable("/").await);
     for path in ["/", "/?p=1"] {
         assert_eq!(front(path).await, php_body("x13hooks", path), "{path}");
         // Its priority 9 filter runs after do_blocks() and before the 10s, and
@@ -1353,6 +1366,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
         .execute(&mut conn)
         .await
         .unwrap();
+    hyscribe_db::cache::flush(&config);
     let open = async || {
         Writer::open(&config, hyscribe_config::Mode::Primary)
             .await
@@ -1543,6 +1557,7 @@ async fn user_meta_follows_the_visitor_rule() {
             .await
             .unwrap();
     }
+    hyscribe_db::cache::flush(&config);
     let open = async || {
         Writer::open(&config, hyscribe_config::Mode::Primary)
             .await
@@ -2392,7 +2407,11 @@ async fn the_extension_s_statements_run_end_to_end() {
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    // The statements' time is the call's: a loaded database must not end the
+    // activation at the default 50 ms.
+    let manifest = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
+    let (site, cookies, plugins) =
+        served_with("wordpress_saves", writer, dir.path(), &manifest).await;
     let act = async |action: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
         let uri = format!(
@@ -2543,4 +2562,38 @@ async fn the_extension_s_statements_run_end_to_end() {
         }
     }
     raw_sql(&config, "DROP TABLE wp_ext_log; DROP TABLE wp_ext_fields").await;
+}
+
+/// An activation, with the posts and options the extension writes in the
+/// action, shows to the next read of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_shows_to_the_next_read() {
+    let saves = super::super::tests::Scratch::load().await;
+    let (dir, _folder) = plugins();
+    let mut write = saves.writer.begin().await.unwrap();
+    let hooks = Value::String(b"posts".to_vec());
+    update_option(&mut write, "ext_hooks", &hooks, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let site = Unread(
+        Default::default(),
+        false,
+        Some(Runtime::new(dir.path(), dir.path())),
+    );
+    let seen = async || {
+        let items = saves.db.posts_of_type("ext_item").await.unwrap().len();
+        let active = saves.db.option("ext_active").await.unwrap().is_some();
+        (
+            items,
+            active,
+            saves.db.option("active_plugins").await.unwrap(),
+        )
+    };
+    let get = format!("action=activate&plugin={FILE}&plugin_status=all&paged=1&s=");
+    let activate = handler("plugins", b"activate").unwrap();
+    let activated = saves.run((activate, &site), (&get, ""));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, seen, activated).await;
+    assert_eq!((was.0, was.1), (0, false));
+    assert!(now.0 > 0 && now.1 && now.2 != was.2);
 }

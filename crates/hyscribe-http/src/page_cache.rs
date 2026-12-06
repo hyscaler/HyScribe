@@ -1,0 +1,818 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The page cache on disk (ADR 0027): visitors' pages kept in
+//! `cache/pages/` and served again before any database work.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use hyscribe_db::cache::{Changes, Table};
+use sha2::{Digest, Sha256};
+
+/// The mark of a response its route lets the cache keep.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cacheable;
+
+/// The query vars that only select content; a request with any other
+/// argument is never cached.
+const QUERY_VARS: [&str; 27] = [
+    "p",
+    "page_id",
+    "cat",
+    "tag",
+    "paged",
+    "page",
+    "cpage",
+    "m",
+    "year",
+    "monthnum",
+    "day",
+    "w",
+    "name",
+    "pagename",
+    "category_name",
+    "author",
+    "author_name",
+    "attachment",
+    "attachment_id",
+    "post_type",
+    "taxonomy",
+    "term",
+    "feed",
+    "embed",
+    "sitemap",
+    "sitemap-subtype",
+    "sitemap-stylesheet",
+];
+
+/// The cookie name prefixes of logins (HyScribe's own and WordPress's), post
+/// passwords, settings and comment authors.
+const COOKIES: [&[u8]; 5] = [b"hyscribe", b"wordpress", b"wp-", b"wp_", b"comment_author"];
+
+/// Request headers a response is conditional on or that name a user.
+const CONDITIONAL: [HeaderName; 7] = [
+    header::IF_MODIFIED_SINCE,
+    header::IF_NONE_MATCH,
+    header::IF_MATCH,
+    header::IF_UNMODIFIED_SINCE,
+    header::IF_RANGE,
+    header::RANGE,
+    header::AUTHORIZATION,
+];
+
+/// The query vars whose values are numbers; any other way of writing one
+/// (a leading zero, a sign, more digits than a date) is never cached.
+const NUMBERS: [&str; 13] = [
+    "p",
+    "page_id",
+    "cat",
+    "paged",
+    "page",
+    "cpage",
+    "m",
+    "year",
+    "monthnum",
+    "day",
+    "w",
+    "author",
+    "attachment_id",
+];
+
+/// The least an entry weighs: a file takes a block, however small.
+const MIN_WEIGHT: u64 = 4096;
+
+/// The most entries kept, so files never run out the disk's inodes.
+const MAX_ENTRIES: usize = 65_536;
+
+/// The largest entry, its body and compressed copy together.
+const MAX_ENTRY: usize = 8 << 20;
+
+/// The keys noted as not kept, at most.
+const MAX_PASSED: usize = 65_536;
+
+/// New entries a second, so no request pattern writes without bound.
+const FILLS_PER_SECOND: u32 = 100;
+
+/// How long a miss waits for another request filling its key.
+const FILL_WAIT: Duration = Duration::from_secs(10);
+
+/// How long after a purge for a change it is made again, for a commit
+/// still under way when its change was announced.
+const REPURGE_AFTER: Duration = Duration::from_secs(2);
+
+/// The options no page shows: transients and the cron schedule.
+const QUIET_OPTIONS: [&str; 3] = ["_transient_", "_site_transient_", "cron"];
+
+/// The meta keys no page shows: the edit lock and a user's own screen
+/// settings and sessions, by their ends (the user meta's carry the prefix).
+const QUIET_META: [(Table, &str); 6] = [
+    (Table::Postmeta, "_edit_lock"),
+    (Table::Usermeta, "user-settings"),
+    (Table::Usermeta, "user-settings-time"),
+    (Table::Usermeta, "persisted_preferences"),
+    (Table::Usermeta, "dashboard_quick_press_last_post_id"),
+    (Table::Usermeta, "session_tokens"),
+];
+
+/// Whether `changes` wrote only what no page shows.
+fn quiet(changes: &Changes) -> bool {
+    let option = |name: &String| match QUIET_OPTIONS.iter().find(|q| name.starts_with(*q)) {
+        Some(&"cron") => name == "cron",
+        found => found.is_some(),
+    };
+    let meta = |(table, key): &(Table, String)| {
+        QUIET_META
+            .iter()
+            .any(|(t, end)| t == table && key.ends_with(end))
+    };
+    !changes.loud
+        && changes.unnamed.is_empty()
+        && changes.options.iter().all(option)
+        && changes.meta_keys.iter().all(meta)
+}
+
+/// The format of an entry's file.
+const MAGIC: &[u8; 6] = b"HSPC1\n";
+
+/// An entry's key: the SHA-256 of what the response varies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Key([u8; 32]);
+
+impl Key {
+    /// The entry's file below the cache folder: a folder of the hash's first
+    /// two hex digits, then the rest.
+    pub fn relative_path(&self) -> PathBuf {
+        let hex = self.hex();
+        let (folder, file) = hex.split_at(2);
+        Path::new(folder).join(file)
+    }
+
+    /// The hash in hex.
+    fn hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+/// The key of a request the cache may answer, or none: the site's `home`,
+/// the path and the raw query, for a `GET` or `HEAD` with no cookie of
+/// WordPress's, no conditional header and only content selecting query vars.
+pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Key> {
+    if method != Method::GET && method != Method::HEAD {
+        return None;
+    }
+    if CONDITIONAL.iter().any(|name| headers.contains_key(name)) {
+        return None;
+    }
+    if identified(headers) {
+        return None;
+    }
+    let query = uri.query();
+    let mut seen = Vec::new();
+    for arg in query.into_iter().flat_map(|q| q.split('&')) {
+        let (var, value) = arg.split_once('=').unwrap_or((arg, ""));
+        let number = !NUMBERS.contains(&var) || canonical(value);
+        if !QUERY_VARS.contains(&var) || seen.contains(&var) || !number {
+            return None;
+        }
+        seen.push(var);
+    }
+    let mut hash = Sha256::new();
+    for part in [MAGIC.as_slice(), home.as_bytes(), uri.path().as_bytes()] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part);
+    }
+    match query {
+        Some(query) => {
+            hash.update([1]);
+            hash.update(query.as_bytes());
+        }
+        None => hash.update([0]),
+    }
+    Some(Key(hash.finalize().into()))
+}
+
+/// [`key`] of a request given as bytes, as the fuzz target sends it: none
+/// when the method, target or a header is not one HTTP allows.
+pub fn key_of(method: &[u8], target: &[u8], headers: &[(&[u8], &[u8])]) -> Option<Key> {
+    let method = Method::from_bytes(method).ok()?;
+    let uri = Uri::try_from(target).ok()?;
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name).ok()?;
+        map.append(name, HeaderValue::from_bytes(value).ok()?);
+    }
+    key("http://site.test", &method, &uri, &map)
+}
+
+/// Whether the request carries a cookie of a login, a post password, the
+/// settings or a comment author, its name read as rendering reads it
+/// (`login::cookies`), or any cookie whose name is written encoded.
+pub(crate) fn identified(headers: &HeaderMap) -> bool {
+    let values = || headers.get_all(header::COOKIE).iter();
+    let pairs = values().flat_map(|v| v.as_bytes().split(|&b| b == b';'));
+    let mut names = pairs.map(|pair| pair.split(|&b| b == b'=').next().unwrap_or_default());
+    let encoded = names.any(|name| name.contains(&b'%') || name.contains(&b'+'));
+    let jar = crate::login::cookies(values().map(HeaderValue::as_bytes));
+    encoded
+        || jar
+            .iter()
+            .any(|(name, _)| COOKIES.iter().any(|p| name.starts_with(p)))
+}
+
+/// A number as WordPress writes one in its links: digits without a leading
+/// zero, at most 14 of them.
+fn canonical(value: &str) -> bool {
+    let digits = value.bytes().all(|b| b.is_ascii_digit());
+    digits && !value.is_empty() && value.len() <= 14 && !value.starts_with('0')
+}
+
+/// Whether `Accept-Encoding` takes gzip: named, or `*` when gzip is not,
+/// with a quality above zero.
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let values = headers.get_all(header::ACCEPT_ENCODING).iter();
+    let codings: Vec<(String, bool)> = values
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|coding| {
+            let mut parts = coding.split(';');
+            let name = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+            let weight = parts.find_map(|p| p.trim().strip_prefix("q=").map(str::to_owned));
+            let wanted = weight.is_none_or(|q| q.trim().parse::<f32>().is_ok_and(|q| q > 0.0));
+            (name, wanted)
+        })
+        .collect();
+    let find = |name: &str| codings.iter().find(|(n, _)| n == name).map(|(_, w)| *w);
+    find("gzip").or_else(|| find("*")).unwrap_or(false)
+}
+
+/// A stored response: when it was made, its status and headers, its body
+/// and the body's gzip copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    created: u64,
+    status: StatusCode,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    body: Vec<u8>,
+    gzip: Vec<u8>,
+}
+
+impl Entry {
+    /// The entry of a response made at `created`, with `body`; its length
+    /// is left to the server, which sets it for the copy it sends.
+    fn new(created: u64, response: &axum::http::response::Parts, body: Vec<u8>) -> Entry {
+        let headers = response.headers.iter();
+        let headers = headers.filter(|(name, _)| *name != header::CONTENT_LENGTH);
+        Entry {
+            created,
+            status: response.status,
+            headers: headers.map(|(n, v)| (n.clone(), v.clone())).collect(),
+            gzip: gzip(&body),
+            body,
+        }
+    }
+
+    /// The entry as its file holds it.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = MAGIC.to_vec();
+        out.extend(self.created.to_be_bytes());
+        out.extend(self.status.as_u16().to_be_bytes());
+        out.extend((self.headers.len() as u32).to_be_bytes());
+        for (name, value) in &self.headers {
+            put(&mut out, name.as_str().as_bytes());
+            put(&mut out, value.as_bytes());
+        }
+        put(&mut out, &self.body);
+        put(&mut out, &self.gzip);
+        out
+    }
+
+    /// An entry read back from its file, none unless whole and valid.
+    pub fn decode(bytes: &[u8]) -> Option<Entry> {
+        let mut rest = bytes.strip_prefix(MAGIC.as_slice())?;
+        let created = int(&mut rest, 8)?;
+        let status = u16::try_from(int(&mut rest, 2)?).unwrap_or_default();
+        let status = StatusCode::from_u16(status).ok()?;
+        let count = int(&mut rest, 4)?;
+        let mut headers = Vec::new();
+        for _ in 0..count {
+            let name = HeaderName::from_bytes(get(&mut rest)?).ok()?;
+            let value = HeaderValue::from_bytes(get(&mut rest)?).ok()?;
+            headers.push((name, value));
+        }
+        let body = get(&mut rest)?.to_vec();
+        let gzip = get(&mut rest)?.to_vec();
+        rest.is_empty().then_some(Entry {
+            created,
+            status,
+            headers,
+            body,
+            gzip,
+        })
+    }
+
+    /// The response the entry answers, its gzip copy when the client takes it.
+    fn response(&self, gzip: bool) -> Response {
+        let mut response = Response::new(axum::body::Body::from(match gzip {
+            true => self.gzip.clone(),
+            false => self.body.clone(),
+        }));
+        *response.status_mut() = self.status;
+        let headers = response.headers_mut();
+        for (name, value) in &self.headers {
+            headers.append(name, value.clone());
+        }
+        headers.append(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        if gzip {
+            headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+        response
+    }
+}
+
+/// `bytes` with their length before them.
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u32).to_be_bytes());
+    out.extend(bytes);
+}
+
+/// The next `n` bytes of `rest`.
+fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (head, tail) = rest.split_at_checked(n)?;
+    *rest = tail;
+    Some(head)
+}
+
+/// The next `n` bytes of `rest`, at most 8, as a big endian number.
+fn int(rest: &mut &[u8], n: usize) -> Option<u64> {
+    let bytes = take(rest, n)?;
+    Some(
+        bytes
+            .iter()
+            .fold(0, |number, &b| number * 256 + u64::from(b)),
+    )
+}
+
+/// The next length prefixed bytes of `rest`.
+fn get<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let length = int(rest, 4)?;
+    take(rest, usize::try_from(length).unwrap_or(usize::MAX))
+}
+
+/// `data` as a gzip member (RFC 1952), compressed at level 6.
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, 6));
+    out.extend(crc32fast::hash(data).to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out
+}
+
+/// Makes `folder` the service's alone.
+#[cfg(unix)]
+fn keep_private(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Windows's access lists are not set (docs/SECURITY_MODEL.md).
+#[cfg(not(unix))]
+fn keep_private(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// The seconds since the epoch.
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
+}
+
+/// An entry the index knows: its size, when it was made and last used.
+#[derive(Clone, Copy, Debug)]
+struct Indexed {
+    size: u64,
+    created: u64,
+    used: u64,
+}
+
+/// What the cache holds in memory.
+#[derive(Debug, Default)]
+struct Index {
+    /// Raised by each purge; a fill begun under an older one stores nothing.
+    generation: u64,
+    entries: HashMap<Key, Indexed>,
+    total: u64,
+    /// The last use, counted up.
+    clock: u64,
+    /// The keys being filled, each waited on through its channel.
+    filling: HashMap<Key, tokio::sync::watch::Receiver<()>>,
+    /// The keys whose last answer could not be kept, until when they are
+    /// rendered without waiting on one another.
+    passed: HashMap<Key, u64>,
+    /// The second and the entries filled in it.
+    fills: (u64, u32),
+    /// When a change's purge is made again.
+    repurge: Option<Instant>,
+}
+
+/// The page cache of a site (ADR 0027).
+#[derive(Debug)]
+pub struct PageCache {
+    /// `cache/pages/`.
+    root: PathBuf,
+    /// The site's database, whose stamp tells of other processes' writes.
+    db: Option<hyscribe_db::Db>,
+    home: String,
+    ttl: u64,
+    max_size: u64,
+    /// Tests: every entry stored is served as read back from its file.
+    check: bool,
+    index: Mutex<Index>,
+}
+
+impl PageCache {
+    /// The cache in `cache/pages/` for the site at `home`, emptied: what
+    /// changed while the service was down is never served.
+    pub fn open(cache: &Path, home: &str, ttl: u32, max_size: u64) -> std::io::Result<PageCache> {
+        let root = cache.join("pages");
+        match std::fs::remove_dir_all(&root) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+        std::fs::create_dir_all(&root)
+            .and_then(|()| keep_private(cache))
+            .and_then(|()| keep_private(&root))?;
+        Ok(PageCache {
+            root,
+            db: None,
+            home: home.to_owned(),
+            ttl: u64::from(ttl),
+            max_size,
+            check: false,
+            index: Mutex::default(),
+        })
+    }
+
+    /// In check mode, that a stored entry reads back from its file as it was.
+    #[cfg(test)]
+    fn read_back(&self, stored: bool, key: Key, entry: &Entry) {
+        if self.check && stored {
+            let path = self.root.join(key.relative_path());
+            let read = std::fs::read(path).ok().and_then(|b| Entry::decode(&b));
+            assert_eq!(read.as_ref(), Some(entry), "the stored entry reads back");
+        }
+    }
+
+    /// The cache in check mode, for tests.
+    #[cfg(test)]
+    pub(crate) fn checking(self) -> PageCache {
+        PageCache {
+            check: true,
+            ..self
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Index> {
+        self.index.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The entries and the bytes they take.
+    pub fn held(&self) -> (usize, u64) {
+        let index = self.lock();
+        (index.entries.len(), index.total)
+    }
+
+    /// The limits and what the cache holds, as Site Health shows them.
+    pub fn health(&self) -> hyscribe_admin::site_health::PageCache {
+        let (pages, bytes) = self.held();
+        hyscribe_admin::site_health::PageCache {
+            ttl: self.ttl,
+            max_size: self.max_size,
+            pages,
+            bytes,
+        }
+    }
+
+    /// Empties the cache: a new generation, the index cleared and the
+    /// files moved aside, then removed in the background.
+    pub fn purge(&self) {
+        let mut index = self.lock();
+        self.purge_locked(&mut index);
+    }
+
+    fn purge_locked(&self, index: &mut Index) {
+        index.generation += 1;
+        index.entries.clear();
+        index.passed.clear();
+        index.total = 0;
+        let aside = self.root.with_extension(format!(
+            "purged.{}.{}",
+            std::process::id(),
+            index.generation
+        ));
+        if std::fs::rename(&self.root, &aside).is_ok() {
+            std::thread::spawn(move || std::fs::remove_dir_all(aside));
+        }
+    }
+
+    /// Purges for what a committed action wrote, unless no page shows it,
+    /// and again a moment later (ADR 0027).
+    pub fn changed(&self, changes: &Changes) {
+        if !quiet(changes) {
+            let mut index = self.lock();
+            self.purge_locked(&mut index);
+            index.repurge = Some(Instant::now() + REPURGE_AFTER);
+        }
+    }
+
+    /// The cache told of the commits of `db`'s site, those of other
+    /// processes through its stamp.
+    pub(crate) fn hearing(self, db: hyscribe_db::Db) -> PageCache {
+        PageCache {
+            db: Some(db),
+            ..self
+        }
+    }
+
+    /// Asks the database whether another process wrote since (one look at
+    /// the stamp file), which then purges through [`PageCache::changed`], so
+    /// no hit is older than the last change any process announced.
+    fn refresh(&self) {
+        if let Some(db) = &self.db {
+            db.refresh();
+        }
+    }
+
+    /// Purges when a change's second purge is due.
+    fn follow(&self, index: &mut Index) {
+        if index.repurge.is_some_and(|at| at <= Instant::now()) {
+            index.repurge = None;
+            self.purge_locked(index);
+        }
+    }
+
+    /// The stored entry of `key`, if it is still fresh.
+    async fn lookup(&self, key: Key) -> Option<Entry> {
+        self.refresh();
+        let path = {
+            let mut index = self.lock();
+            self.follow(&mut index);
+            let fresh = index.entries.get(&key)?.created + self.ttl > now();
+            if !fresh {
+                self.forget(&mut index, key);
+                return None;
+            }
+            self.root.join(key.relative_path())
+        };
+        let read = tokio::task::spawn_blocking(move || std::fs::read(path)).await;
+        let entry = read
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|b| Entry::decode(&b));
+        let mut index = self.lock();
+        match entry {
+            Some(entry) => {
+                index.clock += 1;
+                let clock = index.clock;
+                let used = index.entries.entry(key);
+                used.and_modify(|indexed| indexed.used = clock);
+                Some(entry)
+            }
+            None => {
+                self.forget(&mut index, key);
+                None
+            }
+        }
+    }
+
+    /// Drops `key` from the index and removes its file.
+    fn forget(&self, index: &mut Index, key: Key) {
+        let size = index.entries.remove(&key).map_or(0, |gone| gone.size);
+        index.total = index.total.saturating_sub(size);
+        let _ = std::fs::remove_file(self.root.join(key.relative_path()));
+    }
+
+    /// Starts filling `key`, or the channel of the fill already running, or
+    /// nothing for a key whose answer was not kept within the time to live.
+    fn begin(self: &Arc<Self>, key: Key) -> Begun {
+        let mut index = self.lock();
+        if index.passed.get(&key).is_some_and(|until| *until > now()) {
+            return Begun::Pass;
+        }
+        if let Some(running) = index.filling.get(&key) {
+            return Begun::Wait(running.clone());
+        }
+        let (done, waiting) = tokio::sync::watch::channel(());
+        index.filling.insert(key, waiting);
+        Begun::Fill(Filling {
+            cache: Arc::clone(self),
+            key,
+            generation: index.generation,
+            _done: done,
+        })
+    }
+
+    /// Notes that `key`'s answer could not be kept, unless a purge came
+    /// since the fill began; the notes are dropped when there are too many.
+    fn pass(&self, key: Key, generation: u64) {
+        let mut index = self.lock();
+        if index.generation != generation {
+            return;
+        }
+        if index.passed.len() >= MAX_PASSED {
+            index.passed.clear();
+        }
+        index.passed.insert(key, now() + self.ttl);
+    }
+
+    /// Stores `entry` under `key`, unless a purge came since the fill began
+    /// or the second's fills are spent: written to a temporary file, then
+    /// renamed into place. Whether it was stored.
+    fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
+        let bytes = entry.encode();
+        let tmp = self.root.join("tmp");
+        // One fill per key at a time, so the key names its temporary file.
+        let name = tmp.join(key.hex());
+        // Made new, so nothing left in its place, a link in particular, is
+        // written through.
+        let written = std::fs::create_dir_all(&tmp).and_then(|()| {
+            let _ = std::fs::remove_file(&name);
+            let mut options = std::fs::OpenOptions::new();
+            let file = options.write(true).create_new(true).open(&name);
+            file.and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
+        });
+        self.refresh();
+        let mut index = self.lock();
+        self.follow(&mut index);
+        let second = now();
+        if index.fills.0 != second {
+            index.fills = (second, 0);
+        }
+        let allowed = self.check || index.fills.1 < FILLS_PER_SECOND;
+        let path = self.root.join(key.relative_path());
+        let placed = written.is_ok()
+            && allowed
+            && index.generation == generation
+            && path
+                .parent()
+                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            && std::fs::rename(&name, &path).is_ok();
+        if !placed {
+            let _ = std::fs::remove_file(&name);
+            return false;
+        }
+        index.fills.1 += 1;
+        index.clock += 1;
+        let size = (bytes.len() as u64).max(MIN_WEIGHT);
+        let indexed = Indexed {
+            size,
+            created: entry.created,
+            used: index.clock,
+        };
+        if let Some(old) = index.entries.insert(key, indexed) {
+            index.total = index.total.saturating_sub(old.size);
+        }
+        index.total += size;
+        self.evict(&mut index);
+        true
+    }
+
+    /// Removes the least recently used entries past `PAGE_CACHE_MAX_SIZE`
+    /// or [`MAX_ENTRIES`], down to nine tenths of them.
+    fn evict(&self, index: &mut Index) {
+        if index.total <= self.max_size && index.entries.len() <= MAX_ENTRIES {
+            return;
+        }
+        let mut by_use: Vec<(u64, Key)> = index.entries.iter().map(|(k, e)| (e.used, *k)).collect();
+        by_use.sort_unstable_by_key(|(used, _)| *used);
+        let target = self.max_size / 10 * 9;
+        for (_, key) in by_use {
+            if index.total <= target && index.entries.len() <= MAX_ENTRIES / 10 * 9 {
+                break;
+            }
+            self.forget(index, key);
+        }
+    }
+}
+
+/// What a miss does: fill its key, wait for the fill under way, or render
+/// for itself.
+enum Begun {
+    Fill(Filling),
+    Wait(tokio::sync::watch::Receiver<()>),
+    Pass,
+}
+
+/// A fill under way: dropped, it lets the requests waiting on its key go on.
+struct Filling {
+    cache: Arc<PageCache>,
+    key: Key,
+    generation: u64,
+    _done: tokio::sync::watch::Sender<()>,
+}
+
+impl Drop for Filling {
+    fn drop(&mut self) {
+        self.cache.lock().filling.remove(&self.key);
+    }
+}
+
+/// The page cache in front of the site's routes: a fresh entry answers at
+/// once; a miss renders, and a cacheable answer is stored and served as
+/// its entry, so a hit is the same response.
+pub(crate) async fn serve(
+    State(cache): State<Arc<PageCache>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(key) = key(
+        &cache.home,
+        request.method(),
+        request.uri(),
+        request.headers(),
+    ) else {
+        return next.run(request).await;
+    };
+    let gzip = accepts_gzip(request.headers());
+    let looked = match cache.check {
+        true => None,
+        false => cache.lookup(key).await,
+    };
+    if let Some(entry) = looked {
+        return entry.response(gzip);
+    }
+    if request.method() == Method::HEAD {
+        return next.run(request).await;
+    }
+    let filling = match cache.begin(key) {
+        Begun::Fill(filling) => filling,
+        Begun::Pass => return next.run(request).await,
+        Begun::Wait(mut running) => {
+            let _ = tokio::time::timeout(FILL_WAIT, running.changed()).await;
+            return match cache.lookup(key).await {
+                Some(entry) => entry.response(gzip),
+                None => next.run(request).await,
+            };
+        }
+    };
+    let response = next.run(request).await;
+    let cacheable = response.extensions().get::<Cacheable>().is_some()
+        && response.status() == StatusCode::OK
+        && !response.headers().contains_key(header::SET_COOKIE)
+        && !response
+            .headers()
+            .get_all(header::CACHE_CONTROL)
+            .iter()
+            .any(private);
+    if !cacheable {
+        cache.pass(key, filling.generation);
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let body = match axum::body::to_bytes(body, usize::MAX).await {
+        Ok(body) => body.to_vec(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let entry = Entry::new(now(), &parts, body);
+    let fits = entry.body.len() + entry.gzip.len() <= MAX_ENTRY;
+    if !fits {
+        cache.pass(key, filling.generation);
+    }
+    let stored = fits && {
+        let (cache, entry) = (Arc::clone(&cache), entry.clone());
+        let generation = filling.generation;
+        let store = move || cache.store(key, generation, &entry);
+        tokio::task::spawn_blocking(store).await.unwrap_or(false)
+    };
+    drop(filling);
+    #[cfg(test)]
+    cache.read_back(stored, key, &entry);
+    match stored {
+        true => entry.response(gzip),
+        false => {
+            let mut response = Response::from_parts(parts, axum::body::Body::from(entry.body));
+            // A page that fits varies as its hits will; one too large never has hits.
+            if fits {
+                let vary = HeaderValue::from_static("Accept-Encoding");
+                response.headers_mut().append(header::VARY, vary);
+            }
+            response
+        }
+    }
+}
+
+/// A `Cache-Control` that keeps the response out of shared caches.
+fn private(value: &HeaderValue) -> bool {
+    let value = value.to_str().unwrap_or("private").to_ascii_lowercase();
+    ["private", "no-store", "no-cache"]
+        .iter()
+        .any(|word| value.contains(word))
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

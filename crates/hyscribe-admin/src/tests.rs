@@ -2233,8 +2233,31 @@ impl crate::site_health::HealthSite for Role {
         }
         [5, 10, 900]
     }
+    fn page_cache(&self) -> Option<crate::site_health::PageCache> {
+        self.variant()
+            .starts_with("o35")
+            .then_some(crate::site_health::PageCache {
+                ttl: 600,
+                max_size: 256 << 20,
+                pages: 3,
+                bytes: 12_345,
+            })
+    }
     fn table_prefix(&self) -> String {
         "wp_".into()
+    }
+    /// Off, or in the `o35` variants on and in use.
+    fn object_cache(&self) -> crate::site_health::ObjectCache {
+        let on = self.variant().starts_with("o35");
+        crate::site_health::ObjectCache {
+            on,
+            size: 64 << 20,
+            ttl: 60,
+            entries: if on { 12 } else { 0 },
+            bytes: if on { 3 << 10 } else { 0 },
+            hits: if on { 40 } else { 0 },
+            misses: if on { 12 } else { 0 },
+        }
     }
     fn database_server(&self) -> (String, String) {
         (

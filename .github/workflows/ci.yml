@@ -249,6 +249,9 @@ jobs:
       HYSCRIBE_DB_CONTAINER: ci-mysql-${{ matrix.shard }}-db-${{ github.run_id }}
       HYSCRIBE_REF_NETWORK: ci-mysql-${{ matrix.shard }}-ref-${{ github.run_id }}
       HYSCRIBE_DB_ENGINE: mysql
+      # The object cache on (ADR 0026), so a test that changes the database
+      # without the writer and without a flush fails here.
+      OBJECT_CACHE: "on"
       HYSCRIBE_DB_PORT: ${{ matrix.port }}
       HYSCRIBE_TEST_DB_PORT: ${{ matrix.port }}
       HYSCRIBE_CI_FIXTURES: ${{ vars.HYSCRIBE_CI_FIXTURES }}
@@ -518,6 +521,8 @@ jobs:
       - run: rustup target add x86_64-unknown-linux-musl
       - name: Release binary (musl, so it runs in the browser image)
         run: |
+          # musl's headers for the C, as scripts/package.sh builds it (ADR 0028).
+          export CFLAGS_x86_64_unknown_linux_musl="-nostdinc -isystem /usr/include/x86_64-linux-musl -isystem $(clang -print-resource-dir)/include"
           CC_x86_64_unknown_linux_musl=clang cargo build --release --locked -p hyscribe --target x86_64-unknown-linux-musl
       - name: The pinned themes, which php.sh mounts into the PHP oracle
         run: reference/themes/pin.sh

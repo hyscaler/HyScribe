@@ -7,6 +7,7 @@
 //! to it first and then to its parent, as PHP's do.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use hyscribe_phpser::{Key, Value, json_decode};
 use hyscribe_theme_json::{BlockType as Metadata, Sources};
@@ -205,6 +206,15 @@ pub struct Theme {
     /// `patterns.json` as decoded: each pattern's title, content, and its
     /// description and categories where it has them.
     pub(crate) pattern_data: Value,
+    /// The theme's style variations as its files give them, decoded once.
+    pub(crate) raw_variations: OnceLock<Vec<Value>>,
+    /// The same, sanitized, built once.
+    pub(crate) variations: OnceLock<Vec<Value>>,
+    /// The editor's block scripts, which only the theme decides.
+    pub(crate) block_scripts: OnceLock<[String; 3]>,
+    /// The font faces the admin prints by site address and `with_theme`;
+    /// a few, as an address comes from the site's options.
+    pub(crate) admin_fonts: Mutex<Vec<(String, bool, Vec<u8>)>>,
 }
 
 /// The post formats WordPress knows, which `add_theme_support( 'post-formats' )`
@@ -329,6 +339,10 @@ fn with_user_styles(slug: &str, user: Option<&[u8]>, styles: &[(String, String)]
         post_formats: post_formats(data.registered),
         registered: json_decode(data.registered).unwrap_or_default(),
         pattern_data: json_decode(data.patterns).unwrap_or_default(),
+        raw_variations: OnceLock::new(),
+        variations: OnceLock::new(),
+        block_scripts: OnceLock::new(),
+        admin_fonts: Mutex::default(),
     }
 }
 
@@ -440,10 +454,19 @@ impl Theme {
 
     /// `WP_Theme_JSON_Resolver::get_style_variations()`: the theme's style
     /// variations as raw data, each titled.
-    pub fn style_variations(&self) -> Vec<Value> {
-        style_variations(self)
-            .map(|variation| self.global.theme_json(variation))
-            .collect()
+    pub fn style_variations(&self) -> &[Value] {
+        self.variations.get_or_init(|| {
+            self.raw_variations()
+                .iter()
+                .map(|variation| self.global.theme_json(variation.clone()))
+                .collect()
+        })
+    }
+
+    /// The variations as the theme's files give them.
+    pub(crate) fn raw_variations(&self) -> &[Value] {
+        self.raw_variations
+            .get_or_init(|| style_variations(self).collect())
     }
 
     /// The list `name` of what the theme registers, as
@@ -500,6 +523,12 @@ impl Theme {
     pub fn theme_json_list(&self, name: &str) -> Vec<Value> {
         let list = self.global.list(name);
         list.iter().map(|(_, item)| item.clone()).collect()
+    }
+
+    /// The editor's block scripts, built by `build` the first time and the
+    /// same after: they depend on the theme and the blocks, not the page.
+    pub fn block_scripts(&self, build: impl FnOnce() -> [String; 3]) -> &[String; 3] {
+        self.block_scripts.get_or_init(build)
     }
 
     /// The theme's `Theme Name` header.

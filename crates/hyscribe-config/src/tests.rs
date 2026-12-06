@@ -96,8 +96,92 @@ fn defaults_are_safe() {
                 area: 256_000_000,
                 memory: 1 << 30,
             },
+            page_cache: PageCache {
+                on: false,
+                ttl: 600,
+                max_size: 256 << 20,
+            },
+            object_cache: ObjectCache {
+                on: None,
+                size_mib: 64,
+                ttl_seconds: 60,
+            },
         }
     );
+}
+
+/// The page cache keys (ADR 0027): on by default only in primary mode.
+#[test]
+fn reads_the_page_cache_keys() {
+    let cache = |pairs: &[(&str, &str)]| from_map(&with(pairs)).map(|c| c.page_cache);
+    let primary = cache(&[("MODE", "primary")]).unwrap();
+    assert_eq!((primary.on, primary.ttl), (true, 600));
+    let set = [
+        ("MODE", "primary"),
+        ("PAGE_CACHE", "off"),
+        ("PAGE_CACHE_TTL", "86400"),
+        ("PAGE_CACHE_MAX_SIZE", "1G"),
+    ];
+    let expected = PageCache {
+        on: false,
+        ttl: 86_400,
+        max_size: 1 << 30,
+    };
+    assert_eq!(cache(&set), Ok(expected));
+    assert!(cache(&[("PAGE_CACHE", "yes")]).unwrap().on);
+    let refused = |key, value| cache(&[(key, value)]).unwrap_err().to_string();
+    assert_eq!(
+        refused("PAGE_CACHE", "sometimes"),
+        "PAGE_CACHE is invalid: must be true or false"
+    );
+    assert_eq!(
+        refused("PAGE_CACHE_TTL", "86401"),
+        "PAGE_CACHE_TTL is invalid: must be a whole number from 1 to 86400"
+    );
+    assert!(
+        refused("PAGE_CACHE_MAX_SIZE", "0")
+            .starts_with("PAGE_CACHE_MAX_SIZE is invalid: must be a size")
+    );
+}
+
+/// The object cache's keys, and that it follows the mode unless set.
+#[test]
+fn reads_the_object_cache() {
+    let cache = |pairs: &[(&str, &str)]| from_map(&with(pairs)).map(|c| c.object_cache);
+    let set = cache(&[
+        ("OBJECT_CACHE", "on"),
+        ("OBJECT_CACHE_SIZE", "65536"),
+        ("OBJECT_CACHE_TTL", "1"),
+    ])
+    .unwrap();
+    assert_eq!(
+        set,
+        ObjectCache {
+            on: Some(true),
+            size_mib: 65536,
+            ttl_seconds: 1
+        }
+    );
+    assert!(set.on_in(Mode::Shadow));
+    let off = cache(&[("OBJECT_CACHE", "off")]).unwrap();
+    assert!(!off.on_in(Mode::Primary));
+    let unset = cache(&[]).unwrap();
+    assert!(unset.on_in(Mode::Primary) && !unset.on_in(Mode::Shadow));
+    let refused = |key, value| cache(&[(key, value)]).unwrap_err().to_string();
+    assert_eq!(
+        refused("OBJECT_CACHE", "maybe"),
+        "OBJECT_CACHE is invalid: must be true or false"
+    );
+    assert_eq!(
+        refused("OBJECT_CACHE_SIZE", "65537"),
+        "OBJECT_CACHE_SIZE is invalid: must be a whole number from 1 to 65536"
+    );
+    assert_eq!(
+        refused("OBJECT_CACHE_TTL", "86401"),
+        "OBJECT_CACHE_TTL is invalid: must be a whole number from 1 to 86400"
+    );
+    let alone = HashMap::from([("OBJECT_CACHE".to_string(), "yes".to_string())]);
+    assert_eq!(object_cache(&alone).unwrap().on, Some(true));
 }
 
 /// The relay and sender of ADR 0016: ports by TLS mode, a login only with
@@ -696,6 +780,7 @@ fn every_boolean_key_takes_the_same_values() {
             "HTTP_OUTBOUND" => config.http_outbound,
             "AUTHOR_ARCHIVES" => config.author_archives,
             "EXTENSION_UPDATE_CHECK" => config.extension_update_check,
+            "PAGE_CACHE" => config.page_cache.on,
             "DISALLOW_UNFILTERED_HTML" => config.constants.disallow_unfiltered_html,
             _ => config.constants.allow_unfiltered_uploads,
         })
@@ -706,6 +791,7 @@ fn every_boolean_key_takes_the_same_values() {
         ("HTTP_OUTBOUND", false),
         ("AUTHOR_ARCHIVES", false),
         ("EXTENSION_UPDATE_CHECK", false),
+        ("PAGE_CACHE", false),
         ("DISALLOW_UNFILTERED_HTML", true),
         ("ALLOW_UNFILTERED_UPLOADS", false),
     ];

@@ -237,11 +237,14 @@ async fn statements_run_in_the_action() {
             "INSERT INTO wp_hss_log (n, message) VALUES (%d, %s), (2, 'b')",
             &[Php::Int(1), text_of("a")],
         );
+        let select = checked("SELECT n, message FROM wp_hss_log ORDER BY id", &[]);
+        write.extension(&select, BOUNDS).await.unwrap();
+        assert!(!write.changes.loud, "a read writes nothing");
         let inserted = write.extension(&insert, BOUNDS).await.unwrap();
+        assert!(write.changes.loud, "what an extension writes is not known");
         assert_eq!(inserted.rows_affected, 2);
         assert!(inserted.insert_id > 0);
         assert_eq!(inserted.rows, Vec::<Vec<Option<Vec<u8>>>>::new());
-        let select = checked("SELECT n, message FROM wp_hss_log ORDER BY id", &[]);
         let read = write.extension(&select, BOUNDS).await.unwrap();
         assert_eq!(read.columns, ["n", "message"]);
         assert_eq!(

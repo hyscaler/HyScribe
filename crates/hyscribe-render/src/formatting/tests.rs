@@ -644,3 +644,28 @@ fn entity_decoding_is_linear() {
     assert_eq!(decoded, b"&&am p;&a#mp;A&#x;&");
     assert_eq!(ent2ncr(b"&nbsp;x&nbsp"), b"&#160;x&nbsp");
 }
+
+/// `strpos()` skips over the literal's first byte where the rest differs.
+#[test]
+fn find_passes_false_starts() {
+    assert_eq!(find(b"aab aabc", 0, b"aabc"), Some(4));
+    assert_eq!(find(b"aab aabc", 1, b"aab"), Some(4));
+    assert_eq!(find(b"aab", 0, b"aabc"), None);
+    assert_eq!(find(b"ab", 5, b"a"), None);
+    assert_eq!(find(b"ab", 1, b""), Some(1));
+}
+
+/// A match of no length takes its byte; others copy what lies between.
+#[test]
+fn matches_replace_around_what_they_keep() {
+    let none = replace_matches(b"abc", |_, _| None);
+    assert_eq!(none, (b"abc".to_vec(), 0));
+    let empty = replace_matches(b"abc", |_, _| Some((0, b"-".to_vec())));
+    assert_eq!(empty, (b"---".to_vec(), 3));
+    let long = replace_matches(b"xabyabz", |s, i| {
+        has(s, i, b"ab").then(|| (2, b"_".to_vec()))
+    });
+    assert_eq!(long, (b"x_y_z".to_vec(), 2));
+    assert_eq!(replaced(b"xyz", b"q", b"r"), None);
+    assert_eq!(replaced(b"xqz", b"q", b"r"), Some(b"xrz".to_vec()));
+}

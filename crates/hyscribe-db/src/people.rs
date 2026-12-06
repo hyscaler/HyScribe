@@ -7,9 +7,9 @@ use hyscribe_model::{
 };
 
 use crate::dialect::Dialect;
+use crate::record::Record;
 use crate::{
-    Bind, Columns, Db, DbError, Engine, Row, Sql, comment, db_error, like, list, select_comments,
-    user,
+    Bind, Columns, Db, DbError, Engine, Sql, comment, db_error, like, list, select_comments, user,
 };
 
 /// `values` as text binds.
@@ -109,7 +109,7 @@ pub(crate) fn user_column(order: UserOrder) -> Option<&'static str> {
 }
 
 /// A comment with the columns the REST API reads.
-pub(crate) fn comment_row(row: &Row) -> Result<CommentRow, DbError> {
+pub(crate) fn comment_row(row: &Record) -> Result<CommentRow, DbError> {
     comment(row).and_then(|comment| {
         let mut c = Columns::new(row);
         let approved = c.text("comment_approved");
@@ -210,11 +210,7 @@ impl Db {
             sql.push(if *descending { " DESC" } else { " ASC" });
         }
         limit(&mut sql, query.limit, query.offset);
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(comment_row).collect()
     }
 
@@ -250,11 +246,7 @@ impl Db {
         }
         sql.push(if descending { " DESC" } else { " ASC" });
         limit(&mut sql, query.limit, query.offset);
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(user).collect()
     }
 
@@ -271,11 +263,7 @@ impl Db {
         Engine::date_text(&mut sql, "user_registered");
         sql.push(" AS registered FROM {prefix}users WHERE ID = ?");
         sql.bind(Bind::Int(id));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.optional(sql).await?;
         row.map_or(Ok(String::new()), |row| {
             let mut c = Columns::new(&row);
             let registered = c.text("registered");
@@ -301,8 +289,7 @@ impl Db {
 
     /// The `found` of a `COUNT(*)`.
     async fn count(&self, sql: Sql) -> Result<u64, DbError> {
-        let row = sql.query(&self.prefix).fetch_one(&self.pool).await;
-        row.and_then(|row| crate::integer(&row, "found"))
-            .map_err(db_error)
+        let row = self.one(sql).await?;
+        crate::integer(&row, "found").map_err(db_error)
     }
 }

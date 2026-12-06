@@ -1,0 +1,55 @@
+# 0026: The object cache
+
+- Status: Accepted (2026-12-05)
+- Date: 2026-12-05
+
+## Context
+
+Every page view reads the same rows again: the autoloaded options, the queried posts, their meta and terms, their authors, comment counts. PHP WordPress with a persistent object cache (`object-cache.php` with Redis or Memcached) answers most of these reads from memory, in groups (`options`, `posts`, `post_meta`, `terms`, `users`, `user_meta`, `comment`, ...), and invalidates them from its write functions (`clean_post_cache()`, `clean_term_cache()`, `wp_cache_delete()`), with a `last_changed` value per group for the cached query results. HyScribe reads through one layer, `hyscribe-db`, which is the only code that writes SQL (ADR 0014), and writes through one gated writer, one transaction per action (ADRs 0010 and 0012). A cache that is wrong is worse than none: a stale read can show a deleted post, an old password reset state or another user's data, and writes made outside HyScribe (PHP WordPress in shadow mode or after a switch back, WP-CLI, a second HyScribe process, a manual SQL edit) never pass through HyScribe's writer.
+
+## Decision
+
+An in-process cache of database reads inside `hyscribe-db`, shared across requests, bounded in memory, invalidated by table generations, with external writes handled by a stamp file and a time to live.
+
+### What is cached
+
+- **Result sets of the read pool, keyed by statement.** `Db`'s read methods run through one fetch path; the key is the statement's text after the table prefix is put in, and its bound values. The entry is an owned copy of the rows (the rows sqlx returns hold on to the connection's read buffer, so their size could not be bounded). Every reader in `hyscribe-render`, `hyscribe-http`, `hyscribe-rest` and `hyscribe-admin` reads through `Db`, so all of them use the cache without change, and a cached answer is the same bytes the database gave
+- **Groups as tables.** WordPress's groups map onto the tables they cache: `options` (`alloptions`, `notoptions`, single options), `posts` and `post_meta` (`posts`, `postmeta`), `terms`, `term_relationships` and `term_meta` (`terms`, `term_taxonomy`, `term_relationships`, `termmeta`), `users` and `user_meta` (`users`, `usermeta`), `comment` and `comment_meta` (`comments`, `commentmeta`), `bookmark` (`links`). A statement depends on the tables its `{prefix}name` fragments name, which the fixed SQL of `hyscribe-db` always spells out
+- **Query results where safe.** A list, count or archive statement is cached like a single row, under its tables' generations, as WordPress's query caches are under `last_changed`
+- **Never cached:** a statement that names no core table or any other table (an extension's own tables, `information_schema`, the server's version and privileges); a statement whose answer changes with the clock, by chance or with the server (`NOW()`, `CURRENT_*`, `CURDATE()`, `CURTIME()`, `LOCALTIME`, `UTC_*`, `SYSDATE()`, `UNIX_TIMESTAMP()`, `RAND()`, `UUID()`, `CONNECTION_ID()`, `USER()`, `@@` variables) or reads `information_schema` or `mysql`; the reads of secrets: credentials (`user_pass`, `user_activation_key`), the `session_tokens` and `_application_passwords` user meta; and the reads of a user's role, the `{prefix}capabilities` and `{prefix}user_level` user meta, so a user demoted by PHP WordPress or WP-CLI loses the role at once. Both are judged on the statement and its bound values and again on the answer (a column so named, or a row whose `meta_key` or `option_name` is one), by stems compared without ASCII case, which also catches trailing spaces and `LIKE` patterns that name them; that is enough because the secret and role keys are fixed in WordPress's code and HyScribe's, not chosen by requests. The role definitions, the `{prefix}user_roles` option, are read apart from the other autoloaded options on every request, so a capability taken from a role by PHP WordPress or WP-CLI is gone at once These always go to the database. The keys and salts some sites keep in options are cached with the autoloaded options, as PHP's `alloptions` keeps them; the cache is never shown, logged or written to disk
+- **Not shared across sites.** One cache per site, keyed by the database's address, name and table prefix; one database reached in one process both by socket and by host and port would have two, which HyScribe never does
+
+### Invalidation
+
+- **Table generations.** Each table has a generation counter. Every statement of the writer already passes through one function that names its table (`Write::run`), which now marks the table in the action. `Write::commit` bumps the generation of every marked table once the commit has returned, whether it succeeded or failed (a commit that reached the server may still report an error). A rolled back or dropped action bumps nothing, as nothing changed. A commit whose end is not seen (its caller stopped waiting, or it answered an error) may reach the server after the bump, so for ten seconds after it no answer is kept, and one read in that time is read again An extension's write statement in an action marks every core table. A new site install bumps every table
+- **A superset of PHP's invalidation.** PHP deletes the cache keys of the objects a write touched and bumps the group's `last_changed`; HyScribe invalidates every cached read of a written table. That is more than PHP invalidates, never less, and it covers every write path by construction, including ones added later, at the cost of some misses after writes, which are rare next to reads
+- **Nothing cached from an uncommitted write, no stale entry from a race.** Reads run on the read pool, at `READ COMMITTED`, so they never see an uncommitted write. An entry records the sum of its tables' generations taken before its statement ran, and is answered only while that sum is still the current one: a read that started before a commit and finished after it is never answered from the cache. A request's own reads after its commit always miss and read the committed rows
+- **Change events.** `Db::on_change` registers a callback for the site, called with the set of tables after each commit's bump and with every table on a flush. A page cache or any other layer keeps its own state right from these events. Callbacks run on the committing task, outside every lock of the cache, and must return quickly
+
+### Writes made outside HyScribe
+
+- **A switch back** stops HyScribe: the cache lives in the process and is gone with it, and a new start begins empty. Nothing persists between runs
+- **Other HyScribe processes of the same installation** (`hyscribe cron run` from the system's cron, `hyscribe plugin` commands, a second service on the same `hyscribe/` folder): every process that commits a write replaces the file `cache/object-cache.stamp` in the `hyscribe/` folder (written beside it, dated past the last version by at least a nanosecond whatever the file system's clock says, and renamed, so its time and inode change), holding the lock file `cache/object-cache.lock` while it checks the stamp and replaces it, so that it empties its own cache when another process wrote first and never replaces another process's stamp unseen. Each cache lookup checks the file's metadata (one `stat`, no read and no database query) and empties the cache when another process changed it
+- **Shadow mode** answers while PHP WordPress writes: the cache is off unless `OBJECT_CACHE=on` asks for it, and then only the time to live bounds how stale an answer can be
+- **PHP WordPress, WP-CLI or a manual SQL edit while HyScribe is the primary site** cannot be seen: no value in a WordPress database changes on every write, and reading `information_schema`'s update times is neither cheap nor reliable on both engines. The time to live (`OBJECT_CACHE_TTL`, 60 seconds by default, counted from before the statement ran) bounds how long an answer can be stale; `hyscribe cache flush` replaces the stamp file, so the running service empties its cache at once. An operator who writes to the database by other means as a habit sets `OBJECT_CACHE=off`
+- **Several hosts on one database** do not share the stamp file: run them with `OBJECT_CACHE=off`, or accept the time to live
+
+### Configuration
+
+- `OBJECT_CACHE`: `on` or `off`; unset, on in primary mode and off in shadow mode
+- `OBJECT_CACHE_SIZE`: the most memory the cache holds, in MiB, 64 by default, 1 to 65536
+- `OBJECT_CACHE_TTL`: how long an entry is answered, in seconds, 60 by default, 1 to 86400
+
+### Security
+
+- Bounded memory: entries are weighed by their bytes (the key's text, every value, a fixed overhead per entry, row and value) and the least recently used are evicted past `OBJECT_CACHE_SIZE`; an entry heavier than a sixteenth of the size is not stored, so one crafted request cannot empty the cache or grow it. Requests can fill the cache with their own keys (searches, unknown slugs), which only evicts other entries
+- No user's answer for another: the key holds every bound value, so a statement that depends on the user (private posts, own posts, capabilities) is cached under that user's values only. Each lookup hands out a shared, read only copy, which no request can change
+- Secrets stay out of the cache, as listed above, and the cache is never written to disk, logged or shown: Site Health shows whether it is on, its size, its time to live and its counts only
+- Known limits: a process that stops between a commit and the replacement of the stamp file leaves the other processes' caches stale for at most the time to live; a database reached in one process both by socket and by host and port would have two caches, which HyScribe never does
+
+## Consequences
+
+- Reads of unchanged rows answer from memory; the first read after a write to a table misses for every statement of that table
+- Every golden passes with the cache on and off, on MariaDB and MySQL: the tests run with `OBJECT_CACHE=on` as well, and a test that writes to the database without the writer empties the cache of that database, as an operator would
+- A write made outside HyScribe by anything but a HyScribe process shows within the time to live, not at once
+- `hyscribe/cache/` holds the stamp file; it is safe to delete

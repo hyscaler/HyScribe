@@ -9,6 +9,7 @@ use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
 use hyscribe_write::options::{Autoload, add_option, update_option};
 
+use super::super::tests::Scratch;
 use super::super::tests::unread::Unread;
 use super::super::tests::{ANSWERS, CASES, SITE, acted, case_row, hs, settled, writer};
 use super::super::{Handler, Stop, handler};
@@ -614,4 +615,20 @@ async fn other_requests() {
     let email = text("new@example.test");
     let failed = new_admin_email(&mut write, &email, Err(std::io::Error::other("no"))).await;
     assert!(matches!(failed, Err(Error::Random(_))));
+}
+
+/// A Settings save shows to the next read of the option it wrote.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_save_shows_to_the_next_read() {
+    let saves = Scratch::load().await;
+    let name = async || saves.db.option("blogname").await.unwrap();
+    let post = "option_page=general&action=update&blogname=Renamed\
+        &new_admin_email=admin%40default-install.test&default_role=subscriber\
+        &timezone_string=UTC%2B0&date_format=F+j%2C+Y&time_format=g%3Ai+a&start_of_week=1";
+    let site = Unread::default();
+    let handler = handler("options", b"update").unwrap();
+    let save = saves.run((handler, &site), ("", post));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, name, save).await;
+    assert_ne!(was, now);
+    assert_eq!(now.as_deref(), Some(&b"Renamed"[..]));
 }

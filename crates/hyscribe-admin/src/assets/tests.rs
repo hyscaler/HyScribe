@@ -253,3 +253,26 @@ fn scripts_never_need_themselves() {
         assert_eq!(without_tags(given, "script"), kept, "{given:?}");
     }
 }
+
+/// `get_dependents()` finds every registered script that needs a handle,
+/// sorted, and a script registered at run time among them.
+#[test]
+fn dependents_are_every_script_that_needs_a_handle() {
+    let mut assets = Assets::new(false);
+    assets.register_script("mine", "/mine.js", &["jquery".to_string()], "");
+    for handle in ["jquery", "wp-polyfill", "react", "wp-element", "mine"] {
+        let mut needing: Vec<String> = registry()
+            .iter()
+            .filter(|((scripts, _), item)| *scripts && item.deps.iter().any(|d| d == handle))
+            .map(|((_, h), _)| h.clone())
+            .collect();
+        if handle == "jquery" {
+            needing.push("mine".into());
+        }
+        needing.sort();
+        assert_eq!(assets.scripts.dependents(handle), needing, "{handle}");
+    }
+    assert!(!assets.scripts.dependents("jquery").is_empty());
+    // A style's needs are not a script's.
+    assert!(assets.scripts.dependents("dashicons").is_empty());
+}

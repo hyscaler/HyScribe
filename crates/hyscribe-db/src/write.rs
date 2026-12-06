@@ -9,9 +9,12 @@
 //! roll back.
 
 use hyscribe_config::{Database, Mode, Prefix};
-use sqlx::Row as _;
 
+use std::sync::Arc;
+
+use crate::cache::{Changes, Site, Table};
 use crate::dialect::{Access, Dialect};
+use crate::record::Record;
 use crate::{Backend, Bind, Columns, DbError, Engine, PrefixSql, Sql, db_error, ids_or_none, list};
 
 mod cron;
@@ -28,57 +31,6 @@ pub const DB_VERSIONS: std::ops::RangeInclusive<u64> = 61833..=61833;
 
 type Query = sqlx::query::Query<'static, Backend, <Backend as sqlx::Database>::Arguments>;
 
-/// A table the writer writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Table {
-    Posts,
-    Postmeta,
-    Comments,
-    Commentmeta,
-    Terms,
-    TermTaxonomy,
-    TermRelationships,
-    Termmeta,
-    Users,
-    Usermeta,
-    Options,
-    Links,
-}
-
-impl Table {
-    const ALL: [Table; 12] = [
-        Table::Posts,
-        Table::Postmeta,
-        Table::Comments,
-        Table::Commentmeta,
-        Table::Terms,
-        Table::TermTaxonomy,
-        Table::TermRelationships,
-        Table::Termmeta,
-        Table::Users,
-        Table::Usermeta,
-        Table::Options,
-        Table::Links,
-    ];
-
-    fn name(self) -> &'static str {
-        match self {
-            Table::Posts => "posts",
-            Table::Postmeta => "postmeta",
-            Table::Comments => "comments",
-            Table::Commentmeta => "commentmeta",
-            Table::Terms => "terms",
-            Table::TermTaxonomy => "term_taxonomy",
-            Table::TermRelationships => "term_relationships",
-            Table::Termmeta => "termmeta",
-            Table::Users => "users",
-            Table::Usermeta => "usermeta",
-            Table::Options => "options",
-            Table::Links => "links",
-        }
-    }
-}
-
 /// The writable pool. Only [`Writer::open`] makes one, and only in primary
 /// mode, so shadow mode has no writer at all.
 #[derive(Debug)]
@@ -92,6 +44,8 @@ pub struct Writer {
     /// The `home` and `siteurl` the configuration sets (`WP_HOME`,
     /// `WP_SITEURL`), which `get_option()` gives instead of the stored ones.
     urls: Vec<(&'static str, String)>,
+    /// The site's cache state, which each commit tells what it changed.
+    pub(crate) site: Arc<Site>,
 }
 
 impl Writer {
@@ -113,7 +67,7 @@ impl Writer {
         let (pool, rows) = match Engine::connect(config, Access::Write).await {
             Ok(pool) => {
                 let rows = sql.query(&prefix).fetch_all(&pool).await;
-                rows.map(|rows| (pool, rows))
+                rows.map(|rows| (pool, Record::all(&rows)))
             }
             Err(err) => Err(err),
         }
@@ -134,6 +88,7 @@ impl Writer {
             charset: config.charset.clone(),
             refused,
             urls: Vec::new(),
+            site: Site::of(config),
         }))
     }
 
@@ -163,28 +118,62 @@ impl Writer {
     /// Starts an action. Refused when the database's `db_version` is not
     /// one this release supports, newer in particular.
     pub async fn begin(&self) -> Result<Write<'_>, DbError> {
-        Write::start(self, self.pool.begin().await).await
+        Write::start(self, self.pool.begin().await, false).await
     }
 
     /// Starts an action on `conn`, as a savepoint when `conn` is in a
-    /// transaction already, so the caller's rollback undoes it too.
+    /// transaction already, so the caller's rollback undoes it too. Its
+    /// commit tells the site nothing: the caller's commit is not seen.
     pub async fn begin_on<'w>(
         &'w self,
         conn: &'w mut crate::Connection,
     ) -> Result<Write<'w>, DbError> {
-        Write::start(self, sqlx::Connection::begin(conn).await).await
+        Write::start(self, sqlx::Connection::begin(conn).await, true).await
     }
 }
 
 /// A text column of an information schema row, whatever its type.
-fn text(row: &crate::Row, name: &str) -> String {
+fn text(row: &Record, name: &str) -> String {
     String::from_utf8_lossy(&bytes(row, name)).into_owned()
 }
 
 /// A text column's bytes.
-fn bytes(row: &crate::Row, name: &str) -> Vec<u8> {
-    row.try_get_unchecked::<Vec<u8>, _>(name)
-        .unwrap_or_default()
+fn bytes(row: &Record, name: &str) -> Vec<u8> {
+    let value = row.cell(name).ok().and_then(|(_, value)| value);
+    value.map(<[u8]>::to_vec).unwrap_or_default()
+}
+
+/// The table a writer statement writes, without `prefix`: the first one
+/// after `INSERT INTO`, `UPDATE` or `DELETE ... FROM`.
+#[cfg(debug_assertions)]
+fn written<'s>(sql: &'s str, prefix: &str) -> Option<&'s str> {
+    let target = ["INSERT INTO ", "UPDATE "]
+        .into_iter()
+        .find_map(|verb| sql.strip_prefix(verb))
+        .or_else(|| {
+            let deleted = sql.strip_prefix("DELETE ")?.split_once("FROM ");
+            deleted.map(|(_, target)| target)
+        })?;
+    let name = target.strip_prefix(prefix)?;
+    name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .next()
+}
+
+/// `query` again, once it is checked to write `table`, which its caller
+/// marks as changed: a wrong mark would leave stale reads in the object cache.
+#[cfg(debug_assertions)]
+fn marked(table: Table, mut query: Query, prefix: &str) -> Query {
+    use sqlx::Execute as _;
+    // A value that fails to encode leaves the statement short of values, so it still fails.
+    let arguments = query.take_arguments().ok().flatten();
+    let sql = query.sql();
+    assert_eq!(
+        written(sql.as_str(), prefix),
+        Some(table.name()),
+        "{}",
+        sql.as_str()
+    );
+    sqlx::query_with(sql, arguments.unwrap_or_default())
 }
 
 /// One action's writes: committed together by [`Write::commit`], rolled
@@ -198,12 +187,46 @@ pub struct Write<'w> {
     budget: Option<usize>,
     /// The first statement's error, which every later one returns.
     pub(crate) failed: Option<DbError>,
+    /// What the action's statements wrote, which its commit announces.
+    pub(crate) changes: Changes,
+    /// Whether the action is a savepoint in the caller's transaction, whose
+    /// commit is the caller's, so it announces nothing.
+    pub(crate) nested: bool,
+}
+
+/// Tells the site what an action wrote when dropped, once its commit began.
+struct Announce<'a> {
+    site: &'a Site,
+    changes: Changes,
+    /// Whether the commit was seen to succeed.
+    settled: bool,
+}
+
+impl Drop for Announce<'_> {
+    fn drop(&mut self) {
+        if !self.changes.tables.is_empty() {
+            if !self.settled {
+                self.site.unsettled();
+            }
+            self.site.changed(&self.changes);
+        }
+    }
+}
+
+/// What a statement writes by name.
+#[derive(Clone, Copy)]
+enum Named<'a> {
+    /// The option of this name.
+    Option(&'a str),
+    /// The rows of this meta key in the meta table.
+    Meta(Table, &'a str),
 }
 
 impl<'w> Write<'w> {
     async fn start(
         writer: &'w Writer,
         tx: Result<sqlx::Transaction<'w, Backend>, sqlx::Error>,
+        nested: bool,
     ) -> Result<Write<'w>, DbError> {
         let mut tx = tx.map_err(db_error)?;
         let sql = writer
@@ -213,13 +236,15 @@ impl<'w> Write<'w> {
             .fetch_optional(&mut *tx)
             .await
             .map_err(db_error)?;
-        let version = row.map(|row| text(&row, "option_value"));
+        let version = row.map(|row| text(&Record::of(&row), "option_value"));
         match version.as_deref().map(str::parse::<u64>) {
             Some(Ok(number)) if DB_VERSIONS.contains(&number) => Ok(Write {
                 writer,
                 tx,
                 budget: None,
                 failed: None,
+                changes: Changes::default(),
+                nested,
             }),
             _ => Err(DbError(format!(
                 "the database's db_version ({}) is not one this release writes to ({} to {}), \
@@ -249,12 +274,24 @@ impl<'w> Write<'w> {
         }
     }
 
-    /// Commits every write of the action, unless a statement failed.
+    /// Commits every write of the action, unless a statement failed. Once
+    /// the commit has returned, even with an error, as it may have reached
+    /// the server, the site hears what the action wrote (ADR 0026).
     pub async fn commit(self) -> Result<(), DbError> {
-        match self.failed {
-            Some(err) => Err(err),
-            None => self.tx.commit().await.map_err(db_error),
+        if let Some(err) = self.failed {
+            return Err(err);
         }
+        // Heard even when the caller stops waiting during the commit.
+        let mut announce = (!self.nested).then(|| Announce {
+            site: &self.writer.site,
+            changes: self.changes,
+            settled: false,
+        });
+        let committed = self.tx.commit().await.map_err(db_error);
+        if let Some(announce) = &mut announce {
+            announce.settled = committed.is_ok();
+        }
+        committed
     }
 
     /// The table prefix, which names the user meta keys of the site, as
@@ -299,12 +336,43 @@ impl<'w> Write<'w> {
         result
     }
 
+    /// Runs a write to `table` that names no single option or meta key.
     async fn run(
         &mut self,
         table: Table,
         query: Query,
     ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
+        self.changes.unnamed(table);
+        self.execute(table, query).await
+    }
+
+    /// Runs a write of what `named` names.
+    async fn run_named(
+        &mut self,
+        named: Named<'_>,
+        query: Query,
+    ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
+        let table = match named {
+            Named::Option(name) => {
+                self.changes.option(name);
+                Table::Options
+            }
+            Named::Meta(table, key) => {
+                self.changes.meta_key(table, key);
+                table
+            }
+        };
+        self.execute(table, query).await
+    }
+
+    async fn execute(
+        &mut self,
+        table: Table,
+        query: Query,
+    ) -> Result<<Backend as sqlx::Database>::QueryResult, DbError> {
         let writer = self.writer;
+        #[cfg(debug_assertions)]
+        let query = marked(table, query, writer.prefix.as_str());
         let refused = writer.refused.iter().find(|(t, _)| *t == table);
         self.statement(async |conn| match refused {
             Some((_, engine)) => Err(DbError(writer.refusal(table, engine))),
@@ -320,6 +388,20 @@ impl<'w> Write<'w> {
             .map(|done| done.rows_affected())
     }
 
+    /// Runs an `UPDATE` or `DELETE` of what `named` names: the rows it matched.
+    async fn change_named(&mut self, named: Named<'_>, query: Query) -> Result<u64, DbError> {
+        self.run_named(named, query)
+            .await
+            .map(|done| done.rows_affected())
+    }
+
+    /// Runs an `INSERT` of what `named` names: the ID of its row.
+    async fn insert_named(&mut self, named: Named<'_>, query: Query) -> Result<u64, DbError> {
+        self.run_named(named, query)
+            .await
+            .map(|done| Engine::inserted_id(&done))
+    }
+
     /// Runs an `INSERT` into `table`: the ID of its row.
     async fn insert(&mut self, table: Table, query: Query) -> Result<u64, DbError> {
         self.run(table, query)
@@ -328,15 +410,15 @@ impl<'w> Write<'w> {
     }
 
     /// The rows `query` selects.
-    async fn rows(&mut self, query: Query) -> Result<Vec<crate::Row>, DbError> {
-        self.statement(async |conn| query.fetch_all(conn).await.map_err(db_error))
-            .await
+    async fn rows(&mut self, query: Query) -> Result<Vec<Record>, DbError> {
+        let rows = self.statement(async |conn| query.fetch_all(conn).await.map_err(db_error));
+        rows.await.map(|rows| Record::all(&rows))
     }
 
     /// The row `query` selects, if any.
-    async fn optional(&mut self, query: Query) -> Result<Option<crate::Row>, DbError> {
-        self.statement(async |conn| query.fetch_optional(conn).await.map_err(db_error))
-            .await
+    async fn optional(&mut self, query: Query) -> Result<Option<Record>, DbError> {
+        let row = self.statement(async |conn| query.fetch_optional(conn).await.map_err(db_error));
+        row.await.map(|row| row.as_ref().map(Record::of))
     }
 
     /// The IDs `query` selects, as a column.
@@ -353,7 +435,7 @@ impl<'w> Write<'w> {
         let row = self
             .statement(async |conn| query.fetch_one(conn).await.map_err(db_error))
             .await?;
-        crate::integer(&row, 0).map_err(db_error)
+        crate::integer(&Record::of(&row), 0).map_err(db_error)
     }
 
     // Posts.
@@ -943,13 +1025,13 @@ impl<'w> Write<'w> {
         sql.bind(Bind::Text(autoload.to_string()));
         Engine::insert_or_update(&mut sql, &["option_name", "option_value", "autoload"]);
         let query = sql.query(&self.writer.prefix);
-        self.change(Table::Options, query).await
+        self.change_named(Named::Option(name), query).await
     }
 
     /// `update_option()` keeping the option's autoload.
     pub async fn update_option(&mut self, name: &str, value: &[u8]) -> Result<u64, DbError> {
         let query = self.sql("UPDATE {prefix}options SET option_value = ? WHERE option_name = ?");
-        self.change(Table::Options, query.bind(value).bind(name))
+        self.change_named(Named::Option(name), query.bind(value).bind(name))
             .await
     }
 
@@ -963,13 +1045,14 @@ impl<'w> Write<'w> {
         let query = self
             .sql("UPDATE {prefix}options SET option_value = ?, autoload = ? WHERE option_name = ?");
         let query = query.bind(value).bind(autoload).bind(name);
-        self.change(Table::Options, query).await
+        self.change_named(Named::Option(name), query).await
     }
 
     /// `delete_option()`'s `DELETE`.
     pub async fn delete_option(&mut self, name: &str) -> Result<u64, DbError> {
         let query = self.sql("DELETE FROM {prefix}options WHERE option_name = ?");
-        self.change(Table::Options, query.bind(name)).await
+        self.change_named(Named::Option(name), query.bind(name))
+            .await
     }
 
     /// `get_option()`'s value of option `name`, read inside the action.
@@ -1127,7 +1210,7 @@ pub struct CommentFields {
 }
 
 impl CommentFields {
-    fn read(row: &crate::Row) -> CommentFields {
+    fn read(row: &Record) -> CommentFields {
         let number = |name: &str| crate::integer(row, name).unwrap_or_default();
         CommentFields {
             post_id: number("comment_post_ID"),
@@ -1135,8 +1218,8 @@ impl CommentFields {
             author_email: bytes(row, "comment_author_email"),
             author_url: bytes(row, "comment_author_url"),
             author_ip: bytes(row, "comment_author_IP"),
-            date: text(row, "comment_date"),
-            date_gmt: text(row, "comment_date_gmt"),
+            date: text(row, "comment_date_text"),
+            date_gmt: text(row, "comment_date_gmt_text"),
             content: bytes(row, "comment_content"),
             karma: crate::integer(row, "comment_karma").unwrap_or_default(),
             approved: text(row, "comment_approved"),

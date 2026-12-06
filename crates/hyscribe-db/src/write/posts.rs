@@ -5,15 +5,16 @@
 
 use super::{PostFields, Table, Write};
 use crate::dialect::Dialect;
-use crate::{Bind, Columns, DbError, Engine, Row, Sql, count_sql, date_column, posts_sql, sticky};
+use crate::record::Record;
+use crate::{Bind, Columns, DbError, Engine, Sql, count_sql, date_column, posts_sql, sticky};
 use hyscribe_model::{Post, PostQuery};
 
-fn post_fields(row: &Row) -> Result<PostFields, DbError> {
+fn post_fields(row: &Record) -> Result<PostFields, DbError> {
     let mut c = Columns::new(row);
     let post = PostFields {
         author: c.integer::<u64>("post_author"),
-        date: c.text("post_date"),
-        date_gmt: c.text("post_date_gmt"),
+        date: c.text("post_date_text"),
+        date_gmt: c.text("post_date_gmt_text"),
         content: c.bytes("post_content"),
         content_filtered: c.bytes("post_content_filtered"),
         title: c.bytes("post_title"),
@@ -26,10 +27,10 @@ fn post_fields(row: &Row) -> Result<PostFields, DbError> {
         name: c.bytes("post_name"),
         to_ping: c.bytes("to_ping"),
         pinged: c.bytes("pinged"),
-        modified: c.text("post_modified"),
-        modified_gmt: c.text("post_modified_gmt"),
+        modified: c.text("post_modified_text"),
+        modified_gmt: c.text("post_modified_gmt_text"),
         parent: c.integer::<u64>("post_parent"),
-        menu_order: c.integer::<i64>("menu_order"),
+        menu_order: c.integer::<i64>("menu_order_int"),
         mime_type: c.text("post_mime_type"),
         guid: c.bytes("guid"),
     };
@@ -74,7 +75,7 @@ impl Write<'_> {
         }
         sql.push(", ");
         Engine::integer(&mut sql, |sql| sql.push("menu_order"));
-        sql.push(" AS menu_order FROM {prefix}posts WHERE ID = ?");
+        sql.push(" AS menu_order_int FROM {prefix}posts WHERE ID = ?");
         sql.bind(Bind::Int(id));
         let row = self.optional(sql.query(&self.writer.prefix)).await?;
         row.as_ref().map(post_fields).transpose()

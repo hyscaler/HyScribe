@@ -15,6 +15,7 @@
 //!   written by the engine's [`Dialect`] (ADR 0014).
 
 use std::fmt;
+use std::sync::Arc;
 
 use hyscribe_config::{Database, Prefix};
 use hyscribe_model::{
@@ -22,15 +23,20 @@ use hyscribe_model::{
     OrderBy, Period, Post, PostQuery, StatusFilter, Term, TermOrder, TermQuery, TimeCondition,
     USER_ORDERBY, USER_SEARCH_COLUMNS, User, UserField,
 };
-use sqlx::{Column as _, Row as _, TypeInfo as _};
 
 pub use dialect::Connection;
 use dialect::{Access, DatePart, Dialect};
+use record::{Index, Record};
 
 /// The engine's dialect: MySQL and MariaDB, the only one for now.
 type Engine = dialect::MySql;
 type Backend = <Engine as Dialect>::Backend;
 type Row = <Backend as sqlx::Database>::Row;
+
+/// A meta row: (object, key, value).
+pub type PostMeta = (u64, Vec<u8>, Vec<u8>);
+/// A term of an object: (object, taxonomy, term).
+pub type ObjectTerm = (u64, String, Term);
 
 /// Puts the table prefix into SQL: the only SQL this crate builds.
 trait PrefixSql {
@@ -70,12 +76,14 @@ fn db_error(err: sqlx::Error) -> DbError {
     DbError(err.to_string())
 }
 
-/// `date` as text under its own name.
+/// `date` as text, named `<date>_text`: under the column's own name, an
+/// `ORDER BY` of the column would sort the text instead, past its index.
 fn date_column(sql: &mut Sql, date: &'static str) {
     sql.push(", ");
     Engine::date_text(sql, date);
     sql.push(" AS ");
     sql.push(date);
+    sql.push("_text");
 }
 
 /// `SELECT` the `{prefix}comments` columns [`Comment`] reads, then `rest`.
@@ -108,7 +116,7 @@ fn select_posts(rest: &'static str) -> Sql {
     }
     sql.push(", ");
     Engine::integer(&mut sql, |sql| sql.push("menu_order"));
-    sql.push(" AS menu_order");
+    sql.push(" AS menu_order_int");
     sql.push(rest);
     sql
 }
@@ -125,12 +133,12 @@ macro_rules! terms_from {
 /// Reads columns from a row, keeping the first error, so a row decodes in
 /// one step.
 struct Columns<'r> {
-    row: &'r Row,
+    row: &'r Record,
     error: Option<sqlx::Error>,
 }
 
 impl<'r> Columns<'r> {
-    fn new(row: &'r Row) -> Columns<'r> {
+    fn new(row: &'r Record) -> Columns<'r> {
         Columns { row, error: None }
     }
 
@@ -143,7 +151,10 @@ impl<'r> Columns<'r> {
 
     /// A text or blob column's bytes, whatever its charset.
     fn bytes(&mut self, name: &str) -> Vec<u8> {
-        let value = self.row.try_get_unchecked::<Vec<u8>, _>(name);
+        let value = self.row.cell(name).and_then(|(_, value)| match value {
+            Some(value) => Ok(value.to_vec()),
+            None => Err(record::null(name)),
+        });
         self.keep(value)
     }
 
@@ -164,14 +175,10 @@ impl<'r> Columns<'r> {
 /// An integer column as the text PHP gets for it, whatever integer type and
 /// signedness the server reports (MySQL and MariaDB differ); a value out of
 /// `T`'s range is an error, never wrapped.
-fn integer<T, I>(row: &Row, index: I) -> Result<T, sqlx::Error>
-where
-    T: std::str::FromStr,
-    I: sqlx::ColumnIndex<Row> + fmt::Debug + Copy,
-{
-    let column = row.try_column(index)?;
-    let bytes = row.try_get_unchecked::<&[u8], _>(index)?;
-    let text = statement::text(column.type_info().name(), bytes);
+fn integer<T: std::str::FromStr>(row: &Record, index: impl Index) -> Result<T, sqlx::Error> {
+    let (ty, bytes) = row.cell(index)?;
+    let bytes = bytes.ok_or_else(|| record::null(index))?;
+    let text = statement::text(ty, bytes);
     std::str::from_utf8(&text)
         .ok()
         .and_then(|text| text.parse().ok())
@@ -186,7 +193,7 @@ where
         })
 }
 
-fn term(row: &Row) -> Result<Term, DbError> {
+fn term(row: &Record) -> Result<Term, DbError> {
     let mut c = Columns::new(row);
     let term = Term {
         id: c.integer::<u64>("term_id"),
@@ -199,13 +206,13 @@ fn term(row: &Row) -> Result<Term, DbError> {
     c.finish(term)
 }
 
-fn term_id(row: &Row) -> Result<u64, DbError> {
+fn term_id(row: &Record) -> Result<u64, DbError> {
     let mut c = Columns::new(row);
     let id = c.integer::<u64>("term_id");
     c.finish(id)
 }
 
-fn date_count(row: &Row) -> Result<DateCount, DbError> {
+fn date_count(row: &Record) -> Result<DateCount, DbError> {
     let mut c = Columns::new(row);
     let count = DateCount {
         year: c.integer::<u64>("y"),
@@ -230,7 +237,7 @@ macro_rules! user_columns {
     };
 }
 
-fn user(row: &Row) -> Result<User, DbError> {
+fn user(row: &Record) -> Result<User, DbError> {
     let mut c = Columns::new(row);
     let user = User {
         id: c.integer::<u64>("ID"),
@@ -246,7 +253,7 @@ fn user(row: &Row) -> Result<User, DbError> {
     c.finish(user)
 }
 
-fn comment(row: &Row) -> Result<Comment, DbError> {
+fn comment(row: &Record) -> Result<Comment, DbError> {
     let mut c = Columns::new(row);
     let comment = Comment {
         id: c.integer::<u64>("comment_ID"),
@@ -255,8 +262,8 @@ fn comment(row: &Row) -> Result<Comment, DbError> {
         author_email: c.bytes("comment_author_email"),
         author_url: c.bytes("comment_author_url"),
         author_ip: c.bytes("comment_author_IP"),
-        date: c.text("comment_date"),
-        date_gmt: c.text("comment_date_gmt"),
+        date: c.text("comment_date_text"),
+        date_gmt: c.text("comment_date_gmt_text"),
         content: c.bytes("comment_content"),
         comment_type: c.bytes("comment_type"),
         parent: c.integer::<u64>("comment_parent"),
@@ -265,24 +272,24 @@ fn comment(row: &Row) -> Result<Comment, DbError> {
     c.finish(comment)
 }
 
-fn post(row: &Row) -> Result<Post, DbError> {
+fn post(row: &Record) -> Result<Post, DbError> {
     let mut c = Columns::new(row);
     let post = Post {
         id: c.integer::<u64>("ID"),
         author: c.integer::<u64>("post_author"),
-        date: c.text("post_date"),
-        date_gmt: c.text("post_date_gmt"),
+        date: c.text("post_date_text"),
+        date_gmt: c.text("post_date_gmt_text"),
         content: c.bytes("post_content"),
         title: c.bytes("post_title"),
         excerpt: c.bytes("post_excerpt"),
         status: c.text("post_status"),
         password: c.bytes("post_password"),
         name: c.bytes("post_name"),
-        modified: c.text("post_modified"),
-        modified_gmt: c.text("post_modified_gmt"),
+        modified: c.text("post_modified_text"),
+        modified_gmt: c.text("post_modified_gmt_text"),
         parent: c.integer::<u64>("post_parent"),
         guid: c.bytes("guid"),
-        menu_order: c.integer::<i64>("menu_order"),
+        menu_order: c.integer::<i64>("menu_order_int"),
         post_type: c.text("post_type"),
         mime_type: c.text("post_mime_type"),
         comment_count: c.integer::<i64>("comment_count"),
@@ -297,6 +304,7 @@ fn post(row: &Row) -> Result<Post, DbError> {
 pub struct Db {
     pool: sqlx::Pool<Backend>,
     prefix: Prefix,
+    site: std::sync::Arc<cache::Site>,
 }
 
 impl Db {
@@ -308,21 +316,100 @@ impl Db {
         Ok(Db {
             pool,
             prefix: config.prefix.clone(),
+            site: cache::Site::of(config),
         })
+    }
+
+    /// The rows `sql` selects, from the object cache when it holds them
+    /// (ADR 0026).
+    async fn all(&self, sql: Sql) -> Result<Arc<[Record]>, DbError> {
+        let Some(tables) = self.site.cacheable(&sql.text, &sql.binds) else {
+            return self.fetch(sql).await;
+        };
+        let key = cache::Key::new(&sql.text, &sql.binds);
+        if let Some(records) = self.site.lookup(&key, tables) {
+            #[cfg(test)]
+            tests::emitted(&sql.portable);
+            return Ok(records);
+        }
+        let before = self.site.before(tables);
+        let records = self.fetch(sql).await?;
+        self.site.store(key, tables, before, Arc::clone(&records));
+        Ok(records)
+    }
+
+    /// The rows `sql` selects, from the database.
+    async fn fetch(&self, sql: Sql) -> Result<Arc<[Record]>, DbError> {
+        let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
+        let records = rows.map(|rows| Record::all(&rows));
+        records.map(Arc::from).map_err(db_error)
+    }
+
+    /// The first row `sql` selects, if any.
+    async fn optional(&self, sql: Sql) -> Result<Option<Record>, DbError> {
+        Ok(self.all(sql).await?.first().cloned())
+    }
+
+    /// The first row `sql` selects, which must be there.
+    async fn one(&self, sql: Sql) -> Result<Record, DbError> {
+        let first = self.optional(sql).await?;
+        first.ok_or(sqlx::Error::RowNotFound).map_err(db_error)
+    }
+
+    /// What the object cache holds and has answered for this site.
+    pub fn cache_stats(&self) -> cache::Stats {
+        self.site.stats()
+    }
+
+    /// Empties the object cache when another HyScribe process has written
+    /// since, as each lookup does: for layers that read no rows.
+    pub fn refresh(&self) {
+        self.site.refresh();
+    }
+
+    /// Calls `listener` with what each committed action of any [`Writer`]
+    /// of this site wrote, once it is committed, and on each flush. It runs
+    /// on the committing task, so it must return quickly (ADR 0026).
+    pub fn on_change(&self, listener: cache::Listener) {
+        self.site.listen(listener);
+    }
+
+    /// Runs the object cache of this site alone with `settings`, `None` for
+    /// the process's again: for a test that checks one site cached.
+    pub fn configure_cache(&self, settings: Option<cache::Settings>) {
+        self.site.configure(settings);
+    }
+
+    /// Forgets everything cached of the site, after a change made without
+    /// HyScribe's writer.
+    pub fn flush(&self) {
+        self.site.changed(&cache::Changes::everything());
     }
 
     /// Every option WordPress loads on each request, in table order.
     pub async fn autoload_options(&self) -> Result<Vec<(String, Vec<u8>)>, DbError> {
         // WordPress 6.6 and later write on/auto/auto-on; older rows say yes.
-        let sql = self.prefix.sql(
-            "SELECT option_name, option_value FROM {prefix}options \
-             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') ORDER BY option_id",
-        );
-        let rows = sqlx::query(sql)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
-        rows.iter()
+        // The role definitions are read on their own, never cached (ADR 0026).
+        let roles = format!("{}user_roles", self.prefix.as_str());
+        let roles = Sql::new(
+            "SELECT option_id, option_name, option_value FROM {prefix}options \
+             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_name = ?",
+        )
+        .and(roles.as_str());
+        let roles = roles.optional(self).await;
+        let id = roles.as_ref().ok().and_then(Option::as_ref);
+        let id = id.and_then(|row| integer::<u64>(row, "option_id").ok());
+        let rest = Sql::new(
+            "SELECT option_id, option_name, option_value FROM {prefix}options \
+             WHERE autoload IN ('yes', 'on', 'auto-on', 'auto') AND option_id <> ? \
+             ORDER BY option_id",
+        )
+        .and(id.unwrap_or_default());
+        let rest = rest.all(self).await;
+        let (roles, rest) = roles.and_then(|roles| rest.map(|rest| (roles, rest)))?;
+        let mut rows: Vec<&Record> = rest.iter().chain(roles.as_ref()).collect();
+        rows.sort_by_key(|row| integer::<u64>(row, "option_id").unwrap_or_default());
+        rows.into_iter()
             .map(|row| {
                 let mut c = Columns::new(row);
                 let option = (c.text("option_name"), c.bytes("option_value"));
@@ -335,11 +422,7 @@ impl Db {
     pub async fn post(&self, id: u64) -> Result<Option<Post>, DbError> {
         let mut sql = select_posts(" FROM {prefix}posts WHERE ID = ?");
         sql.bind(Bind::Int(id));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.optional(sql).await?;
         row.as_ref().map(post).transpose()
     }
 
@@ -424,34 +507,21 @@ impl Db {
 
     /// The posts `sql` selects.
     async fn select(&self, sql: Sql) -> Result<Vec<Post>, DbError> {
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(post).collect()
     }
 
     /// `found_posts`: how many posts `query` matches on every page.
     pub async fn count_posts(&self, query: &PostQuery) -> Result<u64, DbError> {
-        let row = count_sql(query)
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = count_sql(query).one(self).await?;
         integer(&row, "found").map_err(db_error)
     }
 
     /// One option by name, autoloaded or not.
     pub async fn option(&self, name: &str) -> Result<Option<Vec<u8>>, DbError> {
-        let sql = self
-            .prefix
-            .sql("SELECT option_value FROM {prefix}options WHERE option_name = ? LIMIT 1");
-        let row = sqlx::query(sql)
-            .bind(name)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let sql =
+            Sql::new("SELECT option_value FROM {prefix}options WHERE option_name = ? LIMIT 1");
+        let row = sql.and(name).optional(self).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
             let value = c.bytes("option_value");
@@ -465,8 +535,8 @@ impl Db {
     pub async fn privileges(&self) -> Result<Vec<String>, DbError> {
         let mut sql = Sql::new("");
         Engine::privileges(&mut sql);
-        let rows = sql.query(&self.prefix).fetch_all(&self.pool).await;
-        rows.map_err(db_error).and_then(|rows| {
+        let rows = self.all(sql).await;
+        rows.and_then(|rows| {
             rows.iter()
                 .map(|row| {
                     let mut c = Columns::new(row);
@@ -487,16 +557,91 @@ impl Db {
         .await
     }
 
+    /// `update_meta_cache( 'post', $post_ids )`: every keyed meta row of
+    /// `post_ids` as (post, key, value), in the order stored.
+    pub async fn posts_meta(&self, post_ids: &[u64]) -> Result<Vec<PostMeta>, DbError> {
+        if post_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT post_id, meta_key, meta_value FROM {prefix}postmeta \
+             WHERE meta_key IS NOT NULL AND post_id IN (",
+        );
+        list(&mut sql, post_ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" ORDER BY meta_id");
+        let rows = sql.all(self).await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let meta = (
+                    c.integer::<u64>("post_id"),
+                    c.bytes("meta_key"),
+                    c.bytes("meta_value"),
+                );
+                c.finish(meta)
+            })
+            .collect()
+    }
+
+    /// `update_object_term_cache()`: the terms of `object_ids` in every
+    /// taxonomy as (object, taxonomy, term), by name as [`Db::post_terms`].
+    pub async fn objects_terms(&self, object_ids: &[u64]) -> Result<Vec<ObjectTerm>, DbError> {
+        if object_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(concat!(
+            "SELECT tr.object_id, tt.taxonomy, ",
+            terms_from!(),
+            "JOIN {prefix}term_relationships tr ON tr.term_taxonomy_id = tt.term_taxonomy_id \
+             WHERE tr.object_id IN ("
+        ));
+        list(&mut sql, object_ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" ORDER BY t.name ASC");
+        let rows = sql.all(self).await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let keys = (c.integer::<u64>("object_id"), c.text("taxonomy"));
+                let found = c.finish(keys);
+                found.and_then(|(object, taxonomy)| term(row).map(|term| (object, taxonomy, term)))
+            })
+            .collect()
+    }
+
+    /// `get_pending_comments_num( $post_ids )`: the posts of `post_ids`
+    /// with comments held for moderation, and how many.
+    pub async fn pending_comments_of(&self, post_ids: &[u64]) -> Result<Vec<(u64, u64)>, DbError> {
+        if post_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT comment_post_ID, COUNT(comment_ID) AS found FROM {prefix}comments \
+             WHERE comment_approved = '0' AND comment_type != 'note' AND comment_post_ID IN (",
+        );
+        list(&mut sql, post_ids.iter().map(|id| Bind::Int(*id)));
+        sql.push(" GROUP BY comment_post_ID");
+        let rows = sql.all(self).await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let counted = (
+                    c.integer::<u64>("comment_post_ID"),
+                    c.integer::<u64>("found"),
+                );
+                c.finish(counted)
+            })
+            .collect()
+    }
+
     /// `get_post_meta( $post_id, $key )`: every value, in the order stored.
     pub async fn post_meta_all(&self, post_id: u64, key: &str) -> Result<Vec<Vec<u8>>, DbError> {
-        let rows = sqlx::query(self.prefix.sql(
+        let rows = Sql::new(
             "SELECT meta_value FROM {prefix}postmeta WHERE post_id = ? AND meta_key = ? ORDER BY meta_id",
-        ))
-        .bind(post_id)
-        .bind(key)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(db_error)?;
+        )
+        .and(post_id)
+        .and(key)
+        .all(self)
+        .await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -508,34 +653,25 @@ impl Db {
 
     /// `get_term( $id, $taxonomy )`.
     pub async fn term(&self, id: u64, taxonomy: &str) -> Result<Option<Term>, DbError> {
-        let sql = self.prefix.sql(concat!(
+        let sql = Sql::new(concat!(
             "SELECT ",
             terms_from!(),
             "WHERE t.term_id = ? AND tt.taxonomy = ?"
         ));
-        let row = sqlx::query(sql)
-            .bind(id)
-            .bind(taxonomy)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(id).and(taxonomy).optional(self).await?;
         row.as_ref().map(term).transpose()
     }
 
     /// The taxonomy of term `id`, as `get_term( $id )` finds it: none when
     /// no taxonomy or more than one has it.
     pub async fn term_taxonomy(&self, id: u64) -> Result<Option<String>, DbError> {
-        let sql = self.prefix.sql(concat!(
+        let sql = Sql::new(concat!(
             "SELECT tt.taxonomy FROM {prefix}term_taxonomy AS tt ",
             "INNER JOIN {prefix}terms AS t ON t.term_id = tt.term_id ",
             "WHERE tt.term_id = ? LIMIT 2"
         ));
-        let rows = sqlx::query(sql)
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
-        let [row] = rows.as_slice() else {
+        let rows = sql.and(id).all(self).await?;
+        let [row] = &*rows else {
             return Ok(None);
         };
         let mut c = Columns::new(row);
@@ -546,18 +682,13 @@ impl Db {
     /// `get_the_terms( $post_id, $taxonomy )`: ordered by name, as
     /// `wp_get_object_terms()` orders them.
     pub async fn post_terms(&self, post_id: u64, taxonomy: &str) -> Result<Vec<Term>, DbError> {
-        let sql = self.prefix.sql(concat!(
+        let sql = Sql::new(concat!(
             "SELECT ",
             terms_from!(),
             "JOIN {prefix}term_relationships tr ON tr.term_taxonomy_id = tt.term_taxonomy_id \
              WHERE tr.object_id = ? AND tt.taxonomy = ? ORDER BY t.name ASC"
         ));
-        let rows = sqlx::query(sql)
-            .bind(post_id)
-            .bind(taxonomy)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(post_id).and(taxonomy).all(self).await?;
         rows.iter().map(term).collect()
     }
 
@@ -570,10 +701,8 @@ impl Db {
         statuses: &[StatusFilter],
     ) -> Result<Option<Post>, DbError> {
         let row = adjacent_sql(post, previous, terms, statuses)
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+            .optional(self)
+            .await?;
         row.as_ref().map(crate::post).transpose()
     }
 
@@ -586,11 +715,7 @@ impl Db {
              ORDER BY comment_date_gmt ASC, comment_ID ASC",
         );
         sql.bind(Bind::Int(post_id));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
 
@@ -615,11 +740,7 @@ impl Db {
             sql.bind(Bind::Signed(only));
         }
         sql.push(" ORDER BY comment_date_gmt ASC, comment_ID ASC");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
 
@@ -632,11 +753,7 @@ impl Db {
         );
         sql.bind(Bind::Int(post_id));
         sql.bind(Bind::Text(date_gmt.into()));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -657,11 +774,7 @@ impl Db {
         sql.bind(Bind::Maybe(post));
         sql.bind(Bind::Maybe(post));
         sql.bind(Bind::Int(limit));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
 
@@ -675,11 +788,7 @@ impl Db {
              ORDER BY comment_date_gmt DESC, comment_ID DESC LIMIT ?",
         );
         sql.bind(Bind::Int(limit));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
 
@@ -697,11 +806,7 @@ impl Db {
         post_criteria(&mut sql, query);
         sql.push(") ORDER BY comment_date_gmt DESC LIMIT ?");
         sql.bind(Bind::Int(limit));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(comment).collect()
     }
 
@@ -729,11 +834,7 @@ impl Db {
             StatusOrder::ModifiedDesc => " ORDER BY post_modified DESC LIMIT ?",
         });
         sql.bind(Bind::Int(u64::from(query.limit)));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(post).collect()
     }
 
@@ -776,11 +877,7 @@ impl Db {
     /// The statuses and counts `sql` selects, grouped by status.
     async fn counts_by_status(&self, mut sql: Sql) -> Result<Vec<(String, u64)>, DbError> {
         sql.push(" GROUP BY post_status");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -792,17 +889,12 @@ impl Db {
 
     /// The posts of `post_type` by `author` the admin's All list shows.
     pub async fn own_posts(&self, post_type: &str, author: u64) -> Result<u64, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT COUNT(1) AS found FROM {prefix}posts WHERE post_type = ? \
              AND post_status NOT IN ('trash', 'auto-draft', 'inherit', 'request-pending', \
              'request-confirmed', 'request-failed', 'request-completed') AND post_author = ?",
         );
-        let row = sqlx::query(sql)
-            .bind(post_type)
-            .bind(author)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(post_type).and(author).one(self).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -814,11 +906,7 @@ impl Db {
         );
         sql.bind(Bind::Text(post_type.into()));
         list(&mut sql, ids_or_none(ids));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -842,11 +930,7 @@ impl Db {
         // PHP orders by `post_date`, which falls in the month: the same order.
         sql.push(" ORDER BY year DESC, month DESC");
         sql.bind(Bind::Text(post_type.into()));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -860,15 +944,11 @@ impl Db {
     /// `get_available_post_mime_types( $post_type )`: the MIME types its
     /// posts have, each once.
     pub async fn mime_types(&self, post_type: &str) -> Result<Vec<String>, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT DISTINCT post_mime_type FROM {prefix}posts \
              WHERE post_type = ? AND post_mime_type != ''",
         );
-        let rows = sqlx::query(sql)
-            .bind(post_type)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(post_type).all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -881,29 +961,18 @@ impl Db {
     /// Whether a post other than `id` is named `name`, as
     /// `wp_unique_post_slug()` checks an attachment's slug.
     pub async fn post_name_taken(&self, name: &str, id: u64) -> Result<bool, DbError> {
-        let sql = self
-            .prefix
-            .sql("SELECT ID FROM {prefix}posts WHERE post_name = ? AND ID != ? LIMIT 1");
-        let row = sqlx::query(sql)
-            .bind(name)
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let sql = Sql::new("SELECT ID FROM {prefix}posts WHERE post_name = ? AND ID != ? LIMIT 1");
+        let row = sql.and(name).and(id).optional(self).await?;
         Ok(row.is_some())
     }
 
     /// `get_pending_comments_num( $post_id )`.
     pub async fn pending_comments(&self, post_id: u64) -> Result<u64, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT COUNT(comment_ID) AS found FROM {prefix}comments \
              WHERE comment_post_ID = ? AND comment_approved = '0' AND comment_type != 'note'",
         );
-        let row = sqlx::query(sql)
-            .bind(post_id)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(post_id).one(self).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -926,11 +995,7 @@ impl Db {
             sql.bind(Bind::Text(format!("%\"{}\"%", esc_like(name))));
         }
         sql.push(") ORDER BY display_name ASC");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(user).collect()
     }
 
@@ -948,11 +1013,7 @@ impl Db {
         );
         sql.bind(Bind::Int(user));
         post_filter(&mut sql, post);
-        let row = sql
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.one(sql).await?;
         let mut c = Columns::new(&row);
         let counts =
             ["approved", "moderated", "spam", "trash", "mine"].map(|name| c.integer::<u64>(name));
@@ -970,11 +1031,7 @@ impl Db {
             types.iter().map(|kind| Bind::Text((*kind).into())),
         );
         sql.push(" LIMIT 1");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         Ok(!rows.is_empty())
     }
 
@@ -1002,11 +1059,7 @@ impl Db {
         sql.push(" LIMIT ? OFFSET ?");
         sql.bind(Bind::Int(limit.into()));
         sql.bind(Bind::Int(offset.into()));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 comment(row).and_then(|comment| {
@@ -1022,11 +1075,7 @@ impl Db {
     pub async fn count_comments(&self, filter: &CommentFilter<'_>) -> Result<u64, DbError> {
         let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}comments WHERE ");
         comment_filter(&mut sql, filter);
-        let row = sql
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -1042,14 +1091,8 @@ impl Db {
 
     /// `get_comment( $id )->comment_approved`, `None` for no such comment.
     pub async fn comment_approved(&self, id: u64) -> Result<Option<String>, DbError> {
-        let sql = self
-            .prefix
-            .sql("SELECT comment_approved FROM {prefix}comments WHERE comment_ID = ?");
-        let row = sqlx::query(sql)
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let sql = Sql::new("SELECT comment_approved FROM {prefix}comments WHERE comment_ID = ?");
+        let row = sql.and(id).optional(self).await?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -1062,11 +1105,7 @@ impl Db {
     pub async fn any_comment(&self, id: u64) -> Result<Option<Comment>, DbError> {
         let mut sql = select_comments(" FROM {prefix}comments WHERE comment_ID = ?");
         sql.bind(Bind::Int(id));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.optional(sql).await?;
         row.as_ref().map(comment).transpose()
     }
 
@@ -1076,11 +1115,7 @@ impl Db {
             " FROM {prefix}comments WHERE comment_ID = ? AND comment_approved = '0'",
         );
         sql.bind(Bind::Int(id));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.optional(sql).await?;
         row.as_ref().map(comment).transpose()
     }
 
@@ -1090,26 +1125,18 @@ impl Db {
             " FROM {prefix}comments WHERE comment_ID = ? AND comment_approved = '1'",
         );
         sql.bind(Bind::Int(id));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.optional(sql).await?;
         row.as_ref().map(comment).transpose()
     }
 
     /// One user by ID, with the first value of each name meta as
     /// `get_user_meta( $id, $key, true )` reads it.
     pub async fn user(&self, id: u64) -> Result<Option<User>, DbError> {
-        let sql = self.prefix.sql(concat!(
+        let sql = Sql::new(concat!(
             user_columns!(),
             " FROM {prefix}users u WHERE ID = ?"
         ));
-        let row = sqlx::query(sql)
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(id).optional(self).await?;
         row.as_ref().map(user).transpose()
     }
 
@@ -1150,11 +1177,7 @@ impl Db {
         sql.push(" LIMIT ? OFFSET ?");
         sql.bind(Bind::Int(limit.into()));
         sql.bind(Bind::Int(offset.into()));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(user).collect()
     }
 
@@ -1162,25 +1185,15 @@ impl Db {
     pub async fn count_users(&self, filter: &UserFilter<'_>) -> Result<u64, DbError> {
         let mut sql = Sql::new("SELECT COUNT(*) AS found FROM {prefix}users u");
         user_filter(&mut sql, filter);
-        let row = sql
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
 
     /// The authors of posts of `post_type`, of any status, as the Export
     /// screen reads them.
     pub async fn post_authors(&self, post_type: &str) -> Result<Vec<u64>, DbError> {
-        let sql = self
-            .prefix
-            .sql("SELECT DISTINCT post_author FROM {prefix}posts WHERE post_type = ?");
-        let rows = sqlx::query(sql)
-            .bind(post_type)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let sql = Sql::new("SELECT DISTINCT post_author FROM {prefix}posts WHERE post_type = ?");
+        let rows = sql.and(post_type).all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1218,15 +1231,11 @@ impl Db {
     /// The IDs of `post`'s revisions, newest first, as
     /// `wp_get_latest_revision_id_and_total_count()` reads them.
     pub async fn revisions(&self, post: u64) -> Result<Vec<u64>, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT ID FROM {prefix}posts WHERE post_parent = ? AND post_type = 'revision' \
              AND post_status = 'inherit' ORDER BY post_date DESC, ID DESC",
         );
-        let rows = sqlx::query(sql)
-            .bind(post)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(post).all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1242,11 +1251,7 @@ impl Db {
         let mut sql = Sql::new("SELECT user_id FROM {prefix}usermeta WHERE meta_key = ? AND ");
         sql.bind(Bind::Text(key.into()));
         Engine::not_matching(&mut sql, "meta_value", regex.into());
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1259,15 +1264,11 @@ impl Db {
     /// The `key` meta of every user, by user ID, as `count_users()` reads
     /// them.
     pub async fn users_meta(&self, key: &str) -> Result<Vec<(u64, Vec<u8>)>, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT user_id, meta_value FROM {prefix}usermeta \
              INNER JOIN {prefix}users ON user_id = ID WHERE meta_key = ?",
         );
-        let rows = sqlx::query(sql)
-            .bind(key)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(key).all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1294,11 +1295,7 @@ impl Db {
         sql.bind(Bind::Int(me));
         list(&mut sql, ids_or_none(ids));
         sql.push(" GROUP BY post_author");
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1315,7 +1312,7 @@ impl Db {
         field: UserField,
         value: &[u8],
     ) -> Result<Option<Credentials>, DbError> {
-        let sql = self.prefix.sql(match field {
+        let sql = Sql::new(match field {
             UserField::Login => {
                 "SELECT ID, user_login, user_pass, user_activation_key FROM {prefix}users WHERE user_login = ? ORDER BY ID LIMIT 1"
             }
@@ -1323,11 +1320,7 @@ impl Db {
                 "SELECT ID, user_login, user_pass, user_activation_key FROM {prefix}users WHERE user_email = ? ORDER BY ID LIMIT 1"
             }
         });
-        let row = sqlx::query(sql)
-            .bind(value)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(value).optional(self).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
             let credentials = Credentials {
@@ -1348,13 +1341,8 @@ impl Db {
             "SELECT ID FROM {prefix}posts WHERE post_author = ? LIMIT 1",
             "SELECT link_id FROM {prefix}links WHERE link_owner = ? LIMIT 1",
         ] {
-            let query = sqlx::query(self.prefix.sql(sql)).bind(user);
-            if query
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(db_error)?
-                .is_some()
-            {
+            let query = Sql::new(sql).and(user);
+            if query.optional(self).await?.is_some() {
                 return Ok(true);
             }
         }
@@ -1378,12 +1366,7 @@ impl Db {
         id: u64,
         key: &str,
     ) -> Result<Option<Vec<u8>>, DbError> {
-        let row = sqlx::query(self.prefix.sql(sql))
-            .bind(id)
-            .bind(key)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = Sql::new(sql).and(id).and(key).optional(self).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
             let value = c.bytes("meta_value");
@@ -1400,10 +1383,9 @@ impl Db {
     /// The server's `VERSION()` and the connection's collation, as Site
     /// Health's Info tab shows them.
     pub async fn server(&self) -> Result<(String, String), DbError> {
-        let row = sqlx::query("SELECT VERSION() AS version, @@collation_connection AS collation")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = Sql::new("SELECT VERSION() AS version, @@collation_connection AS collation")
+            .one(self)
+            .await?;
         let mut c = Columns::new(&row);
         let server = (c.text("version"), c.text("collation"));
         c.finish(server)
@@ -1428,11 +1410,7 @@ impl Db {
             sql.bind(Bind::Text(taxonomy.clone()));
             sql.bind(Bind::Text(String::from_utf8_lossy(slug).into_owned()));
         }
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1451,18 +1429,12 @@ impl Db {
         limit: u64,
         offset: u64,
     ) -> Result<Vec<Term>, DbError> {
-        let sql = self.prefix.sql(concat!(
+        let sql = Sql::new(concat!(
             "SELECT ",
             terms_from!(),
             "WHERE tt.taxonomy = ? AND tt.count > 0 ORDER BY t.term_id LIMIT ? OFFSET ?"
         ));
-        let rows = sqlx::query(sql)
-            .bind(taxonomy)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(taxonomy).and(limit).and(offset).all(self).await?;
         rows.iter().map(term).collect()
     }
 
@@ -1484,16 +1456,12 @@ impl Db {
     /// Every term of `taxonomy` with its post count, by name, as
     /// `get_terms()` orders them for `wp_list_categories()`.
     pub async fn taxonomy_terms(&self, taxonomy: &str) -> Result<Vec<Term>, DbError> {
-        let sql = self.prefix.sql(concat!(
+        let sql = Sql::new(concat!(
             "SELECT ",
             terms_from!(),
             "WHERE tt.taxonomy = ? ORDER BY t.name ASC"
         ));
-        let rows = sqlx::query(sql)
-            .bind(taxonomy)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(taxonomy).all(self).await?;
         rows.iter().map(term).collect()
     }
 
@@ -1532,21 +1500,13 @@ impl Db {
             sql.bind(Bind::Int(limit));
             sql.bind(Bind::Int(query.offset));
         }
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         let ids: Result<Vec<u64>, DbError> = rows.iter().map(term_id).collect();
         let mut sql = Sql::new(concat!("SELECT ", terms_from!(), "WHERE tt.taxonomy IN ("));
         taxonomies(&mut sql, query);
         sql.push(" AND t.term_id IN (");
         list(&mut sql, ids_or_none(ids.as_deref().unwrap_or_default()));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error);
+        let rows = self.all(sql).await;
         ids.and_then(|ids| {
             let terms: Result<Vec<Term>, DbError> =
                 rows.and_then(|rows| rows.iter().map(term).collect());
@@ -1560,17 +1520,13 @@ impl Db {
     /// The published posts in each term of `taxonomy`, as `(term ID, post
     /// ID)`: what `_pad_term_counts()` reads.
     pub async fn term_posts(&self, taxonomy: &str) -> Result<Vec<(u64, u64)>, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT tt.term_id, tr.object_id FROM {prefix}term_relationships tr \
              JOIN {prefix}term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id \
              JOIN {prefix}posts p ON tr.object_id = p.ID \
              WHERE tt.taxonomy = ? AND p.post_type = 'post' AND p.post_status = 'publish'",
         );
-        let rows = sqlx::query(sql)
-            .bind(taxonomy)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = sql.and(taxonomy).all(self).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1592,11 +1548,7 @@ impl Db {
         if let Some(search) = search {
             search_terms(&mut sql, search);
         }
-        let row = sql
-            .query(&self.prefix)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.one(sql).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -1604,21 +1556,17 @@ impl Db {
     /// order, limit and offset.
     pub async fn term_query_count(&self, query: &TermQuery) -> Result<u64, DbError> {
         let sql = term_where(Sql::new("SELECT COUNT(*) AS found"), query);
-        let row = sql.query(&self.prefix).fetch_one(&self.pool).await;
-        row.and_then(|row| integer(&row, "found")).map_err(db_error)
+        let row = self.one(sql).await?;
+        integer(&row, "found").map_err(db_error)
     }
 
     /// How many terms of `taxonomy` have posts.
     pub async fn count_terms_with_posts(&self, taxonomy: &str) -> Result<u64, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT COUNT(*) AS found FROM {prefix}term_taxonomy \
              WHERE taxonomy = ? AND count > 0",
         );
-        let row = sqlx::query(sql)
-            .bind(taxonomy)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(taxonomy).one(self).await?;
         integer(&row, "found").map_err(db_error)
     }
 
@@ -1662,26 +1610,18 @@ impl Db {
             Period::Day => "y, m, d ORDER BY y DESC, m DESC, d DESC",
             Period::Week(_) => "w, y ORDER BY MAX(post_date) DESC",
         });
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter().map(date_count).collect()
     }
 
     /// Whether a post of `post_type` is published, as `wp_count_posts()`
     /// tells the calendar block.
     pub async fn has_published_posts(&self, post_type: &str) -> Result<bool, DbError> {
-        let sql = self.prefix.sql(
+        let sql = Sql::new(
             "SELECT COUNT(*) AS found FROM {prefix}posts \
              WHERE post_type = ? AND post_status = 'publish' LIMIT 1",
         );
-        let row = sqlx::query(sql)
-            .bind(post_type)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = sql.and(post_type).one(self).await?;
         let mut c = Columns::new(&row);
         let found = c.integer::<i64>("found") > 0;
         c.finish(found)
@@ -1743,11 +1683,7 @@ impl Db {
         sql.push(" AS m");
         sql.push(from);
         sql.bind(Bind::Text(date.into()));
-        let row = sql
-            .query(&self.prefix)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let row = self.optional(sql).await?;
         row.map(|row| {
             let mut c = Columns::new(&row);
             let month = (c.integer::<u64>("y"), c.integer::<u64>("m"));
@@ -1769,11 +1705,7 @@ impl Db {
         );
         sql.bind(Bind::Text(from.into()));
         sql.bind(Bind::Text(to.into()));
-        let rows = sql
-            .query(&self.prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_error)?;
+        let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
                 let mut c = Columns::new(row);
@@ -1801,8 +1733,9 @@ impl Db {
 
     /// The `latest` time `sql` selects, `None` for none.
     async fn latest(&self, sql: Sql) -> Result<Option<String>, DbError> {
-        let row = sql.query(&self.prefix).fetch_one(&self.pool).await;
-        row.and_then(|row| row.try_get("latest")).map_err(db_error)
+        let row = self.one(sql).await?;
+        let latest = row.cell("latest").ok().and_then(|(_, latest)| latest);
+        Ok(latest.map(|latest| String::from_utf8_lossy(latest).into_owned()))
     }
 }
 
@@ -2425,12 +2358,31 @@ fn esc_like(text: &str) -> String {
     pattern
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Bind {
     Text(String),
     Int(u64),
     Maybe(Option<u64>),
     Signed(i64),
     Bytes(Vec<u8>),
+}
+
+impl From<u64> for Bind {
+    fn from(n: u64) -> Bind {
+        Bind::Int(n)
+    }
+}
+
+impl From<&[u8]> for Bind {
+    fn from(bytes: &[u8]) -> Bind {
+        Bind::Bytes(bytes.to_vec())
+    }
+}
+
+impl From<&str> for Bind {
+    fn from(text: &str) -> Bind {
+        Bind::Text(text.to_string())
+    }
 }
 
 /// The users `Db::list_users()` lists.
@@ -2592,6 +2544,24 @@ impl Sql {
         self.binds.push(value);
     }
 
+    /// The statement with `value` bound next.
+    fn and(mut self, value: impl Into<Bind>) -> Sql {
+        self.bind(value.into());
+        self
+    }
+
+    async fn all(self, db: &Db) -> Result<Arc<[Record]>, DbError> {
+        db.all(self).await
+    }
+
+    async fn optional(self, db: &Db) -> Result<Option<Record>, DbError> {
+        db.optional(self).await
+    }
+
+    async fn one(self, db: &Db) -> Result<Record, DbError> {
+        db.one(self).await
+    }
+
     fn query(
         self,
         prefix: &Prefix,
@@ -2615,10 +2585,12 @@ impl Sql {
 #[cfg(test)]
 mod tests;
 
+pub mod cache;
 pub mod delta;
 mod dialect;
 mod install;
 mod people;
+mod record;
 mod statement;
 mod write;
 

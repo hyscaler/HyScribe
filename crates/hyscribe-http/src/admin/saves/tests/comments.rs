@@ -490,14 +490,37 @@ async fn approving_without_a_referer_returns_to_the_posts_comments() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies) = logged_in("wordpress_saves", dir.path()).await;
-    let site = std::sync::Arc::new(std::sync::Arc::into_inner(site).unwrap().with_writer(writer));
+    let site = std::sync::Arc::new(
+        std::sync::Arc::into_inner(site)
+            .unwrap()
+            .with_writer(writer),
+    );
     let nonce = session_nonce(&site, &cookies, "approve-comment_1").await;
     let uri = format!("/hs-admin/comment?action=approvecomment&c=1&_wpnonce={nonce}");
     let response = send(&site, "GET", &uri, &cookies, None).await;
     assert_eq!(response.status(), 302);
-    let location = response.headers().get("location").unwrap().to_str().unwrap();
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap();
     assert_eq!(
         location,
         "http://127.0.0.1:8081/hs-admin/edit-comments?p=1&approved=1"
     );
+}
+
+/// A moderation shows to the next read of the comment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moderation_shows_to_the_next_read() {
+    let saves = Scratch::load().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    let approved = async || saves.db.comment_approved(1).await.unwrap();
+    let handler = handler("comment", b"unapprovecomment").unwrap();
+    let unapprove = saves.run((handler, &admin), ("action=unapprovecomment&c=1", ""));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, approved, unapprove).await;
+    assert_eq!((was.as_deref(), now.as_deref()), (Some("1"), Some("0")));
 }

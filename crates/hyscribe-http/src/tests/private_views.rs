@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, StatusCode, header};
-use sqlx::Connection;
 use tokio::runtime::Handle;
 
 use super::{NoFallback, PINNED_NOW, Reply, answer_with, as_wordpress, fixture_config};
@@ -48,17 +47,8 @@ pub(crate) async fn database() -> hyscribe_config::Database {
 }
 
 pub(crate) async fn execute(db: &hyscribe_config::Database, sql: &str) {
-    let options = sqlx::mysql::MySqlConnectOptions::new()
-        .host(&db.host)
-        .port(db.port)
-        .database(&db.name)
-        .username(&db.user)
-        .password(db.password.expose());
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
-        .execute(&mut conn)
-        .await
-        .unwrap();
+    let ran = hyscribe_testkit::writes::run_sql(db, sql.to_string());
+    ran.await.unwrap();
 }
 
 /// The site over `db` with the oracle's address, salts and sessions in
@@ -221,7 +211,13 @@ async fn untrusted_cookies_are_visitors() {
         let theirs: &Reply = &visitor[i];
         assert_eq!(reply.status, theirs.status, "{why} {}", paths[i]);
         assert_eq!(reply.body, theirs.body, "{why} {}", paths[i]);
-        assert_eq!(reply.headers, theirs.headers, "{why} {}", paths[i]);
+        // The page cache's Vary marks the visitor's answer only (check mode).
+        let unvaried = |reply: &Reply| {
+            let mut headers = reply.headers.clone();
+            headers.remove(axum::http::header::VARY);
+            headers
+        };
+        assert_eq!(unvaried(reply), unvaried(theirs), "{why} {}", paths[i]);
     };
     let admin = logged_in(&site, "admin").await;
     assert_eq!(

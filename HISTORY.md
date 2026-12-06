@@ -34,6 +34,18 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The five Site Health Ajax checks the dashboard widget sends no longer answer 501. `health-check-site-status-result` keeps the Status tab's counts as the transient PHP keeps; the four checks HyScribe has no test for pass PHP's nonce and capability checks and answer `wp_send_json_error()`. Checked against PHP by `reference/action-checks/golden.sh` and the write golden `admin-ajax-site-status-result`
 - The attachment edit screen is served for an attachment no one else is editing: the view takes the user's edit lock as `wp_set_post_lock()` does and prints the lock field and the taken-over dialog. Checked against PHP by the `a8lockfree` variants of `reference/attachment-edit/golden.sh` and the write golden `media-edit-lock`
 
+## 2026-12-05: v0.2.3
+
+- The speed release. An object cache of database reads inside `hyscribe-db` (ADR 0026, accepted): in memory, bounded by `OBJECT_CACHE_SIZE`, forgotten per table at every committed write, a stamp file telling other HyScribe processes of a write, `OBJECT_CACHE_TTL` bounding writes made elsewhere; secrets and a user's role are always read from the database
+- A page cache of visitors' pages on disk in `cache/pages/` (ADR 0027, accepted): a hit is byte for byte the page the same request would get without it, logged in users, commenters, previews, searches and anything but a plain page, posts feed or sitemap are always rendered, every write HyScribe makes empties it, `PAGE_CACHE_TTL` and `PAGE_CACHE_MAX_SIZE` bound it. `hyscribe cache flush` empties both caches, and Site Health reports them
+- Both caches are on when unset in primary mode and off in shadow mode; the test suites run with them on and off, over MariaDB and MySQL
+- mimalloc in secure mode is the allocator of the Linux musl builds (ADR 0028, accepted), so threads no longer queue on musl's allocator lock; the release archive build needs musl's headers
+- A list's post meta and terms are read at once as `update_post_caches()` does, batched reads pass through the object cache, posts and comments sort along their date indexes, and a visitor's main query posts are kept for later reads of them
+- hs-admin's script printer finds what is enqueued and what depends on a handle once, and prints every script that needs a handle
+- Less CPU per request on the slow routes: style variations, global styles CSS, admin font faces and the editor's block scripts are kept per theme or site styles, capability checks no longer copy the user's capabilities, and text formatting, JSON encoding and the script printer copy runs of text instead of single bytes; every response is byte for byte as before
+- Static files (embedded assets, uploads and theme files) are answered before the site loads, with an embedded file's headers made once; uploads and theme files are still read from disk on each request, and conditional requests keep their answers
+- Fuzz targets for the page cache's key and entry files; cargo vet audits for mimalloc and libmimalloc-sys
+
 ## 2026-12-05: wasmtime 50.0.4
 
 - The extension host moves from wasmtime 50.0.2 to 50.0.4 (and Cranelift 0.137.2 to 0.137.4), which fixes the wasmtime advisories RUSTSEC-2026-0633 to 0644 and 0646 to 0648, among them memory corruption when a component instantiates a module it does not export, Cranelift code generation faults on very large frames and jump offsets, and missing Spectre guards on bulk memory operations; `cargo deny` refused 50.0.2 for them

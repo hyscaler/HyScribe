@@ -3,8 +3,7 @@
 //! The meta functions' writes (`add_metadata()`, `update_metadata()`,
 //! `delete_metadata()` and `delete_metadata_by_mid()`), for the four meta tables.
 
-use super::{Table, Write};
-use sqlx::Row as _;
+use super::{Named, Table, Write};
 
 use crate::{Columns, DbError, Sql, ids_or_none, list};
 
@@ -155,7 +154,7 @@ impl Write<'_> {
     ) -> Result<u64, DbError> {
         let s = meta.statements();
         let query = self.sql(s.add).bind(object).bind(key).bind(value);
-        self.insert(s.table, query).await
+        self.insert_named(Named::Meta(s.table, key), query).await
     }
 
     /// `update_metadata()`'s `UPDATE` of every `key` row of `object`.
@@ -168,7 +167,7 @@ impl Write<'_> {
     ) -> Result<u64, DbError> {
         let s = meta.statements();
         let query = self.sql(s.update).bind(value).bind(object).bind(key);
-        self.change(s.table, query).await
+        self.change_named(Named::Meta(s.table, key), query).await
     }
 
     /// `update_metadata()` with a previous value: only the `key` rows of
@@ -182,7 +181,8 @@ impl Write<'_> {
     ) -> Result<u64, DbError> {
         let s = meta.statements();
         let query = self.sql(s.update_from).bind(value).bind(object).bind(key);
-        self.change(s.table, query.bind(previous)).await
+        let query = query.bind(previous);
+        self.change_named(Named::Meta(s.table, key), query).await
     }
 
     /// `delete_metadata()`'s and `delete_metadata_by_mid()`'s `DELETE` of
@@ -275,7 +275,10 @@ impl Write<'_> {
             .map(|row| {
                 let mut c = Columns::new(row);
                 let key = c.bytes("meta_key");
-                let value = c.keep(row.try_get_unchecked::<Option<Vec<u8>>, _>("meta_value"));
+                let value = row
+                    .cell("meta_value")
+                    .map(|(_, value)| value.map(<[u8]>::to_vec));
+                let value = c.keep(value);
                 c.finish((key, value))
             })
             .collect()

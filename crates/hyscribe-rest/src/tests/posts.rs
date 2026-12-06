@@ -701,6 +701,9 @@ fn content_not_ported() {
         let what = String::from_utf8_lossy(content);
         assert_eq!(writes_or_unported(content, logged_in), expected, "{what}");
     }
+    // Only a `<p` opens a paragraph: a link alone in other markup does not.
+    assert!(!writes_or_unported(b"ab>https://example.com</p>", true));
+    assert!(writes_or_unported(b"<p>https://example.com</p>", true));
     assert!(writes_or_unported(b"<!-- wp:loginout /-->", true));
     assert!(writes_or_unported(b"<!-- wp:post-comments-form /-->", true));
 }

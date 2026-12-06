@@ -215,7 +215,10 @@ async fn the_extension_changes_the_comment_form_as_php_s_plugin_does() {
              WHERE option_name = 'active_plugins'; \
              INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'cform', 'auto');",
         );
-        for pair in options.split('&').filter(|pair| !pair.starts_with("_unfiltered")) {
+        for pair in options
+            .split('&')
+            .filter(|pair| !pair.starts_with("_unfiltered"))
+        {
             if let Some((name, value)) = pair.split_once('=') {
                 sql.push_str(&format!(
                     "UPDATE wp_options SET option_value = '{value}' WHERE option_name = '{name}';"
@@ -244,14 +247,18 @@ async fn the_extension_changes_the_comment_form_as_php_s_plugin_does() {
             .with_extensions(&plugins, &plugins);
         let site = Arc::new(site);
         let mut jars = HashMap::new();
-        for line in golden.lines().filter(|line| line.split('\t').nth(1) == Some(options)) {
+        for line in golden
+            .lines()
+            .filter(|line| line.split('\t').nth(1) == Some(options))
+        {
             let fields: Vec<&str> = line.split('\t').collect();
             let text = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
             let (role, path) = (fields[0], text(fields[2]));
             if !jars.contains_key(role) {
                 jars.insert(role, cookies(&site, role).await);
             }
-            let reply = answer_with(crate::live(Arc::clone(&site)), "GET", &path, &jars[role]).await;
+            let reply =
+                answer_with(crate::live(Arc::clone(&site)), "GET", &path, &jars[role]).await;
             let (ours, _) = as_php(&extension_cut(&reply.body));
             if reply.status.as_str() != fields[3] || ours != text(fields[4]) {
                 failures.push(format!(

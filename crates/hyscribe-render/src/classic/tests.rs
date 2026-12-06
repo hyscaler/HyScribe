@@ -721,9 +721,12 @@ fn comment_form_takes_the_reply_title_arguments() {
                 .map(|(name, value)| (Key::String(name.into()), text(value)))
                 .collect(),
         );
-        on_page(&site, vec![open.clone()], (&|_| false, true), |page, scope| {
-            page.print(scope, ("comment_form", std::slice::from_ref(&args)))
-        })
+        on_page(
+            &site,
+            vec![open.clone()],
+            (&|_| false, true),
+            |page, scope| page.print(scope, ("comment_form", std::slice::from_ref(&args))),
+        )
     };
     let html = String::from_utf8(form(vec![("title_reply", "Say it")]).unwrap()).unwrap();
     assert!(html.contains("Say it"), "{html}");

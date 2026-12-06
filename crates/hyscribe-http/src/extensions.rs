@@ -207,9 +207,13 @@ impl Posting {
 struct Mailing(Arc<Mailer>, Handle);
 
 /// The superglobals and files of the page view or REST request being
-/// served; empty elsewhere.
+/// served; empty elsewhere. Whether an extension read them, which keeps
+/// the page out of the page cache (ADR 0027).
 #[derive(Default)]
-pub(crate) struct Held(std::sync::Mutex<(Arc<Superglobals>, Uploads)>);
+pub(crate) struct Held(
+    std::sync::Mutex<(Arc<Superglobals>, Uploads)>,
+    std::sync::atomic::AtomicBool,
+);
 
 /// The files of a request that arrived, by their `tmp_name`: slices of its
 /// body, as no file is written.
@@ -220,6 +224,19 @@ impl Held {
     pub(crate) fn set(&self, (superglobals, uploads): (Superglobals, Uploads)) {
         *lock(&self.0) = (Arc::new(superglobals), uploads);
     }
+}
+
+/// Whether the extensions of the page view on `site` keep it out of the
+/// page cache: one read the request's superglobals, which a page may vary
+/// on, or answered true to `donotcachepage`, `DONOTCACHEPAGE` as a filter.
+pub(crate) fn refuse_cache(site: &Site) -> bool {
+    site.running.as_ref().is_some_and(|running| {
+        running
+            .superglobals
+            .1
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || hyscribe_model::hooks::apply_filters("donotcachepage", false, &[])
+    })
 }
 
 /// A request's superglobals and files, a POST's form read as PHP reads it
@@ -1087,6 +1104,7 @@ impl hyscribe_ext::Site for Live {
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {
+        self.7.1.store(true, std::sync::atomic::Ordering::Relaxed);
         lock(&self.7.0).0.clone()
     }
 

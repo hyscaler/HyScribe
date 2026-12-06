@@ -159,3 +159,38 @@ async fn password_reset_links_are_php_s() {
     let report = check_writes(&fixture_database(), golden, setup, action).await;
     report.unwrap();
 }
+
+/// A role change and a deletion show to the next read of the user.
+#[tokio::test(flavor = "multi_thread")]
+async fn user_actions_show_to_the_next_read() {
+    use hyscribe_testkit::cache::through;
+    let saves = super::super::tests::Scratch::load().await;
+    let id = saves.user("cached-user").await;
+    let site = &super::super::tests::unread::Unread::default();
+    let caps = async || saves.db.user_meta(id, "wp_capabilities").await.unwrap();
+    let (role, gone) = (
+        format!("new_role=editor&users[]={id}"),
+        format!("users[]={id}&delete_option[{id}]=delete"),
+    );
+    let promote = saves.run(
+        (
+            crate::admin::saves::handler("users", b"promote").unwrap(),
+            site,
+        ),
+        (&role, ""),
+    );
+    // A role is never cached (ADR 0026), so each read goes to the database.
+    let on = hyscribe_testkit::cache::on(&saves.db).await;
+    let hits = saves.db.cache_stats().hits;
+    let was = caps().await;
+    promote.await;
+    let now = caps().await;
+    assert_eq!(saves.db.cache_stats().hits, hits);
+    drop(on);
+    assert_ne!(was, now);
+    assert!(now.is_some_and(|caps| caps.windows(6).any(|w| w == b"editor")));
+    let user = async || saves.db.user(id).await.unwrap().is_some();
+    let delete = crate::admin::saves::handler("users", b"dodelete").unwrap();
+    let deleted = saves.run((delete, site), ("", &gone));
+    assert_eq!(through(&saves.db, user, deleted).await, (true, false));
+}

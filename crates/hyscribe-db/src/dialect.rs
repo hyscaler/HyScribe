@@ -151,7 +151,7 @@ pub(crate) async fn last_save_wins(conn: &mut Connection) -> Result<(), sqlx::Er
 pub(crate) async fn read_committed(conn: &mut Connection) -> Result<(), sqlx::Error> {
     let logged = "SELECT @@log_bin = 0 OR @@binlog_format <> 'STATEMENT'";
     let allowed = sqlx::query(logged).fetch_one(&mut *conn).await;
-    match allowed.and_then(|row| crate::integer::<i64, _>(&row, 0)) {
+    match allowed.and_then(|row| crate::integer::<i64>(&crate::record::Record::of(&row), 0)) {
         Ok(1) => conn
             .execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
             .await

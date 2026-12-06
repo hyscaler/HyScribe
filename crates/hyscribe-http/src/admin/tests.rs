@@ -1368,6 +1368,11 @@ async fn the_site_health_status_tab() {
     assert!(!page.contains("Outdated SQL server"));
     let info = page_of(get(&site, "/hs-admin/site-health?tab=debug", host, &cookies).await).await;
     assert!(info.contains("\"direct\":[]"));
+    // The object cache's rows come from the site's own cache.
+    let ttl = site.db.cache_stats().ttl.as_secs();
+    let row = "Object cache time to live (OBJECT_CACHE_TTL)</th><td>";
+    assert!(info.contains(&format!("{row}{ttl} seconds")), "{ttl}");
+    assert!(ttl > 0);
     let mut gone = Arc::try_unwrap(site).ok().unwrap();
     gone.options.insert("template".into(), b"gone".to_vec());
     let response = get(&Arc::new(gone), path, host, &cookies).await;
@@ -3039,6 +3044,31 @@ async fn the_site_health_info_tab() {
     }
 }
 
+/// The info tab's HyScribe section shows the page cache the site runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_site_health_info_tab_shows_the_page_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, cookies) = logged_in("wordpress", dir.path()).await;
+    let site = Arc::try_unwrap(crate::tests::oracle_site().await).unwrap();
+    let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+    let site = salted(site.with_install(oracle_install())).with_sessions(sessions);
+    let on = hyscribe_config::PageCache {
+        on: true,
+        ttl: 600,
+        max_size: 1 << 20,
+    };
+    let site = Arc::new(
+        site.with_page_cache_in(&dir.path().join("cache"), on)
+            .unwrap(),
+    );
+    let path = "/hs-admin/site-health?tab=debug";
+    let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
+    assert!(
+        page.contains("Page cache time to live (PAGE_CACHE_TTL)"),
+        "{page}"
+    );
+}
+
 mod clean_urls;
 mod comment_saves;
 mod folder;
@@ -3193,4 +3223,61 @@ async fn the_site_health_checks_answer_over_ajax() {
     }
     let bad = format!("action=health-check-site-status-result&_wpnonce={result}&counts=%FF");
     assert_eq!(ajax(bad).await.0, StatusCode::NOT_IMPLEMENTED);
+}
+
+/// The posts list reads its posts' meta, terms and held comments with the
+/// list, and answers what a read of each post answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_posts_list_reads_its_posts_at_once() {
+    let mut config = crate::tests::fixture_config();
+    config.name = "wordpress_ttd".into();
+    let db = hyscribe_db::Db::connect(&config)
+        .await
+        .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+    let site = Arc::new(Site::load(db, None, None).await.unwrap());
+    let handle = Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let reads = LoginReads::new(&site, handle, now());
+        let admin = Admin::new(&reads, &site, hyscribe_model::User::default());
+        let query = PostQuery {
+            post_types: vec!["post".into(), "page".into()],
+            limit: 500,
+            ..PostQuery::default()
+        };
+        let (posts, _) = PostsSite::list_posts(&admin, &query);
+        assert!(posts.iter().any(|post| post.id == 155));
+        let listed = site.waits.load(std::sync::atomic::Ordering::Relaxed);
+        let mut authors = std::collections::BTreeSet::new();
+        let mut answers = Vec::new();
+        for post in &posts {
+            authors.insert(post.author);
+            answers.push((
+                PostsSite::pending_comments(&admin, post),
+                PostsSite::meta(&admin, post, "_thumbnail_id"),
+                PostsSite::post_terms(&admin, post, "post_tag"),
+                PostsSite::userdata(&admin, post.author),
+            ));
+            assert_eq!(
+                CapabilityData::post(&admin, post.id).map(|p| p.id),
+                Some(post.id)
+            );
+        }
+        // One read for each author, none for the posts.
+        assert_eq!(
+            site.waits.load(std::sync::atomic::Ordering::Relaxed),
+            listed + authors.len() as u32
+        );
+        for (post, answer) in posts.iter().zip(answers) {
+            let db = &site.db;
+            let one = (
+                reads.reads.wait(db.pending_comments(post.id)),
+                reads.reads.wait(db.post_meta(post.id, "_thumbnail_id")),
+                reads.reads.wait(db.post_terms(post.id, "post_tag")),
+                reads.reads.wait(db.user(post.author)),
+            );
+            assert_eq!(answer, one, "post {}", post.id);
+        }
+    })
+    .await
+    .unwrap();
 }

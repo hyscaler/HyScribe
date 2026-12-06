@@ -5,7 +5,7 @@
 //! the `wp_robots` filter. The generator names HyScribe, and the RSD tag is
 //! left out while XML-RPC is off.
 
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw, strip_tags, wp_strip_all_tags};
 use hyscribe_model::Term;
@@ -587,6 +587,25 @@ impl Theme {
     /// `wp_print_font_faces()` `with_theme` (not for a missing child), then
     /// `wp_print_font_faces_from_style_variations()`, as the admin prints.
     pub fn admin_font_faces(&self, siteurl: &str, with_theme: bool) -> Vec<u8> {
+        let mut known = self
+            .admin_fonts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, css)) = known
+            .iter()
+            .find(|(url, with, _)| url == siteurl && *with == with_theme)
+        {
+            return css.clone();
+        }
+        let css = self.build_admin_font_faces(siteurl, with_theme);
+        if known.len() >= 4 {
+            known.clear();
+        }
+        known.push((siteurl.to_owned(), with_theme, css.clone()));
+        css
+    }
+
+    fn build_admin_font_faces(&self, siteurl: &str, with_theme: bool) -> Vec<u8> {
         let theme_uri = |path: &str| self.file_uri(siteurl, path);
         let families = self.global.setting(&["typography", "fontFamilies"]);
         let mut out = if with_theme {
@@ -595,7 +614,7 @@ impl Theme {
             Vec::new()
         };
         let mut fonts = Vec::new();
-        for variation in crate::theme::style_variations(self) {
+        for variation in self.raw_variations() {
             let families = variation
                 .get_str("settings")
                 .and_then(|v| v.get_str("typography"))
@@ -1162,6 +1181,14 @@ fn script_text(js: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(js.len());
     let mut at = 0;
     while let Some(&b) = js.get(at) {
+        if b != b'<' {
+            // The text up to the next `<` goes out as it is.
+            let rest = js.get(at..).unwrap_or_default();
+            let run = rest.iter().position(|&c| c == b'<').unwrap_or(rest.len());
+            out.extend_from_slice(rest.get(..run).unwrap_or_default());
+            at += run;
+            continue;
+        }
         let name = at + 1 + usize::from(js.get(at + 1) == Some(&b'/'));
         let named = js
             .get(name..name + 6)
@@ -1169,7 +1196,7 @@ fn script_text(js: &[u8]) -> Vec<u8> {
         let ended = js
             .get(name + 6)
             .is_some_and(|c| b" \t\x0c\r\n/>".contains(c));
-        if b == b'<' && named && ended {
+        if named && ended {
             out.extend_from_slice(js.get(at..name).unwrap_or_default());
             let s = if js.get(name) == Some(&b's') {
                 "\\u0073"

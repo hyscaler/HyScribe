@@ -385,3 +385,20 @@ async fn password_reset_links_are_php_s() {
     let report = check_writes(&fixture_database(), golden, setup, action).await;
     report.unwrap();
 }
+
+/// Edit User shows to the next read of the user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_save_shows_to_the_next_read() {
+    let saves = super::super::tests::Scratch::load().await;
+    let name = async || saves.db.user(1).await.unwrap().unwrap().display_name;
+    let post = "action=update&user_id=1&email=admin%40default-install.test\
+        &nickname=admin&display_name=Renamed&pass1=&pass2=";
+    let handler = crate::admin::saves::handler("user-edit", b"update").unwrap();
+    let site = Unread::default();
+    let save = saves.run((handler, &site), ("", post));
+    let (was, now) = hyscribe_testkit::cache::through(&saves.db, name, save).await;
+    assert_eq!(
+        (was.as_slice(), now.as_slice()),
+        (&b"admin"[..], &b"Renamed"[..])
+    );
+}

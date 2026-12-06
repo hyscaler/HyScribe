@@ -201,7 +201,7 @@ impl Runtime {
         cache: &mut Cache,
         key: &str,
         now: Option<Version>,
-        find: impl FnOnce() -> Option<Installed>,
+        find: &dyn Fn() -> Option<Installed>,
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let cached = cache.loaded.get(key);
         match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
@@ -268,9 +268,8 @@ impl Runtime {
     fn plugin(&self, cache: &mut Cache, file: &str) -> (Option<Arc<Extension>>, Option<Report>) {
         let (folder, unclaimed) = self.claimed(file);
         let now = folder.map_or(unclaimed, |folder| version(&folder));
-        self.active(cache, file, Some(now), || {
-            installed::find(&self.plugins, file)
-        })
+        let find = || installed::find(&self.plugins, file);
+        self.active(cache, file, Some(now), &find)
     }
 
     /// The active theme's component, with its parent installed beside it
@@ -288,7 +287,7 @@ impl Runtime {
             now
         });
         let find = || installed::theme(&self.themes, stylesheet, template);
-        self.active(cache, &format!("{stylesheet}:{template}"), now, find)
+        self.active(cache, &format!("{stylesheet}:{template}"), now, &find)
     }
 
     /// The extensions active in a request, the plugin files `files` names

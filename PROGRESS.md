@@ -251,6 +251,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-05 (ADR 0026 amendment): the object cache keeps the autoloaded options without secret and role rows, read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing.
+
 Done 2026-12-03 (issue #3): the comment form for a logged in user as PHP's `comment_form()` prints it (the logged in note, no visitor fields, the form where registration is required), matched against PHP for a visitor and each role on Twenty Twenty-Five and Twenty Twenty-One (`reference/comment-form/golden.sh`, 42 cases).
 
 Done 2026-12-05: the Edit link of `core/comment-edit-link` for those who may edit the comment, and the comment form built from its arguments with WordPress's `comment_form` hooks offered to extensions, each matched against PHP (`reference/comment-edit-link/golden.sh`, `reference/plugins/comment-form-golden.sh`); approving a comment without a referer returns to the post's comments as `comment.php` does.

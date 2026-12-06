@@ -160,7 +160,7 @@ async fn the_next_load_leaves_other_sites_alone() {
     let site = Arc::try_unwrap(site).ok().unwrap();
     let switched = |site: &crate::Site, value: &str| {
         let mut options = site.options.clone();
-        options.insert("theme_switched".into(), value.as_bytes().to_vec());
+        Arc::make_mut(&mut options).insert("theme_switched".into(), value.as_bytes().to_vec());
         options
     };
     for value in ["", "0"] {
@@ -175,9 +175,7 @@ async fn the_next_load_leaves_other_sites_alone() {
     // Another theme than the embedded ones.
     let mut foreign = site.reloaded().await.unwrap();
     foreign.options = switched(&site, "twentytwentyfour");
-    foreign
-        .options
-        .insert("stylesheet".into(), b"gone".to_vec());
+    Arc::make_mut(&mut foreign.options).insert("stylesheet".into(), b"gone".to_vec());
     let foreign = crate::admin::saves::themes::checked(foreign).await;
     assert_eq!(
         foreign.options.get("theme_switched").unwrap(),

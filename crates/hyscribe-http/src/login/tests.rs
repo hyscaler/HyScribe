@@ -516,8 +516,7 @@ async fn shadow_mode_shows_the_screen_but_logs_nobody_in() {
 #[tokio::test(flavor = "multi_thread")]
 async fn registration_and_user_requests_are_read() {
     let mut site = Arc::try_unwrap(login_site(None).await).unwrap();
-    site.options
-        .insert("users_can_register".into(), b"1".to_vec());
+    Arc::make_mut(&mut site.options).insert("users_can_register".into(), b"1".to_vec());
     let site = Arc::new(site);
     let reply = send(&site, "GET", "/hs-login?action=register", "", "").await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -798,10 +797,9 @@ async fn logged_in_users_go_where_they_may() {
     .unwrap();
     // Under pretty permalinks the REST root is `wp-json`.
     let mut pretty = Arc::try_unwrap(login_site(None).await).unwrap();
-    pretty
-        .options
+    Arc::make_mut(&mut pretty.options)
         .insert("permalink_structure".into(), b"/%postname%/".to_vec());
-    pretty.options.insert("WPLANG".into(), b"de_DE".to_vec());
+    Arc::make_mut(&mut pretty.options).insert("WPLANG".into(), b"de_DE".to_vec());
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
         let reads = LoginReads::new(&pretty, handle, 1_900_000_000);
@@ -1075,7 +1073,7 @@ async fn the_request_and_the_site_shape_the_screens() {
     let page = send(&site, "GET", "/hs-login?user_id=7x", "", "").await;
     assert!(page.body.contains("\"user_id\":\"7\""));
     let mut private = Arc::try_unwrap(login_site(None).await).unwrap();
-    private.options.insert("blog_public".into(), b"0".to_vec());
+    Arc::make_mut(&mut private.options).insert("blog_public".into(), b"0".to_vec());
     let private = Arc::new(private);
     let page = send(&private, "GET", "/hs-login", "", "").await;
     assert!(

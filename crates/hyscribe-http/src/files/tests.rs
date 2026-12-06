@@ -186,7 +186,7 @@ const JQUERY: &str = "/wp-includes/js/jquery/jquery.min.js";
 async fn blog() -> Arc<Site> {
     let mut site = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
     let address = b"http://example.test/blog".to_vec();
-    site.options.insert("siteurl".into(), address);
+    Arc::make_mut(&mut site.options).insert("siteurl".into(), address);
     Arc::new(site)
 }
 

@@ -237,8 +237,12 @@ fn remove(crons: &mut Crons, at: Option<i64>, hook: &str, key: &Key) -> bool {
 
 /// `_get_cron_array()`.
 async fn _get_cron_array(write: &mut Write<'_>) -> Result<Crons> {
-    let stored = write.option_value("cron").await?.unwrap_or_default();
-    let Some(Value::Array(mut crons)) = unserialize(&stored) else {
+    crons_of(&write.option_value("cron").await?.unwrap_or_default())
+}
+
+/// The events of the stored `cron` option, as `_get_cron_array()` reads it.
+fn crons_of(stored: &[u8]) -> Result<Crons> {
+    let Some(Value::Array(mut crons)) = unserialize(stored) else {
         return Ok(Vec::new());
     };
     let version = name("version");
@@ -262,12 +266,16 @@ pub async fn wp_next_scheduled(
     hook: &str,
     args: &Value,
 ) -> Result<Option<i64>> {
+    Ok(next_scheduled(&_get_cron_array(write).await?, hook, args))
+}
+
+/// [`wp_next_scheduled`] in `crons`.
+fn next_scheduled(crons: &Crons, hook: &str, args: &Value) -> Option<i64> {
     let key = key(args);
-    let crons = _get_cron_array(write).await?;
     let next = crons.iter().find(|(_, cron)| has_value(cron, hook, &key));
     // `! $next`: a timestamp of 0 is none.
     let next = next.map(|(stamp, _)| Value::String(stamp.to_php_string()).to_int());
-    Ok(next.filter(|&at| at != 0))
+    next.filter(|&at| at != 0)
 }
 
 /// `wp_schedule_single_event( $at, $hook, $args )` at `now`.
@@ -334,15 +342,28 @@ pub(crate) async fn schedule_unless_scheduled(
 /// and `wp_schedule_personal_data_cleanup_requests()`), then those
 /// `wp-admin/admin.php` schedules once the user is logged in.
 pub async fn schedule_admin_events(write: &mut Write<'_>, now: i64) -> Result<()> {
-    for (recurrence, job) in [
-        ("hourly", Job::DeleteOldExportFiles),
-        ("daily", Job::CleanupRequests),
-        ("daily", Job::ScheduledDelete),
-        ("daily", Job::DeleteExpiredTransients),
-    ] {
+    for (recurrence, job) in ADMIN_EVENTS {
         schedule_unless_scheduled(write, now, recurrence, job.hook()).await?;
     }
     Ok(())
+}
+
+/// What [`schedule_admin_events`] schedules, with each event's recurrence.
+const ADMIN_EVENTS: [(&str, Job); 4] = [
+    ("hourly", Job::DeleteOldExportFiles),
+    ("daily", Job::CleanupRequests),
+    ("daily", Job::ScheduledDelete),
+    ("daily", Job::DeleteExpiredTransients),
+];
+
+/// Whether [`schedule_admin_events`] would write nothing over the stored
+/// `cron` option: every event is there, or PHP's upgrade is not ported.
+pub fn admin_events_scheduled(stored: &[u8]) -> bool {
+    let none = Value::Array(Vec::new());
+    crons_of(stored).map_or(true, |crons| {
+        let scheduled = |(_, job): &(&str, Job)| next_scheduled(&crons, job.hook(), &none);
+        ADMIN_EVENTS.iter().all(|event| scheduled(event).is_some())
+    })
 }
 
 /// `wp_unschedule_event( $at, $hook, $args )`: false for a timestamp

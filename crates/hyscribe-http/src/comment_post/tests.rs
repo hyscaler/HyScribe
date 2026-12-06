@@ -209,8 +209,7 @@ async fn posts_answer_and_write_as_php() {
     let mut pretty = salted(Arc::into_inner(crate::tests::oracle_site().await).unwrap());
     // The site reads its options once, so a case that sets the permalink
     // structure is served by a site that has it set.
-    pretty
-        .options
+    Arc::make_mut(&mut pretty.options)
         .insert("permalink_structure".into(), b"/%postname%/".to_vec());
     pretty.build_rewriter();
     let mut failures = Vec::new();
@@ -488,7 +487,7 @@ async fn a_failed_read_is_the_database_error_page() {
     let dir = tempfile::tempdir().unwrap();
     let site = Arc::new(Site {
         db,
-        options: std::collections::HashMap::new(),
+        options: Arc::default(),
         home: String::new(),
         theme: Arc::new(hyscribe_render::theme::twentytwentyfive()),
         classic_styled: Arc::default(),
@@ -503,6 +502,7 @@ async fn a_failed_read_is_the_database_error_page() {
         sessions: Some(Arc::new(hyscribe_auth::sessions::Sessions::new(dir.path()))),
         writer: writer.unwrap().map(Arc::new),
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,

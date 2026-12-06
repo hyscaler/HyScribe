@@ -52,6 +52,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - RUSTSEC-2026-0648 (a list of a type with no size on the host is lifted without charging hostcall fuel) does not reach HyScribe: no type in the SDK's WIT lifts to a zero sized Rust type (its variants all have two or more cases or a payload, and enums are not affected), so every list a guest passes to the host or returns was already charged hostcall fuel; the async and garbage collection advisories need wasmtime features the host leaves off (ADR 0022)
 - The new crates are covered by the Bytecode Alliance's imported audits of its own releases; no exemption is added
 
+## 2026-12-05: Object cache: options and cron
+
+- Object cache: the autoloaded options are kept without secret and role rows, which are read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing (ADR 0026 amendment).
+
 ## 2026-12-04: A declared "GPLv2 or later" is enough to port
 
 - A plugin or theme whose readme or header declares "GPLv2 or later" is treated as GPL-2.0-or-later and may be ported, even when a notice in its code names version 2 alone; code that is GPL-2.0-only by every statement it makes is still not ported (ADR 0004 amendment)

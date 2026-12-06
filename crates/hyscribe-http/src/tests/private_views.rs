@@ -64,7 +64,9 @@ pub(crate) async fn site(
     let mut site = Site::load(conn, oracle.clone(), oracle).await.unwrap();
     for (name, value) in options.split('&').filter_map(|pair| pair.split_once('=')) {
         let value = hyscribe_phpser::urldecode(value.as_bytes());
-        site.options.insert(name.into(), value);
+        // An option asked for wins over the oracle's address constants.
+        site.urls.retain(|(url, _)| *url != name);
+        Arc::make_mut(&mut site.options).insert(name.into(), value);
     }
     site.hooks = Arc::new(NoFallback);
     site.build_rewriter();

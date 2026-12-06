@@ -964,7 +964,7 @@ async fn the_site_editor_s_redirects_and_refusals() {
 #[tokio::test(flavor = "multi_thread")]
 async fn site_health_refuses_before_it_checks_the_theme() {
     let mut site = Arc::try_unwrap(oracle_site().await).ok().unwrap();
-    site.options.insert("template".into(), b"gone".to_vec());
+    Arc::make_mut(&mut site.options).insert("template".into(), b"gone".to_vec());
     let site = Arc::new(site);
     let handle = Handle::current();
     let response = tokio::task::spawn_blocking(move || {
@@ -1284,7 +1284,7 @@ async fn a_missing_theme_is_php_s() {
     assert_eq!(with_values(&php("g9broken"), &page), page);
     let mut gone = Arc::try_unwrap(site).ok().unwrap();
     for name in ["stylesheet", "template"] {
-        gone.options.insert(name.into(), b"gone".to_vec());
+        Arc::make_mut(&mut gone.options).insert(name.into(), b"gone".to_vec());
     }
     let gone = Arc::new(gone);
     let page = page_of(get(&gone, "/hs-admin/themes", host, &cookies).await).await;
@@ -1293,9 +1293,8 @@ async fn a_missing_theme_is_php_s() {
     assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
     // A missing child of the bundled theme, with its parent's fonts.
     let mut kid = Arc::try_unwrap(gone).ok().unwrap();
-    kid.options.insert("stylesheet".into(), b"kid".to_vec());
-    kid.options
-        .insert("template".into(), b"twentytwentyfive".to_vec());
+    Arc::make_mut(&mut kid.options).insert("stylesheet".into(), b"kid".to_vec());
+    Arc::make_mut(&mut kid.options).insert("template".into(), b"twentytwentyfive".to_vec());
     let kid = Arc::new(kid);
     let page = page_of(get(&kid, "/hs-admin/themes", host, &cookies).await).await;
     assert_eq!(with_values(&php("j9child"), &page), page);
@@ -1320,7 +1319,7 @@ async fn the_plugins_screen_is_php_s() {
     assert!(page.contains("<code>hyscribe/plugins/</code> directory"));
     // An option PHP would repair by writing is not ported.
     let mut odd = Arc::try_unwrap(site).ok().unwrap();
-    odd.options.insert("active_plugins".into(), b"abc".to_vec());
+    Arc::make_mut(&mut odd.options).insert("active_plugins".into(), b"abc".to_vec());
     let response = get(
         &Arc::new(odd),
         "/hs-admin/plugins",
@@ -1374,7 +1373,7 @@ async fn the_site_health_status_tab() {
     assert!(info.contains(&format!("{row}{ttl} seconds")), "{ttl}");
     assert!(ttl > 0);
     let mut gone = Arc::try_unwrap(site).ok().unwrap();
-    gone.options.insert("template".into(), b"gone".to_vec());
+    Arc::make_mut(&mut gone.options).insert("template".into(), b"gone".to_vec());
     let response = get(&Arc::new(gone), path, host, &cookies).await;
     assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
 }
@@ -1420,7 +1419,7 @@ async fn comment_links_name_their_page() {
     let (site, cookies) = logged_in("wordpress", dir.path()).await;
     let mut paged = Arc::try_unwrap(site).ok().unwrap();
     for name in ["page_comments", "comments_per_page"] {
-        paged.options.insert(name.into(), b"1".to_vec());
+        Arc::make_mut(&mut paged.options).insert(name.into(), b"1".to_vec());
     }
     let paged = Arc::new(paged);
     let host = "127.0.0.1:8081";
@@ -1487,9 +1486,8 @@ async fn settings_not_ported() {
         .await
         .unwrap();
     let mut site = Site::load(db, None, None).await.unwrap();
-    site.options.insert("site_icon".into(), b"5".to_vec());
-    site.options
-        .insert("show_on_front".into(), b"page".to_vec());
+    Arc::make_mut(&mut site.options).insert("site_icon".into(), b"5".to_vec());
+    Arc::make_mut(&mut site.options).insert("show_on_front".into(), b"page".to_vec());
     let site = Arc::new(site);
     for path in ["/hs-admin/options-general", "/hs-admin/options-reading"] {
         let site = Arc::clone(&site);
@@ -1564,8 +1562,7 @@ async fn settings_after_a_save() {
     let (site, cookies) = logged_in("wordpress", dir.path()).await;
     let mut site = Arc::try_unwrap(site).ok().unwrap();
     let kept = b"a:1:{i:0;a:4:{s:7:\"setting\";s:7:\"general\";s:4:\"code\";s:16:\"settings_updated\";s:7:\"message\";s:15:\"Settings saved.\";s:4:\"type\";s:7:\"success\";}}";
-    site.options
-        .insert("_transient_settings_errors".into(), kept.to_vec());
+    Arc::make_mut(&mut site.options).insert("_transient_settings_errors".into(), kept.to_vec());
     let site = Arc::new(site);
     for (query, notice) in [
         ("?settings-updated=true", Some(true)),
@@ -1707,10 +1704,8 @@ async fn the_user_s_data() {
         }
     };
     let mut terms = site("wordpress_terms").await;
-    terms.options.insert("_transient_x".into(), b"v".to_vec());
-    terms
-        .options
-        .insert("can_compress_scripts".into(), b"1".to_vec());
+    Arc::make_mut(&mut terms.options).insert("_transient_x".into(), b"v".to_vec());
+    Arc::make_mut(&mut terms.options).insert("can_compress_scripts".into(), b"1".to_vec());
     let ttd = site("wordpress_ttd").await;
     let handle = Handle::current();
     tokio::task::spawn_blocking(move || {
@@ -2297,7 +2292,7 @@ async fn the_site_icon_is_read_from_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let (site, cookies) = logged_in("wordpress_ttd", dir.path()).await;
     let mut icon = Arc::try_unwrap(site).ok().unwrap();
-    icon.options.insert("site_icon".into(), b"611".to_vec());
+    Arc::make_mut(&mut icon.options).insert("site_icon".into(), b"611".to_vec());
     let icon = Arc::new(icon);
     let uploads = "http://127.0.0.1:8081/wp-content/uploads/";
     let page = page_of(get(&icon, "/hs-admin/tools", "127.0.0.1:8081", &cookies).await).await;
@@ -3034,13 +3029,12 @@ async fn the_site_health_info_tab() {
     assert!(page.contains("<tr><th scope=\"row\">Mode</th><td>Primary</td></tr>"));
     let mut gone = Arc::try_unwrap(site).ok().unwrap();
     for name in ["stylesheet", "template"] {
-        gone.options.insert(name.into(), b"gone".to_vec());
+        Arc::make_mut(&mut gone.options).insert(name.into(), b"gone".to_vec());
         let site = Arc::new(gone);
         let response = get(&site, path, host, &cookies).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{name}");
         gone = Arc::try_unwrap(site).ok().unwrap();
-        gone.options
-            .insert("stylesheet".into(), b"twentytwentyfive".to_vec());
+        Arc::make_mut(&mut gone.options).insert("stylesheet".into(), b"twentytwentyfive".to_vec());
     }
 }
 

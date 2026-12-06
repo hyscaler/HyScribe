@@ -47,7 +47,7 @@ async fn ttd_site(pretty: bool, dir: &std::path::Path) -> Arc<Site> {
 fn on(site: Arc<Site>, pretty: bool, dir: &std::path::Path) -> Arc<Site> {
     let mut site = Arc::into_inner(site).unwrap();
     if pretty {
-        site.options
+        Arc::make_mut(&mut site.options)
             .insert("permalink_structure".into(), b"/%postname%/".to_vec());
         site.build_rewriter();
     }

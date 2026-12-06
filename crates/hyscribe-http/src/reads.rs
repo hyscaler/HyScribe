@@ -261,8 +261,9 @@ impl RenderSite for Reads<'_> {
     }
 
     fn option(&self, name: &str) -> Option<Vec<u8>> {
-        match self.site.options.get(name) {
-            Some(value) => Some(value.clone()),
+        let stored = self.site.options.get(name).map(Vec::as_slice);
+        match self.site.url(name).or(stored) {
+            Some(value) => Some(value.to_vec()),
             None => self.memo(&self.options, name.to_string(), || {
                 self.wait(self.site.db.option(name))
             }),

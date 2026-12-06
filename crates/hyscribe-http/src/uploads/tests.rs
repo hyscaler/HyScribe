@@ -127,7 +127,8 @@ async fn site_with(options: &[(&str, &[u8])]) -> Site {
     let site = crate::tests::oracle_site().await;
     let mut site = Arc::into_inner(site).unwrap();
     for (name, value) in options {
-        site.options.insert((*name).into(), value.to_vec());
+        site.urls.retain(|(url, _)| url != name);
+        Arc::make_mut(&mut site.options).insert((*name).into(), value.to_vec());
     }
     site
 }

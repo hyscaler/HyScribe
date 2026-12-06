@@ -201,7 +201,9 @@ async fn configured_addresses_replace_their_options() {
     )
     .await
     .unwrap();
-    assert_eq!(site.options["home"], b"http://home.test");
+    assert_eq!(site.raw_option("home"), b"http://home.test");
+    assert_eq!(site.raw_option("siteurl"), b"http://site.test/wp");
+    assert_eq!(site.option("home"), "http://home.test");
     assert_eq!(site.home, "http://home.test");
     let reply = request(&Arc::new(site), "GET", "/?p=1&replytocom=1").await;
     assert!(
@@ -228,7 +230,7 @@ async fn configured_addresses_replace_their_options() {
 async fn the_tagline_joins_the_home_title() {
     let db = Db::connect(&fixture_config()).await.unwrap();
     let mut site = Site::load(db, None, None).await.unwrap();
-    site.options
+    Arc::make_mut(&mut site.options)
         .insert("blogdescription".into(), b"Just <another> site".to_vec());
     let reply = request(&Arc::new(site), "GET", "/").await;
     assert_eq!(
@@ -246,10 +248,10 @@ async fn database_errors_show_no_details() {
     let site = Arc::new(Site {
         db,
         // Sitemaps on, so their queries run.
-        options: HashMap::from([
+        options: Arc::new(HashMap::from([
             ("blog_public".into(), b"1".to_vec()),
             ("show_on_front".into(), b"posts".to_vec()),
-        ]),
+        ])),
         home: String::new(),
         theme: Arc::new(hyscribe_render::theme::twentytwentyfive()),
         classic_styled: Arc::default(),
@@ -264,6 +266,7 @@ async fn database_errors_show_no_details() {
         sessions: None,
         writer: None,
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,
@@ -1026,8 +1029,8 @@ async fn static_paths_keep_their_urls() {
 async fn the_front_page_links_to_home() {
     let base = fixture_site(Some("http://example.test")).await;
     let mut options = base.options.clone();
-    options.insert("show_on_front".into(), b"page".to_vec());
-    options.insert("page_on_front".into(), b"2".to_vec());
+    Arc::make_mut(&mut options).insert("show_on_front".into(), b"page".to_vec());
+    Arc::make_mut(&mut options).insert("page_on_front".into(), b"2".to_vec());
     let site = Arc::new(Site {
         db: base.db.clone(),
         options,
@@ -1045,6 +1048,7 @@ async fn the_front_page_links_to_home() {
         sessions: None,
         writer: None,
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,
@@ -1224,7 +1228,7 @@ async fn failed_reads_answer_defaults() {
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
     let site = Arc::new(Site {
         db: Db::connect(&config).await.unwrap(),
-        options: HashMap::new(),
+        options: Arc::default(),
         home: String::new(),
         theme: Arc::new(hyscribe_render::theme::twentytwentyfive()),
         classic_styled: Arc::default(),
@@ -1239,6 +1243,7 @@ async fn failed_reads_answer_defaults() {
         sessions: None,
         writer: None,
         defined: Vec::new(),
+        urls: Vec::new(),
         public_users: true,
         author_archives: false,
         proxies: None,
@@ -1917,9 +1922,8 @@ async fn loaders_match_php() {
 #[tokio::test]
 async fn the_front_page_links_to_the_home_page() {
     let mut site = Arc::into_inner(oracle_site().await).unwrap();
-    site.options
-        .insert("show_on_front".into(), b"page".to_vec());
-    site.options.insert("page_on_front".into(), b"2".to_vec());
+    Arc::make_mut(&mut site.options).insert("show_on_front".into(), b"page".to_vec());
+    Arc::make_mut(&mut site.options).insert("page_on_front".into(), b"2".to_vec());
     let reply = request(&Arc::new(site), "GET", "/?tb=1&page_id=2").await;
     assert_eq!(reply.headers["location"], "http://127.0.0.1:8081/");
     let links: Vec<_> = reply.headers.get_all("link").iter().collect();
@@ -2133,8 +2137,7 @@ async fn pretty_canonical_redirects() {
     let mut terms = Site::load(Db::connect(&config).await.unwrap(), None, None)
         .await
         .unwrap();
-    terms
-        .options
+    Arc::make_mut(&mut terms.options)
         .insert("permalink_structure".into(), b"/%postname%/".to_vec());
     terms.build_rewriter();
     let terms = Arc::new(terms);
@@ -2226,7 +2229,7 @@ async fn the_page_on_the_front_takes_the_home_title() {
         ("page_on_front", "2"),
         ("blogdescription", "Tag"),
     ] {
-        site.options.insert(name.into(), value.as_bytes().to_vec());
+        Arc::make_mut(&mut site.options).insert(name.into(), value.as_bytes().to_vec());
     }
     let site = Arc::new(site);
     let reply = request(&site, "GET", "/").await;
@@ -2238,7 +2241,7 @@ async fn the_page_on_the_front_takes_the_home_title() {
     );
     // No page to show: the posts are the home page.
     let mut site = Arc::into_inner(site).unwrap();
-    site.options.insert("page_on_front".into(), b"0".to_vec());
+    Arc::make_mut(&mut site.options).insert("page_on_front".into(), b"0".to_vec());
     let reply = request(&Arc::new(site), "GET", "/").await;
     assert!(reply.body.contains("Hello world!"));
 }
@@ -2272,7 +2275,7 @@ async fn a_missing_page_for_posts_lists_the_posts() {
             ("page_for_posts", "999"),
             ("permalink_structure", structure),
         ] {
-            site.options.insert(name.into(), value.as_bytes().to_vec());
+            Arc::make_mut(&mut site.options).insert(name.into(), value.as_bytes().to_vec());
         }
         site.build_rewriter();
         let reply = request(&Arc::new(site), "GET", "/?page_id=999").await;
@@ -2308,7 +2311,7 @@ async fn links_name_the_default_category() {
     };
     let db = Db::connect(&config).await.unwrap();
     let mut site = Site::load(db, None, None).await.unwrap();
-    site.options.insert(
+    Arc::make_mut(&mut site.options).insert(
         "permalink_structure".into(),
         b"/%category%/%postname%/".to_vec(),
     );
@@ -2329,8 +2332,7 @@ async fn week_archives_follow_the_start_of_the_week() {
     let golden = include_str!("../../hyscribe-render/tests/golden/weeks.tsv");
     for day in ["0", "3"] {
         let mut site = Arc::into_inner(oracle_site().await).unwrap();
-        site.options
-            .insert("start_of_week".into(), day.as_bytes().to_vec());
+        Arc::make_mut(&mut site.options).insert("start_of_week".into(), day.as_bytes().to_vec());
         let lines: Vec<&str> = golden
             .lines()
             .filter_map(|line| line.strip_prefix(&format!("{day}\t")))
@@ -2344,7 +2346,7 @@ async fn week_archives_follow_the_start_of_the_week() {
 #[tokio::test]
 async fn paged_pages_match_php() {
     let mut site = Arc::into_inner(oracle_site().await).unwrap();
-    site.options.insert("posts_per_page".into(), b"1".to_vec());
+    Arc::make_mut(&mut site.options).insert("posts_per_page".into(), b"1".to_vec());
     let golden = include_str!("../../hyscribe-render/tests/golden/paged.tsv");
     assert_pages(&Arc::new(site), golden).await;
     assert_eq!(golden.lines().count(), 6);
@@ -2597,10 +2599,10 @@ async fn sitemaps_and_robots_follow_blog_public() {
         "text/plain; charset=utf-8"
     );
     let mut hidden = Arc::into_inner(site).unwrap();
-    hidden.options.insert("blog_public".into(), b"0".to_vec());
+    Arc::make_mut(&mut hidden.options).insert("blog_public".into(), b"0".to_vec());
     // do_robots() names the admin under the site URL's path.
-    hidden
-        .options
+    hidden.urls.retain(|(name, _)| *name != "siteurl");
+    Arc::make_mut(&mut hidden.options)
         .insert("siteurl".into(), b"http://127.0.0.1:8081/wp".to_vec());
     let hidden = Arc::new(hidden);
     for uri in ["/?sitemap=index", "/?sitemap-stylesheet=index"] {
@@ -2619,10 +2621,8 @@ async fn sitemaps_and_robots_follow_blog_public() {
 #[tokio::test]
 async fn the_home_list_puts_sticky_posts_first() {
     let mut site = fixture_site(None).await;
-    Arc::get_mut(&mut site)
-        .unwrap()
-        .options
-        .insert("sticky_posts".into(), b"a:1:{i:0;i:1;}".to_vec());
+    let options = &mut Arc::get_mut(&mut site).unwrap().options;
+    Arc::make_mut(options).insert("sticky_posts".into(), b"a:1:{i:0;i:1;}".to_vec());
     let sticky = async |pairs: &[(&str, &str)], feed| {
         let query = pairs
             .iter()
@@ -2929,7 +2929,7 @@ fn visitors_see_published_posts_of_the_types_served() {
 /// The fixture with a pretty permalink structure.
 async fn pretty_site(structure: &str, home: Option<&str>) -> Arc<Site> {
     let mut site = Arc::into_inner(fixture_site(home).await).unwrap();
-    site.options
+    Arc::make_mut(&mut site.options)
         .insert("permalink_structure".into(), structure.as_bytes().to_vec());
     site.build_rewriter();
     Arc::new(site)
@@ -3092,7 +3092,7 @@ async fn pretty_pages_match_php() {
                 ("category_base", setup[1]),
                 ("tag_base", setup[2]),
             ] {
-                site.options.insert(name.into(), value.as_bytes().to_vec());
+                Arc::make_mut(&mut site.options).insert(name.into(), value.as_bytes().to_vec());
             }
             let posts = setup.get(4).copied().unwrap_or_default();
             if !setup[3].is_empty() || !posts.is_empty() {
@@ -3101,7 +3101,7 @@ async fn pretty_pages_match_php() {
                     ("page_for_posts", posts),
                     ("show_on_front", "page"),
                 ] {
-                    site.options.insert(name.into(), value.as_bytes().to_vec());
+                    Arc::make_mut(&mut site.options).insert(name.into(), value.as_bytes().to_vec());
                 }
             }
             site.build_rewriter();
@@ -3252,7 +3252,7 @@ async fn assert_listed_pages(
                 if name == "home" {
                     site.home = String::from_utf8(value.clone()).unwrap();
                 }
-                site.options.insert(name.into(), value);
+                Arc::make_mut(&mut site.options).insert(name.into(), value);
             }
             // The theme a `stylesheet` option names, as every request's reload picks it.
             if let Some(stylesheet) = site.options.get("stylesheet") {
@@ -3710,9 +3710,8 @@ async fn folder_pages_match_php() {
         let mut site = Site::load(db, Some(home.into()), Some(home.into()))
             .await
             .unwrap();
-        site.options
-            .insert("show_on_front".into(), b"page".to_vec());
-        site.options.insert("page_on_front".into(), page.into());
+        Arc::make_mut(&mut site.options).insert("show_on_front".into(), b"page".to_vec());
+        Arc::make_mut(&mut site.options).insert("page_on_front".into(), page.into());
         assert_eq!(
             request(&Arc::new(site), "GET", "/blog").await.status,
             status

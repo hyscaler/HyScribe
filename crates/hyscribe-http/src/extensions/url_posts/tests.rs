@@ -52,6 +52,7 @@ async fn urls_are_read_as_the_home_url_is_written() {
     assert_eq!(named(&site, "ftp-x://site.test/hello-world/").await, None);
     // A zero ID argument is no post's: the path is read.
     assert_eq!(named(&site, "http://site.test/hello-world/?p=0").await, Some(1));
+    assert_eq!(named(&site, "http://site.test/?p=7").await, Some(7));
     let site = self::site("http://site.test/blog", &[]).await;
     assert_eq!(named(&site, "/blog/hello-world/").await, Some(1));
 }

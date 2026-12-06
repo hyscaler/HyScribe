@@ -9,6 +9,7 @@
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Maybe, Value, encode, is_empty_string, is_serialized, maybe_unserialize};
 
+use crate::actions::do_action;
 use crate::{Error, now};
 
 mod meta;
@@ -92,6 +93,42 @@ pub async fn get_option(write: &mut Write<'_>, name: &str) -> Result<Value, DbEr
     Ok(stored(&raw))
 }
 
+/// `get_user_option( $option, $user )`: the user's meta under the site's
+/// table prefix, else their meta of that name; `false` for neither, or for
+/// no such user.
+pub async fn get_user_option(
+    write: &mut Write<'_>,
+    user: u64,
+    option: &str,
+) -> Result<Value, DbError> {
+    if write.user(user).await?.is_none() {
+        return Ok(Value::Bool(false));
+    }
+    for key in [format!("{}{option}", write.prefix()), option.to_string()] {
+        let values = get_metadata(write, Meta::User, user, &key).await?;
+        if let Some(value) = values.into_iter().next() {
+            return Ok(value);
+        }
+    }
+    Ok(Value::Bool(false))
+}
+
+/// `update_user_option( $user, $option, $value, $global )`: the meta under
+/// the site's table prefix unless `global`.
+pub async fn update_user_option(
+    write: &mut Write<'_>,
+    user: u64,
+    (option, value): (&str, &Value),
+    global: bool,
+) -> Result<bool, DbError> {
+    let key = match global {
+        true => option.to_string(),
+        false => format!("{}{option}", write.prefix()),
+    };
+    let any = Value::String(Vec::new());
+    update_metadata(write, Meta::User, user, &key, value, &any).await
+}
+
 /// `wp_determine_option_autoload_value()` with the default filter, which
 /// leaves values over 150000 bytes out of autoloading.
 pub(crate) fn autoload_value(serialized: &[u8], autoload: Option<Autoload>) -> &'static str {
@@ -120,6 +157,8 @@ pub async fn add_option(
     let serialized = stored_bytes(value);
     let autoload = autoload_value(&serialized, autoload);
     write.add_option(name, &serialized, autoload).await?;
+    let name = Value::String(name.as_bytes().to_vec());
+    do_action(write, "added_option", vec![name, value.clone()]);
     Ok(true)
 }
 
@@ -157,6 +196,10 @@ pub async fn update_option(
     } else {
         write.update_option_autoload(name, &serialized, new).await?;
     }
+    if changed {
+        let name = Value::String(name.as_bytes().to_vec());
+        do_action(write, "updated_option", vec![name, old, value.clone()]);
+    }
     Ok(changed)
 }
 
@@ -169,6 +212,11 @@ pub async fn delete_option(write: &mut Write<'_>, name: &str) -> Result<bool, Er
         return Ok(false);
     }
     write.delete_option(name).await?;
+    do_action(
+        write,
+        "deleted_option",
+        vec![Value::String(name.as_bytes().to_vec())],
+    );
     Ok(true)
 }
 

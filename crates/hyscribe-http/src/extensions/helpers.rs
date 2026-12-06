@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The text functions an extension's `context` asks the host for anywhere
+//! in a request (SDK 0.8): HyScribe's own ports, so a port does not carry
+//! another copy of them.
+
+use hyscribe_phpser::Value;
+use hyscribe_render::formatting::{sanitize_email, sanitize_text_field};
+use hyscribe_render::kses::{wp_kses_json, wp_kses_post};
+
+use super::UNSERVED;
+use crate::Site;
+
+/// The `context.get` names answered here.
+pub(super) const NAMES: [&str; 5] = [
+    "sanitize_text_field",
+    "sanitize_email",
+    "esc_js",
+    "wp_kses_post",
+    "wp_kses",
+];
+
+/// `name( ...$args )` of [`NAMES`], text in and text out; `wp_kses()` takes
+/// its allowed list as JSON.
+pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &'static str> {
+    let text = match args.first() {
+        Some(Value::String(text)) => text.as_slice(),
+        _ => return Err(UNSERVED),
+    };
+    let upload_host = || hyscribe_render::link::host(site.option("siteurl").as_bytes());
+    Ok(Value::String(match (name, args) {
+        ("sanitize_text_field", [_]) => sanitize_text_field(text),
+        ("sanitize_email", [_]) => sanitize_email(text),
+        ("esc_js", [_]) => {
+            hyscribe_admin::page::esc_js(&String::from_utf8_lossy(text)).into_bytes()
+        }
+        ("wp_kses_post", [_]) => wp_kses_post(text, &upload_host()),
+        ("wp_kses", [_, Value::String(allowed)]) => wp_kses_json(text, allowed, &upload_host()),
+        _ => return Err(UNSERVED),
+    }))
+}
+
+#[cfg(test)]
+mod tests;

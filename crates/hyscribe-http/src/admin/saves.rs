@@ -97,6 +97,12 @@ pub(super) trait Acting: ActionSite {
     fn settle_files(&self, _committed: bool) {}
     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
+    /// The extensions' database accounts, where the site makes them.
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
+    /// Notes that the action made the extension `id`'s account.
+    fn account_made(&self, id: &str);
+    /// The extensions whose accounts the action made, forgotten after.
+    fn made_accounts(&self) -> Vec<String>;
 }
 
 /// An answer once the action's mails were sent: changed only by mails it
@@ -144,6 +150,15 @@ impl Acting for Admin<'_> {
     }
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         self.site.extensions.as_deref()
+    }
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+        self.site.accounts.as_deref()
+    }
+    fn account_made(&self, id: &str) {
+        self.made.borrow_mut().push(id.to_string());
+    }
+    fn made_accounts(&self) -> Vec<String> {
+        std::mem::take(&mut *self.made.borrow_mut())
     }
     fn settle_files(&self, committed: bool) {
         let files = std::mem::take(&mut *self.files.borrow_mut());
@@ -314,6 +329,16 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// Drops the database accounts an action made that it did not keep.
+async fn unmake(site: &dyn Acting) {
+    let made = site.made_accounts();
+    if let Some(accounts) = site.accounts() {
+        for id in made {
+            let _ = accounts.remove(&id).await;
+        }
+    }
+}
+
 /// Runs `handler` as one action in `write`, once begun: committed when
 /// the handler answers, then its mails sent; rolled back, its mails
 /// dropped, when it dies or fails.
@@ -328,11 +353,15 @@ pub(super) async fn act<'w, T: Mailed>(
         Ok(answer) => write.commit().await.map(|()| answer).map_err(Into::into),
         // Nothing the action queued is sent: the outbox is the request's.
         Err(Stop::Died(answer)) => {
+            unmake(site).await;
             site.settle_files(false);
             return Ok(answer);
         }
         Err(Stop::Failed(err)) => Err(err),
     };
+    if answer.is_err() {
+        unmake(site).await;
+    }
     site.settle_files(answer.is_ok());
     let answer = answer.inspect_err(|_| site.outbox().clear())?;
     let (waited, sent) = site.outbox().send().await;

@@ -5,10 +5,11 @@
 //! recompute (`wp_update_term_count_now()`).
 
 use hyscribe_db::{DbError, Write};
-use hyscribe_phpser::{Value, is_empty_string, php_trim};
+use hyscribe_phpser::{Key, Value, is_empty_string, php_trim};
 
 use super::edit::insert;
 use super::{Taxonomy, TermArgs, TermError, TermIds, existing};
+use crate::actions::{do_action, fired};
 use crate::steps::{Steps, step};
 
 /// A term as the PHP functions take one: an ID, or a text matched as a
@@ -81,16 +82,23 @@ pub(super) async fn set_object_terms(
         step!(steps, object_terms(object, taxonomy.name()))
     };
     let (mut tt_ids, mut added) = (Vec::new(), Vec::new());
+    // `term_exists()` gives IDs as strings, `wp_insert_term()` as integers.
+    let mut given = Vec::new();
     for &term in terms.iter().filter(|term| !term.is_blank()) {
-        let ids = match (existing(steps, taxonomy, term).await, term) {
-            (Some(row), _) => TermIds::from(&row),
+        let (ids, found) = match (existing(steps, taxonomy, term).await, term) {
+            (Some(row), _) => (TermIds::from(&row), true),
             (None, TermRef::Id(_)) => continue,
-            (None, TermRef::Text(text)) => {
-                insert(steps, taxonomy, text, &TermArgs::default()).await?
-            }
+            (None, TermRef::Text(text)) => (
+                insert(steps, taxonomy, text, &TermArgs::default()).await?,
+                false,
+            ),
         };
         let tt_id = ids.term_taxonomy_id;
         tt_ids.push(tt_id);
+        given.push(match found {
+            true => Value::String(tt_id.to_string().into_bytes()),
+            false => id_value(tt_id),
+        });
         if !step!(steps, has_relationship(object, tt_id)) {
             step!(steps, add_relationship(object, tt_id));
             added.push(tt_id);
@@ -99,10 +107,39 @@ pub(super) async fn set_object_terms(
     steps
         .run(async |w| update_term_count(w, &added, taxonomy.name()).await)
         .await;
+    let old_tt_ids: Vec<Value> = old.iter().map(|&(_, tt_id)| id_value(tt_id)).collect();
     let gone = old.into_iter().filter(|(_, tt_id)| !tt_ids.contains(tt_id));
     let gone: Vec<TermRef<'_>> = gone.map(|(id, _)| TermRef::Id(id)).collect();
     remove_object_terms(steps, object, &gone, taxonomy).await;
+    if fired("set_object_terms") {
+        let terms = terms.iter().map(|term| match term {
+            TermRef::Id(id) => id_value(*id),
+            TermRef::Text(text) => Value::String(text.to_vec()),
+        });
+        let args = vec![
+            id_value(object),
+            list(terms.collect()),
+            list(given),
+            Value::String(taxonomy.name().as_bytes().to_vec()),
+            Value::Bool(append),
+            list(old_tt_ids),
+        ];
+        let fire = async |w: &mut Write<'_>| {
+            do_action(w, "set_object_terms", args);
+            Ok::<(), DbError>(())
+        };
+        steps.run(fire).await;
+    }
     Ok(tt_ids)
+}
+
+fn id_value(id: u64) -> Value {
+    Value::Int(id.cast_signed())
+}
+
+/// A PHP list.
+fn list(items: Vec<Value>) -> Value {
+    Value::Array((0..).map(Key::Int).zip(items).collect())
 }
 
 /// `wp_remove_object_terms( $object_id, $terms, $taxonomy )`: whether a

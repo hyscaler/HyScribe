@@ -305,6 +305,9 @@ pub struct Db {
     pool: sqlx::Pool<Backend>,
     prefix: Prefix,
     site: std::sync::Arc<cache::Site>,
+    /// Where a statement past its time is killed from: `pool` itself, or an
+    /// extension account's watchdog connection (ADR 0025).
+    killer: sqlx::Pool<Backend>,
 }
 
 impl Db {
@@ -314,6 +317,7 @@ impl Db {
             .await
             .map_err(db_error)?;
         Ok(Db {
+            killer: pool.clone(),
             pool,
             prefix: config.prefix.clone(),
             site: cache::Site::of(config),
@@ -1268,6 +1272,26 @@ impl Db {
             .map(|row| {
                 let mut c = Columns::new(row);
                 let value = (c.integer::<u64>("user_id"), c.bytes("meta_value"));
+                c.finish(value)
+            })
+            .collect()
+    }
+
+    /// `attachment_url_to_postid()`'s lookup: each post whose
+    /// `_wp_attached_file` the collation finds equal to `path`, and the value.
+    pub async fn attached_files(&self, path: &[u8]) -> Result<Vec<(u64, Vec<u8>)>, DbError> {
+        // Bound as text, so the column's collation compares, as PHP's `%s` does.
+        let path = String::from_utf8_lossy(path).into_owned();
+        let mut sql = Sql::new(
+            "SELECT post_id, meta_value FROM {prefix}postmeta \
+             WHERE meta_key = '_wp_attached_file' AND meta_value = ? ORDER BY meta_id",
+        );
+        sql.bind(Bind::Text(path));
+        let rows = self.all(sql).await?;
+        rows.iter()
+            .map(|row| {
+                let mut c = Columns::new(row);
+                let value = (c.integer::<u64>("post_id"), c.bytes("meta_value"));
                 c.finish(value)
             })
             .collect()
@@ -2580,6 +2604,7 @@ impl Sql {
 #[cfg(test)]
 mod tests;
 
+mod accounts;
 pub mod cache;
 pub mod delta;
 mod dialect;
@@ -2589,6 +2614,7 @@ mod record;
 mod statement;
 mod write;
 
+pub use accounts::{Accounts, Granted};
 pub use install::{Installer, Rows};
 pub use statement::Column;
 pub use write::{

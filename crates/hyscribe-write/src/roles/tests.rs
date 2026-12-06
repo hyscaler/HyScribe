@@ -73,6 +73,67 @@ async fn removes_roles() {
     .await;
 }
 
+/// A role made from another's capabilities as stored, and a role brought
+/// in line with another, for each capability they share.
+#[tokio::test]
+async fn copies_and_syncs_roles() {
+    let setup = async |write: &mut Write<'_>| {
+        let granted = caps(&[
+            ("read", false),
+            ("edit_posts", false),
+            ("oracle_cap", true),
+            ("upload_files", true),
+        ]);
+        add_role(write, "oracle_synced", "Synced", &granted)
+            .await
+            .unwrap();
+    };
+    check("roles-copy", setup, async |write, ()| {
+        assert!(
+            add_role_from(write, "oracle_copy", "Copy", "author")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !add_role_from(write, "editor", "Again", "author")
+                .await
+                .unwrap()
+        );
+        assert!(!add_role_from(write, "", "Empty", "author").await.unwrap());
+        assert!(
+            !add_role_from(write, "oracle_none", "None", "oracle_missing")
+                .await
+                .unwrap()
+        );
+        assert!(
+            sync_role(write, "oracle_synced", "contributor")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !sync_role(write, "oracle_missing", "contributor")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !sync_role(write, "oracle_synced", "oracle_missing")
+                .await
+                .unwrap()
+        );
+        let synced = caps(&[
+            ("read", true),
+            ("edit_posts", true),
+            ("oracle_cap", true),
+            ("upload_files", true),
+        ]);
+        assert_eq!(
+            get_role(write, "oracle_synced").await.unwrap(),
+            Some(synced)
+        );
+    })
+    .await;
+}
+
 /// Roles stored in shapes WordPress never writes: no capabilities, or not
 /// an array at all, and no roles option.
 #[tokio::test]
@@ -137,8 +198,26 @@ async fn roles_return_each_database_error() {
         get_role(write, "editor").await?;
         add_role(write, "oracle_new", "New", &[]).await?;
         set_cap(write, "oracle_new", "read", Some(true)).await?;
+        add_role_from(write, "oracle_copy", "Copy", "author").await?;
+        sync_role(write, "oracle_copy", "editor").await?;
         remove_role(write, "contributor").await?;
         Ok(())
+    })
+    .await;
+}
+
+/// A synced capability takes its own value from the other role, not
+/// another capability's, and a capability the other lacks is kept.
+#[tokio::test]
+async fn syncs_each_capability_to_its_own_value() {
+    rolled_back(async |write| {
+        let target = caps(&[("a", true), ("b", true), ("c", false)]);
+        add_role(write, "target", "Target", &target).await.unwrap();
+        let source = caps(&[("a", false), ("b", true), ("d", true)]);
+        add_role(write, "source", "Source", &source).await.unwrap();
+        assert!(sync_role(write, "target", "source").await.unwrap());
+        let synced = caps(&[("a", false), ("b", true), ("c", false)]);
+        assert_eq!(get_role(write, "target").await.unwrap(), Some(synced));
     })
     .await;
 }

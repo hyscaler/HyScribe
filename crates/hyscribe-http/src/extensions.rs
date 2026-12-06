@@ -14,13 +14,13 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{Db, DbError, PostFields, Write, Writer};
+use hyscribe_db::{Accounts, Db, DbError, Write, Writer};
 use hyscribe_ext::sql::{
     Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, Found, Incoming, Message, ObjectKind, Outgoing, Post, Report, Request,
-    Superglobals, Unmade,
+    Asset, AssetKind, Caps, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType,
+    Post, Removal, Report, Request, Superglobals, Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -32,20 +32,28 @@ use hyscribe_write::caps::Caps as UserCaps;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, set_site_transient, set_transient, update_metadata, update_option,
+    get_transient, get_user_option, set_site_transient, set_transient, update_metadata,
+    update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, wp_insert_post_data, wp_insert_registered_post,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
+    wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
-use hyscribe_write::roles::{add_role, get_role, remove_role, set_cap};
+use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
 
+mod attachments;
+mod dates;
+mod helpers;
 mod query;
 mod reads;
+mod site_info;
 mod theme;
+mod url_posts;
+mod urls;
 pub(crate) use theme::{Failed, Theme};
 
 /// What a host call answers that this host does not serve yet.
@@ -53,6 +61,10 @@ const UNSERVED: &str = "not served by this host yet";
 
 /// What a database call answers without a writer: shadow mode (ADR 0010).
 const READ_ONLY: &str = "the site is read only";
+
+/// What an extension's statement answers outside an action when its
+/// database account could not be made (ADR 0025).
+const NO_ACCOUNT: &str = "the extension has no database account";
 
 /// What a call answers once the action it ran in has gone.
 const GONE: &str = "the action ended";
@@ -62,14 +74,14 @@ const GONE: &str = "the action ended";
 const NO_FETCHES: &str = "outbound requests are off";
 
 /// Database work of an extension's host call, run in an action's `Write`.
-type Job =
-    Box<dyn for<'a, 'w> FnOnce(&'a mut Write<'w>) -> Pin<Box<dyn Future<Output = ()> + 'a>> + Send>;
+use hyscribe_write::actions::Job;
 
 /// Where an extension's database calls run.
 enum Through {
     /// Each in a transaction of its own, committed at once; an extension's
+    /// statement on its own account when the site makes them, else a
     /// `SELECT` on the read session.
-    Own(Option<Arc<Writer>>, Db, Handle),
+    Own(Option<Arc<Writer>>, Db, Option<Arc<Accounts>>, Handle),
     /// In the action's transaction, which runs the jobs sent while it waits.
     Action(mpsc::Sender<Sent>),
 }
@@ -128,6 +140,8 @@ pub(crate) struct Viewer {
     rest: std::sync::Mutex<Option<(u64, Can)>>,
     /// The screen's or the page's user, and whether they may list users there.
     logged_in: std::sync::Mutex<Option<(u64, bool)>>,
+    /// The current user's session token, which their nonces are made with.
+    token: std::sync::Mutex<Vec<u8>>,
     shown: Shown,
 }
 
@@ -169,6 +183,72 @@ impl Viewer {
     fn logged_in(&self) -> (u64, bool) {
         lock(&self.logged_in).unwrap_or_default()
     }
+
+    /// The current user's session token, once their login is read.
+    pub(crate) fn session(&self, token: &[u8]) {
+        *lock(&self.token) = token.to_vec();
+    }
+}
+
+/// `wp_rand()`'s default `$max`, and the furthest from 0 a bound may be.
+const MAX_RAND: u64 = 4_294_967_295;
+
+/// `wp_get_current_user()` of user `id`: its ID and roles, its profile
+/// when `shown`, and its sign in name with it; ID 0 for no one.
+fn current_user(site: &Site, id: u64, (profile, login): (bool, bool)) -> Value {
+    use hyscribe_render::site::Site as _;
+    let reads = crate::reads::Reads::new(site, Handle::current());
+    let user = reads.user(id);
+    let prefix = site.db.prefix();
+    let caps = user.as_ref().and_then(|user| {
+        let caps = reads.wait(site.db.user_meta(user.id, &format!("{prefix}capabilities")));
+        caps.and_then(|caps| hyscribe_phpser::unserialize(&caps))
+    });
+    let defined =
+        hyscribe_phpser::unserialize(site.option(&format!("{prefix}user_roles")).as_bytes());
+    let defined = defined
+        .as_ref()
+        .and_then(Value::as_array)
+        .unwrap_or_default();
+    let held = caps.as_ref().and_then(Value::as_array).unwrap_or_default();
+    let roles = held
+        .iter()
+        .filter(|(role, held)| !held.is_empty() && defined.iter().any(|(known, _)| known == role));
+    let roles = (0_i64..)
+        .zip(roles)
+        .map(|(n, (role, _))| (Key::Int(n), Value::String(role.to_php_string())));
+    let mut fields = vec![
+        (
+            "ID",
+            Value::Int(
+                user.as_ref()
+                    .map_or(0, |user| i64::try_from(user.id).unwrap_or(0)),
+            ),
+        ),
+        ("roles", Value::Array(roles.collect())),
+    ];
+    if let (Some(user), true) = (&user, profile) {
+        fields.push(("display_name", Value::String(user.display_name.clone())));
+        fields.push(("user_nicename", Value::String(user.nicename.clone())));
+        fields.push(("user_url", Value::String(user.url.clone())));
+        if login {
+            fields.push(("user_login", Value::String(user.login.clone())));
+        }
+    }
+    // A failed read reads as no user, as the reads of `[users]` do.
+    let _ = reads.finish();
+    crate::admin::object(fields)
+}
+
+/// `user_can( $user, $cap, ...$args )` on `site`: no one can do anything.
+pub(crate) fn user_can(
+    (site, handle, now): (&Site, Handle, i64),
+    user: u64,
+    (cap, args): (&str, &[Value]),
+) -> bool {
+    let reads = crate::login::LoginReads::new(site, handle, now);
+    let caps = hyscribe_auth::caps::User::load(&reads, site.db.prefix(), user);
+    user != 0 && caps.has_cap(&reads, cap, args)
 }
 
 /// Who an action's extensions write posts as (`wp_insert_post()`): the
@@ -240,11 +320,12 @@ pub(crate) fn refuse_cache(site: &Site) -> bool {
 }
 
 /// A request's superglobals and files, a POST's form read as PHP reads it
-/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`.
+/// with `UPLOAD_MAX_SIZE` as `upload_max_filesize`, `$_GET` from the query
+/// of `uri`, its path and query.
 pub(crate) fn superglobals(
     site: &Site,
     (headers, body, peer): (&HeaderMap, &Bytes, Option<std::net::IpAddr>),
-    post: bool,
+    (uri, post): (&str, bool),
 ) -> (Superglobals, Uploads) {
     let kind = headers.get(header::CONTENT_TYPE).map(HeaderValue::as_bytes);
     let boundary = kind.and_then(crate::multipart::boundary).filter(|_| post);
@@ -262,9 +343,23 @@ pub(crate) fn superglobals(
         None => (empty(), empty(), Vec::new()),
     };
     let remote = crate::comment_post::client_addr(site, headers, peer);
+    let superglobals = globals(site, (headers, remote), (uri, post), files);
+    (superglobals, uploads)
+}
+
+/// The superglobals of a request from `remote` to `uri`, its path and
+/// query, whose form is `post`.
+pub(crate) fn globals(
+    site: &Site,
+    (headers, remote): (&HeaderMap, Vec<u8>),
+    (uri, post): (&str, Value),
+    files: Value,
+) -> Superglobals {
+    let query = uri.split_once('?').map_or("", |(_, query)| query);
     // The home URL's, never the `Host` header's, which the client sets.
     let host = hyscribe_render::link::host(site.home.as_bytes());
     let sent = [
+        ("REQUEST_URI", Some(uri.as_bytes().to_vec())),
         (
             "REMOTE_ADDR",
             Some(remote).filter(|remote| !remote.is_empty()),
@@ -286,12 +381,18 @@ pub(crate) fn superglobals(
     let server = sent
         .into_iter()
         .filter_map(|(name, value)| Some((name.to_string(), value?)));
-    let superglobals = Superglobals {
+    let get = hyscribe_phpser::parse_str(query.as_bytes());
+    let entries = |value: &Value| value.as_array().unwrap_or_default().to_vec();
+    let request = hyscribe_phpser::array_merge(entries(&get), entries(&post));
+    let cookies = headers.get_all(header::COOKIE).iter();
+    Superglobals {
         server: server.collect(),
+        get,
         post,
+        request: Value::Array(request),
+        cookies: crate::login::cookies(cookies.map(HeaderValue::as_bytes)),
         files,
-    };
-    (superglobals, uploads)
+    }
 }
 
 /// `host` without its port, as `$_SERVER['SERVER_NAME']` names the site.
@@ -338,14 +439,51 @@ struct Live(
     Option<Secret>,
 );
 
-/// `$postarr`'s fields as `wp_insert_post()` writes them, unslashed, and its
-/// `meta_input`, slashed as `update_post_meta()` takes it.
-fn post_args(postarr: &Value) -> (PostArgs, Vec<(String, Value)>) {
+/// Sets the fields `$postarr` gives on `args`, unslashed, as `wp_insert_post()`
+/// takes them over the post's own on an update.
+fn given(postarr: &Value, args: &mut PostArgs) {
     let entries = postarr.as_array().unwrap_or_default();
     let field = |key| lookup(entries, key).map(|value| stripslashes(&value.to_php_string()));
-    let bytes = |key| field(key).unwrap_or_default();
-    let text = |key| String::from_utf8_lossy(&bytes(key)).into_owned();
-    let int = |key| lookup(entries, key).map_or(0, Value::to_int);
+    let text = |key| field(key).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let bytes = [
+        ("post_title", &mut args.title),
+        ("post_content", &mut args.content),
+        ("post_content_filtered", &mut args.content_filtered),
+        ("post_excerpt", &mut args.excerpt),
+        ("post_password", &mut args.password),
+    ];
+    for (key, slot) in bytes {
+        if let Some(value) = field(key) {
+            *slot = value;
+        }
+    }
+    let texts = [
+        ("post_type", &mut args.post_type),
+        ("post_status", &mut args.status),
+        ("comment_status", &mut args.comment_status),
+        ("ping_status", &mut args.ping_status),
+        ("post_date", &mut args.date),
+        ("post_date_gmt", &mut args.date_gmt),
+    ];
+    for (key, slot) in texts {
+        if let Some(value) = text(key) {
+            *slot = value;
+        }
+    }
+    if let Some(name) = field("post_name") {
+        args.name = Some(name);
+    }
+    if let Some(parent) = lookup(entries, "post_parent") {
+        args.parent = u64::try_from(parent.to_int()).unwrap_or_default();
+    }
+    if let Some(order) = lookup(entries, "menu_order") {
+        args.menu_order = order.to_int();
+    }
+}
+
+/// `$postarr`'s `meta_input`, slashed as `update_post_meta()` takes it.
+fn meta_input(postarr: &Value) -> Vec<(String, Value)> {
+    let entries = postarr.as_array().unwrap_or_default();
     let meta = match lookup(entries, "meta_input") {
         Some(Value::Array(meta)) => meta.as_slice(),
         _ => &[],
@@ -354,82 +492,13 @@ fn post_args(postarr: &Value) -> (PostArgs, Vec<(String, Value)>) {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
         (key, value.clone())
     });
-    let args = PostArgs {
-        post_type: text("post_type"),
-        title: bytes("post_title"),
-        content: bytes("post_content"),
-        content_filtered: bytes("post_content_filtered"),
-        excerpt: bytes("post_excerpt"),
-        status: text("post_status"),
-        name: field("post_name"),
-        parent: u64::try_from(int("post_parent")).unwrap_or_default(),
-        menu_order: int("menu_order"),
-        comment_status: text("comment_status"),
-        ping_status: text("ping_status"),
-        password: bytes("post_password"),
-        date: text("post_date"),
-        date_gmt: text("post_date_gmt"),
-        ..PostArgs::default()
-    };
-    (args, meta.collect())
+    meta.collect()
 }
 
-/// `get_post( $id )` of a row just written, as the save's hooks are given it.
-fn wp_post(id: u64, row: &PostFields) -> Value {
-    let text = |text: &[u8]| Value::String(text.to_vec());
-    let properties = [
-        ("ID", Value::Int(id.cast_signed())),
-        ("post_author", text(row.author.to_string().as_bytes())),
-        ("post_date", text(row.date.as_bytes())),
-        ("post_date_gmt", text(row.date_gmt.as_bytes())),
-        ("post_content", text(&row.content)),
-        ("post_title", text(&row.title)),
-        ("post_excerpt", text(&row.excerpt)),
-        ("post_status", text(row.status.as_bytes())),
-        ("comment_status", text(row.comment_status.as_bytes())),
-        ("ping_status", text(row.ping_status.as_bytes())),
-        ("post_password", text(&row.password)),
-        ("post_name", text(&row.name)),
-        ("to_ping", text(&row.to_ping)),
-        ("pinged", text(&row.pinged)),
-        ("post_modified", text(row.modified.as_bytes())),
-        ("post_modified_gmt", text(row.modified_gmt.as_bytes())),
-        ("post_content_filtered", text(&row.content_filtered)),
-        ("post_parent", Value::Int(row.parent.cast_signed())),
-        ("guid", text(&row.guid)),
-        ("menu_order", Value::Int(row.menu_order)),
-        ("post_type", text(row.post_type.as_bytes())),
-        ("post_mime_type", text(row.mime_type.as_bytes())),
-        ("comment_count", text(b"0")),
-        ("filter", text(b"raw")),
-    ];
-    let properties = properties.map(|(name, value)| (Key::String(name.into()), value));
-    Value::Object {
-        class: b"WP_Post".to_vec(),
-        properties: properties.into(),
-    }
-}
-
-/// What `wp_insert_post()` fires once a new post is written:
-/// `wp_transition_post_status()`'s actions, then the save's.
-fn saved(id: u64, row: &PostFields) {
-    let post = wp_post(id, row);
-    let (status, post_type) = (&row.status, &row.post_type);
-    hooks::do_action(
-        "transition_post_status",
-        &[status, &"new".to_string(), &post],
-    );
-    hooks::do_action(&format!("new_to_{status}"), &[&post]);
-    hooks::do_action(&format!("{status}_{post_type}"), &[&id, &post]);
-    let saves = [
-        format!("save_post_{post_type}"),
-        "save_post".into(),
-        "wp_insert_post".into(),
-    ];
-    for hook in saves {
-        hooks::do_action(&hook, &[&id, &post, &false]);
-    }
-    hooks::do_action("wp_after_insert_post", &[&id, &post, &false, &Value::Null]);
+/// The post type an extension registered, as the post writes take it.
+fn own_type(own: &OwnType) -> Result<PostType, String> {
+    let post_type = PostType::registered(&own.name, &own.args).map_err(failed)?;
+    Ok(post_type.with_taxonomies(own.taxonomies.clone()))
 }
 
 fn failed(err: impl std::fmt::Debug) -> String {
@@ -558,28 +627,45 @@ impl Live {
         ran.and_then(|()| lock(&slot).take().ok_or(GONE.to_string()))
     }
 
-    /// Runs `call` where this site's database calls run.
+    /// Runs `call` where this site's database calls run: in the write
+    /// whose action the extension answers, if one is firing on this thread.
     fn run(&self, call: Call) -> Result<(), String> {
+        let (answer, answered) = oneshot::channel();
+        let job: Job = Box::new(move |write| {
+            Box::pin(async move {
+                let _ = answer.send(call(write).await);
+            })
+        });
+        let job = match hyscribe_write::actions::run_in_firing_write(job) {
+            Ok(()) => return answered.blocking_recv().unwrap_or(Err(GONE.into())),
+            Err(job) => job,
+        };
         match &self.0 {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
-            Through::Own(Some(writer), _, handle) => tokio::task::block_in_place(|| {
+            Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
                     let mut write = writer.begin().await.map_err(failed)?;
-                    call(&mut write).await?;
+                    job(&mut write).await;
+                    answered.await.unwrap_or(Err(GONE.into()))?;
                     write.commit().await.map_err(failed)
                 })
             }),
             Through::Action(jobs) => {
-                let (answer, answered) = oneshot::channel();
-                let job: Job = Box::new(move |write| {
-                    Box::pin(async move {
-                        let _ = answer.send(call(write).await);
-                    })
-                });
                 let sent = jobs.blocking_send(Sent::Job(job)).ok();
                 let answer = sent.and_then(|()| answered.blocking_recv().ok());
                 answer.unwrap_or(Err(GONE.into()))
             }
+        }
+    }
+
+    /// The read session of a page view, unless a write is firing an action
+    /// on this thread, whose rows the extension reads in the write.
+    fn read_session(&self) -> Option<(&Db, &Option<Arc<Accounts>>, &Handle)> {
+        match &self.0 {
+            Through::Own(_, reader, accounts, handle) if !hyscribe_write::actions::firing() => {
+                Some((reader, accounts, handle))
+            }
+            _ => None,
         }
     }
 }
@@ -627,6 +713,31 @@ impl Live {
             None => site(self.get_option("WPLANG")?),
         };
         Ok(locale.map_or(b"en_US".to_vec(), |locale| locale.to_php_string()))
+    }
+
+    /// `nonce` over the current user's login, none where the site is not read.
+    fn nonces<T>(&self, nonce: impl FnOnce(&crate::login::LoginReads<'_>) -> T) -> Option<T> {
+        let site = self.2.site()?;
+        let mut reads = crate::login::LoginReads::new(&site, Handle::current(), crate::now());
+        let user = hyscribe_ext::Site::current_user(self);
+        reads.act_as(user, lock(&self.4.token).clone());
+        Some(nonce(&reads))
+    }
+
+    /// `wp_timezone()`.
+    fn timezone(&self) -> Result<Zone, String> {
+        let zone: Work<_, _> =
+            Box::new(|write| Box::pin(async move { hyscribe_write::wp_timezone(write).await }));
+        self.ask(zone)
+    }
+
+    /// `get_current_user_id()` of the user options: the REST route's user, an
+    /// action's acting user, else the screen's or the page's logged in user.
+    fn current(&self) -> u64 {
+        let rest = lock(&self.4.rest).as_ref().map(|(user, _)| *user);
+        let posting = || self.6.as_ref().map(|posting| posting.user);
+        rest.or_else(posting)
+            .unwrap_or_else(|| self.4.logged_in().0)
     }
 
     /// Who reads user meta through the `meta` interface, and whether they
@@ -783,6 +894,20 @@ impl hyscribe_ext::Site for Live {
         let (role, name, caps) = (role.to_string(), display_name.to_string(), caps.to_vec());
         self.ask(Box::new(move |write| {
             Box::pin(async move { add_role(write, &role, &name, &caps).await })
+        }))
+    }
+
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+        let (role, name, from) = (role.to_string(), display_name.to_string(), from.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { add_role_from(write, &role, &name, &from).await })
+        }))
+    }
+
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+        let (role, from) = (role.to_string(), from.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { sync_role(write, &role, &from).await })
         }))
     }
 
@@ -959,22 +1084,38 @@ impl hyscribe_ext::Site for Live {
         Ok(tokio::task::block_in_place(|| handle.block_on(sent)))
     }
 
-    /// The REST request's user in an extension's route; elsewhere not
-    /// served yet: no one, who can do nothing.
+    /// The REST route's user, an action's acting user, else the hs-admin
+    /// screen's or the page's logged in user, as [`Live::reader`] reads them.
     fn current_user(&self) -> u64 {
-        self.4.user()
+        self.current()
     }
 
+    /// The current user's own capabilities, never more.
     fn user_can(&self, capability: &str, args: &[Value]) -> bool {
-        self.4.can(capability, args)
+        if self.4.rest_reader().is_some() {
+            return self.4.can(capability, args);
+        }
+        let user = self.current_user();
+        let site = self.2.site();
+        let on = |site: Arc<Site>| {
+            user_can(
+                (&site, Handle::current(), crate::now()),
+                user,
+                (capability, args),
+            )
+        };
+        site.is_some_and(on)
     }
 
-    fn create_nonce(&self, _: &str) -> String {
-        String::new()
+    /// `wp_create_nonce( $action )` for the current user and their session.
+    fn create_nonce(&self, action: &str) -> String {
+        self.nonces(|reads| hyscribe_admin::login::Site::nonce(reads, action))
+            .unwrap_or_default()
     }
 
-    fn verify_nonce(&self, _: &str, _: &str) -> u8 {
-        0
+    fn verify_nonce(&self, nonce: &str, action: &str) -> u8 {
+        let state = self.nonces(|reads| reads.nonce_state(nonce.as_bytes(), action));
+        state.unwrap_or_default()
     }
 
     /// `__()` with no translation loaded: the text as it is.
@@ -1033,6 +1174,10 @@ impl hyscribe_ext::Site for Live {
         self.2.set_script_translations(handle)
     }
 
+    fn asset_call(&self, call: &hyscribe_ext::AssetCall) -> Result<Value, String> {
+        self.2.asset_call(call)
+    }
+
     fn theme(&self, _: &str, call: &hyscribe_ext::ThemeCall) -> Result<Value, String> {
         self.2.answer(call)
     }
@@ -1042,9 +1187,31 @@ impl hyscribe_ext::Site for Live {
         call: &hyscribe_ext::ContextCall,
         readable: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Value, String> {
-        use hyscribe_ext::ContextCall::{Get, Hash};
+        use hyscribe_ext::ContextCall::{Conditional, Get, Hash};
         match call {
             Hash(data, scheme) => self.wp_hash(data, scheme, &hyscribe_auth::generate_key),
+            Get(name, args) if name == "wp_get_current_user" => {
+                let site = self.2.site().ok_or(UNSERVED)?;
+                let shown = (
+                    args.first() == Some(&Value::Bool(true)),
+                    args.get(1) == Some(&Value::Bool(true)),
+                );
+                let user = hyscribe_ext::Site::current_user(self);
+                Ok(tokio::task::block_in_place(|| {
+                    current_user(&site, user, shown)
+                }))
+            }
+            Get(name, args) if name == "wp_rand" => {
+                let bound = |at: usize, default| match args.get(at) {
+                    None | Some(Value::Null) => Ok(default),
+                    Some(Value::Int(n)) if n.unsigned_abs() <= MAX_RAND => Ok(*n),
+                    _ => Err(String::from(UNSERVED)),
+                };
+                let (min, max) = (bound(0, 0)?, bound(1, MAX_RAND as i64)?);
+                hyscribe_auth::wp_rand(min, max)
+                    .map(Value::Int)
+                    .map_err(failed)
+            }
             Get(name, args) => match (name.as_str(), args.as_slice()) {
                 ("determine_locale", []) => self.determine_locale().map(Value::String),
                 ("switch_to_locale", [Value::String(locale)]) => self.switch_to_locale(locale),
@@ -1052,6 +1219,9 @@ impl hyscribe_ext::Site for Live {
                 ("restore_previous_locale", []) => Ok(Value::Bool(false)),
                 _ => self.2.context(call, readable),
             },
+            Conditional(name, args) if args.is_empty() && name == "is_user_logged_in" => {
+                Ok(Value::Bool(self.current_user() != 0))
+            }
             _ => self.2.context(call, readable),
         }
     }
@@ -1065,7 +1235,9 @@ impl hyscribe_ext::Site for Live {
     /// this thread between the two database steps, so its callbacks can call back.
     fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
         let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
-        let (args, meta) = post_args(postarr);
+        let mut args = PostArgs::default();
+        given(postarr, &mut args);
+        let meta = meta_input(postarr);
         let post_type = PostType::registered(&args.post_type, registered).map_err(failed)?;
         let (ctx, mut prepared) = self.ask(Box::new(move |write| {
             Box::pin(async move {
@@ -1077,30 +1249,93 @@ impl hyscribe_ext::Site for Live {
         let given: [&dyn std::any::Any; 3] = [postarr, postarr, &false];
         let data = hooks::apply_filters("wp_insert_post_data", prepared.data(), &given);
         prepared.filtered(&data);
-        let (id, row) = self.ask(Box::new(move |write| {
-            Box::pin(async move { wp_insert_registered_post(write, &ctx, prepared, &meta).await })
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let inserted = wp_insert_registered_post(write, &ctx, prepared, &meta).await;
+                inserted.map(|(id, _)| id)
+            })
+        }))
+    }
+
+    /// Served where `insert_post` is; the save's actions are the write's own.
+    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let post_type = own_type(own)?;
+        let id = lookup(postarr.as_array().unwrap_or_default(), "ID").map_or(0, Value::to_int);
+        let (meta, changes) = (meta_input(postarr), postarr.clone());
+        let (ctx, mut prepared) = self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                let change = |args: &mut PostArgs| given(&changes, args);
+                let id = id.cast_unsigned();
+                let prepared = wp_update_post_data(write, &ctx, id, &change, &post_type).await?;
+                Ok::<_, hyscribe_write::Error>((ctx, prepared))
+            })
         }))?;
-        saved(id, &row);
-        Ok(id)
+        let given: [&dyn std::any::Any; 3] = [postarr, postarr, &true];
+        let data = hooks::apply_filters("wp_insert_post_data", prepared.data(), &given);
+        prepared.filtered(&data);
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let stored = wp_insert_registered_post(write, &ctx, prepared, &meta).await;
+                stored.map(|(id, _)| id)
+            })
+        }))
+    }
+
+    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        let post_type = own_type(own)?;
+        let removal = match removal {
+            Removal::Trash => Removed::Trash,
+            Removal::Untrash => Removed::Untrash,
+            Removal::Delete(force) => Removed::Delete(force),
+        };
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                wp_remove_registered_post(write, &ctx, id, removal, &post_type).await
+            })
+        }))
+    }
+
+    fn user_option(&self, name: &str) -> Result<Option<Value>, String> {
+        let (user, name) = (self.current(), name.to_string());
+        let got: Work<_, _> = Box::new(move |write| {
+            Box::pin(async move { get_user_option(write, user, &name).await })
+        });
+        self.ask(got).map(found)
+    }
+
+    fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
+        let (user, name) = (self.current(), name.to_string());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { update_user_option(write, user, (&name, &value), global).await })
+        }))
     }
 
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
-        let zone = if gmt {
-            Zone::Utc
-        } else {
-            let zone: Work<_, _> =
-                Box::new(|write| Box::pin(async move { hyscribe_write::wp_timezone(write).await }));
-            self.ask(zone)?
-        };
+        let zone = if gmt { Zone::Utc } else { self.timezone()? };
         let now = crate::now();
-        let offset = format_unix("Z", now, zone)
-            .parse::<i64>()
-            .unwrap_or_default();
         Ok(match kind {
-            "timestamp" | "U" => Value::Int(now + offset),
+            "timestamp" | "U" => Value::Int(now + dates::offset(now, zone)),
             "mysql" => Value::String(format_unix("Y-m-d H:i:s", now, zone).into_bytes()),
             format => Value::String(format_unix(format, now, zone).into_bytes()),
         })
+    }
+
+    /// Served for the English locale, whose names PHP's formats print; the
+    /// `wp_date` and `date_i18n` filters are not fired.
+    fn date(&self, call: &DateCall) -> Result<Value, String> {
+        let translated = match call {
+            DateCall::WpDate(..) | DateCall::DateI18n(..) => true,
+            DateCall::Mysql2Date(_, _, translate) => *translate,
+            DateCall::FromGmt(..) | DateCall::ToGmt(..) => false,
+        };
+        if translated && self.determine_locale()? != b"en_US" {
+            return Err(UNSERVED.into());
+        }
+        dates::answer(call, self.timezone()?, crate::now())
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {
@@ -1152,10 +1387,28 @@ impl hyscribe_ext::Site for Live {
         }))
     }
 
-    fn statement(&self, statement: &CheckedStatement, bounds: Bounds) -> Result<Rows, Unanswered> {
-        if let (Through::Own(_, reader, handle), Kind::Select) = (&self.0, statement.kind()) {
-            let read = reader.extension(statement, bounds);
-            return tokio::task::block_in_place(|| handle.block_on(read));
+    fn statement(
+        &self,
+        slug: &str,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Rows, Unanswered> {
+        if let Some((reader, accounts, handle)) = self.read_session() {
+            // A row scoped table's rows are the checker's alone to hold.
+            let accounts = accounts.as_ref().filter(|_| !statement.scoped());
+            let own = accounts.map(|accounts| accounts.db(slug));
+            let on = match (own, statement.kind()) {
+                (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                // DDL, which the main account runs.
+                (Some(Some(_)), Kind::Truncate) => None,
+                (Some(Some(own)), _) => Some(own),
+                (None, Kind::Select) => Some(reader.clone()),
+                (None, _) => None,
+            };
+            if let Some(db) = on {
+                let ran = db.extension(statement, bounds);
+                return tokio::task::block_in_place(|| handle.block_on(ran));
+            }
         }
         let statement = statement.clone();
         let ran = self.ask(Box::new(move |write| {
@@ -1168,7 +1421,7 @@ impl hyscribe_ext::Site for Live {
     /// the table its `dbDelta()` made is there for it.
     fn columns(&self, table: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
         let table = table.to_string();
-        if let Through::Own(_, reader, handle) = &self.0 {
+        if let Some((reader, _, handle)) = self.read_session() {
             let listed = reader.columns(&table);
             return tokio::task::block_in_place(|| handle.block_on(listed))
                 .map_err(|e| e.to_string());
@@ -1177,6 +1430,45 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { write.writer().columns(&table).await })
         }))
     }
+
+    fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, hyscribe_ext::Unread> {
+        self.2.the_content(id)
+    }
+
+    fn url_to_postid(&self, url: &str) -> Result<u64, String> {
+        self.2.url_to_postid(url)
+    }
+
+    fn attachment(
+        &self,
+        call: &hyscribe_ext::AttachmentCall,
+    ) -> Result<Value, hyscribe_ext::Unread> {
+        self.2.attachment(call)
+    }
+}
+
+/// Makes the extension `id`'s database account for what `tables` grants,
+/// with a new password, or drops the one it has where they grant nothing
+/// (ADR 0025).
+pub(crate) async fn account(
+    accounts: &Accounts,
+    id: &str,
+    tables: &hyscribe_ext::Tables,
+) -> Result<(), String> {
+    if tables.is_empty() {
+        return accounts.remove(id).await.map_err(failed);
+    }
+    let password = hyscribe_auth::generate_password(64, false);
+    let listed = |list: &BTreeSet<String>| list.iter().cloned().collect::<Vec<_>>();
+    let [own, read, write] = [&tables.own, &tables.read, &tables.write].map(listed);
+    let granted = hyscribe_db::Granted {
+        own: &own,
+        read: &read,
+        write: &write,
+        personal: tables.personal,
+    };
+    let granted = accounts.grant(id, password, granted);
+    granted.await.map_err(failed)
 }
 
 /// The plugin files of `active_plugins` as PHP walks it.
@@ -1239,7 +1531,12 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let viewer = Arc::new(Viewer::showing(site.shown()));
         let superglobals = Arc::new(Held::default());
         let live = Live(
-            Through::Own(site.writer.clone(), site.db.clone(), Handle::current()),
+            Through::Own(
+                site.writer.clone(),
+                site.db.clone(),
+                site.accounts.clone(),
+                Handle::current(),
+            ),
             Some(outbound),
             theme.clone(),
             fields.clone(),
@@ -1384,9 +1681,14 @@ pub async fn uninstall(
         at.map(|at| request.uninstall(at))
     });
     match acted.run(&mut write, run).await {
-        Some(Ok(())) => write.commit().await.map_err(failed),
-        fault => Err(format!("its uninstall failed: {fault:?}")),
+        Some(Ok(())) => {}
+        fault => return Err(format!("its uninstall failed: {fault:?}")),
     }
+    // The roles it added go with it, as no code is left to manage them.
+    for role in &installed.manifest.grants.roles {
+        remove_role(&mut write, role).await.map_err(failed)?;
+    }
+    write.commit().await.map_err(failed)
 }
 
 /// Whether PHP's `is_admin()` is true for a request to `path`: hs-admin's,
@@ -1465,8 +1767,9 @@ impl Acted {
             let _done = done;
             hooks::scoped(&dispatch, || run(&request))
         });
+        // The actions a job's write fires reach this request's extensions.
         while let Some(Sent::Job(job)) = self.jobs.recv().await {
-            job(write).await;
+            hooks::within(Some(self.request.clone()), job(write)).await;
         }
         task.await
             .unwrap_or_else(|e| std::panic::resume_unwind(e.into_panic()))

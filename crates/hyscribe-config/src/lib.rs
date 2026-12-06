@@ -95,6 +95,18 @@ pub enum Mode {
     Primary,
 }
 
+/// `DB_EXTENSION_USERS`: whether each extension with a `[database]` grant
+/// gets a database account of its own (ADR 0025).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtensionUsers {
+    /// Where the main account may make them; else the checker alone guards.
+    Auto,
+    /// Always: the service does not start where the main account may not.
+    On,
+    /// Never.
+    Off,
+}
+
 /// `DB_SSL_MODE`: how the database connection uses TLS, as MySQL's client
 /// names the modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -316,6 +328,8 @@ pub struct Config {
     /// key list and index every 12 hours, with `HTTP_OUTBOUND=on` and
     /// `EXTENSION_REGISTRY` set (ADR 0024). Default off.
     pub extension_update_check: bool,
+    /// `DB_EXTENSION_USERS`: `auto` (default), `on` or `off`.
+    pub extension_users: ExtensionUsers,
     /// The capability constants.
     pub constants: Constants,
     /// The login rate limits.
@@ -567,6 +581,13 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         false,
     )?;
 
+    let extension_users = match get("DB_EXTENSION_USERS") {
+        None | Some("auto") => ExtensionUsers::Auto,
+        Some("on") => ExtensionUsers::On,
+        Some("off") => ExtensionUsers::Off,
+        Some(_) => return Err(invalid("DB_EXTENSION_USERS", "must be auto, on or off")),
+    };
+
     if boolean(get("MULTISITE"), "MULTISITE", false)? {
         return Err(invalid("MULTISITE", "multisite networks are not supported"));
     }
@@ -669,6 +690,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         extension_trusted_keys,
         extension_registry,
         extension_update_check,
+        extension_users,
         constants,
         login_limits,
         disable_wp_cron: boolean(get("DISABLE_WP_CRON"), "DISABLE_WP_CRON", false)?,

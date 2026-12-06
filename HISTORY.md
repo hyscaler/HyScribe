@@ -52,6 +52,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - RUSTSEC-2026-0648 (a list of a type with no size on the host is lifted without charging hostcall fuel) does not reach HyScribe: no type in the SDK's WIT lifts to a zero sized Rust type (its variants all have two or more cases or a payload, and enums are not affected), so every list a guest passes to the host or returns was already charged hostcall fuel; the async and garbage collection advisories need wasmtime features the host leaves off (ADR 0022)
 - The new crates are covered by the Bytecode Alliance's imported audits of its own releases; no exemption is added
 
+## 2026-12-05: Extension SDK 0.8
+
+- The `hyscribe:sdk` WIT package and the SDK move to 0.8.0, holding every interface the previous days' entries name: the WordPress basics plugins call most (`[options]` reads, the locale, nonce fields, `get_user_by()` by slug, login and email), the post writes, user options and dates, the save actions, the posts' content, URLs, attachments and widget areas an extension reads, its own capabilities mapped to core capabilities, its admin pages' load actions, the uploads folder and its roles
+- An own capability is one with the extension's prefix and maps only to core capabilities; `user_email` needs `[database] personal` and logins `[users] logins`; `[roles] capabilities` names only own capabilities plus `read` and `view_site_health_checks`
+- The goldens recorded over 7.1.3 by those branches (the Plugins screen, extension admin, head, content and REST routes) are re-recorded from the 7.1.5 oracle
+
 ## 2026-12-05: Object cache: options and cron
 
 - Object cache: the autoloaded options are kept without secret and role rows, which are read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing (ADR 0026 amendment).
@@ -70,9 +76,26 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The test databases stay the 7.1.3 install and its Theme Test Data, upgraded in place, as no 7.1.4 or 7.1.5 upgrade routine changes rows; `fixtures/default-install/7.1.5` joins the `db_version` check (61833 throughout)
 - A password hash whose bcrypt cost is not exactly two digits now needs a rehash, as PHP 8.4.28 (the 7.1.5 image's) reads it; MariaDB 11.8.10 is pinned by digest so goldens no longer move with the image
 
+## 2026-12-04: Post updates, user options and dates for extensions
+
+- Extensions update, trash, untrash and delete posts of their own registered and granted post types (`wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()`, `wp_delete_post()`), never posts of another type, through HyScribe's own post writes: modified dates, slugs, old slugs, revisions where the type supports them, the trash's meta and slugs, and deletes with revisions, meta and comments
+- They read and write the current user's own options (`get_user_option()`, `update_user_option()`) under the table prefix or globally, for option names their manifest grants, and call `wp_date()`, `date_i18n()`, `get_date_from_gmt()`, `get_gmt_from_date()` and `mysql2date()` in the site's time zone, from HyScribe's date ports
+- Three new WIT interfaces, `post-writes`, `user-options` and `dates`, checked against PHP WordPress 7.1.5 through the plugin the test extension stands in for (`admin-plugins-activate-edits`, `-user-options`, `-dates` and `-dates-zoned`)
+
+## 2026-12-04: Save actions for extensions
+
+- hyscribe-write fires WordPress 7.1.5's save actions to extensions (`save_post`, `wp_insert_post`, `wp_after_insert_post`, the status transitions, trash and delete actions, `clean_post_cache`, the term, comment, meta and option actions) at PHP's points, in its order and with its arguments, inside the write's transaction: a callback's database calls run in the firing write and roll back with it
+- Secrets never reach a callback: no action for key, salt and secret options or for session, password and role user meta, and passwords, activation keys and commenters' addresses are removed from the arguments
+- Checked by `reference/save-hooks/golden.sh` (42 cases), also with every statement budget while an extension listens
+
 ## 2026-12-04: Authorization and sanitizing as WordPress 7.1.5
 
 - REST comment, post and template author changes, a note's edit rights, the admin comment edit's post moves and type, `show_on_front` and the JSON media type check now follow WordPress 7.1.5, each checked against PHP 7.1.5; the JSON media type check is one port used by every caller
+
+## 2026-12-04: Extensions read posts' content, URLs, attachments and widget areas
+
+- Four host interfaces for plugin ports: `post-content` (`apply_filters( 'the_content', ... )` of a post as a visitor sees it), `urls` (`url_to_postid()`), `attachments` (`wp_get_attachment_url()`, `wp_get_attachment_image_src()`, `wp_get_attachment_metadata()`, `wp_get_attachment_image()`, `get_post_thumbnail_id()`, `attachment_url_to_postid()`) and `widgets` (`dynamic_sidebar()`), each checked against PHP 7.1.5 by `reference/content-reads/golden.sh` over the default install and the Theme Test Data
+- Fix: an attachment's link (`get_permalink()`, and the gallery's links to attachment pages) under pretty permalinks was its plain `?attachment_id=` link; it is now `get_attachment_link()`'s, as PHP gives it
 
 ## 2026-12-04: Escaping and parsing as WordPress 7.1.5
 
@@ -84,6 +107,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A logged in user got a visitor's comment form (name, email, website and the cookies box), and with "Users must be registered and logged in to comment" on was told to log in. The form now follows PHP's `comment_form()` for a logged in user: the `logged-in-as` note with the profile and log out links, no visitor fields, the form where registration is required, and the unfiltered HTML nonce for a user allowed it (none under `DISALLOW_UNFILTERED_HTML`), on block themes and the classic `comment_form` tag alike
 - Checked against PHP by `reference/comment-form/golden.sh`: a visitor and each of the five roles, with registration on and off, on Twenty Twenty-Five and Twenty Twenty-One (42 cases)
 - Still different on a whole page: `core/comment-edit-link` prints nothing for a logged in administrator or editor, and the comment form fires none of WordPress's `comment_form` hooks
+
+## 2026-12-03: A database account per extension
+
+- ADR 0025's defence in depth: where the main database user may create users and grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the site's database, each active extension with a `[database]` grant runs its statements outside actions as an account of its own holding its tables alone, so the server refuses what a checker bug would let through. `DB_EXTENSION_USERS`: `auto` (default) falls back to the checker alone with a line in the start log, `on` refuses to start without the accounts, `off` makes none
+- Passwords are random, held in memory only, set again at every start and activation, never logged; the account statements are written by the server from bound values, so no name or password is in the text HyScribe sends
+- Decided while building it: an own table is granted with `CREATE`, as the server stores a grant on a table not made yet only with it; statements in actions, reads included, stay on the action's connection, as a read there must see the action's writes; a start drops the accounts of installed extensions it finds inactive, rather than listing the server's accounts, which needs a privilege the main user need not have; shadow mode makes none
 
 ## 2026-12-02: v0.2.1
 

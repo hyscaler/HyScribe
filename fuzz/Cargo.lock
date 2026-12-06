@@ -1047,6 +1047,7 @@ dependencies = [
  "blake2",
  "blowfish",
  "getrandom 0.2.17",
+ "hyscribe-model",
  "hyscribe-phpser",
  "sha2 0.11.1",
 ]
@@ -1067,6 +1068,8 @@ dependencies = [
  "hyscribe-config",
  "hyscribe-model",
  "hyscribe-sqlcheck",
+ "sha1",
+ "sha2 0.11.1",
  "sqlx",
  "tokio",
 ]
@@ -1296,6 +1299,7 @@ dependencies = [
  "hyscribe-model",
  "hyscribe-phpser",
  "hyscribe-render",
+ "tokio",
 ]
 
 [[package]]

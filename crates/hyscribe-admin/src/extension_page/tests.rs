@@ -14,9 +14,10 @@ const SUBMIT: &str = "<p class=\"submit\"><input type=\"submit\" name=\"submit\"
 /// What the test extension's page `slug` prints on the page `uri` asked.
 fn printed(site: &Role, slug: &str, uri: &str) -> String {
     match slug {
-        "hyscribe-test-top" => {
-            "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p></div>".into()
-        }
+        "hyscribe-test-top" => format!(
+            "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>{}</div>",
+            wp_nonce_field(site, "hyscribe_test-options", "_wpnonce", uri)
+        ),
         "hyscribe-test-sub" => {
             "<div class=\"wrap\"><h1>HyScribe Test Tools</h1><p id=\"ext-sub\">ext-sub</p></div>"
                 .into()
@@ -45,7 +46,8 @@ fn printed(site: &Role, slug: &str, uri: &str) -> String {
 #[test]
 fn extension_pages_are_php_s() {
     let mut failures = Vec::new();
-    for line in GOLDEN.lines() {
+    // The admin hooks' views (SDK 0.8) are `hyscribe-http`'s to replay.
+    for line in GOLDEN.lines().filter(|line| line.starts_with("x14page\t")) {
         let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{line}");
         };

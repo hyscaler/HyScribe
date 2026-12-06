@@ -647,7 +647,25 @@ fn single_row(
         "<a href=\"{href}\" id=\"{action}-{}\"{edit} aria-label=\"{aria}\">{label}</a>",
         esc_attr(id.as_bytes())
     );
-    let actions = [(action, link)];
+    let data = plugin_data(plugin);
+    let filter_args: [&dyn std::any::Any; 3] = [
+        &plugin.file.clone().into_bytes(),
+        &data,
+        &status.as_bytes().to_vec(),
+    ];
+    let actions = keyed(&[(action, link)]);
+    let actions =
+        hyscribe_model::hooks::apply_filters("plugin_action_links", actions, &filter_args);
+    let hook = format!("plugin_action_links_{}", plugin.file);
+    let actions = listed(&hyscribe_model::hooks::apply_filters(
+        &hook,
+        actions,
+        &filter_args,
+    ));
+    let actions: Vec<(&str, String)> = actions
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
     let class = if active { "active" } else { "inactive" };
     let update = if plugin.update.is_some() {
         " update"
@@ -682,6 +700,17 @@ fn single_row(
             "<a href=\"{plugin_uri}\" aria-label=\"{label}\">Visit plugin site</a>"
         ));
     }
+    let meta = listed(&hyscribe_model::hooks::apply_filters(
+        "plugin_row_meta",
+        keyed(
+            &meta
+                .iter()
+                .map(|item| ("", item.clone()))
+                .collect::<Vec<_>>(),
+        ),
+        &filter_args,
+    ));
+    let meta: Vec<String> = meta.into_iter().map(|(_, item)| item).collect();
     let hidden_class = if hidden.contains(&"description") {
         " hidden"
     } else {
@@ -696,6 +725,60 @@ fn single_row(
         meta.join(" | "),
         grants(plugin, active)
     ) + &update_row(plugin, &name, active, shown)
+}
+
+/// `$plugin_data` as the row's filters are given it: the plugin's headers.
+fn plugin_data(plugin: &Plugin) -> Value {
+    let headers = [
+        ("Name", &plugin.name),
+        ("PluginURI", &plugin.plugin_uri),
+        ("Version", &plugin.version),
+        ("Description", &plugin.description),
+        ("Author", &plugin.author),
+        ("AuthorURI", &plugin.author_uri),
+    ];
+    let entries = headers.map(|(key, value)| {
+        (
+            Key::String(key.into()),
+            Value::String(value.clone().into_bytes()),
+        )
+    });
+    Value::Array(entries.to_vec())
+}
+
+/// Links as the filters take them: by key, or listed where a key is empty.
+fn keyed(links: &[(&str, String)]) -> Value {
+    let mut at = 0;
+    let entries = links.iter().map(|(key, link)| {
+        let key = match key.is_empty() {
+            true => {
+                at += 1;
+                Key::Int(at - 1)
+            }
+            false => Key::String(key.as_bytes().to_vec()),
+        };
+        (key, Value::String(link.as_bytes().to_vec()))
+    });
+    Value::Array(entries.collect())
+}
+
+/// What a filter answered of `keyed` links: each key, empty for a listed
+/// one, and its markup.
+fn listed(links: &Value) -> Vec<(String, String)> {
+    let entries = links.as_array().unwrap_or_default();
+    let key = |key: &Key| match key {
+        Key::String(key) => String::from_utf8_lossy(key).into_owned(),
+        Key::Int(_) => String::new(),
+    };
+    entries
+        .iter()
+        .map(|(k, link)| {
+            (
+                key(k),
+                String::from_utf8_lossy(&link.to_php_string()).into_owned(),
+            )
+        })
+        .collect()
 }
 
 /// `wp_plugin_update_row()`'s markup for a user who may not update, the

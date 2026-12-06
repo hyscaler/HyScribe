@@ -239,6 +239,8 @@ pub(crate) struct Registrations {
     pub(crate) templates: Vec<TemplateFile>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) query_vars: Vec<String>,
+    /// Its own capabilities and the capabilities each maps to (SDK 0.8).
+    pub(crate) meta_caps: Vec<(String, Vec<String>)>,
 }
 
 /// The guest's exports beside `init`, SDK 0.7's `upgrade` and
@@ -279,7 +281,7 @@ pub struct Extension {
     pub(crate) registered: Registrations,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
-    disabled: AtomicBool,
+    pub(crate) disabled: AtomicBool,
 }
 
 impl Host {

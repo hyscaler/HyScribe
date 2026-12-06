@@ -735,6 +735,15 @@ fn start_reports_what_stops_it_serving() {
         "{}",
         output.err
     );
+    let refused = [("MODE", "primary"), ("DB_EXTENSION_USERS", "on")];
+    let output = start(&refused, home.path());
+    assert!(
+        output
+            .err
+            .starts_with("error: DB_EXTENSION_USERS is on, but wordpress may not"),
+        "{}",
+        output.err
+    );
     let output = start(&[("DB_PREFIX", "missing_")], home.path());
     assert!(
         output
@@ -1437,7 +1446,7 @@ fn plugin_install_signatures() {
     let path = file.to_str().unwrap();
     let minisig = home.join("hyscribe-test-0.1.0.hyx.minisig");
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.7 sha256={sha} signed=1800000000"
+        "hyscribe-package id=hyscribe-test version=0.1.0 sdk=0.8 sha256={sha} signed=1800000000"
     );
     let sign = |seed: u8, comment: &str| {
         std::fs::write(&minisig, Key(seed).sign(&package, comment)).unwrap();
@@ -1808,10 +1817,81 @@ fn plugin_delete_uninstalls_first() {
     assert_eq!((kept.code, kept.err.as_str()), (0, ""));
     assert_eq!(tables(), 1);
     install();
+    // A role it added goes with it.
+    saves_with(&[
+        "DROP TABLE IF EXISTS wp_ext_log".to_string(),
+        "CREATE TABLE wp_ext_log (id int)".to_string(),
+        "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'table')".into(),
+        r#"UPDATE wp_options SET option_value = REPLACE(option_value, 'a:5:{s:13:"administrator"', 'a:6:{s:11:"ext_manager";a:2:{s:4:"name";s:3:"Ext";s:12:"capabilities";a:0:{}}s:13:"administrator"') WHERE option_name = 'wp_user_roles'"#.into(),
+    ]);
+    let roles = || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let db = hyscribe_config::Database {
+                name: "wordpress_saves".into(),
+                ..hyscribe_testkit::fixture_database()
+            };
+            let db = hyscribe_db::Db::connect(&db).await.unwrap();
+            String::from_utf8(db.option("wp_user_roles").await.unwrap().unwrap()).unwrap()
+        })
+    };
+    assert!(roles().contains("ext_manager"));
+    // A role that cannot be removed fails the delete after the uninstall
+    // ran: the plugin and the role stay. The trigger is dropped whatever
+    // the outcome.
+    let sql = |statements: &[&str]| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use sqlx::Connection as _;
+            let db = hyscribe_testkit::fixture_database();
+            let options = sqlx::mysql::MySqlConnectOptions::new()
+                .host(&db.host)
+                .port(db.port)
+                .database("wordpress_saves")
+                .username(&db.user)
+                .password(db.password.expose());
+            let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+            for statement in statements {
+                let ran = sqlx::raw_sql(sqlx::AssertSqlSafe((*statement).to_string()))
+                    .execute(&mut conn)
+                    .await;
+                ran.unwrap();
+            }
+        });
+    };
+    struct Untrigger<'a>(&'a dyn Fn(&[&str]));
+    impl Drop for Untrigger<'_> {
+        fn drop(&mut self) {
+            (self.0)(&["DROP TRIGGER IF EXISTS no_role_updates"]);
+        }
+    }
+    sql(&[
+        "DROP TRIGGER IF EXISTS no_role_updates",
+        "UPDATE wp_options SET option_value = 'none' WHERE option_name = 'ext_hooks'",
+        "CREATE TRIGGER no_role_updates BEFORE UPDATE ON wp_options FOR EACH ROW BEGIN IF NEW.option_name = 'wp_user_roles' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'no'; END IF; END",
+    ]);
+    let untrigger = Untrigger(&sql);
+    let stuck = delete(&[], &[]);
+    assert_eq!(stuck.code, 1, "{}", stuck.err);
+    assert!(
+        stuck.err.contains("cannot run hyscribe-test's uninstall: ") && stuck.err.contains("no"),
+        "{}",
+        stuck.err
+    );
+    assert!(folder.is_dir() && roles().contains("ext_manager"));
+    drop(untrigger);
+    sql(&["UPDATE wp_options SET option_value = 'table' WHERE option_name = 'ext_hooks'"]);
     let done = delete(&[], &[]);
     assert_eq!((done.code, done.err.as_str()), (0, ""));
     assert!(!folder.exists());
     assert_eq!(tables(), 0);
+    assert!(!roles().contains("ext_manager") && roles().starts_with("a:5:"));
 }
 
 /// `plugin install <name>` and `plugin update` need `EXTENSION_REGISTRY`,
@@ -2061,6 +2141,213 @@ fn server_env_leaves_out_the_allocator_options() {
     let names: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(names, ["DB_HOST", "MIMALLOC"]);
     assert_eq!(kept[0].1, "db");
+}
+
+/// `DB_EXTENSION_USERS` (ADR 0025): `off` makes no accounts; `auto` makes
+/// them where the main account may, else logs that the checker alone
+/// guards; `on` refuses to start where it may not, shadow mode included.
+#[test]
+fn db_extension_users_decides_the_accounts() {
+    // The password check plugin is the server's, for every test's accounts.
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let made = async |pairs: &[(&str, &str)]| {
+        let mut values: HashMap<String, String> = fixture_db()
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        values.extend(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let config = hyscribe_config::from_map(&values).unwrap();
+        let writer = hyscribe_db::Writer::open(&config.database, config.mode).await;
+        let writer = writer.unwrap();
+        let mut out = Vec::new();
+        let accounts = extension_accounts(&config, writer.as_ref(), &mut out).await;
+        let accounts = accounts.map(|accounts| accounts.is_some());
+        (accounts, String::from_utf8(out).unwrap())
+    };
+    let root = [
+        ("DB_USER", "root"),
+        ("DB_PASSWORD", "reference-only"),
+        ("MODE", "primary"),
+    ];
+    let guarded = "the checker alone guards extensions' statements\n";
+    let may_not =
+        "wordpress may not create users and grant SELECT, INSERT, UPDATE and DELETE on wordpress";
+    runtime.block_on(async {
+        let on = made(&root).await;
+        assert_eq!(on, (Ok(true), "extension database accounts: on\n".into()));
+        let off = made(&[root[0], root[1], root[2], ("DB_EXTENSION_USERS", "off")]).await;
+        assert_eq!(off, (Ok(false), String::new()));
+        let auto = made(&[("MODE", "primary")]).await;
+        let line = format!("extension database accounts: off, as {may_not}; {guarded}");
+        assert_eq!(auto, (Ok(false), line));
+        let shadow = made(&[]).await;
+        let line =
+            format!("extension database accounts: off, as shadow mode makes none; {guarded}");
+        assert_eq!(shadow, (Ok(false), line));
+        let refused = made(&[("MODE", "primary"), ("DB_EXTENSION_USERS", "on")]).await;
+        let why = format!("DB_EXTENSION_USERS is on, but {may_not}");
+        assert_eq!(refused, (Err(why), String::new()));
+        let refused = made(&[("DB_EXTENSION_USERS", "on")]).await;
+        let why = "DB_EXTENSION_USERS is on, but shadow mode makes none".to_string();
+        assert_eq!(refused, (Err(why), String::new()));
+        // MariaDB's password check plugin refuses the hash accounts are made
+        // with; MySQL has no such plugin to load, and makes them.
+        let pool = sqlx::MySqlPool::connect_lazy_with(
+            sqlx::mysql::MySqlConnectOptions::new()
+                .host(&hyscribe_testkit::fixture_database().host)
+                .port(hyscribe_testkit::fixture_database().port)
+                .username("root")
+                .password("reference-only"),
+        );
+        let version: String = sqlx::query_scalar("SELECT VERSION()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let install = sqlx::raw_sql("INSTALL SONAME 'simple_password_check'");
+        let _ = sqlx::Executor::execute(&pool, install).await;
+        let checked = made(&root).await;
+        let uninstall = sqlx::raw_sql("UNINSTALL SONAME 'simple_password_check'");
+        let _ = sqlx::Executor::execute(&pool, uninstall).await;
+        let plugin = checked.1.contains("MariaDB's password check plugin");
+        assert_eq!(
+            (checked.0, plugin),
+            (
+                Ok(!version.contains("MariaDB")),
+                version.contains("MariaDB")
+            ),
+            "{}",
+            checked.1
+        );
+    });
+}
+
+/// `plugin delete` drops the extension's database account where the main
+/// account may (ADR 0025), with `--keep-data` too.
+#[test]
+fn plugin_delete_drops_the_account() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    saves_with(&["DELETE FROM wp_options WHERE option_name = 'active_plugins'".to_string()]);
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home);
+    assert_eq!(installed.code, 0);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let root = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let posts = ["posts".to_string()];
+    let name = runtime.block_on(async {
+        let writer = hyscribe_db::Writer::open(&root, Mode::Primary).await;
+        let accounts = writer.unwrap().unwrap().accounts(&root).await.unwrap();
+        let read = hyscribe_db::Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: false,
+        };
+        let granted = accounts.grant("hyscribe-test", Ok("first-pw".into()), read);
+        granted.await.unwrap();
+        accounts.name("hyscribe-test")
+    });
+    let logs_in = || {
+        let account = hyscribe_config::Database {
+            user: name.clone(),
+            password: hyscribe_config::Secret::new("first-pw-aA1"),
+            ..root.clone()
+        };
+        runtime.block_on(hyscribe_db::Db::connect(&account)).is_ok()
+    };
+    assert!(logs_in());
+    let mut env = site_env(home);
+    let pairs = [
+        ("DB_NAME", "wordpress_saves"),
+        ("DB_USER", "root"),
+        ("DB_PASSWORD", "reference-only"),
+        ("MODE", "primary"),
+    ];
+    env.extend(pairs.map(|(k, v)| (k.to_string(), v.to_string())));
+    let args = ["plugin", "delete", "hyscribe-test", "--keep-data"];
+    let delete = |extra: &[(&str, &str)]| {
+        let mut env = env.clone();
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        run_as(&args, env, home, USER, child_server())
+    };
+    // The reads' user reads `active_plugins`; the main user does not connect.
+    let unopened = delete(&[
+        ("DB_READ_USER", "wordpress"),
+        ("DB_READ_PASSWORD", "reference-only"),
+        ("DB_PASSWORD", "wrong"),
+    ]);
+    assert!(
+        unopened.err.contains("cannot open the writer: "),
+        "{}",
+        unopened.err
+    );
+    let refused = delete(&[("DB_USER", "wordpress"), ("DB_EXTENSION_USERS", "on")]);
+    assert!(
+        refused.err.contains("DB_EXTENSION_USERS is on, but"),
+        "{}",
+        refused.err
+    );
+    assert!(logs_in());
+    let deleted = delete(&[]);
+    assert_eq!((deleted.code, deleted.err.as_str()), (0, ""));
+    assert!(!logs_in());
+    // An update that changes the grants leaves the extension to approve
+    // again and drops its account; one that keeps them leaves both.
+    let install = |version: &str, read: &str| {
+        let text = String::from_utf8(manifest.to_vec()).unwrap();
+        let text = text.replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+        let grant = "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]";
+        let text = text.replace(grant, read);
+        let package = hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", text.as_bytes(), true),
+            ("extension.wasm", guest::component(), true),
+        ]);
+        let file = home.join(format!("hyscribe-test-{version}.hyx"));
+        std::fs::write(&file, package).unwrap();
+        let args = ["plugin", "install", "--unsigned", file.to_str().unwrap()];
+        let output = run_as(&args, env.clone(), home, USER, child_server());
+        assert_eq!((output.code, output.err.as_str()), (0, ""), "{version}");
+    };
+    let same = "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]";
+    install("0.1.1", same);
+    let found = hyscribe_ext::installed::list(&home.join("plugins")).remove(0);
+    hyscribe_ext::installed::approve(&found).unwrap();
+    runtime.block_on(async {
+        let writer = hyscribe_db::Writer::open(&root, Mode::Primary).await;
+        let accounts = writer.unwrap().unwrap().accounts(&root).await.unwrap();
+        let read = hyscribe_db::Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: false,
+        };
+        let granted = accounts.grant("hyscribe-test", Ok("first-pw".into()), read);
+        granted.await.unwrap();
+    });
+    install("0.1.2", same);
+    assert!(logs_in());
+    install("0.1.3", "read = [\"posts\"]");
+    assert!(!logs_in());
 }
 
 mod cache;

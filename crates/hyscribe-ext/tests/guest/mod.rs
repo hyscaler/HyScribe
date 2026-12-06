@@ -9,8 +9,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, ContextCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing,
-    Post, Site, Superglobals, ThemeCall, Unmade,
+    Asset, AssetKind, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message, ObjectKind,
+    Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 
@@ -87,6 +87,12 @@ impl Site for Quiet {
         Ok(None)
     }
     fn add_role(&self, _: &str, _: &str, _: &[(String, bool)]) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
         Ok(false)
     }
     fn remove_role(&self, _: &str) -> Result<bool, String> {
@@ -193,6 +199,9 @@ impl Site for Quiet {
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Ok(true)
     }
+    fn asset_call(&self, _: &hyscribe_ext::AssetCall) -> Result<Value, String> {
+        Ok(Value::Bool(true))
+    }
     fn theme(&self, _: &str, _: &ThemeCall) -> Result<Value, String> {
         Ok(Value::Null)
     }
@@ -204,6 +213,21 @@ impl Site for Quiet {
     }
     fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
         Ok(0)
+    }
+    fn date(&self, _: &DateCall) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn user_option(&self, _: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn update_user_option(&self, _: &str, _: Value, _: bool) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
+        Ok(false)
     }
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Ok(Value::Null)
@@ -232,6 +256,7 @@ impl Site for Quiet {
     }
     fn statement(
         &self,
+        _: &str,
         _: &hyscribe_ext::sql::CheckedStatement,
         _: hyscribe_ext::sql::Bounds,
     ) -> Result<hyscribe_ext::sql::Answer, hyscribe_ext::sql::Unanswered> {
@@ -239,6 +264,15 @@ impl Site for Quiet {
     }
     fn columns(&self, _: &str) -> Result<Vec<hyscribe_ext::Column>, String> {
         Err(String::new())
+    }
+    fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
+        Ok(None)
+    }
+    fn url_to_postid(&self, _: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
+        Ok(Value::Bool(false))
     }
 }
 
@@ -263,13 +297,18 @@ pub fn grants() -> Grants {
              render_block render_block_core/site-title the_password_form \
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
-             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu comment_form_default_fields comment_form_defaults \
+             walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups \
+             comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
              cancel_comment_reply_link",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
+             admin_enqueue_scripts admin_head admin_notices all_admin_notices admin_footer \
+             wp_ajax_ext_ping wp_ajax_nopriv_ext_ping wp_ajax_ext_echo wp_ajax_nopriv_ext_echo \
+             wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
              comment_form_logged_in_after",
@@ -279,7 +318,7 @@ pub fn grants() -> Grants {
         options: names("ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale"),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
-        post_types: names("ext_item ext_item_named_too_long"),
+        post_types: names("ext_item ext_note ext_item_named_too_long"),
         taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
@@ -288,9 +327,13 @@ pub fn grants() -> Grants {
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
         roles: names("ext_manager ext_fail"),
-        capabilities: names("ext_cap read"),
+        capabilities: names(
+            "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
+        ),
         hosts: names("api.test redirect.test"),
         client: true,
+        cookies: names("ext_pref ext_c_*"),
+        read_options: names("users_can_register"),
         profiles: true,
         logins: true,
         user_meta: names("ext_title ext_note_*"),
@@ -301,5 +344,6 @@ pub fn grants() -> Grants {
             write: names("ext_fields postmeta"),
             ..hyscribe_ext::Tables::default()
         },
+        plugin_file: Some("hyscribe-test/hyscribe-test.php".into()),
     }
 }

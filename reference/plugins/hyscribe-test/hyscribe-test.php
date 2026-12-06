@@ -21,9 +21,15 @@
  *   `wpautop` off and adds a raw text between `<!--ext9-->` markers
  * - while `ext_hooks` is `posts`, activation inserts two `ext_item` posts,
  *   which its `wp_insert_post_data` and `save_post_ext_item` callbacks mark;
+ *   while it is `edits`, activation writes `ext_note` posts and updates,
+ *   trashes, untrashes and deletes them, as the extension's post writes do;
+ *   while it is `user-options`, activation writes the acting user's options
+ *   and keeps what they read back in `ext_locale`; while it is `dates`, it
+ *   keeps what the date functions answer there;
  *   while it is `locale`, activation adds `ext_locale`, what the locale
  *   calls answer in an action; while it is `hash`, activation signs with
- *   the plugin's own scheme, which stores the site's `secret_key`
+ *   the plugin's own scheme, which stores the site's `secret_key`; while
+ *   it is `usermeta-write`, activation writes user meta of its own
  * - while `ext_hooks` holds any other text, `body_class` gains two classes
  *   and `admin_footer_text` a span, each counting the request's calls, and
  *   `body_class` a class for what `parse_request` read and one showing a
@@ -31,7 +37,9 @@
  *   what the page context and the escaping functions answer instead (SDK 0.6)
  * - while it is `scripts`, `wp_enqueue_scripts` registers and enqueues its
  *   scripts, with inline code, data and translations, and core's
- *   `comment-reply` (SDK 0.6), and its stylesheets
+ *   `comment-reply` (SDK 0.6), and its stylesheets, then localizes a
+ *   script, takes a script and a style back out and adds what
+ *   `wp_script_is()` and `wp_style_is()` answer (SDK 0.8)
  * - the shortcode `[ext]` prints its attributes, content and tag as JSON
  * - while it is `head`, `title` or `remove`, the head hooks change the head;
  *   `remove` takes core's canonical link and title tags off, as Yoast SEO does;
@@ -42,14 +50,21 @@
  *   form with an `<!--ext-cf:...-->` comment, and it gains a field of its own
  * - while it is `usermeta`, `body_class` and `admin_footer_text` show how
  *   many `_ext_bio` values users 1, 701 and 704 have
+ * - while it is `sidebar`, `body_class` gains what `dynamic_sidebar( 'sidebar-1' )`
+ *   prints, as hex
  * - the REST routes of the namespace `ext/v1` (SDK 0.5), each callback
  *   answering what the extension's answers, its queries, get_post() and
  *   wp_mail() among them
+ * - the REST route `ext/v1/basics/<group>`, what the WordPress basics of
+ *   SDK 0.8 answer, a group a request
  * - front end URLs of its own rewrite rules and query vars, answered on
  *   `parse_request` and `template_redirect`, with core's sitemaps off
  * - while `ext_hooks` is `table`, activation makes its own table with
  *   `dbDelta()` (SDK 0.7); while it is `rows`, it also writes three rows
  *   with `$wpdb`'s helpers and a prepared statement, and a post's meta
+ * - while `ext_hooks` is `saves` as it loads, each save action of posts,
+ *   terms, users, comments, meta and options with its arguments, as a row of
+ *   its own table (reference/save-hooks)
  */
 
 register_activation_hook(
@@ -75,11 +90,53 @@ register_activation_hook(
 			add_post_meta( $first, '_ext_unix', current_time( 'timestamp', true ) );
 			wp_insert_post( array( 'post_type' => 'ext_item' ) );
 		}
+		if ( 'edits' === get_option( 'ext_hooks' ) ) {
+			// The post type the extension registers in its `init`.
+			register_post_type( 'ext_note', array( 'supports' => array( 'title', 'editor', 'revisions' ) ) );
+			hyscribe_test_edit_posts();
+		}
+		if ( 'user-options' === get_option( 'ext_hooks' ) ) {
+			update_user_option( get_current_user_id(), 'ext', 'site' );
+			update_user_option( get_current_user_id(), 'ext_title', 'global', true );
+			$read = array( get_user_option( 'ext' ), get_user_option( 'ext_title' ), get_user_option( 'ext_locale' ) );
+			add_option( 'ext_locale', hyscribe_test_shown( $read ) );
+		}
+		if ( 'dates' === get_option( 'ext_hooks' ) ) {
+			add_option( 'ext_locale', hyscribe_test_shown( hyscribe_test_dates() ) );
+		}
 		if ( 'locale' === get_option( 'ext_hooks' ) ) {
 			add_option( 'ext_locale', hyscribe_test_locales() );
 		}
 		if ( 'hash' === get_option( 'ext_hooks' ) ) {
 			wp_hash( 'admin1', 'ext_scheme' );
+		}
+		// User meta of its own, as Yoast SEO keeps it for every user (SDK 0.8).
+		if ( 'usermeta-write' === get_option( 'ext_hooks' ) ) {
+			update_user_meta( 1, '_ext_note', 'Updated' );
+			add_user_meta( 1, '_ext_bio', 'One' );
+			add_user_meta( 1, '_ext_bio', 'Two' );
+			add_user_meta( 1, '_ext_bio', 'Three', true );
+			delete_user_meta( 1, '_ext_bio', 'One' );
+		}
+		// Its role made from the author's, given its own capabilities and
+		// those core lets it, then brought in line with the administrator's,
+		// as Yoast SEO does when its role exists (SDK 0.8).
+		if ( 'roles' === get_option( 'ext_hooks' ) ) {
+			add_role( 'ext_manager', 'Ext Manager', get_role( 'author' )->capabilities );
+			add_role( 'ext_manager', 'Again', get_role( 'author' )->capabilities );
+			get_role( 'administrator' )->add_cap( 'ext_cap' );
+			$role = get_role( 'ext_manager' );
+			$role->add_cap( 'ext_cap', false );
+			$role->add_cap( 'view_site_health_checks' );
+			$role->add_cap( 'read' );
+			$from = get_role( 'administrator' );
+			foreach ( $role->capabilities as $cap => $grant ) {
+				if ( isset( $from->capabilities[ $cap ] ) ) {
+					$role->add_cap( $cap, $from->capabilities[ $cap ] );
+				}
+			}
+			get_role( 'editor' )->add_cap( 'ext_cap' );
+			get_role( 'editor' )->remove_cap( 'ext_cap' );
 		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
@@ -89,6 +146,93 @@ register_activation_hook(
 		}
 	}
 );
+
+// The posts activation writes and edits in the `edits` state, as the
+// extension writes them: revisions, slugs, the trash and deletes.
+function hyscribe_test_edit_posts() {
+	$first = wp_insert_post(
+		array(
+			'post_type'    => 'ext_note',
+			'post_status'  => 'publish',
+			'post_title'   => 'First note',
+			'post_content' => 'One',
+			'meta_input'   => array( '_ext' => 'a' ),
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'         => $first,
+			'post_title' => 'First note, edited',
+			'post_name'  => '',
+			'meta_input' => array( '_ext' => 'b' ),
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'           => $first,
+			'post_content' => 'Two',
+		)
+	);
+	wp_update_post( array( 'ID' => $first ) );
+	$second = wp_insert_post(
+		array(
+			'post_type'  => 'ext_note',
+			'post_title' => 'Second note',
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'          => $second,
+			'post_status' => 'publish',
+		)
+	);
+	wp_trash_post( $second );
+	wp_untrash_post( $second );
+	wp_delete_post( $second, true );
+	$third = wp_insert_post(
+		array(
+			'post_type'   => 'ext_note',
+			'post_status' => 'publish',
+			'post_title'  => 'Third note',
+		)
+	);
+	wp_update_post(
+		array(
+			'ID'           => $third,
+			'post_content' => 'Edited',
+		)
+	);
+	wp_delete_post( $third );
+	wp_trash_post( $first );
+}
+
+// Values joined by `|`, `false` printed as such.
+function hyscribe_test_shown( $values ) {
+	return implode( '|', array_map( fn( $value ) => false === $value ? 'false' : strval( $value ), $values ) );
+}
+
+// What the date functions answer in the site's zone, as the extension asks them.
+function hyscribe_test_dates() {
+	$winter = 1798761600;
+	$summer = 1783002600;
+	return array(
+		wp_date( 'Y-m-d H:i:s T e P I', $winter ),
+		wp_date( 'D, d M Y g:i a l F jS', $summer ),
+		date_i18n( 'Y-m-d H:i:s T', $winter ),
+		date_i18n( 'U', $winter, true ),
+		get_date_from_gmt( '2027-01-01 00:00:00' ),
+		get_date_from_gmt( '2026-07-02 12:30:00', 'D, d M Y H:i' ),
+		get_gmt_from_date( '2027-01-01 00:00:00' ),
+		get_gmt_from_date( '2026-07-02T12:30:00+02:00' ),
+		get_gmt_from_date( '2026-11-01 01:30:00' ),
+		get_gmt_from_date( '2026-03-08 02:30:00' ),
+		mysql2date( 'Y-m-d g:i A', '2026-07-02 12:30:00' ),
+		mysql2date( 'U', '2026-07-02 12:30:00' ),
+		mysql2date( 'G', '2027-01-01 00:00:00' ),
+		mysql2date( 'Y', '' ),
+		mysql2date( 'Y-m-d', '0000-00-00 00:00:00', false ),
+	);
+}
 
 // The plugin's own table, made as plugins make theirs: dbDelta()'s answer.
 function hyscribe_test_log_table() {
@@ -262,6 +406,21 @@ $hyscribe_test_context = function () {
 		'is_rtl'           => is_rtl(),
 		'in_the_loop'      => in_the_loop(),
 		'is_feed'          => is_feed(),
+		'is_attachment'    => is_attachment(),
+		'is_date'          => is_date(),
+		'is_day'           => is_day(),
+		'is_month'         => is_month(),
+		'is_year'          => is_year(),
+		'is_time'          => is_time(),
+		'is_embed'         => is_embed(),
+		'is_preview'       => is_preview(),
+		'is_privacy'       => is_privacy_policy(),
+		'is_tax'           => is_tax(),
+		'is_page_template' => is_page_template(),
+		'is_admin'         => is_admin(),
+		'doing_ajax'       => wp_doing_ajax(),
+		'logged_in'        => is_user_logged_in(),
+		'is_ssl'           => is_ssl(),
 		'supports_html5'           => current_theme_supports( 'html5' ),
 		'supports_html5_script'    => current_theme_supports( 'html5', 'script' ),
 		'supports_html5_nope'      => current_theme_supports( 'html5', 'nope' ),
@@ -323,17 +482,14 @@ $hyscribe_test_context = function () {
 	return $classes;
 };
 
-add_filter(
-	'the_content',
-	function ( $content ) {
+// Its own `the_content` callbacks by priority, which its rendering of a
+// post's content leaves out, as the host leaves out the caller's own.
+$GLOBALS['hyscribe_test_own_content'] = array(
+	10 => function ( $content ) {
 		$feed = 'context' === get_option( 'ext_hooks' ) && is_feed();
 		return $content . '<!-- ext -->' . ( $feed ? '<!-- ext-feed -->' : '' );
-	}
-);
-
-add_filter(
-	'the_content',
-	function ( $content ) {
+	},
+	9  => function ( $content ) {
 		$on = get_option( 'ext_hooks' );
 		if ( ! is_string( $on ) || in_array( $on, array( 'trap', 'context' ), true ) ) {
 			return $content;
@@ -342,8 +498,73 @@ add_filter(
 		remove_filter( 'the_content', 'wpautop' );
 		return $content . "<!--ext9-->\"ext9\" -- raw\n\nline<!--/ext9-->";
 	},
-	9
 );
+foreach ( $GLOBALS['hyscribe_test_own_content'] as $priority => $callback ) {
+	add_filter( 'the_content', $callback, $priority );
+}
+
+// What the attachment `$id` reads as: its URL, read back too, its sizes
+// (a list as text, `false` for none), metadata and images.
+function hyscribe_test_attachment( $id ) {
+	$src = function ( $size ) use ( $id ) {
+		$found = wp_get_attachment_image_src( $id, $size );
+		if ( ! $found ) {
+			return false;
+		}
+		return implode( ' ', array( $found[0], $found[1], $found[2], $found[3] ? 'true' : 'false' ) );
+	};
+	$url = wp_get_attachment_url( $id );
+	return array(
+		'url'          => $url,
+		'link'         => get_permalink( $id ),
+		'back'         => attachment_url_to_postid( (string) $url ),
+		'thumbnail'    => $src( 'thumbnail' ),
+		'medium'       => $src( 'medium' ),
+		'medium_large' => $src( 'medium_large' ),
+		'large'        => $src( 'large' ),
+		'full'         => $src( 'full' ),
+		'unknown'      => $src( 'unknown' ),
+		'box'          => $src( array( 100, 100 ) ),
+		'wide'         => $src( array( 600, 0 ) ),
+		'metadata'     => wp_get_attachment_metadata( $id ),
+		'image'        => wp_get_attachment_image( $id ),
+		'image_large'  => wp_get_attachment_image(
+			$id,
+			'large',
+			false,
+			array(
+				'class'   => 'x y',
+				'loading' => '',
+			)
+		),
+		'image_box'    => wp_get_attachment_image( $id, array( 300, 300 ) ),
+	);
+}
+
+// `apply_filters( 'the_content', $post->post_content )` of post `$id`, the
+// global post for the call and put back after, without its own callbacks.
+function hyscribe_test_the_content( $id ) {
+	$found = get_post( $id );
+	if ( ! $found ) {
+		return null;
+	}
+	$own = $GLOBALS['hyscribe_test_own_content'];
+	foreach ( $own as $priority => $callback ) {
+		remove_filter( 'the_content', $callback, $priority );
+	}
+	$before          = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+	$GLOBALS['post'] = $found;
+	setup_postdata( $found );
+	$content         = apply_filters( 'the_content', $found->post_content );
+	$GLOBALS['post'] = $before;
+	if ( $before ) {
+		setup_postdata( $before );
+	}
+	foreach ( $own as $priority => $callback ) {
+		add_filter( 'the_content', $callback, $priority );
+	}
+	return $content;
+}
 
 // While `ext_hooks` is `usermeta`: how many `_ext_bio` values users 1, 701
 // and 704 have.
@@ -362,6 +583,12 @@ add_filter(
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
 			$classes[] = 'ext-bios-' . hyscribe_test_bios();
+			return $classes;
+		}
+		if ( 'sidebar' === get_option( 'ext_hooks' ) ) {
+			ob_start();
+			dynamic_sidebar( 'sidebar-1' );
+			$classes[] = 'ext-sidebar-' . bin2hex( ob_get_clean() );
 			return $classes;
 		}
 		$calls = $hyscribe_test_calls();
@@ -406,6 +633,33 @@ add_action(
 		wp_register_style( 'ext-print', $css . 'print.css', array(), false, 'print' );
 		wp_enqueue_style( 'ext-style' );
 		wp_enqueue_style( 'ext-print' );
+		// SDK 0.8's helpers: data for a script, a script and a style taken
+		// back out, and what wp_script_is() and wp_style_is() answer.
+		$data = array(
+			'url'  => home_url( '/' ),
+			'n'    => 3,
+			'on'   => true,
+			'html' => '&amp; <b>',
+			'list' => array( 1, 2 ),
+		);
+		wp_localize_script( 'ext-app', 'extData', $data );
+		wp_register_script( 'ext-gone', $js . 'gone.js', array(), '1.0' );
+		wp_enqueue_script( 'ext-gone' );
+		wp_dequeue_script( 'ext-gone' );
+		wp_deregister_script( 'ext-gone' );
+		wp_dequeue_style( 'ext-print' );
+		$is = array(
+			wp_script_is( 'ext-app' ),
+			wp_script_is( 'ext-lib' ),
+			wp_script_is( 'jquery-core' ),
+			wp_script_is( 'ext-gone', 'registered' ),
+			wp_script_is( 'ext-app', 'registered' ),
+			wp_script_is( 'ext-app', 'done' ),
+			wp_style_is( 'ext-style' ),
+			wp_style_is( 'ext-print' ),
+			wp_style_is( 'ext-style-rtl', 'registered' ),
+		);
+		wp_add_inline_script( 'ext-app', 'var extIs = "' . implode( '', array_map( 'intval', $is ) ) . '";' );
 	}
 );
 
@@ -662,7 +916,9 @@ add_action(
 			'read',
 			'hyscribe-test-top',
 			function () {
-				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p></div>';
+				echo '<div class="wrap"><h1>HyScribe Test</h1><p id="ext-top">ext-top</p>';
+				wp_nonce_field( 'hyscribe_test-options' );
+				echo '</div>';
 			}
 		);
 		add_submenu_page(
@@ -697,6 +953,28 @@ add_action(
 				echo '<div class="wrap"><h1>HyScribe Test Admin</h1><p id="ext-admin">true</p></div>';
 			}
 		);
+	}
+);
+
+// Its top level page's load action (SDK 0.8): wp_die() or
+// wp_safe_redirect() while `ext_hooks` asks for one.
+add_action(
+	'load-toplevel_page_hyscribe-test-top',
+	function () {
+		switch ( get_option( 'ext_hooks' ) ) {
+			case 'die':
+				wp_die( '<p>Not <em>now</em>.</p>', 'Stopped', array( 'response' => 403 ) );
+				break;
+			case 'die-plain':
+				wp_die( 'Plain.' );
+				break;
+			case 'redirect':
+				wp_safe_redirect( admin_url( 'options-general.php?page=hyscribe-test' ) );
+				exit;
+			case 'away':
+				wp_safe_redirect( 'https://evil.test/x', 301 );
+				exit;
+		}
 	}
 );
 
@@ -1017,6 +1295,18 @@ add_action(
 				'permission_callback' => '__return_true',
 			)
 		);
+		// What SDK 0.8's WordPress basics answer, a group a request.
+		register_rest_route(
+			'ext/v1',
+			'/basics/(?P<part>[a-z]+)',
+			array(
+				'methods'             => array( 'GET', 'POST' ),
+				'callback'            => function ( WP_REST_Request $request ) {
+					return hyscribe_test_basics( $request['part'] );
+				},
+				'permission_callback' => '__return_true',
+			)
+		);
 		// A user's `_ext_bio` values, as the `meta` interface reads them.
 		register_rest_route(
 			'ext/v1',
@@ -1193,6 +1483,100 @@ function hyscribe_test_reads( $group ) {
 	$listed    = function ( $args ) {
 		return hyscribe_test_terms( get_terms( $args ) );
 	};
+	if ( preg_match( '/^content-(\d+)$/', $group, $matches ) ) {
+		return array( 'content' => hyscribe_test_the_content( (int) $matches[1] ) );
+	}
+	if ( preg_match( '/^url-(\d+)$/', $group, $matches ) ) {
+		return array( 'url' => url_to_postid( get_permalink( (int) $matches[1] ) ) );
+	}
+	if ( preg_match( '/^attachment-(\d+)$/', $group, $matches ) ) {
+		return hyscribe_test_attachment( (int) $matches[1] );
+	}
+	if ( preg_match( '/^thumbnail-(\d+)$/', $group, $matches ) ) {
+		return array( 'thumbnail' => (int) get_post_thumbnail_id( (int) $matches[1] ) );
+	}
+	if ( 'attachment-urls' === $group ) {
+		$uploads = 'http://127.0.0.1:8081/wp-content/uploads/2026/11/';
+		$urls    = array(
+			'full'    => $uploads . 'photo.jpg',
+			'https'   => str_replace( 'http:', 'https:', $uploads ) . 'photo.jpg',
+			'sized'   => $uploads . 'photo-300x200.jpg',
+			'path'    => '2026/11/PHOTO.JPG',
+			'exact'   => '2026/11/photo.jpg',
+			'pdf'     => $uploads . 'paper.pdf',
+			'elsewhere' => 'http://other.test/wp-content/uploads/2026/11/photo.jpg',
+			'empty'   => '',
+		);
+		return array_map( 'attachment_url_to_postid', $urls );
+	}
+	if ( preg_match( '/^post-(\d+)$/', $group, $matches ) ) {
+		$id = (int) $matches[1];
+		return array(
+			'title_attribute' => the_title_attribute(
+				array(
+					'post' => $id,
+					'echo' => false,
+				)
+			),
+			'title'           => get_post_field( 'post_title', $id ),
+			'excerpt'         => get_post_field( 'post_excerpt', $id ),
+			'name'            => get_post_field( 'post_name', $id ),
+			'mime_type'       => get_post_field( 'post_mime_type', $id ),
+		);
+	}
+	if ( 'balance' === $group ) {
+		return array(
+			'open'    => force_balance_tags( '<div><p>a<b>b' ),
+			'stray'   => force_balance_tags( 'a</p>b</div>' ),
+			'nested'  => force_balance_tags( '<ul><li>a<li>b</ul>' ),
+			'single'  => force_balance_tags( '<p>a<br>b<img src="x">' ),
+			'comment' => force_balance_tags( '< !-- x --><b>1 < 2' ),
+		);
+	}
+	if ( 'sidebars' === $group ) {
+		$keys = array( 'name', 'id', 'class', 'before_widget', 'after_widget', 'before_title', 'after_title', 'before_sidebar', 'after_sidebar' );
+		$all  = array();
+		foreach ( $GLOBALS['wp_registered_sidebars'] as $id => $sidebar ) {
+			foreach ( $keys as $key ) {
+				$all[ $id ][ $key ] = $sidebar[ $key ];
+			}
+		}
+		return array( 'sidebars' => $all );
+	}
+	if ( 'urls' === $group ) {
+		$urls = array(
+			'p'             => 'http://127.0.0.1:8081/?p=1',
+			'page_id'       => 'http://127.0.0.1:8081/?page_id=2',
+			'no_post'       => 'http://127.0.0.1:8081/?p=999',
+			'attachment_id' => 'http://127.0.0.1:8081/?x=1&attachment_id=5',
+			'zero'          => 'http://127.0.0.1:8081/?p=0',
+			'name'          => 'http://127.0.0.1:8081/hello-world/',
+			'unslashed'     => 'http://127.0.0.1:8081/hello-world',
+			'www'           => 'http://www.127.0.0.1:8081/hello-world/',
+			'https'         => 'https://127.0.0.1:8081/hello-world/#comments',
+			'relative'      => '/hello-world/',
+			'other_host'    => 'http://other.test/hello-world/',
+			'page'          => 'http://127.0.0.1:8081/sample-page/',
+			'index'         => 'http://127.0.0.1:8081/index.php/hello-world/',
+			'feed'          => 'http://127.0.0.1:8081/hello-world/feed/',
+			'paged'         => 'http://127.0.0.1:8081/hello-world/2/',
+			'embed'         => 'http://127.0.0.1:8081/hello-world/embed/',
+			'category'      => 'http://127.0.0.1:8081/category/uncategorized/',
+			'draft_page'    => 'http://127.0.0.1:8081/privacy-policy/',
+			'classic'       => 'http://127.0.0.1:8081/classic/?replytocom=1',
+			'private'       => 'http://127.0.0.1:8081/hidden/',
+			'parent'        => 'http://127.0.0.1:8081/above-page/',
+			'child'         => 'http://127.0.0.1:8081/above-page/below-page/',
+			'child_alone'   => 'http://127.0.0.1:8081/below-page/',
+			'missing'       => 'http://127.0.0.1:8081/nope/',
+			'month'         => 'http://127.0.0.1:8081/2026/11/',
+			'home'          => 'http://127.0.0.1:8081/',
+			'search'        => 'http://127.0.0.1:8081/?s=hello',
+			'attachment'    => 'http://127.0.0.1:8081/classic/photo/',
+			'hidden_image'  => 'http://127.0.0.1:8081/hidden/hidden-image/',
+		);
+		return array_map( 'url_to_postid', $urls );
+	}
 	switch ( $group ) {
 		case 'links':
 			return array(
@@ -1486,3 +1870,368 @@ add_filter(
 	10,
 	3
 );
+
+// The admin hooks while `ext_hooks` is `admin` (SDK 0.8): its own stylesheet
+// and footer script, marks in the head, the notices and the footer, a
+// settings link among its actions and a docs link among its row's meta.
+$hyscribe_test_admin = function () {
+	return 'admin' === get_option( 'ext_hooks' );
+};
+add_action(
+	'admin_enqueue_scripts',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			wp_register_style( 'ext-admin', plugins_url( 'css/admin.css', __FILE__ ), array(), '1.0', 'all' );
+			wp_enqueue_style( 'ext-admin' );
+			wp_register_script( 'ext-admin', plugins_url( 'js/admin.js', __FILE__ ), array( 'jquery' ), '1.0', true );
+			wp_enqueue_script( 'ext-admin' );
+		}
+	}
+);
+add_action(
+	'admin_head',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<meta name="ext-admin-head" content="' . did_action( 'admin_enqueue_scripts' ) . '">' . "\n";
+		}
+	}
+);
+add_action(
+	'admin_notices',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<div class="notice notice-info"><p>HyScribe Test notice, admin ' . ( is_admin() ? 'true' : 'false' ) . '.</p></div>' . "\n";
+		}
+	}
+);
+add_action(
+	'all_admin_notices',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<div class="notice"><p>HyScribe Test, all notices.</p></div>' . "\n";
+		}
+	}
+);
+add_action(
+	'admin_footer',
+	function () use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() ) {
+			echo '<div id="ext-admin-footer">' . did_action( 'admin_init' ) . '</div>' . "\n";
+		}
+	}
+);
+add_filter(
+	'plugin_action_links_hyscribe-test/hyscribe-test.php',
+	function ( $links ) use ( $hyscribe_test_admin ) {
+		if ( ! $hyscribe_test_admin() ) {
+			return $links;
+		}
+		$settings = '<a href="' . esc_url( admin_url( 'options-general.php?page=hyscribe-test' ) ) . '">Settings</a>';
+		return array_merge( array( 'settings' => $settings ), $links );
+	}
+);
+add_filter(
+	'plugin_row_meta',
+	function ( $meta, $file ) use ( $hyscribe_test_admin ) {
+		if ( $hyscribe_test_admin() && plugin_basename( __FILE__ ) === $file ) {
+			$meta[] = '<a href="https://hyscribe.com/docs/">Docs</a>';
+		}
+		return $meta;
+	},
+	10,
+	2
+);
+
+// Its admin-ajax.php actions (SDK 0.8): an answer of its own as JSON, a
+// refusal to visitors, what a handler prints, a nonce checked and wp_die().
+add_action(
+	'wp_ajax_ext_ping',
+	function () {
+		wp_send_json_success(
+			array(
+				'post'  => wp_unslash( $_POST ),
+				'user'  => get_current_user_id(),
+				'ajax'  => wp_doing_ajax(),
+				'admin' => is_admin(),
+			)
+		);
+	}
+);
+add_action(
+	'wp_ajax_nopriv_ext_ping',
+	function () {
+		wp_send_json_error( array( 'login' => wp_login_url() ), 401 );
+	}
+);
+$hyscribe_test_echo_ajax = function () {
+	echo 'pong';
+};
+add_action( 'wp_ajax_ext_echo', $hyscribe_test_echo_ajax );
+add_action( 'wp_ajax_nopriv_ext_echo', $hyscribe_test_echo_ajax );
+add_action(
+	'wp_ajax_ext_nonce',
+	function () {
+		check_ajax_referer( 'wp_rest' );
+		wp_send_json( array( 'ok' => 1 ) );
+	}
+);
+$hyscribe_test_die_ajax = function () {
+	wp_die( 'Nope', '', 403 );
+};
+add_action( 'wp_ajax_ext_die', $hyscribe_test_die_ajax );
+// A core action, which core answers first.
+add_action( 'wp_ajax_heartbeat', $hyscribe_test_die_ajax );
+
+// Its own capabilities mapped to core's, as Contact Form 7 maps its own
+// (SDK 0.8).
+add_filter(
+	'map_meta_cap',
+	function ( $caps, $cap ) {
+		$meta_caps = array(
+			'ext_edit'   => 'edit_posts',
+			'ext_manage' => 'manage_options',
+		);
+		$caps      = array_diff( $caps, array_keys( $meta_caps ) );
+		if ( isset( $meta_caps[ $cap ] ) ) {
+			$caps[] = $meta_caps[ $cap ];
+		}
+		return $caps;
+	},
+	10,
+	2
+);
+
+/**
+ * What `get_user_by()` shows of a user found: the public profile.
+ */
+function hyscribe_test_profile( $user ) {
+	return array(
+		'ID'            => $user->ID,
+		'display_name'  => $user->display_name,
+		'user_nicename' => $user->user_nicename,
+		'user_url'      => $user->user_url,
+	);
+}
+
+/**
+ * What the WordPress basics of SDK 0.8 answer, by group: `urls`, `request`,
+ * `context`, `site`, `users`, `caps`, `uploads`.
+ * Its own file is where the plugin is installed, as the extension's is,
+ * though the REST goldens load it as a must-use plugin.
+ */
+function hyscribe_test_basics( $part ) {
+	$file = WP_PLUGIN_DIR . '/hyscribe-test/hyscribe-test.php';
+	switch ( $part ) {
+		case 'urls':
+			return array(
+				'site'          => site_url(),
+				'site_path'     => site_url( 'x.php?a=1' ),
+				'site_relative' => site_url( '/x/', 'relative' ),
+				'site_https'    => site_url( 'x', 'https' ),
+				'home_relative' => home_url( '/a/', 'relative' ),
+				'home_zero'     => home_url( '0' ),
+				'admin'         => admin_url(),
+				'admin_page'    => admin_url( 'options-general.php?page=hyscribe-test' ),
+				'admin_ajax'    => admin_url( 'admin-ajax.php', 'relative' ),
+				'network_admin' => network_admin_url( 'edit.php' ),
+				'self_admin'    => self_admin_url( '/profile.php' ),
+				'network_site'  => network_site_url( 'x.php' ),
+				'network_home'  => network_home_url(),
+				'includes'      => includes_url( 'js/jquery/jquery.js' ),
+				'content'       => content_url(),
+				'content_path'  => content_url( '/uploads/x.png' ),
+				'rest'          => rest_url( 'ext/v1/basics' ),
+				'plugins'       => plugins_url( 'js/a.js', $file ),
+				'plugins_bare'  => plugins_url( '', $file ),
+				'plugin_dir'    => plugin_dir_url( $file ),
+				'basename'      => plugin_basename( $file ),
+				'login'         => wp_login_url(),
+				'login_back'    => wp_login_url( 'http://127.0.0.1:8081/?p=1&x=a b', true ),
+				'register'      => wp_registration_url(),
+				'lost'          => wp_lostpassword_url( '/back/' ),
+			);
+		case 'request':
+			return array(
+				'get'     => wp_unslash( $_GET ),
+				'post'    => wp_unslash( $_POST ),
+				'request' => wp_unslash( $_REQUEST ),
+				'pref'    => isset( $_COOKIE['ext_pref'] ) ? wp_unslash( $_COOKIE['ext_pref'] ) : null,
+				'c_1'     => isset( $_COOKIE['ext_c_1'] ) ? wp_unslash( $_COOKIE['ext_c_1'] ) : null,
+				'is_ssl'  => is_ssl(),
+			);
+		case 'context':
+			return array(
+				'is_admin'       => is_admin(),
+				'is_blog_admin'  => is_blog_admin(),
+				'network_admin'  => is_network_admin(),
+				'multisite'      => is_multisite(),
+				'doing_ajax'     => wp_doing_ajax(),
+				'doing_cron'     => wp_doing_cron(),
+				'logged_in'      => is_user_logged_in(),
+				'user'           => get_current_user_id(),
+				'edit_posts'     => current_user_can( 'edit_posts' ),
+				'manage_options' => current_user_can( 'manage_options' ),
+				'edit_post_1'    => current_user_can( 'edit_post', 1 ),
+				'is_ssl'         => is_ssl(),
+			);
+		case 'site':
+			require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			$theme = wp_get_theme();
+			$info  = array();
+			foreach ( array( 'name', 'description', 'wpurl', 'url', 'charset', 'html_type', 'language', 'text_direction', 'rss2_url', 'atom_url', 'comments_rss2_url', 'pingback_url', 'stylesheet_url', 'stylesheet_directory', 'template_url' ) as $show ) {
+				$info[ $show ] = get_bloginfo( $show );
+			}
+			return array(
+				'info'         => $info,
+				'name_display' => get_bloginfo( 'name', 'display' ),
+				'active'       => is_plugin_active( 'akismet/akismet.php' ),
+				'inactive'     => is_plugin_inactive( 'akismet/akismet.php' ),
+				'theme'        => array(
+					'Name'       => $theme->get( 'Name' ),
+					'Version'    => $theme->get( 'Version' ),
+					'TextDomain' => $theme->get( 'TextDomain' ),
+					'Template'   => $theme->get_template(),
+					'Stylesheet' => $theme->get_stylesheet(),
+				),
+				'locale'       => get_locale(),
+				'determined'   => determine_locale(),
+				'per_page'     => get_option( 'posts_per_page' ),
+				'on_front'     => get_option( 'show_on_front' ),
+				'structure'    => get_option( 'permalink_structure' ),
+			);
+		case 'users':
+			$user    = wp_get_current_user();
+			$current = array(
+				'ID'    => $user->ID,
+				'roles' => array_values( $user->roles ),
+			);
+			if ( $user->ID ) {
+				$current += array(
+					'display_name'  => $user->display_name,
+					'user_nicename' => $user->user_nicename,
+					'user_url'      => $user->user_url,
+					'user_login'    => $user->user_login,
+				);
+			}
+			$by    = get_user_by( 'id', 1 );
+			$drawn = wp_rand( 1, 3 );
+			return array(
+				'current'   => $current,
+				'id'        => get_current_user_id(),
+				'by_id'     => hyscribe_test_profile( $by ),
+				'by_none'   => get_user_by( 'id', 99999 ),
+				'by_slug'   => hyscribe_test_profile( get_user_by( 'slug', ' admin ' ) ),
+				'by_login'  => hyscribe_test_profile( get_user_by( 'login', '<b>admin</b>' ) ),
+				'by_nobody' => get_user_by( 'slug', 'nobody' ),
+				'rand'      => wp_rand( 5, 5 ),
+				'drawn'     => $drawn >= 1 && $drawn <= 3,
+			);
+		case 'caps':
+			return array(
+				'ext_edit'   => current_user_can( 'ext_edit' ),
+				'ext_manage' => current_user_can( 'ext_manage' ),
+				'ext_cap'    => current_user_can( 'ext_cap' ),
+				'ext_edit_1' => current_user_can( 'ext_edit', 1 ),
+				'edit_posts' => current_user_can( 'edit_posts' ),
+			);
+		case 'uploads':
+			return array( 'month' => wp_upload_dir( '2026/05' ) );
+	}
+	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
+}
+
+// The save actions of posts, terms, users, comments, meta and options, with
+// the post types, statuses and taxonomies their dynamic names take.
+function hyscribe_test_save_actions() {
+	static $names = null;
+	if ( null !== $names ) {
+		return $names;
+	}
+	$names    = array_fill_keys(
+		array(
+			'save_post',
+			'wp_insert_post',
+			'wp_after_insert_post',
+			'post_updated',
+			'transition_post_status',
+			'edit_post',
+			'before_delete_post',
+			'delete_post',
+			'deleted_post',
+			'wp_trash_post',
+			'trashed_post',
+			'untrash_post',
+			'untrashed_post',
+			'clean_post_cache',
+			'created_term',
+			'edited_term',
+			'delete_term',
+			'set_object_terms',
+			'user_register',
+			'profile_update',
+			'delete_user',
+			'deleted_user',
+			'wp_insert_comment',
+			'edit_comment',
+			'transition_comment_status',
+			'comment_post',
+			'deleted_comment',
+			'updated_option',
+			'added_option',
+			'deleted_option',
+		),
+		true
+	);
+	$types    = array( 'post', 'page', 'attachment', 'revision', 'wp_block', 'wp_navigation', 'wp_template', 'wp_template_part', 'wp_global_styles', 'user_request', 'nav_menu_item', 'ext_item' );
+	$statuses = array( 'new', 'publish', 'future', 'draft', 'pending', 'private', 'trash', 'auto-draft', 'inherit', 'request-pending', 'request-confirmed', 'request-completed', 'request-failed' );
+	foreach ( array( 'post', 'term', 'user', 'comment' ) as $kind ) {
+		foreach ( array( 'added', 'updated', 'deleted' ) as $done ) {
+			$names[ "{$done}_{$kind}_meta" ] = true;
+		}
+	}
+	foreach ( $types as $type ) {
+		$names[ "save_post_$type" ] = true;
+		foreach ( $statuses as $status ) {
+			$names[ "{$status}_$type" ] = true;
+		}
+	}
+	foreach ( $statuses as $old ) {
+		foreach ( $statuses as $new ) {
+			$names[ "{$old}_to_$new" ] = true;
+		}
+	}
+	foreach ( array( 'category', 'post_tag', 'post_format', 'nav_menu', 'link_category', 'wp_theme', 'wp_template_part_area', 'wp_pattern_category' ) as $taxonomy ) {
+		foreach ( array( 'create', 'edit', 'delete' ) as $done ) {
+			$names[ "{$done}_$taxonomy" ] = true;
+		}
+	}
+	return $names;
+}
+
+// While `ext_hooks` is `saves` as the plugin loads: each save action fired,
+// as a row of its own table, its message the action and its arguments as JSON.
+if ( 'saves' === get_option( 'ext_hooks' ) ) {
+	add_action(
+		'all',
+		function ( $hook, ...$args ) {
+			global $wpdb;
+			static $busy = false;
+			// An action has been counted by now; a filter of the same name has not.
+			if ( $busy || ! did_action( $hook ) || ! isset( hyscribe_test_save_actions()[ $hook ] ) ) {
+				return;
+			}
+			$busy = true;
+			$wpdb->insert(
+				$wpdb->prefix . 'ext_log',
+				array(
+					'created' => current_time( 'mysql' ),
+					'level'   => 'save',
+					'message' => $hook . "\t" . wp_json_encode( $args ),
+				)
+			);
+			$busy = false;
+		},
+		10,
+		99
+	);
+}

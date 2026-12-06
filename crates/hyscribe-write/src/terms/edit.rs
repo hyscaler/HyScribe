@@ -4,9 +4,10 @@
 //! `wp_unique_term_slug()` and the hierarchy loop check.
 
 use hyscribe_db::{Meta, Write};
-use hyscribe_phpser::{Value, addslashes, is_empty_string, php_trim, stripslashes};
+use hyscribe_phpser::{Key, Value, addslashes, is_empty_string, php_trim, stripslashes};
 use hyscribe_render::formatting::sanitize_title;
 
+use super::fired;
 use super::objects::{TermRef, remove_object_terms, set_object_terms};
 use super::{
     Taxonomy, TermArgs, TermError, TermIds, clean_taxonomy, existing, exists_slug, in_hierarchy,
@@ -92,6 +93,11 @@ pub(super) async fn insert(
         .map(sanitize_title)
         .filter(|slug| !is_empty_string(slug));
     let slug_provided = given.is_some();
+    let fields = (
+        name.clone(),
+        description.clone(),
+        given.clone().unwrap_or_default(),
+    );
     let slug = given.unwrap_or_else(|| sanitize_title(&name));
     let term_group = alias_group(steps, taxonomy, args.alias_of, 0).await;
 
@@ -148,10 +154,31 @@ pub(super) async fn insert(
             step!(steps, delete_term_taxonomy(tt_id));
             TermIds::from(&older)
         }
-        None => TermIds {
-            term_id,
-            term_taxonomy_id: tt_id,
-        },
+        None => {
+            let (name, description, slug) = &fields;
+            let alias_of = args.alias_of.unwrap_or_default();
+            let fields = (&name[..], &description[..], &slug[..]);
+            let given = fired::inserted_args(taxonomy, fields, (alias_of, parent));
+            let ids = (
+                Value::Int(term_id.cast_signed()),
+                Value::Int(tt_id.cast_signed()),
+            );
+            let given = [given];
+            fired::pair(steps, (None, "create"), ids.clone(), taxonomy, &given).await;
+            clean_taxonomy(steps, taxonomy).await;
+            fired::pair(
+                steps,
+                (Some("created_term"), "created"),
+                ids,
+                taxonomy,
+                &given,
+            )
+            .await;
+            return Ok(TermIds {
+                term_id,
+                term_taxonomy_id: tt_id,
+            });
+        }
     };
     clean_taxonomy(steps, taxonomy).await;
     Ok(ids)
@@ -269,7 +296,39 @@ async fn update(
         steps,
         update_term_taxonomy(tt_id, row, &description, new_parent)
     );
+    let alias_of = args.alias_of.unwrap_or_default();
+    let fields = (
+        &name[..],
+        &description[..],
+        &sanitize_title(&merged(args.slug, &term.slug))[..],
+    );
+    let given = [fired::updated_args(
+        &term,
+        taxonomy,
+        fields,
+        (alias_of, parent, term_group),
+    )];
+    let ids = (
+        Value::Int(term_id.cast_signed()),
+        Value::Int(tt_id.cast_signed()),
+    );
+    fired::pair(
+        steps,
+        (Some("edit_term"), "edit"),
+        ids.clone(),
+        taxonomy,
+        &given,
+    )
+    .await;
     clean_taxonomy(steps, taxonomy).await;
+    fired::pair(
+        steps,
+        (Some("edited_term"), "edited"),
+        ids,
+        taxonomy,
+        &given,
+    )
+    .await;
     Ok(TermIds {
         term_id,
         term_taxonomy_id: tt_id,
@@ -406,7 +465,8 @@ async fn delete(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy, term: 
         step!(steps, reparent_terms(taxonomy.name(), term, row.parent));
         clean_taxonomy(steps, taxonomy).await;
     }
-    for object in step!(steps, term_object_ids(row.term_taxonomy_id)) {
+    let objects = step!(steps, term_object_ids(row.term_taxonomy_id));
+    for &object in &objects {
         let Some(default) = default else {
             remove_object_terms(steps, object, &[TermRef::Id(term)], taxonomy).await;
             continue;
@@ -429,5 +489,16 @@ async fn delete(steps: &mut Steps<'_, '_, TermError>, taxonomy: Taxonomy, term: 
         step!(steps, delete_term(term));
     }
     clean_taxonomy(steps, taxonomy).await;
+    let tt_id = Value::String(row.term_taxonomy_id.to_string().into_bytes());
+    let ids = (Value::Int(term.cast_signed()), tt_id);
+    let objects = objects
+        .iter()
+        .zip(0..)
+        .map(|(object, n)| (Key::Int(n), Value::String(object.to_string().into_bytes())));
+    let more = [
+        fired::wp_term(&row, taxonomy),
+        Value::Array(objects.collect()),
+    ];
+    fired::pair(steps, (Some("delete_term"), "delete"), ids, taxonomy, &more).await;
     Deletion::Deleted
 }

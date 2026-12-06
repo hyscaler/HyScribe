@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The SDK's host functions (`hyscribe:sdk@0.7.0`, ADR 0022, 0023 and 0025). Each checks
+//! The SDK's host functions (`hyscribe:sdk@0.8.0`, ADR 0022, 0023 and 0025). Each checks
 //! its grant in the store's state before it touches anything, and answers
 //! `sdk-error.denied` otherwise; registrations are taken in `init` only,
 //! and everything else in a request only.
@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
-use hyscribe_phpser::{Key, Value, json_decode, json_encode, lookup};
+use hyscribe_phpser::{
+    Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
+};
 use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
@@ -23,8 +25,9 @@ use crate::host::{Chain, Lifecycle, Phase, State};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetKind, Caps, Column, ContextCall, CustomizeKind, Found, Incoming,
-    Message, ObjectKind, Outgoing, Part, Post, Setting, Site, ThemeCall, Unmade,
+    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
+    CustomizeKind, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post,
+    Removal, Setting, Site, ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -494,6 +497,68 @@ fn delete_option(state: &State, name: &str) -> Result<bool, SdkError> {
     state.site()?.delete_option(name).map_err(failed)
 }
 
+/// A date function's answer: no grant, as every page shows dates.
+fn date(state: &State, call: DateCall) -> Result<Value, SdkError> {
+    state.site()?.date(&call).map_err(failed)
+}
+
+/// A date function's answer as text.
+fn date_text(state: &State, call: DateCall) -> Result<String, SdkError> {
+    date(state, call).map(|date| String::from_utf8_lossy(&date.to_php_string()).into_owned())
+}
+
+/// `mysql2date()`'s answer: none for `false`.
+fn mysql2date(state: &State, call: DateCall) -> Result<Option<Lifted>, SdkError> {
+    let date = date(state, call)?;
+    let found = (date != Value::Bool(false)).then_some(date);
+    found.as_ref().map(crossed).transpose()
+}
+
+/// The users table's columns and `WP_User`'s other names for its fields,
+/// which `get_user_option()` answers from the user's row.
+const USER_FIELDS: [&str; 14] = [
+    "ID",
+    "id",
+    "user_login",
+    "user_pass",
+    "user_nicename",
+    "user_email",
+    "user_url",
+    "user_registered",
+    "user_activation_key",
+    "user_status",
+    "display_name",
+    "user_firstname",
+    "user_lastname",
+    "user_description",
+];
+
+/// The user option `name`, granted as an option: never a field of the
+/// user's row or meta no extension reads.
+fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
+    if USER_FIELDS.contains(&name) || secret_user_meta(name) {
+        return Err(denied(format!("{name} is not a user option")));
+    }
+    state.grants.option(name).map_err(denied)
+}
+
+fn get_user_option(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
+    user_option_grant(state, name)?;
+    let value = state.site()?.user_option(name).map_err(failed)?;
+    value.as_ref().map(crossed).transpose()
+}
+
+fn update_user_option(
+    state: &State,
+    (name, value, global): (String, Lifted, bool),
+) -> Result<bool, SdkError> {
+    user_option_grant(state, &name)?;
+    let site = state.site()?;
+    let value = lifted(value)?;
+    site.update_user_option(&name, value, global)
+        .map_err(failed)
+}
+
 /// The transient's grant, and a name whose timeout option fits the 191
 /// characters of `option_name` after `_transient_timeout_` or its site form.
 fn transient(state: &State, name: &str, site: bool) -> Result<(), SdkError> {
@@ -544,6 +609,25 @@ fn add_role(
     site.add_role(&role, &display_name, &caps).map_err(failed)
 }
 
+/// `add_role( $role, $display_name, get_role( $from )->capabilities )` of a
+/// role it adds, from any role (SDK 0.8).
+fn add_role_from(
+    state: &State,
+    (role, display_name, from): (String, String, String),
+) -> Result<bool, SdkError> {
+    state.grants.role(&role).map_err(denied)?;
+    let site = state.site()?;
+    site.add_role_from(&role, &display_name, &from)
+        .map_err(failed)
+}
+
+/// A role it adds brought in line with `from` (SDK 0.8): each capability
+/// they share takes `from`'s value.
+fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
+    state.grants.role(&role).map_err(denied)?;
+    state.site()?.sync_role(&role, &from).map_err(failed)
+}
+
 fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
     state.grants.role(role).map_err(denied)?;
     state.site()?.remove_role(role).map_err(failed)
@@ -551,7 +635,7 @@ fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
 
 /// A role's capability given, denied, or taken away without a grant.
 fn role_cap(state: &State, role: &str, cap: &str, grant: Option<bool>) -> Result<bool, SdkError> {
-    state.grants.capability(cap).map_err(denied)?;
+    state.grants.role_capability(role, cap).map_err(denied)?;
     state.site()?.role_cap(role, cap, grant).map_err(failed)
 }
 
@@ -608,9 +692,36 @@ fn request(
 
 /// The meta key `key` of `kind`, to read or to write: never a user's
 /// sessions, application passwords or roles, whatever the manifest names.
+/// The user meta WordPress keeps of its own, which no extension writes.
+const CORE_USER_META: [&str; 15] = [
+    "nickname",
+    "first_name",
+    "last_name",
+    "description",
+    "rich_editing",
+    "syntax_highlighting",
+    "comment_shortcuts",
+    "admin_color",
+    "use_ssl",
+    "show_admin_bar_front",
+    "locale",
+    "dismissed_wp_pointers",
+    "show_welcome_panel",
+    "default_password_nag",
+    "community-events-location",
+];
+
 fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result<(), SdkError> {
     if kind == ObjectKind::User && secret_user_meta(key) {
         return Err(denied(format!("{key} is user meta no extension reads")));
+    }
+    // WordPress's own user meta, and what it keeps under the table prefix.
+    if kind == ObjectKind::User && write {
+        let (prefix, _) = database(state)?;
+        let prefixed = !prefix.is_empty() && key.starts_with(&prefix);
+        if prefixed || CORE_USER_META.contains(&key) {
+            return Err(denied(format!("{key} is WordPress's own user meta")));
+        }
     }
     match write {
         true => state.grants.meta(key),
@@ -802,6 +913,176 @@ fn get_post(state: &State, id: u64) -> Result<Option<Post>, SdkError> {
     Ok(post)
 }
 
+/// The most bytes `post-content.the-content` answers.
+const MAX_CONTENT: usize = 8 << 20;
+
+/// `post-content.the-content`: a post of a type the extension may read,
+/// one call at a time in a request.
+fn the_content(state: &State, id: u64) -> Result<Option<Vec<u8>>, SdkError> {
+    let (site, shared, _) = state.live()?;
+    let Some(post) = site.post(id).map_err(failed)? else {
+        return Ok(None);
+    };
+    state.readable(site, &post.post_type)?;
+    let _rendering = shared.rendering().ok_or(SdkError::Invalid(
+        "the_content is rendering a post already".into(),
+    ))?;
+    match site.the_content(id).map_err(unread)? {
+        Some(content) if content.len() > MAX_CONTENT => {
+            Err(SdkError::Failed("the content is over 8 MiB".into()))
+        }
+        content => Ok(content),
+    }
+}
+
+/// The longest URL `urls.url-to-postid` reads.
+const MAX_URL: usize = 8 << 10;
+
+fn bounded(url: &str) -> Result<(), SdkError> {
+    match url.len() > MAX_URL {
+        true => Err(SdkError::Invalid("a URL is at most 8 KiB".into())),
+        false => Ok(()),
+    }
+}
+
+fn url_to_postid(state: &State, url: &str) -> Result<u64, SdkError> {
+    bounded(url)?;
+    state.site()?.url_to_postid(url).map_err(failed)
+}
+
+/// The attributes of `wp_get_attachment_image()` an extension may give:
+/// those it sizes and decodes by itself are not ported.
+const UNPORTED_ATTRIBUTES: [&str; 3] = ["width", "height", "decoding"];
+
+/// A size of `attachments`: a registered size's name, or a width and a height.
+fn image_size(size: Lifted) -> Result<Value, SdkError> {
+    match lifted(size)? {
+        size @ Value::String(_) => Ok(size),
+        Value::Array(sides) if sides.len() == 2 => Ok(Value::Array(sides)),
+        _ => Err(SdkError::Invalid(
+            "a size is a name, or a width and a height".into(),
+        )),
+    }
+}
+
+/// `$attr` as a JSON object of strings, empty for none.
+fn image_attributes(attr: &str) -> Result<Vec<(String, Vec<u8>)>, SdkError> {
+    let attr = match attr {
+        "" => Value::Array(Vec::new()),
+        attr => json(attr)?,
+    };
+    let Value::Array(entries) = attr else {
+        return Err(SdkError::Invalid("the attributes are an object".into()));
+    };
+    let attribute = |(name, value): (Key, Value)| {
+        let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
+        if UNPORTED_ATTRIBUTES.contains(&name.as_str()) {
+            return Err(SdkError::Invalid(format!(
+                "the attribute {name} is not ported"
+            )));
+        }
+        match value {
+            Value::Array(_) | Value::Object { .. } => Err(SdkError::Invalid(format!(
+                "the attribute {name} is not text"
+            ))),
+            value => Ok((name, value.to_php_string())),
+        }
+    };
+    entries.into_iter().map(attribute).collect()
+}
+
+fn attachment(state: &State, call: &AttachmentCall) -> Result<Value, SdkError> {
+    state.site()?.attachment(call).map_err(unread)
+}
+
+/// An ID PHP answers, 0 for none.
+fn id_of(value: &Value) -> u64 {
+    u64::try_from(value.to_int()).unwrap_or_default()
+}
+
+/// A string PHP answers, none for `false`.
+fn text_of(value: Value) -> Option<String> {
+    value
+        .as_bytes()
+        .map(|text| String::from_utf8_lossy(text).into_owned())
+}
+
+/// `wp_get_attachment_image_src()`'s list, none for `false`.
+fn image_src(state: &State, id: u64, size: Lifted) -> Result<Option<ImageSrc>, SdkError> {
+    let answer = attachment(state, &AttachmentCall::ImageSrc(id, image_size(size)?))?;
+    let at = |n| answer.get(&Key::Int(n));
+    let side = |n| u32::try_from(at(n).map_or(0, Value::to_int)).unwrap_or_default();
+    Ok(at(0).map(|url| {
+        let url = String::from_utf8_lossy(&url.to_php_string()).into_owned();
+        let intermediate = at(3).is_some_and(|is| !is.is_empty());
+        (url, side(1), side(2), intermediate)
+    }))
+}
+
+/// `wp_get_attachment_metadata()` as JSON, none for `false`.
+fn attachment_metadata(state: &State, id: u64) -> Result<Option<String>, SdkError> {
+    match attachment(state, &AttachmentCall::Metadata(id))? {
+        Value::Bool(false) => Ok(None),
+        metadata => json_encode(&metadata)
+            .map(|json| Some(String::from_utf8_lossy(&json).into_owned()))
+            .ok_or(SdkError::Failed("not UTF-8, which cannot cross".into())),
+    }
+}
+
+/// `get_post_thumbnail_id()` of a post of a type the extension may read.
+fn thumbnail_id(state: &State, post: u64) -> Result<u64, SdkError> {
+    let site = state.site()?;
+    if let Some(found) = site.post(post).map_err(failed)? {
+        state.readable(site, &found.post_type)?;
+    }
+    attachment(state, &AttachmentCall::ThumbnailId(post)).map(|id| id_of(&id))
+}
+
+fn attachment_image(state: &State, id: u64, size: Lifted, attr: &str) -> Result<String, SdkError> {
+    let call = AttachmentCall::Image(id, image_size(size)?, image_attributes(attr)?);
+    attachment(state, &call).map(|image| text_of(image).unwrap_or_default())
+}
+
+fn attachment_url_to_postid(state: &State, url: String) -> Result<u64, SdkError> {
+    bounded(&url)?;
+    attachment(state, &AttachmentCall::UrlToPostid(url)).map(|id| id_of(&id))
+}
+
+/// `widgets.dynamic-sidebar`: the theme's tag, as its templates print it.
+fn dynamic_sidebar(state: &State, index: Lifted) -> Result<Vec<u8>, SdkError> {
+    let index = match lifted(index)? {
+        index @ (Value::String(_) | Value::Int(_)) => index,
+        _ => {
+            return Err(SdkError::Invalid("a sidebar is a name or a number".into()));
+        }
+    };
+    let call = ThemeCall::Print("dynamic_sidebar".into(), vec![index]);
+    let printed = theme_call(state, call)?.to_php_string();
+    match printed.len() > MAX_CONTENT {
+        true => Err(SdkError::Failed("the widget area is over 8 MiB".into())),
+        false => Ok(printed),
+    }
+}
+
+/// `widgets.registered-sidebars`, as JSON.
+fn registered_sidebars(state: &State) -> Result<String, SdkError> {
+    let call = ThemeCall::Get("wp_registered_sidebars".into(), Vec::new());
+    let sidebars = theme_call(state, call)?;
+    json_encode(&sidebars)
+        .map(|json| String::from_utf8_lossy(&json).into_owned())
+        .ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
+/// `attachments.image-source`.
+type ImageSrc = (String, u32, u32, bool);
+
+fn unread(unread: Unread) -> SdkError {
+    match unread {
+        Unread::Hidden(why) => SdkError::Denied(why),
+        Unread::Failed(why) => SdkError::Failed(why),
+    }
+}
+
 /// The keys of `$postarr` a new post is written from, its meta among them.
 const POSTARR: [&str; 15] = [
     "post_type",
@@ -821,10 +1102,9 @@ const POSTARR: [&str; 15] = [
     "meta_input",
 ];
 
-/// `wp_insert_post( $postarr )` of a new post of a type the extension
-/// registered and its manifest grants, each meta key granted too.
-fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let (site, shared, me) = state.live()?;
+/// `$postarr` decoded, each of its keys one served (`ID` too for an
+/// update) and each value but its meta a string or a number.
+fn postarr(postarr: &str, update: bool) -> Result<Value, SdkError> {
     let postarr = json(postarr)?;
     let invalid = |why: String| Err(SdkError::Invalid(why));
     let Value::Array(entries) = &postarr else {
@@ -832,36 +1112,108 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
     };
     for (key, value) in entries {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
-        if !POSTARR.contains(&key.as_str()) {
+        if !(POSTARR.contains(&key.as_str()) || update && key == "ID") {
             return invalid(format!("{key} is not served"));
         }
         if key != "meta_input" && matches!(value, Value::Array(_)) {
             return invalid(format!("{key} is a string or a number"));
         }
     }
-    let post_type = match lookup(entries, "post_type") {
-        None => "post".into(),
-        Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
-        Some(_) => return invalid("post_type is a string".into()),
-    };
-    state.grants.post_type(&post_type).map_err(denied)?;
+    Ok(postarr)
+}
+
+/// `$postarr`'s `meta_input`, each key granted.
+fn meta_input(state: &State, entries: &[(Key, Value)]) -> Result<(), SdkError> {
     let meta = match lookup(entries, "meta_input") {
         None => &[][..],
         Some(Value::Array(meta)) => meta,
-        Some(_) => return invalid("meta_input is an object".into()),
+        Some(_) => return Err(SdkError::Invalid("meta_input is an object".into())),
     };
     for (key, _) in meta {
         let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
         state.grants.meta(&key).map_err(denied)?;
     }
-    let own = shared.extensions.list.get(me).and_then(|extension| {
-        let registered = extension.registered.post_types.iter();
-        registered.into_iter().find(|(name, _)| *name == post_type)
+    Ok(())
+}
+
+/// The post type `name`, which the manifest grants and the extension
+/// registered, with the taxonomies it registered for it.
+fn own_type(
+    state: &State,
+    (shared, me): (&Shared, usize),
+    name: &str,
+) -> Result<OwnType, SdkError> {
+    state.grants.post_type(name).map_err(denied)?;
+    let registered = shared
+        .extensions
+        .list
+        .get(me)
+        .map(|extension| &extension.registered);
+    let args = registered.and_then(|registered| {
+        let types = registered.post_types.iter();
+        types.into_iter().find(|(registered, _)| registered == name)
     });
-    let (_, registered) = own.ok_or(SdkError::Invalid(
+    let (_, args) = args.ok_or(SdkError::Invalid(
         "a post type the extension registered".into(),
     ))?;
-    site.insert_post(&postarr, registered).map_err(failed)
+    let taxonomies = registered
+        .into_iter()
+        .flat_map(|registered| &registered.taxonomies);
+    let taxonomies = taxonomies.filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == name));
+    Ok(OwnType {
+        name: name.to_string(),
+        args: args.clone(),
+        taxonomies: taxonomies.map(|taxonomy| taxonomy.name.clone()).collect(),
+    })
+}
+
+/// `wp_insert_post( $postarr )` of a new post of a type the extension
+/// registered and its manifest grants, each meta key granted too.
+fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let postarr = self::postarr(postarr, false)?;
+    let entries = postarr.as_array().unwrap_or_default();
+    let post_type = match lookup(entries, "post_type") {
+        None => "post".into(),
+        Some(Value::String(name)) => String::from_utf8_lossy(name).into_owned(),
+        Some(_) => return Err(SdkError::Invalid("post_type is a string".into())),
+    };
+    let own = own_type(state, (&shared, me), &post_type)?;
+    meta_input(state, entries)?;
+    site.insert_post(&postarr, &own.args).map_err(failed)
+}
+
+/// `wp_update_post( $postarr )` of a post of a type the extension registered
+/// and its manifest grants, never of another type: 0 for no such post.
+fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let postarr = self::postarr(postarr, true)?;
+    let entries = postarr.as_array().unwrap_or_default();
+    let id = match lookup(entries, "ID") {
+        Some(&Value::Int(id)) if id > 0 => id.cast_unsigned(),
+        _ => return Err(SdkError::Invalid("ID is a post's ID".into())),
+    };
+    let Some(post) = site.post(id).map_err(failed)? else {
+        return Ok(0);
+    };
+    let own = own_type(state, (&shared, me), &post.post_type)?;
+    let given = lookup(entries, "post_type").map(Value::to_php_string);
+    if given.is_some_and(|given| given != post.post_type.as_bytes()) {
+        return Err(SdkError::Invalid("post_type is the post's own".into()));
+    }
+    meta_input(state, entries)?;
+    site.update_post(&postarr, &own).map_err(failed)
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of a post of
+/// a type the extension registered: false for no such post.
+fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkError> {
+    let (site, shared, me) = state.live()?;
+    let Some(post) = site.post(id).map_err(failed)? else {
+        return Ok(false);
+    };
+    let own = own_type(state, (&shared, me), &post.post_type)?;
+    site.remove_post(id, &own, removal).map_err(failed)
 }
 
 fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
@@ -1061,7 +1413,7 @@ fn query_db(
     };
     state.queried = true;
     let began = state.meter.wall();
-    let answer = site.statement(&checked, bounds);
+    let answer = site.statement(&state.slug, &checked, bounds);
     state.meter.charge(state.meter.wall().saturating_sub(began));
     // The epoch ticker may lag the statement (on macOS it does), so a call
     // the statement took past its budget ends here, not at the next tick.
@@ -1180,6 +1532,14 @@ const MAX_BODY: usize = 8 << 20;
 /// The hooks a front end request is answered on.
 const ANSWERED_ON: [&str; 2] = ["parse_request", "template_redirect"];
 
+/// The beginning of the hooks `admin-ajax.php` fires, whose callbacks
+/// answer with `wp_send_json()` and `wp_die()` (SDK 0.8).
+const AJAX: &str = "wp_ajax_";
+
+/// The beginning of the action an admin page's `load-{$page_hook}` fires,
+/// on which `wp_die()` and `wp_safe_redirect()` end the request (SDK 0.8).
+const LOAD: &str = "load-";
+
 fn add_rule(
     state: &mut State,
     (regex, query, top): (String, String, bool),
@@ -1221,13 +1581,23 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
 /// The request an answer goes to, when one of `hooks` is running.
 fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
     let (_, shared, _) = state.live()?;
-    let on = shared
-        .current()
-        .is_some_and(|hook| hooks.contains(&hook.as_str()));
+    let prefix = |hook: &&str| [AJAX, LOAD].contains(hook);
+    let on = shared.current().is_some_and(|current| {
+        hooks
+            .iter()
+            .any(|hook| *hook == current || prefix(hook) && current.starts_with(hook))
+    });
     if on {
         Ok(shared)
     } else {
-        let why = format!("answered on {} only", hooks.join(" or "));
+        let named: Vec<String> = hooks
+            .iter()
+            .map(|hook| match prefix(hook) {
+                true => format!("{hook}*"),
+                false => (*hook).to_string(),
+            })
+            .collect();
+        let why = format!("answered on {} only", named.join(" or "));
         Err(SdkError::Denied(why))
     }
 }
@@ -1252,7 +1622,7 @@ fn respond(state: &State, (status, headers, body): Respond) -> Result<(), SdkErr
     if headers.len() > MAX_HEADERS || headers.iter().any(long) || body.len() > MAX_BODY {
         return invalid("at most 64 headers of 1024 bytes and 8 MiB of body");
     }
-    let shared = answering(state, &ANSWERED_ON)?;
+    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], AJAX])?;
     answer_request(&shared, Reply::Sent(status, headers, body))
 }
 
@@ -1261,8 +1631,18 @@ fn redirect(state: &State, (location, status, by): (String, u16, String)) -> Res
         let why = "a redirection status, and a location and name of at most 1024 bytes";
         return Err(SdkError::Invalid(why.into()));
     }
-    let shared = answering(state, &ANSWERED_ON)?;
+    let shared = answering(state, &[ANSWERED_ON[0], ANSWERED_ON[1], LOAD])?;
     answer_request(&shared, Reply::Redirect(location, status, by))
+}
+
+/// `wp_die( $message, $title, array( 'response' => $status ) )` in an
+/// admin page's `load-{$page_hook}` (SDK 0.8): its page, the message markup.
+fn wp_die(state: &State, (message, title, status): (String, String, u16)) -> Result<(), SdkError> {
+    if !(100..600).contains(&status) {
+        return Err(SdkError::Invalid("a status from 100 to 599".into()));
+    }
+    let shared = answering(state, &[LOAD])?;
+    answer_request(&shared, Reply::Died(message, title, status))
 }
 
 fn set_404(state: &State) -> Result<(), SdkError> {
@@ -1349,6 +1729,28 @@ fn next_scheduled(state: &State, (hook, args): (String, Vec<Lifted>)) -> Option<
 fn send(state: &State, message: &Message) -> Result<bool, SdkError> {
     state.grants.mail(&message.attachments).map_err(denied)?;
     state.site()?.mail(message).map_err(failed)
+}
+
+/// `map_meta_cap` for one of the extension's own capabilities (SDK 0.8):
+/// wherever core checks it, the core capabilities it maps to are asked instead.
+fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result<(), SdkError> {
+    if !state.grants.own_capability(&cap) {
+        return Err(denied(format!(
+            "{cap} is not its own capability in [roles] capabilities"
+        )));
+    }
+    if caps.len() > MAX_HEADERS {
+        return Err(SdkError::Invalid("at most 64 capabilities".into()));
+    }
+    if let Some(other) = caps.iter().find(|cap| !crate::grants::core_capability(cap)) {
+        return Err(denied(format!(
+            "{other} is not one of WordPress's capabilities"
+        )));
+    }
+    let registered = state.registering()?;
+    registered.meta_caps.retain(|(mapped, _)| *mapped != cap);
+    registered.meta_caps.push((cap, caps));
+    Ok(())
 }
 
 fn user_can(state: &State, (capability, args): (String, Vec<Lifted>)) -> bool {
@@ -1502,6 +1904,78 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
             let call = ContextCall::Hash(text(data)?, scheme);
             site.context(&call, &no_posts).map_err(failed)
         }
+        // The current user's own profile with `[users] profiles`, their sign
+        // in name with `logins` too.
+        ("wp_get_current_user", []) => {
+            let grants = (
+                state.grants.profiles,
+                state.grants.profiles && state.grants.logins,
+            );
+            let call = ContextCall::Get(name, vec![Value::Bool(grants.0), Value::Bool(grants.1)]);
+            state.site()?.context(&call, &no_posts).map_err(failed)
+        }
+        // `add_query_arg( $args, $uri )`: each key's value, or none to
+        // remove it, as an object or a list of pairs.
+        ("add_query_arg", [Value::Array(pairs), uri]) => {
+            let pairs: Vec<(Vec<u8>, Option<Vec<u8>>)> = pairs
+                .iter()
+                .map(|(key, value)| {
+                    let key = match key {
+                        Key::String(key) => key.clone(),
+                        Key::Int(n) => n.to_string().into_bytes(),
+                    };
+                    let value = (*value != Value::Bool(false)).then(|| value.to_php_string());
+                    (key, value)
+                })
+                .collect();
+            let pairs: Vec<(&[u8], Option<&[u8]>)> = pairs
+                .iter()
+                .map(|(key, value)| (key.as_slice(), value.as_deref()))
+                .collect();
+            Ok(Value::String(add_query_arg(&pairs, &text(uri)?)))
+        }
+        ("remove_query_arg", [Value::Array(keys), uri]) => {
+            let keys: Vec<Vec<u8>> = keys.iter().map(|(_, key)| key.to_php_string()).collect();
+            let keys: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+            Ok(Value::String(remove_query_arg(&keys, &text(uri)?)))
+        }
+        // `check_admin_referer()`'s nonce is its argument's alone.
+        ("check_admin_referer", [action, arg]) => {
+            let site = state.site()?;
+            let request = site.superglobals().request.clone();
+            let arg = String::from_utf8_lossy(&text(arg)?).into_owned();
+            let nonce = request
+                .get_str(&arg)
+                .map(Value::to_php_string)
+                .unwrap_or_default();
+            let action = String::from_utf8_lossy(&text(action)?).into_owned();
+            match site.verify_nonce(&String::from_utf8_lossy(&nonce), &action) {
+                0 => Ok(Value::Bool(false)),
+                tick => Ok(Value::Int(i64::from(tick))),
+            }
+        }
+        ("check_ajax_referer", [action] | [action, _]) => {
+            let site = state.site()?;
+            let request = site.superglobals().request.clone();
+            let asked = args
+                .get(1)
+                .map(Value::to_php_string)
+                .filter(|arg| !arg.is_empty());
+            let named = |name: &[u8]| request.get_str(&String::from_utf8_lossy(name)).cloned();
+            let nonce = asked.and_then(|arg| named(&arg));
+            let nonce = nonce
+                .or_else(|| named(b"_ajax_nonce"))
+                .or_else(|| named(b"_wpnonce"));
+            let nonce = nonce.map(|nonce| nonce.to_php_string()).unwrap_or_default();
+            let (nonce, action) = (String::from_utf8_lossy(&nonce), text(action)?);
+            match site.verify_nonce(&nonce, &String::from_utf8_lossy(&action)) {
+                0 => Ok(Value::Bool(false)),
+                tick => Ok(Value::Int(i64::from(tick))),
+            }
+        }
+        ("plugins_url" | "plugin_dir_url" | "plugin_basename" | "plugin_dir_path", _) => {
+            own_package(state, &name, args)
+        }
         _ => {
             let site = state.site()?;
             read_grants(state, &name, &args)?;
@@ -1510,6 +1984,30 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
             site.context(&call, &readable).map_err(failed)
         }
     }
+}
+
+/// `plugins_url( $path, __FILE__ )`, `plugin_dir_url( __FILE__ )`,
+/// `plugin_basename( __FILE__ )` and `plugin_dir_path( __FILE__ )` of the
+/// plugin's own main file: no other plugin's can be named. The path is the
+/// package's folder as the site serves it, as a component reads no files.
+fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, SdkError> {
+    let file = state.grants.plugin_file.clone();
+    let file = file.ok_or(SdkError::Invalid(format!(
+        "a theme has no plugin file for {name}"
+    )))?;
+    let path = match (name, args.as_slice()) {
+        ("plugins_url", []) | ("plugin_dir_url", []) => Value::String(Vec::new()),
+        ("plugins_url", [Value::String(path)]) => Value::String(path.clone()),
+        ("plugin_basename", []) => return Ok(Value::String(file.into_bytes())),
+        ("plugin_dir_path", []) => {
+            return Ok(Value::String(
+                format!("/wp-content/plugins/{}/", state.slug).into_bytes(),
+            ));
+        }
+        _ => return Err(SdkError::Invalid(format!("{name} takes its path only"))),
+    };
+    let call = ContextCall::Get(name.into(), vec![path, Value::String(file.into_bytes())]);
+    state.site()?.context(&call, &no_posts).map_err(failed)
 }
 
 /// What an author archive shows of a user, which `[users] profiles` grants.
@@ -1559,6 +2057,14 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
     match name {
         "get_term_link" | "get_the_terms" | "get_term" => taxonomy(args.get(1)),
         "get_terms" => taxonomy(args.first().and_then(|args| args.get_str("taxonomy"))),
+        "get_user_by" => match args.first().map(Value::to_php_string).as_deref() {
+            Some(b"login") => state.grants.users(true).map_err(denied),
+            Some(b"email") if !state.grants.database.personal => {
+                state.grants.users(false).map_err(denied)?;
+                Err(denied("user_email needs [database] personal".into()))
+            }
+            _ => state.grants.users(false).map_err(denied),
+        },
         "get_author_posts_url" | "count_user_posts" | "get_users" => {
             state.grants.users(false).map_err(denied)
         }
@@ -1572,6 +2078,13 @@ fn read_grants(state: &State, name: &str, args: &[Value]) -> Result<(), SdkError
                 state.grants.user_meta(&String::from_utf8_lossy(&field))
             }
             .map_err(denied)
+        }
+        "get_bloginfo"
+            if args
+                .first()
+                .is_some_and(|show| show.to_php_string() == b"admin_email") =>
+        {
+            state.grants.option_read("admin_email").map_err(denied)
         }
         "get_user_meta" => {
             let key = args.get(1).map(Value::to_php_string).unwrap_or_default();
@@ -1862,8 +2375,33 @@ fn sections(state: &State, page: &str) -> Vec<Piece> {
     pieces
 }
 
+/// An asset helper of SDK 0.8 on the request's site.
+fn asset_call(state: &State, call: AssetCall) -> Result<Value, SdkError> {
+    state.site()?.asset_call(&call).map_err(failed)
+}
+
+/// `wp_localize_script()` of a JSON object `l10n`, an object `object_name`
+/// a JavaScript name: letters, digits, `_` and `$`, not starting with a digit.
+fn localize(state: &State, handle: String, name: String, l10n: &str) -> Result<Value, SdkError> {
+    let starts = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+    let named = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if !(starts && named) {
+        return Err(SdkError::Invalid(format!(
+            "{name} is not a JavaScript name"
+        )));
+    }
+    let l10n = json(l10n)?;
+    let Value::Array(_) = l10n else {
+        return Err(SdkError::Invalid("$l10n is a JSON object or array".into()));
+    };
+    asset_call(state, AssetCall::Localize(handle, name, l10n))
+}
+
 /// The names of `$_SERVER` the host serves.
-const SERVER: [&str; 6] = [
+const SERVER: [&str; 7] = [
+    "REQUEST_URI",
     "REMOTE_ADDR",
     "HTTP_USER_AGENT",
     "HTTP_REFERER",
@@ -1874,7 +2412,7 @@ const SERVER: [&str; 6] = [
 
 /// `$_SERVER[ $name ]`: none when it is not set. The client's address, user
 /// agent and referer are personal data: `[request] client` grants them, and
-/// the site's host and `HTTPS` with them.
+/// the site's host and `HTTPS` with them; `REQUEST_URI` (SDK 0.8) needs none.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let site = state.site()?;
     if !SERVER.contains(&name) {
@@ -1882,22 +2420,47 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
             "$_SERVER['{name}'] is not served"
         )));
     }
-    state.grants.client().map_err(denied)?;
+    if name != "REQUEST_URI" {
+        state.grants.client().map_err(denied)?;
+    }
     let superglobals = site.superglobals();
     let set = superglobals.server.iter().find(|(key, _)| key == name);
     Ok(set.map(|(_, value)| value.clone()))
 }
 
-/// `$_POST` or `$_FILES` as JSON.
-fn superglobal(state: &State, files: bool) -> Result<String, SdkError> {
+/// A superglobal array the `superglobals` interface answers as JSON.
+#[derive(Clone, Copy)]
+enum Global {
+    Get,
+    Post,
+    Request,
+    Files,
+}
+
+/// `$_GET`, `$_POST`, `$_REQUEST` or `$_FILES` as JSON.
+fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
     let superglobals = state.site()?.superglobals();
-    let value = if files {
-        &superglobals.files
-    } else {
-        &superglobals.post
+    let value = match global {
+        Global::Get => &superglobals.get,
+        Global::Post => &superglobals.post,
+        Global::Request => &superglobals.request,
+        Global::Files => &superglobals.files,
     };
     let json = json_encode(value).map(|json| String::from_utf8_lossy(&json).into_owned());
     json.ok_or(SdkError::Failed("not UTF-8, which cannot cross".into()))
+}
+
+/// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when
+/// it is not set.
+fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+    let site = state.site()?;
+    state.grants.cookie(name).map_err(denied)?;
+    let superglobals = site.superglobals();
+    let set = superglobals
+        .cookies
+        .iter()
+        .find(|(key, _)| key == name.as_bytes());
+    Ok(set.map(|(_, value)| value.clone()))
 }
 
 /// A host function timed as the host's: `dynamic` times its own.
@@ -1912,8 +2475,8 @@ macro_rules! timed {
 
 /// The SDK versions linked: each minor version only adds interfaces, so
 /// an interface of 0.1 is linked under both names (ADR 0022).
-const VERSIONS: [&str; 7] = [
-    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0",
+const VERSIONS: [&str; 8] = [
+    "0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0",
 ];
 
 /// Defines one interface's functions under each version from `since` on,
@@ -2010,6 +2573,20 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(site.and_then(|site| site.set_script_translations(&handle, &domain, path.as_deref()).map_err(failed)))
             },
         }),
+        interface!(linker, "assets", 7, {
+            func_wrap "localize" => |cx: Cx<'_>, (handle, name, l10n): (String, String, String)| {
+                answer(localize(cx.data(), handle, name, &l10n).map(|done| done == Value::Bool(true)))
+            },
+            func_wrap "dequeue" => |cx: Cx<'_>, (kind, handle): (AssetKind, String)| {
+                answer(asset_call(cx.data(), AssetCall::Dequeue(kind, handle)).map(drop))
+            },
+            func_wrap "deregister" => |cx: Cx<'_>, (kind, handle): (AssetKind, String)| {
+                answer(asset_call(cx.data(), AssetCall::Deregister(kind, handle)).map(drop))
+            },
+            func_wrap "is" => |cx: Cx<'_>, (kind, handle, status): (AssetKind, String, String)| {
+                answer(asset_call(cx.data(), AssetCall::Is(kind, handle, status)).map(|is| is == Value::Bool(true)))
+            },
+        }),
         interface!(linker, "cron", 0, {
             func_wrap "schedule" => |cx: Cx<'_>, args| answer(schedule(cx.data(), args)),
             func_wrap "unschedule" => |cx: Cx<'_>, args| answer(unschedule(cx.data(), args)),
@@ -2029,6 +2606,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "verify-nonce" => |cx: Cx<'_>, (nonce, action): (String, String)| {
                 Ok((cx.data().site().map_or(0, |site| site.verify_nonce(&nonce, &action)),))
             },
+        }),
+        interface!(linker, "auth", 7, {
+            func_wrap "map-meta-cap" => |mut cx: Cx<'_>, args| answer(map_meta_cap(cx.data_mut(), args)),
         }),
         interface!(linker, "i18n", 0, {
             func_wrap "translate" => |cx: Cx<'_>, args| Ok((translate(cx.data(), args),)),
@@ -2053,6 +2633,10 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(role_cap(cx.data(), &role, &cap, None))
             },
         }),
+        interface!(linker, "roles", 7, {
+            func_wrap "add-from" => |cx: Cx<'_>, args| answer(add_role_from(cx.data(), args)),
+            func_wrap "sync" => |cx: Cx<'_>, args| answer(sync_role(cx.data(), args)),
+        }),
         interface!(linker, "admin", 3, {
             func_new "add-page" => dynamic(|state, params| {
                 result_val(add_page(state, admin_page(params)).map(|()| None))
@@ -2062,6 +2646,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "add-field" => |mut cx: Cx<'_>, args| answer(add_field(cx.data_mut(), args)),
             func_wrap "sections" => |cx: Cx<'_>, (page,): (String,)| Ok((sections(cx.data(), &page),)),
             func_wrap "settings-fields" => |cx: Cx<'_>, (group,): (String,)| answer(settings_fields(cx.data(), &group)),
+        }),
+        interface!(linker, "admin", 7, {
+            func_wrap "wp-die" => |cx: Cx<'_>, args| answer(wp_die(cx.data(), args)),
         }),
         interface!(linker, "rewrite", 5, {
             func_wrap "add-rule" => |mut cx: Cx<'_>, args| answer(add_rule(cx.data_mut(), args)),
@@ -2151,6 +2738,35 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "posts", 5, {
             func_wrap "insert" => |cx: Cx<'_>, (postarr,): (String,)| answer(insert_post(cx.data(), &postarr)),
         }),
+        interface!(linker, "dates", 7, {
+            func_wrap "wp-date" => |cx: Cx<'_>, (format, at): (String, Option<i64>)| {
+                answer(date_text(cx.data(), DateCall::WpDate(format, at)))
+            },
+            func_wrap "date-i18n" => |cx: Cx<'_>, (format, at, gmt): (String, Option<i64>, bool)| {
+                answer(date(cx.data(), DateCall::DateI18n(format, at, gmt)).and_then(|date| crossed(&date)))
+            },
+            func_wrap "date-from-gmt" => |cx: Cx<'_>, (date, format): (String, String)| {
+                answer(date_text(cx.data(), DateCall::FromGmt(date, format)))
+            },
+            func_wrap "gmt-from-date" => |cx: Cx<'_>, (date, format): (String, String)| {
+                answer(date_text(cx.data(), DateCall::ToGmt(date, format)))
+            },
+            func_wrap "mysql2date" => |cx: Cx<'_>, (format, date, translate): (String, String, bool)| {
+                answer(mysql2date(cx.data(), DateCall::Mysql2Date(format, date, translate)))
+            },
+        }),
+        interface!(linker, "user-options", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(get_user_option(cx.data(), &name)),
+            func_wrap "update" => |cx: Cx<'_>, args| answer(update_user_option(cx.data(), args)),
+        }),
+        interface!(linker, "post-writes", 7, {
+            func_wrap "update" => |cx: Cx<'_>, (postarr,): (String,)| answer(update_post(cx.data(), &postarr)),
+            func_wrap "trash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Trash)),
+            func_wrap "untrash" => |cx: Cx<'_>, (id,): (u64,)| answer(remove_post(cx.data(), id, Removal::Untrash)),
+            func_wrap "delete" => |cx: Cx<'_>, (id, force): (u64, bool)| {
+                answer(remove_post(cx.data(), id, Removal::Delete(force)))
+            },
+        }),
         interface!(linker, "clock", 5, {
             func_wrap "time" => |cx: Cx<'_>, (): ()| {
                 answer(cx.data().site().map(|site| site.now().cast_signed()))
@@ -2172,10 +2788,33 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "query" => |mut cx: Cx<'_>, (pieces,): (Vec<Fragment>,)| query_db(cx.data_mut(), pieces).map(|answered| (answered,)),
             func_wrap "columns" => |mut cx: Cx<'_>, (table,): (String,)| answer(columns(cx.data_mut(), &table)),
         }),
+        interface!(linker, "superglobals", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Get)),
+            func_wrap "request" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Request)),
+            func_wrap "cookie" => |cx: Cx<'_>, (name,): (String,)| answer(cookie(cx.data(), &name)),
+        }),
+        interface!(linker, "post-content", 7, {
+            func_wrap "the-content" => |cx: Cx<'_>, (id,): (u64,)| answer(the_content(cx.data(), id)),
+        }),
+        interface!(linker, "urls", 7, {
+            func_wrap "url-to-postid" => |cx: Cx<'_>, (url,): (String,)| answer(url_to_postid(cx.data(), &url)),
+        }),
+        interface!(linker, "attachments", 7, {
+            func_wrap "url-to-postid" => |cx: Cx<'_>, (url,): (String,)| answer(attachment_url_to_postid(cx.data(), url)),
+            func_wrap "url" => |cx: Cx<'_>, (id,): (u64,)| answer(attachment(cx.data(), &AttachmentCall::Url(id)).map(text_of)),
+            func_wrap "image-src" => |cx: Cx<'_>, (id, size): (u64, Lifted)| answer(image_src(cx.data(), id, size)),
+            func_wrap "metadata" => |cx: Cx<'_>, (id,): (u64,)| answer(attachment_metadata(cx.data(), id)),
+            func_wrap "thumbnail-id" => |cx: Cx<'_>, (post,): (u64,)| answer(thumbnail_id(cx.data(), post)),
+            func_wrap "image" => |cx: Cx<'_>, (id, size, attr): (u64, Lifted, String)| answer(attachment_image(cx.data(), id, size, &attr)),
+        }),
+        interface!(linker, "widgets", 7, {
+            func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
+            func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),
-            func_wrap "post" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), false)),
-            func_wrap "files" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), true)),
+            func_wrap "post" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Post)),
+            func_wrap "files" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Files)),
             func_wrap "uploaded" => |cx: Cx<'_>, (name,): (String,)| {
                 Ok((cx.data().site().ok().and_then(|site| site.uploaded(&name)),))
             },

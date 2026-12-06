@@ -9,14 +9,17 @@ use alloc::vec;
 
 use super::*;
 use crate::admin::{self, Page, Piece};
+use crate::ajax;
 use crate::assets::{self, Asset, AssetKind};
+use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, cron, db, format, hooks, http, i18n, meta,
-    options, posts, reads, rest, roles, shortcodes, superglobals, template, transients,
+    SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
+    meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals,
+    template, transients, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -332,11 +335,158 @@ fn posts_inserted_and_the_clock() {
     assert_eq!(at("mysql", false), Ok(text("2026-11-21 10:15:11")));
     let refused = SdkError::Invalid("the test host has no mysql time".into());
     assert_eq!(at("mysql", true), Err(refused));
+    assert_eq!(posts::update("{\"ID\":1}"), Ok(1));
+    assert_eq!(posts::trash(1), Ok(true));
+    assert_eq!(posts::untrash(1), Ok(true));
+    assert_eq!(posts::delete(1, false), Ok(true));
+    host.state(|state| {
+        let kept = [
+            "update {\"ID\":1}",
+            "trash 1",
+            "untrash 1",
+            "delete 1 false",
+        ];
+        assert_eq!(state.post_writes, kept);
+        state.fails.insert("post-writes.trash");
+    });
+    assert_eq!(posts::trash(1), Err(failed("post-writes.trash")));
+    let note = text("n");
+    assert_eq!(user_options::get("seen"), Ok(None));
+    assert_eq!(user_options::update("seen", &note, true), Ok(true));
+    assert_eq!(user_options::get("seen"), Ok(Some(note.clone())));
+    assert_eq!(user_options::update("seen", &text("own"), false), Ok(true));
+    assert_eq!(user_options::update("seen", &text("own"), false), Ok(false));
+    assert_eq!(user_options::get("seen"), Ok(Some(text("own"))));
+    host.state(|state| {
+        let mut keys: Vec<&String> = state.user_options.keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["seen", "wp_seen"]);
+    });
+    host.state(|state| {
+        for (call, answer) in [
+            (r#"wp_date("Y", None)"#, "2026"),
+            (r#"date_i18n("Y", Some(0), true)"#, "1970"),
+            (r#"get_date_from_gmt("2026-12-04 00:00:00", "H")"#, "05"),
+            (r#"get_gmt_from_date("2026-12-04 05:30:00", "H")"#, "00"),
+            (r#"mysql2date("Y", "2026-12-04 00:00:00", true)"#, "2026"),
+        ] {
+            state.dates.insert(call.into(), answer.into());
+        }
+    });
+    assert_eq!(dates::wp_date("Y", None), Ok("2026".into()));
+    assert_eq!(dates::date_i18n("Y", Some(0), true), Ok(text("1970")));
+    assert_eq!(
+        dates::get_date_from_gmt("2026-12-04 00:00:00", "H"),
+        Ok("05".into())
+    );
+    assert_eq!(
+        dates::get_gmt_from_date("2026-12-04 05:30:00", "H"),
+        Ok("00".into())
+    );
+    let year = dates::mysql2date("Y", "2026-12-04 00:00:00", true);
+    assert_eq!(year, Ok(Some(text("2026"))));
+    assert_eq!(dates::mysql2date("Y", "", true), Ok(None));
+    let missing = SdkError::Invalid(r#"the test host has no wp_date("Y", Some(1))"#.into());
+    assert_eq!(dates::wp_date("Y", Some(1)), Err(missing));
     host.state(|state| state.fails.insert("posts.insert"));
     assert_eq!(posts::insert("{}"), Err(failed("posts.insert")));
     host.state(|state| state.registering = true);
     let in_init = Err(SdkError::Failed("runs in a request, not in init".into()));
     assert_eq!(clock::time(), in_init);
+}
+
+/// A post's content is what the test host holds for it, none for another.
+#[test]
+fn a_post_s_content() {
+    let host = host();
+    host.state(|state| state.contents.insert(1, b"<p>Hello</p>".to_vec()));
+    assert_eq!(
+        post_content::the_content(1),
+        Ok(Some(b"<p>Hello</p>".to_vec()))
+    );
+    assert_eq!(post_content::the_content(2), Ok(None));
+    host.state(|state| state.fails.insert("post-content.the-content"));
+    let failing = post_content::the_content(1);
+    assert_eq!(failing, Err(failed("post-content.the-content")));
+}
+
+/// A URL names the post the test host holds for it, 0 for another.
+#[test]
+fn a_url_s_post() {
+    let host = host();
+    host.state(|state| state.urls.insert("http://site.test/hello/".into(), 1));
+    assert_eq!(urls::url_to_postid("http://site.test/hello/"), Ok(1));
+    assert_eq!(urls::url_to_postid("http://site.test/"), Ok(0));
+    host.state(|state| state.fails.insert("urls.url-to-postid"));
+    assert_eq!(urls::url_to_postid("/"), Err(failed("urls.url-to-postid")));
+}
+
+/// Attachments are those the test host holds, by ID, and their sizes by
+/// name or by sides.
+#[test]
+fn attachments_by_id() {
+    let host = host();
+    let small = ("http://site.test/a-150x150.jpg".to_string(), 150, 150, true);
+    host.state(|state| {
+        let mut sizes = BTreeMap::new();
+        sizes.insert("thumbnail".to_string(), small.clone());
+        sizes.insert("[100,100]".to_string(), small.clone());
+        let found = Attachment {
+            url: "http://site.test/a.jpg".into(),
+            metadata: "{\"width\":600}".into(),
+            sizes,
+            image: "<img />".into(),
+        };
+        state.attachments.insert(5, found);
+        state.thumbnails.insert(1, 5);
+    });
+    assert_eq!(attachments::url_to_postid("http://site.test/a.jpg"), Ok(5));
+    assert_eq!(attachments::url_to_postid("http://site.test/b.jpg"), Ok(0));
+    assert_eq!(
+        attachments::url(5),
+        Ok(Some("http://site.test/a.jpg".into()))
+    );
+    assert_eq!(attachments::url(6), Ok(None));
+    let named = attachments::image_src(5, Size::Named("thumbnail"));
+    assert_eq!(named, Ok(Some(small.clone())));
+    assert_eq!(
+        attachments::image_src(5, Size::Sides(100, 100)),
+        Ok(Some(small))
+    );
+    assert_eq!(attachments::image_src(5, Size::Named("large")), Ok(None));
+    assert_eq!(attachments::metadata(5), Ok(Some("{\"width\":600}".into())));
+    assert_eq!(attachments::thumbnail_id(1), Ok(5));
+    assert_eq!(attachments::thumbnail_id(2), Ok(0));
+    let attr = [("class", "a \"b\"")];
+    assert_eq!(
+        attachments::image(5, Size::Named("large"), &attr),
+        Ok("<img />".into())
+    );
+    assert_eq!(
+        attachments::image(6, Size::Sides(1, 1), &[]),
+        Ok(String::new())
+    );
+    host.state(|state| state.fails.insert("attachments.url"));
+    assert_eq!(attachments::url(5), Err(failed("attachments.url")));
+}
+
+/// A widget area prints what the test host holds for it, by its index.
+#[test]
+fn widget_areas() {
+    let host = host();
+    let aside = b"<aside>Search</aside>".to_vec();
+    host.state(|state| {
+        state
+            .printed
+            .insert("dynamic_sidebar[sidebar-1]".into(), aside.clone())
+    });
+    assert_eq!(widgets::dynamic_sidebar(&text("sidebar-1")), Ok(aside));
+    assert_eq!(widgets::dynamic_sidebar(&Value::Int(2)), Ok(Vec::new()));
+    assert_eq!(widgets::registered_sidebars(), Ok("[]".into()));
+    let one = br#"{"sidebar-1":{"name":"Footer"}}"#.to_vec();
+    host.state(|state| state.printed.insert("wp_registered_sidebars".into(), one));
+    let registered = widgets::registered_sidebars();
+    assert_eq!(registered, Ok(r#"{"sidebar-1":{"name":"Footer"}}"#.into()));
 }
 
 /// The own tables (SDK 0.7): what each call was given is kept, and a
@@ -519,6 +669,16 @@ fn users_translations_roles_and_requests() {
     });
     assert_eq!(auth::current_user(), 3);
     assert!(auth::can("edit_posts", &[Value::Int(1)]));
+    assert!(auth::map_meta_cap("ext_edit", &["edit_posts"]).is_err());
+    host.state(|state| state.registering = true);
+    assert_eq!(auth::map_meta_cap("ext_edit", &["edit_posts"]), Ok(()));
+    assert_eq!(
+        auth::map_meta_cap("ext_manage", &["manage_options"]),
+        Ok(())
+    );
+    host.state(|state| state.registering = false);
+    assert!(auth::can("ext_edit", &[]));
+    assert!(!auth::can("ext_manage", &[]));
     assert_eq!(auth::create_nonce("save"), "nonce-save");
     assert_eq!(auth::verify_nonce("nonce-save", "save"), 1);
     assert_eq!(auth::verify_nonce("nonce-x", "save"), 0);
@@ -542,6 +702,19 @@ fn users_translations_roles_and_requests() {
     assert_eq!(roles::get("demo"), Ok(Some(vec![("edit".into(), true)])));
     assert_eq!(roles::add_cap("none", "read", true), Ok(false));
     assert_eq!(roles::remove_cap("none", "read"), Ok(false));
+    assert_eq!(roles::add_from("copy", "Copy", "demo"), Ok(true));
+    assert_eq!(roles::add_from("copy", "Again", "demo"), Ok(false));
+    assert_eq!(roles::add_from("other", "Other", "none"), Ok(false));
+    assert_eq!(roles::get("other"), Ok(None));
+    assert_eq!(roles::add_cap("copy", "edit", false), Ok(true));
+    assert_eq!(roles::add_cap("copy", "own", true), Ok(true));
+    assert_eq!(roles::sync("copy", "demo"), Ok(true));
+    assert_eq!(
+        roles::get("copy"),
+        Ok(Some(vec![("edit".into(), true), ("own".into(), true)]))
+    );
+    assert_eq!(roles::sync("copy", "none"), Ok(false));
+    assert_eq!(roles::sync("none", "demo"), Ok(false));
     assert_eq!(roles::remove("demo"), Ok(true));
     assert_eq!(roles::remove("demo"), Ok(false));
     let answer: Response = (200, vec![("x".into(), b"1".to_vec())], b"ok".to_vec());
@@ -1009,6 +1182,12 @@ fn admin_pages_and_settings() {
     );
     assert_eq!(admin::settings_fields("demo"), Ok(b"<input>".to_vec()));
     assert_eq!(admin::settings_fields("other"), Ok(Vec::new()));
+    assert_eq!(admin::wp_die("<p>No.</p>", "Stop", 403), Ok(()));
+    let died = Answer::Died("<p>No.</p>".into(), "Stop".into(), 403);
+    host.state(|state| assert_eq!(state.answer, Some(died)));
+    assert_eq!(admin::wp_safe_redirect("/x", 301), Ok(()));
+    let away = Answer::Redirect("/x".into(), 301, "WordPress".into());
+    host.state(|state| assert_eq!(state.answer, Some(away)));
     assert!(admin::SUBMIT_BUTTON.contains("value=\"Save Changes\"  />"));
 }
 
@@ -1131,6 +1310,10 @@ fn links_and_reads_cross_by_name() {
             json("{\"term_id\":1}"),
         ),
         ("get_terms[Json(\"{}\")]", json("[1]")),
+        ("get_post_field[Text(\"post_title\"), Int(1)]", text("Hi")),
+        ("the_title_attribute[Int(1)]", text("Hi")),
+        ("the_title_attribute[Int(2)]", Value::Null),
+        ("force_balance_tags[Text(\"<b>\")]", text("<b></b>")),
     ];
     host.state(|state| {
         let values = values.map(|(name, value)| (name.to_string(), value));
@@ -1161,6 +1344,10 @@ fn links_and_reads_cross_by_name() {
     let term = reads::get_term(1, "category");
     assert_eq!(term, Ok(json("{\"term_id\":1}")));
     assert_eq!(reads::get_terms("{}"), Ok(json("[1]")));
+    assert_eq!(reads::get_post_field("post_title", 1), Ok("Hi".into()));
+    assert_eq!(reads::the_title_attribute(1), Ok(Some("Hi".into())));
+    assert_eq!(reads::the_title_attribute(2), Ok(None));
+    assert_eq!(reads::force_balance_tags("<b>"), Ok("<b></b>".into()));
     // An ID past PHP's integers names nothing, as the largest of them.
     host.state(|state| {
         let key = format!("get_permalink[Int({})]", i64::MAX);
@@ -1170,6 +1357,7 @@ fn links_and_reads_cross_by_name() {
     host.state(|state| state.fails.insert("context.get"));
     assert_eq!(reads::get_permalink(1), Err(failed("context.get")));
     assert_eq!(reads::comment_count(1), Err(failed("context.get")));
+    assert_eq!(reads::the_title_attribute(1), Err(failed("context.get")));
 }
 
 /// A plugin's page context and the host's escaping and text functions (SDK
@@ -1335,4 +1523,380 @@ fn a_plugin_reads_the_page_and_escapes() {
     assert_eq!(context::get_the_id(), Err(failed("context.get")));
     let id = context::get_queried_object_id();
     assert_eq!(id, Err(failed("context.get")));
+}
+
+/// The site's URLs (SDK 0.8) answer what the host holds for each name and
+/// its arguments: a path, and a scheme or null.
+#[test]
+fn urls_are_the_host_s() {
+    let host = host();
+    let held = [
+        ("site_url[Text(\"x\"), Text(\"https\")]", "s"),
+        ("home_url[Text(\"\"), Null]", "h"),
+        ("admin_url[Text(\"edit.php\"), Null]", "a"),
+        ("network_site_url[Text(\"\"), Null]", "ns"),
+        ("network_home_url[Text(\"\"), Null]", "nh"),
+        ("network_admin_url[Text(\"\"), Null]", "na"),
+        ("self_admin_url[Text(\"\"), Null]", "sa"),
+        ("includes_url[Text(\"js\"), Null]", "i"),
+        ("content_url[Text(\"\")]", "c"),
+        ("rest_url[Text(\"ext\")]", "r"),
+        ("plugins_url[Text(\"a.js\")]", "p"),
+        ("plugin_dir_url", "pd"),
+        ("plugin_dir_path", "pp"),
+        ("plugin_basename", "pb"),
+        ("wp_login_url[Text(\"/\"), Bool(true)]", "l"),
+        ("wp_registration_url", "rg"),
+        ("wp_lostpassword_url[Text(\"\")]", "lp"),
+        ("wp_upload_dir[Text(\"2026/05\")]", "u"),
+        ("wp_upload_dir[Null]", "n"),
+    ];
+    host.state(|state| {
+        let held = held.map(|(name, url)| (name.to_string(), text(url)));
+        state.values.extend(held);
+    });
+    let answers = [
+        urls::site_url("x", Some("https")),
+        urls::home_url("", None),
+        urls::admin_url("edit.php", None),
+        urls::network_site_url("", None),
+        urls::network_home_url("", None),
+        urls::network_admin_url("", None),
+        urls::self_admin_url("", None),
+        urls::includes_url("js", None),
+        urls::content_url(""),
+        urls::rest_url("ext"),
+        urls::plugins_url("a.js"),
+        urls::plugin_dir_url(),
+        urls::plugin_dir_path(),
+        urls::plugin_basename(),
+        urls::wp_login_url("/", true),
+        urls::wp_registration_url(),
+        urls::wp_lostpassword_url(""),
+        crate::format::text(urls::wp_upload_dir(Some("2026/05"))),
+        crate::format::text(urls::wp_upload_dir(None)),
+    ];
+    let expected = held.map(|(_, url)| Ok(url.to_string()));
+    assert_eq!(answers, expected);
+}
+
+/// The conditionals SDK 0.8 adds, the request data and the site's
+/// information answer what the host holds.
+#[test]
+fn basics_are_the_host_s() {
+    let host = host();
+    let held = [
+        "is_ssl",
+        "is_date",
+        "is_month",
+        "is_time",
+        "is_preview",
+        "is_tax",
+        "is_admin",
+        "is_network_admin",
+        "wp_doing_ajax",
+        "is_user_logged_in",
+    ];
+    host.state(|state| state.conditionals.extend(held.map(String::from)));
+    let answers = [
+        context::is_ssl(),
+        context::is_attachment(),
+        context::is_date(),
+        context::is_day(),
+        context::is_month(),
+        context::is_year(),
+        context::is_time(),
+        context::is_embed(),
+        context::is_preview(),
+        context::is_privacy_policy(),
+        context::is_tax(),
+        context::is_page_template(),
+        context::is_admin(),
+        context::is_blog_admin(),
+        context::is_network_admin(),
+        context::is_multisite(),
+        context::wp_doing_ajax(),
+        context::wp_doing_cron(),
+        context::is_user_logged_in(),
+    ];
+    let answers = answers.map(|answer| answer == Ok(true));
+    let expected = [
+        true, false, true, false, true, false, true, false, true, false, true, false, true, false,
+        true, false, true, false, true,
+    ];
+    assert_eq!(answers, expected);
+    host.state(|state| {
+        state.get = "{\"a\":\"1\"}".into();
+        state.request = "{\"a\":\"2\"}".into();
+        state.cookies.insert("ext_pref".into(), b"dark".to_vec());
+    });
+    assert_eq!(superglobals::get(), Ok("{\"a\":\"1\"}".into()));
+    assert_eq!(superglobals::request(), Ok("{\"a\":\"2\"}".into()));
+    assert_eq!(superglobals::cookie("ext_pref"), Ok(Some(b"dark".to_vec())));
+    assert_eq!(superglobals::cookie("other"), Ok(None));
+    let values = [
+        ("get_bloginfo[Text(\"name\")]", text("Site")),
+        (
+            "get_bloginfo[Text(\"name\"), Text(\"display\")]",
+            text("Site!"),
+        ),
+        ("is_plugin_active[Text(\"a/a.php\")]", Value::Bool(true)),
+        ("is_plugin_inactive[Text(\"a/a.php\")]", Value::Bool(false)),
+        ("wp_get_theme", Value::Json("{\"Name\":\"T\"}".into())),
+    ];
+    host.state(|state| {
+        let values = values.map(|(name, value)| (name.to_string(), value));
+        state.values.extend(values);
+    });
+    assert_eq!(site::get_bloginfo("name"), Ok("Site".into()));
+    assert_eq!(site::get_bloginfo_display("name"), Ok("Site!".into()));
+    assert_eq!(site::is_plugin_active("a/a.php"), Ok(true));
+    assert_eq!(site::is_plugin_inactive("a/a.php"), Ok(false));
+    let theme = site::wp_get_theme();
+    assert_eq!(theme, Ok(Value::Json("{\"Name\":\"T\"}".into())));
+}
+
+/// The asset helpers of SDK 0.8 over what the plugin registered and
+/// enqueued, and the Ajax answers as the requests' answers.
+#[test]
+fn asset_helpers_and_ajax_answers() {
+    let host = host();
+    let script = Asset {
+        kind: AssetKind::Script,
+        handle: "a".into(),
+        src: "a.js".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    host.state(|state| {
+        state.assets.push(script.clone());
+        state.enqueued.push((AssetKind::Script, "a".into()));
+    });
+    assert_eq!(assets::localize("a", "aData", "{\"n\":1}"), Ok(true));
+    assert_eq!(assets::localize("b", "bData", "{}"), Ok(false));
+    assert_eq!(assets::is(AssetKind::Script, "a", "enqueued"), Ok(true));
+    assert_eq!(assets::is(AssetKind::Script, "a", "done"), Ok(false));
+    assert_eq!(assets::dequeue(AssetKind::Script, "a"), Ok(()));
+    assert_eq!(assets::is(AssetKind::Script, "a", "enqueued"), Ok(false));
+    assert_eq!(assets::is(AssetKind::Script, "a", "registered"), Ok(true));
+    assert_eq!(assets::deregister(AssetKind::Script, "a"), Ok(()));
+    assert_eq!(assets::is(AssetKind::Script, "a", "registered"), Ok(false));
+    let localized = host.state(|state| state.localized.clone());
+    assert_eq!(
+        localized[0],
+        ("a".into(), "aData".into(), "{\"n\":1}".into())
+    );
+    let answer = || host.state(|state| state.answer.take());
+    let json = vec![(
+        "Content-Type".to_string(),
+        "application/json; charset=UTF-8".to_string(),
+    )];
+    let html = vec![(
+        "Content-Type".to_string(),
+        "text/html; charset=UTF-8".to_string(),
+    )];
+    assert_eq!(ajax::wp_send_json_success(Some("1"), None), Ok(()));
+    let sent = |status, headers: &Vec<(String, String)>, body: &str| {
+        Some(Answer::Sent(
+            status,
+            headers.clone(),
+            body.as_bytes().to_vec(),
+        ))
+    };
+    assert_eq!(answer(), sent(200, &json, "{\"success\":true,\"data\":1}"));
+    assert_eq!(ajax::wp_send_json_error(None, Some(401)), Ok(()));
+    assert_eq!(answer(), sent(401, &json, "{\"success\":false}"));
+    let referer = "check_ajax_referer[Text(\"a\"), Bool(false)]";
+    host.state(|state| state.values.insert(referer.into(), Value::Int(2)));
+    assert_eq!(ajax::check_ajax_referer("a", None), Ok(Some(2)));
+    let named = "check_ajax_referer[Text(\"a\"), Text(\"n\")]";
+    host.state(|state| state.values.insert(named.into(), Value::Bool(false)));
+    assert_eq!(ajax::check_ajax_referer("a", Some("n")), Ok(None));
+    assert_eq!(answer(), sent(403, &html, "-1"));
+}
+
+fn unhex(hex: &str) -> String {
+    let pairs = hex.as_bytes().chunks(2);
+    let bytes =
+        pairs.map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap());
+    String::from_utf8(bytes.collect()).unwrap()
+}
+
+/// `absint()` of strings and `sanitize_key()` answer as PHP does
+/// (`reference/sdk/helpers-golden.php`); other values cast as PHP casts them.
+#[test]
+fn component_helpers_answer_as_php() {
+    let golden = include_str!("../../tests/golden/helpers.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [function, input, output] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let (input, output) = (unhex(input), unhex(output));
+        let ours = match function {
+            "absint" => crate::wp::absint(&text(&input)).to_string(),
+            "sanitize_key" => crate::wp::sanitize_key(&input),
+            _ => continue,
+        };
+        assert_eq!(ours, output, "{function} {input:?}");
+        seen += 1;
+    }
+    assert_eq!(seen, 23);
+    let cast = [
+        (Value::Int(-3), 3),
+        (Value::Float(-2.7), 2),
+        (Value::Float(f64::NAN), 0),
+        (Value::Bool(true), 1),
+        (Value::Bool(false), 0),
+        (Value::Null, 0),
+    ];
+    for (value, expected) in cast {
+        assert_eq!(crate::wp::absint(&value), expected, "{value:?}");
+    }
+}
+
+/// The host's helpers answer what it holds for each.
+#[test]
+fn host_helpers_are_the_host_s() {
+    let host = host();
+    let held = [
+        ("sanitize_text_field[Text(\" a \")]", "a"),
+        ("sanitize_email[Text(\"a b@x.test\")]", "ab@x.test"),
+        ("esc_js[Text(\"'\")]", "\\'"),
+        ("wp_kses_post[Text(\"<b>\")]", "<b></b>"),
+        ("wp_kses[Text(\"<i>\"), Text(\"{}\")]", "kept"),
+        (
+            "add_query_arg[Json(\"{\\\"a\\\":\\\"1\\\",\\\"b\\\":false}\"), Text(\"/x\")]",
+            "/x?a=1",
+        ),
+        (
+            "remove_query_arg[Json(\"[\\\"a\\\"]\"), Text(\"/x?a=1\")]",
+            "/x",
+        ),
+    ];
+    host.state(|state| {
+        let held = held.map(|(name, answer)| (name.to_string(), text(answer)));
+        state.values.extend(held);
+    });
+    let answers = [
+        crate::wp::sanitize_text_field(" a "),
+        crate::wp::sanitize_email("a b@x.test"),
+        crate::wp::esc_js("'"),
+        crate::wp::wp_kses_post("<b>"),
+        crate::wp::wp_kses("<i>", "{}"),
+        crate::wp::add_query_arg(&[("a", Some("1")), ("b", None)], "/x"),
+        crate::wp::remove_query_arg(&["a"], "/x?a=1"),
+    ];
+    assert_eq!(answers, held.map(|(_, answer)| Ok(answer.to_string())));
+}
+
+/// The nonce helpers over the current user's nonces and the host's checks.
+#[test]
+fn nonce_helpers_use_the_current_user_s_nonces() {
+    let host = host();
+    let field = crate::wp::wp_nonce_field("save", "_wpnonce", false);
+    let expected =
+        "<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"nonce-save\" />";
+    assert_eq!(field, Ok(expected.into()));
+    let removed = "remove_query_arg[Json(\"[\\\"_wp_http_referer\\\"]\"), Text(\"/x?a=1\")]";
+    host.state(|state| {
+        state
+            .server
+            .insert("REQUEST_URI".into(), Some(b"/x?a=1".to_vec()));
+        state.values.insert(removed.into(), Value::from("/x?a=1"));
+        state
+            .values
+            .insert("esc_url[Text(\"/x?a=1\")]".into(), Value::from("/x?a=1"));
+    });
+    let referer = "<input type=\"hidden\" name=\"_wp_http_referer\" value=\"/x?a=1\" />";
+    let with = crate::wp::wp_nonce_field("save", "_wpnonce", true);
+    assert_eq!(with, Ok(alloc::format!("{expected}{referer}")));
+    let added =
+        "add_query_arg[Json(\"{\\\"_wpnonce\\\":\\\"nonce-go\\\"}\"), Text(\"/x?a=1&b=2\")]";
+    let checked = "check_admin_referer[Text(\"go\"), Text(\"_wpnonce\")]";
+    host.state(|state| {
+        state
+            .values
+            .insert(added.into(), text("/x?a=1&b=2&_wpnonce=nonce-go"));
+        state.values.insert(checked.into(), Value::Int(1));
+    });
+    let url = crate::wp::wp_nonce_url("/x?a=1&amp;b=2", "go", "_wpnonce");
+    assert_eq!(url, Ok("/x?a=1&amp;b=2&amp;_wpnonce=nonce-go".into()));
+    assert_eq!(
+        crate::wp::check_admin_referer("go", "_wpnonce"),
+        Ok(Some(1))
+    );
+    host.state(|state| state.values.insert(checked.into(), Value::Bool(false)));
+    assert_eq!(crate::wp::check_admin_referer("go", "_wpnonce"), Ok(None));
+    // A host that holds no answer refuses the call.
+    assert!(crate::wp::check_admin_referer("other", "_wpnonce").is_err());
+}
+
+/// The users calls of SDK 0.8 answer what the host holds, and user meta
+/// goes through the `meta` interface.
+#[test]
+fn users_are_the_host_s() {
+    let host = host();
+    let held = [
+        ("wp_get_current_user", "c"),
+        ("get_user_by[Text(\"id\"), Int(1)]", "i"),
+        ("get_user_by[Text(\"slug\"), Text(\"admin\")]", "s"),
+        ("get_user_by[Text(\"login\"), Text(\"admin\")]", "l"),
+        ("get_user_by[Text(\"email\"), Text(\"a@b.test\")]", "e"),
+        ("wp_rand[Int(1), Int(3)]", "x"),
+    ];
+    host.state(|state| {
+        let held = held.map(|(name, value)| (name.to_string(), Value::from(value)));
+        state.values.extend(held);
+        state
+            .values
+            .insert("wp_rand[Int(5), Int(5)]".into(), Value::Int(5));
+        state.user = 2;
+    });
+    let answers = [
+        users::wp_get_current_user(),
+        users::get_user_by_id(1),
+        users::get_user_by_slug("admin"),
+        users::get_user_by_login("admin"),
+        users::get_user_by_email("a@b.test"),
+    ];
+    let expected = ["c", "i", "s", "l", "e"].map(|value| Ok(Value::from(value)));
+    assert_eq!(answers, expected);
+    assert_eq!(users::get_current_user_id(), 2);
+    assert_eq!(users::wp_rand(5, 5), Ok(5));
+    assert!(users::wp_rand(1, 3).is_err());
+    let value = Value::from("v");
+    assert_eq!(users::add_user_meta(2, "_ext", &value, false), Ok(Some(1)));
+    assert_eq!(users::update_user_meta(2, "_ext", &value), Ok(false));
+    let other = Value::from("w");
+    assert_eq!(users::update_user_meta(2, "_ext", &other), Ok(true));
+    assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(true));
+    assert_eq!(users::delete_user_meta(2, "_ext", None), Ok(false));
+}
+
+/// A helper whose host answer is not held, or whose call fails, gives the
+/// error, whatever the step it was on.
+#[test]
+fn an_unheld_answer_is_an_error() {
+    let host = host();
+    assert!(ajax::check_ajax_referer("none", None).is_err());
+    assert!(site::is_plugin_active("a/a.php").is_err());
+    assert!(site::is_plugin_inactive("a/a.php").is_err());
+    assert!(users::wp_rand(9, 9).is_err());
+    assert!(crate::wp::wp_nonce_url("/x", "go", "_wpnonce").is_err());
+    // No `REQUEST_URI`, then no `remove_query_arg()` answer, then no
+    // `esc_url()` answer.
+    assert!(crate::wp::wp_nonce_field("save", "_wpnonce", true).is_err());
+    host.state(|state| {
+        state
+            .server
+            .insert("REQUEST_URI".into(), Some(b"/x".to_vec()));
+    });
+    assert!(crate::wp::wp_referer_field().is_err());
+    let removed = "remove_query_arg[Json(\"[\\\"_wp_http_referer\\\"]\"), Text(\"/x\")]";
+    host.state(|state| state.values.insert(removed.into(), Value::from("/x")));
+    assert!(crate::wp::wp_referer_field().is_err());
+    host.state(|state| state.fails.insert("dates"));
+    assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
 }

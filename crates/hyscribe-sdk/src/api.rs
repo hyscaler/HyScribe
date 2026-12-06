@@ -446,6 +446,29 @@ pub mod assets {
     ) -> Result<bool, SdkError> {
         wit::set_script_translations(handle, domain, path)
     }
+
+    /// `wp_localize_script( $handle, $object_name, $l10n )` (SDK 0.8), `l10n`
+    /// a JSON object: false for a script not registered.
+    pub fn localize(handle: &str, object_name: &str, l10n: &str) -> Result<bool, SdkError> {
+        wit::localize(handle, object_name, l10n)
+    }
+
+    /// `wp_dequeue_script( $handle )` or `wp_dequeue_style()` (SDK 0.8).
+    pub fn dequeue(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        wit::dequeue(kind, handle)
+    }
+
+    /// `wp_deregister_script( $handle )` or `wp_deregister_style()` (SDK
+    /// 0.8) of a handle an extension registered.
+    pub fn deregister(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        wit::deregister(kind, handle)
+    }
+
+    /// `wp_script_is( $handle, $status )` or `wp_style_is()` (SDK 0.8):
+    /// `registered`, `enqueued`, `to_do` or `done`.
+    pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
+        wit::is(kind, handle, status)
+    }
 }
 
 /// `wp_schedule_event()` and friends, for hooks the manifest declares.
@@ -514,6 +537,13 @@ pub mod auth {
     /// `wp_verify_nonce( $nonce, $action )`: 1, 2, or 0 when it fails.
     pub fn verify_nonce(nonce: &str, action: &str) -> u8 {
         wit::verify_nonce(nonce, action)
+    }
+
+    /// A `map_meta_cap` filter (SDK 0.8, in `init`): `capability`, the
+    /// plugin's own, asks for the core capabilities `caps` wherever checked.
+    pub fn map_meta_cap(capability: &str, caps: &[&str]) -> Result<(), crate::SdkError> {
+        let caps: alloc::vec::Vec<String> = caps.iter().map(|cap| String::from(*cap)).collect();
+        wit::map_meta_cap(capability, &caps)
     }
 }
 
@@ -621,6 +651,18 @@ pub mod roles {
     pub fn remove_cap(role: &str, cap: &str) -> Result<bool, SdkError> {
         wit::remove_cap(role, cap)
     }
+
+    /// `add_role( $role, $display_name, get_role( $from )->capabilities )`
+    /// (SDK 0.8): false when the role exists or `from` does not.
+    pub fn add_from(role: &str, display_name: &str, from: &str) -> Result<bool, SdkError> {
+        wit::add_from(role, display_name, from)
+    }
+
+    /// Each capability of its own role `role` that `from` holds too set to
+    /// `from`'s value (SDK 0.8), as Yoast SEO brings its roles in line.
+    pub fn sync(role: &str, from: &str) -> Result<bool, SdkError> {
+        wit::sync(role, from)
+    }
 }
 
 /// `wp_safe_remote_request()` to the hosts the manifest grants (SDK 0.2).
@@ -681,6 +723,23 @@ pub mod superglobals {
     /// none for any other name, as `is_uploaded_file()` refuses it.
     pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
         wit::uploaded(tmp_name)
+    }
+
+    /// `wp_unslash( $_GET )` as JSON (SDK 0.8).
+    pub fn get() -> Result<String, SdkError> {
+        wit::get()
+    }
+
+    /// `wp_unslash( $_REQUEST )` as JSON (SDK 0.8): `$_GET` and `$_POST` as
+    /// `array_merge()` joins them.
+    pub fn request() -> Result<String, SdkError> {
+        wit::request()
+    }
+
+    /// `$_COOKIE[ $name ]` (SDK 0.8) of a cookie the manifest's `[request]
+    /// cookies` names, never one of WordPress's own: none when it is not set.
+    pub fn cookie(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::cookie(name)
     }
 }
 
@@ -1063,6 +1122,20 @@ pub mod admin {
         wit::settings_fields(option_group)
     }
 
+    /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
+    /// `load-{$page_hook}` action of one of its pages (SDK 0.8): core's
+    /// error page, `message` markup, `title` core's when empty.
+    pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
+        wit::wp_die(message, title, status)
+    }
+
+    /// `wp_safe_redirect( $location, $status )` and `exit` in a
+    /// `load-{$page_hook}` action of one of its pages (SDK 0.8): a location
+    /// off the site's host goes to the admin.
+    pub fn wp_safe_redirect(location: &str, status: u16) -> Result<(), SdkError> {
+        crate::sys::rewrite::redirect(location, status, "WordPress")
+    }
+
     /// `do_settings_sections( $page )`: the host's markup, the plugin's
     /// own section and field callbacks run here and what they answer
     /// printed where PHP calls them.
@@ -1166,7 +1239,10 @@ pub mod context {
 
     conditionals! {
         is_front_page, is_home, is_single, is_page, is_archive, is_category, is_tag,
-        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed,
+        is_author, is_search, is_404, is_paged, is_rtl, in_the_loop, is_feed, is_ssl,
+        is_attachment, is_date, is_day, is_month, is_year, is_time, is_embed, is_preview,
+        is_privacy_policy, is_tax, is_page_template, is_admin, is_blog_admin, is_network_admin,
+        is_multisite, wp_doing_ajax, wp_doing_cron, is_user_logged_in,
     }
 
     /// `current_theme_supports( $feature, ...$args )`.
@@ -1254,9 +1330,11 @@ pub mod context {
     }
 }
 
-/// `wp_insert_post()` of the extension's own post types (SDK 0.6).
+/// `wp_insert_post()` of the extension's own post types (SDK 0.6), and their
+/// updates, trash and deletes.
 pub mod posts {
     use super::SdkError;
+    use crate::sys::post_writes as writes;
     use crate::sys::posts as wit;
 
     /// `wp_insert_post( $postarr )` of a new post of a type the plugin
@@ -1264,6 +1342,87 @@ pub mod posts {
     /// as PHP takes it: the post's ID.
     pub fn insert(postarr: &str) -> Result<u64, SdkError> {
         wit::insert(postarr)
+    }
+
+    /// `wp_update_post( $postarr )` of a post of a type the plugin
+    /// registered, `$postarr` as JSON and slashed with its `ID`: the post's
+    /// ID, 0 for no such post.
+    pub fn update(postarr: &str) -> Result<u64, SdkError> {
+        writes::update(postarr)
+    }
+
+    /// `wp_trash_post( $id )`: false for no such post or one in the trash.
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        writes::trash(id)
+    }
+
+    /// `wp_untrash_post( $id )`, to a draft: false for a post not in the trash.
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        writes::untrash(id)
+    }
+
+    /// `wp_delete_post( $id, $force_delete )`.
+    pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
+        writes::delete(id, force)
+    }
+}
+
+/// `get_user_option()` and `update_user_option()` of the current user, for
+/// option names the manifest grants.
+pub mod user_options {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::user_options as wit;
+
+    /// `get_user_option( $option )`: the site's own, else the global one;
+    /// none where PHP answers `false`.
+    pub fn get(name: &str) -> Result<Option<Value>, SdkError> {
+        wit::get(name).map(|value| value.map(Value::__from_wit))
+    }
+
+    /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
+    pub fn update(name: &str, value: &Value, global: bool) -> Result<bool, SdkError> {
+        wit::update(name, &value.__to_wit(), global)
+    }
+}
+
+/// The date functions in the site's time zone and locale; `current_time()`
+/// is in [`clock`].
+pub mod dates {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::dates as wit;
+
+    /// `wp_date( $format, $timestamp )`, now when none.
+    pub fn wp_date(format: &str, timestamp: Option<i64>) -> Result<String, SdkError> {
+        wit::wp_date(format, timestamp)
+    }
+
+    /// `date_i18n( $format, $timestamp_with_offset, $gmt )`: a number for `U`.
+    pub fn date_i18n(format: &str, timestamp: Option<i64>, gmt: bool) -> Result<Value, SdkError> {
+        wit::date_i18n(format, timestamp, gmt).map(Value::__from_wit)
+    }
+
+    /// `get_date_from_gmt( $date_string, $format )`.
+    pub fn get_date_from_gmt(date: &str, format: &str) -> Result<String, SdkError> {
+        wit::date_from_gmt(date, format)
+    }
+
+    /// `get_gmt_from_date( $date_string, $format )`.
+    pub fn get_gmt_from_date(date: &str, format: &str) -> Result<String, SdkError> {
+        wit::gmt_from_date(date, format)
+    }
+
+    /// `mysql2date( $format, $date, $translate )`: none for `false`, a
+    /// number for `G` and `U`.
+    pub fn mysql2date(
+        format: &str,
+        date: &str,
+        translate: bool,
+    ) -> Result<Option<Value>, SdkError> {
+        wit::mysql2date(format, date, translate).map(|date| date.map(Value::__from_wit))
     }
 }
 
@@ -1282,6 +1441,117 @@ pub mod clock {
     /// `date()` format.
     pub fn current_time(kind: &str, gmt: bool) -> Result<Value, SdkError> {
         wit::current_time(kind, gmt).map(Value::__from_wit)
+    }
+}
+
+/// A post's content through the `the_content` filters.
+pub mod post_content {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::post_content as wit;
+
+    /// `apply_filters( 'the_content', $post->post_content )` with post `id`
+    /// the global post, as a visitor sees it: core's callbacks and other
+    /// plugins', never the caller's own. None for no post; `Denied` for a
+    /// post of a type the manifest does not grant or one a visitor does not
+    /// see; `Invalid` while another call renders.
+    pub fn the_content(id: u64) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::the_content(id)
+    }
+}
+
+/// Attachments as a visitor sees them: of a published post, or none.
+pub mod attachments {
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::json;
+    use crate::sys::attachments as wit;
+
+    /// `wp_get_attachment_image_src()`'s answer: the URL, the width and
+    /// height, and whether a stored size stands in for the original.
+    pub type ImageSrc = (String, u32, u32, bool);
+
+    /// An image's `$size`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Size<'a> {
+        /// A registered size's name, such as `thumbnail` or `large`.
+        Named(&'a str),
+        /// A width and a height, the best stored size for them.
+        Sides(u32, u32),
+    }
+
+    impl Size<'_> {
+        fn wire(self) -> crate::sys::types::Value {
+            match self {
+                Size::Named(name) => Value::Text(name.into()),
+                Size::Sides(width, height) => Value::Json(format!("[{width},{height}]")),
+            }
+            .__to_wit()
+        }
+    }
+
+    /// `attachment_url_to_postid( $url )`: 0 for none.
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        wit::url_to_postid(url)
+    }
+
+    /// `wp_get_attachment_url( $id )`: none where PHP answers `false`.
+    pub fn url(id: u64) -> Result<Option<String>, SdkError> {
+        wit::url(id)
+    }
+
+    /// `wp_get_attachment_image_src( $id, $size )`: none for `false`.
+    pub fn image_src(id: u64, size: Size<'_>) -> Result<Option<ImageSrc>, SdkError> {
+        wit::image_src(id, &size.wire())
+    }
+
+    /// `wp_get_attachment_metadata( $id )` as JSON: none for `false`.
+    pub fn metadata(id: u64) -> Result<Option<String>, SdkError> {
+        wit::metadata(id)
+    }
+
+    /// `get_post_thumbnail_id( $post )`: 0 for none.
+    pub fn thumbnail_id(post: u64) -> Result<u64, SdkError> {
+        wit::thumbnail_id(post)
+    }
+
+    /// `wp_get_attachment_image( $id, $size, false, $attr )`: `attr` the
+    /// attributes it adds or overrides, but `width`, `height` and
+    /// `decoding`; empty for no image.
+    pub fn image(id: u64, size: Size<'_>, attr: &[(&str, &str)]) -> Result<String, SdkError> {
+        let values: Vec<String> = attr.iter().map(|(_, value)| json::string(value)).collect();
+        let entries: Vec<(&str, &str)> = attr
+            .iter()
+            .zip(&values)
+            .map(|((name, _), value)| (*name, value.as_str()))
+            .collect();
+        wit::image(id, &size.wire(), &json::object(&entries))
+    }
+}
+
+/// The active classic theme's widget areas.
+pub mod widgets {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::widgets as wit;
+
+    /// `dynamic_sidebar( $index )` on the page being rendered, a sidebar's
+    /// ID or name, or its number: what PHP prints, empty for none.
+    pub fn dynamic_sidebar(index: &Value) -> Result<Vec<u8>, SdkError> {
+        wit::dynamic_sidebar(&index.__to_wit())
+    }
+
+    /// `$wp_registered_sidebars` as JSON: each sidebar by its ID, with its
+    /// name, ID, class and wrappers; `[]` for none.
+    pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
+        wit::registered_sidebars()
     }
 }
 

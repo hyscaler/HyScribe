@@ -533,7 +533,12 @@ impl Theme {
 
     /// The theme's `Theme Name` header.
     pub fn name(&self) -> String {
-        header(self.style_css(), "Theme Name")
+        self.header("Theme Name")
+    }
+
+    /// The header `name` of the theme's `style.css`, empty for none.
+    pub fn header(&self, name: &str) -> String {
+        header(self.style_css(), name)
     }
 
     /// The text of the theme's `style.css`.

@@ -20,7 +20,7 @@ use hyscribe_model::Post;
 
 /// The `$size` of `image_downsize()` and `wp_get_attachment_image()`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Size<'a> {
+pub enum Size<'a> {
     /// A registered size's name, such as `thumbnail` or `large`.
     Named(&'a str),
     /// A width and height, the best stored size for them. `original_ratio`
@@ -29,15 +29,18 @@ pub(crate) enum Size<'a> {
     /// original's rather than the size's; another zero (`'0'`, null) is
     /// compared as the size.
     Dimensions {
+        /// The width asked for.
         width: i64,
+        /// The height asked for.
         height: i64,
+        /// Whether a stored size's ratio is compared with the original's.
         original_ratio: bool,
     },
 }
 
 impl Size<'_> {
     /// `array( $width, $height )`, each read through `(int)`.
-    pub(crate) fn from_sides(width: &Value, height: &Value) -> Size<'static> {
+    pub fn from_sides(width: &Value, height: &Value) -> Size<'static> {
         Size::Dimensions {
             width: width.to_int(),
             height: height.to_int(),
@@ -79,6 +82,18 @@ pub(crate) fn wp_get_attachment_image(
     options: &ImageOptions<'_>,
 ) -> Vec<u8> {
     attachment_image(site, loading, id, Size::Named(size), attr, options)
+}
+
+/// `wp_get_attachment_image( $id, $size, false, $attr )` outside a page's
+/// loop and content, as an extension asks for it.
+pub fn attachment_image_tag(
+    site: &dyn Site,
+    id: u64,
+    size: Size<'_>,
+    attr: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
+    let options = ImageOptions::default();
+    attachment_image(site, &Loading::default(), id, size, attr, &options)
 }
 
 /// `wp_get_attachment_image()` for any `size`.
@@ -272,7 +287,7 @@ fn set(attrs: &mut Vec<(String, Vec<u8>)>, name: &str, value: Vec<u8>) {
 
 /// `get_post_thumbnail_id( $post )`: 0 without a post or thumbnail, as no
 /// post has ID 0 or below.
-pub(crate) fn post_thumbnail_id(site: &dyn Site, post: Option<u64>) -> u64 {
+pub fn post_thumbnail_id(site: &dyn Site, post: Option<u64>) -> u64 {
     post.filter(|id| site.post(*id).is_some())
         .and_then(|id| site.post_meta(id, "_thumbnail_id"))
         .map_or(0, |id| {
@@ -369,7 +384,7 @@ pub fn attachment_link(
         return plain();
     }
     let parent_link = parent.map(|parent| {
-        String::from_utf8_lossy(&crate::permalinks::permalink(site, &parent)).into_owned()
+        String::from_utf8_lossy(&crate::permalinks::post_permalink(site, &parent)).into_owned()
     });
     links
         .attachment_link(&home, post, parent_link.as_deref(), sample)
@@ -430,6 +445,12 @@ pub fn image_downsize(site: &dyn Site, id: u64, size: &str) -> Option<(Vec<u8>, 
 
 /// `image_downsize()` for any `size`.
 pub(crate) fn downsize(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i64, i64)> {
+    image_src(site, id, size).map(|(url, width, height, _)| (url, width, height))
+}
+
+/// `wp_get_attachment_image_src( $id, $size )`, without its filter: the
+/// URL, width and height, and whether a stored size took the original's place.
+pub fn image_src(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<u8>, i64, i64, bool)> {
     let post = site
         .post(id)
         .filter(|post| post.post_type == "attachment")?;
@@ -438,6 +459,7 @@ pub(crate) fn downsize(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<
     let is_image = attachment_is_image(site, &post);
     let mut name = wp_basename(&url);
     let (mut width, mut height) = (0, 0);
+    let mut intermediate = false;
     let use_size = |sized: &Value, url: &mut Vec<u8>, name: &mut Vec<u8>| {
         let file = sized
             .get_str("file")
@@ -460,6 +482,7 @@ pub(crate) fn downsize(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<
                 .filter(|sized| !sized.is_empty())
             {
                 (width, height) = use_size(sized, &mut url, &mut name);
+                intermediate = true;
             }
         }
         Size::Dimensions {
@@ -470,6 +493,7 @@ pub(crate) fn downsize(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<
             if let Some(sized) = best_size(&meta, max_width, max_height, original_ratio) {
                 let (w, h) = use_size(sized, &mut url, &mut name);
                 (width, height) = constrain_dimensions(w, h, max_width, max_height);
+                intermediate = true;
             }
         }
     }
@@ -478,7 +502,7 @@ pub(crate) fn downsize(site: &dyn Site, id: u64, size: Size<'_>) -> Option<(Vec<
         (width, height) = dimensions(&meta);
     }
     let (width, height) = constrain_for_editor(site, width, height, size);
-    Some((url, width, height))
+    Some((url, width, height, intermediate))
 }
 
 /// `image_get_intermediate_size()` for a width and height: the stored size

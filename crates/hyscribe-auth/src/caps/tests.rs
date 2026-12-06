@@ -169,6 +169,42 @@ fn a_loop_of_parents_has_no_status() {
     assert!(admin.has_cap(&data, "read_post", &[Value::Int(90_001)]));
 }
 
+/// `map_meta_cap` is filtered with the capability, the user and the
+/// arguments: an answer takes the place of core's capabilities.
+#[test]
+fn map_meta_cap_is_filtered() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    struct Mapping;
+    impl Dispatch for Mapping {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "map_meta_cap"
+        }
+        fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+            let asked = args.first().map(Value::to_php_string);
+            let given = [
+                Value::Int(1),
+                Value::Array(vec![(Key::Int(0), Value::Int(7))]),
+            ];
+            match asked.as_deref() {
+                Some(b"ext_edit") if args.get(1..) == Some(&given[..]) => {
+                    Value::Array(vec![(Key::Int(0), Value::String(b"edit_posts".to_vec()))])
+                }
+                _ => value,
+            }
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let data = fixture();
+    let admin = User::load(&data, "wp_", 1);
+    let dispatch: std::sync::Arc<dyn Dispatch> = std::sync::Arc::new(Mapping);
+    scoped(&dispatch, || {
+        assert!(admin.has_cap(&data, "ext_edit", &[Value::Int(7)]));
+        assert!(!admin.has_cap(&data, "ext_edit", &[]));
+        assert!(admin.has_cap(&data, "edit_posts", &[]));
+    });
+    assert!(!admin.has_cap(&data, "ext_edit", &[Value::Int(7)]));
+}
+
 /// A denied capability stays denied for a user granted `do_not_allow`, or
 /// any other name, as PHP unsets `do_not_allow` before checking.
 #[test]

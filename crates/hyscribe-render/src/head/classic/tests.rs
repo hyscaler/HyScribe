@@ -175,3 +175,36 @@ fn the_toolbar_has_its_styles_in_the_head_and_its_place_in_the_footer() {
     assert!(!head.contains("admin-bar.min.css"));
     assert!(!head.contains("dashicons"));
 }
+
+/// A style not yet printed is dequeued by its handle; a printed one, core's
+/// and another handle's stay, and the queue answers for each handle.
+#[test]
+fn a_dequeued_style_leaves_the_queue_unless_printed() {
+    let mut enqueued = Enqueued::default();
+    enqueued.style(Queued::Core("core"));
+    enqueued.enqueue_style(link("a"));
+    enqueued.enqueue_style(link("b"));
+    enqueued.enqueue_style(link("c"));
+    enqueued.printed = 2;
+    enqueued.dequeue_style("core");
+    enqueued.dequeue_style("a");
+    enqueued.dequeue_style("c");
+    enqueued.dequeue_style("absent");
+    assert_eq!(
+        enqueued.styles,
+        [
+            Queued::Core("core"),
+            Queued::Link(link("a")),
+            Queued::Link(link("b"))
+        ]
+    );
+    enqueued.printed = 1;
+    enqueued.dequeue_style("b");
+    assert_eq!(
+        enqueued.styles,
+        [Queued::Core("core"), Queued::Link(link("a"))]
+    );
+    assert!(enqueued.is_enqueued("a"));
+    assert!(enqueued.is_enqueued("core"));
+    assert!(!enqueued.is_enqueued("b"));
+}

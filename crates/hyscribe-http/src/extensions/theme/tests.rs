@@ -1020,6 +1020,32 @@ async fn parts_are_found_as_locate_template_finds_them() {
     );
 }
 
+/// The reads of posts' content, URLs and attachments fail where no site is
+/// read, as in the Plugins screen's actions, and with a database error.
+#[tokio::test(flavor = "multi_thread")]
+async fn content_reads_fail_without_a_site_or_its_database() {
+    let theme = Theme::default();
+    let no_site = Unread::Failed(NO_SITE.into());
+    assert_eq!(theme.the_content(1), Err(no_site.clone()));
+    assert_eq!(theme.attachment(&AttachmentCall::Url(1)), Err(no_site));
+    assert_eq!(theme.url_to_postid("/"), Err(NO_SITE.into()));
+    let (site, _) = hello_page("/").await;
+    let mut broken = Arc::try_unwrap(site).ok().unwrap();
+    let mut config = hyscribe_testkit::fixture_database();
+    config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    broken.db = hyscribe_db::Db::connect(&config).await.unwrap();
+    std::sync::Arc::make_mut(&mut broken.options)
+        .insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    broken.build_rewriter();
+    let broken = Arc::new(broken);
+    theme.read_from(&broken);
+    let failed = |answer: Result<Value, Unread>| matches!(answer, Err(Unread::Failed(why)) if why.contains("missing_"));
+    assert!(failed(theme.the_content(1).map(|_| Value::Null)));
+    assert!(failed(theme.attachment(&AttachmentCall::Url(1))));
+    let url = theme.url_to_postid("/sample-page/");
+    assert!(url.is_err_and(|why| why.contains("missing_")));
+}
+
 /// A tag's database error fails the page, as a theme's fault does, and
 /// a tag that is not served says so.
 #[tokio::test(flavor = "multi_thread")]
@@ -1115,6 +1141,41 @@ async fn menus_reach_the_extensions_as_php_hands_them() {
         .unwrap();
     let menus = String::from_utf8(hyscribe_testkit::unhex(menus)).unwrap();
     assert!(page.ends_with(&format!("{menus}</body>")), "{page}");
+}
+
+/// A plugin's `dynamic_sidebar()` and the registered sidebars are the test
+/// theme's as PHP's are Twenty Twenty-One's (`reference/content-reads/golden.sh sidebar`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_prints_the_theme_s_widget_area_as_php_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let active = "UPDATE wp_options SET option_value = 'hyscribe-theme' \
+        WHERE option_name IN ('template', 'stylesheet'); \
+        UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'sidebar', 'auto')";
+    let db = content_db(active).await;
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = crate::extensions::tests::install(&dir.path().join("plugins"));
+    let found =
+        hyscribe_ext::installed::find(plugin.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let (site, _) = with_test_theme(&db, dir.path()).await;
+    let page = crate::admin::tests::page_of(served(&site, "/").await).await;
+    let printed = page.split("ext-sidebar-").nth(1).unwrap_or_default();
+    let printed = printed.split(['"', ' ']).next().unwrap_or_default();
+    let golden = include_str!("../../../tests/golden/extension-sidebar.tsv");
+    let php = |name: &str| {
+        let line = golden
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}\t")));
+        line.unwrap().to_string()
+    };
+    assert!(!php("twentytwentyone").is_empty());
+    assert_eq!(printed, php("twentytwentyone"));
+    // The sidebars the theme registered, as `$wp_registered_sidebars` holds them.
+    let sidebars = crate::admin::tests::page_of(served(&site, "/?ext_reads=sidebars").await).await;
+    let php = String::from_utf8(hyscribe_testkit::unhex(&php("sidebars"))).unwrap();
+    assert_eq!(sidebars, php);
 }
 
 /// The front end's answer to `uri`, over the site as the database has it.
@@ -2827,6 +2888,7 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
     let unserved = format!("{:?}", Err::<Value, String>(UNSERVED.into()));
     let in_blocks = format!("{:?}", Err::<Value, String>(IN_BLOCKS.into()));
     let no_page = format!("{:?}", Err::<Value, String>(NO_PAGE.into()));
+    let no_site = format!("{:?}", Err::<Value, String>(NO_SITE.into()));
     let avatar = "https://secure.gravatar.com/avatar/3ced7b04cb8af8aad8864056a4efbb62ed3ad5fc5e56a89b8e55928a6cfe9ab5";
     let email = "https://secure.gravatar.com/avatar/72497f475e4f76d0b28f57c73a084ece576d170874eba3ee2609d9afe4b71aab?s=96&d=mm&r=g";
     let hash = "d7e674056907c8ace2f2b8968f92711c";
@@ -2838,10 +2900,11 @@ async fn context_calls_answer_over_a_block_theme_s_page() {
         "true",
         "false",
         "1",
-        &unserved,
+        // `is_admin()` answers anywhere (SDK 0.8); `get_bloginfo()` needs the site.
+        "false",
         "false",
         &unserved,
-        &unserved,
+        &no_site,
         "Welcome to WordPress. This is your first post. Edit or delete it, then start writing!",
         &unserved,
         &unserved,
@@ -3118,4 +3181,146 @@ async fn a_classic_comment_form_greets_the_user() {
         assert_eq!(ours, line.form, "{} {}", line.role, line.options);
     }
     assert_eq!(lines.len(), 18);
+}
+
+/// The extensions' asset calls on an hs-admin screen are kept and replayed
+/// on the screen's own queues (SDK 0.8): registrations, enqueues, inline
+/// code, script data and the helpers, styles and scripts apart; a style
+/// with a dependency, and a `wp_*_is()` question, are not served.
+#[test]
+fn admin_asset_calls_are_replayed_on_the_screen_s_queues() {
+    let theme = Theme::new(true);
+    let asset = |kind, handle: &str, src: &str, deps: &[&str], placement: &str| Asset {
+        kind,
+        handle: handle.into(),
+        src: src.into(),
+        deps: deps.iter().map(|dep| (*dep).into()).collect(),
+        version: Some("1.0".into()),
+        placement: placement.into(),
+    };
+    let needs = asset(AssetKind::Style, "needs", "n.css", &["other"], "all");
+    assert_eq!(theme.register_asset("plug", &needs), Err(UNSERVED.into()));
+    let kept = [
+        asset(AssetKind::Style, "plain", "p.css", &[], "all"),
+        asset(AssetKind::Script, "foot", "f.js", &["jquery"], "true"),
+        asset(AssetKind::Script, "head", "", &[], "false"),
+    ];
+    for one in &kept {
+        theme.register_asset("plug", one).unwrap();
+    }
+    theme.enqueue(AssetKind::Style, "plain").unwrap();
+    theme.enqueue(AssetKind::Script, "foot").unwrap();
+    theme.enqueue(AssetKind::Script, "head").unwrap();
+    theme
+        .add_inline(AssetKind::Script, "foot", ("a();", false))
+        .unwrap();
+    theme
+        .add_inline(AssetKind::Script, "foot", ("b();", true))
+        .unwrap();
+    theme
+        .add_inline(AssetKind::Style, "plain", ("<style>x{}</style>", false))
+        .unwrap();
+    assert_eq!(
+        theme.add_data(AssetKind::Script, "foot", ("strategy", "defer")),
+        Ok(true)
+    );
+    let handle = |kind, name: &str| AssetCall::Dequeue(kind, name.into());
+    let localize = AssetCall::Localize("foot".into(), "extData".into(), Value::Array(Vec::new()));
+    assert_eq!(theme.asset_call(&localize), Ok(Value::Bool(true)));
+    assert_eq!(
+        theme.asset_call(&handle(AssetKind::Script, "head")),
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        theme.add_data(AssetKind::Script, "foot", ("fetchpriority", "low")),
+        Ok(true)
+    );
+    let deregister = AssetCall::Deregister(AssetKind::Script, "head".into());
+    assert_eq!(theme.asset_call(&deregister), Ok(Value::Bool(true)));
+    let is = AssetCall::Is(AssetKind::Script, "foot".into(), "queue".into());
+    assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
+    let mut styles = Assets::new(false);
+    theme.admin_assets(&mut styles, true);
+    assert_eq!(styles.is(false, "plain", "registered"), Some(true));
+    assert_eq!(styles.is(false, "plain", "enqueued"), Some(true));
+    let mut scripts = Assets::new(false);
+    theme.admin_assets(&mut scripts, false);
+    assert_eq!(scripts.is(true, "foot", "registered"), Some(true));
+    assert_eq!(scripts.is(true, "foot", "enqueued"), Some(true));
+    assert_eq!(scripts.is(true, "head", "enqueued"), Some(false));
+}
+
+/// A page's style helpers answer as PHP does: a style of an extension is
+/// deregistered once, a handle no one registered is refused, and a
+/// `wp_style_is()` status that WordPress has none for is not served; the
+/// script helpers refuse core's handles, which stay registered.
+#[test]
+fn style_and_script_helpers_refuse_what_is_not_registered() {
+    let theme = Theme::default();
+    let style = Asset {
+        kind: AssetKind::Style,
+        handle: "plain".into(),
+        src: "p.css".into(),
+        deps: Vec::new(),
+        version: None,
+        placement: String::new(),
+    };
+    theme.register_asset("plug", &style).unwrap();
+    let registered = |name: &str| AssetCall::Is(AssetKind::Style, name.into(), "registered".into());
+    assert_eq!(
+        theme.asset_call(&registered("plain")),
+        Ok(Value::Bool(true))
+    );
+    assert_eq!(
+        theme.asset_call(&registered("other")),
+        Ok(Value::Bool(false))
+    );
+    let deregister = |kind, name: &str| AssetCall::Deregister(kind, name.into());
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Style, "plain")),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Style, "plain")),
+        Err(UNSERVED.into())
+    );
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Script, "never")),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        theme.asset_call(&deregister(AssetKind::Script, "jquery")),
+        Err(UNSERVED.into())
+    );
+    let is = AssetCall::Is(AssetKind::Style, "plain".into(), "to_do".into());
+    assert_eq!(theme.asset_call(&is), Err(UNSERVED.into()));
+    // With no page rendering, there is no queue to take a style from.
+    let dequeue = AssetCall::Dequeue(AssetKind::Style, "plain".into());
+    assert_eq!(theme.asset_call(&dequeue), Ok(Value::Null));
+}
+
+/// The text helpers of the `context` call read the site's options, so they
+/// need a site: none refuses, one answers as PHP's `sanitize_text_field()`.
+#[tokio::test(flavor = "multi_thread")]
+async fn context_helpers_need_a_site() {
+    let (site, _) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        let call = ContextCall::Get(
+            "sanitize_text_field".into(),
+            vec![Value::String(b" <b>a</b>  b ".to_vec())],
+        );
+        assert_eq!(theme.context(&call, &|_| false), Err(NO_SITE.into()));
+        let url = ContextCall::Get(urls::NAMES[0].into(), Vec::new());
+        assert_eq!(theme.context(&url, &|_| false), Err(NO_SITE.into()));
+        let ssl = ContextCall::Conditional("is_ssl".into(), Vec::new());
+        assert_eq!(theme.context(&ssl, &|_| false), Err(NO_SITE.into()));
+        theme.read_from(&site);
+        assert_eq!(
+            theme.context(&call, &|_| false),
+            Ok(Value::String(b"a b".to_vec()))
+        );
+    })
+    .await
+    .unwrap();
 }

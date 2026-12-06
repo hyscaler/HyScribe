@@ -192,6 +192,26 @@ impl Site for TestSite {
         Ok(true)
     }
 
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String> {
+        let copied = self.role(from)?;
+        match copied {
+            Some(caps) => self.add_role(role, display_name, &caps),
+            None => Ok(false),
+        }
+    }
+
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String> {
+        let (Some(caps), Some(source)) = (self.role(role)?, self.role(from)?) else {
+            return Ok(false);
+        };
+        for (cap, _) in caps {
+            if let Some((_, grant)) = source.iter().find(|(held, _)| *held == cap) {
+                self.role_cap(role, &cap, Some(*grant))?;
+            }
+        }
+        Ok(true)
+    }
+
     fn remove_role(&self, role: &str) -> Result<bool, String> {
         fails(role)?;
         let mut roles = held(&self.roles);
@@ -321,6 +341,9 @@ impl Site for TestSite {
             99 => Err(FAIL.into()),
             1 => Ok(Some(post(1, "post"))),
             3 => Ok(Some(post(3, "secret"))),
+            70 | 71 => Ok(Some(post(id, "ext_item"))),
+            72 => Ok(Some(post(72, "ext_item_named_too_long"))),
+            41..=44 => Ok(Some(post(id, "post"))),
             _ => Ok(None),
         }
     }
@@ -443,6 +466,19 @@ impl Site for TestSite {
         Ok(true)
     }
 
+    /// Notes the helper; `wp_script_is()` is true for `ext-a`, a handle
+    /// named `fail` fails.
+    fn asset_call(&self, call: &hyscribe_ext::AssetCall) -> Result<Value, String> {
+        self.note(format!("asset {call:?}"));
+        match call {
+            hyscribe_ext::AssetCall::Is(_, handle, _) => {
+                fails(handle)?;
+                Ok(Value::Bool(handle == "ext-a"))
+            }
+            _ => Ok(Value::Bool(true)),
+        }
+    }
+
     fn theme(&self, stylesheet: &str, call: &ThemeCall) -> Result<Value, String> {
         self.note(format!("theme {stylesheet} {call:?}"));
         let bytes = Value::String(vec![0xff]);
@@ -457,6 +493,14 @@ impl Site for TestSite {
                 Value::Bool(name == "is_home")
             }
             ThemeCall::Print(name, _) | ThemeCall::Get(name, _) if name == "bytes" => bytes,
+            ThemeCall::Print(name, index) if name == "dynamic_sidebar" => {
+                match index.first().map(Value::to_php_string).as_deref() {
+                    Some(b"huge") => Value::String(vec![b'x'; (8 << 20) + 1]),
+                    Some(b"exact") => Value::String(vec![b'x'; 8 << 20]),
+                    Some(b"fail") => return Err(FAIL.into()),
+                    _ => text("<aside>"),
+                }
+            }
             ThemeCall::Print(name, _) => {
                 fails(name)?;
                 match name.as_str() {
@@ -550,6 +594,44 @@ impl Site for TestSite {
         Ok(7)
     }
 
+    /// The call as text, `false` for an empty date, and a date `fail` fails.
+    fn date(&self, call: &DateCall) -> Result<Value, String> {
+        match call {
+            DateCall::Mysql2Date(_, date, _) if date.is_empty() => Ok(Value::Bool(false)),
+            DateCall::ToGmt(date, _) => fails(date).map(|()| text(date)),
+            call => Ok(text(&format!("{call:?}"))),
+        }
+    }
+
+    /// A user option is kept as the option `user:<name>`, global or not.
+    fn user_option(&self, name: &str) -> Result<Option<Value>, String> {
+        self.get_option(&format!("user:{name}"))
+    }
+
+    fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String> {
+        self.note(format!("user option {name} global {global}"));
+        self.update_option(&format!("user:{name}"), value, None)
+    }
+
+    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String> {
+        let title = postarr.get_str("post_title").map(Value::to_php_string);
+        fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
+        let postarr = String::from_utf8(hyscribe_phpser::json_encode(postarr).unwrap()).unwrap();
+        self.note(format!(
+            "update {postarr} of {} {:?}",
+            own.name, own.taxonomies
+        ));
+        Ok(70)
+    }
+
+    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String> {
+        if id == 71 {
+            return Err(FAIL.into());
+        }
+        self.note(format!("{removal:?} {id} of {}", own.name));
+        Ok(true)
+    }
+
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String> {
         fails(kind)?;
         if kind == "bytes" {
@@ -608,6 +690,7 @@ impl Site for TestSite {
     /// or `slow`, two rows after 80 ms (`prefix` fails the prefix instead).
     fn statement(
         &self,
+        _: &str,
         statement: &sql::CheckedStatement,
         bounds: sql::Bounds,
     ) -> Result<sql::Answer, sql::Unanswered> {
@@ -637,6 +720,50 @@ impl Site for TestSite {
     }
 
     /// The test extension's table as its `dbDelta()` makes it; no other.
+    /// Post 41 is hidden, 42 renders past the limit, 43 fails.
+    fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread> {
+        match id {
+            41 => Err(Unread::Hidden("not published".into())),
+            42 => Ok(Some(vec![b'x'; (8 << 20) + 1])),
+            44 => Ok(Some(vec![b'x'; 8 << 20])),
+            43 => Err(Unread::Failed(FAIL.into())),
+            id => Ok(Some(format!("<p>{id}</p>").into_bytes())),
+        }
+    }
+
+    /// Attachment 1 has a URL, a size and metadata, 41 is hidden, 43
+    /// fails, 5's metadata is no UTF-8; any post's thumbnail is the next ID.
+    fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread> {
+        let int = |n: usize| Value::Int(i64::try_from(n).unwrap_or_default());
+        Ok(match call {
+            AttachmentCall::Url(41) => return Err(Unread::Hidden("not published".into())),
+            AttachmentCall::Url(43) | AttachmentCall::ImageSrc(43, _) => {
+                return Err(Unread::Failed(FAIL.into()));
+            }
+            AttachmentCall::Url(1) => text("http://x/a.jpg"),
+            AttachmentCall::ImageSrc(1, _) => Value::Array(vec![
+                (Key::Int(0), text("http://x/a-150x150.jpg")),
+                (Key::Int(1), Value::Int(150)),
+                (Key::Int(2), Value::Int(150)),
+                (Key::Int(3), Value::Bool(true)),
+            ]),
+            AttachmentCall::Metadata(1) => {
+                Value::Array(vec![(Key::String(b"width".to_vec()), Value::Int(150))])
+            }
+            AttachmentCall::Metadata(5) => Value::String(vec![0xff]),
+            AttachmentCall::UrlToPostid(url) => int(url.len()),
+            AttachmentCall::ThumbnailId(post) => int(*post as usize + 1),
+            AttachmentCall::Image(id, size, attr) => text(&format!("{id} {size:?} {attr:?}")),
+            _ => Value::Bool(false),
+        })
+    }
+
+    /// The URL's length, or a failure for one ending in `fail`.
+    fn url_to_postid(&self, url: &str) -> Result<u64, String> {
+        fails(url)?;
+        Ok(url.len() as u64)
+    }
+
     fn columns(&self, table: &str) -> Result<Vec<Column>, String> {
         let text = |name: &str, ty: &str| {
             let collation = Some("utf8mb4_unicode_520_ci".to_string());
@@ -751,7 +878,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.7",
+            sdk: "0.8",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -820,9 +947,9 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 97);
+    assert_eq!(extension.hooks().len(), 113);
     assert_eq!(
-        extension.hooks().get(75),
+        extension.hooks().get(76),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,
@@ -832,7 +959,22 @@ fn registers_in_init_only() -> Result<(), Fault> {
         })
     );
     let public = Value::Array(vec![(Key::String("public".into()), Value::Bool(true))]);
-    assert_eq!(extension.post_types(), [("ext_item".to_string(), public)]);
+    let supports = ["title", "editor", "revisions"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (Key::Int(i as i64), text(name)))
+        .collect();
+    let note = Value::Array(vec![(
+        Key::String("supports".into()),
+        Value::Array(supports),
+    )]);
+    assert_eq!(
+        extension.post_types(),
+        [
+            ("ext_item".to_string(), public),
+            ("ext_note".to_string(), note)
+        ]
+    );
     assert_eq!(
         extension.taxonomies(),
         [Taxonomy {
@@ -870,6 +1012,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
             "/ext/v1/mail",
             "/ext/v1/form",
             "/ext/v1/context",
+            "/ext/v1/basics/(?P<part>[a-z]+)",
             "/ext/v1/user-meta/(?P<id>\\d+)",
         ]
     );
@@ -923,6 +1066,8 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
     let expected = [
         "Ok(true) Ok(false) Ok(false) Ok(true) Ok(Some(Int(2))) Ok(true) Ok(false) Ok(None)",
         mail,
+        mail,
+        r#"Ok("get_bloginfo(name)")"#,
         denied,
         denied,
         denied,
@@ -935,6 +1080,8 @@ fn options_are_checked_against_their_grant() -> Result<(), Fault> {
         r#"Ok(true) Ok(Some(Json("[1,{\"a\":1.5}]")))"#,
         r#"Ok(Some(Text("Site"))) Ok(None) Ok(Some(Text("1")))"#,
         keys,
+        // Read under `[options] read`, never written.
+        "Ok(None)",
         users,
     ];
     assert_eq!(round(&request, "ext_options"), expected.join(" "));
@@ -1042,6 +1189,8 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         read_only,
         r#"Err(SdkError::Denied("_ext_capabilities is user meta no extension reads"))"#,
         r#"Err(SdkError::Denied("_ext_user_level is user meta no extension reads"))"#,
+        r#"Err(SdkError::Denied("nickname is WordPress's own user meta"))"#,
+        r#"Err(SdkError::Denied("wp_user_level is user meta no extension reads"))"#,
         "Ok([])",
         r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
         failed,
@@ -1128,6 +1277,11 @@ fn mail_assets_users_and_translations() -> Result<(), Fault> {
         "Ok(true)",
         failed,
         "Ok(true)",
+        failed,
+        "Ok(true)",
+        r#"Err(SdkError::Invalid("1st is not a JavaScript name"))"#,
+        r#"Err(SdkError::Invalid("$l10n is a JSON object or array"))"#,
+        "Ok(()) Ok(()) Ok(true)",
         failed,
     ];
     assert_eq!(round(&request, "ext_assets"), assets.join(" "));
@@ -1234,6 +1388,74 @@ fn removes_its_own_callbacks_for_the_request() -> Result<(), Fault> {
     Ok(())
 }
 
+/// What the site is asked on the basics route's `part` with `grants`.
+fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
+    let host = Host::new()?;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let extension = host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.8",
+        slug: "ext",
+        wasm: guest::component(),
+        grants,
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?;
+    let extensions = Arc::new(Extensions::new(vec![Arc::new(extension)]));
+    let site = TestSite::new();
+    let request = Request::new(&host, &extensions, site.clone());
+    let routes = request.routes();
+    let (at, route) = routes
+        .iter()
+        .find(|(_, route)| route.path.contains("basics"))
+        .ok_or(Fault::Disabled)?;
+    let params = Value::Array(vec![(Key::String("part".into()), text(part))]);
+    let asking = Value::Array(vec![(Key::String("params".into()), params)]);
+    request.route(*at, route.callback, &[asking]);
+    Ok(site.logged())
+}
+
+/// The basics route's current user and plugin URLs reach the site as the
+/// manifest grants them: the profile and login grants with the user, the
+/// plugin's own main file with each plugin path.
+#[test]
+fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
+    let user = |profile: bool, login: bool| {
+        let args = vec![Value::Bool(profile), Value::Bool(login)];
+        format!(
+            "context {:?}",
+            ContextCall::Get("wp_get_current_user".into(), args)
+        )
+    };
+    let users = |grants: Grants| basics_asked(grants, "users");
+    assert!(users(grants())?.contains(&user(true, true)));
+    let profiles_only = Grants {
+        logins: false,
+        ..grants()
+    };
+    assert!(users(profiles_only)?.contains(&user(true, false)));
+    let mut logins_only = Grants {
+        profiles: false,
+        ..grants()
+    };
+    logins_only.database.read.remove("users");
+    assert!(users(logins_only)?.contains(&user(false, false)));
+    let file = Value::String(b"hyscribe-test/hyscribe-test.php".to_vec());
+    let plugin = |name: &str, path: &str| {
+        let args = vec![Value::String(path.as_bytes().to_vec()), file.clone()];
+        format!("context {:?}", ContextCall::Get(name.into(), args))
+    };
+    let logged = basics_asked(grants(), "urls")?;
+    for expected in [
+        plugin("plugins_url", "js/a.js"),
+        plugin("plugins_url", ""),
+        plugin("plugin_dir_url", ""),
+    ] {
+        assert!(logged.contains(&expected), "{expected} in {logged:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
@@ -1262,7 +1484,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
     );
     // Its REST routes, each callback by number within its own route.
     let routes = request.routes();
-    assert_eq!(routes.len(), 15);
+    assert_eq!(routes.len(), 16);
     assert_eq!(routes[3].0, (0, 3));
     let asking = Value::Array(vec![(Key::String("ask".into()), text("x"))]);
     let got = Value::Array(vec![(Key::String("got".into()), asking.clone())]);
@@ -1403,7 +1625,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1414,7 +1636,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1453,13 +1675,20 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     assert_eq!(request.query_vars(), added);
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let init = r#"Err(SdkError::Denied("registered in init only"))"#;
-    let front = "parse_request or template_redirect";
     let off = [
         init,
         init,
-        &denied(front),
-        &denied(front),
+        &denied("parse_request or template_redirect or wp_ajax_*"),
+        &denied("parse_request or template_redirect or load-*"),
         &denied("template_redirect"),
+        &denied("load-*"),
+        r#"Err(SdkError::Invalid("a status from 100 to 599"))"#,
+        init,
+        r#"Err(SdkError::Denied("edit_posts is not its own capability in [roles] capabilities"))"#,
+        r#"Err(SdkError::Denied("ext_cap is not one of WordPress's capabilities"))"#,
+        init,
+        r#"Err(SdkError::Invalid("at most 64 capabilities"))"#,
+        init,
     ];
     assert_eq!(round(&request, "ext_rewrite"), off.join(" "));
     let asked = |vars: &[(&str, &str)]| {
@@ -1530,6 +1759,34 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         request.answer(),
         Some(Answer::Sent(200, early_plain, refused))
     );
+    assert_eq!(request.answer(), None);
+    Ok(())
+}
+
+/// An admin page's load action (SDK 0.8) answers with `wp_die()` or
+/// `wp_safe_redirect()`, or lets the page print.
+#[test]
+fn an_admin_page_s_load_action_dies_or_redirects() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let load = "load-toplevel_page_hyscribe-test-top";
+    let died =
+        |message: &str, title: &str, status| Answer::Died(message.into(), title.into(), status);
+    for (hooks, answer) in [
+        ("die", died("<p>Not <em>now</em>.</p>", "Stopped", 403)),
+        ("die-plain", died("Plain.", "", 500)),
+        (
+            "away",
+            Answer::Redirect("https://evil.test/x".into(), 301, "WordPress".into()),
+        ),
+    ] {
+        site.set_option("ext_hooks", hooks);
+        request.action(load, &[]);
+        assert_eq!(request.answer(), Some(answer), "{hooks}");
+    }
+    site.set_option("ext_hooks", "off");
+    request.action(load, &[]);
     assert_eq!(request.answer(), None);
     Ok(())
 }
@@ -1746,7 +2003,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1785,7 +2042,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1819,7 +2076,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -1833,7 +2090,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.7.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.8.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -1880,7 +2137,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.7.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.8.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
@@ -1927,6 +2184,7 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     let request = loaded.request(&site);
     let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
     let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#.to_string();
     let expected = [
         "Ok(7)".to_string(),
         denied("post type secret is not in the manifest"),
@@ -1944,10 +2202,46 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
         r#"Ok(Text("mysql true"))"#.into(),
         r#"Err(SdkError::Failed("the database went away"))"#.into(),
         r#"Err(SdkError::Failed("a value that does not cross"))"#.into(),
+        "Ok(70)".into(),
+        "Ok(0)".into(),
+        denied("post type post is not in the manifest"),
+        invalid("a post type the extension registered"),
+        invalid("ID is a post's ID"),
+        invalid("ID is a post's ID"),
+        invalid("post_type is the post's own"),
+        denied("meta key _other is not in the manifest"),
+        invalid("guid is not served"),
+        failed.clone(),
+        failed.clone(),
+        "Ok(true) Ok(true) Ok(true) Ok(false)".into(),
+        denied("post type secret is not in the manifest"),
+        failed.clone(),
+        failed.clone(),
+        r#"Ok(true) Ok(Some(Text("a")))"#.into(),
+        failed.clone(),
+        failed.clone(),
+        denied("option secret is not in the manifest"),
+        denied("user_email is not a user option"),
+        denied("wp_capabilities is not a user option"),
+        invalid("a value that does not decode"),
+        r#"Ok("WpDate(\"Y\", Some(0))") Ok(Text("DateI18n(\"U\", None, true)"))"#.into(),
+        r#"Ok("FromGmt(\"2026-12-04 00:00:00\", \"Y\")")"#.into(),
+        failed,
+        r#"Ok(None) Ok(Some(Text("Mysql2Date(\"Y\", \"2026-12-04 00:00:00\", false)")))"#.into(),
     ];
     assert_eq!(round(&request, "ext_posts"), expected.join(" "));
+    let logged = site.logged();
     let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true}"#;
-    assert!(site.logged().contains(&inserted.to_string()));
+    assert!(logged.contains(&inserted.to_string()));
+    let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind"]"#;
+    assert!(logged.contains(&updated.to_string()), "{logged:?}");
+    assert!(logged.contains(&"user option ext global false".to_string()));
+    for removed in ["Trash 70", "Untrash 70", "Delete(true) 70"] {
+        assert!(
+            logged.contains(&format!("{removed} of ext_item")),
+            "{removed}"
+        );
+    }
     Ok(())
 }
 
@@ -1956,18 +2250,35 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
     let loaded = load(&["ext"], Limits::default())?;
     let request = loaded.request(&TestSite::new());
     let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let not_own = |cap: &str, role: &str| {
+        format!(
+            "Err(SdkError::Denied(\"capability {cap} is not its own in [roles] capabilities, or one it may give role {role}\"))"
+        )
+    };
+    let no_role =
+        |role: &str| format!("Err(SdkError::Denied(\"role {role} is not in the manifest\"))");
     let expected = [
-        r#"Ok(true) Ok(false) Ok(Some([("read", true), ("ext_cap", true)]))"#,
-        r#"Err(SdkError::Denied("role ext_other is not in the manifest"))"#,
-        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#,
-        r#"Ok(true) Ok(Some([("manage_options", true), ("ext_cap", false)]))"#,
-        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#,
-        r#"Ok(true) Ok(Some([("manage_options", true)])) Ok(false) Ok(None) Ok(true)"#,
-        r#"Err(SdkError::Denied("role administrator is not in the manifest"))"#,
-        failed,
-        failed,
-        failed,
-        failed,
+        r#"Ok(true) Ok(false) Ok(Some([("read", true), ("ext_cap", true)]))"#.to_string(),
+        no_role("ext_other"),
+        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#.to_string(),
+        r#"Ok(true) Ok(Some([("manage_options", true), ("ext_cap", false)]))"#.to_string(),
+        not_own("manage_options", "administrator"),
+        r#"Ok(true) Ok(Some([("manage_options", true)]))"#.to_string(),
+        not_own("read", "nobody"),
+        "Ok(None) Ok(true)".to_string(),
+        no_role("administrator"),
+        failed.to_string(),
+        failed.to_string(),
+        failed.to_string(),
+        failed.to_string(),
+        "Ok(true)".to_string(),
+        no_role("ext_other"),
+        "Ok(true)".to_string(),
+        not_own("read", "editor"),
+        r#"Ok(true) Ok(Some([("view_site_health_checks", true), ("manage_options", true)]))"#
+            .to_string(),
+        no_role("ext_other"),
+        "Ok(true)".to_string(),
     ];
     assert_eq!(round(&request, "ext_roles"), expected.join(" "));
     Ok(())
@@ -2023,7 +2334,17 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
             ("HTTP_REFERER".into(), b"http://a.test/x".to_vec()),
             ("HTTP_HOST".into(), b"a.test:8080".to_vec()),
         ],
+        get: Value::Array(vec![(key("g"), text("1"))]),
         post: Value::Array(vec![(key("a"), text("it's"))]),
+        request: Value::Array(vec![
+            (key("g"), text("1")),
+            (key("a"), text("it's")),
+            (key("n"), text("nonce-a")),
+        ]),
+        cookies: vec![
+            (b"ext_pref".to_vec(), b"dark".to_vec()),
+            (b"wp-settings-1".to_vec(), b"x".to_vec()),
+        ],
         files: Value::Array(vec![(key("f"), file)]),
     });
     let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
@@ -2031,7 +2352,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         bytes("127.0.0.1"),
         "Ok(None)".into(),
         bytes("http://a.test/x"),
-        r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#.into(),
+        r#"Err(SdkError::Invalid("$_SERVER['SERVER_PROTOCOL'] is not served"))"#.into(),
         r#"Ok("{\"a\":\"it's\"}")"#.into(),
         r#"Ok("{\"f\":{\"name\":\"a.txt\",\"tmp_name\":\"hyscribe-upload-1\"}}")"#.into(),
         format!("Some({:?})", b"hello"),
@@ -2039,6 +2360,16 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
         "Ok(None)".into(),
         bytes("a.test:8080"),
         "Ok(None)".into(),
+        r#"Ok("{\"g\":\"1\"}")"#.into(),
+        r#"Ok("{\"g\":\"1\",\"a\":\"it's\",\"n\":\"nonce-a\"}")"#.into(),
+        bytes("dark"),
+        "Ok(None)".into(),
+        r#"Err(SdkError::Denied("cookie wp-settings-1 is not in the manifest's [request] cookies"))"#.into(),
+        r#"Err(SdkError::Denied("cookie other is not in the manifest's [request] cookies"))"#.into(),
+        "Ok(Int(1)) Ok(Bool(false)) Ok(Int(1))".into(),
+        r#"Err(SdkError::Invalid("check_ajax_referer takes text"))"#.into(),
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#.into(),
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#.into(),
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
     let form = r#"{"post":{"a":"it's"},"files":{"f":{"name":"a.txt","tmp_name":"TMP:hello"}},"server":{"REMOTE_ADDR":"127.0.0.1","HTTP_USER_AGENT":null,"HTTP_REFERER":"http:\/\/a.test\/x"}}"#;
@@ -2069,8 +2400,14 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     });
     let failed = r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#;
     let expected = format!(
-        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None)",
-        expected[3], expected[6]
+        "Ok(None) Ok(None) Ok(None) {} {failed} Ok(\"[]\") {} None Ok(None) Ok(None) Ok(None) Ok(\"null\") Ok(\"null\") Ok(None) Ok(None) {} {} Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false)) {} {} {}",
+        expected[3],
+        expected[6],
+        expected[15],
+        expected[16],
+        expected[18],
+        expected[19],
+        expected[20]
     );
     assert_eq!(round(&request, "ext_superglobals"), expected);
     *held(&site.superglobals) = Arc::new(Superglobals {
@@ -2098,11 +2435,12 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
             client: false,
+            cookies: std::collections::BTreeSet::new(),
             ..grants()
         },
         limits: Limits::default(),
@@ -2112,8 +2450,13 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let site: Arc<dyn Site> = TestSite::new();
     let request = Request::new(&host, &extensions, site);
     let denied = r#"Err(SdkError::Denied("[request] client is not in the manifest"))"#;
-    let invalid = r#"Err(SdkError::Invalid("$_SERVER['REQUEST_URI'] is not served"))"#;
+    let invalid = r#"Err(SdkError::Invalid("$_SERVER['SERVER_PROTOCOL'] is not served"))"#;
     let hello = format!("Some({:?})", b"hello");
+    let cookie = |name: &str| {
+        format!(
+            "Err(SdkError::Denied(\"cookie {name} is not in the manifest's [request] cookies\"))"
+        )
+    };
     let expected = [
         denied,
         denied,
@@ -2126,8 +2469,95 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
         denied,
         denied,
         denied,
+        r#"Ok("null")"#,
+        r#"Ok("null")"#,
+        &cookie("ext_pref"),
+        &cookie("ext_c_9"),
+        &cookie("wp-settings-1"),
+        &cookie("other"),
+        "Ok(Bool(false)) Ok(Bool(false)) Ok(Bool(false))",
+        r#"Err(SdkError::Invalid("check_ajax_referer takes text"))"#,
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#,
+        r#"Err(SdkError::Invalid("check_admin_referer takes text"))"#,
     ];
     assert_eq!(round(&request, "ext_superglobals"), expected.join(" "));
+    Ok(())
+}
+
+/// The reads of content, URLs, attachments and widget areas within their
+/// grants and bounds, a post's content one call at a time in a request.
+#[test]
+fn renders_a_post_s_content_within_its_grants() -> Result<(), Fault> {
+    // Room and time for the 8 MiB answers that sit on the bound.
+    let roomy = Limits::asked(&[("memory_mib", 64), ("call_ms", 500), ("request_ms", 2000)])
+        .map_err(Fault::Refused)?;
+    let loaded = load(&["ext"], roomy)?;
+    let request = loaded.request(&TestSite::new());
+    let failed = r#"Err(SdkError::Failed("the database went away"))"#;
+    let long_url = r#"Err(SdkError::Invalid("a URL is at most 8 KiB"))"#;
+    let size = r#"Err(SdkError::Invalid("a size is a name, or a width and a height"))"#;
+    let secret = r#"Err(SdkError::Denied("post type secret is not in the manifest"))"#;
+    let hidden = r#"Err(SdkError::Denied("not published"))"#;
+    let aside = "Ok([60, 97, 115, 105, 100, 101, 62])";
+    let mut expected = vec![
+        "Ok(Some([60, 112, 62, 49, 60, 47, 112, 62]))",
+        "Ok(None)",
+        secret,
+        hidden,
+        r#"Err(SdkError::Failed("the content is over 8 MiB"))"#,
+        "Ok(Some(8388608))",
+        failed,
+        failed,
+        "Ok(10)",
+        long_url,
+        "Ok(8192)",
+        failed,
+        "Ok(14)",
+        long_url,
+        r#"Ok(Some("http://x/a.jpg"))"#,
+        "Ok(None)",
+        hidden,
+        failed,
+        r#"Ok(Some(("http://x/a-150x150.jpg", 150, 150, true)))"#,
+        "Ok(None)",
+        failed,
+        size,
+        size,
+        r#"Ok(Some("{\"width\":150}"))"#,
+        "Ok(None)",
+        r#"Err(SdkError::Failed("not UTF-8, which cannot cross"))"#,
+        "Ok(2)",
+        secret,
+        failed,
+        "Ok(3)",
+        r#"Ok("1 String([108, 97, 114, 103, 101]) [(\"class\", [120])]")"#,
+        r#"Ok("1 String([116, 104, 117, 109, 98, 110, 97, 105, 108]) []")"#,
+        r#"Err(SdkError::Invalid("the attribute width is not ported"))"#,
+        r#"Err(SdkError::Invalid("the attribute a is not text"))"#,
+        r#"Err(SdkError::Invalid("not JSON"))"#,
+        r#"Err(SdkError::Invalid("the attributes are an object"))"#,
+        aside,
+        aside,
+        r#"Err(SdkError::Invalid("a sidebar is a name or a number"))"#,
+        r#"Err(SdkError::Failed("the widget area is over 8 MiB"))"#,
+        "Ok(8388608)",
+        failed,
+        r#"Ok("7")"#,
+    ];
+    let answered = round(&request, "ext_lookups");
+    assert_eq!(request.reports(), Vec::new());
+    assert_eq!(answered, expected.join(" "));
+    let rendering = request.0.rendering();
+    assert!(rendering.is_some());
+    assert!(request.0.rendering().is_none());
+    // Only the content waits for the call rendering; post 2 is none to render.
+    let running = r#"Err(SdkError::Invalid("the_content is rendering a post already"))"#;
+    for at in [0, 3, 4, 5, 6] {
+        expected[at] = running;
+    }
+    assert_eq!(round(&request, "ext_lookups"), expected.join(" "));
+    drop(rendering);
+    assert!(request.0.rendering().is_some());
     Ok(())
 }
 
@@ -2137,7 +2567,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.7",
+        sdk: "0.8",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -2209,6 +2639,8 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let owned =
         |texts: &[&str]| -> Vec<String> { texts.iter().map(|text| (*text).to_string()).collect() };
     let joined = |users: Vec<Vec<String>>| [terms.to_vec(), users.concat()].concat().join(" ");
+    let by_slug = r#"Ok(Text("get_user_by(slug,a)"))"#.to_string();
+    let no_email = denied("user_email needs [database] personal");
     let all = joined(vec![
         owned(&lists),
         owned(&profile),
@@ -2217,6 +2649,11 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         owned(&profile_meta),
         own_meta.to_vec(),
         never.to_vec(),
+        vec![
+            by_slug.clone(),
+            r#"Ok(Text("get_user_by(login,a)"))"#.into(),
+            no_email.clone(),
+        ],
     ]);
     assert_eq!(reads_with(grants())?, all);
     let no_logins = denied("[users] logins is not in the manifest");
@@ -2228,7 +2665,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         owned(&lists),
         owned(&profile),
-        vec![no_logins; 2],
+        vec![no_logins.clone(); 2],
         vec![unlisted("")],
         owned(&profile_meta),
         vec![
@@ -2237,8 +2674,16 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
             unlisted("ext_other"),
         ],
         never.to_vec(),
+        vec![by_slug, no_logins.clone(), no_email],
     ]);
     assert_eq!(reads_with(profiles_only)?, expected);
+    let mut personal = grants();
+    personal.database.personal = true;
+    let found = reads_with(personal)?;
+    assert!(
+        found.ends_with(r#"Ok(Text("get_user_by(email,a)"))"#),
+        "{found}"
+    );
     // The sign in names alone grant nothing; the extension's own meta
     // needs no profiles.
     let no_profiles = denied("[users] profiles is not in the manifest");
@@ -2250,9 +2695,10 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     let expected = joined(vec![
         vec![no_profiles.clone(); 8],
         vec![unlisted("")],
-        vec![no_profiles; 2],
+        vec![no_profiles.clone(); 2],
         own_meta.to_vec(),
         never.to_vec(),
+        vec![no_profiles; 3],
     ]);
     assert_eq!(reads_with(without_profiles)?, expected);
     Ok(())

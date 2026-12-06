@@ -631,6 +631,7 @@ async fn saved(
     // The controller fires the after hooks, which save the revision, once the
     // meta is written.
     let deferred = save.id != 0 && !save.meta.is_empty();
+    let mut post_before = None;
     let saved = if save.id == 0 {
         let mut args = PostArgs {
             post_type: save.post_type.clone(),
@@ -641,7 +642,11 @@ async fn saved(
     } else {
         let change = |args: &mut PostArgs| fields(save, slug.as_ref(), args);
         if deferred {
-            wp_update_post_quietly(write, ctx, save.id, &change).await
+            let quiet = wp_update_post_quietly(write, ctx, save.id, &change).await;
+            quiet.map(|(id, before)| {
+                post_before = Some(before);
+                id
+            })
         } else {
             wp_update_post(write, ctx, save.id, &change).await
         }
@@ -698,8 +703,8 @@ async fn saved(
             }
         }
     }
-    if deferred {
-        wp_after_insert_post(write, ctx, id).await?;
+    if let Some(before) = &post_before {
+        wp_after_insert_post(write, ctx, id, before).await?;
     }
     if let Some(alt) = &save.alt_text {
         let alt = Value::String(alt.clone());

@@ -13,7 +13,9 @@
 # parameters and as the request's superglobals, and the context a REST
 # request reads: a hash under its own scheme, the locale, a theme feature
 # and the site's address; and user meta through the `meta` interface, of
-# the administrator, the editor and the subscriber (extension.sql).
+# the administrator, the editor and the subscriber (extension.sql); and
+# what SDK 0.8's WordPress basics answer, a group a request; and its
+# admin-ajax.php actions, as a visitor and each role.
 GET	/?rest_route=/ext/v1
 GET	/?rest_route=/ext/v1&context=help
 OPTIONS	/?rest_route=/ext/v1
@@ -79,6 +81,21 @@ POST	/?rest_route=/ext/v1/items	multipart,agent	--B\r\nContent-Disposition: form
 POST	/?rest_route=/ext/v1/form	form,agent,referer	a=1&b[]=it%27s
 POST	/?rest_route=/ext/v1/form	agent
 GET	/?rest_route=/ext/v1/context
+GET	/?rest_route=/ext/v1/basics/urls
+GET	/?rest_route=/ext/v1/basics/nope
+GET	/?rest_route=/ext/v1/basics/context
+GET	/?rest_route=/ext/v1/basics/site
+GET	/?rest_route=/ext/v1/basics/users
+GET	/?rest_route=/ext/v1/basics/caps
+GET	/?rest_route=/ext/v1/basics/uploads	skip=administrator+editor+author+contributor+subscriber
+POST	/wp-admin/admin-ajax.php	form	action=ext_ping&n=2
+POST	/wp-admin/admin-ajax.php	form	action=ext_echo
+POST	/wp-admin/admin-ajax.php?_ajax_nonce=%nonce%	form,skip=visitor	action=ext_nonce
+POST	/wp-admin/admin-ajax.php?_ajax_nonce=0	form,skip=visitor	action=ext_nonce
+POST	/wp-admin/admin-ajax.php	form,skip=visitor	action=ext_die
+GET	/?rest_route=/ext/v1/basics/request&a=1&b[]=x&b[]=y&q=it%27s%5C&0=zero
+GET	/?rest_route=/ext/v1/basics/request&a=1	cookie,skip=administrator+editor+author+contributor+subscriber
+POST	/?rest_route=/ext/v1/basics/request&a=1&0=g	form	a=2&c=3&0=p&d[k]=v
 GET	/?rest_route=/ext/v1/user-meta/1
 GET	/?rest_route=/ext/v1/user-meta/701
 GET	/?rest_route=/ext/v1/user-meta/704

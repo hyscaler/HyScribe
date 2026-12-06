@@ -269,6 +269,15 @@ pub(crate) fn statement(
     statement: &mut Statement,
     values: Option<&mut Vec<String>>,
 ) -> R<(Kind, String)> {
+    walked(policy, statement, values).map(|(kind, sql, _)| (kind, sql))
+}
+
+/// [`statement`], and whether the statement names a row scoped table.
+pub(crate) fn walked(
+    policy: Policy<'_>,
+    statement: &mut Statement,
+    values: Option<&mut Vec<String>>,
+) -> R<(Kind, String, bool)> {
     let mut walk = Walk {
         policy,
         values,
@@ -303,8 +312,9 @@ pub(crate) fn statement(
         return Err(Refused::Personal(column.clone()));
     }
     let scoped = |table: &String| SCOPED_CORE.iter().any(|(name, _)| name == table);
+    let scoped = walk.tables.iter().any(scoped);
     need(
-        !walk.json || !walk.tables.iter().any(scoped),
+        !walk.json || !scoped,
         "a JSON function in a statement over a row scoped table",
     )?;
     let users = walk.tables.iter().any(|table| table == "users");
@@ -315,7 +325,7 @@ pub(crate) fn statement(
         .find(|column| scope::hidden_user_column(column, logins))
     {
         Some(column) if users => Err(Refused::Secret(column.clone())),
-        _ => Ok((kind, sql)),
+        _ => Ok((kind, sql, scoped)),
     }
 }
 

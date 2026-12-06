@@ -109,6 +109,15 @@ impl Acting for Unfiltered {
     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
         unreachable!()
     }
+    fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+        unreachable!()
+    }
+    fn account_made(&self, _: &str) {
+        unreachable!()
+    }
+    fn made_accounts(&self) -> Vec<String> {
+        unreachable!()
+    }
     fn outbox(&self) -> &crate::mail::Outbox {
         crate::mail::tests::outbox()
     }

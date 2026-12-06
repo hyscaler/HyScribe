@@ -222,6 +222,9 @@ struct Admin<'a> {
     grace: bool,
     /// The files an action deletes once it is committed.
     files: RefCell<Vec<(Vec<u8>, Vec<u8>)>>,
+    /// The extensions whose database accounts an action made, dropped
+    /// unless it is committed (ADR 0025).
+    made: RefCell<Vec<String>>,
 }
 
 impl<'a> Admin<'a> {
@@ -230,6 +233,9 @@ impl<'a> Admin<'a> {
         if let Some(running) = &site.running {
             let list_users = admin.caps.has_cap(reads, "list_users", &[]);
             running.viewer.log_in(admin.user.id, list_users);
+            running.viewer.session(reads.session_token());
+            // As `admin.php`, `admin-ajax.php` and `admin-post.php` fire it.
+            tokio::task::block_in_place(|| running.request.action("admin_init", &[]));
         }
         admin
     }
@@ -257,6 +263,7 @@ impl<'a> Admin<'a> {
             grace: false,
             outbox: crate::mail::Outbox::new(Arc::clone(&site.mailer)),
             files: RefCell::default(),
+            made: RefCell::default(),
         }
     }
 
@@ -482,6 +489,9 @@ fn extension_screen(
         let message = format!("Cannot load {slug}.");
         return Some(died(admin, StatusCode::INTERNAL_SERVER_ERROR, &message));
     };
+    if let Some(answered) = loaded(admin, &running.request, &hook) {
+        return Some(answered);
+    }
     let groups = running
         .request
         .settings()
@@ -496,6 +506,24 @@ fn extension_screen(
     let titles = (page.page_title.as_str(), printed.as_slice());
     let page = extension_page(admin, (&pagenow, &slug, &hook), titles, request);
     Some(served(admin, Answer::from_page(page)))
+}
+
+/// `do_action( "load-{$page_hook}" )` before an extension's page prints
+/// (SDK 0.8): its `wp_die()` or `wp_safe_redirect()` ends the request there.
+fn loaded(admin: &Admin, request: &hyscribe_ext::Request, hook: &str) -> Option<Response> {
+    let load = format!("load-{hook}");
+    tokio::task::block_in_place(|| request.action(&load, &[]));
+    let answer = request.answer()?;
+    let hyscribe_ext::Answer::Died(message, title, status) = answer else {
+        return crate::front::response(admin.site, answer, nocache());
+    };
+    let title = match title.is_empty() {
+        true => "HyScribe &rsaquo; Error",
+        false => &title,
+    };
+    let body = hyscribe_admin::die::page(admin.reads.public(), title, &message);
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    Some(response(status, screen_headers(), body))
 }
 
 /// An extension's admin page as the menu adds it.
@@ -553,6 +581,11 @@ impl Urls for Admin<'_> {
 }
 
 impl PageSite for Admin<'_> {
+    fn extension_assets(&self, assets: &mut hyscribe_admin::assets::Assets, styles: bool) {
+        if let Some(running) = &self.site.running {
+            running.theme.admin_assets(assets, styles);
+        }
+    }
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         self.reads.user_option(self.user.id, name)
     }
@@ -1960,6 +1993,65 @@ fn action_request<'a>(
     }
 }
 
+/// `admin-ajax.php`'s own actions, which a plugin's hooks never answer.
+const CORE_AJAX: &str = "fetch-list ajax-tag-search wp-compression-test imgedit-preview oembed-cache \
+    autocomplete-user dashboard-widgets logged-in rest-nonce oembed-cache delete-comment delete-tag \
+    delete-link delete-meta delete-post trash-post untrash-post delete-page dim-comment add-link-category \
+    add-tag get-tagcloud get-comments replyto-comment edit-comment add-menu-item add-meta add-user \
+    closed-postboxes hidden-columns update-welcome-panel menu-get-metabox wp-link-ajax menu-locations-save \
+    menu-quick-search meta-box-order get-permalink sample-permalink inline-save inline-save-tax find_posts \
+    widgets-order save-widget delete-inactive-widgets set-post-thumbnail date_format time_format \
+    wp-remove-post-lock dismiss-wp-pointer upload-attachment get-attachment query-attachments \
+    save-attachment save-attachment-compat send-link-to-editor send-attachment-to-editor \
+    save-attachment-order media-create-image-subsizes heartbeat get-revision-diffs save-user-color-scheme \
+    update-widget query-themes parse-embed set-attachment-thumbnail parse-media-shortcode \
+    destroy-sessions install-plugin activate-plugin update-plugin crop-image generate-password \
+    save-wporg-username delete-plugin search-plugins search-install-plugins activate-plugin \
+    update-theme delete-theme install-theme get-post-thumbnail-html get-community-events \
+    edit-theme-plugin-file wp-privacy-export-personal-data wp-privacy-erase-personal-data \
+    health-check-site-status-result health-check-get-sizes toggle-auto-updates send-password-reset \
+    image-editor wp-fullscreen-save-post press-this-save-post press-this-add-category \
+    health-check-dotorg-communication health-check-is-in-debug-mode health-check-background-updates \
+    health-check-loopback-requests check_plugin_dependencies";
+
+/// The extensions' `wp_ajax_{$action}`, or `wp_ajax_nopriv_{$action}` for a
+/// visitor, of an action that is not core's (SDK 0.8): what they print,
+/// then `wp_die( '0' )`, unless one answered with `wp_send_json()` or
+/// `wp_die()`. None when no extension answers the action.
+fn extension_ajax(site: &Site, asked: &Asked, logged_in: bool) -> Option<Response> {
+    let running = site.running.as_ref()?;
+    let action = asked.request("action").map(Value::to_php_string)?;
+    let action = String::from_utf8(action).ok()?;
+    let hook = match logged_in {
+        true => format!("wp_ajax_{action}"),
+        false => format!("wp_ajax_nopriv_{action}"),
+    };
+    let core = CORE_AJAX
+        .split_ascii_whitespace()
+        .any(|core| core == action);
+    if core || !running.request.attached(&hook) {
+        return None;
+    }
+    running.theme.doing_ajax();
+    let printed = tokio::task::block_in_place(|| {
+        hyscribe_model::hooks::do_action_printing(&hook, &[], Vec::new())
+    });
+    Some(match running.request.answer() {
+        Some(hyscribe_ext::Answer::Sent(status, headers, body)) => {
+            let kind = headers
+                .iter()
+                .rev()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+            let kind = kind.map_or(HTML, |(_, kind)| kind.as_str());
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+            ajax_text(status, kind, [printed, body].concat())
+        }
+        // An Ajax callback answers only with `respond`: the others are
+        // refused in its context.
+        _ => ajax_text(StatusCode::OK, HTML, [printed, b"0".to_vec()].concat()),
+    })
+}
+
 /// `admin-ajax.php`, which sends no one to log in: the user of the auth
 /// cookie, else of the logged in cookie.
 fn ajax_answer(
@@ -1988,6 +2080,9 @@ fn ajax_answer(
             let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
             let mut admin = Admin::new(reads, site, user);
             admin.grace = expiration < reads.now;
+            if let Some(answer) = extension_ajax(site, &asked, true) {
+                return answer;
+            }
             match admin_ajax(Some(&admin), &asked) {
                 Ok(())
                     if hyscribe_admin::actions::action("admin-ajax", &asked)
@@ -2010,13 +2105,18 @@ fn ajax_answer(
                 refused => refused,
             }
         }
-        None => match admin_ajax(None, &asked) {
-            Ok(()) if hyscribe_admin::actions::action("admin-ajax", &asked) == b"heartbeat" => {
-                let json = saves::heartbeat::nopriv(reads.now).into_bytes();
-                return ajax_text(StatusCode::OK, JSON, json);
+        None => {
+            if let Some(answer) = extension_ajax(site, &asked, false) {
+                return answer;
             }
-            checked => checked,
-        },
+            match admin_ajax(None, &asked) {
+                Ok(()) if hyscribe_admin::actions::action("admin-ajax", &asked) == b"heartbeat" => {
+                    let json = saves::heartbeat::nopriv(reads.now).into_bytes();
+                    return ajax_text(StatusCode::OK, JSON, json);
+                }
+                checked => checked,
+            }
+        }
     };
     checked.map_or_else(
         |refusal| refused(reads.public(), refusal),
@@ -2037,6 +2137,14 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
     let mut reads = LoginReads::new(site, handle, now);
     if asking.form.is_none() {
         return not_ported();
+    }
+    // The extensions read the request's superglobals on any hs-admin request.
+    if let Some(running) = &site.running {
+        let uri = asking.uri.path_and_query().map_or("", |uri| uri.as_str());
+        let form = asking.form.cloned().unwrap_or(Value::Array(Vec::new()));
+        let held = (asking.headers, asking.ip.clone());
+        let globals = crate::extensions::globals(site, held, (uri, form), Value::Array(Vec::new()));
+        running.superglobals.set((globals, Vec::new()));
     }
     if uri.path() == "/hs-admin/admin-ajax" {
         let answer = ajax_answer(site, asking, &mut reads, &cookies);

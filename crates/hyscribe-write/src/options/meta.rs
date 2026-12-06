@@ -9,6 +9,44 @@ use hyscribe_db::{DbError, Meta, Write};
 use hyscribe_phpser::{Key, Value, is_empty_string, stripslashes};
 
 use super::{maybe_serialize, stored, stored_bytes};
+use crate::actions::{do_action, fired};
+
+/// `"{$done}_{$meta_type}_meta"`, as the meta functions name their actions.
+fn hook(done: &str, meta: Meta) -> String {
+    let kind = match meta {
+        Meta::Post => "post",
+        Meta::User => "user",
+        Meta::Term => "term",
+        Meta::Comment => "comment",
+    };
+    format!("{done}_{kind}_meta")
+}
+
+/// `do_action( $hook, $meta_id, $object_id, $meta_key, $_meta_value )`.
+fn meta_action(
+    write: &mut Write<'_>,
+    hook: &str,
+    ids: Value,
+    (object, key): (u64, &str),
+    value: Value,
+) {
+    let args = vec![
+        ids,
+        Value::Int(object.cast_signed()),
+        Value::String(key.as_bytes().to_vec()),
+        value,
+    ];
+    do_action(write, hook, args);
+}
+
+/// IDs as `$wpdb->get_col()` gives them: strings.
+fn id_strings(ids: &[u64]) -> Value {
+    let ids = ids
+        .iter()
+        .zip(0..)
+        .map(|(id, n)| (Key::Int(n), Value::String(id.to_string().into_bytes())));
+    Value::Array(ids.collect())
+}
 
 /// `wp_unslash()`: `stripslashes()` on every string, in arrays and in an
 /// object's public properties too.
@@ -84,11 +122,15 @@ pub async fn add_metadata(
     if unique && !write.meta_ids(meta, object, &key).await?.is_empty() {
         return Ok(None);
     }
-    let value = stored_value(&unslash(value));
-    write
-        .add_meta(meta, object, &key, value.as_deref())
-        .await
-        .map(Some)
+    let unslashed = unslash(value);
+    let value = stored_value(&unslashed);
+    let id = write.add_meta(meta, object, &key, value.as_deref()).await?;
+    let added = hook("added", meta);
+    if fired(&added) {
+        let id = Value::Int(id.cast_signed());
+        meta_action(write, &added, id, (object, &key), unslashed);
+    }
+    Ok(Some(id))
 }
 
 /// `update_metadata( $type, $object, $key, $value, $previous )`: the rows
@@ -117,18 +159,47 @@ pub async fn update_metadata(
         let added = add_metadata(write, meta, object, key, value, false).await?;
         return Ok(added.is_some());
     }
-    let new = stored_value(&new);
+    let updated = hook("updated", meta);
+    let unslashed = new;
+    let new = stored_value(&unslashed);
     if previous.is_empty() {
+        let ids = match fired(&updated) {
+            true => write.meta_ids(meta, object, &name).await?,
+            false => Vec::new(),
+        };
         write
             .update_meta(meta, object, &name, new.as_deref())
             .await?;
+        updated_each(write, (&updated, &ids), (object, &name), &unslashed);
         return Ok(old.iter().any(|old| stored_value(old) != new));
     }
     let previous = stored_bytes(previous);
+    let ids = match fired(&updated) {
+        true => {
+            write
+                .meta_ids_valued(meta, (object, &name), &previous)
+                .await?
+        }
+        false => Vec::new(),
+    };
     let matched = write
         .update_meta_from(meta, (object, &name), &previous, new.as_deref())
         .await?;
+    updated_each(write, (&updated, &ids), (object, &name), &unslashed);
     Ok(matched > 0 && Some(previous) != new)
+}
+
+/// `updated_{$meta_type}_meta` of each row an update found, its ID a string.
+fn updated_each(
+    write: &mut Write<'_>,
+    (hook, ids): (&str, &[u64]),
+    (object, key): (u64, &str),
+    value: &Value,
+) {
+    for id in ids {
+        let id = Value::String(id.to_string().into_bytes());
+        meta_action(write, hook, id, (object, key), value.clone());
+    }
 }
 
 /// Every meta row of `object`, deleted by ID as `wp_delete_post()` and the
@@ -139,7 +210,20 @@ pub(crate) async fn delete_object_meta(
     object: u64,
 ) -> Result<(), DbError> {
     let ids = write.object_meta_ids(meta, object).await?;
-    write.delete_meta(meta, &ids).await?;
+    let deleted = hook("deleted", meta);
+    if !fired(&deleted) {
+        write.delete_meta(meta, &ids).await?;
+        return Ok(());
+    }
+    // delete_metadata_by_mid() of each, its action given the ID as an integer.
+    let rows = write.object_meta(meta, object).await?;
+    for (id, (key, value)) in ids.into_iter().zip(rows) {
+        write.delete_meta(meta, &[id]).await?;
+        let ids = Value::Array(vec![(Key::Int(0), Value::Int(id.cast_signed()))]);
+        let key = String::from_utf8_lossy(&key).into_owned();
+        let value = value.map_or(Value::Null, |raw| stored(&raw));
+        meta_action(write, &deleted, ids, (object, &key), value);
+    }
     Ok(())
 }
 
@@ -158,7 +242,8 @@ pub async fn delete_metadata(
         return Ok(false);
     }
     let key = unslash_key(key);
-    let value = maybe_serialize(&unslash(value));
+    let unslashed = unslash(value);
+    let value = maybe_serialize(&unslashed);
     let any =
         matches!(value, Value::Null | Value::Bool(false)) || value == Value::String(Vec::new());
     let value = value.to_php_string();
@@ -172,5 +257,9 @@ pub async fn delete_metadata(
         return Ok(false);
     }
     write.delete_meta(meta, &ids).await?;
+    let deleted = hook("deleted", meta);
+    if fired(&deleted) {
+        meta_action(write, &deleted, id_strings(&ids), (object, &key), unslashed);
+    }
     Ok(true)
 }

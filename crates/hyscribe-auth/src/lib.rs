@@ -54,6 +54,32 @@ pub fn generate_key() -> io::Result<String> {
     sessions::generated(random_bytes, 64, chars)
 }
 
+/// `wp_rand( $min, $max )`: a number from the smaller to the larger, both
+/// included, from the kernel's random source, as `absint()` gives it.
+pub fn wp_rand(min: i64, max: i64) -> io::Result<i64> {
+    drawn_between(random_bytes, min, max)
+}
+
+fn drawn_between(
+    mut source: impl FnMut(&mut [u8]) -> io::Result<()>,
+    min: i64,
+    max: i64,
+) -> io::Result<i64> {
+    let (low, high) = (min.min(max), min.max(max));
+    let count = high.abs_diff(low).saturating_add(1);
+    // The largest multiple of `count`, below which every draw is as likely.
+    let limit = u64::MAX - u64::MAX % count;
+    loop {
+        let mut bytes = [0; 8];
+        source(&mut bytes)?;
+        let drawn = u64::from_le_bytes(bytes);
+        if drawn < limit {
+            let value = low.wrapping_add_unsigned(drawn % count);
+            return Ok(value.saturating_abs());
+        }
+    }
+}
+
 /// Fills `buf` from the kernel's random source.
 #[cfg(unix)]
 pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {

@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use hyscribe_ext::manifest::Kind;
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, ContextCall, Extensions, Fault, Found, Grants, Host, Incoming, Limits,
-    Message, ObjectKind, Outgoing, Package, Post, Request, Site, Superglobals, ThemeCall, Unmade,
+    Asset, AssetCall, AssetKind, AttachmentCall, Caps, ContextCall, DateCall, Extensions, Fault,
+    Found, Grants, Host, Incoming, Limits, Message, ObjectKind, Outgoing, OwnType, Package, Post,
+    Removal, Request, Site, Superglobals, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 use libfuzzer_sys::fuzz_target;
@@ -161,6 +162,39 @@ impl Site for Empty {
     fn add_asset_data(&self, _: AssetKind, _: &str, _: (&str, &str)) -> Result<bool, String> {
         Err("read only".into())
     }
+    fn add_role_from(&self, _: &str, _: &str, _: &str) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn sync_role(&self, _: &str, _: &str) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn asset_call(&self, _: &AssetCall) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn update_post(&self, _: &Value, _: &OwnType) -> Result<u64, String> {
+        Err("read only".into())
+    }
+    fn remove_post(&self, _: u64, _: &OwnType, _: Removal) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn date(&self, _: &DateCall) -> Result<Value, String> {
+        Err("read only".into())
+    }
+    fn user_option(&self, _: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+    fn update_user_option(&self, _: &str, _: Value, _: bool) -> Result<bool, String> {
+        Err("read only".into())
+    }
+    fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
+        Ok(None)
+    }
+    fn url_to_postid(&self, _: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn attachment(&self, _: &AttachmentCall) -> Result<Value, Unread> {
+        Err(Unread::Hidden("read only".into()))
+    }
     fn set_script_translations(&self, _: &str, _: &str, _: Option<&str>) -> Result<bool, String> {
         Err("read only".into())
     }
@@ -197,6 +231,7 @@ impl Site for Empty {
     }
     fn statement(
         &self,
+        _: &str,
         _: &hyscribe_ext::sql::CheckedStatement,
         _: hyscribe_ext::sql::Bounds,
     ) -> Result<hyscribe_ext::sql::Answer, hyscribe_ext::sql::Unanswered> {

@@ -4,7 +4,7 @@
 //! `admin-footer.php` print it around the screen's own markup.
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, parse_url};
-use hyscribe_model::hooks::apply_filters;
+use hyscribe_model::hooks::{apply_filters, do_action, do_action_printing};
 use hyscribe_phpser::{
     Key, Maybe, Value, add_query_arg, is_empty_string, maybe_unserialize, parse_str, stripslashes,
     urlencode,
@@ -123,6 +123,9 @@ pub trait PageSite: BarSite + Urls {
     /// The bundled theme's font faces as the admin prints them, those of
     /// its `theme.json` only `with_theme`, as its style variations' always.
     fn font_faces(&self, with_theme: bool) -> Vec<u8>;
+    /// What the extensions' `admin_enqueue_scripts` callbacks registered
+    /// and enqueued, added to `assets`: their styles, or their scripts.
+    fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
 }
 
 /// Whether the site's active theme is one of the embedded block themes, and
@@ -322,7 +325,7 @@ pub(crate) fn scheme(color: &[u8]) -> &'static Scheme {
 
 /// `esc_js()`: special characters as entities, backslashes stripped, then
 /// quotes, backslashes and NULs slashed and line breaks as `\n`.
-pub(crate) fn esc_js(text: &str) -> String {
+pub fn esc_js(text: &str) -> String {
     let safe = esc_attr(text.as_bytes());
     let mut stripped = String::new();
     let mut chars = safe.chars();
@@ -467,6 +470,8 @@ pub fn admin_page_with(
     if site.site_icon(512).is_none() {
         out.extend(mark_icon(&|path| urls.admin_url(path)).into_bytes());
     }
+    // The extensions' callbacks come before core's, which load after them.
+    out.extend(do_action_printing("admin_head", &[], Vec::new()));
     let [base, focus, current] = scheme.icons;
     let icons = object(vec![(
         "icons",
@@ -492,6 +497,13 @@ pub fn admin_page_with(
     html.push_str(&admin_bar(site, browser, page.view));
     html.push_str("<div id=\"wpbody\" role=\"main\">\n\n<div id=\"wpbody-content\">\n");
     html.push_str(&screen_meta(page));
+    for hook in ["admin_notices", "all_admin_notices"] {
+        html.push_str(&String::from_utf8_lossy(&do_action_printing(
+            hook,
+            &[],
+            Vec::new(),
+        )));
+    }
     html.push_str(page.content);
     html.push_str(&footer(site, (page, extras), &mut assets));
     Some(clean_links(&html))
@@ -517,10 +529,14 @@ fn enqueue(
         "wp-auth-check",
         "wp-commands",
         "wp-view-transitions-admin",
-        "wp-emoji-styles",
     ] {
         assets.enqueue_style(style);
     }
+    // The extensions' callbacks run after those of `default-filters.php`
+    // and before those of `admin-filters.php`, which load after them.
+    do_action("admin_enqueue_scripts", &[&hook_suffix(page).to_string()]);
+    site.extension_assets(assets, true);
+    assets.enqueue_style("wp-emoji-styles");
     assets.enqueue_script("common");
     assets.enqueue_script("admin-bar");
     for script in page.scripts {
@@ -535,6 +551,7 @@ fn enqueue(
     ] {
         assets.enqueue_script(script);
     }
+    site.extension_assets(assets, false);
     let list = |entries: Vec<String>| {
         Value::Array(
             entries
@@ -882,6 +899,9 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
             &[]
         )
     );
+    // The extensions' `admin_footer` callbacks come before core's.
+    let footer = do_action_printing("admin_footer", &[&Vec::<u8>::new()], Vec::new());
+    out.push_str(&String::from_utf8_lossy(&footer));
     out.push_str(page.admin_footer);
     let login = site.login_url();
     let same_domain = login.starts_with(page.origin);

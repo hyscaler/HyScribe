@@ -16,20 +16,29 @@ fn args(json: &str) -> Value {
 /// Every database call of both steps can fail, and ends the insert.
 #[tokio::test]
 async fn database_errors_end_every_step() {
-    let post_type = PostType::registered("ext_item", &args("{}")).unwrap();
+    let post_type = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    let post_type = post_type.with_taxonomies(vec!["ext_kind".into()]);
     crate::tests::fails_at_each_step(
         async |_| (),
         async |w, ()| {
             let ctx = admin();
             let prepared = wp_insert_post_data(w, &ctx, item("publish", b"A"), &post_type).await?;
             let meta = [("_ext".to_string(), Value::String(b"a".to_vec()))];
-            wp_insert_registered_post(w, &ctx, prepared, &meta)
-                .await
-                .map(drop)
+            let (id, _) = wp_insert_registered_post(w, &ctx, prepared, &meta).await?;
+            let change = |args: &mut PostArgs| args.content = b"B".to_vec();
+            let prepared = wp_update_post_data(w, &ctx, id, &change, &post_type).await?;
+            wp_insert_registered_post(w, &ctx, prepared, &meta).await?;
+            for removal in [Removal::Trash, Removal::Untrash, Removal::Delete(true)] {
+                wp_remove_registered_post(w, &ctx, id, removal, &post_type).await?;
+            }
+            Ok(())
         },
     )
     .await;
 }
+
+/// A type that supports revisions.
+const REVISIONED: &str = r#"{"supports":["title","editor","revisions"]}"#;
 
 fn traits(json: &str) -> Traits {
     PostType::registered("ext_item", &args(json))
@@ -45,18 +54,20 @@ fn types_read_as_register_post_type_sets_them() {
         empty_refused: false,
         comments: false,
         trackbacks: false,
+        revisions: false,
     };
     assert_eq!(plain.traits, none);
     assert_eq!(plain.query_var.as_deref(), Some(&b"ext_item"[..]));
     assert!(plain.rewrite);
     assert_eq!(traits(r#"{"supports":false,"hierarchical":0}"#), none);
-    let all = r#"{"supports":["title","editor","excerpt","comments"],"hierarchical":"1","query_var":false,"rewrite":false}"#;
+    let all = r#"{"supports":["title","editor","excerpt","comments","revisions"],"hierarchical":"1","query_var":false,"rewrite":false}"#;
     let full = PostType::registered("ext_item", &args(all)).unwrap();
     let expected = Traits {
         hierarchical: true,
         empty_refused: true,
         comments: true,
         trackbacks: false,
+        revisions: true,
     };
     assert_eq!(full.traits, expected);
     assert_eq!((full.query_var, full.rewrite), (None, false));
@@ -278,4 +289,97 @@ async fn pretty_links_are_not_ported() {
         kept.await.unwrap().1.guid,
         b"http://127.0.0.1:8081/?ext_item=a"
     );
+}
+
+/// An extension's post is updated, trashed and deleted as its own type
+/// only, with revisions where the type supports them; one with terms of the
+/// type's taxonomies is not ported.
+#[tokio::test]
+async fn registered_posts_change_as_their_own_type() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let revisioned = PostType::registered("ext_item", &args(REVISIONED)).unwrap();
+    let plain = PostType::registered("ext_item", &args("{}")).unwrap();
+    let edited = async |w: &mut Write<'_>, ctx: &Context, post_type: &PostType| {
+        let prepared = wp_insert_post_data(w, ctx, item("publish", b"A"), post_type).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let change = |args: &mut PostArgs| args.content = b"B".to_vec();
+        let prepared = wp_update_post_data(w, ctx, id, &change, post_type).await?;
+        let (_, row) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let revisions = w.revision_ids(id).await?.len();
+        let trashed = wp_remove_registered_post(w, ctx, id, Removal::Trash, post_type).await?;
+        let again = wp_remove_registered_post(w, ctx, id, Removal::Trash, post_type).await?;
+        let back = wp_remove_registered_post(w, ctx, id, Removal::Untrash, post_type).await?;
+        let not_trashed = wp_remove_registered_post(w, ctx, id, Removal::Untrash, post_type);
+        let answers = [trashed, again, back, not_trashed.await?];
+        let status = w.post(id).await?.unwrap().status;
+        let removal = Removal::Delete(false);
+        let deleted = wp_remove_registered_post(w, ctx, id, removal, post_type).await?;
+        let gone = w.post(id).await?.is_none();
+        Ok((row.content, revisions, answers, status, deleted, gone))
+    };
+    let (content, revisions, answers, status, deleted, gone) =
+        rolled_back(async |w, ctx| edited(w, ctx, &revisioned).await)
+            .await
+            .unwrap();
+    assert_eq!((content, revisions), (b"B".to_vec(), 1));
+    assert_eq!(answers, [true, false, true, false]);
+    assert_eq!((status.as_str(), deleted, gone), ("draft", true, true));
+    let unrevised = rolled_back(async |w, ctx| edited(w, ctx, &plain).await).await;
+    assert_eq!(unrevised.unwrap().1, 0);
+    let missing = rolled_back(async |w, ctx| {
+        let change = |_: &mut PostArgs| ();
+        let updated = wp_update_post_data(w, ctx, 999_999, &change, &plain)
+            .await
+            .map(drop);
+        let removed = wp_remove_registered_post(w, ctx, 999_999, Removal::Trash, &plain).await?;
+        Ok((updated, removed))
+    });
+    let (updated, removed) = missing.await.unwrap();
+    assert!(matches!(updated, Err(Error::Refused("invalid_post"))));
+    assert!(!removed);
+    let other = rolled_back(async |w, ctx| {
+        wp_remove_registered_post(w, ctx, 1, Removal::Trash, &plain).await
+    });
+    assert!(matches!(
+        other.await,
+        Err(Error::Refused("invalid_post_type"))
+    ));
+    // Post 1 has a category, as a post of a type with that taxonomy.
+    let post = PostType::registered("post", &args("{}")).unwrap();
+    let categorized = post.with_taxonomies(vec!["post_tag".into(), "category".into()]);
+    let termed = rolled_back(async |w, ctx| {
+        wp_remove_registered_post(w, ctx, 1, Removal::Delete(true), &categorized).await
+    });
+    assert!(matches!(termed.await, Err(Error::Unported(_))));
+    // The trash is an update's only, and other statuses are not ported.
+    let trashed = rolled_back(async |w, ctx| {
+        let prepared = wp_insert_post_data(w, ctx, item("trash", b"A"), &plain).await?;
+        wp_insert_registered_post(w, ctx, prepared, &[]).await
+    });
+    assert!(matches!(trashed.await, Err(Error::Unported(_))));
+    let private = rolled_back(async |w, ctx| {
+        let prepared = wp_insert_post_data(w, ctx, item("draft", b"A"), &plain).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let change = |args: &mut PostArgs| args.status = "private".into();
+        wp_update_post_data(w, ctx, id, &change, &plain)
+            .await
+            .map(drop)
+    });
+    assert!(matches!(private.await, Err(Error::Unported(_))));
+}
+
+/// With `EMPTY_TRASH_DAYS` at 0 the trash deletes an extension's post.
+#[tokio::test]
+async fn registered_posts_are_deleted_without_a_trash() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let plain = PostType::registered("ext_item", &args("{}")).unwrap();
+    let gone = rolled_back(async |w, ctx| {
+        let mut ctx = ctx.clone();
+        ctx.constants.empty_trash_days = 0;
+        let prepared = wp_insert_post_data(w, &ctx, item("draft", b"A"), &plain).await?;
+        let (id, _) = wp_insert_registered_post(w, &ctx, prepared, &[]).await?;
+        let trashed = wp_remove_registered_post(w, &ctx, id, Removal::Trash, &plain).await?;
+        Ok((trashed, w.post(id).await?.is_none()))
+    });
+    assert_eq!(gone.await.unwrap(), (true, true));
 }

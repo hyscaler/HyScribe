@@ -229,3 +229,48 @@ fn passwords_are_generated() {
     assert!(plain.chars().all(|c| c.is_ascii_alphanumeric()));
     assert!(plain.contains(|c: char| c.is_ascii_digit()));
 }
+
+/// A failing random source is the draw's error, and a draw past the last
+/// whole multiple of the span is drawn again, from one source throughout.
+#[test]
+fn wp_rand_passes_a_failing_source_on() {
+    let mode = std::cell::Cell::new(0);
+    let mut source = |bytes: &mut [u8]| match mode.get() {
+        0 => Err(io::Error::other("no entropy")),
+        1 => {
+            mode.set(2);
+            bytes.fill(0xff);
+            Ok(())
+        }
+        _ => {
+            bytes.fill(0);
+            Ok(())
+        }
+    };
+    assert_eq!(
+        drawn_between(&mut source, 1, 9).unwrap_err().to_string(),
+        "no entropy"
+    );
+    mode.set(1);
+    assert_eq!(drawn_between(&mut source, 1, 9).unwrap(), 1);
+}
+
+/// `wp_rand()` draws within its bounds, either way round, as `absint()`
+/// gives the draw; one bound draws it.
+#[test]
+fn wp_rand_draws_within_its_bounds() {
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..400 {
+        let drawn = wp_rand(7, 3).unwrap();
+        assert!((3..=7).contains(&drawn), "{drawn}");
+        seen.insert(drawn);
+    }
+    assert_eq!(seen.len(), 5);
+    assert_eq!(wp_rand(-4, -4).unwrap(), 4);
+    assert!(wp_rand(i64::MIN, i64::MAX).unwrap() >= 0);
+    // Half the draws of a span of 2^63 fall past the last whole multiple and
+    // are drawn again: 64 of them all come back inside it.
+    for _ in 0..64 {
+        assert!(wp_rand(0, i64::MAX).unwrap() >= 0);
+    }
+}

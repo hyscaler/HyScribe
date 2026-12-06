@@ -88,6 +88,21 @@ impl Enqueued {
         }
     }
 
+    /// `wp_dequeue_style()` of an extension's style not yet printed.
+    pub fn dequeue_style(&mut self, handle: &str) {
+        let printed = self.printed.min(self.styles.len());
+        let mut at = 0;
+        self.styles.retain(|queued| {
+            at += 1;
+            at <= printed || !matches!(queued, Queued::Link(link) if link.handle == handle)
+        });
+    }
+
+    /// Whether the style `handle` is in the queue, printed or not.
+    pub fn is_enqueued(&self, handle: &str) -> bool {
+        self.styles.iter().any(|queued| queued.handle() == handle)
+    }
+
     /// The extensions' stylesheets enqueued, in order.
     pub fn links(&self) -> Vec<Link> {
         let links = self.styles.iter().filter_map(|queued| match queued {

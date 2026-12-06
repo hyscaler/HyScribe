@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.7 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.8 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
@@ -10,8 +10,11 @@
 /// context and escaping for every extension, front end URLs an extension
 /// routes and answers (`rewrite`), writing posts, the clock, the
 /// request's superglobals and script data and translations, 0.7 the
-/// extension's own database tables (ADR 0025).
-package hyscribe:sdk@0.7.0;
+/// extension's own database tables (ADR 0025), 0.8 the WordPress basics
+/// plugins call most (the site's URLs and the plugin's own by name in
+/// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
+/// `urls`, `attachments` and `widgets`.
+package hyscribe:sdk@0.8.0;
 
 interface types {
     /// The kind of a PHP value.
@@ -229,6 +232,17 @@ interface assets {
     add-data: func(kind: asset-kind, handle: string, key: string, value: string) -> result<bool, sdk-error>;
     /// `wp_set_script_translations()` (0.6).
     set-script-translations: func(handle: string, domain: string, path: option<string>) -> result<bool, sdk-error>;
+    /// `wp_localize_script( $handle, $object_name, $l10n )` (0.8), `l10n` a
+    /// JSON object: false for a script not registered.
+    localize: func(handle: string, object-name: string, l10n: string) -> result<bool, sdk-error>;
+    /// `wp_dequeue_script()` or `wp_dequeue_style()` (0.8).
+    dequeue: func(kind: asset-kind, handle: string) -> result<_, sdk-error>;
+    /// `wp_deregister_script()` or `wp_deregister_style()` (0.8) of a handle
+    /// an extension registered; core's are refused.
+    deregister: func(kind: asset-kind, handle: string) -> result<_, sdk-error>;
+    /// `wp_script_is( $handle, $status )` or `wp_style_is()` (0.8):
+    /// `registered`, `enqueued`, `to_do` or `done`.
+    is: func(kind: asset-kind, handle: string, status: string) -> result<bool, sdk-error>;
 }
 
 /// `wp_schedule_event()` and friends, for the hooks the manifest declares.
@@ -258,13 +272,19 @@ interface mail {
 
 /// The current user, `current_user_can()` and nonces.
 interface auth {
-    use types.{value};
+    use types.{value, sdk-error};
 
     current-user: func() -> u64;
     user-can: func(capability: string, args: list<value>) -> bool;
     create-nonce: func(action: string) -> string;
     /// 1 or 2 as `wp_verify_nonce()` answers, 0 for a bad nonce.
     verify-nonce: func(nonce: string, action: string) -> u8;
+    /// A `map_meta_cap` filter for one of the extension's own capabilities
+    /// (0.8): under `[roles] capabilities` by name or prefix and not
+    /// WordPress's, it asks for `caps`, core's own, wherever core checks it.
+    /// In `init` only. A callback on `map_meta_cap` runs for its own
+    /// capabilities only, and its answer counts only as core capabilities.
+    map-meta-cap: func(capability: string, caps: list<string>) -> result<_, sdk-error>;
 }
 
 /// `__()`, `_x()`, `_n()` in the extension's own text domain, from its
@@ -289,7 +309,10 @@ interface transients {
 
 /// `get_role()`, `add_role()`, `remove_role()` and a role's `add_cap()`
 /// and `remove_cap()`, for the roles and capabilities the manifest grants
-/// (0.2). Any role may be read.
+/// (0.2). Any role may be read. Since 0.8 its own capabilities go on any
+/// role, and `read` and `view_site_health_checks` only on its own roles;
+/// `[roles] capabilities` names no other of WordPress's. Its roles go
+/// when it is uninstalled.
 interface roles {
     use types.{sdk-error};
 
@@ -307,6 +330,14 @@ interface roles {
     add-cap: func(role: string, capability: string, grant: bool) -> result<bool, sdk-error>;
     /// `get_role( $role )->remove_cap( $cap )`: false for no such role.
     remove-cap: func(role: string, capability: string) -> result<bool, sdk-error>;
+    /// `add_role( $role, $display_name, get_role( $from )->capabilities )`
+    /// (0.8): the capabilities copied as stored; false when the role exists
+    /// or `from` does not.
+    add-from: func(role: string, display-name: string, %from: string) -> result<bool, sdk-error>;
+    /// Each capability a role it adds holds that `from` holds too set to
+    /// `from`'s value (0.8), as a plugin brings its role in line; false for
+    /// either missing.
+    sync: func(role: string, %from: string) -> result<bool, sdk-error>;
 }
 
 /// `wp_safe_remote_request()` to the hosts the manifest grants, through
@@ -379,6 +410,11 @@ interface admin {
     /// `settings_fields( $group )`: the group's hidden fields, its nonce
     /// for the current user among them.
     settings-fields: func(group: string) -> result<list<u8>, sdk-error>;
+
+    /// `wp_die( $message, $title, array( 'response' => $status ) )` in a
+    /// `load-{$page_hook}` action of one of its pages (0.8): the request ends
+    /// with core's error page, `message` markup and `title` core's when empty.
+    wp-die: func(message: string, title: string, status: u16) -> result<_, sdk-error>;
 }
 
 /// What an extension reads of the page a request renders, and the
@@ -388,6 +424,9 @@ interface admin {
 /// `home_url`, `esc_url`, `wp_hash` and the rest), answered as `template`
 /// answers a theme; `invalid` for a name or arguments the host does not serve.
 /// `wp_hash` signs with `auth` or a scheme the manifest's `hash_schemes` names.
+/// Since 0.8 `get` also answers the site's URLs anywhere in a request
+/// (`site_url`, `admin_url` under hs-admin, `wp_login_url` and the rest)
+/// and the plugin's own file and folder (`plugins_url`, `plugin_basename`).
 interface context {
     use types.{value, sdk-error};
 
@@ -567,7 +606,8 @@ interface rewrite {
     respond: func(status: u16, headers: list<header>, body: list<u8>) -> result<_, sdk-error>;
 
     /// `wp_safe_redirect( $location, $status, $x_redirect_by )` and
-    /// `exit`: a location off the site's host goes to the admin.
+    /// `exit`: a location off the site's host goes to the admin. Since 0.8
+    /// also in a `load-{$page_hook}` action of one of its admin pages.
     redirect: func(location: string, status: u16, by: string) -> result<_, sdk-error>;
 
     /// `$wp_query->set_404()` and `status_header( 404 )` on
@@ -583,6 +623,7 @@ interface superglobals {
     /// `$_SERVER[ $name ]` for `REMOTE_ADDR`, `HTTP_USER_AGENT` and
     /// `HTTP_REFERER`, personal data, and for `SERVER_NAME`, `HTTP_HOST` and
     /// `HTTPS`, the site's own address: `denied` without `[request] client`.
+    /// `REQUEST_URI` (0.8), the path and query asked, needs no grant.
     server: func(name: string) -> result<option<list<u8>>, sdk-error>;
     /// `$_POST` as JSON.
     post: func() -> result<string, sdk-error>;
@@ -592,6 +633,15 @@ interface superglobals {
     /// `file_get_contents( $tmp_name )` of a file of `files` that arrived;
     /// none for any other name, as `is_uploaded_file()` refuses it.
     uploaded: func(tmp-name: string) -> option<list<u8>>;
+
+    /// `$_GET` as JSON (0.8).
+    get: func() -> result<string, sdk-error>;
+    /// `$_REQUEST` as JSON (0.8): `$_GET` and `$_POST` as `array_merge()`
+    /// joins them.
+    request: func() -> result<string, sdk-error>;
+    /// `$_COOKIE[ $name ]` (0.8) of a cookie the manifest's `[request]
+    /// cookies` names, never one of WordPress's own: none when it is not set.
+    cookie: func(name: string) -> result<option<list<u8>>, sdk-error>;
 }
 
 /// A plugin. Nothing else is imported: no WASI, so no files, clocks,
@@ -620,6 +670,13 @@ world plugin {
     import context;
     import superglobals;
     import db;
+    import post-writes;
+    import user-options;
+    import dates;
+    import post-content;
+    import urls;
+    import attachments;
+    import widgets;
     export guest;
 }
 
@@ -696,4 +753,126 @@ interface db {
     /// column's name, type and collation, which the helpers check their
     /// values against as `process_fields()` does.
     columns: func(table: string) -> result<list<tuple<string, string, option<string>>>, sdk-error>;
+}
+
+/// `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
+/// `wp_delete_post()` of posts of a type the extension registered and its
+/// manifest grants, never of another type, writing as PHP does; served
+/// where `posts.insert` is.
+interface post-writes {
+    use types.{sdk-error};
+
+    /// `wp_update_post( $postarr )`, `$postarr` as JSON and slashed with the
+    /// post's `ID` and the fields to change, its meta keys granted: the
+    /// post's ID, 0 for no such post.
+    update: func(postarr: string) -> result<u64, sdk-error>;
+    /// `wp_trash_post( $id )`: false for no such post or one in the trash.
+    trash: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_untrash_post( $id )`, to a draft: false for a post not in the trash.
+    untrash: func(id: u64) -> result<bool, sdk-error>;
+    /// `wp_delete_post( $id, $force_delete )`: a post of a type of its own
+    /// is deleted, not trashed, unless forced or not.
+    delete: func(id: u64, force: bool) -> result<bool, sdk-error>;
+}
+
+/// `get_user_option()` and `update_user_option()` of the current user, for
+/// option names the manifest's `options` grants, kept as PHP keeps them:
+/// user meta under the site's table prefix, or without it when global.
+interface user-options {
+    use types.{value, sdk-error};
+
+    /// `get_user_option( $option )`: the site's own first, then the global
+    /// one; none where PHP answers `false`, as for no current user.
+    get: func(name: string) -> result<option<value>, sdk-error>;
+    /// `update_user_option( get_current_user_id(), $option, $value, $global )`,
+    /// `value` slashed as PHP takes it: false when nothing changed.
+    update: func(name: string, value: value, global: bool) -> result<bool, sdk-error>;
+}
+
+/// The date functions in the site's time zone and locale, as PHP answers
+/// them; `current_time()` is `clock`'s. A date string is read in the forms
+/// `strtotime()` reads in ISO 8601 (`2026-12-04 10:30:00`, with `T`, an
+/// offset or `Z`) and the empty date; another is `invalid`.
+interface dates {
+    use types.{value, sdk-error};
+
+    /// `wp_date( $format, $timestamp )`, now when none.
+    wp-date: func(format: string, timestamp: option<s64>) -> result<string, sdk-error>;
+    /// `date_i18n( $format, $timestamp_with_offset, $gmt )`: a number for
+    /// the format `U`, as PHP answers it.
+    date-i18n: func(format: string, timestamp: option<s64>, gmt: bool) -> result<value, sdk-error>;
+    /// `get_date_from_gmt( $date_string, $format )`.
+    date-from-gmt: func(date: string, format: string) -> result<string, sdk-error>;
+    /// `get_gmt_from_date( $date_string, $format )`.
+    gmt-from-date: func(date: string, format: string) -> result<string, sdk-error>;
+    /// `mysql2date( $format, $date, $translate )`: none for `false`, a
+    /// number for the formats `G` and `U`.
+    mysql2date: func(format: string, date: string, translate: bool) -> result<option<value>, sdk-error>;
+}
+
+/// A post's content through the `the_content` filters, as a visitor sees
+/// the post: published, without a password, of a type the extension may
+/// read. Core's callbacks and the other extensions' run by priority; the
+/// caller's own do not, as it is running.
+interface post-content {
+    use types.{sdk-error};
+
+    /// `apply_filters( 'the_content', $post->post_content )` with the
+    /// global post set to post `id` for the call and put back after: none
+    /// for no post, `denied` for a post the extension may not read or a
+    /// visitor does not see, `invalid` inside another such call, `failed`
+    /// past 8 MiB.
+    the-content: func(id: u64) -> result<option<list<u8>>, sdk-error>;
+}
+
+/// The site's URLs read back.
+interface urls {
+    use types.{sdk-error};
+
+    /// `url_to_postid( $url )` under the site's permalinks, for a visitor:
+    /// the ID a `p`, `page_id` or `attachment_id` argument gives, or the
+    /// post the rules find that a visitor sees, 0 for none; `invalid` past
+    /// 8 KiB.
+    url-to-postid: func(url: string) -> result<u64, sdk-error>;
+}
+
+/// Attachments as a visitor sees them: of a published post, or none. A
+/// size is a registered size's name or a JSON list of a width and a height.
+interface attachments {
+    use types.{value, sdk-error};
+
+    /// `wp_get_attachment_image_src()`'s answer: the URL, the width and
+    /// height, and whether a stored size stands in for the original.
+    type image-source = tuple<string, u32, u32, bool>;
+
+    /// `attachment_url_to_postid( $url )`: 0 for none or one a visitor
+    /// does not see.
+    url-to-postid: func(url: string) -> result<u64, sdk-error>;
+    /// `wp_get_attachment_url( $id )`: none where PHP answers `false`.
+    url: func(id: u64) -> result<option<string>, sdk-error>;
+    /// `wp_get_attachment_image_src( $id, $size )`: none for `false`.
+    image-src: func(id: u64, size: value) -> result<option<image-source>, sdk-error>;
+    /// `wp_get_attachment_metadata( $id )` as JSON: none for `false`.
+    metadata: func(id: u64) -> result<option<string>, sdk-error>;
+    /// `get_post_thumbnail_id( $post )`: 0 for none.
+    thumbnail-id: func(post: u64) -> result<u64, sdk-error>;
+    /// `wp_get_attachment_image( $id, $size, false, $attr )`, `attr` a JSON
+    /// object of strings (no `width`, `height` or `decoding`): empty for none.
+    image: func(id: u64, size: value, attr: string) -> result<string, sdk-error>;
+}
+
+/// The active classic theme's widget areas, as its page prints them.
+interface widgets {
+    use types.{value, sdk-error};
+
+    /// `dynamic_sidebar( $index )`, a sidebar's ID or name or its number,
+    /// on the page being rendered: what PHP prints, each widget saved for
+    /// the sidebar in the theme's wrappers, empty for none; `failed` off a
+    /// classic theme's page or past 8 MiB.
+    dynamic-sidebar: func(index: value) -> result<list<u8>, sdk-error>;
+
+    /// `$wp_registered_sidebars` as JSON: each sidebar the theme registered,
+    /// by its ID, with its name, ID, class and wrappers, in the order
+    /// registered; `[]` for none, as a block theme registers none.
+    registered-sidebars: func() -> result<string, sdk-error>;
 }

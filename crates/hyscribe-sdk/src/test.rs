@@ -135,6 +135,9 @@ pub struct State {
     pub core_removed: BTreeSet<(String, String, i32)>,
     /// Options by name.
     pub options: BTreeMap<String, Value>,
+    /// The current user's options, by meta key: `wp_` and the name, or the
+    /// name alone for a global one.
+    pub user_options: BTreeMap<String, Value>,
     /// Meta values by object kind, id and key.
     pub meta: BTreeMap<(ObjectKind, u64, String), Vec<Value>>,
     /// The last meta id handed out.
@@ -167,6 +170,8 @@ pub struct State {
     pub data: Vec<(AssetKind, String, String, String)>,
     /// `wp_set_script_translations()`: handle, domain and path.
     pub translations: Vec<(String, String, Option<String>)>,
+    /// `wp_localize_script()`: handle, object name and data.
+    pub localized: Vec<(String, String, String)>,
     /// Scheduled events.
     pub events: Vec<Event>,
     /// Mail sent.
@@ -174,6 +179,9 @@ pub struct State {
     /// Each `wp_insert_post()`'s `$postarr`, as JSON; a post's ID is its
     /// place here, from 1.
     pub inserted: Vec<String>,
+    /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
+    /// `wp_delete_post()`, with its arguments.
+    pub post_writes: Vec<String>,
     /// `time()`.
     pub now: i64,
     /// `gmt_offset`, in seconds, which `current_time()` adds unless in GMT.
@@ -181,10 +189,15 @@ pub struct State {
     /// What `current_time( $type, $gmt )` answers for a format, by format
     /// and whether in GMT.
     pub times: BTreeMap<(String, bool), String>,
+    /// What each date function answers, by the call as Rust writes it:
+    /// `wp_date("Y", None)`, `mysql2date("Y", "2026-12-04", true)`.
+    pub dates: BTreeMap<String, String>,
     /// `get_current_user_id()`.
     pub user: u64,
     /// The current user's capabilities.
     pub caps: BTreeSet<String>,
+    /// `map_meta_cap`: each own capability and what it maps to.
+    pub meta_caps: BTreeMap<String, Vec<String>>,
     /// Transients by site flag and name: value and expiration.
     pub transients: BTreeMap<(bool, String), (Value, i64)>,
     /// Roles: display name and capabilities.
@@ -249,8 +262,14 @@ pub struct State {
     pub pieces: BTreeMap<String, Vec<Piece>>,
     /// `$_SERVER`'s served names, each set or not; any other is refused.
     pub server: BTreeMap<String, Option<Vec<u8>>>,
+    /// `$_GET` as JSON.
+    pub get: String,
     /// `$_POST` as JSON.
     pub post: String,
+    /// `$_REQUEST` as JSON.
+    pub request: String,
+    /// `$_COOKIE`, by name.
+    pub cookies: BTreeMap<String, Vec<u8>>,
     /// `$_FILES` as JSON.
     pub files: String,
     /// The bytes of each file that arrived, by its `tmp_name`.
@@ -283,9 +302,31 @@ pub struct State {
     /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
     /// and collation.
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,
+    /// What `the_content` answers for each post; none for another.
+    pub contents: BTreeMap<u64, Vec<u8>>,
+    /// What `url_to_postid` answers for each URL; 0 for another.
+    pub urls: BTreeMap<String, u64>,
+    /// Attachments by ID.
+    pub attachments: BTreeMap<u64, Attachment>,
+    /// Each post's thumbnail.
+    pub thumbnails: BTreeMap<u64, u64>,
 }
 
-/// A front end request's answer (`rewrite`).
+/// An attachment as the `attachments` calls read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attachment {
+    /// `wp_get_attachment_url()`, which `attachment_url_to_postid()` reads back.
+    pub url: String,
+    /// `wp_get_attachment_metadata()` as JSON.
+    pub metadata: String,
+    /// `wp_get_attachment_image_src()` by size: a name, or the width and
+    /// height as JSON (`[300,300]`).
+    pub sizes: BTreeMap<String, crate::attachments::ImageSrc>,
+    /// What `wp_get_attachment_image()` answers for any size.
+    pub image: String,
+}
+
+/// A request's answer (`rewrite`, and an admin page's `wp_die()`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// `respond`: status, headers and body.
@@ -294,6 +335,8 @@ pub enum Answer {
     Redirect(String, u16, String),
     /// `set-404`.
     NotFound,
+    /// `admin.wp-die`: message, title and status.
+    Died(String, String, u16),
 }
 
 /// `register_setting()`.

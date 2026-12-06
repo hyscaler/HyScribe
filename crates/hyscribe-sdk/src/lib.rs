@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! `hyscribe-sdk`, SDK 0.7 (ADR 0022): the crate a WordPress plugin, or with
-//! the `theme` feature a classic theme (ADR 0023), is ported to Rust with
-//! and built as a WebAssembly component for `wasm32-wasip2`. The SDK's
-//! version is the one a package's manifest names in `sdk = "0.7"`, not the
-//! crate's own release number.
+//! HyScribe's extension SDK 0.8 (ADR 0022): a WordPress plugin or classic
+//! theme (ADR 0023) ported to Rust and built as a WebAssembly component
+//! for `wasm32-wasip2`. The SDK's version is the one a package's manifest
+//! names in `sdk = "0.8"`, not the crate's own release number.
 //!
 //! WordPress's functions keep their names and argument order
 //! (docs/EXTENSIONS.md): [`hooks::on_filter`] is `add_filter()`,
@@ -50,13 +49,18 @@
 
 extern crate alloc;
 
+pub mod ajax;
 mod api;
 pub mod format;
 pub mod json;
 #[cfg(any(feature = "theme", not(target_arch = "wasm32")))]
 pub mod page;
 pub mod reads;
+pub mod site;
+pub mod urls;
+pub mod users;
 mod value;
+pub mod wp;
 
 pub use api::*;
 pub use value::Value;

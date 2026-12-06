@@ -366,3 +366,79 @@ fn rows_of_bare_plugins() {
     };
     assert!(page.contains("Version 0.1.0 | By HyScribe | "));
 }
+
+/// Records the plugin row filters' values and arguments, and answers the
+/// value it was given.
+#[derive(Default)]
+struct Watching(std::sync::Mutex<Vec<(String, Value, Vec<Value>)>>);
+
+impl hyscribe_model::hooks::Dispatch for Watching {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("plugin_")
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        let mut seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        seen.push((hook.into(), value.clone(), args.to_vec()));
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// A row's filters are given the plugin's file, its headers as
+/// `$plugin_data` and the list's status; the row meta is a list, the row
+/// actions are keyed by their action.
+#[test]
+fn row_filters_are_given_the_plugin_s_data() {
+    let site = Role("x13inactive:administrator");
+    let canonical = format!("{SITE}/hs-admin/plugins");
+    let request = request(&canonical, "/hs-admin/plugins", &BROWSER);
+    let watching = std::sync::Arc::new(Watching::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = watching.clone();
+    let page = hyscribe_model::hooks::scoped(&dispatch, || {
+        plugins(&site, &request, (&[installed()], false), &Args::default())
+    });
+    assert!(matches!(page, Some(Answer::Page(_))));
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let data = Value::Array(
+        [
+            ("Name", "HyScribe Test"),
+            ("PluginURI", "https://hyscribe.com/plugins/hyscribe-test/"),
+            ("Version", "0.1.0"),
+            (
+                "Description",
+                "Drives every call of the extension SDK for HyScribe's tests.",
+            ),
+            ("Author", "HyScribe"),
+            ("AuthorURI", "https://hyscribe.com/"),
+        ]
+        .map(|(key, value)| (Key::String(key.into()), text(value)))
+        .to_vec(),
+    );
+    let seen = watching.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let hooks: Vec<&str> = seen.iter().map(|(hook, _, _)| hook.as_str()).collect();
+    assert_eq!(
+        hooks,
+        [
+            "plugin_action_links",
+            "plugin_action_links_hyscribe-test/hyscribe-test.php",
+            "plugin_row_meta"
+        ]
+    );
+    for (_, _, args) in &seen {
+        assert_eq!(args[0], text("hyscribe-test/hyscribe-test.php"));
+        assert_eq!(args[1], data);
+        assert_eq!(args[2], text("all"));
+    }
+    let Value::Array(actions) = &seen[0].1 else {
+        panic!("not a list");
+    };
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].0, Key::String(b"activate".to_vec()));
+    let Value::Array(meta) = &seen[2].1 else {
+        panic!("not a list");
+    };
+    let keys: Vec<&Key> = meta.iter().map(|(key, _)| key).collect();
+    assert_eq!(keys, [&Key::Int(0), &Key::Int(1), &Key::Int(2)]);
+}

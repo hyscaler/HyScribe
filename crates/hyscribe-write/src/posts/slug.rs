@@ -103,6 +103,8 @@ pub(super) async fn unique(
             .await?;
         used || reserved || paged(&slug)
     } else {
+        // Its check of a date archive's slug reads the post into the cache.
+        super::fired::load(write, id).await?;
         let used = write.post_name_used(&slug, post_type, id).await?;
         used || reserved || (kind == Kind::Post && date_archive(write, &slug, id).await?)
     };
@@ -168,6 +170,7 @@ async fn template_unique(
 /// `wp_add_trashed_suffix_to_post_name_for_post( $id )`: the post's new
 /// name.
 pub(super) async fn suffix_trashed(write: &mut Write<'_>, id: u64) -> Result<Vec<u8>> {
+    super::fired::load(write, id).await?;
     let name = write
         .post(id)
         .await?
@@ -189,6 +192,7 @@ pub(super) async fn suffix_trashed(write: &mut Write<'_>, id: u64) -> Result<Vec
     let mut trashed = truncate(&name, 191)?;
     trashed.extend_from_slice(b"__trashed");
     write.set_post_name(id, &trashed).await?;
+    super::fired::clean_post_cache(write, id);
     Ok(trashed)
 }
 

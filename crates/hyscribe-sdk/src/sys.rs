@@ -569,6 +569,45 @@ pub mod assets {
             true
         })
     }
+
+    /// Keeps the call in `localized`: true for a handle registered.
+    pub fn localize(handle: &str, name: &str, l10n: &str) -> Result<bool, SdkError> {
+        live("assets.localize", |state| {
+            state
+                .localized
+                .push((handle.into(), name.into(), l10n.into()));
+            state.assets.iter().any(|asset| asset.handle == handle)
+        })
+    }
+
+    pub fn dequeue(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        live("assets.dequeue", |state| {
+            state
+                .enqueued
+                .retain(|queued| *queued != (kind, handle.into()));
+        })
+    }
+
+    pub fn deregister(kind: AssetKind, handle: &str) -> Result<(), SdkError> {
+        live("assets.deregister", |state| {
+            state
+                .assets
+                .retain(|asset| (asset.kind, asset.handle.as_str()) != (kind, handle));
+        })
+    }
+
+    /// `registered` and `enqueued` from what the plugin registered and
+    /// enqueued; any other status is not.
+    pub fn is(kind: AssetKind, handle: &str, status: &str) -> Result<bool, SdkError> {
+        live("assets.is", |state| match status {
+            "registered" => state
+                .assets
+                .iter()
+                .any(|a| (a.kind, a.handle.as_str()) == (kind, handle)),
+            "enqueued" => state.enqueued.contains(&(kind, handle.into())),
+            _ => false,
+        })
+    }
 }
 
 pub mod cron {
@@ -658,7 +697,18 @@ pub mod auth {
     }
 
     pub fn user_can(capability: &str, _: &[Wire]) -> bool {
-        live("auth.user-can", |state| state.caps.contains(capability)).unwrap_or_default()
+        live("auth.user-can", |state| {
+            let asked = state.meta_caps.get(capability).cloned();
+            let asked = asked.unwrap_or_else(|| alloc::vec![capability.into()]);
+            asked.iter().all(|cap| state.caps.contains(cap))
+        })
+        .unwrap_or_default()
+    }
+
+    pub fn map_meta_cap(capability: &str, caps: &[String]) -> Result<(), super::types::SdkError> {
+        super::registering("auth.map-meta-cap", |state| {
+            state.meta_caps.insert(capability.into(), caps.to_vec());
+        })
     }
 
     pub fn create_nonce(action: &str) -> String {
@@ -742,6 +792,32 @@ pub mod roles {
 
     pub fn remove(role: &str) -> Result<bool, SdkError> {
         live("roles.remove", |state| state.roles.remove(role).is_some())
+    }
+
+    pub fn add_from(role: &str, display_name: &str, from: &str) -> Result<bool, SdkError> {
+        live("roles.add-from", |state| {
+            let copied = state.roles.get(from).map(|(_, caps)| caps.clone());
+            let added = !state.roles.contains_key(role) && copied.is_some();
+            if let (true, Some(caps)) = (added, copied) {
+                state.roles.insert(role.into(), (display_name.into(), caps));
+            }
+            added
+        })
+    }
+
+    pub fn sync(role: &str, from: &str) -> Result<bool, SdkError> {
+        live("roles.sync", |state| {
+            let source = state.roles.get(from).map(|(_, caps)| caps.clone());
+            let (Some(source), Some((_, caps))) = (source, state.roles.get_mut(role)) else {
+                return false;
+            };
+            for (cap, grant) in caps.iter_mut() {
+                if let Some((_, value)) = source.iter().find(|(held, _)| held == cap) {
+                    *grant = *value;
+                }
+            }
+            true
+        })
     }
 
     /// A role's capability given, denied, or taken away without a grant.
@@ -1214,6 +1290,13 @@ pub mod admin {
             state.printed.get(&named).cloned().unwrap_or_default()
         })
     }
+
+    pub fn wp_die(message: &str, title: &str, status: u16) -> Result<(), SdkError> {
+        live("admin.wp-die", |state| {
+            let died = crate::test::Answer::Died(message.into(), title.into(), status);
+            state.answer = Some(died);
+        })
+    }
 }
 
 pub mod rewrite {
@@ -1272,6 +1355,114 @@ pub mod posts {
             state.inserted.push(postarr.into());
             state.inserted.len() as u64
         })
+    }
+}
+
+pub mod post_writes {
+    //! `post-writes`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// Keeps the call in `post_writes`: its place there, from 1.
+    fn kept(call: &str, done: String) -> Result<u64, SdkError> {
+        live(call, |state| {
+            state.post_writes.push(done);
+            state.post_writes.len() as u64
+        })
+    }
+
+    /// Answers its place in `post_writes` as the post's ID.
+    pub fn update(postarr: &str) -> Result<u64, SdkError> {
+        kept("post-writes.update", format!("update {postarr}"))
+    }
+
+    pub fn trash(id: u64) -> Result<bool, SdkError> {
+        kept("post-writes.trash", format!("trash {id}")).map(|_| true)
+    }
+
+    pub fn untrash(id: u64) -> Result<bool, SdkError> {
+        kept("post-writes.untrash", format!("untrash {id}")).map(|_| true)
+    }
+
+    pub fn delete(id: u64, force: bool) -> Result<bool, SdkError> {
+        kept("post-writes.delete", format!("delete {id} {force}")).map(|_| true)
+    }
+}
+
+pub mod user_options {
+    //! `user-options`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// Its meta key: the name under the `wp_` prefix unless global.
+    fn key(name: &str, global: bool) -> String {
+        format!("{}{name}", if global { "" } else { "wp_" })
+    }
+
+    /// From `user_options`, the site's own key first.
+    pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
+        live("user-options.get", |state| {
+            let own = state.user_options.get(&key(name, false));
+            own.or_else(|| state.user_options.get(name))
+                .map(crate::Value::__to_wit)
+        })
+    }
+
+    pub fn update(name: &str, value: &Wire, global: bool) -> Result<bool, SdkError> {
+        live("user-options.update", |state| {
+            let value = super::value(value);
+            state.user_options.insert(key(name, global), value.clone()) != Some(value)
+        })
+    }
+}
+
+pub mod dates {
+    //! `dates`.
+
+    use alloc::format;
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire, ValueKind};
+
+    /// What `dates` holds for the call written as `call`, refused when none.
+    fn dated(call: String) -> Result<String, SdkError> {
+        let found = live("dates", |state| state.dates.get(&call).cloned());
+        found?.ok_or(SdkError::Invalid(format!("the test host has no {call}")))
+    }
+
+    fn wire(text: String) -> Wire {
+        (ValueKind::Text, 0, 0.0, text)
+    }
+
+    pub fn wp_date(format: &str, timestamp: Option<i64>) -> Result<String, SdkError> {
+        dated(format!("wp_date({format:?}, {timestamp:?})"))
+    }
+
+    pub fn date_i18n(format: &str, timestamp: Option<i64>, gmt: bool) -> Result<Wire, SdkError> {
+        dated(format!("date_i18n({format:?}, {timestamp:?}, {gmt})")).map(wire)
+    }
+
+    pub fn date_from_gmt(date: &str, format: &str) -> Result<String, SdkError> {
+        dated(format!("get_date_from_gmt({date:?}, {format:?})"))
+    }
+
+    pub fn gmt_from_date(date: &str, format: &str) -> Result<String, SdkError> {
+        dated(format!("get_gmt_from_date({date:?}, {format:?})"))
+    }
+
+    /// None where `dates` holds none.
+    pub fn mysql2date(format: &str, date: &str, translate: bool) -> Result<Option<Wire>, SdkError> {
+        let call = format!("mysql2date({format:?}, {date:?}, {translate})");
+        live("dates", |state| state.dates.get(&call).cloned().map(wire))
     }
 }
 
@@ -1336,6 +1527,20 @@ pub mod superglobals {
 
     pub fn files() -> Result<String, SdkError> {
         live("superglobals.files", |state| state.files.clone())
+    }
+
+    pub fn get() -> Result<String, SdkError> {
+        live("superglobals.get", |state| state.get.clone())
+    }
+
+    pub fn request() -> Result<String, SdkError> {
+        live("superglobals.request", |state| state.request.clone())
+    }
+
+    pub fn cookie(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        live("superglobals.cookie", |state| {
+            state.cookies.get(name).cloned()
+        })
     }
 
     pub fn uploaded(tmp_name: &str) -> Option<Vec<u8>> {
@@ -1413,5 +1618,119 @@ pub mod db {
             state.answers.pop_front().unwrap_or(Ok(Answer::default()))
         })
         .and_then(|answer| answer)
+    }
+}
+
+pub mod post_content {
+    //! `post-content`.
+
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// The content `contents` holds for post `id`.
+    pub fn the_content(id: u64) -> Result<Option<Vec<u8>>, SdkError> {
+        live("post-content.the-content", |state| {
+            state.contents.get(&id).cloned()
+        })
+    }
+}
+
+pub mod urls {
+    //! `urls`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// The post `urls` holds for `url`, 0 for none.
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        live("urls.url-to-postid", |state| {
+            state.urls.get(url).copied().unwrap_or_default()
+        })
+    }
+}
+
+pub mod attachments {
+    //! `attachments`, from the test host's attachments by ID.
+
+    use alloc::string::String;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// `image-source`.
+    pub type ImageSrc = (String, u32, u32, bool);
+
+    pub fn url_to_postid(url: &str) -> Result<u64, SdkError> {
+        live("attachments.url-to-postid", |state| {
+            let mut all = state.attachments.iter();
+            all.find(|(_, found)| found.url == url)
+                .map_or(0, |(id, _)| *id)
+        })
+    }
+
+    pub fn url(id: u64) -> Result<Option<String>, SdkError> {
+        live("attachments.url", |state| {
+            state.attachments.get(&id).map(|found| found.url.clone())
+        })
+    }
+
+    /// The size given by its name or its sides as JSON.
+    pub fn image_src(id: u64, size: &Wire) -> Result<Option<ImageSrc>, SdkError> {
+        live("attachments.image-src", |state| {
+            let found = state.attachments.get(&id);
+            found.and_then(|found| found.sizes.get(&size.3).cloned())
+        })
+    }
+
+    pub fn metadata(id: u64) -> Result<Option<String>, SdkError> {
+        live("attachments.metadata", |state| {
+            state
+                .attachments
+                .get(&id)
+                .map(|found| found.metadata.clone())
+        })
+    }
+
+    pub fn thumbnail_id(post: u64) -> Result<u64, SdkError> {
+        live("attachments.thumbnail-id", |state| {
+            state.thumbnails.get(&post).copied().unwrap_or_default()
+        })
+    }
+
+    pub fn image(id: u64, _: &Wire, _: &str) -> Result<String, SdkError> {
+        live("attachments.image", |state| {
+            let found = state.attachments.get(&id);
+            found.map(|found| found.image.clone()).unwrap_or_default()
+        })
+    }
+}
+
+pub mod widgets {
+    //! `widgets`: what `printed` holds for `dynamic_sidebar`.
+
+    use alloc::format;
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    /// `printed`'s `wp_registered_sidebars`, `[]` for none.
+    pub fn registered_sidebars() -> Result<alloc::string::String, SdkError> {
+        live("widgets.registered-sidebars", |state| {
+            let held = state.printed.get("wp_registered_sidebars");
+            held.map_or("[]".into(), |json| {
+                alloc::string::String::from_utf8_lossy(json).into_owned()
+            })
+        })
+    }
+
+    /// `printed`'s `dynamic_sidebar[<index>]`, empty for none.
+    pub fn dynamic_sidebar(index: &Wire) -> Result<Vec<u8>, SdkError> {
+        let key = format!("dynamic_sidebar[{}]", index.3);
+        live("widgets.dynamic-sidebar", |state| {
+            state.printed.get(&key).cloned().unwrap_or_default()
+        })
     }
 }

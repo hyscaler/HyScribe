@@ -75,7 +75,11 @@ fn a_page_prints_what_its_callback_answers() -> Result<(), Fault> {
     let printed = |slug| String::from_utf8(request.page(0, slug)).unwrap();
     assert_eq!(
         printed("hyscribe-test-top"),
-        "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p></div>"
+        concat!(
+            "<div class=\"wrap\"><h1>HyScribe Test</h1><p id=\"ext-top\">ext-top</p>",
+            "<input type=\"hidden\" id=\"_wpnonce\" name=\"_wpnonce\" value=\"nonce-hyscribe_test-options\" />",
+            "<input type=\"hidden\" name=\"_wp_http_referer\" value=\"\" /></div>"
+        )
     );
     // Its sections and fields as `do_settings_sections()` prints them, each
     // titled section counting on in the request, as `wp_unique_id()` does.

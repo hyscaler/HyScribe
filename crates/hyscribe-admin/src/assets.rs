@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_raw};
-use hyscribe_phpser::{Key, Value, json_decode, rawurlencode};
+use hyscribe_phpser::{Key, Value, json_decode, json_encode_localized, rawurlencode};
+use hyscribe_render::formatting::html_entity_decode_quotes;
 use hyscribe_render::head::tag;
 
 /// What a request registers, with placeholders for its URLs and nonces.
@@ -389,6 +390,75 @@ impl Assets {
         self.scripts
             .extra
             .insert((handle.to_string(), key.to_string()), value);
+    }
+
+    /// `wp_localize_script( $handle, $object_name, $l10n )` of an array:
+    /// its scalars decoded as `html_entity_decode()` does, the script's
+    /// data gaining `var $object_name = …;`; false for an unregistered handle.
+    pub fn localize_script(&mut self, handle: &str, name: &str, l10n: &[(Key, Value)]) -> bool {
+        let handle = if handle == "jquery" {
+            "jquery-core"
+        } else {
+            handle
+        };
+        if self.scripts.item(handle).is_none() {
+            return false;
+        }
+        let decode = |value: &Value| match value {
+            Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::String(_) => {
+                Value::String(html_entity_decode_quotes(&value.to_php_string()))
+            }
+            other => other.clone(),
+        };
+        let decoded = l10n.iter().map(|(key, value)| (key.clone(), decode(value)));
+        let json = json_encode_localized(&Value::Array(decoded.collect())).unwrap_or_default();
+        let mut script = format!("var {name} = ").into_bytes();
+        script.extend(json);
+        script.push(b';');
+        let data = self.scripts.data(handle, "data").map(Value::to_php_string);
+        if let Some(data) = data.filter(|data| !data.is_empty()) {
+            script = [data, b"\n".to_vec(), script].concat();
+        }
+        self.set_script_data(handle, "data", Value::String(script));
+        true
+    }
+
+    /// `wp_dequeue_script( $handle )`, or the style's.
+    pub fn dequeue(&mut self, script: bool, handle: &str) {
+        self.of(script).queue.retain(|queued| queued != handle);
+    }
+
+    /// `wp_deregister_script( $handle )`, or the style's, of a handle this
+    /// request registered; false for one of core's, which stays.
+    pub fn deregister(&mut self, script: bool, handle: &str) -> bool {
+        let of = self.of(script);
+        if of.added.remove(handle).is_some() {
+            return true;
+        }
+        of.registered(handle).is_none()
+    }
+
+    /// `wp_script_is( $handle, $status )`, or the style's: `registered`,
+    /// `enqueued` (`queue`), `to_do` or `done` (`printed`).
+    pub fn is(&self, script: bool, handle: &str, status: &str) -> Option<bool> {
+        let of = if script { &self.scripts } else { &self.styles };
+        Some(match status {
+            "registered" => of.item(handle).is_some(),
+            "enqueued" | "queue" => {
+                of.queue.iter().any(|queued| queued == handle) || of.needs(&of.queue, handle)
+            }
+            "to_do" => of.to_do.iter().any(|(queued, _)| queued == handle),
+            "done" | "printed" => of.done.iter().any(|done| done == handle),
+            _ => return None,
+        })
+    }
+
+    fn of(&mut self, script: bool) -> &mut Dependencies {
+        if script {
+            &mut self.scripts
+        } else {
+            &mut self.styles
+        }
     }
 
     /// The URL of the admin color scheme's stylesheet, `None` for a scheme

@@ -621,3 +621,14 @@ fn shortcodes_reach_the_extension_that_added_them() {
         None
     );
 }
+
+/// `has_action()` is true only while a dispatcher has a callback on the hook.
+#[test]
+fn has_action_follows_the_dispatcher() {
+    assert!(!has_action("hook"));
+    let (_, dispatch) = fixed(Value::Null);
+    scoped(&dispatch, || {
+        assert!(has_action("hook"));
+        assert!(!has_action("unattached"));
+    });
+}

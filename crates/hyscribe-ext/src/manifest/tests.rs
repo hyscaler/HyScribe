@@ -25,7 +25,7 @@ fn reads_the_test_extensions_manifest() {
     assert_eq!(manifest.kind, Kind::Plugin);
     assert_eq!(manifest.id, "hyscribe-test");
     assert_eq!(manifest.version, "0.1.0");
-    assert_eq!(manifest.sdk, "0.7");
+    assert_eq!(manifest.sdk, "0.8");
     assert_eq!(
         manifest.replaces.as_deref(),
         Some("hyscribe-test/hyscribe-test.php")
@@ -48,7 +48,11 @@ fn reads_the_test_extensions_manifest() {
 #[test]
 fn the_smallest_manifest_grants_nothing() {
     let manifest = Manifest::parse(plugin("").as_bytes()).unwrap();
-    assert_eq!(manifest.grants, Grants::default());
+    let own = Grants {
+        plugin_file: Some("demo/demo.php".into()),
+        ..Grants::default()
+    };
+    assert_eq!(manifest.grants, own);
     assert_eq!(manifest.description, "");
     assert_eq!(manifest.replaces_versions, None);
     assert_eq!(manifest.compatibility, None);
@@ -108,7 +112,7 @@ fn refuses_what_the_format_does_not_allow() {
             "version must be a valid",
         ),
         (
-            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.8'\n",
+            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.9'\n",
             "sdk must be",
         ),
     ];
@@ -374,4 +378,25 @@ fn database_tables_from_sdk_0_7() {
         assert!(refused(&text).contains(why), "{extra}: {}", refused(&text));
     }
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
+}
+
+/// `[request] cookies` and `[options] read` are of SDK 0.8 or later.
+#[test]
+fn cookies_and_option_reads_need_sdk_0_8() {
+    let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
+    for (extra, what) in [
+        ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
+        ("[options]\nread = ['blogname']\n", "[options] read"),
+    ] {
+        let old = sdk(&plugin(extra), "sdk = \"0.7\"");
+        assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));
+        let new = sdk(&plugin(extra), "sdk = \"0.8\"");
+        assert!(Manifest::parse(new.as_bytes()).is_ok(), "{what}");
+    }
+    let own = plugin("[request]\ncookies = ['wordpress_logged_in_x']\n");
+    let own = sdk(&own, "sdk = \"0.8\"");
+    assert_eq!(
+        refused(&own),
+        "wordpress_logged_in_x is WordPress's own cookie: no extension reads it"
+    );
 }

@@ -332,3 +332,146 @@ fn a_round_trip_failure_is_invalid() {
         SdkError::Invalid("the statement did not print as it was checked".into())
     );
 }
+
+/// The plugin's own file and folder: a theme has none, and no other
+/// plugin's can be named.
+#[test]
+fn the_own_package_names_only_its_own_file() {
+    let store = in_init();
+    let theme = own_package(store.data(), "plugin_basename", Vec::new());
+    let none = "a theme has no plugin file for plugin_basename";
+    assert_eq!(theme, Err(SdkError::Invalid(none.into())));
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        plugin_file: Some("ext/main.php".into()),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let own = |name: &str, args: Vec<Value>| own_package(store.data(), name, args);
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    assert_eq!(own("plugin_basename", Vec::new()), Ok(text("ext/main.php")));
+    let folder = text("/wp-content/plugins/ext/");
+    assert_eq!(own("plugin_dir_path", Vec::new()), Ok(folder));
+    let other = own("plugins_url", vec![text("a.js"), text("other/x.php")]);
+    let only = "plugins_url takes its path only";
+    assert_eq!(other, Err(SdkError::Invalid(only.into())));
+    let failed = Err(SdkError::Failed(IN_REQUEST.into()));
+    assert_eq!(own("plugin_dir_url", Vec::new()), failed);
+    assert!(own("plugins_url", vec![text("a.js")]).is_err());
+}
+
+/// `add_query_arg()` and `remove_query_arg()` answer as PHP does
+/// (`reference/sdk/helpers-golden.php`), with the arguments it gives them.
+#[test]
+fn query_args_answer_as_php() {
+    use crate::value::Kind;
+    let store = in_init();
+    let unhex = |hex: &str| String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+    let lifted = |kind, text: &str| (kind, 0, 0.0, text.to_string());
+    let golden = include_str!("../../../hyscribe-sdk/tests/golden/helpers.tsv");
+    let mut seen = 0;
+    for line in golden.lines() {
+        let [function, input, output] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let args = match function {
+            "add_query_arg" => r#"{"c":"x y","b":false,"n":"1"}"#,
+            "remove_query_arg" => r#"["c","d"]"#,
+            _ => continue,
+        };
+        let args = vec![lifted(Kind::Json, args), lifted(Kind::Text, &unhex(input))];
+        let answer = context_get(store.data(), function.into(), args);
+        assert_eq!(
+            answer,
+            Ok(Value::String(hyscribe_testkit::unhex(output))),
+            "{line}"
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 6);
+    // A numeric key is an integer key to PHP.
+    let args = vec![lifted(Kind::Json, r#"{"0":"a"}"#), lifted(Kind::Text, "/x")];
+    let answer = context_get(store.data(), "add_query_arg".into(), args);
+    assert_eq!(answer, Ok(Value::String(b"/x?0=a".to_vec())));
+}
+
+/// A store in `init` whose manifest names an option, a role and a
+/// capability, so each call goes on to the site, which it has none of.
+fn granted_in_init() -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let grants = crate::Grants {
+        options: ["o".to_string()].into(),
+        roles: ["r".to_string()].into(),
+        capabilities: ["c".to_string()].into(),
+        cookies: ["k".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock)
+}
+
+/// Calls that need the request's site fail before they do anything when
+/// there is none, each with the same answer.
+#[test]
+fn calls_without_a_request_fail_at_the_site() {
+    use crate::value::Kind;
+    let store = granted_in_init();
+    let state = store.data();
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    let null = || (Kind::Null, 0, 0.0, String::new());
+    let bad = || (Kind::Json, 0, 0.0, "{".to_string());
+    let call = DateCall::WpDate("Y".into(), None);
+    assert_eq!(date(state, call).unwrap_err(), none());
+    let set = (String::from("o"), null(), None);
+    assert_eq!(set_option(state, set, true), Err(none()));
+    assert_eq!(delete_option(state, "o"), Err(none()));
+    assert_eq!(get_user_option(state, "o"), Err(none()));
+    let user = (String::from("o"), null(), false);
+    assert_eq!(update_user_option(state, user), Err(none()));
+    assert_eq!(get_role(state, "r"), Err(none()));
+    let role = (String::from("r"), String::from("R"), Vec::new());
+    assert_eq!(add_role(state, role), Err(none()));
+    let from = (String::from("r"), String::from("R"), String::from("editor"));
+    assert_eq!(add_role_from(state, from), Err(none()));
+    let sync = (String::from("r"), String::from("editor"));
+    assert_eq!(sync_role(state, sync), Err(none()));
+    assert_eq!(meta_grant(state, ObjectKind::User, "k", true), Err(none()));
+    assert_eq!(url_to_postid(state, "/x"), Err(none()));
+    assert_eq!(insert_post(state, "{}"), Err(none()));
+    assert_eq!(update_post(state, "{}"), Err(none()));
+    assert_eq!(remove_post(state, 1, Removal::Trash), Err(none()));
+    assert_eq!(cookie(state, "k"), Err(none()));
+    let get = |name: &str, args: Vec<Lifted>| context_get(state, name.into(), args);
+    assert_eq!(get("wp_get_current_user", Vec::new()), Err(none()));
+    let text = |text: &str| (Kind::Text, 0, 0.0, text.to_string());
+    let json = |json: &str| (Kind::Json, 0, 0.0, json.to_string());
+    assert_eq!(
+        get("check_admin_referer", vec![text("a"), text("n")]),
+        Err(none())
+    );
+    assert_eq!(get("check_ajax_referer", vec![text("a")]), Err(none()));
+    let invalid = |name: &str| Err(SdkError::Invalid(format!("{name} takes text")));
+    let uri = vec![json("{}"), json("[1]")];
+    assert_eq!(get("add_query_arg", uri.clone()), invalid("add_query_arg"));
+    let uri = vec![json("[]"), json("[1]")];
+    assert_eq!(get("remove_query_arg", uri), invalid("remove_query_arg"));
+    // Lifting a value that is not JSON fails before the site is asked.
+    let bad_size = image_size(bad());
+    let undecoded = || SdkError::Invalid("a value that does not decode".into());
+    assert_eq!(bad_size, Err(undecoded()));
+    assert_eq!(attachment_image(state, 1, bad(), ""), Err(undecoded()));
+    let attributes = attachment_image(state, 1, text("thumbnail"), "1");
+    assert_eq!(
+        attributes,
+        Err(SdkError::Invalid("the attributes are an object".into()))
+    );
+    assert_eq!(dynamic_sidebar(state, bad()), Err(undecoded()));
+    // A script object and an unknown JSON text.
+    let localized = localize(state, "h".into(), "a_$".into(), "{}");
+    assert_eq!(localized, Err(none()));
+    let localized = localize(state, "h".into(), "a".into(), "{");
+    assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
+}

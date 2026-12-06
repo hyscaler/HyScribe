@@ -132,6 +132,9 @@ pub struct Site {
     sessions: Option<Arc<hyscribe_auth::sessions::Sessions>>,
     /// The gated writer, in primary mode only (ADR 0010).
     writer: Option<Arc<hyscribe_db::Writer>>,
+    /// The extensions' database accounts, where the site makes them
+    /// (ADR 0025).
+    accounts: Option<Arc<hyscribe_db::Accounts>>,
     /// The constants of `home` and `siteurl` the configuration sets.
     defined: Vec<&'static str>,
     /// The addresses those constants set, by option name, read in place of
@@ -241,6 +244,7 @@ impl Site {
             salts: Vec::new(),
             sessions: None,
             writer: None,
+            accounts: None,
             defined: Vec::new(),
             urls: Vec::new(),
             public_users: true,
@@ -298,6 +302,7 @@ impl Site {
             salts: self.salts.clone(),
             sessions: self.sessions.clone(),
             writer: self.writer.clone(),
+            accounts: self.accounts.clone(),
             defined: self.defined.clone(),
             urls: self.urls.clone(),
             public_users: self.public_users,
@@ -527,6 +532,32 @@ impl Site {
             .collect();
         let writer = writer.map(|writer| Arc::new(writer.with_urls(urls)));
         Site { writer, ..self }
+    }
+
+    /// The site whose extensions run their statements outside actions on
+    /// database accounts of their own (ADR 0025): each active extension's
+    /// made again for the grants approved, every other installed one's
+    /// dropped. It answers the log's lines of those that failed.
+    pub async fn with_accounts(self, accounts: Option<hyscribe_db::Accounts>) -> (Site, String) {
+        let mut lines = String::new();
+        if let (Some(accounts), Some(runtime)) = (&accounts, &self.extensions) {
+            let stored = self.options.get("active_plugins").map(Vec::as_slice);
+            let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
+            let active = extensions::files(&listed);
+            for installed in hyscribe_ext::installed::list(runtime.plugins()) {
+                let replaces = installed.manifest.replaces.as_ref();
+                let on = replaces.is_some_and(|file| active.contains(file));
+                let approved = hyscribe_ext::installed::approval(&installed).filter(|_| on);
+                let tables = approved.map(|manifest| manifest.grants.database);
+                let id = &installed.manifest.id;
+                let made = extensions::account(accounts, id, &tables.unwrap_or_default()).await;
+                if let Err(why) = made {
+                    lines.push_str(&format!("extension {id}: no database account: {why}\n"));
+                }
+            }
+        }
+        let accounts = accounts.map(Arc::new);
+        (Site { accounts, ..self }, lines)
     }
 
     /// The writer, with the configured addresses, for the service's tasks.
@@ -1278,9 +1309,14 @@ async fn page(
     // over the request's superglobals; a form posted to a page it handles is then served as a GET.
     if let Some(running) = &site.running {
         let read = (&headers, &body, peer);
-        running
-            .superglobals
-            .set(extensions::superglobals(&site, read, post));
+        running.superglobals.set(extensions::superglobals(
+            &site,
+            read,
+            (
+                original.path_and_query().map_or("", |uri| uri.as_str()),
+                post,
+            ),
+        ));
     }
     front::set_query_vars(&site, &query);
     let local = original.path();
@@ -1303,6 +1339,7 @@ async fn page(
     // The front end lists no users to anyone, but a user reads their own meta.
     if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
         running.viewer.log_in(viewer.seen.user, false);
+        running.viewer.session(&viewer.token);
     }
     let status = error_status(&query);
     if let Some(status) = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503)) {

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `wp_insert_post()` of a new post of a type an extension registered, in two
-//! steps around `wp_insert_post_data`, whose hooks the caller fires.
+//! `wp_insert_post()` and `wp_update_post()` of a post of a type an extension
+//! registered, in two steps around `wp_insert_post_data`, whose hooks the
+//! caller fires, and its trash, untrash and delete.
 
 use hyscribe_db::{PostFields, Write};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes, wp_slash};
 
-use super::{Context, Error, Kind, PostArgs, Result, existing, prepare, store};
+use super::{
+    Context, Error, Kind, PostArgs, Result, existing, hooks, prepare, store, trash, update_args,
+};
 
 /// What `wp_insert_post()` reads of a registered type's shape and supports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,17 +19,21 @@ pub struct Traits {
     pub(super) empty_refused: bool,
     pub(super) comments: bool,
     pub(super) trackbacks: bool,
+    pub(super) revisions: bool,
 }
 
 /// A post type an extension registered, as `WP_Post_Type::set_props()` and
 /// `add_supports()` set it from its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PostType {
+    name: String,
     pub(super) traits: Traits,
     /// `query_var`: the type's name, or none.
     query_var: Option<Vec<u8>>,
     /// `rewrite` is not `false`.
     rewrite: bool,
+    /// The taxonomies registered for it, whose terms its writes leave unported.
+    taxonomies: Vec<String>,
 }
 
 impl PostType {
@@ -53,6 +60,7 @@ impl PostType {
             Some(_) => return Err(Error::Unported("a query_var other than true or false")),
         };
         Ok(PostType {
+            name: name.to_string(),
             traits: Traits {
                 hierarchical: truthy("hierarchical"),
                 empty_refused: [&b"editor"[..], b"title", b"excerpt"]
@@ -60,10 +68,38 @@ impl PostType {
                     .all(|feature| supported(feature)),
                 comments: supported(b"comments"),
                 trackbacks: supported(b"trackbacks"),
+                revisions: supported(b"revisions"),
             },
             query_var,
             rewrite: lookup(entries, "rewrite") != Some(&Value::Bool(false)),
+            taxonomies: Vec::new(),
         })
+    }
+
+    /// The type with the taxonomies registered for it.
+    #[must_use]
+    pub fn with_taxonomies(self, taxonomies: Vec<String>) -> PostType {
+        PostType { taxonomies, ..self }
+    }
+
+    /// Whether post `id` is there to write, refused when it is of another
+    /// type; one with terms of the type's taxonomies is not ported, as
+    /// their counts and relationships would change.
+    async fn owns(&self, write: &mut Write<'_>, id: u64) -> Result<bool> {
+        let Some(post) = write.post(id).await? else {
+            return Ok(false);
+        };
+        if post.post_type != self.name {
+            return Err(Error::Refused("invalid_post_type"));
+        }
+        for taxonomy in &self.taxonomies {
+            if !write.object_terms(id, taxonomy).await?.is_empty() {
+                return Err(Error::Unported(
+                    "a post with terms of an extension's taxonomy",
+                ));
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -218,16 +254,68 @@ pub async fn wp_insert_post_data(
     prepare(write, ctx, args, None, Some(post_type)).await
 }
 
-/// The rest of [`wp_insert_post_data`]'s insert, `meta` as its `meta_input`:
-/// the post's ID and row, before the hooks the caller fires.
+/// `wp_update_post( $postarr )` of post `id` of `post_type`, `change` setting
+/// the fields `$postarr` gives, up to its `wp_insert_post_data` filter.
+pub async fn wp_update_post_data(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    change: &dyn Fn(&mut PostArgs),
+    post_type: &PostType,
+) -> Result<Prepared> {
+    if !post_type.owns(write, id).await? {
+        return Err(Error::Refused("invalid_post"));
+    }
+    let args = update_args(write, ctx, id, change).await?;
+    prepare(write, ctx, args, None, Some(post_type)).await
+}
+
+/// The rest of [`wp_insert_post_data`]'s insert or [`wp_update_post_data`]'s
+/// update, `meta` as its `meta_input`, with the revision an update makes
+/// where the type supports them: the post's ID and row, before the hooks
+/// the caller fires.
 pub async fn wp_insert_registered_post(
     write: &mut Write<'_>,
     ctx: &Context,
     prepared: Prepared,
     meta: &[(String, Value)],
 ) -> Result<(u64, PostFields)> {
-    let (id, ..) = store(write, ctx, prepared, meta).await?;
+    let (id, kind, update) = store(write, ctx, prepared, (meta, true)).await?;
+    if update {
+        hooks::save_revision(write, ctx, kind, id).await?;
+    }
     Ok((id, existing(write, id).await?))
+}
+
+/// What becomes of a post of a type an extension registered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// `wp_trash_post()`.
+    Trash,
+    /// `wp_untrash_post()`, to a draft.
+    Untrash,
+    /// `wp_delete_post( $id, $force_delete )`.
+    Delete(bool),
+}
+
+/// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post `id`
+/// of `post_type`: false for no such post, as PHP answers.
+pub async fn wp_remove_registered_post(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    removal: Removal,
+    post_type: &PostType,
+) -> Result<bool> {
+    if !post_type.owns(write, id).await? {
+        return Ok(false);
+    }
+    let post_type = Some(post_type);
+    match removal {
+        Removal::Trash => trash::trash(write, ctx, id, post_type).await,
+        Removal::Untrash => trash::untrash(write, ctx, (id, false), post_type).await,
+        Removal::Delete(force) => trash::delete(write, ctx, (id, force), post_type).await,
+    }
 }
 
 /// `get_post_permalink( $id )` of a post of `post_type` with plain links:

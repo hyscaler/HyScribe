@@ -36,7 +36,12 @@ fn text(s: &str) -> Value {
 
 /// The scratch database with `reference/reads/content.sql` added.
 pub(crate) async fn reads_content() -> Database {
-    theme::tests::content_db(include_str!("../../../../reference/reads/content.sql")).await
+    content_reads(include_str!("../../../../reference/reads/content.sql")).await
+}
+
+/// The scratch database with the default install and `content`.
+pub(crate) async fn content_reads(content: &str) -> Database {
+    theme::tests::content_db(content).await
 }
 
 /// The read session of the scratch database.
@@ -74,7 +79,12 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
     );
     let run = |call: fn(&Live) -> Result<Value, String>| {
         let live = Live(
-            Through::Own(Some(writer.clone()), reader.clone(), Handle::current()),
+            Through::Own(
+                Some(writer.clone()),
+                reader.clone(),
+                None,
+                Handle::current(),
+            ),
             None,
             Arc::default(),
             Arc::default(),
@@ -152,7 +162,9 @@ fn postarr_fields_are_read_unslashed() {
         br#"{"post_type":"ext_item","post_title":"T\\'","post_content":"C","post_content_filtered":"F","post_excerpt":"E","post_status":"publish","post_name":"n","post_parent":"3","menu_order":-2,"comment_status":"open","ping_status":"closed","post_password":"p","post_date":"2026-01-01 00:00:00","post_date_gmt":"2026-01-01 01:00:00","meta_input":{"_ext":"a\\'b"}}"#,
     )
     .unwrap();
-    let (args, meta) = post_args(&postarr);
+    let mut args = PostArgs::default();
+    given(&postarr, &mut args);
+    let meta = meta_input(&postarr);
     let texts = [
         args.title,
         args.content,
@@ -184,8 +196,22 @@ fn postarr_fields_are_read_unslashed() {
     assert_eq!(words, expected.map(String::from));
     assert_eq!((args.parent, args.menu_order), (3, -2));
     assert_eq!(meta, [("_ext".to_string(), text("a\\'b"))]);
-    let (args, meta) = post_args(&text("x"));
+    let mut args = PostArgs::default();
+    given(&text("x"), &mut args);
+    let meta = meta_input(&text("x"));
     assert_eq!((args.name, args.parent, meta.len()), (None, 0, 0));
+    // An update changes the fields given only.
+    let mut kept = PostArgs {
+        title: b"Kept".to_vec(),
+        parent: 4,
+        ..PostArgs::default()
+    };
+    let changed = hyscribe_phpser::json_decode(br#"{"ID":4,"post_content":"New"}"#).unwrap();
+    given(&changed, &mut kept);
+    assert_eq!(
+        (kept.title, kept.content, kept.parent),
+        (b"Kept".to_vec(), b"New".to_vec(), 4)
+    );
 }
 
 /// An extension's posts are written in two steps, either of which can
@@ -201,7 +227,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let writer = writer.map(Arc::new);
     let live = |writer: Option<Arc<Writer>>| {
         Live(
-            Through::Own(writer, reader.clone(), Handle::current()),
+            Through::Own(writer, reader.clone(), None, Handle::current()),
             None,
             Arc::default(),
             Arc::default(),
@@ -229,6 +255,33 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         let published =
             json(r#"{"post_type":"ext_item","post_title":"B","post_status":"publish"}"#);
         let pretty = online.insert_post(&published, &public);
+        set("permalink_structure", "");
+        let own = OwnType {
+            name: "ext_item".into(),
+            args: public.clone(),
+            taxonomies: vec!["ext_kind".into()],
+        };
+        let id = *posts[2].as_ref().unwrap();
+        let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
+        let edits = [
+            online.update_post(&change, &own).map(|_| true),
+            online
+                .update_post(&json(r#"{"ID":999999}"#), &own)
+                .map(|_| true),
+            online.remove_post(id, &own, Removal::Trash),
+            online.remove_post(id, &own, Removal::Untrash),
+            online.remove_post(id, &own, Removal::Delete(true)),
+            online.remove_post(id, &own, Removal::Trash),
+        ];
+        let options = [
+            online
+                .update_user_option("ext", text("a"), false)
+                .map(Value::Bool),
+            online.user_option("ext").map(Option::unwrap_or_default),
+            online
+                .user_option("ext_none")
+                .map(|none| Value::Bool(none.is_none())),
+        ];
         set("gmt_offset", "2");
         let times = [
             online.current_time("timestamp", false),
@@ -237,9 +290,49 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             online.current_time("Y", true),
             offline.current_time("U", false),
         ];
-        (posts, pretty, times)
+        let date = |call| online.date(&call);
+        let mut dates = vec![
+            date(DateCall::WpDate("H".into(), Some(0))),
+            date(DateCall::ToGmt("1970-01-01 02:00:00".into(), "H".into())),
+        ];
+        set("WPLANG", "de_DE");
+        dates.extend([
+            date(DateCall::WpDate("H".into(), Some(0))),
+            date(DateCall::DateI18n("H".into(), Some(0), false)),
+            date(DateCall::Mysql2Date(
+                "H".into(),
+                "1970-01-01 02:00:00".into(),
+                true,
+            )),
+            date(DateCall::Mysql2Date(
+                "H".into(),
+                "1970-01-01 02:00:00".into(),
+                false,
+            )),
+            date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
+        ]);
+        set("WPLANG", "");
+        ((posts, pretty, times), (edits, options, dates))
     });
-    let (posts, pretty, times) = answers.await.unwrap();
+    let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();
+    let refused = Err("Refused(\"invalid_post\")".to_string());
+    assert_eq!(
+        edits,
+        [Ok(true), refused, Ok(true), Ok(true), Ok(true), Ok(false)]
+    );
+    assert_eq!(
+        options,
+        [Ok(Value::Bool(true)), Ok(text("a")), Ok(Value::Bool(true))]
+    );
+    let unserved = Err(UNSERVED.to_string());
+    let expected = [
+        Ok(text("02")),
+        Ok(text("00")),
+        unserved.clone(),
+        unserved.clone(),
+    ];
+    assert_eq!(dates[..4], expected);
+    assert_eq!(dates[4..], [unserved, Ok(text("02")), Ok(text("02"))]);
     let unported =
         |result: &Result<u64, String>| result.as_ref().is_err_and(|e| e.starts_with("Unported"));
     assert!(unported(&posts[0]) && unported(&posts[1]), "{posts:?}");
@@ -270,7 +363,12 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         .unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
+        Through::Own(
+            writer.map(Arc::new),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::default(),
         Arc::default(),
@@ -361,7 +459,7 @@ async fn requests_go_through_the_site_s_client() {
         Handle::current(),
     );
     let live = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         Some(outbound),
         Arc::default(),
         Arc::default(),
@@ -412,7 +510,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
     let reader = reader().await;
     let viewer = Arc::new(Viewer::default());
     let live = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -436,12 +534,44 @@ async fn auth_answers_for_the_rest_request_s_user() {
     assert!(!live.user_can("edit_posts", &[]));
 }
 
+/// A logged in user of an hs-admin screen or a page has their own
+/// capabilities on the site the request reads, the administrator all of
+/// them and no one nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn auth_answers_for_the_logged_in_user() {
+    let reader = reader().await;
+    let site = crate::tests::classic::site_on(&hyscribe_testkit::fixture_database(), "").await;
+    let theme = Arc::new(Theme::default());
+    theme.read_from(&site);
+    let viewer = Arc::new(Viewer::default());
+    let live = Arc::new(Live(
+        Through::Own(None, reader, None, Handle::current()),
+        None,
+        theme,
+        Arc::default(),
+        viewer.clone(),
+        None,
+        None,
+        Arc::default(),
+        None,
+    ));
+    let can = async |capability: &'static str| {
+        asked(&live, move |live| live.user_can(capability, &[])).await
+    };
+    assert!(!can("read").await);
+    viewer.log_in(1, true);
+    assert_eq!(live.current_user(), 1);
+    assert!(can("manage_options").await);
+    viewer.log_in(0, false);
+    assert!(!can("read").await);
+}
+
 /// Without a writer, or over a database it cannot write, a call fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn calls_fail_where_nothing_can_be_written() {
     let reader = reader().await;
     let read_only = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -459,7 +589,12 @@ async fn calls_fail_where_nothing_can_be_written() {
     };
     let writer = Writer::open(&missing, Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
+        Through::Own(
+            writer.map(Arc::new),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::default(),
         Arc::default(),
@@ -478,7 +613,12 @@ async fn calls_fail_where_nothing_can_be_written() {
     };
     let writer = Writer::open(&read_user, Mode::Primary).await.unwrap();
     let live = Live(
-        Through::Own(writer.map(Arc::new), reader.clone(), Handle::current()),
+        Through::Own(
+            writer.map(Arc::new),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::default(),
         Arc::default(),
@@ -505,6 +645,33 @@ async fn calls_fail_where_nothing_can_be_written() {
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
+}
+
+/// The user options' user: the REST route's, else an action's acting user,
+/// else the logged in user.
+#[test]
+fn user_options_are_the_current_user_s() {
+    let (sender, _) = mpsc::channel(1);
+    let viewer = Arc::new(Viewer::default());
+    let live = |posting| {
+        Live(
+            Through::Action(sender.clone()),
+            None,
+            Arc::default(),
+            Arc::default(),
+            viewer.clone(),
+            None,
+            posting,
+            Arc::default(),
+            None,
+        )
+    };
+    assert_eq!(live(None).current(), 0);
+    viewer.log_in(5, false);
+    assert_eq!(live(None).current(), 5);
+    assert_eq!(live(Some(posting())).current(), 1);
+    viewer.set(7, Arc::new(|_: &str, _: &[Value]| false));
+    assert_eq!(live(Some(posting())).current(), 7);
 }
 
 /// What is not served answers so, or as no one logged in; translations
@@ -539,6 +706,14 @@ fn what_is_not_served_yet() {
     assert_eq!(live.post(0), unserved.clone().map(|()| None));
     let none = Value::Null;
     assert_eq!(live.insert_post(&none, &none), unserved.clone().map(|()| 0));
+    let own = OwnType {
+        name: "ext_item".into(),
+        args: Value::Null,
+        taxonomies: Vec::new(),
+    };
+    assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
+    let removed = live.remove_post(1, &own, Removal::Trash);
+    assert_eq!(removed, unserved.clone().map(|()| false));
     assert_eq!(live.schedule(1, None, "h", &[]), unserved.clone());
     assert_eq!(live.unschedule("h", &[]), unserved.clone().map(|()| 0));
     assert_eq!(live.next_scheduled("h", &[]), None);
@@ -855,7 +1030,12 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     let writer = Arc::new(writer.unwrap());
     let live = Live(
-        Through::Own(Some(writer.clone()), reader.clone(), Handle::current()),
+        Through::Own(
+            Some(writer.clone()),
+            reader.clone(),
+            None,
+            Handle::current(),
+        ),
         None,
         Arc::new(theme),
         Arc::default(),
@@ -930,7 +1110,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     assert_eq!(again, php(b"wpcf7_submission", &drawn));
     // Where nothing can be written, nothing is signed.
     let read_only = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -945,7 +1125,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
     assert_eq!(read_only.context(&call, &|_| false), no_writer);
     // A configured `SECRET_KEY` signs, the option neither read nor stored.
     let configured = Live(
-        Through::Own(None, reader.clone(), Handle::current()),
+        Through::Own(None, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -1089,7 +1269,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
 async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Writer>>) -> Live {
     let reader = reader().await;
     Live(
-        Through::Own(writer, reader.clone(), Handle::current()),
+        Through::Own(writer, reader.clone(), None, Handle::current()),
         None,
         Arc::default(),
         Arc::default(),
@@ -1189,4 +1369,227 @@ async fn a_users_meta_shows_as_the_site_shows_its_users() {
         shows(failed, &[701]).await.unwrap(),
         [Err(READ_ONLY.into())]
     );
+}
+
+/// `wp_rand()` draws from zero to 4294967295 when it is given no bound or
+/// a null one, and serves no bound past that.
+#[tokio::test(flavor = "multi_thread")]
+async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
+    let reader = reader().await;
+    let live = Arc::new(Live(
+        Through::Own(None, reader, None, Handle::current()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::new(Viewer::default()),
+        None,
+        None,
+        Arc::default(),
+        None,
+    ));
+    let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
+    let drawn = rand(Vec::new()).await.unwrap();
+    assert!(matches!(drawn, Value::Int(0..=4_294_967_295)));
+    assert_eq!(
+        rand(vec![Value::Null, Value::Int(2)])
+            .await
+            .map(|n| n.to_int() <= 2),
+        Ok(true)
+    );
+    let past = Value::Int(4_294_967_296);
+    assert_eq!(rand(vec![past]).await, Err(UNSERVED.into()));
+    assert_eq!(rand(vec![Value::Bool(true)]).await, Err(UNSERVED.into()));
+    let bad_max = vec![Value::Int(1), Value::Bool(true)];
+    assert_eq!(rand(bad_max).await, Err(UNSERVED.into()));
+    // The current user is read from a site, which this one never read.
+    let user = asked(&live, |live| context_get(live, "wp_get_current_user", &[]));
+    assert_eq!(user.await, Err(UNSERVED.into()));
+}
+
+/// `wp_get_current_user()`'s profile shows the login only when it is asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_current_user_shows_its_login_when_asked() {
+    let site = crate::tests::site_at(None, None).await;
+    let shown = |login: bool| {
+        let site = site.clone();
+        tokio::task::spawn_blocking(move || {
+            let user = current_user(&site, 1, (true, login));
+            String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
+        })
+    };
+    let with = shown(true).await.unwrap();
+    let without = shown(false).await.unwrap();
+    assert!(with.contains("\"user_login\":\"admin\""), "{with}");
+    assert!(without.contains("\"user_url\"") && !without.contains("user_login"));
+}
+
+/// `wp_get_current_user()`'s roles are those the user holds that the site
+/// defines.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_current_user_s_roles_are_the_defined_ones() {
+    let site = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
+    let mut other = Arc::into_inner(crate::tests::site_at(None, None).await).unwrap();
+    std::sync::Arc::make_mut(&mut other.options).insert(
+        format!("{}user_roles", other.db.prefix()),
+        br#"a:1:{s:6:"editor";a:0:{}}"#.to_vec(),
+    );
+    let roles = |site: Site| {
+        tokio::task::spawn_blocking(move || {
+            let user = current_user(&site, 1, (false, false));
+            String::from_utf8(hyscribe_phpser::json_encode(&user).unwrap()).unwrap()
+        })
+    };
+    let defined = roles(site).await.unwrap();
+    assert!(
+        defined.contains(r#""roles":["administrator"]"#),
+        "{defined}"
+    );
+    let undefined = roles(other).await.unwrap();
+    assert!(undefined.contains(r#""roles":[]"#), "{undefined}");
+}
+
+/// Answers `ext_probe` by writing an option in the firing write, then
+/// reading it through the extension's database call.
+struct Probing(Arc<Live>, std::sync::Mutex<Option<usize>>);
+
+impl Dispatch for Probing {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "ext_probe"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {
+        let job: hyscribe_write::actions::Job = Box::new(|write| {
+            Box::pin(async move {
+                update_option(write, "ext_probe", &Value::Int(1), None)
+                    .await
+                    .unwrap();
+            })
+        });
+        assert!(hyscribe_write::actions::run_in_firing_write(job).is_ok());
+        let own = BTreeSet::new();
+        let read = BTreeSet::from(["options".to_string()]);
+        let scopes = hyscribe_ext::sql::Scopes {
+            options_read: BTreeSet::from(["ext_probe".to_string()]),
+            ..Default::default()
+        };
+        let policy = hyscribe_ext::sql::Policy {
+            prefix: "wp_",
+            own: &own,
+            read: &read,
+            write: &own,
+            personal: false,
+            scopes: &scopes,
+        };
+        let query = "SELECT option_value FROM wp_options WHERE option_name = 'ext_probe'";
+        let query = hyscribe_ext::sql::Prepared::raw(query).unwrap();
+        let checked = hyscribe_ext::sql::check(policy, &query).unwrap();
+        let bounds = Bounds {
+            time: std::time::Duration::from_secs(5),
+            rows: 10,
+            bytes: 1000,
+        };
+        let rows = self.0.statement("hyscribe-test", &checked, bounds).unwrap();
+        *self.1.lock().unwrap() = Some(rows.rows.len());
+    }
+}
+
+/// An extension's read while a write fires its action is made in that
+/// write, which sees what the write has done and the reader does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_while_an_action_fires_is_made_in_the_write() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let probing = Arc::new(Probing(live, std::sync::Mutex::new(None)));
+    let dispatch: Arc<dyn Dispatch> = probing.clone();
+    let mut write = writer.begin().await.unwrap();
+    hyscribe_model::hooks::within(Some(dispatch), async {
+        hyscribe_write::actions::do_action(&mut write, "ext_probe", Vec::new());
+    })
+    .await;
+    assert_eq!(*probing.1.lock().unwrap(), Some(1));
+}
+
+/// A page view, with no writer to ask, reads on the read session: rows
+/// and columns.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_view_reads_on_the_read_session() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let live = Live(
+        Through::Own(None, reader().await, None, Handle::current()),
+        None,
+        Arc::new(Theme::new(false)),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+    );
+    let own = BTreeSet::new();
+    let read = BTreeSet::from(["options".to_string()]);
+    let scopes = hyscribe_ext::sql::Scopes {
+        options_read: BTreeSet::from(["blogname".to_string()]),
+        ..Default::default()
+    };
+    let policy = hyscribe_ext::sql::Policy {
+        prefix: "wp_",
+        own: &own,
+        read: &read,
+        write: &own,
+        personal: false,
+        scopes: &scopes,
+    };
+    let query = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+    let query = hyscribe_ext::sql::Prepared::raw(query).unwrap();
+    let checked = hyscribe_ext::sql::check(policy, &query).unwrap();
+    let bounds = Bounds {
+        time: std::time::Duration::from_secs(5),
+        rows: 10,
+        bytes: 1000,
+    };
+    let (rows, columns) = asked(&Arc::new(live), move |live| {
+        (
+            live.statement("hyscribe-test", &checked, bounds),
+            live.columns("wp_options"),
+        )
+    })
+    .await;
+    assert_eq!(rows.unwrap().rows.len(), 1);
+    assert!(
+        columns
+            .unwrap()
+            .iter()
+            .any(|column| column.0 == "option_name")
+    );
+}
+
+/// A post type whose arguments the writes do not port fails every post
+/// write of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), Some(posting())).await;
+    let own = OwnType {
+        name: "ext_item".into(),
+        args: hyscribe_phpser::json_decode(br#"{"query_var":"x"}"#).unwrap(),
+        taxonomies: Vec::new(),
+    };
+    let failed = asked(&live, move |live| {
+        let none = Value::Null;
+        (
+            live.update_post(&none, &own),
+            live.remove_post(1, &own, Removal::Trash),
+        )
+    })
+    .await;
+    let refused = Err(failed.0.clone().unwrap_err());
+    assert!(refused.clone().unwrap_err().contains("query_var"));
+    assert_eq!(failed.1, refused.map(|()| false));
 }

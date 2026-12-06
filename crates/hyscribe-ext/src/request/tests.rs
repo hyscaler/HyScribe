@@ -145,3 +145,93 @@ fn the_subsystems_hook_points_reach_the_extensions() -> Result<(), Fault> {
     assert_eq!(apply_filters("the_content", String::from("x"), &[]), "x");
     Ok(())
 }
+
+fn caps(names: &[&str]) -> Value {
+    let names = names.iter().zip(0..);
+    Value::Array(
+        names
+            .map(|(name, n)| (Key::Int(n), Value::String(name.as_bytes().to_vec())))
+            .collect(),
+    )
+}
+
+/// `map_meta_cap` (SDK 0.8): each of the capabilities core asks for that an
+/// extension maps is replaced by what it maps to, before its callbacks run;
+/// a disabled extension maps none.
+#[test]
+fn own_capabilities_map_to_core_s() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert!(request.attached(MAP_META_CAP));
+    let asked = [
+        Value::String(b"ext_edit".to_vec()),
+        Value::Int(1),
+        caps(&[]),
+    ];
+    let mapped = request.filter(
+        MAP_META_CAP,
+        caps(&["ext_edit", "read", "ext_manage"]),
+        &asked,
+    );
+    assert_eq!(mapped, caps(&["edit_posts", "read", "manage_options"]));
+    let odd = Value::Array(vec![(Key::Int(3), Value::Int(1))]);
+    let rekeyed = Value::Array(vec![(Key::Int(0), Value::Int(1))]);
+    assert_eq!(request.filter(MAP_META_CAP, odd, &asked), rekeyed);
+    assert_eq!(
+        request.filter(MAP_META_CAP, Value::Null, &asked),
+        Value::Null
+    );
+    let disabled = &loaded.extensions.list[0].disabled;
+    disabled.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The test extension also has a callback of its own on the hook.
+    assert!(request.attached(MAP_META_CAP));
+    let kept = request.filter(MAP_META_CAP, caps(&["ext_edit"]), &asked);
+    assert_eq!(kept, caps(&["ext_edit"]));
+    Ok(())
+}
+
+/// A `map_meta_cap` callback runs for its extension's own capabilities and
+/// its answer is taken only when it is a list of core ones; an extension
+/// that maps a capability is attached to the hook with no callback on it.
+#[test]
+fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let ask = |cap: &str| {
+        let asked = [
+            Value::String(cap.as_bytes().to_vec()),
+            Value::Int(1),
+            caps(&[]),
+        ];
+        request.filter(MAP_META_CAP, caps(&[cap]), &asked)
+    };
+    assert_eq!(ask("ext_probe"), caps(&["publish_posts"]));
+    assert_eq!(ask("ext_bad"), caps(&["ext_bad"]));
+    assert_eq!(ask("edit_pages"), caps(&["edit_pages"]));
+    let bare = Arc::new(Extensions {
+        list: loaded.extensions.list.clone(),
+        chains: std::collections::BTreeMap::new(),
+    });
+    let request = Request::new(&loaded.host, &bare, site);
+    assert!(request.attached(MAP_META_CAP));
+    assert!(!request.attached("ext_echo"));
+    bare.list[0]
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(!request.attached(MAP_META_CAP));
+    Ok(())
+}
+
+/// A `map_meta_cap` callback's answer is taken only as a list of core
+/// capabilities.
+#[test]
+fn map_meta_cap_callbacks_map_to_core_s() {
+    assert!(core_caps(Some(&caps(&["manage_options", "level_1"]))));
+    assert!(core_caps(Some(&caps(&[]))));
+    assert!(!core_caps(Some(&caps(&["read", "ext_cap"]))));
+    let int = Value::Array(vec![(Key::Int(0), Value::Int(1))]);
+    assert!(!core_caps(Some(&int)));
+    assert!(!core_caps(Some(&Value::Null)));
+    assert!(!core_caps(None));
+}

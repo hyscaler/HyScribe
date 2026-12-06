@@ -535,3 +535,51 @@ async fn shown_settings_errors_are_deleted() {
     fails_at_each_step(kept, shown).await;
     fails_at_each_step(expired, shown).await;
 }
+
+/// A user option is the user's meta under the table prefix, else their
+/// global one; `false` for neither and for no such user.
+#[tokio::test]
+async fn user_options_read_the_site_s_own_first() {
+    rolled_back(async |write| {
+        let got =
+            async |write: &mut Write<'_>, user| get_user_option(write, user, "ext_seen").await;
+        assert_eq!(got(write, 1).await.unwrap(), Value::Bool(false));
+        assert!(
+            update_user_option(write, 1, ("ext_seen", &text("all")), true)
+                .await
+                .unwrap()
+        );
+        assert_eq!(got(write, 1).await.unwrap(), text("all"));
+        assert!(
+            update_user_option(write, 1, ("ext_seen", &text("site")), false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !update_user_option(write, 1, ("ext_seen", &text("site")), false)
+                .await
+                .unwrap()
+        );
+        assert_eq!(got(write, 1).await.unwrap(), text("site"));
+        let prefixed = get_metadata(write, Meta::User, 1, "wp_ext_seen")
+            .await
+            .unwrap();
+        assert_eq!(prefixed, [text("site")]);
+        assert_eq!(got(write, 999_999).await.unwrap(), Value::Bool(false));
+        assert!(
+            !update_user_option(write, 0, ("ext_seen", &text("x")), false)
+                .await
+                .unwrap()
+        );
+    })
+    .await;
+    fails_at_each_step(
+        async |_| (),
+        async |write, ()| {
+            update_user_option(write, 1, ("ext_seen", &text("a")), false).await?;
+            get_user_option(write, 1, "ext_seen").await?;
+            Ok(())
+        },
+    )
+    .await;
+}

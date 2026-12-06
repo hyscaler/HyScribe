@@ -73,14 +73,24 @@ pub struct Grants {
     pub hash_schemes: BTreeSet<String>,
     /// `[database]`: the tables it owns, reads and writes (SDK 0.7).
     pub database: Tables,
+    /// `[options] read`: options it only reads, never writes (SDK 0.8).
+    pub read_options: BTreeSet<String>,
+    /// `[request] cookies`: the cookies it reads, a name or a prefix ending
+    /// in `*`, never WordPress's own (SDK 0.8).
+    pub cookies: BTreeSet<String>,
+    /// The plugin file it stands in for, `replaces`, which
+    /// `plugin_basename()` answers (SDK 0.8); none for a theme.
+    pub plugin_file: Option<String>,
 }
 
 /// The options an extension reads without a grant: what a visitor can read
 /// from any page of the site (`get_bloginfo()`, the feeds, the date and time
-/// formats). `admin_email` (the owner's address) and `disallowed_keys` (the
-/// owner's moderation list) are not here: they need the manifest's grant. A
-/// write needs it always.
-const OPEN_OPTIONS: [&str; 11] = [
+/// formats), and since SDK 0.8 the settings every page shows a visitor:
+/// the charset and language in its head, `blog_public` in `robots`, the
+/// permalinks in its URLs, its paging, its front page and its theme's files. `admin_email` (the owner's address)
+/// and `disallowed_keys` (the owner's moderation list) are not here: they
+/// need the manifest's grant. A write needs it always.
+const OPEN_OPTIONS: [&str; 24] = [
     "blogname",
     "blogdescription",
     "home",
@@ -92,6 +102,29 @@ const OPEN_OPTIONS: [&str; 11] = [
     "time_format",
     "start_of_week",
     "show_avatars",
+    "blog_charset",
+    "blog_public",
+    "WPLANG",
+    "permalink_structure",
+    "category_base",
+    "tag_base",
+    "posts_per_page",
+    "posts_per_rss",
+    "show_on_front",
+    "page_on_front",
+    "page_for_posts",
+    "template",
+    "stylesheet",
+];
+
+/// The beginnings of WordPress's own cookies: the login cookies, the
+/// settings, a post's password and a commenter's details.
+const CORE_COOKIES: [&str; 5] = [
+    "wordpress",
+    "wp-settings",
+    "wp-postpass",
+    "wp_lang",
+    "comment_author",
 ];
 
 /// WordPress's own roles, which no extension removes or adds anew.
@@ -102,6 +135,77 @@ const CORE_ROLES: [&str; 5] = [
     "contributor",
     "subscriber",
 ];
+
+/// WordPress's own capabilities: those its roles hold, then those core's
+/// `user_has_cap` filters grant. The `level_*` ones are its own too.
+const CORE_CAPABILITIES: [&str; 57] = [
+    "switch_themes",
+    "edit_themes",
+    "activate_plugins",
+    "edit_plugins",
+    "edit_users",
+    "edit_files",
+    "manage_options",
+    "moderate_comments",
+    "manage_categories",
+    "manage_links",
+    "upload_files",
+    "import",
+    "unfiltered_html",
+    "edit_posts",
+    "edit_others_posts",
+    "edit_published_posts",
+    "publish_posts",
+    "edit_pages",
+    "read",
+    "edit_others_pages",
+    "edit_published_pages",
+    "publish_pages",
+    "delete_pages",
+    "delete_others_pages",
+    "delete_published_pages",
+    "delete_posts",
+    "delete_others_posts",
+    "delete_published_posts",
+    "delete_private_posts",
+    "edit_private_posts",
+    "read_private_posts",
+    "delete_private_pages",
+    "edit_private_pages",
+    "read_private_pages",
+    "delete_users",
+    "create_users",
+    "unfiltered_upload",
+    "edit_dashboard",
+    "update_plugins",
+    "delete_plugins",
+    "install_plugins",
+    "update_themes",
+    "install_themes",
+    "update_core",
+    "list_users",
+    "remove_users",
+    "promote_users",
+    "edit_theme_options",
+    "delete_themes",
+    "export",
+    "install_languages",
+    "resume_plugins",
+    "resume_themes",
+    "view_site_health_checks",
+    "exist",
+    "do_not_allow",
+    "customize",
+];
+
+/// The core capabilities an extension may give the roles it adds: they
+/// only read, and write or manage nothing.
+pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
+
+/// Whether `cap` is one of WordPress's own capabilities.
+pub(crate) fn core_capability(cap: &str) -> bool {
+    CORE_CAPABILITIES.contains(&cap) || cap.starts_with("level_")
+}
 
 /// The hooks that change who is logged in, what they may do, what is
 /// filtered, or that see passwords, keys or mail; that can answer a REST
@@ -205,6 +309,10 @@ impl Grants {
         let only_read = self.read_meta.difference(&self.meta).cloned().collect();
         let lists = [
             ("Options", self.options.iter().cloned().collect()),
+            (
+                "Options it only reads",
+                self.read_options.iter().cloned().collect(),
+            ),
             ("Post types", self.post_types.iter().cloned().collect()),
             ("Meta keys", self.meta.iter().cloned().collect()),
             ("Meta keys it only reads", only_read),
@@ -237,6 +345,7 @@ impl Grants {
             ),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
+            ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
@@ -285,6 +394,11 @@ impl Grants {
         if let Some(key) = self.user_meta.iter().find(|key| secret_user_meta(key)) {
             return Err(format!("{key} is user meta no extension reads"));
         }
+        if let Some(cookie) = self.cookies.iter().find(|name| core_cookie(name)) {
+            return Err(format!(
+                "{cookie} is WordPress's own cookie: no extension reads it"
+            ));
+        }
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -297,17 +411,27 @@ impl Grants {
                 "{role} is WordPress's own role: [roles] names its own"
             ));
         }
+        if self.capabilities.contains("*") {
+            return Err("a capability grant names its capabilities or their prefix".into());
+        }
+        let core = |cap: &&String| core_capability(cap) && !ROLE_ALLOWLIST.contains(&cap.as_str());
+        if let Some(cap) = self.capabilities.iter().find(core) {
+            return Err(format!(
+                "{cap} is WordPress's own capability: [roles] capabilities names its own, or read or view_site_health_checks"
+            ));
+        }
         // The option names' collation ignores case, accents, control
         // characters and trailing spaces: only case is left to compare.
         let plain = |name: &&String| {
             name.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && !name.ends_with(' ')
         };
-        if let Some(option) = self.options.iter().find(|option| !plain(option)) {
+        let options = self.options.iter().chain(&self.read_options);
+        if let Some(option) = options.clone().find(|option| !plain(option)) {
             return Err(format!(
                 "option {option:?} is not printable ASCII without a trailing space"
             ));
         }
-        if let Some(option) = self.options.iter().find(|option| secret_option(option)) {
+        if let Some(option) = options.clone().find(|option| secret_option(option)) {
             return Err(format!(
                 "{option} holds a key, a salt or the roles: no extension reads or writes it"
             ));
@@ -364,7 +488,7 @@ impl Grants {
     /// as site information (`get_bloginfo()` and the date and time settings)
     /// need no grant, and every other option its name in the manifest.
     pub(crate) fn option_read(&self, name: &str) -> Result<(), String> {
-        if OPEN_OPTIONS.contains(&name) {
+        if OPEN_OPTIONS.contains(&name) || self.read_options.contains(name) {
             return Ok(());
         }
         self.option(name)
@@ -414,9 +538,29 @@ impl Grants {
         })
     }
 
+    /// Whether `cap` is the extension's own: under `[roles] capabilities`
+    /// by name or by its prefix (`wpcf7_*`), and not one of WordPress's.
+    pub(crate) fn own_capability(&self, cap: &str) -> bool {
+        named(&self.capabilities, cap) && !core_capability(cap)
+    }
+
+    /// `cap` given to or taken from `role`: its own capabilities on any
+    /// role, and on the roles it adds those of [`ROLE_ALLOWLIST`] it names.
+    pub(crate) fn role_capability(&self, role: &str, cap: &str) -> Result<(), String> {
+        let allowed = ROLE_ALLOWLIST.contains(&cap) && self.roles.contains(role);
+        allow(
+            self.own_capability(cap) || allowed && self.capabilities.contains(cap),
+            || {
+                format!(
+                    "capability {cap} is not its own in [roles] capabilities, or one it may give role {role}"
+                )
+            },
+        )
+    }
+
     /// The capability `name`, to give or take from a role.
     pub(crate) fn capability(&self, name: &str) -> Result<(), String> {
-        allow(self.capabilities.contains(name), || {
+        allow(named(&self.capabilities, name), || {
             format!("capability {name} is not in the manifest")
         })
     }
@@ -495,6 +639,13 @@ impl Grants {
         })
     }
 
+    /// `$_COOKIE[ $name ]`: a cookie it names, never WordPress's own.
+    pub(crate) fn cookie(&self, name: &str) -> Result<(), String> {
+        allow(!core_cookie(name) && named(&self.cookies, name), || {
+            format!("cookie {name} is not in the manifest's [request] cookies")
+        })
+    }
+
     /// `wp_hash()` with the scheme `name`: one the manifest names, and never
     /// WordPress's own, whatever the manifest says.
     pub(crate) fn hash_scheme(&self, name: &str) -> Result<(), String> {
@@ -520,6 +671,15 @@ impl Grants {
             Err(format!("{path} is not in a folder the manifest grants"))
         })
     }
+}
+
+/// Whether the cookie or prefix `name` could name one of WordPress's own,
+/// `*` among them.
+fn core_cookie(name: &str) -> bool {
+    let name = name.strip_suffix('*').unwrap_or(name).to_ascii_lowercase();
+    CORE_COOKIES
+        .iter()
+        .any(|core| name.starts_with(core) || core.starts_with(name.as_str()))
 }
 
 /// A path inside a folder: relative, no `..` or `.` step, no empty step,

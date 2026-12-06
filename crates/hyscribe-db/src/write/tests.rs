@@ -1432,6 +1432,7 @@ pub(crate) async fn every_write() -> Vec<DbError> {
         failed: None,
         changes: crate::cache::Changes::default(),
         nested: false,
+        posts: Default::default(),
     };
     // Each statement runs: the error one leaves would stop the next.
     macro_rules! alone {
@@ -2112,4 +2113,18 @@ fn an_unseen_commit_end_holds_answers_back() {
         settled: false,
     });
     assert_eq!(site.stats().refused, 1);
+}
+
+/// The action's post cache gives back the row and count it was given, and
+/// nothing once the post leaves it.
+#[tokio::test]
+async fn the_post_cache_keeps_and_gives_up_a_row() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    assert!(write.cached_post(7).is_none());
+    write.cache_post(7, (hello(), 3));
+    assert_eq!(write.cached_post(7).map(|(_, count)| *count), Some(3));
+    assert_eq!(write.uncache_post(7).map(|(_, count)| count), Some(3));
+    assert!(write.cached_post(7).is_none());
 }

@@ -11,7 +11,7 @@ use hyscribe_ext::installed::APPROVED;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
-use hyscribe_write::options::{Autoload, Meta, update_metadata, update_option};
+use hyscribe_write::options::{Autoload, Meta, delete_option, update_metadata, update_option};
 
 use super::super::handler;
 use super::super::tests::unread::Unread;
@@ -80,6 +80,12 @@ async fn case(
         if golden.ends_with("-own") {
             let (locale, any) = (Value::String(b"tlh".to_vec()), Value::String(Vec::new()));
             update_metadata(&mut write, Meta::User, 1, "locale", &locale, &any)
+                .await
+                .unwrap();
+        }
+        if golden.ends_with("-zoned") {
+            let zone = Value::String(b"America/New_York".to_vec());
+            update_option(&mut write, "timezone_string", &zone, None)
                 .await
                 .unwrap();
         }
@@ -209,6 +215,50 @@ async fn an_activation_inserts_posts_as_php() {
     case(&writer, "activate-posts", posts, activate, Some(dir.path())).await;
 }
 
+/// An activation updating, trashing and deleting the extension's posts
+/// writes PHP's rows: revisions, old slugs, trash meta and deletes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_edits_posts_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let edits = (&[][..], None, Some("edits"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-edits", edits, activate, Some(dir.path())).await;
+}
+
+/// An activation writing and reading the acting user's options writes and
+/// reads them as PHP does, under the table prefix unless global.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_keeps_user_options_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let options = (&[][..], None, Some("user-options"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-user-options",
+        options,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
+}
+
+/// The date functions answer as PHP's in UTC and in a zone with summer time.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_formats_dates_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let dates: (&[&str], Option<Value>, Option<&str>) = (&[], None, Some("dates"));
+    let activate = (b"activate".as_slice(), "activate");
+    for golden in ["activate-dates", "activate-dates-zoned"] {
+        case(&writer, golden, dates.clone(), activate, Some(dir.path())).await;
+    }
+}
+
 /// Checks the key `wp_hash()` drew and stored, then sets it to the `k`s the
 /// oracle's `random_password` filter gives PHP, so the rows compare.
 async fn settle_key(conn: &mut Connection) {
@@ -251,6 +301,36 @@ async fn an_activation_signing_stores_the_secret_key_as_php() {
     let hash = (&[][..], None, Some("hash"));
     let activate = (b"activate".as_slice(), "activate");
     case(&writer, "activate-hash", hash, activate, Some(dir.path())).await;
+}
+
+/// An activation writing user meta of its own (SDK 0.8) writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_writes_user_meta_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let usermeta = (&[][..], None, Some("usermeta-write"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(
+        &writer,
+        "activate-usermeta",
+        usermeta,
+        activate,
+        Some(dir.path()),
+    )
+    .await;
+}
+
+/// An activation adding its role from another's, giving capabilities and
+/// bringing the role in line with another's (SDK 0.8) writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_adds_roles_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let roles = (&[][..], None, Some("roles"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-roles", roles, activate, Some(dir.path())).await;
 }
 
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
@@ -1285,10 +1365,11 @@ async fn the_extension_s_admin_pages_are_php_s() {
     for asked_as in ["administrator", "editor"] {
         crate::admin::media::tests::as_role(&config, asked_as).await;
         for line in golden.lines() {
-            let [_, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            let [variant, path, role, status, page] = line.split('\t').collect::<Vec<_>>()[..]
+            else {
                 panic!("{line}");
             };
-            if role != asked_as {
+            if role != asked_as || variant != "x14page" {
                 continue;
             }
             seen += 1;
@@ -1302,6 +1383,81 @@ async fn the_extension_s_admin_pages_are_php_s() {
     }
     crate::admin::media::tests::as_role(&config, "administrator").await;
     assert_eq!(seen, 10);
+    // The admin hooks (SDK 0.8): its head, notices, footer, assets and
+    // the Plugins screen's links, on its page and core's screens.
+    let mut write = writer.begin().await.unwrap();
+    let admin = Value::String(b"admin".to_vec());
+    update_option(&mut write, "ext_hooks", &admin, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    for line in golden.lines().filter(|line| line.starts_with("x28admin\t")) {
+        let [_, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{path}");
+        let ours = page_of(response).await;
+        // The Plugins screen's own paths differ: the row's links and meta
+        // are compared, not the grants hs-admin lists after them.
+        let row = |page: &str| {
+            let between = |from: &str, to: &str| {
+                let rest = page.get(page.find(from).unwrap()..).unwrap_or_default();
+                rest.get(..rest.find(to).unwrap())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let actions = between(
+                "data-plugin=\"hyscribe-test/hyscribe-test.php\"",
+                "<td class='column-description",
+            );
+            let row = actions + &between("plugin-version-author-uri'>", "</div>");
+            // Each nonce, up to the quote after it.
+            let mut kept = String::new();
+            let mut rest = row.as_str();
+            while let Some((before, after)) = rest.split_once("_wpnonce=") {
+                kept.push_str(before);
+                rest = after
+                    .get(after.find('"').unwrap_or(0)..)
+                    .unwrap_or_default();
+            }
+            kept + rest
+        };
+        match path {
+            "plugins.php" => assert_eq!(row(&ours), row(&php)),
+            _ => same(&compared(&php), &compared(&ours), path),
+        }
+        seen += 1;
+    }
+    // Its page's load action (SDK 0.8): wp_die() and wp_safe_redirect().
+    for line in golden.lines().filter(|line| line.starts_with("x29")) {
+        let [variant, path, _, status, page] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let mut write = writer.begin().await.unwrap();
+        let asked = Value::String(variant.trim_start_matches("x29").as_bytes().to_vec());
+        update_option(&mut write, "ext_hooks", &asked, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        let asked = format!("/hs-admin/{}", path.replacen(".php", "", 1));
+        let response = live(&site, &asked, &cookies).await;
+        assert_eq!(response.status().as_str(), status, "{variant}");
+        let location = response.headers().get(axum::http::header::LOCATION);
+        let location = location.map(|to| format!("Location: {}\n", to.to_str().unwrap()));
+        let ours = location.unwrap_or_default() + &page_of(response).await;
+        same(&compared(&php), &compared(&ours), variant);
+        seen += 1;
+    }
+    assert_eq!(seen, 16);
+    let mut write = writer.begin().await.unwrap();
+    delete_option(&mut write, "ext_hooks").await.unwrap();
+    write.commit().await.unwrap();
     // A page no active extension has, and one asked with more, are not served.
     for asked in [
         "/hs-admin/admin?page=nope",
@@ -1389,7 +1545,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
     let golden = include_str!("../../../../../hyscribe-rest/tests/golden/extension.tsv");
     let mut seen = 0;
     for case in hyscribe_testkit::rest_cases(golden) {
-        if case.flag("pretty") {
+        if case.flag("pretty") || basics(&case) {
             continue;
         }
         let visitor = case.who == "visitor";
@@ -1500,6 +1656,78 @@ async fn the_extension_s_rest_routes_are_php_s() {
     );
 }
 
+/// Whether `case` is of SDK 0.8's basics: its REST groups and its Ajax
+/// actions, which answer for each role's own user.
+fn basics(case: &hyscribe_testkit::RestCase) -> bool {
+    case.target.contains("/ext/v1/basics/") || case.target.contains("/admin-ajax.php")
+}
+
+/// `case` as `who` logs in with `cookies`, sending their `nonce`, as the
+/// oracle was asked: PHP's status, headers and body, the site's URLs under
+/// hs-admin's and the login screen's paths, its uploads folder in `dir`.
+async fn basics_are_php_s(
+    site: &std::sync::Arc<crate::Site>,
+    case: &hyscribe_testkit::RestCase,
+    (cookies, nonce): (&str, &str),
+    dir: &Path,
+) {
+    // hs-admin answers `admin-ajax.php` under its own path.
+    let target = case.target.replace("%nonce%", nonce);
+    let target = target.replace("/wp-admin/admin-ajax.php", "/hs-admin/admin-ajax");
+    let mut request = axum::http::Request::builder()
+        .method(case.method.as_str())
+        .uri(&target)
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .extension(crate::Peer(std::net::Ipv4Addr::LOCALHOST.into()));
+    if !cookies.is_empty() {
+        request = request
+            .header(axum::http::header::COOKIE, cookies)
+            .header("x-wp-nonce", nonce);
+    }
+    let flags = [
+        ("form", "content-type", "application/x-www-form-urlencoded"),
+        (
+            "cookie",
+            "cookie",
+            "ext_pref=dark%20blue; ext_c_1=it%27s; wp-settings-1=x",
+        ),
+    ];
+    for (flag, name, value) in flags {
+        if case.flag(flag) {
+            request = request.header(name, value);
+        }
+    }
+    let body = axum::body::Body::from(case.sent.clone());
+    let response =
+        tower::ServiceExt::oneshot(crate::live(site.clone()), request.body(body).unwrap());
+    let response = response.await.unwrap();
+    let what = format!("{} {} {}", case.who, case.method, case.target);
+    assert_eq!(response.status().as_u16(), case.status, "{what}");
+    let headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            let value = value.to_str().unwrap();
+            let value = match nonce.is_empty() {
+                true => value.to_string(),
+                false => value.replace(nonce, "%nonce%"),
+            };
+            (name.to_string(), value)
+        })
+        .collect();
+    let mut php = case.headers.clone();
+    php.sort();
+    assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
+    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(case.body.clone()).unwrap());
+    let uploads = dir
+        .join("uploads")
+        .display()
+        .to_string()
+        .replace('/', "\\/");
+    let php = php.replace("\\/var\\/www\\/html\\/wp-content\\/uploads", &uploads);
+    assert_eq!(crate::admin::tests::page_of(response).await, php, "{what}");
+}
+
 /// What the user-meta route answers for a user hidden from the reader.
 const NO_VALUES: &str = r#"{"values":[]}"#;
 
@@ -1578,7 +1806,12 @@ async fn user_meta_follows_the_visitor_rule() {
             .with_extensions(plugins.path(), plugins.path())
             .with_writer(open().await)
             .with_author_archives(author_archives)
-            .with_public_users(public_users);
+            .with_public_users(public_users)
+            .with_uploads(crate::Uploads::new(
+                dir.path().join("uploads"),
+                1,
+                hyscribe_config::ImageLimits::default(),
+            ));
         std::sync::Arc::new(site)
     };
     let site = variant(false, true).await;
@@ -1601,6 +1834,14 @@ async fn user_meta_follows_the_visitor_rule() {
     }
     let golden = include_str!("../../../../../hyscribe-rest/tests/golden/extension.tsv");
     let cases = hyscribe_testkit::rest_cases(golden);
+    let replayed = cases.iter().filter(|case| basics(case));
+    let mut count = 0;
+    for case in replayed {
+        let (_, cookies, nonce) = &who[case.who.as_str()];
+        basics_are_php_s(&site, case, (cookies, nonce), dir.path()).await;
+        count += 1;
+    }
+    assert_eq!(count, 6 * 8 + 1 + 28);
     let cases: Vec<_> = cases
         .iter()
         .filter(|case| case.target.contains("/ext/v1/user-meta/"))
@@ -1664,6 +1905,21 @@ async fn user_meta_follows_the_visitor_rule() {
             body_tag(&page).contains(&format!("ext-bios-{bios}")),
             "{role}"
         );
+    }
+    // A core action, which no extension answers, goes on as it does
+    // without them.
+    // The test extension hooks `wp_ajax_heartbeat` too; core's goes first.
+    for (cookies, status) in [("", 200), (who["administrator"].1.as_str(), 400)] {
+        let core = live(&site, "/hs-admin/admin-ajax?action=heartbeat", cookies).await;
+        assert_eq!(core.status().as_u16(), status);
+    }
+    // No action, or one that is not UTF-8, is no extension's: refused as
+    // an action that is not registered.
+    for target in ["/hs-admin/admin-ajax", "/hs-admin/admin-ajax?action=%FF"] {
+        for cookies in ["", who["administrator"].1.as_str()] {
+            let refused = live(&site, target, cookies).await;
+            assert_eq!(refused.status().as_u16(), 400, "{target}");
+        }
     }
 }
 
@@ -1819,16 +2075,18 @@ async fn scoped_reads_answer_as_the_interfaces() {
     }
 }
 
-/// The test extension's links and reads of posts, terms and users are
-/// those of the plugin it stands in for in PHP
-/// (`reference/reads/golden.sh`), with plain and with pretty permalinks.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_extension_s_links_and_reads_are_php_s() {
-    use crate::admin::tests::{SAVES, page_of, session_nonce};
-    let _saves = SAVES.lock().await;
-    let config = crate::extensions::tests::reads_content().await;
+/// The rows of `golden` (state, `ext_reads` group, PHP's body or its SHA-256)
+/// answered by the test extension, and the answers to `hidden`'s groups after.
+async fn replayed_reads(
+    config: &hyscribe_config::Database,
+    golden: &str,
+    hashed: bool,
+    hidden: &[&str],
+) -> (usize, Vec<String>) {
+    use crate::admin::tests::{page_of, session_nonce};
+    use sha2::{Digest, Sha256};
     let open = async || {
-        Writer::open(&config, hyscribe_config::Mode::Primary)
+        Writer::open(config, hyscribe_config::Mode::Primary)
             .await
             .unwrap()
     };
@@ -1840,7 +2098,6 @@ async fn the_extension_s_links_and_reads_are_php_s() {
         "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
     );
     assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
-    let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
     let mut seen = 0;
     for state in ["plain", "pretty"] {
         if state == "pretty" {
@@ -1859,16 +2116,95 @@ async fn the_extension_s_links_and_reads_are_php_s() {
             let what = format!("{state} {}", row[1]);
             assert_eq!(response.status(), 200, "{what}");
             let page = page_of(response).await;
-            let php = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
-            assert!(
-                page == php,
-                "{what}: {}",
-                crate::tests::first_difference(&php, &page)
-            );
+            if hashed {
+                let hash: String = Sha256::digest(page.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                assert_eq!(hash, row[2], "{what}");
+            } else {
+                let php = String::from_utf8(hyscribe_testkit::unhex(row[2])).unwrap();
+                assert!(
+                    page == php,
+                    "{what}: {}",
+                    crate::tests::first_difference(&php, &page)
+                );
+            }
             seen += 1;
         }
     }
-    assert_eq!(seen, 10);
+    let mut refused = Vec::new();
+    for group in hidden {
+        let response = live(&site, &format!("/?ext_reads={group}"), "").await;
+        refused.push(page_of(response).await);
+    }
+    (seen, refused)
+}
+
+/// The test extension's links and reads of posts, terms and users are
+/// those of the plugin it stands in for in PHP
+/// (`reference/reads/golden.sh`), with plain and with pretty permalinks.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_links_and_reads_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = crate::extensions::tests::reads_content().await;
+    let golden = include_str!("../../../../tests/golden/extension-reads.tsv");
+    assert_eq!(replayed_reads(&config, golden, false, &[]).await.0, 10);
+}
+
+/// The test extension reads posts' content as the plugin it stands in for
+/// renders it in PHP (`reference/content-reads/golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_content_reads_are_php_s() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/content-reads/content.sql");
+    let config = crate::extensions::tests::content_reads(content).await;
+    let golden = include_str!("../../../../tests/golden/extension-content-reads.tsv");
+    let hidden = [
+        "content-863",
+        "attachment-872",
+        "thumbnail-863",
+        "content-866",
+        "hidden-file",
+        "post-863",
+    ];
+    let (seen, refused) = replayed_reads(&config, golden, false, &hidden).await;
+    assert_eq!(seen, 46);
+    // A private post and an image of it are no visitor's, whatever PHP shows.
+    let denied = |id| format!("Err(SdkError::Denied(\"a visitor does not see post {id}\"))");
+    assert_eq!(refused[0], format!("content={}\n", denied(863)));
+    let hidden_image = format!(
+        "url={0}\nlink=http://127.0.0.1:8081/?attachment_id=872\nback={0}\n",
+        denied(872)
+    );
+    assert!(refused[1].starts_with(&hidden_image), "{}", refused[1]);
+    assert_eq!(refused[2], format!("thumbnail={}\n", denied(863)));
+    assert_eq!(refused[3], format!("content={}\n", denied(866)));
+    assert_eq!(refused[4], "file=0\n");
+    let unseen = r#"Err(SdkError::Failed("a visitor does not see the post"))"#;
+    let fields = ["title_attribute", "title", "excerpt", "name", "mime_type"];
+    let fields: String = fields
+        .iter()
+        .map(|field| format!("{field}={unseen}\n"))
+        .collect();
+    assert_eq!(refused[5], fields);
+}
+
+/// And over the Theme Test Data (`reference/content-reads/golden.sh ttd`),
+/// its many images, galleries and links among them.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_content_reads_are_php_s_over_theme_test_data() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
+    hyscribe_testkit::writes::load_theme_test_data(&config, &dump)
+        .await
+        .unwrap();
+    let golden = include_str!("../../../../tests/golden/extension-content-reads-ttd.tsv");
+    assert_eq!(replayed_reads(&config, golden, true, &[]).await.0, 746);
 }
 
 /// The test extension answers its front end URLs as the plugin it stands
@@ -2596,4 +2932,199 @@ async fn an_activation_shows_to_the_next_read() {
     let (was, now) = hyscribe_testkit::cache::through(&saves.db, seen, activated).await;
     assert_eq!((was.0, was.1), (0, false));
     assert!(now.0 > 0 && now.1 && now.2 != was.2);
+}
+
+/// ADR 0025's database account per extension, end to end: made at
+/// activation for the grants approved, a page view's statements run as it
+/// (a grant taken from it by hand is the server's refusal), made again when
+/// a changed grant is approved and at every start, dropped at deactivation
+/// and by a start that finds the extension inactive; one that cannot be
+/// made stops the activation, and the statements fail closed without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_account_holds_its_grants() {
+    use crate::admin::tests::{SAVES, location, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let root = hyscribe_config::Database {
+        user: "root".into(),
+        password: hyscribe_config::Secret::new("reference-only"),
+        ..config.clone()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "DROP TABLE IF EXISTS wp_ext_log; \
+         INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'rows')",
+    )
+    .await;
+    let writer = Writer::open(&root, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let accounts = writer.as_ref().unwrap().accounts(&root).await.unwrap();
+    let name = accounts.name("hyscribe-test");
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins) = served("wordpress_saves", writer, dir.path()).await;
+    // A loaded machine's DDL and connections may take more than 50 ms.
+    let manifest = plugins.path().join("hyscribe-test/hyscribe.ext.toml");
+    let roomy = std::fs::read_to_string(&manifest).unwrap()
+        + "\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n";
+    std::fs::write(&manifest, roomy).unwrap();
+    let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
+    let (site, unmade) = site.with_accounts(Some(accounts)).await;
+    assert_eq!(unmade, "");
+    let mut site = std::sync::Arc::new(site);
+    let act = async |site: &std::sync::Arc<crate::Site>, action: &str| {
+        let nonce = session_nonce(site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        live(site, &uri, &cookies).await
+    };
+    let done =
+        |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
+    let sql = async |site: &std::sync::Arc<crate::Site>, query: &str| {
+        let now = site.reloaded().await.unwrap();
+        let running = crate::extensions::request(&now, false).unwrap();
+        let query = Value::String(query.as_bytes().to_vec());
+        let answered =
+            tokio::task::spawn_blocking(move || running.request.filter("ext_sql", query, &[]));
+        String::from_utf8(answered.await.unwrap().to_php_string()).unwrap()
+    };
+    let users = format!("SELECT COUNT(*) FROM mysql.user WHERE User = '{name}'");
+    let exists = async || rows_of(&root, &users).await == [[Some("1".to_string())]];
+    let grants = async || {
+        let granted = format!(
+            "SELECT TABLE_NAME, PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES \
+             WHERE GRANTEE = '''{name}''@''%''' UNION ALL SELECT TABLE_NAME, \
+             CONCAT(PRIVILEGE_TYPE, ' of ', COUNT(*), ' columns') \
+             FROM information_schema.COLUMN_PRIVILEGES WHERE GRANTEE = '''{name}''@''%''' \
+             GROUP BY TABLE_NAME, PRIVILEGE_TYPE ORDER BY 1, 2"
+        );
+        let rows = rows_of(&root, &granted).await;
+        let row = |row: &Vec<Option<String>>| row.iter().flatten().cloned().collect::<Vec<_>>();
+        rows.iter()
+            .map(row)
+            .map(|row| row.join(" "))
+            .collect::<Vec<_>>()
+    };
+    // `ext_fields`, written, is not there yet.
+    let own = ["CREATE", "DELETE", "INSERT", "SELECT", "UPDATE"];
+    // Without `[database] personal`, all but the personal columns; the row
+    // scoped tables (`options`, `postmeta`, `usermeta`, `users`) not at all.
+    let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
+    whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
+    whole.push("wp_posts SELECT of 22 columns".to_string());
+
+    assert_eq!(location(&act(&site, "activate").await), done("activate"));
+    assert!(exists().await);
+    assert_eq!(grants().await, whole);
+    let post = "SELECT ID FROM wp_posts WHERE ID = 1";
+    assert!(sql(&site, post).await.contains("rows=[[Some(\"1\")]]"));
+    let deleted = sql(&site, "DELETE FROM wp_ext_log WHERE id = 3").await;
+    assert!(deleted.contains("affected=1"), "{deleted}");
+    // DDL, the main account's.
+    let emptied = sql(&site, "TRUNCATE wp_ext_log").await;
+    assert!(emptied.contains("error=\"\""), "{emptied}");
+    let left = rows_of(&config, "SELECT COUNT(*) FROM wp_ext_log").await;
+    assert_eq!(left, [[Some("0".to_string())]]);
+    raw_sql(
+        &root,
+        &format!("REVOKE SELECT (ID) ON wp_posts FROM '{name}'@'%'"),
+    )
+    .await;
+    let refused = sql(&site, post).await;
+    let denied = format!("SELECT command denied to user '{name}'@");
+    assert!(refused.contains(&denied), "{refused}");
+    // A row scoped table's statement runs as the main account, checked.
+    let blogname = "SELECT option_value FROM wp_options WHERE option_name = 'blogname'";
+    let scoped = sql(&site, blogname).await;
+    assert!(scoped.contains("HyScribe Default Install"), "{scoped}");
+    // A start makes it again, with its grants.
+    let writer = site.writer().unwrap();
+    let restarted = site.reloaded().await.unwrap();
+    let (restarted, unmade) = restarted.with_accounts(writer.accounts(&root).await).await;
+    assert_eq!(unmade, "");
+    site = std::sync::Arc::new(restarted);
+    assert!(sql(&site, post).await.contains("rows=[[Some(\"1\")]]"));
+    // A changed grant, approved at the next activation.
+    let folder = plugins.path().join("hyscribe-test");
+    let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
+    let narrowed = manifest.replace("\"posts\", \"comments\", ", "\"posts\", ");
+    std::fs::write(folder.join("hyscribe.ext.toml"), narrowed).unwrap();
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'none' WHERE option_name = 'ext_hooks'",
+    )
+    .await;
+    assert_eq!(location(&act(&site, "activate").await), done("activate"));
+    whole.remove(0);
+    assert_eq!(grants().await, whole);
+    assert_eq!(
+        location(&act(&site, "deactivate").await),
+        done("deactivate")
+    );
+    assert!(!exists().await);
+    // A start drops the account of an extension it finds inactive.
+    raw_sql(
+        &root,
+        &format!("CREATE USER '{name}'@'%' IDENTIFIED BY 'x'"),
+    )
+    .await;
+    let reloaded = site.reloaded().await.unwrap();
+    let (reloaded, unmade) = reloaded.with_accounts(writer.accounts(&root).await).await;
+    assert_eq!(unmade, "");
+    site = std::sync::Arc::new(reloaded);
+    assert!(!exists().await);
+    // An activation that fails after making the account drops it.
+    let approval = folder.join(APPROVED);
+    let _ = std::fs::remove_file(&approval);
+    std::fs::create_dir(&approval).unwrap();
+    let failed = act(&site, "activate").await;
+    assert_ne!(failed.status(), 302);
+    assert!(!exists().await);
+    std::fs::remove_dir(&approval).unwrap();
+    // Accounts that cannot log in: the activation stops, and a start leaves
+    // the extension's statements failing.
+    let unreachable = hyscribe_config::Database {
+        port: 1,
+        ..root.clone()
+    };
+    let failing = site.reloaded().await.unwrap();
+    let (failing, _) = failing
+        .with_accounts(writer.accounts(&unreachable).await)
+        .await;
+    let failing = std::sync::Arc::new(failing);
+    let stopped = page_of(act(&failing, "activate").await).await;
+    assert!(stopped.contains(NO_ACCOUNT), "{stopped}");
+    raw_sql(
+        &config,
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+         WHERE option_name = 'active_plugins'",
+    )
+    .await;
+    installed::approve(&installed::list(plugins.path()).remove(0)).unwrap();
+    let failing = site.reloaded().await.unwrap();
+    let (failing, unmade) = failing
+        .with_accounts(writer.accounts(&unreachable).await)
+        .await;
+    assert!(
+        unmade.starts_with("extension hyscribe-test: no database account: "),
+        "{unmade}"
+    );
+    let failing = std::sync::Arc::new(failing);
+    let closed = sql(&failing, post).await;
+    assert!(
+        closed.contains("the extension has no database account"),
+        "{closed}"
+    );
+    assert!(!exists().await);
+    // A site without them, as shadow mode and `off` start.
+    let (plain, unmade) = site.reloaded().await.unwrap().with_accounts(None).await;
+    assert_eq!((plain.accounts.is_none(), unmade.as_str()), (true, ""));
+    raw_sql(&config, "DROP TABLE wp_ext_log").await;
 }

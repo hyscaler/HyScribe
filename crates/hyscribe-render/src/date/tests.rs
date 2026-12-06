@@ -216,3 +216,28 @@ fn named_zones_match_php() {
     assert!(known < 1_000, "{known}");
     assert!(golden.lines().count() > 30_000);
 }
+
+/// `date_create()` reads an ISO time in the zone given unless it has an
+/// offset of its own, and the empty date; other text is not read.
+#[test]
+fn date_create_reads_iso_times_in_a_zone() {
+    let kolkata = zone("+05:30");
+    assert_eq!(
+        date_create("2024-05-06 07:08:09", kolkata),
+        Some(1_714_959_489)
+    );
+    assert_eq!(
+        date_create("2024-05-06T07:08:09Z", kolkata),
+        Some(1_714_979_289)
+    );
+    assert_eq!(
+        date_create("2024-05-06T07:08:09+02:00", kolkata),
+        Some(1_714_972_089)
+    );
+    assert_eq!(
+        date_create("0000-00-00 00:00:00", kolkata),
+        Some(-62_170_003_800)
+    );
+    assert_eq!(date_create("0000-00-00", kolkata), None);
+    assert_eq!(date_create("tomorrow", kolkata), None);
+}

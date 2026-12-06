@@ -225,6 +225,12 @@ pub fn wp_kses_post(content: &[u8], upload_host: &[u8]) -> Vec<u8> {
     wp_kses(content, &POST, upload_host)
 }
 
+/// `wp_kses( $data, $allowed_html )` of a list given as a JSON object of
+/// tags, each an object of its attributes, as `wp_json_encode()` writes it.
+pub fn wp_kses_json(content: &[u8], allowed: &[u8], upload_host: &[u8]) -> Vec<u8> {
+    wp_kses(content, &AllowedHtml::from_json(allowed), upload_host)
+}
+
 /// `wp_kses_data( $data )`: only the tags of `$allowedtags`.
 pub fn wp_kses_data(content: &[u8]) -> Vec<u8> {
     wp_kses(content, &DATA, b"")

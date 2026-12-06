@@ -1083,6 +1083,24 @@ async fn attachments_keep_their_old_slugs_while_they_inherit() {
     );
 }
 
+/// An attachment keeps no revisions when it is updated, as it supports none.
+#[tokio::test]
+async fn an_updated_attachment_has_no_revisions() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let revisions = rolled_back(async |w, ctx| {
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = wp_insert_attachment(w, ctx, args, "2026/05/a.png").await?;
+        wp_update_post(w, ctx, id, &|args| args.title = b"A renamed file".to_vec()).await?;
+        Ok(w.revision_ids(id).await?)
+    })
+    .await;
+    assert_eq!(revisions.unwrap(), Vec::<u64>::new());
+}
+
 /// What no ported function takes, a post of a type other than the ported
 /// ones, is refused by each of them.
 #[tokio::test]
@@ -2534,6 +2552,15 @@ async fn list_actions_match_php() {
     })
     .await;
     assert!(unported(themed));
+    // The same template, once the post keeps it, is written again.
+    let kept = rolled_back(async |w, ctx| {
+        let name = Value::String(b"page-no-title".to_vec());
+        crate::options::add_metadata(w, Meta::Post, 2, "_wp_page_template", &name, false).await?;
+        let template = |args: &mut PostArgs| args.page_template = b"page-no-title".to_vec();
+        wp_update_post(w, ctx, 2, &template).await.map(drop)
+    })
+    .await;
+    assert!(kept.is_ok(), "{kept:?}");
     let listed = rolled_back(async |w, _| {
         set(w, "sticky_posts", b"none").await?;
         unstick_post(w, 1).await?;
@@ -2637,6 +2664,171 @@ async fn database_errors_end_auto_drafts() {
     every_cut(
         async |_, _| Ok(0),
         async |w, ctx, _| auto_draft(w, ctx).await.map(drop),
+    )
+    .await;
+}
+
+/// An extension on `clean_post_cache`.
+struct CacheWatcher;
+
+impl hyscribe_model::hooks::Dispatch for CacheWatcher {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "clean_post_cache"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// With an extension on `clean_post_cache`, every place a post is loaded
+/// into the cache for it returns the database's error.
+#[tokio::test(flavor = "multi_thread")]
+async fn cache_loads_end_with_the_database_error() {
+    let watcher: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(CacheWatcher);
+    let watched = async |action: std::pin::Pin<Box<dyn Future<Output = Result<()>> + '_>>| {
+        hyscribe_model::hooks::within(Some(watcher.clone()), action).await
+    };
+    let ctx = admin();
+    let draft =
+        async |w: &mut Write<'_>| wp_insert_post(w, &ctx, oracle_post("draft")).await.unwrap();
+    // Inserting a post and a page, publishing one, and trashing one.
+    crate::tests::fails_at_each_step(
+        async |_: &mut Write<'_>| 0,
+        async |w, _| {
+            watched(Box::pin(async {
+                wp_insert_post(w, &ctx, oracle_post("publish"))
+                    .await
+                    .map(drop)
+            }))
+            .await
+        },
+    )
+    .await;
+    crate::tests::fails_at_each_step(draft, async |w, id| {
+        watched(Box::pin(async { wp_publish_post(w, &ctx, id).await })).await
+    })
+    .await;
+    // The post is not in the cache when it is trashed, as in a request of its own.
+    let published = async |w: &mut Write<'_>| {
+        let id = wp_insert_post(w, &ctx, oracle_post("publish"))
+            .await
+            .unwrap();
+        w.uncache_post(id);
+        id
+    };
+    crate::tests::fails_at_each_step(published, async |w, id| {
+        watched(Box::pin(async {
+            wp_trash_post(w, &ctx, id).await.map(drop)
+        }))
+        .await
+    })
+    .await;
+    // A post named as a trashed one takes the trashed one's name apart, which
+    // loads it, uncached as it is in a request of its own.
+    let trashed = async |w: &mut Write<'_>| {
+        let named = PostArgs {
+            name: Some(b"same-name".to_vec()),
+            ..oracle_post("trash")
+        };
+        let id = wp_insert_post(w, &ctx, named).await.unwrap();
+        w.uncache_post(id);
+    };
+    crate::tests::fails_at_each_step(trashed, async |w, ()| {
+        watched(Box::pin(async {
+            let named = PostArgs {
+                name: Some(b"same-name".to_vec()),
+                ..oracle_post("publish")
+            };
+            wp_insert_post(w, &ctx, named).await.map(drop)
+        }))
+        .await
+    })
+    .await;
+    // A page template the post does not keep is read before it is refused.
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut budget = 0;
+    loop {
+        let mut w = writer.begin().await.unwrap();
+        w.fail_after(budget);
+        let args = PostArgs {
+            page_template: b"themed.php".to_vec(),
+            ..oracle_post("publish")
+        };
+        let result = watched(Box::pin(async {
+            wp_insert_post(&mut w, &ctx, args).await.map(drop)
+        }))
+        .await;
+        match result {
+            Err(Error::Db(_)) => budget += 1,
+            other => {
+                assert!(unported(other));
+                break;
+            }
+        }
+    }
+    assert!(budget > 5);
+}
+
+/// Records the posts `clean_post_cache` was fired for.
+#[derive(Default)]
+struct CleanedPosts(std::sync::Mutex<Vec<i64>>);
+
+impl hyscribe_model::hooks::Dispatch for CleanedPosts {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "clean_post_cache"
+    }
+
+    fn filter(&self, _: &str, value: Value, _: &[Value]) -> Value {
+        value
+    }
+
+    fn action(&self, _: &str, args: &[Value]) {
+        let id = args.first().map_or(0, |id| match id {
+            Value::Int(id) => *id,
+            _ => -1,
+        });
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).push(id);
+    }
+}
+
+/// Deleting a post of a type that is not hierarchical cleans the cache of
+/// that post alone, whatever posts name it their parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_flat_post_cleans_no_child() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let seen = std::sync::Arc::new(CleanedPosts::default());
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> = seen.clone();
+    let deleted = rolled_back(async |w, ctx| {
+        let parent = wp_insert_post(w, ctx, oracle_post("draft")).await?;
+        let child = PostArgs {
+            parent,
+            ..oracle_post("draft")
+        };
+        wp_insert_post(w, ctx, child).await?;
+        hyscribe_model::hooks::within(Some(dispatch), async {
+            wp_delete_post(w, ctx, parent, true).await
+        })
+        .await?;
+        Ok(parent)
+    })
+    .await
+    .unwrap();
+    let cleaned = seen.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(cleaned, [deleted.cast_signed()]);
+}
+
+/// A trashed suffix on a post ends with the database's error at each of its
+/// statements, the load of the post first.
+#[tokio::test]
+async fn a_trashed_suffix_ends_with_each_database_error() {
+    every_cut(
+        async |w, ctx| wp_insert_post(w, ctx, oracle_post("publish")).await,
+        async |w, _, id| slug::suffix_trashed(w, id).await.map(drop),
     )
     .await;
 }

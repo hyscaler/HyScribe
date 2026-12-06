@@ -866,7 +866,7 @@ fn category_list(
 /// `get_bloginfo( $show, $filter )`, `display` running the `bloginfo` or
 /// `bloginfo_url` filters; the theme's and other files' URLs, the admin
 /// email and the version are not served.
-fn get_bloginfo(site: &dyn Site, show: &Value, display: bool) -> Result<Vec<u8>, Unserved> {
+pub fn get_bloginfo(site: &dyn Site, show: &Value, display: bool) -> Result<Vec<u8>, Unserved> {
     let show = String::from_utf8_lossy(&show.to_php_string()).into_owned();
     let option = |name| site.option(name).unwrap_or_default();
     let output = match show.as_str() {

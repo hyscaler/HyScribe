@@ -26,6 +26,7 @@ const MAILED: u32 = 54;
 const FORM: u32 = 77;
 const CONTEXT: u32 = 92;
 const USER_META: u32 = 93;
+const BASICS: u32 = 97;
 const TRAP: u32 = 1;
 
 /// An endpoint of `namespace`'s route `route`.
@@ -95,6 +96,12 @@ fn registered() -> Vec<PluginRoute> {
         (at("/mail"), &["POST"], (OPEN, MAILED), "{}".into()),
         (at("/form"), &["POST"], (OPEN, FORM), "{}".into()),
         (at("/context"), &["GET"], (OPEN, CONTEXT), "{}".into()),
+        (
+            at("/basics/(?P<part>[a-z]+)"),
+            &["GET", "POST"],
+            (OPEN, BASICS),
+            "{}".into(),
+        ),
         (
             at("/user-meta/(?P<id>\\d+)"),
             &["GET"],
@@ -186,7 +193,7 @@ fn with(plugins: &'static dyn Plugins, pretty: bool) -> Oracle {
 #[test]
 fn the_test_extension_s_routes_answer_as_php() {
     let cases = rest_cases(include_str!("../../tests/golden/extension.tsv"));
-    assert_eq!(cases.len(), 6 * 68);
+    assert_eq!(cases.len(), 6 * 76 + 29);
     let mut fatal = 0;
     let site_s = [
         "/ext/v1/query/",
@@ -194,6 +201,8 @@ fn the_test_extension_s_routes_answer_as_php() {
         "/ext/v1/mail",
         "/ext/v1/form",
         "/ext/v1/context",
+        "/ext/v1/basics/",
+        "/wp-admin/admin-ajax.php",
         "/ext/v1/user-meta/",
     ];
     for case in &cases {

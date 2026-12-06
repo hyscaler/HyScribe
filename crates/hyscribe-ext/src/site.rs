@@ -30,6 +30,43 @@ pub enum ObjectKind {
     Comment,
 }
 
+/// A `dates` call: a date function in the site's time zone and locale.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DateCall {
+    /// `wp_date( $format, $timestamp )`, now when none.
+    WpDate(String, Option<i64>),
+    /// `date_i18n( $format, $timestamp_with_offset, $gmt )`.
+    DateI18n(String, Option<i64>, bool),
+    /// `get_date_from_gmt( $date_string, $format )`.
+    FromGmt(String, String),
+    /// `get_gmt_from_date( $date_string, $format )`.
+    ToGmt(String, String),
+    /// `mysql2date( $format, $date, $translate )`.
+    Mysql2Date(String, String, bool),
+}
+
+/// A post type the calling extension registered, which its post writes reach.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnType {
+    /// `$post_type`.
+    pub name: String,
+    /// `$args`, decoded.
+    pub args: Value,
+    /// The taxonomies whose `$object_type` names it.
+    pub taxonomies: Vec<String>,
+}
+
+/// What becomes of a post of an [`OwnType`] beside an update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// `wp_trash_post()`.
+    Trash,
+    /// `wp_untrash_post()`.
+    Untrash,
+    /// `wp_delete_post( $id, $force_delete )`.
+    Delete(bool),
+}
+
 /// A post as `query.post` hands it to a component.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Post {
@@ -115,6 +152,19 @@ pub struct Asset {
     pub placement: String,
 }
 
+/// A call of SDK 0.8's asset helpers (`assets`), its arguments checked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AssetCall {
+    /// `wp_localize_script( $handle, $object_name, $l10n )`: answers a boolean.
+    Localize(String, String, Value),
+    /// `wp_dequeue_script()` or `wp_dequeue_style()`.
+    Dequeue(AssetKind, String),
+    /// `wp_deregister_script()` or `wp_deregister_style()`.
+    Deregister(AssetKind, String),
+    /// `wp_script_is( $handle, $status )` or the style's: answers a boolean.
+    Is(AssetKind, String, String),
+}
+
 /// A role's capabilities, each granted or denied (`roles.capability`).
 pub type Caps = Vec<(String, bool)>;
 
@@ -144,8 +194,15 @@ pub struct Superglobals {
     /// `$_SERVER`'s `REMOTE_ADDR`, `HTTP_USER_AGENT`, `HTTP_REFERER`,
     /// `SERVER_NAME`, `HTTP_HOST` and `HTTPS`, those that are set.
     pub server: Vec<(String, Vec<u8>)>,
+    /// `wp_unslash( $_GET )` (SDK 0.8).
+    pub get: Value,
     /// `wp_unslash( $_POST )`.
     pub post: Value,
+    /// `wp_unslash( $_REQUEST )`: `$_GET` and `$_POST` as `array_merge()`
+    /// joins them (SDK 0.8).
+    pub request: Value,
+    /// `$_COOKIE`, each name's first value, both decoded (SDK 0.8).
+    pub cookies: Vec<(Vec<u8>, Vec<u8>)>,
     /// `$_FILES`.
     pub files: Value,
 }
@@ -303,6 +360,12 @@ pub trait Site: Send + Sync {
         display_name: &str,
         caps: &[(String, bool)],
     ) -> Result<bool, String>;
+    /// `add_role( $role, $display_name, get_role( $from )->capabilities )`,
+    /// the capabilities as stored: false when it exists or `from` does not.
+    fn add_role_from(&self, role: &str, display_name: &str, from: &str) -> Result<bool, String>;
+    /// Each capability `role` holds that `from` holds too given `from`'s
+    /// value: false for either missing.
+    fn sync_role(&self, role: &str, from: &str) -> Result<bool, String>;
     /// `remove_role( $role )`: false for no such role.
     fn remove_role(&self, role: &str) -> Result<bool, String>;
     /// `WP_Role::add_cap( $cap, $grant )`, or `remove_cap( $cap )` without a
@@ -411,6 +474,8 @@ pub trait Site: Send + Sync {
         handle: &str,
         data: (&str, &str),
     ) -> Result<bool, String>;
+    /// An asset helper of SDK 0.8, answered as a PHP value.
+    fn asset_call(&self, call: &AssetCall) -> Result<Value, String>;
     /// `wp_set_script_translations( $handle, $domain, $path )` (SDK 0.6).
     fn set_script_translations(
         &self,
@@ -434,6 +499,18 @@ pub trait Site: Send + Sync {
     /// registered with `registered` as its arguments, its keys, values and
     /// grants checked: the post's ID.
     fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String>;
+    /// `wp_update_post( $postarr )` of a post of `own`, its keys, values and
+    /// grants checked: the post's ID.
+    fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String>;
+    /// `wp_trash_post()`, `wp_untrash_post()` or `wp_delete_post()` of post
+    /// `id` of `own`: false for no such post.
+    fn remove_post(&self, id: u64, own: &OwnType, removal: Removal) -> Result<bool, String>;
+    /// A date function's answer as PHP's value.
+    fn date(&self, call: &DateCall) -> Result<Value, String>;
+    /// `get_user_option( $option )` of the current user: none for `false`.
+    fn user_option(&self, name: &str) -> Result<Option<Value>, String>;
+    /// `update_user_option( get_current_user_id(), $option, $value, $global )`.
+    fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
     /// The superglobals of the request being served.
@@ -450,15 +527,56 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
-    /// An extension's statement, checked against its grants, within
-    /// `bounds` (ADR 0025): in an action on the action's connection, else
-    /// a `SELECT` on the read session and a write in a transaction of its own.
-    fn statement(&self, statement: &CheckedStatement, bounds: Bounds)
-    -> Result<Answer, Unanswered>;
+    /// The extension `slug`'s statement, checked against its grants, within
+    /// `bounds` (ADR 0025): in an action on the action's connection, else on
+    /// the extension's own database account where it has one, or a `SELECT`
+    /// on the read session and a write in a transaction of its own.
+    fn statement(
+        &self,
+        slug: &str,
+        statement: &CheckedStatement,
+        bounds: Bounds,
+    ) -> Result<Answer, Unanswered>;
     /// The columns of the table `table` as `SHOW FULL COLUMNS` lists
     /// them: name, type and collation; the server's error for a table that
     /// is not there.
     fn columns(&self, table: &str) -> Result<Vec<Column>, String>;
+    /// `apply_filters( 'the_content', $post->post_content )` of post `id`, the
+    /// global post, as a visitor sees it (its type checked): none for no post.
+    fn the_content(&self, id: u64) -> Result<Option<Vec<u8>>, Unread>;
+    /// `url_to_postid( $url )` for a visitor, 0 for no post.
+    fn url_to_postid(&self, url: &str) -> Result<u64, String>;
+    /// A read of an attachment, or a post's thumbnail, as a visitor sees
+    /// it, answered as PHP answers it.
+    fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
+}
+
+/// A call of the `attachments` interface, its arguments checked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AttachmentCall {
+    /// `attachment_url_to_postid( $url )`.
+    UrlToPostid(String),
+    /// `wp_get_attachment_url( $id )`.
+    Url(u64),
+    /// `wp_get_attachment_image_src( $id, $size )`: a size's name, or a
+    /// list of a width and a height.
+    ImageSrc(u64, Value),
+    /// `wp_get_attachment_metadata( $id )`.
+    Metadata(u64),
+    /// `get_post_thumbnail_id( $post )`.
+    ThumbnailId(u64),
+    /// `wp_get_attachment_image( $id, $size, false, $attr )`, `$attr` the
+    /// attributes' names and values.
+    Image(u64, Value, Vec<(String, Vec<u8>)>),
+}
+
+/// Why a read the visitor's view bounds answered nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// What a visitor does not see (`sdk-error.denied`).
+    Hidden(String),
+    /// The site could not read it (`sdk-error.failed`).
+    Failed(String),
 }
 
 /// A table's column as `SHOW FULL COLUMNS` lists it: its name, its type and

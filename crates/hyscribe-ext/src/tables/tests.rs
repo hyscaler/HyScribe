@@ -80,6 +80,11 @@ fn what_the_lists_refuse() {
         (own(&["2_posts"]), "2_posts names a network site's tables"),
         (own(&["12_log"]), "12_log names a network site's tables"),
         (
+            read(&["2_options"]),
+            "2_options names a network site's tables",
+        ),
+        (write(&["2_users"]), "2_users names a network site's tables"),
+        (
             read(&["sitemeta"]),
             "sitemeta is a network's table: no extension reads or writes it",
         ),

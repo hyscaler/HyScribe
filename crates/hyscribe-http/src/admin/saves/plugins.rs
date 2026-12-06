@@ -25,6 +25,10 @@ use crate::extensions::{Acted, Posting, Run, files, log};
 /// Why an activation stops when the extension's folder does not take it.
 const UNAPPROVED: &str = "the approval could not be written";
 
+/// Why an activation stopped when the extension's database account could
+/// not be made (ADR 0025).
+const NO_ACCOUNT: &str = "Plugin could not be activated: its database account could not be made.";
+
 /// Why an activation stops when one of the extension's own tables would be
 /// another installation's in the same database (ADR 0025).
 const ANOTHER_SITE: &str = "Plugin could not be activated: one of its own database tables would be a WordPress table of another site in this database.";
@@ -199,6 +203,16 @@ pub(super) fn activate<'a>(
         recent.retain(|(key, _)| key.to_php_string() != given.as_bytes());
         let autoload = Some(Autoload::Off);
         update_option(write, "recently_activated", &Value::Array(recent), autoload).await?;
+        if let Some(accounts) = site.accounts() {
+            let (id, tables) = (&extension.manifest.id, &extension.manifest.grants.database);
+            if crate::extensions::account(accounts, id, tables)
+                .await
+                .is_err()
+            {
+                return Err(Stop::Died(Answer::Died(NO_ACCOUNT)));
+            }
+            site.account_made(id);
+        }
         let approved = marked.and_then(|()| installed::approve(&extension));
         approved.map_err(|_| Error::Refused(UNAPPROVED))?;
         Ok(redirect(site, asked, "activate"))
@@ -281,6 +295,10 @@ pub(super) fn deactivate<'a>(
         if let Some((_, found)) = found(site, &file) {
             installed::revoke(&found)
                 .map_err(|_| Error::Refused("the approval could not be removed"))?;
+            // One left behind is dropped at the next start.
+            if let Some(accounts) = site.accounts() {
+                let _ = accounts.remove(&found.manifest.id).await;
+            }
         }
         Ok(redirect(site, asked, "deactivate"))
     })

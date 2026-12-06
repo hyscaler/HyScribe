@@ -230,6 +230,7 @@ pub struct CheckedStatement {
     sql: String,
     params: Vec<String>,
     kind: Kind,
+    scoped: bool,
 }
 
 impl CheckedStatement {
@@ -246,6 +247,12 @@ impl CheckedStatement {
     /// The statement's kind.
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    /// Whether it names a row scoped table, whose rows only the checker
+    /// holds to their scope.
+    pub fn scoped(&self) -> bool {
+        self.scoped
     }
 }
 
@@ -351,13 +358,18 @@ fn checked(policy: Policy<'_>, query: &Prepared) -> Result<CheckedStatement, Ref
     }
     let mut statement = lex::parse(query, false)?;
     let mut values = Vec::new();
-    let (kind, marked) = check::statement(policy, &mut statement, Some(&mut values))?;
+    let (kind, marked, scoped) = check::walked(policy, &mut statement, Some(&mut values))?;
     let (sql, order) = unmark(&marked);
     let params = order
         .into_iter()
         .filter_map(|number| values.get(number).cloned())
         .collect();
-    round_trip(policy, &statement, &sql).map(|()| CheckedStatement { sql, params, kind })
+    round_trip(policy, &statement, &sql).map(|()| CheckedStatement {
+        sql,
+        params,
+        kind,
+        scoped,
+    })
 }
 
 /// The walk's text with each placeholder mark as `?`, and the numbers of

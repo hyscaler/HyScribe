@@ -10,8 +10,8 @@ use crate::options::{
     Meta, add_metadata, delete_metadata, delete_object_meta, get_metadata, update_option,
 };
 
-use super::{Context, Error, Kind, Result, hooks, site, wp_update_post};
-use crate::cron;
+use super::{Context, Error, Kind, PostType, Result, fired, hooks, site, update};
+use crate::{actions, cron};
 
 const TRASH_STATUS: &str = "_wp_trash_meta_status";
 const TRASH_TIME: &str = "_wp_trash_meta_time";
@@ -102,8 +102,13 @@ async fn delete_comments(write: &mut Write<'_>, ctx: &Context, id: u64) -> Resul
         home: &ctx.home,
         empty_trash_days: ctx.constants.empty_trash_days,
     };
+    // wp_defer_comment_counting(): the post is counted once, after.
+    let mut recount = false;
     for comment in write.post_comment_ids(id).await? {
-        crate::comments::delete_comment(write, comments, comment, true).await?;
+        recount |= crate::comments::delete_comment_deferred(write, comments, comment).await?;
+    }
+    if recount {
+        crate::comments::update_comment_count(write, id).await?;
     }
     Ok(())
 }
@@ -111,21 +116,37 @@ async fn delete_comments(write: &mut Write<'_>, ctx: &Context, id: u64) -> Resul
 /// `wp_trash_post( $id )`: whether the post went to the trash, or with
 /// `EMPTY_TRASH_DAYS` at 0 was deleted.
 pub async fn wp_trash_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Result<bool> {
+    trash(write, ctx, id, None).await
+}
+
+/// [`wp_trash_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(super) async fn trash(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    id: u64,
+    registered: Option<&PostType>,
+) -> Result<bool> {
     if ctx.constants.empty_trash_days == 0 {
-        return Box::pin(wp_delete_post(write, ctx, id, true)).await;
+        return Box::pin(delete(write, ctx, (id, true), registered)).await;
     }
+    fired::load(write, id).await?;
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
     if post.status == "trash" {
         return Ok(false);
     }
-    reset_front_page(write, id, Kind::of(&post.post_type)?).await?;
+    let previous = Value::String(post.status.clone().into_bytes());
+    status_action(write, "wp_trash_post", id, &previous);
+    let kind = Kind::of_registered(&post.post_type, registered)?;
+    reset_front_page(write, id, kind).await?;
     let status = Value::String(post.status.into_bytes());
     add_metadata(write, Meta::Post, id, TRASH_STATUS, &status, false).await?;
     let time = Value::Int(ctx.now);
     add_metadata(write, Meta::Post, id, TRASH_TIME, &time, false).await?;
-    wp_update_post(write, ctx, id, &|args| args.status = "trash".into()).await?;
+    let to_trash = |args: &mut super::PostArgs| args.status = "trash".into();
+    update(write, ctx, id, &to_trash, registered).await?;
     // wp_trash_post_comments().
     let comments = write.post_comments(id).await?;
     if !comments.is_empty() {
@@ -140,7 +161,14 @@ pub async fn wp_trash_post(write: &mut Write<'_>, ctx: &Context, id: u64) -> Res
         add_metadata(write, Meta::Post, id, COMMENTS_STATUS, &statuses, false).await?;
         write.trash_post_comments(id).await?;
     }
+    status_action(write, "trashed_post", id, &previous);
     Ok(true)
+}
+
+/// `do_action( $hook, $post_id, $previous_status )`.
+fn status_action(write: &mut Write<'_>, hook: &str, id: u64, previous: &Value) {
+    let args = vec![Value::Int(id.cast_signed()), previous.clone()];
+    actions::do_action(write, hook, args);
 }
 
 /// `wp_untrash_post( $id )`: whether the post left the trash, as a draft,
@@ -152,26 +180,42 @@ pub async fn wp_untrash_post(
     id: u64,
     previous: bool,
 ) -> Result<bool> {
+    untrash(write, ctx, (id, previous), None).await
+}
+
+/// [`wp_untrash_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(super) async fn untrash(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, previous): (u64, bool),
+    registered: Option<&PostType>,
+) -> Result<bool> {
+    fired::load(write, id).await?;
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
     if post.status != "trash" {
         return Ok(false);
     }
+    let stored = get_metadata(write, Meta::Post, id, TRASH_STATUS).await?;
+    let stored = stored.first().map(Value::to_php_string).unwrap_or_default();
+    let trashed_from = Value::String(stored.clone());
+    status_action(write, "untrash_post", id, &trashed_from);
     let status = if previous {
-        let stored = get_metadata(write, Meta::Post, id, TRASH_STATUS).await?;
-        let status = stored.first().map(Value::to_php_string);
-        String::from_utf8_lossy(&status.unwrap_or_default()).into_owned()
+        String::from_utf8_lossy(&stored).into_owned()
     } else {
         "draft".to_string()
     };
     delete_post_meta(write, id, TRASH_STATUS).await?;
     delete_post_meta(write, id, TRASH_TIME).await?;
-    wp_update_post(write, ctx, id, &|args| args.status.clone_from(&status)).await?;
+    let restored = |args: &mut super::PostArgs| args.status.clone_from(&status);
+    update(write, ctx, id, &restored, registered).await?;
     // wp_untrash_post_comments().
     let stored = get_metadata(write, Meta::Post, id, COMMENTS_STATUS).await?;
     let statuses = stored.into_iter().next().unwrap_or_default();
     if statuses.is_empty() {
+        status_action(write, "untrashed_post", id, &trashed_from);
         return Ok(true);
     }
     let mut groups: Vec<(Vec<u8>, Vec<u64>)> = Vec::new();
@@ -192,18 +236,25 @@ pub async fn wp_untrash_post(
         write.set_comments_status(&comments, &status).await?;
     }
     delete_post_meta(write, id, COMMENTS_STATUS).await?;
+    status_action(write, "untrashed_post", id, &trashed_from);
     Ok(true)
 }
 
-/// `wp_delete_post( $id, true )` of one post of `kind`: its revisions,
-/// which the caller deletes next.
-async fn delete_one(
-    write: &mut Write<'_>,
-    ctx: &Context,
-    (id, kind): (u64, Kind),
-) -> Result<Vec<u64>> {
+/// `wp_delete_post( $id, true )` of one post of `kind`, its revisions
+/// deleted where PHP's `wp_delete_post_revision()` deletes them.
+async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind)) -> Result<()> {
     let post = super::existing(write, id).await?;
-    // before_delete_post.
+    let hooks = [
+        "before_delete_post",
+        "delete_post",
+        "deleted_post",
+        "clean_post_cache",
+    ];
+    let value = match hooks.iter().any(|hook| actions::fired(hook)) {
+        true => fired::wp_post(id, &post, write.post_comment_count(id).await?),
+        false => Value::Null,
+    };
+    fired::post_action(write, "before_delete_post", (id, &value), &[]);
     reset_front_page(write, id, kind).await?;
     if kind == Kind::Page && site::option_int(write, "wp_page_for_privacy_policy").await? == id {
         update_option(write, "wp_page_for_privacy_policy", &Value::Int(0), None).await?;
@@ -211,22 +262,39 @@ async fn delete_one(
     delete_post_meta(write, id, TRASH_STATUS).await?;
     delete_post_meta(write, id, TRASH_TIME).await?;
     site::delete_object_terms(write, id, kind.taxonomies()).await?;
+    // The children as they were read before they move up, for their actions.
+    let mut children = Vec::new();
+    if kind.hierarchical() && actions::fired("clean_post_cache") {
+        for child in write.child_ids(id, &post.post_type).await? {
+            children.push((child, fired::get_post(write, child).await?));
+        }
+    }
     if kind.hierarchical() {
         write
             .reparent_posts(id, &post.post_type, post.parent)
             .await?;
     }
-    let revisions = write.child_ids(id, "revision").await?;
+    for revision in write.child_ids(id, "revision").await? {
+        Box::pin(delete_one(write, ctx, (revision, Kind::Revision))).await?;
+    }
     write.reparent_posts(id, "attachment", post.parent).await?;
     delete_comments(write, ctx, id).await?;
     delete_object_meta(write, Meta::Post, id).await?;
+    fired::post_action(write, "delete_post", (id, &value), &[]);
     // block_core_calendar_update_has_published_post_on_delete().
     if post.status == "publish" && kind == Kind::Post {
         hooks::update_has_published_posts(write).await?;
     }
     write.delete_post(id).await?;
+    fired::post_action(write, "deleted_post", (id, &value), &[]);
+    write.uncache_post(id);
+    fired::post_action(write, "clean_post_cache", (id, &value), &[]);
+    for (child, value) in children {
+        write.uncache_post(child);
+        fired::post_action(write, "clean_post_cache", (child, &value), &[]);
+    }
     cron::wp_clear_scheduled_hook(write, "publish_future_post", id).await?;
-    Ok(revisions)
+    Ok(())
 }
 
 /// `wp_delete_post( $id, $force )`: whether the post was deleted, or
@@ -237,17 +305,28 @@ pub async fn wp_delete_post(
     id: u64,
     force: bool,
 ) -> Result<bool> {
+    delete(write, ctx, (id, force), None).await
+}
+
+/// [`wp_delete_post`] of a post of a type `registered` describes where an
+/// extension registered it.
+pub(super) async fn delete(
+    write: &mut Write<'_>,
+    ctx: &Context,
+    (id, force): (u64, bool),
+    registered: Option<&PostType>,
+) -> Result<bool> {
     let Some(post) = write.post(id).await? else {
         return Ok(false);
     };
-    let kind = Kind::of(&post.post_type)?;
+    let kind = Kind::of_registered(&post.post_type, registered)?;
     // An attachment's files go with it: see `wp_delete_attachment()`.
     if kind == Kind::Attachment {
         return Err(Error::Unported("an attachment through wp_delete_post()"));
     }
     let to_trash = !force && ctx.constants.empty_trash_days != 0;
     if to_trash && matches!(kind, Kind::Post | Kind::Page) && post.status != "trash" {
-        return wp_trash_post(write, ctx, id).await;
+        return Box::pin(trash(write, ctx, id, None)).await;
     }
     // _wp_delete_post_menu_item() deletes the classic menu items to it.
     let menu_items = write
@@ -260,13 +339,7 @@ pub async fn wp_delete_post(
     if !menu_items.is_empty() {
         return Err(Error::Unported("a post in a classic menu"));
     }
-    // Revisions go through wp_delete_post() too, after their parent's
-    // terms and children; their order changes no row.
-    let mut queue = vec![(id, kind)];
-    while let Some((next, kind)) = queue.pop() {
-        let revisions = delete_one(write, ctx, (next, kind)).await?;
-        queue.extend(revisions.into_iter().map(|id| (id, Kind::Revision)));
-    }
+    delete_one(write, ctx, (id, kind)).await?;
     Ok(true)
 }
 

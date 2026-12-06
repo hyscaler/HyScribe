@@ -575,6 +575,7 @@ async fn every_query() -> Vec<DbError> {
             .await
             .unwrap_err(),
         db.users_meta("wp_capabilities").await.unwrap_err(),
+        db.attached_files(b"2026/11/a.jpg").await.unwrap_err(),
         db.post_authors("post").await.unwrap_err(),
         db.owns_content(1).await.unwrap_err(),
         db.posts_of_type("page").await.unwrap_err(),
@@ -1806,6 +1807,12 @@ async fn dashboard_reads() {
     );
     let caps = db.users_meta("wp_capabilities").await.unwrap();
     assert_eq!(caps, [(1, b"a:1:{s:13:\"administrator\";b:1;}".to_vec())]);
+    assert!(
+        db.attached_files(b"2026/11/a.jpg")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(db.post_authors("page").await.unwrap(), [1]);
     assert!(db.post_authors("attachment").await.unwrap().is_empty());
     assert!(db.owns_content(1).await.unwrap() && !db.owns_content(2).await.unwrap());

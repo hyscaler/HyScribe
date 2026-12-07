@@ -4,6 +4,7 @@
 //! what `hyscribe plugin install` unpacks there, and what the Plugins
 //! screen lists, activates and deactivates.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
@@ -19,6 +20,10 @@ use crate::{Host, Package, faults};
 /// The manifest as the administrator approved it at activation, beside
 /// the installed one; a package cannot hold a file of this name.
 pub const APPROVED: &str = "approved.ext.toml";
+
+/// The file of `plugins/` an install holds locked while it checks the other
+/// plugins and swaps its own in; no slug, so never a plugin.
+pub const LOCK: &str = ".install.lock";
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -53,11 +58,60 @@ pub fn list(plugins: &Path) -> Vec<Installed> {
         .collect()
 }
 
-/// The installed plugin whose `replaces` is `file`, `<id>/<file>.php`.
+/// The installed plugin whose `replaces` is `file`, in whatever folder;
+/// none when two claim it, which an install never lets happen.
 pub fn find(plugins: &Path, file: &str) -> Option<Installed> {
-    let (id, _) = file.split_once('/')?;
-    let found = read(plugins, id, Kind::Plugin);
-    found.filter(|installed| installed.manifest.replaces.as_deref() == Some(file))
+    let mut claiming = list(plugins)
+        .into_iter()
+        .filter(|installed| installed.manifest.replaces.as_deref() == Some(file));
+    let found = claiming.next();
+    found.filter(|_| claiming.next().is_none())
+}
+
+/// Each plugin file one installed plugin alone claims, with its id.
+pub(crate) fn claims(plugins: &Path) -> BTreeMap<String, String> {
+    let mut claims = BTreeMap::new();
+    let mut twice = Vec::new();
+    for installed in list(plugins) {
+        let file = installed.manifest.replaces.unwrap_or_default();
+        if claims.insert(file.clone(), installed.manifest.id).is_some() {
+            twice.push(file);
+        }
+    }
+    for file in twice {
+        claims.remove(&file);
+    }
+    claims
+}
+
+/// Why `manifest` cannot be installed beside `other`, another plugin: a
+/// folder of `/wp-content/plugins/` is one plugin's, as its id or as the
+/// folder of its `replaces`, so no two stand in for one plugin file or
+/// share a folder's URLs.
+fn claimed(manifest: &Manifest, other: &Manifest) -> Option<String> {
+    let folder = |manifest: &Manifest| {
+        let replaces = manifest.replaces.as_deref().unwrap_or_default();
+        manifest::replaced_folder(replaces)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let (mine, theirs) = (folder(manifest), folder(other));
+    let (id, file) = (&other.id, other.replaces.as_deref().unwrap_or_default());
+    if mine == theirs {
+        Some(format!(
+            "{id} already stands in for {file}, a plugin file of the folder {mine}/; delete it first"
+        ))
+    } else if mine == *id {
+        Some(format!(
+            "its replaces is in {mine}/, the folder of the installed plugin {id}; delete it first"
+        ))
+    } else if theirs == manifest.id {
+        Some(format!(
+            "its id is the folder of {file}, which the installed plugin {id} stands in for; delete it first"
+        ))
+    } else {
+        None
+    }
 }
 
 /// The theme `stylesheet` installed in `themes/<stylesheet>/`; a child
@@ -197,23 +251,38 @@ pub fn install(
     if manifest.kind != Kind::Plugin {
         return Err("not a plugin package".into());
     }
+    if let Some(claim) = claim {
+        let signed = (&claim.id, &claim.version, &claim.sdk);
+        if signed != (&manifest.id, &manifest.version, &manifest.sdk) {
+            let (id, version, sdk) = signed;
+            return Err(format!("its signature is for {id} {version} of SDK {sdk}"));
+        }
+    }
+    let cannot = |e: std::io::Error| format!("cannot install into {}: {e}", plugins.display());
+    fs::create_dir_all(plugins).map_err(cannot)?;
+    // Held until the package is swapped in, so the plugins checked against
+    // are those it is installed beside: no two installs claim one folder or
+    // own one table.
+    let _lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(plugins.join(LOCK))
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(cannot)?;
     let others = list(plugins)
         .into_iter()
         .filter(|other| other.manifest.id != manifest.id);
     for other in others {
+        if let Some(why) = claimed(manifest, &other.manifest) {
+            return Err(why);
+        }
         let tables = &manifest.grants.database;
         if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
             return Err(format!(
                 "{name} is already {}'s own table",
                 other.manifest.id
             ));
-        }
-    }
-    if let Some(claim) = claim {
-        let signed = (&claim.id, &claim.version, &claim.sdk);
-        if signed != (&manifest.id, &manifest.version, &manifest.sdk) {
-            let (id, version, sdk) = signed;
-            return Err(format!("its signature is for {id} {version} of SDK {sdk}"));
         }
     }
     let id = manifest.id.as_str();
@@ -227,8 +296,6 @@ pub fn install(
         limits: manifest.limits,
         folder: &staging,
     };
-    let cannot = |e: std::io::Error| format!("cannot install into {}: {e}", plugins.display());
-    fs::create_dir_all(plugins).map_err(cannot)?;
     let loaded = Host::new().and_then(|host| host.load(package));
     loaded.map_err(|fault| format!("the component does not load: {fault:?}"))?;
     let kept = packages.join(format!("{id}-{}.hyx", manifest.version));
@@ -278,11 +345,36 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
         .and_then(|()| gone(fs::remove_dir_all(&old)))
 }
 
+/// Whether `active`, the files `active_plugins` names, holds a file of the
+/// plugin `id`'s folders: its own, and the folder of each `replaces` it has
+/// had, in its manifest and in the copy its activation approved, in its
+/// folder or in one a crash left aside. An update to another `replaces`
+/// leaves the approved file active, where the Plugins screen finds no
+/// plugin for it.
+pub fn names_plugin(plugins: &Path, id: &str, active: &[String]) -> bool {
+    let places = [plugins.join(id), plugins.join(format!(".{id}.deleting"))];
+    let manifests = places
+        .iter()
+        .flat_map(|folder| [manifest::FILE, APPROVED].map(|name| manifest_in(folder, name)));
+    let replaced: Vec<String> = manifests.flatten().filter_map(|m| m.replaces).collect();
+    let mut folders: Vec<&str> = replaced
+        .iter()
+        .filter_map(|file| manifest::replaced_folder(file))
+        .collect();
+    folders.push(id);
+    let in_folders = |file: &String| {
+        let folder = file.split_once('/').map(|(folder, _)| folder);
+        folder.is_some_and(|folder| folders.contains(&folder))
+    };
+    active.iter().any(in_folders)
+}
+
 /// `hyscribe plugin delete`: removes `plugins/<id>/` and the plugin's kept
-/// packages, unless `active` (asked only of an installed plugin) lists one
-/// of its files. The folder is renamed aside, then removed, so a crash
-/// leaves no plugin that loads; a symlink in its place, or in `packages/`,
-/// is removed itself, and nothing is followed out of the folders. A failure
+/// packages, unless `active` (asked only of an installed plugin) names a
+/// file of its folders ([`names_plugin`]). The folder is renamed aside, then
+/// removed, so a crash leaves no plugin that loads; a symlink in its
+/// place, or in `packages/`, is removed itself, and nothing is followed out
+/// of the folders. A failure
 /// is reported once the rest is done, and running the command again
 /// finishes the removal. It answers the file names of the packages removed;
 /// each package's signature beside it goes with it.
@@ -303,8 +395,7 @@ pub fn delete(
     if !(present(&folder) || present(&aside) || !owned.is_empty()) {
         return Err(format!("{id} is not installed"));
     }
-    let prefix = format!("{id}/");
-    if active()?.iter().any(|file| file.starts_with(&prefix)) {
+    if names_plugin(plugins, id, &active()?) {
         return Err(format!(
             "{id} is active: deactivate it from the Plugins screen first; nothing was changed"
         ));

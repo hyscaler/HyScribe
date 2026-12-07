@@ -20,6 +20,16 @@ fn package(manifest: &str) -> Vec<u8> {
     ])
 }
 
+/// The names in `folder`, sorted.
+fn entries(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
 fn folders(dir: &Path) -> (PathBuf, PathBuf) {
     (dir.join("plugins"), dir.join("packages"))
 }
@@ -67,11 +77,7 @@ fn installs_lists_and_approves() {
     revoke(&updated).unwrap();
     revoke(&updated).unwrap();
     assert!(!folder.join(APPROVED).exists());
-    let leftovers: Vec<_> = fs::read_dir(&plugins)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(leftovers, ["hyscribe-test"]);
+    assert_eq!(entries(&plugins), [LOCK, "hyscribe-test"]);
 }
 
 #[test]
@@ -137,16 +143,16 @@ fn refuses_and_changes_nothing() {
         let error = install((&plugins, &packages), &bytes, Vouch::Unsigned).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
-    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 0);
+    assert_eq!(entries(&plugins), [LOCK]);
     assert!(!packages.exists());
-    fs::remove_dir(&plugins).unwrap();
+    fs::remove_dir_all(&plugins).unwrap();
     // A packages folder that is a file, then a plugins folder that is one.
     fs::write(&packages, "").unwrap();
     let error = install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap_err();
     assert!(error.contains("cannot install into"), "{error}");
-    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 0);
+    assert_eq!(entries(&plugins), [LOCK]);
     fs::remove_file(&packages).unwrap();
-    fs::remove_dir(&plugins).unwrap();
+    fs::remove_dir_all(&plugins).unwrap();
     fs::write(&plugins, "").unwrap();
     let error = install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap_err();
     assert!(error.contains("cannot install into"), "{error}");
@@ -472,4 +478,293 @@ fn refuses_a_plugin_owning_anothers_table() {
     install((&plugins, &packages), &package(&unowned), Vouch::Unsigned).unwrap();
     // Its own update clashes with nothing.
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+}
+
+/// The test extension as a port renamed `id`, standing in for `file`.
+fn renamed(id: &str, file: &str) -> String {
+    MANIFEST
+        .replace("id = \"hyscribe-test\"", &format!("id = \"{id}\""))
+        .replace(
+            "\"hyscribe-test/hyscribe-test.php\"",
+            &format!("\"{file}\""),
+        )
+        .replace(
+            "own = [\"ext_log\"]",
+            &format!(
+                "own = [\"{}_log\"]",
+                id.replace("hyscribe-", "").replace('-', "_")
+            ),
+        )
+}
+
+const CF7: &str = "contact-form-7/wp-contact-form-7.php";
+
+/// A port renamed for HyScribe stands in for the original plugin's file,
+/// found by it in its own folder; a file two folders claim is neither's.
+#[test]
+fn finds_a_renamed_port_by_its_plugin_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let port = renamed("hyscribe-forms", CF7);
+    install((&plugins, &packages), &package(&port), Vouch::Unsigned).unwrap();
+    let found = find(&plugins, CF7).unwrap();
+    assert_eq!(found.manifest.id, "hyscribe-forms");
+    assert_eq!(found.folder, plugins.join("hyscribe-forms"));
+    assert_eq!(find(&plugins, "hyscribe-forms/wp-contact-form-7.php"), None);
+    assert_eq!(find(&plugins, "contact-form-7/other.php"), None);
+    let claimed = claims(&plugins);
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed.get(CF7).map(String::as_str), Some("hyscribe-forms"));
+    // Two folders placed by hand claiming one file: neither is found.
+    let twin = plugins.join("twin");
+    fs::create_dir(&twin).unwrap();
+    fs::write(twin.join(manifest::FILE), renamed("twin", CF7)).unwrap();
+    assert_eq!(list(&plugins).len(), 2);
+    assert_eq!(find(&plugins, CF7), None);
+    assert!(claims(&plugins).is_empty());
+}
+
+/// A folder of `/wp-content/plugins/` is one installed plugin's, as its id
+/// or as the folder of its `replaces`: a second claim is refused with the
+/// plugin that holds it, and changes nothing; its own update is no claim.
+#[test]
+fn refuses_a_second_claim_on_a_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    install(
+        to,
+        &package(&renamed("hyscribe-forms", CF7)),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    install(to, &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let refusals = [
+        (
+            renamed("other", CF7),
+            format!(
+                "hyscribe-forms already stands in for {CF7}, a plugin file of the folder contact-form-7/; delete it first"
+            ),
+        ),
+        (
+            renamed("other", "contact-form-7/other.php"),
+            format!(
+                "hyscribe-forms already stands in for {CF7}, a plugin file of the folder contact-form-7/; delete it first"
+            ),
+        ),
+        (
+            renamed("contact-form-7", "contact-form-7-port/contact-form-7.php"),
+            format!(
+                "its id is the folder of {CF7}, which the installed plugin hyscribe-forms stands in for; delete it first"
+            ),
+        ),
+    ];
+    for (manifest, why) in refusals {
+        let refused = install(to, &package(&manifest), Vouch::Unsigned);
+        assert_eq!(refused, Err(why));
+    }
+    assert_eq!(entries(&plugins), [LOCK, "hyscribe-forms", "hyscribe-test"]);
+    // The folder of an installed plugin's id, the test extension's: a
+    // manifest may name `hyscribe-test/` only as its own id, so one of
+    // another installed plugin, `plain`, stands for it here.
+    install(
+        to,
+        &package(&renamed("plain", "plain/plain.php")),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    let refused = install(
+        to,
+        &package(&renamed("other", "plain/x.php")),
+        Vouch::Unsigned,
+    );
+    assert_eq!(
+        refused,
+        Err("plain already stands in for plain/plain.php, a plugin file of the folder plain/; delete it first".into())
+    );
+    fs::remove_dir_all(plugins.join("plain")).unwrap();
+    install(
+        to,
+        &package(&renamed("plain", "elsewhere/plain.php")),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    let refused = install(
+        to,
+        &package(&renamed("other", "plain/x.php")),
+        Vouch::Unsigned,
+    );
+    assert_eq!(
+        refused,
+        Err(
+            "its replaces is in plain/, the folder of the installed plugin plain; delete it first"
+                .into()
+        )
+    );
+    // Its own update, to another file, is no claim on its folder.
+    install(
+        to,
+        &package(&renamed("hyscribe-forms", "contact-form-7/cf7.php")),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    assert_eq!(
+        find(&plugins, "contact-form-7/cf7.php")
+            .unwrap()
+            .manifest
+            .id,
+        "hyscribe-forms"
+    );
+}
+
+/// An update to another plugin file asks for approval again: the file is
+/// what activation approved, as `plugin_file` among the grants.
+#[test]
+fn an_update_to_another_file_needs_approving() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    install(
+        to,
+        &package(&renamed("hyscribe-forms", CF7)),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    approve(&find(&plugins, CF7).unwrap()).unwrap();
+    assert!(find(&plugins, CF7).unwrap().approved);
+    let elsewhere = "akismet/akismet.php";
+    install(
+        to,
+        &package(&renamed("hyscribe-forms", elsewhere)),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    assert_eq!(find(&plugins, CF7), None);
+    assert!(!find(&plugins, elsewhere).unwrap().approved);
+}
+
+/// `plugin delete` refuses a renamed port while `active_plugins` names its
+/// file, from its folder or the one a crash left aside; a file of a folder
+/// named as its id is another plugin's.
+#[test]
+fn refuses_a_renamed_port_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    install(
+        to,
+        &package(&renamed("hyscribe-forms", CF7)),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    let active = || Ok(vec!["hello.php".to_string(), CF7.to_string()]);
+    let error = delete(to, "hyscribe-forms", &active).unwrap_err();
+    assert_eq!(
+        error,
+        "hyscribe-forms is active: deactivate it from the Plugins screen first; nothing was changed"
+    );
+    assert!(plugins.join("hyscribe-forms").is_dir());
+    let aside = plugins.join(".hyscribe-forms.deleting");
+    fs::rename(plugins.join("hyscribe-forms"), &aside).unwrap();
+    assert!(delete(to, "hyscribe-forms", &active).is_err());
+    assert!(aside.is_dir());
+    let other = || Ok(vec!["hyscribe/hyscribe-forms.php".to_string()]);
+    assert_eq!(
+        delete(to, "hyscribe-forms", &other).unwrap(),
+        ["hyscribe-forms-0.1.0.hyx"]
+    );
+    assert_eq!(entries(&plugins), [LOCK]);
+}
+
+/// An update to another `replaces` leaves the file its activation approved
+/// in `active_plugins`, where the Plugins screen no longer finds it: delete
+/// still refuses while `active_plugins` names a file of the folder of any
+/// `replaces` the plugin has had (its manifest, its approved copy, either
+/// left aside) or of its own id.
+#[test]
+fn refuses_while_any_file_of_its_folders_is_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let to = (plugins.as_path(), packages.as_path());
+    install(
+        to,
+        &package(&renamed("hyscribe-forms", CF7)),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    approve(&find(&plugins, CF7).unwrap()).unwrap();
+    let moved = renamed("hyscribe-forms", "akismet/akismet.php");
+    install(to, &package(&moved), Vouch::Unsigned).unwrap();
+    let refused = |active: &'static str| {
+        let named = move || Ok(vec![active.to_string()]);
+        delete(to, "hyscribe-forms", &named).is_err()
+    };
+    for active in [
+        CF7,
+        "contact-form-7/other.php",
+        "akismet/akismet.php",
+        "akismet/other.php",
+        "hyscribe-forms/hyscribe-forms.php",
+    ] {
+        assert!(refused(active), "{active}");
+    }
+    // The approved copy alone, left aside by a crash, still counts.
+    fs::remove_file(plugins.join("hyscribe-forms").join(manifest::FILE)).unwrap();
+    let aside = plugins.join(".hyscribe-forms.deleting");
+    fs::rename(plugins.join("hyscribe-forms"), &aside).unwrap();
+    assert!(refused("contact-form-7/other.php"));
+    assert!(aside.is_dir());
+    for idle in ["other/x.php", "hello.php", "contact-form-7-more/x.php"] {
+        assert!(
+            !names_plugin(&plugins, "hyscribe-forms", &[idle.to_string()]),
+            "{idle}"
+        );
+    }
+    assert!(!refused("other/x.php"));
+    assert!(!aside.exists());
+}
+
+/// One install at a time checks the other plugins and swaps its own in:
+/// one waits while another holds the lock, then refuses a claim the first
+/// made meanwhile.
+#[test]
+fn installs_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    fs::create_dir_all(&plugins).unwrap();
+    let held = fs::File::create(plugins.join(LOCK)).unwrap();
+    held.lock().unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let waiting = {
+        let (plugins, packages) = (plugins.clone(), packages.clone());
+        std::thread::spawn(move || {
+            let port = package(&renamed("other", CF7));
+            let installed = install((&plugins, &packages), &port, Vouch::Unsigned);
+            done.send(()).unwrap();
+            installed
+        })
+    };
+    let wait = std::time::Duration::from_millis(500);
+    assert!(
+        finished.recv_timeout(wait).is_err(),
+        "installed while locked"
+    );
+    // What another install made while it held the lock.
+    let first = plugins.join("hyscribe-forms");
+    fs::create_dir(&first).unwrap();
+    fs::write(first.join(manifest::FILE), renamed("hyscribe-forms", CF7)).unwrap();
+    held.unlock().unwrap();
+    let refused = waiting.join().unwrap().unwrap_err();
+    assert!(
+        refused.starts_with("hyscribe-forms already stands in for"),
+        "{refused}"
+    );
+    assert!(!plugins.join("other").exists());
+    // A lock that cannot be taken installs nothing.
+    fs::remove_file(plugins.join(LOCK)).unwrap();
+    fs::create_dir(plugins.join(LOCK)).unwrap();
+    let port = package(&renamed("other", "other/other.php"));
+    let error = install((&plugins, &packages), &port, Vouch::Unsigned).unwrap_err();
+    assert!(error.starts_with("cannot install into"), "{error}");
+    assert!(!plugins.join("other").exists());
 }

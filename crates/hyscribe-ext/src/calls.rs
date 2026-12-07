@@ -1990,6 +1990,9 @@ fn context_get(state: &State, name: String, args: Vec<Lifted>) -> Result<Value, 
 /// `plugin_basename( __FILE__ )` and `plugin_dir_path( __FILE__ )` of the
 /// plugin's own main file: no other plugin's can be named. The path is the
 /// package's folder as the site serves it, as a component reads no files.
+/// The basename is the file `active_plugins` names; the URLs are of the
+/// package's own folder, `<id>/`, where a renamed port's files are served
+/// rather than the original plugin's folder (owner, 2026-12-06).
 fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, SdkError> {
     let file = state.grants.plugin_file.clone();
     let file = file.ok_or(SdkError::Invalid(format!(
@@ -2006,7 +2009,9 @@ fn own_package(state: &State, name: &str, args: Vec<Value>) -> Result<Value, Sdk
         }
         _ => return Err(SdkError::Invalid(format!("{name} takes its path only"))),
     };
-    let call = ContextCall::Get(name.into(), vec![path, Value::String(file.into_bytes())]);
+    let main = file.rsplit('/').next().unwrap_or_default();
+    let own = format!("{}/{main}", state.slug).into_bytes();
+    let call = ContextCall::Get(name.into(), vec![path, Value::String(own)]);
     state.site()?.context(&call, &no_posts).map_err(failed)
 }
 

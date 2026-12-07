@@ -7,7 +7,15 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load
 - A database account per extension (ADR 0025 amendment, `DB_EXTENSION_USERS`): each active extension with a `[database]` grant runs its statements outside actions as an account of its own, granted its tables alone, where the main database user may make accounts
 - Seen by users: the toolbar on a classic theme's pages, the comment form's hooks and the comment edit links as PHP prints them, the Site Health Ajax checks and the attachment edit lock, `GET /wp/v2/themes` listing every installed theme, a relative `redirect_to` at login, upload names that are not UTF-8, and fragmented, compressed and iPhone MP4 and QuickTime uploads
+- A port renamed for HyScribe may stand in for another plugin's file: `replaces` may name another folder than the id (`<folder>/<file>.php`), and each folder of `/wp-content/plugins/` belongs to one installed plugin
 - Extension packages are published separately, from the HyScribe-Extensions repository
+
+## 2026-12-06: Renamed ports keep the original plugin's file
+
+- A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)
+- Each folder of `/wp-content/plugins/` belongs to one installed plugin, as its id or its `replaces` folder: an install that would share one is refused, naming the plugin that holds it, and a plugin file two folders claim runs neither; a `replaces` folder beginning with `hyscribe` is only that extension's own
+- The extension for a plugin file is found by its `replaces` in any folder, and `hyscribe plugin delete` refuses a plugin while `active_plugins` names a file in its id's folder or in the folder of any `replaces` it has had, where it looked only at its id's folder
+- A renamed port's URLs live under its own folder, `/wp-content/plugins/<id>/`; URLs stored under the original plugin's folder are not served by it (owner decision). Installs take a lock so two at once cannot both pass the checks, and a loading fault is reported under the extension's id
 
 ## 2026-12-05: hyscribe-sdk documentation brought up to date
 

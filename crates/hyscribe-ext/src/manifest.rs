@@ -57,7 +57,9 @@ pub struct Manifest {
     pub version: String,
     /// `sdk`: the SDK version the component was built against.
     pub sdk: String,
-    /// `replaces`: the plugin file `active_plugins` names, `<id>/<file>.php`.
+    /// `replaces`: the plugin file `active_plugins` names,
+    /// `<folder>/<file>.php` in the original plugin's folder, which for a
+    /// renamed port is not its `id`.
     pub replaces: Option<String>,
     /// `replaces_versions`: the original's versions it stands in for.
     pub replaces_versions: Option<String>,
@@ -210,22 +212,27 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// The checks across keys: a plugin names the file it stands in for in
-    /// its own folder, a port is not under GPL-2.0-only (ADR 0004), and the
-    /// grants pass [`Grants::check`].
+    /// The checks across keys: a plugin names the file it stands in for, in
+    /// a folder of HyScribe's own only when it is its own; a port is not
+    /// under GPL-2.0-only (ADR 0004), and the grants pass
+    /// [`Grants::check`]. Which installed extension holds a folder is
+    /// checked at install, among them all.
     fn check(&self) -> Result<(), String> {
-        let file = self.replaces.as_deref().map(|replaces| {
-            let name = replaces.strip_prefix(&self.id)?.strip_prefix('/')?;
-            let stem = name.strip_suffix(".php")?;
-            slug(stem).then_some(())
-        });
-        match (self.kind, file) {
-            (Kind::Plugin, Some(Some(()))) | (Kind::Theme, None) => {}
+        let folder = self.replaces.as_deref().map(replaced_folder);
+        match (self.kind, folder) {
+            (Kind::Plugin, Some(Some(folder))) => {
+                if folder.starts_with("hyscribe") && folder != self.id {
+                    return Err(format!(
+                        "[extension] replaces names {folder}/, a folder of HyScribe's own: only the extension {folder} may"
+                    ));
+                }
+            }
+            (Kind::Theme, None) => {}
             (Kind::Plugin, _) => {
-                return Err(format!(
-                    "[extension] replaces must be the plugin file {}/<file>.php",
-                    self.id
-                ));
+                return Err(
+                    "[extension] replaces must be a plugin file <folder>/<file>.php, both slugs"
+                        .into(),
+                );
             }
             (Kind::Theme, Some(_)) => return Err("a theme replaces no plugin file".into()),
         }
@@ -273,6 +280,14 @@ impl Manifest {
 pub fn since(sdk: &str, version: &str) -> bool {
     let at = |v: &str| SDK.iter().position(|known| *known == v);
     at(sdk) >= at(version)
+}
+
+/// The folder of a plugin file `<folder>/<file>.php`, both parts slugs;
+/// none for anything else.
+pub fn replaced_folder(file: &str) -> Option<&str> {
+    let (folder, name) = file.split_once('/')?;
+    let stem = name.strip_suffix(".php")?;
+    (slug(folder) && slug(stem)).then_some(folder)
 }
 
 /// A WordPress slug as HyScribe names a folder after it.

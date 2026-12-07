@@ -428,11 +428,8 @@ fn delete_plugin(
     let active = || configured(home, env).and_then(|config| active_plugins(&config));
     if let Some(found) = installed.as_ref().filter(schema) {
         let config = configured(home, env)?;
-        let prefix = format!("{id}/");
-        if active_plugins(&config)?
-            .iter()
-            .any(|file| file.starts_with(&prefix))
-        {
+        let named = active_plugins(&config)?;
+        if hyscribe_ext::installed::names_plugin(&folders.0, id, &named) {
             return Err(format!(
                 "{id} is active: deactivate it from the Plugins screen first; nothing was changed"
             ));

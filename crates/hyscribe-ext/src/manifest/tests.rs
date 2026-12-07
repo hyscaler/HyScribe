@@ -237,18 +237,47 @@ fn refuses_what_the_format_does_not_allow() {
 }
 
 #[test]
-fn a_plugin_replaces_a_file_in_its_own_folder() {
+fn a_plugin_replaces_a_plugin_file() {
     let without = plugin("").replace("replaces = \"demo/demo.php\"\n", "");
     for text in [
         without.clone(),
-        plugin("").replace("demo/demo.php", "other/demo.php"),
         plugin("").replace("demo/demo.php", "demo/demo.inc"),
         plugin("").replace("demo/demo.php", "demo/sub/demo.php"),
         plugin("").replace("demo/demo.php", "demo-demo.php"),
         plugin("").replace("demo/demo.php", "demo/.php"),
+        plugin("").replace("demo/demo.php", "/demo.php"),
+        plugin("").replace("demo/demo.php", "../demo/demo.php"),
+        plugin("").replace("demo/demo.php", "Other/demo.php"),
+        plugin("").replace("demo/demo.php", "other/Demo.php"),
+        plugin("").replace("demo/demo.php", "other\\\\demo.php"),
     ] {
-        assert!(refused(&text).contains("replaces must be the plugin file demo/<file>.php"));
+        assert!(
+            refused(&text).contains("replaces must be a plugin file <folder>/<file>.php"),
+            "{text}"
+        );
     }
+    // A renamed port keeps the original plugin's file (owner, 2026-12-06).
+    let renamed = plugin("").replace("demo/demo.php", "contact-form-7/wp-contact-form-7.php");
+    let manifest = Manifest::parse(renamed.as_bytes()).unwrap();
+    let file = Some("contact-form-7/wp-contact-form-7.php");
+    assert_eq!(manifest.replaces.as_deref(), file);
+    assert_eq!(manifest.grants.plugin_file.as_deref(), file);
+    // HyScribe's own folders are its own extensions' only.
+    for folder in ["hyscribe", "hyscribe-test", "hyscribe_x"] {
+        let text = plugin("").replace("demo/demo.php", &format!("{folder}/demo.php"));
+        assert_eq!(
+            refused(&text),
+            format!(
+                "[extension] replaces names {folder}/, a folder of HyScribe's own: only the extension {folder} may"
+            )
+        );
+    }
+    let own = plugin("")
+        .replace("id = \"demo\"", "id = \"hyscribe-demo\"")
+        .replace("demo/demo.php", "hyscribe-demo/demo.php");
+    assert!(Manifest::parse(own.as_bytes()).is_ok());
+    let other = plugin("").replace("demo/demo.php", "hyscrib/demo.php");
+    assert!(Manifest::parse(other.as_bytes()).is_ok());
     for license in ["GPL-2.0-only", "GPL-2.0"] {
         let text = plugin("").replace("GPL-2.0-or-later", license);
         assert!(refused(&text).contains("ADR 0004"), "{license}");

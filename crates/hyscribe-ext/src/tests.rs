@@ -1417,7 +1417,7 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
 
 /// The basics route's current user and plugin URLs reach the site as the
 /// manifest grants them: the profile and login grants with the user, the
-/// plugin's own main file with each plugin path.
+/// plugin's main file in its own folder with each plugin path.
 #[test]
 fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
     let user = |profile: bool, login: bool| {
@@ -1440,7 +1440,8 @@ fn the_basics_route_asks_the_site_with_the_grants() -> Result<(), Fault> {
     };
     logins_only.database.read.remove("users");
     assert!(users(logins_only)?.contains(&user(false, false)));
-    let file = Value::String(b"hyscribe-test/hyscribe-test.php".to_vec());
+    // The package's own folder, `ext`, not the folder of its `replaces`.
+    let file = Value::String(b"ext/hyscribe-test.php".to_vec());
     let plugin = |name: &str, path: &str| {
         let args = vec![Value::String(path.as_bytes().to_vec()), file.clone()];
         format!("context {:?}", ContextCall::Get(name.into(), args))

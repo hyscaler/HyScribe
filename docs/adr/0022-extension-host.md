@@ -460,3 +460,25 @@ The WordPress functions the most installed plugins call most, which a port could
 ### Tests
 
 - PHP's answers of the plugin the test extension stands in for: its REST route `ext/v1/basics/<group>` and its Ajax actions for a visitor and each role logged in as its own user (`reference/rest/extension.list`), its admin hooks (`reference/plugins/golden.sh`, `x28admin`), its asset helpers (`x25scripts`), its user meta writes (`reference/writes/golden.sh admin-plugins-activate-usermeta`) and the helpers (`reference/sdk/helpers-golden.php`)
+
+## Amendment: `replaces` names the original plugin's folder (2026-12-06)
+
+Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is HyScribe's own, `hyscribe-<function>`, while `active_plugins` must keep naming the original plugin's file so a site switches over and back unchanged. The 11.3 rule above, `replaces` as `<id>/<file>.php`, refused every renamed port.
+
+### Decision
+
+- `replaces` is `<folder>/<file>.php`, both parts slugs, the folder free. The id still names `plugins/<id>/`, the kept packages, the database account (ADR 0025) and the update checks (ADR 0024), which key on the id alone
+- **URLs under the id (owner, 2026-12-06).** A renamed port's public files are served from its own folder, `/wp-content/plugins/<id>/`: `plugins_url()` and `plugin_dir_url()` build from the id, as `plugin_dir_path()` and the registered scripts and styles do, and `plugin_basename()` stays the `replaces` file. URLs stored in content under the original plugin's folder are not served by the port; EXTENSIONS.md's mapping of the original folder's URLs holds only where the id is that folder
+- **One install at a time.** An install holds `plugins/.install.lock`, an exclusive file lock, from its checks of the other plugins (the folder claims below and ADR 0025's own tables) until its package is swapped in, so two installs at once cannot both pass them
+- **One folder, one plugin.** A folder of `/wp-content/plugins/` belongs to one installed plugin, as its id or as the folder of its `replaces`. `hyscribe plugin install` (by file or by name) refuses a package whose `replaces` shares a folder with another installed plugin's, whose `replaces` is in the folder of another's id, or whose id is the folder of another's `replaces`, with the plugin that holds it; nothing is changed. So no two extensions stand in for one plugin file, and the folder's URLs stay one plugin's
+- **Found by file, never by folder.** The extension standing in for a plugin file was read from `plugins/<folder of the file>/`; it is now the one installed plugin whose `replaces` is that file, in whatever folder, and none when two folders placed by hand claim it. The runtime keeps the claims and reads them again when the plugins folder changes (an install or a deletion renames a folder in it); an extension's version is still its own folder's files
+- **Delete knows it is active.** `hyscribe plugin delete <id>` refused while `active_plugins` named a file in `<id>/`; it now refuses, before its `uninstall` runs, while it names any file in `<id>/` or in the folder of any `replaces` the plugin has had: its manifest's and the approved copy's, in its folder or in the one a crash left aside. An update to another `replaces` leaves the approved file active, where the Plugins screen finds no plugin to deactivate; without this a renamed port could have been uninstalled and deleted while active
+- **HyScribe's folders (owner, 2026-12-06).** A `replaces` folder beginning with `hyscribe` is refused unless it is the extension's own id, so no other extension claims the file of a HyScribe port
+- A fault met loading an extension is reported under its id, not the folder of its plugin file
+- An update that changes `replaces` needs approving again, as `plugin_file` is among the grants an approval compares
+
+### Tests
+
+- `hyscribe-ext`: the manifest's rule and refusals, a renamed port installed, found and approved by its file, the install refusals of each kind and an update of its own, two folders claiming one file, an update to another file unapproved, delete refused while the port's file is active; the runtime running a renamed port for its file, upgrading it, seeing one installed while it runs, and stopping when a second folder claims the file
+- `hyscribe-ext`: an install waiting on another's lock, then refusing the claim the other made; delete refused for any file of the plugin's folders after an update to another file; a fault reported by id; `plugins_url` asked with the package's own folder
+- `hyscribe`: `plugin delete` of a renamed port refused while `active_plugins` names its file, and after an update to another file while the approved one is active, over the fixture database

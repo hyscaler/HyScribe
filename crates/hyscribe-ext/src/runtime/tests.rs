@@ -470,7 +470,7 @@ fn upgrades_wait_until_their_version_ran() {
     let (pending, reports) = runtime.upgrades(&listed);
     assert!(pending.is_empty());
     let why = format!("{} does not read", folder.join(UPGRADED).display());
-    assert_eq!(reports, [loading(FILE, Fault::Refused(why))]);
+    assert_eq!(reports, [loading("hyscribe-test", Fault::Refused(why))]);
     assert_eq!(runtime.upgrades(&listed), (Vec::new(), Vec::new()));
 }
 
@@ -498,4 +498,55 @@ fn uninstalling_loads_the_extension_alone() {
     let request = runtime.uninstalling(&found, site()).unwrap();
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.uninstall(0), Ok(()));
+}
+
+/// A port renamed for HyScribe runs for the original plugin's file in
+/// `active_plugins`, from its own folder, and upgrades by it; one installed
+/// while the runtime runs is seen, as installing renames a folder into the
+/// plugins folder, and a second folder claiming the file stops both.
+#[test]
+fn runs_a_renamed_port_for_its_plugin_file() {
+    const CF7: &str = "contact-form-7/wp-contact-form-7.php";
+    let (dir, _, runtime) = installed();
+    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let port = |id: &str| {
+        manifest
+            .replace("id = \"hyscribe-test\"", &format!("id = \"{id}\""))
+            .replace("\"hyscribe-test/hyscribe-test.php\"", &format!("\"{CF7}\""))
+    };
+    let listed = files(&[CF7]);
+    assert!(runtime.request(&listed, None, site()).0.is_none());
+    assert!(runtime.upgrades(&listed).0.is_empty());
+    let staging = dir.path().join(".hyscribe-forms.new");
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(staging.join(manifest::FILE), port("hyscribe-forms")).unwrap();
+    std::fs::write(staging.join(COMPONENT), component()).unwrap();
+    let folder = dir.path().join("hyscribe-forms");
+    std::fs::rename(&staging, &folder).unwrap();
+    installed::approve(&installed::find(runtime.plugins(), CF7).unwrap()).unwrap();
+    let request = runtime.request(&listed, None, site()).0.unwrap();
+    assert_eq!(request.index("hyscribe-forms"), Some(0));
+    assert_eq!(request.index("hyscribe-test"), None);
+    // The test extension's own file is not the port's.
+    assert!(runtime.request(&files(&[FILE]), None, site()).0.is_none());
+    let (pending, _) = runtime.upgrades(&listed);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].installed.folder, folder);
+    installed::mark_upgraded(&folder, "0.1.0").unwrap();
+    assert!(runtime.upgrades(&listed).0.is_empty());
+    // A fault is reported by its id, not by the folder of its file.
+    std::fs::write(folder.join(UPGRADED), "x").unwrap();
+    let (_, reports) = runtime.upgrades(&listed);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].extension, "hyscribe-forms");
+    std::fs::write(folder.join(COMPONENT), b"not wasm").unwrap();
+    let (request, reports) = runtime.request(&listed, None, site());
+    assert!(request.is_none());
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].extension, "hyscribe-forms");
+    let twin = dir.path().join("twin");
+    std::fs::create_dir(&twin).unwrap();
+    std::fs::write(twin.join(manifest::FILE), port("twin")).unwrap();
+    assert!(runtime.request(&listed, None, site()).0.is_none());
+    assert!(runtime.upgrades(&listed).0.is_empty());
 }

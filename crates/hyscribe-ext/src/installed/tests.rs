@@ -760,4 +760,11 @@ fn installs_one_at_a_time() {
         "{refused}"
     );
     assert!(!plugins.join("other").exists());
+    // A lock that cannot be taken installs nothing.
+    fs::remove_file(plugins.join(LOCK)).unwrap();
+    fs::create_dir(plugins.join(LOCK)).unwrap();
+    let port = package(&renamed("other", "other/other.php"));
+    let error = install((&plugins, &packages), &port, Vouch::Unsigned).unwrap_err();
+    assert!(error.starts_with("cannot install into"), "{error}");
+    assert!(!plugins.join("other").exists());
 }

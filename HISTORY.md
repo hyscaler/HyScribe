@@ -6,7 +6,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)
 - Each folder of `/wp-content/plugins/` belongs to one installed plugin, as its id or its `replaces` folder: an install that would share one is refused, naming the plugin that holds it, and a plugin file two folders claim runs neither; a `replaces` folder beginning with `hyscribe` is only that extension's own
-- The extension for a plugin file is found by its `replaces` in any folder, and `hyscribe plugin delete` refuses a plugin while `active_plugins` names its `replaces`, where it looked only for files in the folder of its id
+- The extension for a plugin file is found by its `replaces` in any folder, and `hyscribe plugin delete` refuses a plugin while `active_plugins` names a file in its id's folder or in the folder of any `replaces` it has had, where it looked only at its id's folder
+- A renamed port's URLs live under its own folder, `/wp-content/plugins/<id>/`; URLs stored under the original plugin's folder are not served by it (owner decision). Installs take a lock so two at once cannot both pass the checks, and a loading fault is reported under the extension's id
 
 ## 2026-12-05: hyscribe-sdk documentation brought up to date
 

@@ -470,7 +470,7 @@ fn upgrades_wait_until_their_version_ran() {
     let (pending, reports) = runtime.upgrades(&listed);
     assert!(pending.is_empty());
     let why = format!("{} does not read", folder.join(UPGRADED).display());
-    assert_eq!(reports, [loading(FILE, Fault::Refused(why))]);
+    assert_eq!(reports, [loading("hyscribe-test", Fault::Refused(why))]);
     assert_eq!(runtime.upgrades(&listed), (Vec::new(), Vec::new()));
 }
 
@@ -534,6 +534,16 @@ fn runs_a_renamed_port_for_its_plugin_file() {
     assert_eq!(pending[0].installed.folder, folder);
     installed::mark_upgraded(&folder, "0.1.0").unwrap();
     assert!(runtime.upgrades(&listed).0.is_empty());
+    // A fault is reported by its id, not by the folder of its file.
+    std::fs::write(folder.join(UPGRADED), "x").unwrap();
+    let (_, reports) = runtime.upgrades(&listed);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].extension, "hyscribe-forms");
+    std::fs::write(folder.join(COMPONENT), b"not wasm").unwrap();
+    let (request, reports) = runtime.request(&listed, None, site());
+    assert!(request.is_none());
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].extension, "hyscribe-forms");
     let twin = dir.path().join("twin");
     std::fs::create_dir(&twin).unwrap();
     std::fs::write(twin.join(manifest::FILE), port("twin")).unwrap();

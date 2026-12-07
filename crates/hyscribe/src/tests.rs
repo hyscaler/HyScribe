@@ -1702,8 +1702,8 @@ fn plugin_delete() {
 
 /// A renamed port, its id not the folder of the plugin file it stands in
 /// for, is active while `active_plugins` names that file: `plugin delete`
-/// neither runs its `uninstall` nor removes it, and a file in a folder
-/// named as its id is not its own.
+/// neither runs its `uninstall` nor removes it, nor after an update to
+/// another file while the one approved is still active.
 #[test]
 fn plugin_delete_knows_a_renamed_port_active() {
     let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
@@ -1746,7 +1746,26 @@ fn plugin_delete_knows_a_renamed_port_active() {
     let why = "renamed is active: deactivate it";
     assert!(refused.err.contains(why), "{}", refused.err);
     assert!(folder.is_dir());
-    active("a:1:{i:0;s:19:\"renamed/renamed.php\";}");
+    // An update to another file leaves the approved one active, which the
+    // Plugins screen no longer finds: still refused, its uninstall not run.
+    let approved = folder.join("approved.ext.toml");
+    std::fs::copy(folder.join("hyscribe.ext.toml"), &approved).unwrap();
+    let moved = manifest.replace(
+        "\"contact-form-7/wp-contact-form-7.php\"",
+        "\"akismet/akismet.php\"",
+    );
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", moved.as_bytes(), true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    std::fs::write(&file, package).unwrap();
+    let updated = run_with(&["plugin", "install", "--unsigned", path], &[], home);
+    assert_eq!(updated.code, 0, "{}", updated.err);
+    assert!(approved.is_file());
+    let refused = delete();
+    assert!(refused.err.contains(why), "{}", refused.err);
+    assert!(folder.is_dir());
+    active("a:1:{i:0;s:11:\"other/x.php\";}");
     let done = delete();
     assert_eq!((done.code, done.err.as_str()), (0, ""));
     assert!(!folder.exists());

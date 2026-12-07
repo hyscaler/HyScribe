@@ -126,14 +126,10 @@ pub struct Upgrade {
     pub previous: String,
 }
 
-/// A report of what loading `file`'s extension met.
-fn loading(file: &str, fault: Fault) -> Report {
+/// A report of what loading the extension `id` met.
+fn loading(id: &str, fault: Fault) -> Report {
     Report {
-        extension: file
-            .split(['/', ':'])
-            .next()
-            .unwrap_or_default()
-            .to_string(),
+        extension: id.to_string(),
         hook: "load".into(),
         callback: None,
         fault,
@@ -191,15 +187,15 @@ impl Runtime {
     }
 
     /// The extension `key` names (a plugin file, or a theme's stylesheet
-    /// and template with a `:`), whose files stand at `now` and which
-    /// `find` finds, as approved, loaded anew when its files changed, which
-    /// are all a request reads while they do not; the second value is a
-    /// fault met anew. A stalled `init` alone runs again, the compiled
+    /// and template with a `:`), reported as `id`, whose files stand at
+    /// `now` and which `find` finds, as approved, loaded anew when its
+    /// files changed, which are all a request reads while they do not; the
+    /// second value is a fault met anew. A stalled `init` alone runs again, the compiled
     /// package kept, after a wait that doubles: no load for a busy machine.
     fn active(
         &self,
         cache: &mut Cache,
-        key: &str,
+        (key, id): (&str, &str),
         now: Option<Version>,
         find: &dyn Fn() -> Option<Installed>,
     ) -> (Option<Arc<Extension>>, Option<Report>) {
@@ -248,28 +244,30 @@ impl Runtime {
         if let Some(now) = now {
             cache.loaded.insert(key.to_string(), (now, kept));
         }
-        (extension, fault.map(|fault| loading(key, fault)))
+        (extension, fault.map(|fault| loading(id, fault)))
     }
 
-    /// The folder of the plugin claiming `file`, whatever its id, and the
-    /// plugins folder's stamp; no folder when none claims it.
-    fn claimed(&self, file: &str) -> (Option<PathBuf>, Version) {
+    /// The id of the plugin claiming `file`, whatever its folder, and the
+    /// plugins folder's stamp; none when none claims it.
+    fn claimed(&self, file: &str) -> (Option<String>, Version) {
         let now = stats(&self.plugins, &["."]);
         let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
         if claims.0 != now {
             *claims = (now.clone(), installed::claims(&self.plugins));
         }
-        let id = claims.1.get(file);
-        (id.map(|id| self.plugins.join(id)), now)
+        (claims.1.get(file).cloned(), now)
     }
 
     /// The plugin standing in for `file`: its folder's files are its
     /// version, or the plugins folder's while none claims it.
     fn plugin(&self, cache: &mut Cache, file: &str) -> (Option<Arc<Extension>>, Option<Report>) {
-        let (folder, unclaimed) = self.claimed(file);
-        let now = folder.map_or(unclaimed, |folder| version(&folder));
+        let (id, unclaimed) = self.claimed(file);
+        let now = id
+            .as_ref()
+            .map_or(unclaimed, |id| version(&self.plugins.join(id)));
         let find = || installed::find(&self.plugins, file);
-        self.active(cache, file, Some(now), &find)
+        let named = (file, id.as_deref().unwrap_or(file));
+        self.active(cache, named, Some(now), &find)
     }
 
     /// The active theme's component, with its parent installed beside it
@@ -287,7 +285,8 @@ impl Runtime {
             now
         });
         let find = || installed::theme(&self.themes, stylesheet, template);
-        self.active(cache, &format!("{stylesheet}:{template}"), now, &find)
+        let key = format!("{stylesheet}:{template}");
+        self.active(cache, (&key, stylesheet), now, &find)
     }
 
     /// The extensions active in a request, the plugin files `files` names
@@ -378,10 +377,10 @@ impl Runtime {
         let mut done = self.upgraded.lock().unwrap_or_else(PoisonError::into_inner);
         let (mut pending, mut reports) = (Vec::new(), Vec::new());
         for file in files {
-            let Some(folder) = self.claimed(file).0 else {
+            let Some(id) = self.claimed(file).0 else {
                 continue;
             };
-            let now = stats(&folder, &STAMPED);
+            let now = stats(&self.plugins.join(id), &STAMPED);
             if done.get(file) == Some(&now) {
                 continue;
             }
@@ -402,7 +401,10 @@ impl Runtime {
                     });
                     continue;
                 }
-                Some((Err(why), _)) => reports.push(loading(file, Fault::Refused(why))),
+                Some((Err(why), installed)) => {
+                    let id = &installed.manifest.id;
+                    reports.push(loading(id, Fault::Refused(why)));
+                }
                 _ => {}
             }
             done.insert(file.clone(), now);

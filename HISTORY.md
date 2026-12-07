@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-07: v0.2.4
+
+- The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load
+- A database account per extension (ADR 0025 amendment, `DB_EXTENSION_USERS`): each active extension with a `[database]` grant runs its statements outside actions as an account of its own, granted its tables alone, where the main database user may make accounts
+- Seen by users: the toolbar on a classic theme's pages, the comment form's hooks and the comment edit links as PHP prints them, the Site Health Ajax checks and the attachment edit lock, `GET /wp/v2/themes` listing every installed theme, a relative `redirect_to` at login, upload names that are not UTF-8, and fragmented, compressed and iPhone MP4 and QuickTime uploads
+- Extension packages are published separately, from the HyScribe-Extensions repository
+
 ## 2026-12-05: hyscribe-sdk documentation brought up to date
 
 - The README's plugin section, FAQ and status paragraph, docs/EXTENSIONS.md, docs/PORTING.md, the glossary entry, the crate description and its doc comment now present the HyScribe SDK (the `hyscribe-sdk` crate), saying what it is, that it builds plugins and classic themes (ADR 0023), that its version (0.7 in v0.2.2, the `hyscribe:sdk@0.7.0` WIT package) is separate from HyScribe's release number and named in a manifest's `sdk` key, and how to start a plugin

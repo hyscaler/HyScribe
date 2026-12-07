@@ -5,7 +5,7 @@
 - Extensions are Rust packages
 - Installing or activating an extension must not require recompiling `hyscribe`
 - The API should feel familiar to WordPress developers so that ports are mechanical
-- Plugins and classic themes are written against the HyScribe SDK (the `hyscribe-sdk` crate); its calls and their WordPress equivalents are in [SDK surface](#sdk-surface-wordpress-equivalents), and a manifest's `sdk` key names the HyScribe SDK version it needs (0.7 since v0.2.2)
+- Plugins and classic themes are written against the HyScribe SDK (the `hyscribe-sdk` crate); its calls and their WordPress equivalents are in [SDK surface](#sdk-surface-wordpress-equivalents), and a manifest's `sdk` key names the HyScribe SDK version it needs (0.8 since v0.2.4)
 - A buggy or malicious extension must not be able to crash the server or read data it did not ask for
 - One extension maps to one WordPress plugin or theme slug, so the `active_plugins` and `template`/`stylesheet` options keep their meaning
 

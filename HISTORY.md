@@ -10,6 +10,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A port renamed for HyScribe may stand in for another plugin's file: `replaces` may name another folder than the id (`<folder>/<file>.php`), and each folder of `/wp-content/plugins/` belongs to one installed plugin
 - Extension packages are published separately, from the HyScribe-Extensions repository
 - serde_json 1.0.157 for two security advisories published since v0.2.3 (below)
+- The reference scripts `db.sh` and `look.sh` run on macOS, with BSD sed and BSD tar (issue #21)
 
 ## 2026-12-08: serde_json 1.0.157 for two security advisories
 

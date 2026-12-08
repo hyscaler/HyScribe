@@ -1353,6 +1353,23 @@ async fn the_site_health_status_tab() {
     };
     let (php, framed) = (frame(&php), frame(&page));
     assert_eq!(with_values(&php, &framed), framed);
+    // The Status tab as the Info tab links it, `?tab`, and with `?tab=`:
+    // the same page, its canonical URL `?tab` in both, as PHP's.
+    for empty in ["site-health.php?tab", "site-health.php?tab="] {
+        let row = golden
+            .lines()
+            .find(|l| l.starts_with(&format!("{empty}\tadministrator\t")))
+            .unwrap();
+        let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
+        let php = frame(&hyscribe_testkit::hs_admin_page(
+            &String::from_utf8(php).unwrap(),
+        ));
+        let path = format!("/hs-admin/{}", empty.replace(".php", ""));
+        let response = get(&site, &path, host, &cookies).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = frame(&page_of(response).await);
+        assert_eq!(with_values(&php, &page), page, "{path}");
+    }
     for test in [
         "hyscribe_version",
         "sql_server",
@@ -3012,7 +3029,6 @@ async fn the_site_health_info_tab() {
         assert!(page.contains(&row), "{row}");
     }
     for path in [
-        "/hs-admin/site-health?tab=",
         "/hs-admin/site-health?tab=status",
         "/hs-admin/site-health?tab=debug&x=1",
         "/hs-admin/site-health?tab[]=debug",

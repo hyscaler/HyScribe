@@ -18,6 +18,7 @@ $cron_hooks = array(
 	'wp_scheduled_auto_draft_delete',
 	'wp_privacy_delete_old_export_files',
 	'wp_privacy_personal_data_cleanup_requests',
+	'wp_site_health_scheduled_check',
 );
 
 $cron_post = function ( $args = array() ) {
@@ -216,6 +217,35 @@ $cron_view = function () {
 	}
 };
 
+// What the dashboard and the Site Health screens add for a user who may
+// view the checks: WP_Site_Health's constructor schedules its weekly check.
+$cron_site_health_view = function () use ( $cron_view ) {
+	$cron_view();
+	require_once ABSPATH . 'wp-admin/includes/admin.php';
+	new WP_Site_Health();
+};
+
+// The Site Health check over tests of known results, two good, one
+// recommended and one critical, since its own call wordpress.org and the
+// site itself.
+$cron_site_health = function () {
+	require_once ABSPATH . 'wp-admin/includes/admin.php';
+	$result = fn( $status ) => fn() => array( 'status' => $status );
+	$tests  = fn() => array(
+		'direct' => array(
+			'a' => array( 'label' => 'A', 'test' => $result( 'good' ) ),
+			'b' => array( 'label' => 'B', 'test' => $result( 'recommended' ) ),
+			'c' => array( 'label' => 'C', 'test' => $result( 'critical' ) ),
+			'd' => array( 'label' => 'D', 'test' => $result( 'good' ) ),
+		),
+		'async'  => array(),
+	);
+	add_filter( 'site_status_tests', $tests );
+	wp_set_current_user( 0 );
+	( new WP_Site_Health() )->wp_cron_scheduled_check();
+	remove_filter( 'site_status_tests', $tests );
+};
+
 // A hook's callbacks, as cron runs them: with no user.
 $cron_run = function ( $hook, $args = array() ) {
 	wp_set_current_user( 0 );
@@ -312,6 +342,19 @@ return array(
 		},
 		'action'  => $cron_view,
 		'nothing' => true,
+	),
+	// The dashboard's view on a site whose cron option has none of the five.
+	'cron-schedule-site-health'    => array(
+		'setup'  => fn() => $cron_unscheduled( array_merge( $cron_view_events, array( 'wp_site_health_scheduled_check' ) ) ),
+		'action' => $cron_site_health_view,
+	),
+	// The dashboard's view on the default install, which has the check scheduled.
+	'cron-schedule-site-health-present' => array(
+		'setup'   => fn() => $cron_unscheduled( $cron_view_events ),
+		'action'  => $cron_site_health_view,
+	),
+	'cron-site-health'        => array(
+		'action' => $cron_site_health,
 	),
 	// wp-cron.php's loop, which leaves the events of other hooks as they are.
 	'cron-loop'               => array(

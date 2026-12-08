@@ -3,7 +3,8 @@
 //! The core jobs HyScribe runs for their cron events, each as its hook's
 //! callback does in PHP with no user, at the action's time. The update
 //! checks (`wp_version_check`, `wp_update_plugins`, `wp_update_themes`)
-//! ask wordpress.org, so they are not run.
+//! ask wordpress.org, so they are not run, and the Site Health check keeps
+//! the counts of HyScribe's own checks.
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -14,7 +15,7 @@ use hyscribe_render::date::{Zone, format_unix, stored_unix};
 
 use super::{Result, wp_clear_scheduled_hook, wp_schedule_single_event};
 use crate::comments::{self, delete_comment};
-use crate::options::{Meta, delete_metadata};
+use crate::options::{Meta, delete_metadata, set_transient};
 use crate::posts::{Context, wp_delete_post, wp_publish_post, wp_update_post};
 use crate::{MYSQL, wp_timezone};
 
@@ -146,6 +147,18 @@ fn list_files(folder: &Path, levels: u32, exclusions: &[&str]) -> Vec<PathBuf> {
         }
     }
     files
+}
+
+/// `WP_Site_Health::wp_cron_scheduled_check()`: the checks' results
+/// counted, good, recommended and critical, kept as the transient the
+/// dashboard's widget reads, `wp_json_encode( $site_status )`. The checks
+/// are HyScribe's own, those its Status tab shows (docs/ADMIN.md).
+pub async fn wp_cron_scheduled_check(write: &mut Write<'_>, counts: [u64; 3]) -> Result<()> {
+    let [good, recommended, critical] = counts;
+    let json = format!("{{\"good\":{good},\"recommended\":{recommended},\"critical\":{critical}}}");
+    let json = Value::String(json.into_bytes());
+    set_transient(write, "health-check-site-status-result", &json, 0).await?;
+    Ok(())
 }
 
 #[cfg(test)]

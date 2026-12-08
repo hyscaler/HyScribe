@@ -63,11 +63,16 @@ async fn next(writer: &Writer, hook: &str) -> Option<i64> {
     wp_next_scheduled(&mut write, hook, &none).await.unwrap()
 }
 
+/// The Site Health checks counted as two good, one recommended and one critical.
+fn counted() -> Pin<Box<dyn Future<Output = [u64; 3]>>> {
+    Box::pin(async { [2, 1, 1] })
+}
+
 /// A run at `time` with nothing failed before.
 async fn at(writer: &Writer, time: f64, uploads: &Path) -> Ran {
     wp_cron(
         &|| begun(writer.begin()),
-        (Constants::default(), uploads),
+        (Constants::default(), uploads, &counted),
         &|| time,
         &mut Vec::new(),
     )
@@ -251,7 +256,11 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
     })
     .await;
     let mut failed = Vec::new();
-    let settings = (Constants::default(), uploads.as_path());
+    let settings = (
+        Constants::default(),
+        uploads.as_path(),
+        &counted as Checks<'_>,
+    );
     let clock = || now as f64;
     let ran = wp_cron(&|| begun(writer.begin()), settings, &clock, &mut failed)
         .await
@@ -311,7 +320,11 @@ async fn a_lock_taken_at_the_end_is_left() {
             writer.begin().await
         })
     };
-    let settings = (Constants::default(), uploads.as_path());
+    let settings = (
+        Constants::default(),
+        uploads.as_path(),
+        &counted as Checks<'_>,
+    );
     let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
     assert!(!done(ran.unwrap()).1);
     assert_eq!(count.get(), 7);
@@ -357,7 +370,11 @@ async fn database_errors_stop_a_run() {
                     }
                 })
             };
-            let settings = (Constants::default(), uploads.as_path());
+            let settings = (
+                Constants::default(),
+                uploads.as_path(),
+                &counted as Checks<'_>,
+            );
             let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
             started = count.get();
             if let Err(err) = ran {
@@ -370,4 +387,21 @@ async fn database_errors_stop_a_run() {
         assert!(worked, "action {action}");
     }
     assert_eq!(started, 7);
+}
+
+/// The fixture's weekly Site Health check, due a day after its first
+/// events, keeps the counts the checks give and comes back a week on.
+#[tokio::test]
+async fn the_site_health_check_keeps_the_counts() {
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let due = FIRST + 86_400;
+    let (hooks, stolen) = done(at(&writer, due as f64 + 60.0, &uploads).await);
+    assert!(!stolen);
+    let hook = "wp_site_health_scheduled_check";
+    assert!(hooks.contains(&(hook, true)), "{hooks:?}");
+    let kept = option(&writer, "_transient_health-check-site-status-result").await;
+    assert_eq!(kept.unwrap(), br#"{"good":2,"recommended":1,"critical":1}"#);
+    assert_eq!(next(&writer, hook).await, Some(due + 604_800));
 }

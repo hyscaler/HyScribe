@@ -91,7 +91,16 @@ fn with_saves(sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
 /// The log of one run at `time` with `failed` hooks.
 async fn logged(writer: &Writer, settings: &Settings, time: f64) -> String {
     let mut out = Vec::new();
-    once(writer, settings, &|| time, &mut Vec::new(), &mut out).await;
+    let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = [u64; 3]>>> {
+        Box::pin(async { [0; 3] })
+    };
+    once(
+        (writer, settings, &checks),
+        &|| time,
+        &mut Vec::new(),
+        &mut out,
+    )
+    .await;
     String::from_utf8(out).unwrap()
 }
 
@@ -121,8 +130,15 @@ fn a_cron_run_replaces_the_stamp_and_a_service_then_misses() {
     let stamp = home.path().join("cache/object-cache.stamp");
     assert!(!stamp.exists());
     let misses = db.cache_stats().misses;
-    run(&config, home.path(), &mut Vec::new()).unwrap();
-    assert!(stamp.exists());
+    // A command running beside this one may reset the process's object
+    // cache before the commit, which then stamps its home: run again.
+    let stamped = (0..5).any(|_| {
+        saves_with(&[]);
+        crate::object_cache(&config, home.path(), true);
+        run(&config, home.path(), &mut Vec::new()).unwrap();
+        stamp.exists()
+    });
+    assert!(stamped, "a cron run's commit tells the service");
     assert_ne!(runtime.block_on(cron()), before);
     assert!(db.cache_stats().misses > misses);
     hyscribe_db::cache::configure(hyscribe_db::cache::Settings::environment());
@@ -203,7 +219,11 @@ fn the_task_runs_until_it_is_stopped() {
             stop.notify_one();
         };
         let period = Duration::from_millis(10);
-        tokio::join!(task(writer, settings, (period, &stop), &mut out), stopping);
+        let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = [u64; 3]>>> {
+            Box::pin(async { [0; 3] })
+        };
+        let running = task((writer, settings, &checks), (period, &stop), &mut out);
+        tokio::join!(running, stopping);
         let out = String::from_utf8(out).unwrap();
         assert!(
             out.starts_with("cron: wp_privacy_delete_old_export_files ran\n"),

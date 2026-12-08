@@ -514,3 +514,19 @@ async fn the_jobs_keep_to_php_s_ages() {
     })
     .await;
 }
+
+/// The Site Health check keeps its counts as PHP's does over tests of
+/// known results (`reference/writes/actions-cron.php`).
+#[tokio::test]
+async fn the_site_health_check_keeps_its_counts_as_php_does() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = &writer().await;
+    let setup = async |_: &mut Connection| Ok::<_, String>(());
+    check("cron-site-health", setup, async |conn, ()| {
+        act(writer, conn, &cron(), async |w, _| {
+            wp_cron_scheduled_check(w, [2, 1, 1]).await
+        })
+        .await
+    })
+    .await;
+}

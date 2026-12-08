@@ -1410,6 +1410,35 @@ fn the_environment_is_read_from_the_folder() {
     assert_eq!(super::environment(&through).env_file, EnvFile::Unreadable);
 }
 
+/// The weekly check's counts are the Status tab's: in the server, a
+/// service another process holds is not this one; for `hyscribe cron run`
+/// it is the server checked.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_scheduled_check_counts_the_status_tab_s_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = hyscribe_db::Db::connect(&crate::tests::fixture_config())
+        .await
+        .unwrap();
+    let install = Install {
+        binary: dir.path().join("hyscribe").display().to_string(),
+        ..oracle_install()
+    };
+    let site = Arc::new(
+        Site::load(db, None, None)
+            .await
+            .unwrap()
+            .with_install(install),
+    );
+    let _lock = hyscribe_service::hold(&hyscribe_service::Paths::new(dir.path())).unwrap();
+    let pid_file = hyscribe_service::Paths::new(dir.path()).pid_file();
+    std::fs::write(pid_file, "1\nlistening\n").unwrap();
+    let server = super::site_health_counts(Arc::clone(&site), true).await;
+    let cron_run = super::site_health_counts(site, false).await;
+    assert_eq!(server.iter().sum::<u64>(), 6);
+    assert_eq!(cron_run, [server[0] + 1, server[1] - 1, server[2]]);
+}
+
 /// Paged comments link to their page, on the comments list and the
 /// dashboard, as `reference/comments-list/golden.sh` and
 /// `reference/dashboard/golden.sh` recorded them.

@@ -705,33 +705,28 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 },
             };
             object_cache(&config, home, true);
-            let db = hyscribe_db::Db::connect(&config.database)
-                .await
-                .map_err(|err| format!("cannot connect to the database: {err}"))?;
+            let loaded = loaded_site(&config).await?;
             let writer = open_writer(&config.database, config.mode, out).await?;
             let accounts = extension_accounts(&config, writer.as_ref(), out).await?;
-            let site =
-                hyscribe_http::Site::load(db, config.home_url.clone(), config.site_url.clone())
-                    .await
-                    .map_err(|err| format!("cannot read the site options: {err}"))?
-                    .with_salts(config.salts.clone())
-                    .with_public_users(config.rest_public_users)
-                    .with_author_archives(config.author_archives)
-                    .with_constants(config.constants)
-                    .with_proxy(trusted_proxies(&config))
-                    .with_time_limit(std::time::Duration::from_secs(u64::from(
-                        config.request_time_limit,
-                    )))
-                    .with_login_limits(config.login_limits)
-                    .with_uploads(hyscribe_http::Uploads::new(
-                        uploads_dir(&config, home),
-                        config.upload_max_size,
-                        config.image_limits,
-                    ))
-                    .with_install(install(&config, &site.server.0))
-                    .with_extensions(&home.join("plugins"), &home.join("themes"))
-                    .with_registry(&home.join("registry"), signed::roots())
-                    .with_writer(writer);
+            let site = loaded
+                .with_salts(config.salts.clone())
+                .with_public_users(config.rest_public_users)
+                .with_author_archives(config.author_archives)
+                .with_constants(config.constants)
+                .with_proxy(trusted_proxies(&config))
+                .with_time_limit(std::time::Duration::from_secs(u64::from(
+                    config.request_time_limit,
+                )))
+                .with_login_limits(config.login_limits)
+                .with_uploads(hyscribe_http::Uploads::new(
+                    uploads_dir(&config, home),
+                    config.upload_max_size,
+                    config.image_limits,
+                ))
+                .with_install(install(&config, &site.server.0))
+                .with_extensions(&home.join("plugins"), &home.join("themes"))
+                .with_registry(&home.join("registry"), signed::roots())
+                .with_writer(writer);
             let (site, unmade) = site.with_accounts(accounts).await;
             let _ = write!(out, "{unmade}");
             let fetch = config.http_outbound.then(outbound);
@@ -786,7 +781,8 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             let cron = async {
                 if let (Some(cron), Some(writer)) = (cron, site.writer()) {
                     let every = (cron::EVERY, &*stops[0]);
-                    cron::task(&writer, &cron, every, &mut Shared(&log)).await;
+                    let checks = cron::checks(&site, true);
+                    cron::task((&writer, &cron, &checks), every, &mut Shared(&log)).await;
                 }
             };
             let every = (updates::EVERY, &*stops[1]);
@@ -810,6 +806,17 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
 
 /// The writer of `mode`, none in shadow mode (ADR 0010), with a log line
 /// for each write it refuses: tables that cannot roll back, a `db_version` it does not write to.
+/// The site's options read over `config`'s database, as the server and
+/// `hyscribe cron run` start from.
+async fn loaded_site(config: &Config) -> Result<hyscribe_http::Site, String> {
+    let db = hyscribe_db::Db::connect(&config.database)
+        .await
+        .map_err(|err| format!("cannot connect to the database: {err}"))?;
+    hyscribe_http::Site::load(db, config.home_url.clone(), config.site_url.clone())
+        .await
+        .map_err(|err| format!("cannot read the site options: {err}"))
+}
+
 async fn open_writer<W: Write + ?Sized>(
     database: &hyscribe_config::Database,
     mode: Mode,

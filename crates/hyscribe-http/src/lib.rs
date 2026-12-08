@@ -52,6 +52,7 @@ mod attachment_page;
 mod canonical;
 mod comment_post;
 mod extensions;
+pub use admin::site_health_counts;
 pub use extensions::uninstall;
 mod feed;
 mod files;

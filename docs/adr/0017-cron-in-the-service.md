@@ -38,10 +38,11 @@ Accepted on 2026-11-16 as proposed, with the setup wizard copying both constants
   - `wp_scheduled_auto_draft_delete`: `wp_delete_auto_drafts()`
   - `wp_privacy_delete_old_export_files`: export files older than three days under the uploads folder's `wp-personal-data-exports` (the uploads folder of DEPLOYMENT.md), never following a symbolic link
   - `wp_privacy_personal_data_cleanup_requests`: pending privacy requests older than a day marked failed
+  - `wp_site_health_scheduled_check`: the Site Health checks' counts (amendment of 2026-12-08)
 - Each event is one action (ADR 0012): reschedule, unschedule and the job commit together. A job that fails (a database error, or a row HyScribe does not port, such as an attachment in the trash) rolls back, so its event stays as it was, is logged, and is not retried by the same process until it restarts
 - Every other event is left in the `cron` option exactly as it is, never run, rescheduled or dropped, so a PHP WordPress on the database still finds it:
   - The update checks `wp_version_check`, `wp_update_plugins`, `wp_update_themes` and `wp_maybe_auto_update` call wordpress.org; they are not run, as such calls stay out until a decision is made
-  - `wp_site_health_scheduled_check`, `do_pings` (outbound HTTP, waiting for the HTTP client), `recovery_mode_clean_expired_keys` (HyScribe has no recovery mode), the upgrade batches (`wp_split_shared_term_batch`, `wp_update_comment_type_batch`), PHP's installer clean ups and `wp_update_user_counts`
+  - `do_pings` (outbound HTTP, waiting for the HTTP client), `recovery_mode_clean_expired_keys` (HyScribe has no recovery mode), the upgrade batches (`wp_split_shared_term_batch`, `wp_update_comment_type_batch`), PHP's installer clean ups and `wp_update_user_counts`
   - Plugins' hooks, and any event of a recurrence a plugin adds (`cron_schedules`), which HyScribe cannot reschedule
 - HyScribe adds a hook to the list only with its job ported and matched with the write oracle
 
@@ -70,3 +71,11 @@ Accepted on 2026-11-16 as proposed, with the setup wizard copying both constants
 - In primary mode, each request of a logged in user to an hs-admin screen (the page, a save or an upload, whatever it answers; not `admin-ajax`, which PHP's `admin-ajax.php` runs without `admin.php`) first schedules, in an action of its own, what is missing of: `wp_privacy_delete_old_export_files` (hourly) and `wp_privacy_personal_data_cleanup_requests` (daily), which PHP's `init` schedules on every request, then `wp_scheduled_delete` and `delete_expired_transients` (daily). The rows match the write oracle's `cron-schedule-events*` actions, and an event already scheduled is left as it is
 - As in PHP, where a failed `update_option()` goes on, a database error here is printed and the screen is served; a `cron` option older than version 2, which PHP upgrades, is left as it is. Shadow mode writes nothing
 - Not scheduled: `wp_update_user_counts` (`admin_init`) and the update checks, which the cron does not run (they stay for PHP to schedule); `wp_scheduled_auto_draft_delete` is scheduled where PHP does, with the first auto-draft
+
+## Amendment (2026-12-08): the weekly Site Health check
+
+- Found by issue #20: the dashboard's Site Health widget said "No information yet" until someone opened the Status tab, as nothing ran `wp_site_health_scheduled_check`, which keeps the `health-check-site-status-result` transient the widget reads
+- HyScribe now runs it: the job keeps `wp_json_encode()`'s `{"good":n,"recommended":n,"critical":n}` as a transient with no timeout, matching the write oracle's `cron-site-health` row for row over tests of known results
+- The counts are those of HyScribe's own checks, the ones its Status tab shows (docs/ADMIN.md), not PHP's 22 tests: PHP's run calls wordpress.org and the site itself, which HyScribe does not. The checks read the site, the database server and the machine, which `hyscribe-write` does not know, so the HTTP layer gives the cron a callback (`site_health_counts`) that runs them as a page view does, before the event's action begins. Run by `hyscribe cron run`, the service that holds the pid file is the server the service check looks at
+- In primary mode the dashboard, for a user who may view the checks, and the Site Health screens schedule the event a day ahead, weekly, when it is missing, as `WP_Site_Health`'s constructor does there, in the action of the other events of an admin request. The rows match the oracle's `cron-schedule-site-health*` actions. PHP's REST requests, which also construct `WP_Site_Health`, do not schedule it in HyScribe
+

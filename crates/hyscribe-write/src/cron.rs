@@ -4,7 +4,7 @@
 //! schedule and clear (`wp_schedule_single_event()`, `wp_schedule_event()`,
 //! `wp_clear_scheduled_hook()` and `wp_next_scheduled()`), and `wp-cron.php`'s
 //! run of a due event of a hook HyScribe runs ([`Job`]): rescheduled when
-//! recurring, unscheduled, and its job done, in one action (ADR 0015).
+//! recurring, unscheduled, and its job done, in one action (ADR 0017).
 //! Events of any other hook stay in the option, untouched, for PHP WordPress.
 
 use std::path::Path;
@@ -20,10 +20,11 @@ mod jobs;
 mod wp_cron;
 
 use jobs::{
-    check_and_publish_future_post, wp_delete_auto_drafts, wp_privacy_delete_old_export_files,
-    wp_privacy_personal_data_cleanup_requests, wp_scheduled_delete,
+    check_and_publish_future_post, wp_cron_scheduled_check, wp_delete_auto_drafts,
+    wp_privacy_delete_old_export_files, wp_privacy_personal_data_cleanup_requests,
+    wp_scheduled_delete,
 };
-pub use wp_cron::{Begun, Ran, begun, microtime, wp_cron};
+pub use wp_cron::{Begun, Checks, Ran, begun, microtime, wp_cron};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -46,16 +47,19 @@ pub enum Job {
     DeleteOldExportFiles,
     /// `wp_privacy_personal_data_cleanup_requests`: [`wp_privacy_personal_data_cleanup_requests`].
     CleanupRequests,
+    /// `wp_site_health_scheduled_check`: [`wp_cron_scheduled_check`].
+    SiteHealthCheck,
 }
 
 impl Job {
-    const ALL: [Job; 6] = [
+    const ALL: [Job; 7] = [
         Job::PublishFuturePost,
         Job::ScheduledDelete,
         Job::DeleteExpiredTransients,
         Job::AutoDraftDelete,
         Job::DeleteOldExportFiles,
         Job::CleanupRequests,
+        Job::SiteHealthCheck,
     ];
 
     /// The job of the hook `hook`, if HyScribe runs it.
@@ -75,6 +79,7 @@ impl Job {
             Job::AutoDraftDelete => "wp_scheduled_auto_draft_delete",
             Job::DeleteOldExportFiles => "wp_privacy_delete_old_export_files",
             Job::CleanupRequests => "wp_privacy_personal_data_cleanup_requests",
+            Job::SiteHealthCheck => SITE_HEALTH_CHECK,
         }
     }
 }
@@ -337,13 +342,25 @@ pub(crate) async fn schedule_unless_scheduled(
     Ok(())
 }
 
+/// The hook of the weekly Site Health check.
+const SITE_HEALTH_CHECK: &str = "wp_site_health_scheduled_check";
+
 /// The events a page view of the admin schedules that HyScribe's cron
 /// runs, in PHP's order: `init`'s (`wp_schedule_delete_old_privacy_export_files()`
 /// and `wp_schedule_personal_data_cleanup_requests()`), then those
-/// `wp-admin/admin.php` schedules once the user is logged in.
-pub async fn schedule_admin_events(write: &mut Write<'_>, now: i64) -> Result<()> {
+/// `wp-admin/admin.php` schedules once the user is logged in, then, with
+/// `site_health` (the dashboard and the Site Health screens), the check
+/// `WP_Site_Health::maybe_create_scheduled_event()` schedules a day ahead.
+pub async fn schedule_admin_events(
+    write: &mut Write<'_>,
+    now: i64,
+    site_health: bool,
+) -> Result<()> {
     for (recurrence, job) in ADMIN_EVENTS {
         schedule_unless_scheduled(write, now, recurrence, job.hook()).await?;
+    }
+    if site_health {
+        schedule_unless_scheduled(write, now + 86_400, "weekly", SITE_HEALTH_CHECK).await?;
     }
     Ok(())
 }
@@ -358,11 +375,12 @@ const ADMIN_EVENTS: [(&str, Job); 4] = [
 
 /// Whether [`schedule_admin_events`] would write nothing over the stored
 /// `cron` option: every event is there, or PHP's upgrade is not ported.
-pub fn admin_events_scheduled(stored: &[u8]) -> bool {
+pub fn admin_events_scheduled(stored: &[u8], site_health: bool) -> bool {
     let none = Value::Array(Vec::new());
     crons_of(stored).map_or(true, |crons| {
-        let scheduled = |(_, job): &(&str, Job)| next_scheduled(&crons, job.hook(), &none);
-        ADMIN_EVENTS.iter().all(|event| scheduled(event).is_some())
+        let scheduled = |hook| next_scheduled(&crons, hook, &none).is_some();
+        let health = !site_health || scheduled(SITE_HEALTH_CHECK);
+        health && ADMIN_EVENTS.iter().all(|(_, job)| scheduled(job.hook()))
     })
 }
 
@@ -455,11 +473,12 @@ pub async fn wp_get_ready_cron_jobs(write: &mut Write<'_>, now: i64) -> Result<V
 /// `wp-cron.php`'s run of `event` at `ctx.now`, with no user: rescheduled
 /// when recurring, unscheduled, then its job, all in the one action, so
 /// a job that fails leaves its event as it was. `uploads` is the uploads
-/// folder, which holds the personal data exports.
+/// folder, which holds the personal data exports, and `counts` the Site
+/// Health checks' results, good, recommended and critical.
 pub async fn run(
     write: &mut Write<'_>,
     ctx: &Context,
-    uploads: &Path,
+    (uploads, counts): (&Path, [u64; 3]),
     event: &Event,
 ) -> Result<()> {
     let mut crons = _get_cron_array(write).await?;
@@ -487,6 +506,7 @@ pub async fn run(
             Ok(())
         }
         Job::CleanupRequests => wp_privacy_personal_data_cleanup_requests(write, ctx).await,
+        Job::SiteHealthCheck => wp_cron_scheduled_check(write, counts).await,
     }
 }
 

@@ -20,7 +20,7 @@ use crate::tools::{Tool, tool_page};
 
 mod status;
 
-pub use status::{EnvFile, Environment};
+pub use status::{EnvFile, Environment, counts};
 
 const INFO: &str = include_str!("site_health/info.html");
 const STATUS: &str = include_str!("site_health/status.html");

@@ -334,7 +334,11 @@ pub(crate) fn service(service_pid: Option<u32>, pid: u32) -> Check {
 
 /// `WP_Site_Health::get_tests()`'s direct tests, in HyScribe's order.
 pub(crate) fn checks(site: &dyn HealthSite) -> Vec<Check> {
-    let env = site.environment();
+    checks_in(site, site.environment())
+}
+
+/// [`checks`] with the `.env` file, the disk and the service as `env` has them.
+fn checks_in(site: &dyn HealthSite, env: Environment) -> Vec<Check> {
     vec![
         hyscribe_version(),
         sql_server(&site.database_server().0),
@@ -343,6 +347,15 @@ pub(crate) fn checks(site: &dyn HealthSite) -> Vec<Check> {
         disk_space(env.disk_free),
         service(env.service_pid, env.pid),
     ]
+}
+
+/// What `wp_cron_scheduled_check()` keeps of the checks with `env`: how
+/// many are good, recommended and critical, as the Status tab's script
+/// counts them.
+pub fn counts(site: &dyn HealthSite, env: Environment) -> [u64; 3] {
+    let checks = checks_in(site, env);
+    let count = |level| checks.iter().filter(|check| check.level == level).count() as u64;
+    [Level::Good, Level::Recommended, Level::Critical].map(count)
 }
 
 #[cfg(test)]

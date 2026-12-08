@@ -47,6 +47,10 @@ pub fn begun<'a, 'w>(
     Box::pin(begin)
 }
 
+/// The Site Health checks run for their weekly event, as the HTTP layer
+/// runs them: how many are good, recommended and critical.
+pub type Checks<'a> = &'a dyn Fn() -> Pin<Box<dyn Future<Output = [u64; 3]>>>;
+
 /// PHP's `microtime( true )`: seconds and microseconds.
 pub fn microtime() -> f64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -103,10 +107,11 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
 /// One run of `wp-cron.php` at the times `clock` gives, each step an
 /// action `begin` starts: the due events of HyScribe's hooks behind the
 /// lock. A job that fails keeps its event and joins `failed`, whose hooks
-/// are not run again; `uploads` holds the personal data exports.
+/// are not run again; `uploads` holds the personal data exports, and
+/// `checks` gives the Site Health check its counts.
 pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
-    (constants, uploads): (Constants, &Path),
+    (constants, uploads, checks): (Constants, &Path, Checks<'_>),
     clock: &dyn Fn() -> f64,
     failed: &mut Vec<Job>,
 ) -> Result<Ran> {
@@ -129,9 +134,14 @@ pub async fn wp_cron<'a, 'w>(
         if failed.contains(&event.job) {
             continue;
         }
+        // The checks read the site as a page view does, before the action.
+        let counts = match event.job {
+            Job::SiteHealthCheck => checks().await,
+            _ => [0; 3],
+        };
         let mut write = begin().await?;
         let ctx = context(&mut write, constants, clock().floor() as i64).await?;
-        let result = match run(&mut write, &ctx, uploads, &event).await {
+        let result = match run(&mut write, &ctx, (uploads, counts), &event).await {
             Ok(()) => write.commit().await.map_err(Into::into),
             Err(err) => Err(err),
         };

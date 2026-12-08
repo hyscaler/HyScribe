@@ -288,3 +288,14 @@ fn the_checks_run_on_the_site() {
         ]
     );
 }
+
+/// The weekly check counts the results as the Status tab's script does.
+#[test]
+fn the_scheduled_check_counts_the_results() {
+    let counted = |role| {
+        let site = Role(role);
+        counts(&site, site.environment())
+    };
+    assert_eq!(counted("pssl:administrator"), [6, 0, 0]);
+    assert_eq!(counted("t34bad:administrator"), [2, 2, 2]);
+}

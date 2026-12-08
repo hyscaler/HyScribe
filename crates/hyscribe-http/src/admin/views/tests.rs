@@ -499,7 +499,7 @@ async fn an_admin_request_schedules_the_cron_events_as_php_does() {
             if let Ok(write) = &mut write {
                 write.fail_after(budget);
             }
-            schedule(write, crate::now()).await
+            schedule(write, (crate::now(), false)).await
         })
         .await
         .map_err(|err| format!("{err:?}"))
@@ -512,11 +512,12 @@ async fn an_admin_request_schedules_the_cron_events_as_php_does() {
     let mut write = writer.begin().await.unwrap();
     let old = Value::Array(Vec::new());
     update_option(&mut write, "cron", &old, None).await.unwrap();
-    assert!(schedule(Ok(write), 0).await.is_ok());
+    assert!(schedule(Ok(write), (0, false)).await.is_ok());
 }
 
 /// A logged in request to any admin screen, the page served or not,
-/// schedules the events before it; one without a login does not.
+/// schedules the events before it; one without a login does not. The
+/// dashboard adds the weekly Site Health check, which other screens do not.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_screen_schedules_the_cron_events_first() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -548,9 +549,26 @@ async fn an_admin_screen_schedules_the_cron_events_first() {
     let anonymous = send(&site, "GET", "/hs-admin/profile", "", None).await;
     assert_eq!(anonymous.status(), StatusCode::FOUND);
     assert_eq!(events().await, [false, false]);
+    let health = "wp_site_health_scheduled_check";
+    let writer = site.writer().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let none = Value::Array(Vec::new());
+    let at = hyscribe_write::cron::wp_next_scheduled(&mut write, health, &none).await;
+    hyscribe_write::cron::wp_unschedule_event(&mut write, at.unwrap().unwrap(), health, &none)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     let nowhere = send(&site, "GET", "/hs-admin/nowhere", &cookies, None).await;
     assert_eq!(nowhere.status(), StatusCode::NOT_IMPLEMENTED);
     assert_eq!(events().await, [true, true]);
+    let scheduled = async || {
+        let cron = site.db.option("cron").await.unwrap().unwrap();
+        String::from_utf8(cron).unwrap().contains(health)
+    };
+    assert!(!scheduled().await);
+    let dashboard = send(&site, "GET", "/hs-admin/", &cookies, None).await;
+    assert_eq!(dashboard.status(), StatusCode::OK);
+    assert!(scheduled().await);
 }
 
 /// An attachment's edit screen writes the user's edit lock before its

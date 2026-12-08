@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use hyscribe_config::{Config, Mode};
 use hyscribe_db::Writer;
-use hyscribe_write::cron::{Ran, begun, microtime, wp_cron};
+use hyscribe_write::cron::{Checks, Ran, begun, microtime, wp_cron};
 
 /// `WP_CRON_LOCK_TIMEOUT`: how often the task looks for due events.
 pub(crate) const EVERY: Duration = Duration::from_secs(60);
@@ -63,16 +63,26 @@ pub(crate) struct Settings {
     uploads: PathBuf,
 }
 
+/// The Site Health checks of `site` for their weekly event, run in the
+/// server or, `in_server` false, by `hyscribe cron run`.
+pub(crate) fn checks(
+    site: &std::sync::Arc<hyscribe_http::Site>,
+    in_server: bool,
+) -> impl Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = [u64; 3]>>> {
+    let site = site.clone();
+    move || Box::pin(hyscribe_http::site_health_counts(site.clone(), in_server))
+}
+
 /// One run at the time `clock` gives, its log lines written to `out`;
-/// `failed` keeps the hooks whose jobs failed.
+/// `failed` keeps the hooks whose jobs failed, and `checks` counts the
+/// Site Health checks.
 async fn once(
-    writer: &Writer,
-    settings: &Settings,
+    (writer, settings, checks): (&Writer, &Settings, Checks<'_>),
     clock: &dyn Fn() -> f64,
     failed: &mut Vec<hyscribe_write::cron::Job>,
     out: &mut dyn Write,
 ) {
-    let run = (settings.constants, settings.uploads.as_path());
+    let run = (settings.constants, settings.uploads.as_path(), checks);
     let ran = wp_cron(&|| begun(writer.begin()), run, clock, failed).await;
     let lines = match ran {
         Ok(Ran::Idle) => Vec::new(),
@@ -105,8 +115,7 @@ async fn once(
 /// The service's task: a run every `period`, the first at once, until
 /// `stop` is notified; a run under way ends first.
 pub(crate) async fn task(
-    writer: &Writer,
-    settings: &Settings,
+    (writer, settings, checks): (&Writer, &Settings, Checks<'_>),
     (period, stop): (Duration, &tokio::sync::Notify),
     out: &mut dyn Write,
 ) {
@@ -116,7 +125,9 @@ pub(crate) async fn task(
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            _ = ticks.tick() => once(writer, settings, &microtime, &mut failed, out).await,
+            _ = ticks.tick() => {
+                once((writer, settings, checks), &microtime, &mut failed, out).await;
+            }
             () = stop.notified() => return,
         }
     }
@@ -135,12 +146,21 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
         .map_err(crate::failed("cannot start the runtime".into()));
     runtime.and_then(|runtime| {
         runtime.block_on(async {
-            let writer = Writer::open(&config.database, config.mode).await;
-            let writer = writer.map_err(|err| format!("cannot open the writer: {err}"))?;
-            let Some(writer) = writer else {
+            let Some(writer) = crate::open_writer(&config.database, config.mode, out).await? else {
                 return Err(SHADOW.to_string());
             };
-            once(&writer, &settings, &microtime, &mut Vec::new(), out).await;
+            let site = crate::loaded_site(config).await?;
+            let site = std::sync::Arc::new(
+                site.with_install(crate::install(config, &home.join("hyscribe"))),
+            );
+            let checks = checks(&site, false);
+            once(
+                (&writer, &settings, &checks),
+                &microtime,
+                &mut Vec::new(),
+                out,
+            )
+            .await;
             Ok(String::new())
         })
     })

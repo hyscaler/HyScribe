@@ -406,7 +406,7 @@ async fn the_loop_runs_hyscribe_s_hooks_and_leaves_the_rest_as_php_does() {
     let action = async |conn: &mut Connection, ()| {
         act(writer, conn, &Context { now, ..cron() }, async |w, ctx| {
             for event in wp_get_ready_cron_jobs(w, ctx.now).await? {
-                run(w, ctx, &no_uploads(), &event).await?;
+                run(w, ctx, (&no_uploads(), [0; 3]), &event).await?;
             }
             Ok(())
         })
@@ -435,7 +435,7 @@ async fn running_an_event_stops_at_a_database_error() {
         },
         async |w, due| {
             for event in &due {
-                run(w, &ctx, &no_uploads(), event).await?;
+                run(w, &ctx, (&no_uploads(), [0; 3]), event).await?;
             }
             Ok(())
         },
@@ -558,7 +558,7 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
     let none = Value::Array(Vec::new());
     let view = async |conn: &mut Connection, ()| {
         act(writer, conn, &admin(), async |w, ctx| {
-            schedule_admin_events(w, ctx.now).await
+            schedule_admin_events(w, ctx.now, false).await
         })
         .await
     };
@@ -594,7 +594,44 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
         async |conn| {
             act(writer, conn, &admin(), async |w, ctx| {
                 cleared(w, &VIEW_EVENTS).await?;
-                schedule_admin_events(w, ctx.now).await
+                schedule_admin_events(w, ctx.now, false).await
+            })
+            .await
+        },
+        view,
+    )
+    .await;
+}
+
+/// The dashboard's view adds the weekly Site Health check a day ahead,
+/// unless it is there.
+#[tokio::test]
+async fn the_dashboard_schedules_the_site_health_check_as_php_does() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = &writer().await;
+    let view = async |conn: &mut Connection, ()| {
+        act(writer, conn, &admin(), async |w, ctx| {
+            schedule_admin_events(w, ctx.now, true).await
+        })
+        .await
+    };
+    let health = "wp_site_health_scheduled_check";
+    check(
+        "cron-schedule-site-health",
+        async |conn| {
+            act(writer, conn, &admin(), async |w, _| {
+                cleared(w, &[&VIEW_EVENTS[..], &[health]].concat()).await
+            })
+            .await
+        },
+        view,
+    )
+    .await;
+    check(
+        "cron-schedule-site-health-present",
+        async |conn| {
+            act(writer, conn, &admin(), async |w, _| {
+                cleared(w, &VIEW_EVENTS).await
             })
             .await
         },
@@ -607,7 +644,7 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
 async fn scheduling_an_admin_page_view_s_events_stops_at_a_database_error() {
     fails_at_each_step(
         async |w| cleared(w, &VIEW_EVENTS).await.unwrap(),
-        async |w, ()| schedule_admin_events(w, NOW).await,
+        async |w, ()| schedule_admin_events(w, NOW, false).await,
     )
     .await;
 }
@@ -624,12 +661,16 @@ fn an_admin_view_needs_no_action_once_its_events_are_scheduled() {
         }
         encode(&Value::Array(crons))
     };
-    assert!(admin_events_scheduled(&stored(&VIEW_EVENTS, true)));
+    assert!(admin_events_scheduled(&stored(&VIEW_EVENTS, true), false));
     for missing in 0..VIEW_EVENTS.len() {
         let mut hooks = VIEW_EVENTS.to_vec();
         hooks.remove(missing);
-        assert!(!admin_events_scheduled(&stored(&hooks, true)));
+        assert!(!admin_events_scheduled(&stored(&hooks, true), false));
     }
-    assert!(admin_events_scheduled(&stored(&[], false)));
-    assert!(!admin_events_scheduled(b""));
+    assert!(admin_events_scheduled(&stored(&[], false), true));
+    // The dashboard's needs the Site Health check too.
+    let health = [&VIEW_EVENTS[..], &["wp_site_health_scheduled_check"]].concat();
+    assert!(!admin_events_scheduled(&stored(&VIEW_EVENTS, true), true));
+    assert!(admin_events_scheduled(&stored(&health, true), true));
+    assert!(!admin_events_scheduled(b"", false));
 }

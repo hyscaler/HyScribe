@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-08: The weekly Site Health check runs in the service (issue #20)
+
+- The service's cron now runs `wp_site_health_scheduled_check`, so the dashboard's Site Health widget has counts without anyone opening the Status tab. It keeps the transient PHP keeps, `{"good":n,"recommended":n,"critical":n}`, counted over HyScribe's own six checks, the ones the Status tab shows, not PHP's 22 tests, which call wordpress.org and the site itself (ADR 0017 amendment)
+- The checks read the machine and the database server, so the HTTP layer hands the cron a callback that runs them as a page view does; `hyscribe cron run` takes the running service as the server the service check looks at
+- The dashboard, for a user who may view the checks, and the Site Health screens schedule the event a day ahead, weekly, when it is missing, as `WP_Site_Health` does there; the write oracle's `cron-site-health` and `cron-schedule-site-health*` actions match row for row
+
 ## 2026-12-06: Renamed ports keep the original plugin's file
 
 - A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)

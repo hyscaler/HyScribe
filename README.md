@@ -127,7 +127,7 @@ Legend: ✅ working today, ❌ not supported.
 | Login and users | ✅ | Login at `/hs-login` with existing accounts, lost and reset password, registration, roles and capabilities; logged in users see their private posts, drafts and previews on the site as each role does in PHP WordPress |
 | Comments | ✅ | Posting and moderating |
 | Mail | ✅ | Through an SMTP relay you configure |
-| Scheduled jobs | ✅ | WordPress's six core jobs run in the service |
+| Scheduled jobs | ✅ | WordPress's seven core jobs run in the service |
 | Release archives | ✅ | Reproducible static builds for Linux x86_64 and arm64, Windows x86_64 and macOS (Apple Silicon and Intel, not yet signed by Apple), with checksums, SBOMs and build provenance |
 
 

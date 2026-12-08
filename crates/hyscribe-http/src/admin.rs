@@ -2086,7 +2086,7 @@ fn ajax_answer(
     let uri = asking.request_uri.as_bytes();
     let id = user.as_ref().map_or(0, |(id, _)| *id);
     let asked = action_request(site, asking, &get, uri, (id, reads.now));
-    let checked = match user {
+    let refusal = match user {
         Some((id, token)) => {
             reads.act_as(id, token);
             let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
@@ -2120,7 +2120,7 @@ fn ajax_answer(
                     return media::read(&admin, &asked)
                         .unwrap_or_else(|| ajax_save(&admin, &asked));
                 }
-                refused => refused,
+                Err(refusal) => refusal,
             }
         }
         None => {
@@ -2132,15 +2132,14 @@ fn ajax_answer(
                     let json = saves::heartbeat::nopriv(reads.now).into_bytes();
                     return ajax_text(StatusCode::OK, JSON, json);
                 }
+                // `admin_ajax(None)` lets through `heartbeat` and
+                // `generate-password` alone.
                 Ok(()) => return generated_password(),
-                checked => checked,
+                Err(refusal) => refusal,
             }
         }
     };
-    checked.map_or_else(
-        |refusal| refused(reads.public(), refusal),
-        |()| not_ported(),
-    )
+    refused(reads.public(), refusal)
 }
 
 fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {

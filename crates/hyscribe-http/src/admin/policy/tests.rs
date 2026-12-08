@@ -124,6 +124,29 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
         .unwrap();
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
     let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
+    // Only the guide caches: not the Privacy screen, nor its tab elsewhere.
+    // Neither of them, nor the guide below, takes a kept settings notice
+    // but the Privacy screen after a save.
+    let errors = "_transient_settings_errors";
+    run(
+        &mut conn,
+        &format!("INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('{errors}', 'x', 'off')"),
+    )
+    .await;
+    let notice = async |conn: &mut sqlx::MySqlConnection| {
+        let read = format!("SELECT COUNT(*) FROM wp_options WHERE option_name = '{errors}'");
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(read))
+            .fetch_one(conn)
+            .await
+            .unwrap();
+        count == 1
+    };
+    let (status, page) = get(&site, "/hs-admin/options-privacy").await;
+    assert_eq!(status, 200);
+    assert!(!page.contains("<title>Privacy Policy Guide"));
+    assert_eq!(get(&site, "/hs-admin/?tab=policyguide").await.0, 200);
+    assert_eq!(stored(&mut conn, 3).await, (Vec::new(), None));
+    assert!(notice(&mut conn).await);
     let (status, page) = get(&site, GUIDE).await;
     assert_eq!(status, 200);
     assert_eq!(with_values(&php, &page), page);
@@ -140,6 +163,12 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
         stored(&mut conn, 3).await.1.as_deref(),
         Some(&b"not-changed"[..])
     );
+    let updated = format!("{GUIDE}&settings-updated=true");
+    assert_eq!(get(&site, &updated).await.0, 200);
+    assert!(notice(&mut conn).await);
+    let updated = "/hs-admin/options-privacy?settings-updated=true";
+    assert_eq!(get(&site, updated).await.0, 200);
+    assert!(!notice(&mut conn).await);
     run(
         &mut conn,
         &format!("UPDATE wp_options SET option_value = 'kept' WHERE option_name = '{CHANGED}'"),
@@ -210,4 +239,31 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
     hyscribe_testkit::writes::load_default_install(&db)
         .await
         .unwrap();
+}
+
+/// A view writes when it keeps a state or fills the cache, and only then.
+#[test]
+fn a_view_writes_only_what_it_plans() {
+    assert!(!Policy::default().writes());
+    let changed = Policy {
+        changed: Some("changed"),
+        ..Policy::default()
+    };
+    let cache = Policy {
+        cache: Some((3, text())),
+        ..Policy::default()
+    };
+    assert!(changed.writes() && cache.writes());
+}
+
+/// `! empty( $old_data['removed'] )`, as `text_change_check()` reads it.
+#[test]
+fn an_entry_is_removed_when_its_flag_is_not_empty() {
+    let removed = |flag: &str| {
+        let raw = format!("a:2:{{s:11:\"plugin_name\";s:9:\"WordPress\";s:7:\"removed\";{flag}}}");
+        entry(raw.as_bytes()).unwrap().removed
+    };
+    assert!(removed("i:1;"));
+    assert!(!removed("i:0;") && !removed("s:0:\"\";"));
+    assert!(entry(b"text").is_none());
 }

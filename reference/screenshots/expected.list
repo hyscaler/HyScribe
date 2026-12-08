@@ -2,3 +2,4 @@
 administrator-wp-admin-site-health-php	Site Health's tests report the server: PHP-only checks and sections are not ported (HyScribe has its own Info section, no PHP version, scheduled event or inactive plugin checks)
 administrator-wp-admin-site-health-php-tab-debug	Site Health's Info lists PHP's server, constants, directories and plugin sections; HyScribe's list is its own, and its results still load
 administrator-wp-admin-upload-php-mode-grid	The URL prefix (ADR 0008): the grid's Backbone router matches upload.php, which hs-admin prints as upload, so its address stays upload?mode=grid
+administrator-wp-admin-plugins-php	An empty Plugins list adds that extensions are installed with hyscribe plugin install, as the screen has no Add Plugin button

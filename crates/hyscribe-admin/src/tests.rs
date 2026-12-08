@@ -1413,9 +1413,6 @@ impl crate::settings::SettingsSite for Role {
     fn defined(&self, name: &str) -> bool {
         ["WP_HOME", "WP_SITEURL"].contains(&name) && self.variant() != "s1undefined"
     }
-    fn random_key(&self) -> String {
-        "%password%".into()
-    }
 }
 
 impl crate::profile::ProfileSite for Role {

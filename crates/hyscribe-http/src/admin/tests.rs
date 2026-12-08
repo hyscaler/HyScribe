@@ -411,8 +411,7 @@ async fn logged_in_users_are_let_in() {
     .await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert!(page_of(response).await.contains("Invalid user ID."));
-    // The Settings screens; Writing with its random strings masked, and
-    // General, whose dates are now's, by its parts.
+    // The Settings screens; General, whose dates are now's, by its parts.
     let settings = include_str!("../../../hyscribe-admin/tests/golden/settings.tsv");
     for screen in ["writing", "reading"] {
         let path = format!("/hs-admin/options-{screen}");
@@ -421,15 +420,7 @@ async fn logged_in_users_are_let_in() {
         let row = settings.lines().find(|l| l.starts_with(&start)).unwrap();
         let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
         let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
-        // The random strings are the eight characters of their `<kbd>`s.
-        let parts: Vec<&str> = page.split("<kbd>").collect();
-        let mut masked = parts[0].to_string();
-        for part in &parts[1..] {
-            let key = part.get(8..).filter(|rest| rest.starts_with("</kbd>"));
-            masked.push_str("<kbd>");
-            masked.push_str(&key.map_or(part.to_string(), |rest| format!("%password%{rest}")));
-        }
-        assert_eq!(with_values(&php, &masked), masked, "{screen}");
+        assert_eq!(with_values(&php, &page), page, "{screen}");
     }
     let page = page_of(
         get(

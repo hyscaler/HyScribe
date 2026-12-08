@@ -137,10 +137,9 @@ async fn allowed(write: &mut Write<'_>, page: &[u8]) -> Result<Vec<&'static str>
             "default_email_category",
             "default_link_category",
             "default_post_format",
-            "mailserver_url",
-            "mailserver_port",
-            "mailserver_login",
-            "mailserver_pass",
+            // The mail server's options only while
+            // `enable_post_by_email_configuration` is true; HyScribe's is
+            // false, as it never collects that mail.
         ],
         // `misc` and `privacy`: their options are gone.
         _ => Vec::new(),

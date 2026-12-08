@@ -5,6 +5,11 @@
 // wp-login.php, through WordPress's own filters only, so the goldens of
 // admin and login screens stay differential. look.sh adds and removes it.
 
+// Settings, Writing without Post via email, whose mail HyScribe never
+// collects: the section is hidden and options.php saves none of its mail
+// server's options, as on a network.
+add_filter( 'enable_post_by_email_configuration', '__return_false' );
+
 // HyScribe's scheme (reference/admin-colors), registered as core registers
 // its own; look.sh puts its files and the brand's marks in wp-admin.
 add_action(

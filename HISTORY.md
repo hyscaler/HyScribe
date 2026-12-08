@@ -8,7 +8,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A database account per extension (ADR 0025 amendment, `DB_EXTENSION_USERS`): each active extension with a `[database]` grant runs its statements outside actions as an account of its own, granted its tables alone, where the main database user may make accounts
 - Seen by users: the toolbar on a classic theme's pages, the comment form's hooks and the comment edit links as PHP prints them, the Site Health Ajax checks and the attachment edit lock, `GET /wp/v2/themes` listing every installed theme, a relative `redirect_to` at login, upload names that are not UTF-8, and fragmented, compressed and iPhone MP4 and QuickTime uploads
 - A port renamed for HyScribe may stand in for another plugin's file: `replaces` may name another folder than the id (`<folder>/<file>.php`), and each folder of `/wp-content/plugins/` belongs to one installed plugin
-- Extension packages are published separately, from the HyScribe-Extensions repository
+- Extension packages are published separately, from the HyScribe-Extensions repository. The first signed ones, eleven partial ports of popular plugins on SDK 0.8, were published with v0.2.4 (`HyScribe Extensions for v0.2.4`), signed with the project key `DC51D52E2C325EEB` (ADR 0024), which the operator docs give for `EXTENSION_TRUSTED_KEYS`
 - serde_json 1.0.157 for two security advisories published since v0.2.3 (below)
 - The reference scripts `db.sh` and `look.sh` run on macOS, with BSD sed and BSD tar (issue #21)
 

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-08: serde_json 1.0.157 for two security advisories
+
+- serde_json moves from 1.0.154 to 1.0.157 in every lockfile (the workspace, the fuzz crate and the test extension), for two advisories published after v0.2.3: parsing a `Value` from crafted input could overflow the stack, and deserializing a `RawValue` from a map skipped JSON validation
+- serde_json is now trusted through its publisher, as the other crates of the same publisher already are, in place of its supply chain exemption
+
 ## 2026-12-06: Renamed ports keep the original plugin's file
 
 - A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)

@@ -45,8 +45,8 @@ use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_w
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
-    Key, Value, addslashes, is_empty_string, lookup, parse_str, remove_query_arg, stripslashes,
-    urlencode,
+    Key, Value, addslashes, is_empty_string, json_encode, lookup, parse_str, remove_query_arg,
+    stripslashes, urlencode,
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
@@ -1908,6 +1908,19 @@ fn ajax_save(admin: &Admin, asked: &Asked) -> Response {
     }
 }
 
+/// `wp_ajax_generate_password()`, and `wp_ajax_nopriv_generate_password()`
+/// for a visitor: `wp_send_json_success( wp_generate_password( 24 ) )`.
+/// The kernel's random source does not fail in practice; if it did, the
+/// suggestion would be empty.
+fn generated_password() -> Response {
+    let password = hyscribe_auth::generate_password(24, true).unwrap_or_default();
+    let json = object(vec![
+        ("success", Value::Bool(true)),
+        ("data", text(password)),
+    ]);
+    ajax_text(StatusCode::OK, JSON, json_encode(&json).unwrap_or_default())
+}
+
 /// The type of `admin-ajax.php`'s answers but for XML and JSON.
 const HTML: &str = "text/html; charset=UTF-8";
 
@@ -2099,6 +2112,12 @@ fn ajax_answer(
                         saves::destroy_sessions(sessions, &asked, reads.session_token(), name);
                     return ajax_text(StatusCode::OK, JSON, json);
                 }
+                Ok(())
+                    if hyscribe_admin::actions::action("admin-ajax", &asked)
+                        == b"generate-password" =>
+                {
+                    return generated_password();
+                }
                 Ok(()) => {
                     return media::read(&admin, &asked)
                         .unwrap_or_else(|| ajax_save(&admin, &asked));
@@ -2115,6 +2134,7 @@ fn ajax_answer(
                     let json = saves::heartbeat::nopriv(reads.now).into_bytes();
                     return ajax_text(StatusCode::OK, JSON, json);
                 }
+                Ok(()) => return generated_password(),
                 checked => checked,
             }
         }

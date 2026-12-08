@@ -91,6 +91,8 @@ The Status tab (`site-health`) is PHP's page: the same frame, text, tabs and scr
 
 The Status tab's counts are posted to `admin-ajax` (`health-check-site-status-result`) and kept as the transient the dashboard's widget reads, as PHP keeps them. The four checks HyScribe has no test for (`health-check-dotorg-communication`, `health-check-background-updates`, `health-check-loopback-requests` and `health-check-get-sizes`) are refused with PHP's nonce and capability checks and then answer `wp_send_json_error()`'s `{"success":false}`, as no browser asks for them: the Status tab lists no asynchronous test. A request without a writer, or counts that are not UTF-8, answers `501`.
 
+The dashboard's Events and News widget (`get-community-events`, and `dashboard-widgets` for `dashboard_primary`) is answered as PHP answers it with requests to other hosts blocked (`WP_HTTP_BLOCK_EXTERNAL`), as HyScribe's are while `HTTP_OUTBOUND` is off: the events with `wp_send_json_error()`'s blocked request message, after PHP's nonce check, and the news with each feed's RSS error, kept for 12 hours in the transient `dash_v2_<md5>` that the dashboard then prints in place of its loading notice, as `reference/events-news/golden.sh` records. A cache whose timeout has passed is read as none. Without a writer an uncached news request answers `403` as other saves do; with `HTTP_OUTBOUND` on, or events a saved location may have cached, the requests answer `501`.
+
 | Check (`test`) | Counterpart | States |
 | --- | --- | --- |
 | `hyscribe_version`: "Your version of HyScribe (x.y.z)" | `wordpress_version`, without its update check | Always good; it names HyScribe's version and the WordPress version it stands in for, and says updating means replacing the binary |

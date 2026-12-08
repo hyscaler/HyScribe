@@ -939,6 +939,10 @@ impl MenuUser for Role {
             ("health-check-site-status-result", "some") => {
                 br#"{"good":9,"recommended":2,"critical":0}"#
             }
+            // The news cached as `reference/events-news/golden.sh` filled it.
+            (name, "news") if name == crate::dashboard::news_cache() => {
+                return Some(crate::dashboard::blocked_news().into_bytes());
+            }
             _ => return None,
         };
         Some(counts.to_vec())

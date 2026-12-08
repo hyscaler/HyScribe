@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# name	role	method	query or body	nonce
+# A POST's body and a GET's query follow action=; the nonce is none, wrong
+# or valid (community_events, in _wpnonce as the widget sends it).
+events	administrator	POST	get-community-events&timezone=Europe%2FParis	valid
+events-search	administrator	POST	get-community-events&location=Paris&timezone=	valid
+events-wrong	administrator	POST	get-community-events	wrong
+events-none	administrator	POST	get-community-events	none
+events-editor	editor	POST	get-community-events	valid
+events-get	administrator	GET	get-community-events	valid
+news	administrator	GET	dashboard-widgets&widget=dashboard_primary&pagenow=dashboard	none
+news-cached	administrator	GET	dashboard-widgets&widget=dashboard_primary&pagenow=dashboard	none
+news-editor	editor	GET	dashboard-widgets&widget=dashboard_primary&pagenow=dashboard	none
+news-subscriber	subscriber	GET	dashboard-widgets&widget=dashboard_primary&pagenow=edit	none
+news-other	administrator	GET	dashboard-widgets&widget=dashboard_activity&pagenow=dashboard	none
+news-post	administrator	POST	dashboard-widgets&widget=dashboard_primary&pagenow=dashboard	none

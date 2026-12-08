@@ -1116,3 +1116,41 @@ fn plugin_actions() {
         Some(501)
     );
 }
+
+/// `get-community-events` checks the widget's nonce and no capability:
+/// refused as `reference/events-news/golden.sh` recorded without one or
+/// with a wrong one, and let through for any role with it.
+#[test]
+fn community_events_check_their_nonce() {
+    let golden = include_str!("../../tests/golden/events-news.tsv");
+    let row = |name: &str| {
+        let row = golden
+            .lines()
+            .find(|row| row.starts_with(&format!("{name}\t")));
+        row.unwrap().split('\t').collect::<Vec<_>>()
+    };
+    let asked = |nonce: &str| format!("action=get-community-events{nonce}");
+    for (name, nonce) in [
+        ("events-none", String::new()),
+        ("events-wrong", "&_wpnonce=0123456789".into()),
+    ] {
+        let refusal = check(
+            &role("administrator"),
+            "admin-ajax.php",
+            Some(&asked(&nonce)),
+            None,
+        );
+        let refusal = refusal.unwrap().unwrap_err();
+        let php = row(name);
+        assert_eq!(refusal.status.to_string(), php[1], "{name}");
+        assert_eq!(sent(&refusal), hyscribe_testkit::unhex(php[3]), "{name}");
+    }
+    let valid = asked(&format!("&{}", nonce("community_events")));
+    for who in ["administrator", "editor", "subscriber"] {
+        assert_eq!(
+            check(&role(who), "admin-ajax.php", Some(&valid), None),
+            Some(Ok(())),
+            "{who}"
+        );
+    }
+}

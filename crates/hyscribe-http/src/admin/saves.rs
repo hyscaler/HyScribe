@@ -252,6 +252,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"send-password-reset" => Some(user_edit::password_reset),
         b"update-welcome-panel" => Some(dashboard::update_welcome_panel),
         b"health-check-site-status-result" => Some(dashboard::site_status_result),
+        b"dashboard-widgets" => Some(dashboard::news),
         b"closed-postboxes" => Some(screen::closed_postboxes),
         b"hidden-columns" => Some(screen::hidden_columns),
         b"meta-box-order" => Some(screen::meta_box_order),

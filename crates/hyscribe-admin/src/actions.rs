@@ -1264,6 +1264,7 @@ fn screen_page(asked: &Asked) -> Checked {
 
 fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
     match action {
+        "get-community-events" => ajax_referer(site, asked, "community_events", None),
         "delete-tag" => {
             let id = post_int(asked, "tag_ID");
             ajax_referer(site, asked, &format!("delete-tag_{id}"), None)?;

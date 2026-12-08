@@ -492,3 +492,37 @@ fn comment_states_map_both_ways() {
     }
     assert_eq!(comment_status("post-trashed"), "");
 }
+
+/// With requests to other hosts blocked, as HyScribe's are while
+/// `HTTP_OUTBOUND` is off, the news are each feed's error, and once cached
+/// the dashboard prints them in place of the loading notice, as
+/// `reference/events-news/golden.sh` recorded.
+#[test]
+fn blocked_news_are_php_s() {
+    let golden = include_str!("../../tests/golden/events-news.tsv");
+    let row = |name: &str| {
+        let row = golden
+            .lines()
+            .find(|row| row.starts_with(&format!("{name}\t")));
+        row.unwrap().split('\t').collect::<Vec<_>>()
+    };
+    let news = String::from_utf8(unhex(row("news")[3])).unwrap();
+    assert_eq!(blocked_news(), news);
+    let cache = String::from_utf8(unhex(row("news")[4])).unwrap();
+    assert_eq!(
+        cache,
+        format!("_transient_{}={news}\ntimeout=43200", news_cache())
+    );
+    let php = String::from_utf8(unhex(row("dashboard")[3])).unwrap();
+    let cached = events(&Role("news:administrator"));
+    assert_eq!(
+        between(
+            &cached,
+            "<div class=\"wordpress-news",
+            "<p class=\"community-events-footer\">"
+        ),
+        php
+    );
+    let loading = events(&Role("administrator"));
+    assert!(loading.contains(NEWS_LOADING));
+}

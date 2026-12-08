@@ -60,6 +60,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod events;
 mod media;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
@@ -438,9 +439,16 @@ impl MenuUser for Admin<'_> {
     fn moderated_comments(&self) -> u64 {
         DashboardSite::comment_counts(self).moderated
     }
-    /// `get_transient()` without its timeout: the transients read here
-    /// never expire.
+    /// `get_transient()`: none once its timeout has passed, which PHP
+    /// would delete as it reads it.
     fn transient(&self, name: &str) -> Option<Vec<u8>> {
+        let timeout = self
+            .reads
+            .reads
+            .option(&format!("_transient_timeout_{name}"));
+        if timeout.is_some_and(|timeout| Value::String(timeout).to_int() < self.reads.now) {
+            return None;
+        }
         self.reads.reads.option(&format!("_transient_{name}"))
     }
     fn plugin_pages(&self) -> Vec<hyscribe_admin::menu::PluginPage> {
@@ -2100,6 +2108,7 @@ fn ajax_answer(
                 }
                 Ok(()) => {
                     return media::read(&admin, &asked)
+                        .or_else(|| events::read(&admin, &asked))
                         .unwrap_or_else(|| ajax_save(&admin, &asked));
                 }
                 refused => refused,

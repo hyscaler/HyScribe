@@ -2,8 +2,9 @@
 
 //! The dashboard's writes: the Quick Draft form's auto-draft and
 //! its save (`post.php`'s `post-quickdraft-save`), and the welcome panel's
-//! state (`?welcome=` and `update-welcome-panel`), and the Status tab's counts
-//! (`health-check-site-status-result`).
+//! state (`?welcome=` and `update-welcome-panel`), the Status tab's counts
+//! (`health-check-site-status-result`) and the news widget's cache
+//! (`dashboard-widgets`).
 
 use hyscribe_admin::actions::{Asked, quickdraft_field};
 use hyscribe_admin::posts::Answer;
@@ -11,7 +12,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::Write;
 use hyscribe_phpser::{Value, lookup, stripslashes};
 use hyscribe_write::Error;
-use hyscribe_write::options::set_transient;
+use hyscribe_write::options::{delete_option, get_option, set_transient};
 use hyscribe_write::posts::{Context, get_default_post_to_edit, wp_update_post};
 
 use super::posts::update_post_meta;
@@ -172,6 +173,30 @@ pub(super) fn site_status_result<'a>(
         let name = "health-check-site-status-result";
         set_transient(write, name, &Value::String(json), 0).await?;
         Ok(Ajax::Json("{\"success\":true}".into()))
+    })
+}
+
+/// `wp_dashboard_cached_rss_widget()` over Ajax with no news cached:
+/// `get_transient()` deletes a cache whose timeout has passed, then the
+/// news, each feed's error while requests to other hosts are blocked, are
+/// kept for 12 hours. A cache without a timeout is read, never saved here,
+/// so a missing timeout (`false`, 0) deletes only what is not there.
+pub(super) fn news<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let name = hyscribe_admin::dashboard::news_cache();
+        let timeout = format!("_transient_timeout_{name}");
+        if get_option(write, &timeout).await?.to_int() < asked.now {
+            delete_option(write, &format!("_transient_{name}")).await?;
+            delete_option(write, &timeout).await?;
+        }
+        let news = hyscribe_admin::dashboard::blocked_news();
+        let value = Value::String(news.clone().into_bytes());
+        set_transient(write, &name, &value, 43_200).await?;
+        Ok(Ajax::Text(news))
     })
 }
 

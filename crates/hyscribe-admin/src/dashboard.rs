@@ -7,7 +7,7 @@ use hyscribe_kses::{
 };
 use hyscribe_model::{Comment, Post, User};
 use hyscribe_phpser::is_empty_string;
-use hyscribe_phpser::{Key, Maybe, Value, json_decode, maybe_unserialize, parse_str};
+use hyscribe_phpser::{Key, Maybe, Value, json_decode, maybe_unserialize, md5, parse_str};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting::convert_chars;
 use hyscribe_render::{comment_avatar, number_format, wp_trim_words};
@@ -834,7 +834,43 @@ pub(crate) fn listed(site: &dyn PostsSite, name: &str) -> Vec<String> {
 /// `wp_dashboard_events_news()`.
 fn events(site: &dyn DashboardSite) -> String {
     let ajax = esc_url(BarSite::admin_url(site, "admin-ajax.php").as_bytes());
-    EVENTS.replace("%ajax%", &String::from_utf8_lossy(&ajax))
+    let events = EVENTS.replace("%ajax%", &String::from_utf8_lossy(&ajax));
+    // `wp_dashboard_primary()` prints the news from its cache, else the
+    // loading notice its script replaces.
+    match site.transient(&news_cache()) {
+        Some(news) => events.replacen(NEWS_LOADING, &String::from_utf8_lossy(&news), 1),
+        None => events,
+    }
+}
+
+/// What the news shows until its script loads them.
+const NEWS_LOADING: &str = "<p class=\"widget-loading hide-if-no-js\">Loading&hellip;</p><div class=\"notice notice-error inline hide-if-js\"><p>This widget requires JavaScript.</p></div>";
+
+/// `wp_dashboard_cached_rss_widget()`'s cache of the news, a transient
+/// named for the widget and the user's locale, `en_US`.
+pub fn news_cache() -> String {
+    format!("dash_v2_{}", md5(b"dashboard_primary_en_US"))
+}
+
+/// `WP_Http::request()`'s error for `url` while requests to other hosts are
+/// blocked (`WP_HTTP_BLOCK_EXTERNAL`), as HyScribe's are while
+/// `HTTP_OUTBOUND` is off.
+pub fn blocked(url: &str) -> String {
+    format!("User has blocked requests through HTTP to the URL: {url}.")
+}
+
+/// `wp_dashboard_primary_output()` with requests to other hosts blocked:
+/// `wp_widget_rss_output()`'s error for each of the two feeds.
+pub fn blocked_news() -> String {
+    [
+        "https://wordpress.org/news/feed/",
+        "https://planet.wordpress.org/feed/",
+    ]
+    .map(|url| {
+        let error = esc_html(format!("WP HTTP Error: {}", blocked(url)).as_bytes());
+        format!("<div class=\"rss-widget\"><p><strong>RSS Error:</strong> {error}</p></div>")
+    })
+    .concat()
 }
 
 /// The screen options' checkbox of each of `boxes`, checked unless it is

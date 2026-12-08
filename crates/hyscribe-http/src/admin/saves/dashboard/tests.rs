@@ -191,3 +191,72 @@ async fn a_quick_draft_shows_to_the_next_read() {
     );
     assert_eq!(now.title, b"A quick draft");
 }
+
+/// The news's save as `get_transient()` and `set_transient()` write it: a
+/// cache at its timeout is updated in place, one past it deleted and added
+/// anew, and a timeout whose news are gone kept as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_news_cache_is_written_as_php_writes_it() {
+    let saves = super::super::tests::Scratch::load().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    let mut conn = crate::admin::media::tests::connect(&config).await;
+    let name = hyscribe_admin::dashboard::news_cache();
+    let (kept, timeout) = (
+        format!("_transient_{name}"),
+        format!("_transient_timeout_{name}"),
+    );
+    let at = 2_000_000_000_i64;
+    let mut write = saves.writer.begin().await.unwrap();
+    let options = hyscribe_write::options::add_option;
+    options(&mut write, &timeout, &Value::Int(at), None)
+        .await
+        .unwrap();
+    options(&mut write, &kept, &Value::String(b"old".to_vec()), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    let site = Unread::default();
+    let news = hyscribe_admin::dashboard::blocked_news();
+    let rows = async |conn: &mut Connection| {
+        let read = "SELECT option_id, option_value FROM wp_options WHERE option_name IN (?, ?) \
+                    ORDER BY option_name";
+        let query = sqlx::query_as::<_, (u64, Vec<u8>)>(read)
+            .bind(&timeout)
+            .bind(&kept);
+        query.fetch_all(conn).await.unwrap()
+    };
+    let save = async |now: i64| {
+        let mut write = saves.writer.begin().await.unwrap();
+        let asked = Asked {
+            now,
+            ..asked("/hs-admin/admin-ajax", &[], &[])
+        };
+        let answer = super::news(&mut write, &asked, &site).await;
+        assert!(matches!(answer, Ok(Ajax::Text(text)) if text == news));
+        write.commit().await.unwrap();
+    };
+    let before = rows(&mut conn).await;
+    // At its timeout: updated in place.
+    save(at).await;
+    let updated = rows(&mut conn).await;
+    assert_eq!(
+        updated.iter().map(|row| row.0).collect::<Vec<_>>(),
+        before.iter().map(|row| row.0).collect::<Vec<_>>()
+    );
+    assert_eq!(updated[0].1, news.as_bytes());
+    // Past it: deleted and added anew.
+    save(i64::MAX).await;
+    let anew = rows(&mut conn).await;
+    assert!(anew[0].0 > updated[0].0 && anew[1].0 > updated[1].0);
+    // The news gone, the timeout ahead stays as it was.
+    let mut write = saves.writer.begin().await.unwrap();
+    hyscribe_write::options::delete_option(&mut write, &kept)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    save(0).await;
+    assert_eq!(rows(&mut conn).await[1], anew[1]);
+}

@@ -609,7 +609,10 @@ fn profile_page(
         content,
         canonical: request.canonical,
         origin: request.origin,
-        view: (!shown.profile_page).then_some(BarView::view("View User", &author)),
+        view: author
+            .as_deref()
+            .filter(|_| !shown.profile_page)
+            .map(|url| BarView::view("View User", url)),
     };
     admin_page(site, &page, request.browser)
 }

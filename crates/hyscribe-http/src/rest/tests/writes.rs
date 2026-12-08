@@ -634,7 +634,8 @@ async fn a_media_delete_removes_its_files_once_it_commits() {
     // No uploads folder: not ported, and nothing written.
     let plain = saves_site(sessions.path()).await;
     let (status, text) = as_administrator(&plain, "DELETE", target).await;
-    assert_eq!((status, text.as_str()), (StatusCode::NOT_IMPLEMENTED, ""));
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert!(text.contains("Not handled by HyScribe"), "{text}");
     assert_eq!(posts_with(9301).await, 1);
     assert!(folder.join("oracle-one.jpg").exists());
     // MEDIA_TRASH on: a delete that is not forced is not ported.
@@ -646,7 +647,8 @@ async fn a_media_delete_removes_its_files_once_it_commits() {
     let trashing = Arc::new(Arc::into_inner(site).unwrap().with_constants(constants));
     let unforced = "/?rest_route=/wp/v2/media/9301";
     let (status, text) = as_administrator(&trashing, "DELETE", unforced).await;
-    assert_eq!((status, text.as_str()), (StatusCode::NOT_IMPLEMENTED, ""));
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert!(text.contains("Not handled by HyScribe"), "{text}");
     assert_eq!(posts_with(9301).await, 1);
     // Forced, it deletes the rows and then the files.
     let site = uploading(sessions.path(), uploads.path()).await;

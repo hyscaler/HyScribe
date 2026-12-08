@@ -4342,12 +4342,18 @@ async fn pages_keep_to_their_query_budgets() {
     }
 }
 
-/// A `501` without a body or a type becomes a page saying what it means,
+/// A `501` without a body or a type of its own becomes a page saying what it means,
 /// with the security headers every answer has; any other answer is left
 /// as it is.
 #[tokio::test]
 async fn bare_501s_are_explained() {
     use axum::body::to_bytes;
+    // Empty bytes, which axum types `application/octet-stream`, count as
+    // no type: hs-admin's 501 is such.
+    let bytes = (StatusCode::NOT_IMPLEMENTED, Vec::<u8>::new()).into_response();
+    let explained = not_handled(bytes).await;
+    let kind = &explained.headers()[header::CONTENT_TYPE];
+    assert_eq!(kind, "text/html; charset=UTF-8");
     let explained = not_handled(StatusCode::NOT_IMPLEMENTED.into_response()).await;
     let explained = security_headers(explained).await;
     assert_eq!(explained.status(), StatusCode::NOT_IMPLEMENTED);

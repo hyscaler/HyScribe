@@ -840,11 +840,15 @@ const NOT_HANDLED: &str = "<p>HyScribe does not handle this request yet, so it c
 /// A `501` with nothing to say, the answer to what HyScribe does not
 /// handle yet, as a page in `wp_die()`'s look that says so: a browser
 /// shows it, where it saves an empty answer of no type as a file. A `501`
-/// with a body or a type, as the REST API's, is left as it is.
+/// with a body or a type of its own, as the REST API's, is left as it is.
 async fn not_handled(mut response: Response) -> Response {
     use axum::body::HttpBody;
-    let bare = response.body().size_hint().exact() == Some(0)
-        && !response.headers().contains_key(header::CONTENT_TYPE);
+    // `application/octet-stream` is what axum gives bytes of no type.
+    let untyped = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_none_or(|kind| kind == "application/octet-stream");
+    let bare = response.body().size_hint().exact() == Some(0) && untyped;
     if response.status() != StatusCode::NOT_IMPLEMENTED || !bare {
         return response;
     }

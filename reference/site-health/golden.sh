@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Records the PHP oracle's Site Health Info tab (site-health.php?tab=debug)
-# and Status tab (site-health.php) for each role, on the site reference/site-health/variants.php describes,
+# and Status tab (site-health.php, and with an empty tab) for each role, on the site reference/site-health/variants.php describes,
 # as crates/hyscribe-admin/tests/golden/site-health.tsv:
 #   screen<TAB>role<TAB>hex(page)
 # (a role after a variant, as tt4:administrator, is that variant: tt4 and tt3 are another embedded
@@ -59,4 +59,7 @@ for variant in tt4 tt3; do
   record 'site-health.php?tab=debug' "$variant:administrator"
   record 'site-health.php' "$variant:administrator"
 done
+# The Status tab as the Info tab links it, with an empty tab.
+record 'site-health.php?tab' administrator
+record 'site-health.php?tab=' administrator
 wc -l "$OUT"

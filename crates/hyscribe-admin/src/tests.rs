@@ -664,6 +664,7 @@ impl Role {
             "g9coldest",
             "g9attach",
             "e0comments",
+            "cdraft",
         ]
         .contains(&self.variant())
     }
@@ -2188,8 +2189,16 @@ impl crate::posts::PostsSite for Role {
         }
         if self.comments_content() {
             let attached = self.variant() == "g9attach" && [801, 802, 805].contains(&id);
+            // In `cdraft`, post 1 is a draft.
+            let draft = |post: hyscribe_model::Post| match (self.variant(), post.id) {
+                ("cdraft", 1) => hyscribe_model::Post {
+                    status: "draft".into(),
+                    ..post
+                },
+                _ => post,
+            };
             return ([1, 2, 501].contains(&id) || attached)
-                .then(|| crate::comments::content::post(id));
+                .then(|| draft(crate::comments::content::post(id)));
         }
         self.posts().into_iter().find(|post| post.id == id)
     }

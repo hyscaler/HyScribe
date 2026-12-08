@@ -52,6 +52,8 @@ pub struct Oracle {
     pub icon: Option<&'static str>,
     /// Names and arguments of the login hooks the screen fired, in order.
     pub fired: std::cell::RefCell<Vec<String>>,
+    /// `can_compress_scripts` is 1.
+    pub compress: bool,
 }
 
 impl Urls for Oracle {
@@ -68,6 +70,9 @@ impl Urls for Oracle {
             .replace("\"%admin_path%", "\"/wp-admin/")
             .replace("%site_url%", SITE)
             .replace("%user_id%", "0")
+    }
+    fn can_compress_scripts(&self) -> bool {
+        self.compress
     }
 }
 
@@ -1021,6 +1026,9 @@ impl Urls for Role {
                 "%nonce:reset-password-for-user%",
                 "%nonce:reset-password-for-0%",
             )
+    }
+    fn can_compress_scripts(&self) -> bool {
+        false
     }
 }
 

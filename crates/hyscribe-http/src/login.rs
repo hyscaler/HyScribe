@@ -388,6 +388,11 @@ impl Urls for LoginReads<'_> {
             .replace("%user_id%", &self.profile_user.to_string())
             .replace("%time%", &self.now.to_string())
     }
+
+    fn can_compress_scripts(&self) -> bool {
+        let stored = self.reads.option("can_compress_scripts");
+        stored.is_some_and(|value| !hyscribe_phpser::is_empty_string(&value))
+    }
 }
 
 impl LoginSite for LoginReads<'_> {

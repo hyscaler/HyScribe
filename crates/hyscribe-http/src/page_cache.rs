@@ -272,7 +272,7 @@ impl Entry {
             created,
             status: response.status,
             headers: headers.map(|(n, v)| (n.clone(), v.clone())).collect(),
-            gzip: gzip(&body),
+            gzip: gzip(&body, 6),
             body,
         }
     }
@@ -364,10 +364,10 @@ fn get<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     take(rest, usize::try_from(length).unwrap_or(usize::MAX))
 }
 
-/// `data` as a gzip member (RFC 1952), compressed at level 6.
-fn gzip(data: &[u8]) -> Vec<u8> {
+/// `data` as a gzip member (RFC 1952), compressed at `level`.
+pub(crate) fn gzip(data: &[u8], level: u8) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
-    out.extend(miniz_oxide::deflate::compress_to_vec(data, 6));
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, level));
     out.extend(crc32fast::hash(data).to_le_bytes());
     out.extend((data.len() as u32).to_le_bytes());
     out

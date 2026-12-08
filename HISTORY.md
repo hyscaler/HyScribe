@@ -2,13 +2,19 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-07: v0.2.4
+## 2026-12-08: v0.2.4
 
 - The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load
 - A database account per extension (ADR 0025 amendment, `DB_EXTENSION_USERS`): each active extension with a `[database]` grant runs its statements outside actions as an account of its own, granted its tables alone, where the main database user may make accounts
 - Seen by users: the toolbar on a classic theme's pages, the comment form's hooks and the comment edit links as PHP prints them, the Site Health Ajax checks and the attachment edit lock, `GET /wp/v2/themes` listing every installed theme, a relative `redirect_to` at login, upload names that are not UTF-8, and fragmented, compressed and iPhone MP4 and QuickTime uploads
 - A port renamed for HyScribe may stand in for another plugin's file: `replaces` may name another folder than the id (`<folder>/<file>.php`), and each folder of `/wp-content/plugins/` belongs to one installed plugin
 - Extension packages are published separately, from the HyScribe-Extensions repository
+- serde_json 1.0.157 for two security advisories published since v0.2.3 (below)
+
+## 2026-12-08: serde_json 1.0.157 for two security advisories
+
+- serde_json moves from 1.0.154 to 1.0.157 in every lockfile (the workspace, the fuzz crate and the test extension), for two advisories published after v0.2.3: parsing a `Value` from crafted input could overflow the stack, and deserializing a `RawValue` from a map skipped JSON validation
+- serde_json is now trusted through its publisher, as the other crates of the same publisher already are, in place of its supply chain exemption
 
 ## 2026-12-06: Renamed ports keep the original plugin's file
 

@@ -827,7 +827,36 @@ fn layered(
         ))
         .layer(axum::middleware::from_fn_with_state(statics, files::fast))
         .layer(axum::middleware::from_fn(request_line_limit))
+        .layer(axum::middleware::map_response(not_handled))
         .layer(axum::middleware::map_response(security_headers))
+}
+
+/// The title of the page a `501` without a body gets.
+const NOT_HANDLED_TITLE: &str = "Not handled by HyScribe";
+
+/// Its message, HTML.
+const NOT_HANDLED: &str = "<p>HyScribe does not handle this request yet, so it changed nothing.</p><p>PHP WordPress handles it over the same database. See <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/not-supported.md\">what HyScribe does not support yet</a>.</p>";
+
+/// A `501` with nothing to say, the answer to what HyScribe does not
+/// handle yet, as a page in `wp_die()`'s look that says so: a browser
+/// shows it, where it saves an empty answer of no type as a file. A `501`
+/// with a body or a type, as the REST API's, is left as it is.
+async fn not_handled(mut response: Response) -> Response {
+    use axum::body::HttpBody;
+    let bare = response.body().size_hint().exact() == Some(0)
+        && !response.headers().contains_key(header::CONTENT_TYPE);
+    if response.status() != StatusCode::NOT_IMPLEMENTED || !bare {
+        return response;
+    }
+    let page = hyscribe_admin::die::page_with_back_link(false, NOT_HANDLED_TITLE, NOT_HANDLED);
+    let headers = response.headers_mut();
+    headers.remove(header::CONTENT_LENGTH);
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=UTF-8"),
+    );
+    *response.body_mut() = axum::body::Body::from(page);
+    response
 }
 
 /// What an upload's form may add to its file.

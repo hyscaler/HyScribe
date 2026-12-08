@@ -374,6 +374,23 @@ async fn logged_in_users_are_let_in() {
         let response = get(&site, path, "127.0.0.1:8081", &auth).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
+    // A link to a screen not ported shows a page saying so, which a browser
+    // does not save as a file: the menu's Fonts and Connectors, About.
+    for path in [
+        "/hs-admin/font-library",
+        "/hs-admin/options-connectors",
+        "/hs-admin/about",
+    ] {
+        let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
+        let kind = &response.headers()[header::CONTENT_TYPE];
+        assert_eq!(kind, "text/html; charset=UTF-8", "{path}");
+        let page = page_of(response).await;
+        assert!(
+            page.contains("<title>Not handled by HyScribe</title>"),
+            "{path}"
+        );
+    }
     // Updates is refused as PHP refuses it where no one may update, with or
     // without an action.
     for path in [

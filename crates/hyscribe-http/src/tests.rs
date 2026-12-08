@@ -4341,3 +4341,49 @@ async fn pages_keep_to_their_query_budgets() {
         assert!(waited <= budget, "{uri}: {waited} queries, budget {budget}");
     }
 }
+
+/// A `501` without a body or a type becomes a page saying what it means,
+/// with the security headers every answer has; any other answer is left
+/// as it is.
+#[tokio::test]
+async fn bare_501s_are_explained() {
+    use axum::body::to_bytes;
+    let explained = not_handled(StatusCode::NOT_IMPLEMENTED.into_response()).await;
+    let explained = security_headers(explained).await;
+    assert_eq!(explained.status(), StatusCode::NOT_IMPLEMENTED);
+    let headers = explained.headers();
+    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=UTF-8");
+    assert!(headers.contains_key("x-content-type-options"));
+    assert!(!headers.contains_key(header::CONTENT_LENGTH));
+    let page = to_bytes(explained.into_body(), usize::MAX).await.unwrap();
+    let page = String::from_utf8(page.to_vec()).unwrap();
+    assert!(page.contains("<title>Not handled by HyScribe</title>"));
+    assert!(page.contains("<meta name='robots' content='noindex, nofollow' />"));
+    assert!(page.contains("so it changed nothing."));
+    assert!(page.contains("&laquo; Back</a>"));
+    // A body, a type, or another status: as it was.
+    let json = (
+        StatusCode::NOT_IMPLEMENTED,
+        [(header::CONTENT_TYPE, "application/json")],
+        "{}",
+    );
+    let typed = (
+        StatusCode::NOT_IMPLEMENTED,
+        [(header::CONTENT_TYPE, "text/plain")],
+    );
+    let texted = (StatusCode::NOT_IMPLEMENTED, "no");
+    for (response, body) in [
+        (json.into_response(), "{}"),
+        (typed.into_response(), ""),
+        (texted.into_response(), "no"),
+        (StatusCode::NO_CONTENT.into_response(), ""),
+    ] {
+        let status = response.status();
+        let kind = response.headers().get(header::CONTENT_TYPE).cloned();
+        let kept = not_handled(response).await;
+        assert_eq!(kept.status(), status);
+        assert_eq!(kept.headers().get(header::CONTENT_TYPE), kind.as_ref());
+        let kept = to_bytes(kept.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(kept, body.as_bytes());
+    }
+}

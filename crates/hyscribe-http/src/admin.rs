@@ -1815,8 +1815,7 @@ fn screen(
         }
         "/hs-admin/edit-comments" => {
             let args = comment_args(query)?;
-            // Only posts', pages' and attachments' comments are listed, and
-            // a draft's Preview link is not ported.
+            // Only posts', pages' and attachments' comments are listed.
             let post = args
                 .post
                 .as_deref()
@@ -1824,7 +1823,6 @@ fn screen(
             let listed = post.and_then(|id| PostsSite::post(admin, id.unsigned_abs()));
             if listed.is_some_and(|post| {
                 !["post", "page", "attachment"].contains(&post.post_type.as_str())
-                    || post.status == "draft"
             }) {
                 return None;
             }

@@ -8,11 +8,13 @@ use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 
 const GOLDEN: &str = include_str!("../../tests/golden/plugins.tsv");
 
-/// Where PHP names its plugins folder, HyScribe names its own.
+/// Where PHP names its plugins folder, HyScribe names its own, and an
+/// empty list says where extensions come from.
 fn folder(php: &str) -> String {
     let path = "<code>/var/www/html/wp-content/plugins</code>";
     assert!(php.contains(path));
     php.replace(path, &format!("<code>{PLUGIN_DIR}</code>"))
+        .replace(NONE_AVAILABLE, NONE_INSTALLED)
 }
 
 /// The plugin the test extension stands in for, as its manifest has it.

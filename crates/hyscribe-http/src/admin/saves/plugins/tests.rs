@@ -550,7 +550,8 @@ const ACTIONS: &str = include_str!("../../../../tests/golden/plugin-actions.tsv"
 const SCREENS: &str = include_str!("../../../../../hyscribe-admin/tests/golden/plugins.tsv");
 
 /// The recorded page of the view `variant` with `query`, as hs-admin
-/// prints it, its plugins folder named as HyScribe names it.
+/// prints it, its plugins folder named as HyScribe names it and an empty
+/// list pointing to `hyscribe plugin install`.
 fn screen(variant: &str, query: &str) -> String {
     let start = format!("{variant}\t{query}\t");
     let row = SCREENS.lines().find(|line| line.starts_with(&start));
@@ -558,6 +559,10 @@ fn screen(variant: &str, query: &str) -> String {
     let page = String::from_utf8(hyscribe_testkit::unhex(page)).unwrap();
     hyscribe_testkit::hs_admin_page(&page)
         .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/")
+        .replace(
+            hyscribe_admin::plugins::NONE_AVAILABLE,
+            hyscribe_admin::plugins::NONE_INSTALLED,
+        )
 }
 
 /// `page` with its nonces and HyScribe's own part of its rows taken out.

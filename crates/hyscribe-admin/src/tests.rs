@@ -1344,8 +1344,9 @@ impl crate::users::UsersSite for Role {
             .map(|listed| listed.user.id)
             .collect()
     }
-    fn author_url(&self, id: u64) -> String {
-        format!("{}/?author={id}", self.site())
+    /// None in a variant ending in `noarchives`, as with author archives off.
+    fn author_url(&self, id: u64) -> Option<String> {
+        (!self.variant().ends_with("noarchives")).then(|| format!("{}/?author={id}", self.site()))
     }
     /// Those with posts.
     fn owns_content(&self, id: u64) -> bool {

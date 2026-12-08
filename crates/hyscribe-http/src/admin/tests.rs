@@ -220,7 +220,9 @@ async fn logged_in_users_are_let_in() {
         .find(|l| l.starts_with("default\tadministrator\t"))
         .unwrap();
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
-    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
+    let php = unviewed(&hyscribe_testkit::hs_admin_page(
+        &String::from_utf8(php).unwrap(),
+    ));
     assert_eq!(with_values(&php, &page), page);
     let path = "/hs-admin/users?role=editor&s=admin&orderby=post_count&order=desc";
     let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
@@ -401,7 +403,8 @@ async fn logged_in_users_are_let_in() {
     let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
     assert!(page.contains("name=\"wp_http_referer\" value=\"/hs-admin/users\""));
     assert!(page.contains("var userProfileL10n = {\"user_id\":\"1\""));
-    assert!(page.contains("id='wp-admin-bar-view'"));
+    // Author archives are off in the fixture, so no View User node.
+    assert!(!page.contains("id='wp-admin-bar-view'"));
     let response = get(
         &site,
         "/hs-admin/user-edit?user_id=9",
@@ -515,7 +518,8 @@ async fn logged_in_users_are_let_in() {
             continue;
         }
         let page = hyscribe_testkit::settled_page(&page_of(response).await);
-        let php = hyscribe_testkit::settled_page(&hyscribe_testkit::hs_admin_page(&php));
+        let php = unviewed(&hyscribe_testkit::hs_admin_page(&php));
+        let php = hyscribe_testkit::settled_page(&php);
         assert_eq!(with_values(&php, &page), page, "{path}");
     }
     // The settings cookie the admin's scripts keep chooses the view.
@@ -3274,4 +3278,35 @@ async fn the_posts_list_reads_its_posts_at_once() {
     })
     .await
     .unwrap();
+}
+
+/// The Users list links to each author's archive only while author
+/// archives are served.
+#[tokio::test(flavor = "multi_thread")]
+async fn view_links_follow_author_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let users = async |site: &Arc<Site>| {
+        page_of(get(site, "/hs-admin/users", "127.0.0.1:8081", &cookies).await).await
+    };
+    let page = users(&site).await;
+    assert!(page.contains("<strong><a href=") && !page.contains("View posts by"));
+    let site = Arc::new(
+        Arc::try_unwrap(site)
+            .ok()
+            .unwrap()
+            .with_author_archives(true),
+    );
+    let page = users(&site).await;
+    assert!(
+        page.contains("aria-label=\"View posts by admin\">View</a>"),
+        "{page}"
+    );
+}
+
+/// PHP's users list without the administrator's View link, which a row
+/// has only where HyScribe serves author archives, off in the fixture.
+fn unviewed(php: &str) -> String {
+    let view = " | </span><span class='view'><a href=\"http://127.0.0.1:8081/?author=1\" aria-label=\"View posts by admin\">View</a></span>";
+    php.replacen(view, "</span>", 1)
 }

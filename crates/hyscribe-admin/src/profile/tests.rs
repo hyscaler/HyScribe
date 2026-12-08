@@ -285,3 +285,24 @@ fn a_profile_with_passwords_to_repair_is_not_ported() {
     let plain = Role("pnouuid:administrator");
     assert!(profile(&plain, &EditArgs::default(), &request).is_some());
 }
+
+/// Edit User's toolbar offers View User only while author archives are on.
+#[test]
+fn view_user_needs_author_archives() {
+    let page = |role: &'static str| {
+        let site = Role(role).site();
+        let path = "/hs-admin/user-edit?user_id=601";
+        let canonical = format!("{site}{path}");
+        let request = request_at(&site, &canonical, path, &BROWSER);
+        let args = EditArgs {
+            user_id: Some("601".into()),
+            ..EditArgs::default()
+        };
+        let Some(Answer::Page(page)) = user_edit(&Role(role), &args, &request) else {
+            panic!("no page");
+        };
+        page
+    };
+    assert!(page("u3:administrator").contains("View User"));
+    assert!(!page("u3noarchives:administrator").contains("View User"));
+}

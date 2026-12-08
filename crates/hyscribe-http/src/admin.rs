@@ -966,10 +966,13 @@ impl UsersSite for Admin<'_> {
             .reads
             .wait(self.site.db.users_without_role(&key, regex))
     }
-    fn author_url(&self, id: u64) -> String {
+    fn author_url(&self, id: u64) -> Option<String> {
+        if !self.site.author_archives {
+            return None;
+        }
         let id = i64::try_from(id).unwrap_or_default();
         let url = hyscribe_render::permalinks::author_posts_url(&self.reads.reads, id);
-        String::from_utf8_lossy(&url).into_owned()
+        Some(String::from_utf8_lossy(&url).into_owned())
     }
     fn owns_content(&self, id: u64) -> bool {
         self.reads.reads.wait(self.site.db.owns_content(id))

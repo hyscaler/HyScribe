@@ -35,8 +35,9 @@ pub trait UsersSite: DashboardSite {
     /// `wp_get_users_with_no_role()`: those whose capabilities do not match
     /// `regex`.
     fn users_without_role(&self, regex: &str) -> Vec<u64>;
-    /// `get_author_posts_url( $id )`.
-    fn author_url(&self, id: u64) -> String;
+    /// `get_author_posts_url( $id )`, or `None` while author archives are
+    /// off (`AUTHOR_ARCHIVES`), as the link would answer 404.
+    fn author_url(&self, id: u64) -> Option<String>;
     /// Whether the user is a post's author or a link's owner.
     fn owns_content(&self, id: u64) -> bool;
 }
@@ -437,20 +438,22 @@ impl Listing<'_> {
                 ),
             ));
         }
-        actions.push((
-            "view",
-            format!(
-                "<a href=\"{}\" aria-label=\"{}\">View</a>",
-                text(&esc_url(site.author_url(id).as_bytes())),
-                esc_attr(
-                    format!(
-                        "View posts by {}",
-                        text(&user_name_display(&user.display_name))
+        if let Some(url) = site.author_url(id) {
+            actions.push((
+                "view",
+                format!(
+                    "<a href=\"{}\" aria-label=\"{}\">View</a>",
+                    text(&esc_url(url.as_bytes())),
+                    esc_attr(
+                        format!(
+                            "View posts by {}",
+                            text(&user_name_display(&user.display_name))
+                        )
+                        .as_bytes()
                     )
-                    .as_bytes()
-                )
-            ),
-        ));
+                ),
+            ));
+        }
         if id != me && site.can_for("edit_user", id) {
             actions.push((
                 "resetpassword",

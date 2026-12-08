@@ -21,7 +21,7 @@ use hyscribe_render::user_avatar;
 
 use super::image::{attachment_image, attachment_url, image_src, metadata};
 use super::{MEDIA_SCRIPTS, MEDIA_STYLES, MediaSite, enqueue_media, size_format};
-use crate::admin_bar::{BarSite, Browser};
+use crate::admin_bar::{BarSite, BarView, Browser};
 use crate::assets::cookie_path;
 use crate::comments::{CommentsSite, comment_reply, editor_css, editor_footer};
 use crate::dashboard::{Widget, listed, postbox, postbox_labels, sorted};
@@ -1370,7 +1370,7 @@ impl Form<'_> {
             // `wp_admin_bar_edit_menu()`, for a user who may read it.
             view: site
                 .can_post("read_post", post)
-                .then_some(("View Media File", self.state.view.as_str())),
+                .then_some(BarView::view("View Media File", &self.state.view)),
         };
         admin_page(site, &page, request.browser)
     }

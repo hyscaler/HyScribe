@@ -204,7 +204,6 @@ async fn logged_in_users_are_let_in() {
         "/hs-admin/edit-comments?same=999",
         "/hs-admin/edit-comments?approved[]=1",
         "/hs-admin/edit-comments?x=1",
-        "/hs-admin/edit-comments?p=3",
         "/hs-admin/edit-comments?orderby=meta_value",
         "/hs-admin/edit-comments?comment_status[]=x",
         "/hs-admin/edit-comments?comment_status=%FF",
@@ -3157,6 +3156,35 @@ async fn an_attachment_edit_screen_takes_the_lock() {
     let response = get(&site, &view(805), host, &cookies).await;
     assert_ne!(response.status(), StatusCode::NOT_IMPLEMENTED);
     assert_eq!(lock(805).await, None);
+}
+
+/// A draft's comments are listed, the toolbar previewing the draft, as
+/// `cdraft` of `comments-list.tsv`; a type no list shows is not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_s_comments_are_listed() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let path = "/hs-admin/edit-comments?p=3";
+    // The Privacy Policy page is a draft.
+    let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
+    assert!(page.contains(
+        "<li role='group' id='wp-admin-bar-preview'><a class='ab-item' role=\"menuitem\" href='http://127.0.0.1:8081/?page_id=3&#038;preview=true' target='wp-preview-3'>View Page</a></li>"
+    ));
+    assert!(!page.contains("id='wp-admin-bar-view'"));
+    let block = "UPDATE wp_posts SET post_type = 'wp_block' WHERE ID = 3";
+    hyscribe_testkit::writes::run_sql(&db, block.into())
+        .await
+        .unwrap();
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
 /// The Site Health checks over `admin-ajax.php`: the Status tab's counts

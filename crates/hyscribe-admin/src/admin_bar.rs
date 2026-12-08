@@ -68,6 +68,8 @@ struct Meta {
     class: String,
     menu_title: String,
     onclick: &'static str,
+    /// `target`: the window a link opens in.
+    target: String,
     html: String,
     /// `tabindex`, given.
     tabindex: Option<i32>,
@@ -252,6 +254,12 @@ impl Bar {
         out.push_str(&format!("<li role='group' id='{id}'{class}>{open}"));
         if !node.meta.onclick.is_empty() {
             out.push_str(&format!(" onclick='{}'", node.meta.onclick));
+        }
+        if !node.meta.target.is_empty() {
+            out.push_str(&format!(
+                " target='{}'",
+                esc_attr(node.meta.target.as_bytes())
+            ));
         }
         out.push_str(&format!(">{}{close}", node.title));
         if parent {
@@ -650,9 +658,33 @@ fn profile_url(site: &dyn BarSite) -> String {
     }
 }
 
-/// The admin bar on an admin screen, for `browser`, with `view`'s label
-/// and link to what the screen is about.
-pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str)>) -> String {
+/// `wp_admin_bar_edit_menu()`'s item on an admin screen: the link to what
+/// the screen is about.
+#[derive(Clone, Copy)]
+pub struct BarView<'a> {
+    /// Its label.
+    pub title: &'a str,
+    /// Its link.
+    pub href: &'a str,
+    /// A draft's ID: the item is then `preview`, opened in the window
+    /// `wp-preview-<ID>`.
+    pub preview: Option<u64>,
+}
+
+impl<'a> BarView<'a> {
+    /// The View item: `title` linking to `href`.
+    pub fn view(title: &'a str, href: &'a str) -> Self {
+        BarView {
+            title,
+            href,
+            preview: None,
+        }
+    }
+}
+
+/// The admin bar on an admin screen, for `browser`, with `view`'s item to
+/// what the screen is about.
+pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<BarView>) -> String {
     let mut bar = Bar::default();
     bar.my_account_menu(site);
     // wp_admin_bar_sidebar_toggle().
@@ -664,8 +696,16 @@ pub fn admin_bar(site: &dyn BarSite, browser: &Browser, view: Option<(&str, &str
     bar.comments_menu(site);
     bar.new_content_menu(site);
     // wp_admin_bar_edit_menu().
-    if let Some((title, href)) = view {
-        bar.add("view", "", title.into(), href.into(), Meta::default());
+    if let Some(view) = view {
+        let (id, target) = match view.preview {
+            Some(post) => ("preview", format!("wp-preview-{post}")),
+            None => ("view", String::new()),
+        };
+        let meta = Meta {
+            target,
+            ..Meta::default()
+        };
+        bar.add(id, "", view.title.into(), view.href.into(), meta);
     }
     // wp_admin_bar_add_secondary_groups().
     bar.add_group("top-secondary", "", "ab-top-secondary");

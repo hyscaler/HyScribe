@@ -270,8 +270,6 @@ pub(crate) struct Form<'a> {
     pub(crate) late_styles: &'a [&'a str],
     pub(crate) script_data: &'a [(&'a str, String)],
     pub(crate) admin_footer: &'a str,
-    /// A screen without `options-head.php`, as the Privacy Policy Guide.
-    pub(crate) guide: bool,
 }
 
 /// The screen in the frame, for those the menu lets in.
@@ -286,12 +284,7 @@ pub(crate) fn settings_page(site: &dyn SettingsSite, screen: &Form, request: &Re
         str::to_string,
     );
     let id = screen.file.trim_end_matches(".php");
-    let head = if screen.guide {
-        String::new()
-    } else {
-        options_head(site, screen.errors, request.uri)
-    };
-    let content = head + screen.content;
+    let content = options_head(site, screen.errors, request.uri) + screen.content;
     let page = Page {
         screen: Screen {
             pagenow: screen.file,

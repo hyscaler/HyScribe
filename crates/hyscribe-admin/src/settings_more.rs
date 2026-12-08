@@ -507,7 +507,6 @@ pub fn policy_guide(site: &dyn SettingsSite, request: &Request) -> Answer {
         sidebar: Some(""),
         scripts: &["privacy-tools"],
         content: &content,
-        guide: true,
         ..Form::default()
     };
     replaced(

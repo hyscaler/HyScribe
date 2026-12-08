@@ -125,8 +125,8 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
     let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
     // Only the guide caches: not the Privacy screen, nor its tab elsewhere.
-    // Neither of them, nor the guide below, takes a kept settings notice
-    // but the Privacy screen after a save.
+    // Neither takes a kept settings notice, which the Privacy screen after a
+    // save takes.
     let errors = "_transient_settings_errors";
     run(
         &mut conn,
@@ -163,9 +163,6 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
         stored(&mut conn, 3).await.1.as_deref(),
         Some(&b"not-changed"[..])
     );
-    let updated = format!("{GUIDE}&settings-updated=true");
-    assert_eq!(get(&site, &updated).await.0, 200);
-    assert!(notice(&mut conn).await);
     let updated = "/hs-admin/options-privacy?settings-updated=true";
     assert_eq!(get(&site, updated).await.0, 200);
     assert!(!notice(&mut conn).await);

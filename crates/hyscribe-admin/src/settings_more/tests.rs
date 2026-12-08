@@ -46,23 +46,3 @@ fn pages_are_php_s() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!(pages, 22);
 }
-
-/// The guide is not a settings screen: PHP's `privacy-policy-guide.php`
-/// does not include `options-head.php`, so a kept settings notice stays
-/// for the screen it belongs to.
-#[test]
-fn the_guide_shows_no_settings_notice() {
-    let site = Role("o5saved:administrator");
-    let path = "/hs-admin/options-privacy?tab=policyguide&settings-updated=true";
-    let canonical = format!("{SITE}{path}");
-    let request = request(&canonical, path, &BROWSER);
-    let notice = "id='setting-error-";
-    let Answer::Page(privacy) = privacy(&site, &request) else {
-        panic!("no privacy page");
-    };
-    assert!(privacy.contains(notice));
-    let Answer::Page(guide) = policy_guide(&site, &request) else {
-        panic!("no guide");
-    };
-    assert!(!guide.contains(notice));
-}

@@ -121,8 +121,7 @@ pub(super) fn plan(
         synced,
         welcome,
         draft: dashboard && needs_draft(admin),
-        // The guide has no `options-head.php`.
-        settings: updated && SETTINGS.contains(&path) && !guide,
+        settings: updated && SETTINGS.contains(&path),
         rules: path == "/hs-admin/options-permalink",
         recent: path == "/hs-admin/plugins",
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),

@@ -2,7 +2,8 @@
 
 //! The auth cookie, nonces and fast hashes from a request never panic; a
 //! cookie the site signed round trips and verifies, and one changed byte of
-//! its signature never does; a nonce verifies only for its own tick.
+//! its signature never does; a nonce verifies only for its own tick. Stored
+//! hash costs that would take minutes are skipped.
 
 #![no_main]
 
@@ -21,7 +22,17 @@ fuzz_target!(|data: &[u8]| {
         let _ = cookie.is_valid(PASS, salt, NOW, true);
     }
     let _ = verify_nonce(rest, salt, NOW / 43_200, "log-out", 1, b"token");
-    let _ = wp_verify_fast_hash(salt, rest);
+    // A stored hash sets its own cost, up to minutes of rounds; those are
+    // skipped, as in `auth_check_password`. No request supplies the hash.
+    let setting = rest.strip_prefix(b"$wp").unwrap_or(rest);
+    let slow = match setting {
+        [b'$', b'2', _, b'$', tens, ones, ..] => (tens, ones) > (&b'0', &b'5'),
+        [b'$', b'P' | b'H', b'$', count, ..] => count > &b'8',
+        _ => false,
+    };
+    if !slow {
+        let _ = wp_verify_fast_hash(salt, rest);
+    }
     let _ = password_needs_rehash(rest);
     assert!(wp_verify_fast_hash(rest, wp_fast_hash(rest).as_bytes()));
 

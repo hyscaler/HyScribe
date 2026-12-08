@@ -3,16 +3,18 @@
 //! Add New Media, `media-new.php`: the uploader's form, whose files the
 //! upload handler takes.
 
-use hyscribe_kses::esc_url;
-use hyscribe_phpser::{Value, is_empty_string, remove_query_arg};
+use hyscribe_kses::{esc_html, esc_url};
+use hyscribe_model::Post;
+use hyscribe_phpser::{Value, is_empty_string, remove_query_arg, wp_basename};
 
+use super::image::{attachment_url, thumbnail_url};
 use super::{MediaSite, can_upload, max_file_size, max_upload_line, single_file};
-use crate::admin_bar::BarSite;
+use crate::admin_bar::{BarSite, html_excerpt};
 use crate::list_table::fill;
 use crate::menu::Screen;
 use crate::page::user_setting;
 use crate::page::{HelpTab, Page, Request, admin_page, json, object, query_strings, text};
-use crate::posts::Answer;
+use crate::posts::{Answer, PostsSite, edit_link};
 
 const CONTENT: &str = include_str!("new.html");
 const UPLOADER: &str = include_str!("uploader.html");
@@ -177,5 +179,32 @@ pub fn media_new(site: &dyn MediaSite, args: &NewArgs, request: &Request) -> Ans
     admin_page(site, &page, request.browser).map_or(
         Answer::Denied("Sorry, you are not allowed to access this page."),
         Answer::Page,
+    )
+}
+
+/// `async-upload.php`'s `fetch` 3: attachment `post` as Add New Media
+/// shows an upload once it is done, its thumbnail, title, file name, Edit
+/// link (for a user who may edit it) and the button that copies its URL.
+pub fn uploaded_item(site: &dyn PostsSite, post: &Post) -> String {
+    let file = site.meta(post, "_wp_attached_file").unwrap_or_default();
+    let name = wp_basename(&file);
+    let title = if is_empty_string(&post.title) {
+        &name
+    } else {
+        &post.title
+    };
+    let title = html_excerpt(&String::from_utf8_lossy(title), 60, "&hellip;");
+    let tool = if site.can_post("edit_post", post) {
+        let href = String::from_utf8_lossy(&esc_url(edit_link(site, post).as_bytes())).into_owned();
+        format!("<a class=\"edit-attachment\" href=\"{href}\">Edit</a>")
+    } else {
+        "<span class=\"edit-attachment\">Success</span>".into()
+    };
+    format!(
+        "\t\t\t<div class=\"media-item-wrapper\">\n\t\t\t\t<div class=\"attachment-details\">\n\t\t\t\t\t<img class=\"pinkynail\" src=\"{}\" alt=\"\" />\t\t\t\t\t<div class=\"filename new\">\n\t\t\t\t\t\t<span class=\"media-list-title word-wrap-break-word\"><strong>{}</strong></span>\n\t\t\t\t\t\t<span class=\"media-list-subtitle word-wrap-break-word\">{}</span>\n\t\t\t\t\t\t<div class=\"attachment-tools\">\n\t\t\t\t\t\t\t{tool}\t\t\t\t\t\t\t<span class=\"media-item-copy-container copy-to-clipboard-container edit-attachment\">\n\t\t\t\t\t\t\t\t<button type=\"button\" class=\"button button-small copy-attachment-url\"\n\t\t\t\t\t\t\t\t\tdata-clipboard-text=\"{}\"\n\t\t\t\t\t\t\t\t>Copy URL to clipboard</button>\n\t\t\t\t\t\t\t\t<span class=\"success hidden\" aria-hidden=\"true\">Copied!</span>\n\t\t\t\t\t\t\t</span>\n\t\t\t\t\t\t</div>\n\t\t\t\t\t</div>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t\t",
+        String::from_utf8_lossy(&esc_url(&thumbnail_url(site, post))),
+        esc_html(title.as_bytes()),
+        esc_html(&name),
+        String::from_utf8_lossy(&esc_url(&attachment_url(site, post).unwrap_or_default())),
     )
 }

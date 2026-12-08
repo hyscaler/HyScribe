@@ -2,7 +2,7 @@
 #
 # The requests reference/media-ajax/golden.sh sends to admin-ajax.php:
 # role<TAB>flags<TAB>body. Flags: `trash` (MEDIA_TRASH defined), `restore`
-# (the case writes), `-` for none.
+# (the case writes), `async` (sent to async-upload.php), `-` for none.
 administrator	-	action=query-attachments
 administrator	-	action=query-attachments&query[orderby]=date&query[order]=DESC&query[posts_per_page]=80&query[paged]=1
 administrator	-	action=query-attachments&query[orderby]=date&query[order]=DESC&query[posts_per_page]=80&query[paged]=1&post_id=1
@@ -110,3 +110,25 @@ administrator	trash,restore	action=delete-post&id=801&_ajax_nonce=%nonce:delete-
 administrator	trash,restore	action=delete-post&id=810&_ajax_nonce=%nonce:delete-post_810%
 administrator	restore	action=delete-post&id=1&_ajax_nonce=%nonce:delete-post_1%
 author	restore	action=delete-post&id=802&_ajax_nonce=%nonce:delete-post_802%
+# The uploaded item Add New Media fetches once an upload is done: an image,
+# a PDF, a file without an extension, an image without a title, an SVG, a
+# scaled image, a long title, a video; for an author who may not edit it,
+# a subscriber, a post that is not an attachment, none, and fetch values
+# loosely equal to 3.
+administrator	async	attachment_id=801&fetch=3
+administrator	async	attachment_id=802&fetch=3
+administrator	async	attachment_id=803&fetch=3
+administrator	async	attachment_id=805&fetch=3
+administrator	async	attachment_id=807&fetch=3
+administrator	async	attachment_id=812&fetch=3
+administrator	async	attachment_id=830&fetch=3
+administrator	async	attachment_id=818&fetch=3
+author	async	attachment_id=801&fetch=3
+author	async	attachment_id=802&fetch=3
+subscriber	async	attachment_id=801&fetch=3
+administrator	async	attachment_id=1&fetch=3
+administrator	async	attachment_id=99999&fetch=3
+administrator	async	attachment_id=-801&fetch=3
+administrator	async	attachment_id=801&fetch=3.0
+administrator	async	attachment_id=801&fetch=+3
+administrator	async	attachment_id=801abc&fetch=03

@@ -227,6 +227,38 @@ pub(super) fn image_src(
     })
 }
 
+/// `wp_get_attachment_image_src( $id, 'thumbnail', true )`'s URL: the
+/// attachment's stored `thumbnail` size, else its own image, or its type's
+/// icon. The `thumb` key of metadata older than WordPress 2.7, which PHP
+/// reads only when that file exists on disk, is not.
+pub(crate) fn thumbnail_url(site: &dyn PostsSite, post: &Post) -> Vec<u8> {
+    let file = site.meta(post, "_wp_attached_file").unwrap_or_default();
+    let meta = metadata(site, post);
+    let sized = |name: &str| {
+        let size = meta
+            .get_path(&["sizes", name])
+            .filter(|size| !size.is_empty())?;
+        Some(
+            size.get_str("file")
+                .map(Value::to_php_string)
+                .unwrap_or_default(),
+        )
+    };
+    let found = attachment_url(site, post).and_then(|mut url| {
+        let mut name = wp_basename(&url);
+        if !is_image(&file, &post.mime_type) {
+            let full = sized("full")?;
+            url = replace(&url, &name, &full);
+            name = full;
+        }
+        Some(sized("thumbnail").map_or_else(|| url.clone(), |thumb| replace(&url, &name, &thumb)))
+    });
+    found.unwrap_or_else(|| {
+        let icon = icon_name(&file, &post.mime_type);
+        format!("{}/wp-includes/images/media/{icon}.svg", site.site_url()).into_bytes()
+    })
+}
+
 /// The thumbnail of attachment `id`: its image, or its type's icon.
 pub(super) fn thumbnail(site: &dyn PostsSite, id: u64) -> String {
     let post = site.post(id).unwrap_or_default();

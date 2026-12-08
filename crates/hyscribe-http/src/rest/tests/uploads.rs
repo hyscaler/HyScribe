@@ -586,8 +586,7 @@ async fn uploads_stop_short() {
         format!(
             "{async_upload}\tform,nonce\tsmall.jpg\taction=upload-attachment&post_data[context]=x"
         ),
-        format!("{async_upload}\tform,nonce\tsmall.jpg\tattachment_id=1&fetch=3"),
-        format!("{async_upload}\tform,nonce\tsmall.jpg\tshort=1&attachment_id=1&fetch=3"),
+        format!("{async_upload}\tform,nonce\tsmall.jpg\tshort="),
         format!("{async_upload}\tform,nonce\tsmall.jpg\tpost_id=0"),
         format!("{async_upload}\tform,nonce,part=other\tsmall.jpg\tshort=1"),
         format!("{media_new}\tform\tsmall.jpg\t-"),
@@ -603,6 +602,12 @@ async fn uploads_stop_short() {
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{line}");
         assert!(files(uploads.path()).is_empty(), "{line}");
     }
+    // A post that is not an attachment is refused before `short` is read.
+    let post = format!("{async_upload}\tform,nonce\tsmall.jpg\tshort=1&attachment_id=1&fetch=3");
+    let (status, refused) = sent_case(&site, &post, admin).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(refused.contains("Invalid post type."), "{refused}");
+    assert!(files(uploads.path()).is_empty());
     // A GET is the screen, not an upload.
     let screen = axum::http::Request::builder()
         .uri("/hs-admin/media-new")

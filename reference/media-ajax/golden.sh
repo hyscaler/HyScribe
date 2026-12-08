@@ -3,7 +3,8 @@
 #
 # Records the PHP oracle's admin-ajax.php answers of the media library
 # (query-attachments, get-attachment, save-attachment,
-# save-attachment-compat, delete-post) over
+# save-attachment-compat, delete-post), and async-upload.php's fetch of an
+# uploaded item, over
 # reference/attachment-edit/content.sql, which it adds and deletes after,
 # each case of reference/media-ajax/cases.list sent by user 1 in a role, as
 # crates/hyscribe-http/tests/golden/media-ajax.tsv, one row each:
@@ -11,7 +12,9 @@
 # A body's %nonce:<action>% is user 1's nonce of the action; in the answer
 # nonces are masked as reference/media/golden.sh masks them. The flag
 # `trash` defines MEDIA_TRASH for the request (wp-config.php reads the
-# hyscribe_media_trash cookie for the run); `restore` cases write, and the
+# hyscribe_media_trash cookie for the run); `async` sends the body to
+# async-upload.php instead, its answer kept in hexadecimal as it is a page;
+# `restore` cases write, and the
 # database is put back from a dump after each, the times they write masked
 # as %now%. Start from a fresh db.sh up, then php.sh up, and take both down
 # after.
@@ -62,14 +65,16 @@ while IFS=$'\t' read -r role flags body; do
   sent=$(php -r '$body = $argv[1]; foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) { list( $n, $a ) = explode( "\t", $line ); $body = str_replace( "%nonce:$a%", $n, $body ); } echo $body;' "$body" "$NONCES")
   cookies="hyscribe_role=$role"
   [[ "$flags" == *trash* ]] && cookies="$cookies; hyscribe_media_trash=1"
-  status=$(curl -s -o "$TMP" -D "$TMP.head" -w '%{http_code}' -b "$cookies" --data "$sent" "$BASE/wp-admin/admin-ajax.php")
+  url="$BASE/wp-admin/admin-ajax.php"
+  [[ "$flags" != *async* ]] || url="$BASE/wp-admin/async-upload.php"
+  status=$(curl -s -o "$TMP" -D "$TMP.head" -w '%{http_code}' -b "$cookies" --data "$sent" "$url")
   total=$(grep -i '^x-wp-total:' "$TMP.head" | cut -d' ' -f2 | tr -d '\r' || true)
   pages=$(grep -i '^x-wp-totalpages:' "$TMP.head" | cut -d' ' -f2 | tr -d '\r' || true)
   if [[ "$flags" == *restore* ]]; then
     sed -i -E 's/"modified":[0-9]+/"modified":%now%/g' "$TMP"
     "$DOCKER" exec "$DB" sh -c "mariadb -uroot -preference-only wordpress < /tmp/media-ajax.sql"
   fi
-  answer=$(php -r '$page = file_get_contents( $argv[1] ); foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) { list( $n, $a ) = explode( "\t", $line ); $page = str_replace( $n, "%nonce:$a%", $page ); } echo $page;' "$TMP" "$NONCES")
+  answer=$(php -r '$page = file_get_contents( $argv[1] ); foreach ( file( $argv[2], FILE_IGNORE_NEW_LINES ) as $line ) { list( $n, $a ) = explode( "\t", $line ); $page = str_replace( $n, "%nonce:$a%", $page ); } echo $argv[3] ? bin2hex( $page ) : $page;' "$TMP" "$NONCES" "$([[ "$flags" != *async* ]] || echo 1)")
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$role" "$flags" "$body" "$status" "$total,$pages" "$answer" >> "$OUT"
 done < "$ROOT/reference/media-ajax/cases.list"
 wc -l "$OUT"

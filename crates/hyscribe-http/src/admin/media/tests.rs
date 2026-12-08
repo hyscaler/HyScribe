@@ -37,13 +37,19 @@ pub(crate) fn cases() -> Vec<Case<'static>> {
             else {
                 panic!("{line}");
             };
+            // `async-upload.php`'s pages are kept in hexadecimal.
+            let answer = if flags.contains("async") {
+                String::from_utf8(hyscribe_testkit::unhex(answer)).unwrap()
+            } else {
+                answer.to_string()
+            };
             Case {
                 role,
                 flags,
                 body,
                 status: status.parse().unwrap(),
                 headers,
-                answer: hyscribe_testkit::hs_admin_page(answer),
+                answer: hyscribe_testkit::hs_admin_page(&answer),
             }
         })
         .collect()
@@ -195,9 +201,10 @@ async fn media_writes_match_php() {
     }
     let writes = cases();
     let writes = writes.iter().filter(|case| {
-        !["action=query-attachments", "action=get-attachment"]
-            .iter()
-            .any(|action| case.body.starts_with(action))
+        !case.flags.contains("async")
+            && !["action=query-attachments", "action=get-attachment"]
+                .iter()
+                .any(|action| case.body.starts_with(action))
     });
     let mut compared = 0;
     let mut db = loaded().await;
@@ -220,6 +227,42 @@ async fn media_writes_match_php() {
         .filter(|name| folder.join(name).exists())
         .collect();
     assert_eq!(kept, [&"binned.png"]);
+}
+
+/// Add New Media's fetch of an uploaded item (`fetch` 3), as each role,
+/// answers as `async-upload.php` does, refusals included; a media item's
+/// forms, which other `fetch` values ask for, are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn uploaded_items_match_php() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = loaded().await;
+    let form = "application/x-www-form-urlencoded";
+    let upload = "/hs-admin/async-upload";
+    let mut compared = 0;
+    for case in cases().iter().filter(|case| case.flags.contains("async")) {
+        as_role(&db, case.role).await;
+        let (site, cookies) = site(&db, dir.path(), false).await;
+        let response = send(&site, "POST", upload, &cookies, Some((form, case.body))).await;
+        let what = format!("{} {}", case.role, case.body);
+        assert_eq!(response.status().as_u16(), case.status, "{what}");
+        let ours = page_of(response).await;
+        assert_eq!(with_values(&case.answer, &ours), ours, "{what}");
+        compared += 1;
+    }
+    assert_eq!(compared, 17);
+    as_role(&db, "administrator").await;
+    let (site, cookies) = site(&db, dir.path(), false).await;
+    for body in [
+        "attachment_id=801&fetch=1",
+        "attachment_id=801&fetch=2",
+        "attachment_id=801&fetch=3abc",
+        "attachment_id=801&fetch[]=3",
+        "attachment_id=0&fetch=3",
+    ] {
+        let response = send(&site, "POST", upload, &cookies, Some((form, body))).await;
+        assert_eq!(response.status().as_u16(), 501, "{body}");
+    }
 }
 
 /// The site icon's and logo's states, a size read from the file where the

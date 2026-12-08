@@ -4,7 +4,7 @@
 //! uploader (`upload-attachment`) and Add New Media's Plupload (`short`)
 //! post to, and `media-new.php`'s browser uploader form, with their nonce
 //! and capability checks and answers as PHP gives them. What else
-//! they take (a `fetch` of a media item, Plupload's long answer,
+//! they take (a `fetch` of a media item's form, Plupload's long answer,
 //! `post_data`) answers 501.
 
 use axum::http::{StatusCode, header};
@@ -144,6 +144,26 @@ fn parent(admin: &Admin, asked: &Asked) -> u64 {
     if usable { id } else { 0 }
 }
 
+/// `async-upload.php`'s `fetch` of attachment `id`: 3, the item Add New
+/// Media shows once an upload is done. A media item's forms, which other
+/// values ask for, are not ported.
+fn fetched(admin: &Admin, id: i64, fetch: &Value) -> Response {
+    let post = u64::try_from(id).ok().and_then(|id| admin.full_post(id));
+    let Some(post) = post.filter(|post| post.post_type == "attachment") else {
+        return died(
+            admin,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Invalid post type.",
+        );
+    };
+    // `switch ( $_REQUEST['fetch'] )`: loosely equal to 3.
+    if !fetch.is_numeric() || fetch.to_float() != 3.0 {
+        return not_ported();
+    }
+    let item = hyscribe_admin::media::uploaded_item(admin, &post);
+    plain(StatusCode::OK, item.into_bytes(), None)
+}
+
 /// `async-upload.php` without `upload-attachment`: Plupload's short answer.
 fn async_upload(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) -> Response {
     if !admin.can("upload_files") {
@@ -153,17 +173,18 @@ fn async_upload(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) -> Resp
             "Sorry, you are not allowed to upload files.",
         );
     }
-    // A media item's form, and the long answer, are not ported.
-    let fetch = asked
-        .request("attachment_id")
-        .is_some_and(|id| id.to_int() != 0)
-        && asked
-            .request("fetch")
-            .is_some_and(|fetch| !fetch.is_empty());
+    let id = asked.request("attachment_id").map_or(0, Value::to_int);
+    if let Some(fetch) = asked
+        .request("fetch")
+        .filter(|fetch| id != 0 && !fetch.is_empty())
+    {
+        return fetched(admin, id, fetch);
+    }
+    // The long answer is not ported.
     let short = asked
         .request("short")
         .is_some_and(|short| !short.is_empty());
-    if fetch || !short {
+    if !short {
         return not_ported();
     }
     if let Err(refusal) = hyscribe_admin::actions::referer(admin, asked, "media-form") {

@@ -213,3 +213,31 @@ fn uploads_are_limited_to_the_configured_size() {
         );
     }
 }
+
+/// `async-upload.php`'s fetch of an uploaded item (`fetch` 3) as each
+/// role, as `reference/media-ajax/golden.sh` recorded it over
+/// `reference/attachment-edit/content.sql`: the thumbnail size, a file's
+/// icon, the file name for an empty title, and Edit or Success.
+#[test]
+fn uploaded_items_are_php_s() {
+    let golden = include_str!("../../../hyscribe-http/tests/golden/media-ajax.tsv");
+    let mut compared = 0;
+    for line in golden.lines() {
+        let [role, flags, body, status, _, answer] = line.splitn(6, '\t').collect::<Vec<_>>()[..]
+        else {
+            panic!("{line}");
+        };
+        if !flags.contains("async") || status != "200" {
+            continue;
+        }
+        let id = body
+            .strip_prefix("attachment_id=")
+            .and_then(|id| id.get(..3));
+        let site = Role(Box::leak(format!("a8lockfree:{role}").into_boxed_str()));
+        let post = site.post(id.unwrap().parse().unwrap()).unwrap();
+        let php = hs_admin_page(&String::from_utf8(unhex(answer)).unwrap());
+        assert_eq!(uploaded_item(&site, &post), php, "{role} {body}");
+        compared += 1;
+    }
+    assert_eq!(compared, 13);
+}

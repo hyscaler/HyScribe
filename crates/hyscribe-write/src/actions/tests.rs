@@ -13,7 +13,7 @@ use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value, json_encode};
 use hyscribe_testkit::fixture_database;
 
-use super::{Job, do_action, firing, redacted, run_in_firing_write};
+use super::{Firing, Job, do_action, firing, redacted, run_in_firing_write};
 
 use crate::comments::{
     CommentEdit, delete_comment, restore_comment, set_comment_status, spam_comment, trash_comment,
@@ -701,6 +701,19 @@ async fn callbacks_write_in_the_firing_write() {
     assert_eq!(saved, Value::String(b"1".to_vec()));
     let job: Job = Box::new(|_| Box::pin(async {}));
     assert!(run_in_firing_write(job).is_err());
+    assert!(!firing());
+}
+
+/// A job sent after the firing write has stopped taking work comes back to
+/// the callback instead of being lost.
+#[test]
+fn a_job_comes_back_when_the_firing_write_has_ended() {
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    drop(receiver);
+    let on = Firing::on(sender);
+    let job: Job = Box::new(|_| Box::pin(async {}));
+    assert!(run_in_firing_write(job).is_err());
+    drop(on);
     assert!(!firing());
 }
 

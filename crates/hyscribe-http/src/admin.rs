@@ -61,6 +61,7 @@ use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
 mod media;
+mod policy;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
 mod uploads;
@@ -1681,6 +1682,13 @@ fn screen(
                 "/hs-admin/options-writing" => writing(admin, &request),
                 _ => reading(admin, &request)?,
             }
+        }
+        // The guide, once the policy page caches no other texts than core's.
+        "/hs-admin/options-privacy"
+            if only_argument(query, "tab").flatten().as_deref() == Some("policyguide") =>
+        {
+            policy::cached(admin)?;
+            settings_more::policy_guide(admin, &request)
         }
         "/hs-admin/options-discussion"
         | "/hs-admin/options-media"

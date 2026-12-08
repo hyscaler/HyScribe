@@ -1,0 +1,8 @@
+# The rows PHP WordPress writes for the action admin-privacy-guide-next (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-08 07:33:24 to 2026-12-08 07:33:24 UTC.
+# %wp_postmeta:1% is 3.
+# %wp_options:1% is 128.
+wp_options	_wp_suggested_policy_text_has_changed	+	autoload	off
+wp_options	_wp_suggested_policy_text_has_changed	+	option_id	%wp_options:1%
+wp_options	_wp_suggested_policy_text_has_changed	+	option_name	_wp_suggested_policy_text_has_changed
+wp_options	_wp_suggested_policy_text_has_changed	+	option_value	not-changed

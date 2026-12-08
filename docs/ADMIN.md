@@ -40,7 +40,7 @@ In the order they are built, driven by the default install fixture ([TESTING.md]
 7. Appearance (themes, editor for block themes)
 8. Plugins (installed ports and missing plugins from the compatibility report)
 9. Users and profile
-10. Settings (General, Writing, Reading, Discussion, Media, Permalinks, Privacy)
+10. Settings (General, Writing, Reading, Discussion, Media, Permalinks, Privacy and its Privacy Policy Guide)
 11. Tools
 
 ## Intended differences
@@ -79,7 +79,7 @@ A handler that needs `current_user_can()` after part of its action wrote, as the
 
 ### Page view writes
 
-In primary mode a page view writes what PHP writes while showing it (`admin/views.rs`): `wp_user_settings()` syncs the user's settings with their `wp-settings-{ID}` cookies, a list's `?mode=` saves the view mode (`set_user_setting()`), the dashboard's `?welcome=` saves the welcome panel's state, the Quick Draft form writes its auto-draft when the user has none to reuse, and the Permalinks screen refreshes the `rewrite_rules` option as its `flush_rewrite_rules()` does (`.htaccess` is never written). They run in one action, committed with the page (and `?mode=`'s with the redirect past a list's last page), and the cookies are set as PHP sets them. Shadow mode writes nothing, sets no cookie, and answers `?welcome=` with `501`.
+In primary mode a page view writes what PHP writes while showing it (`admin/views.rs`): `wp_user_settings()` syncs the user's settings with their `wp-settings-{ID}` cookies, a list's `?mode=` saves the view mode (`set_user_setting()`), the dashboard's `?welcome=` saves the welcome panel's state, the Quick Draft form writes its auto-draft when the user has none to reuse, and the Permalinks screen refreshes the `rewrite_rules` option as its `flush_rewrite_rules()` does (`.htaccess` is never written). Since 2026-12-08 the Privacy Policy Guide's first view caches core's suggested policy text in the policy page's meta `_wp_suggested_privacy_policy_content`, and each screen after keeps `text_change_check()`'s state in the option `_wp_suggested_policy_text_has_changed` when the user may edit that page; PHP also keeps it on `admin-ajax.php` and `admin-post.php`, which HyScribe leaves to the next screen. The guide answers `501` while the cache holds other texts than core's current one (a plugin's, another version's, a removed one), which PHP would rewrite. They run in one action, committed with the page (and `?mode=`'s with the redirect past a list's last page), and the cookies are set as PHP sets them. Shadow mode writes nothing, sets no cookie, and answers `?welcome=` with `501`.
 
 `reference/admin-views/golden.sh` records PHP really writing, request after request, and `page_views_and_screen_state_write_as_php` sends the same requests to hs-admin over `wordpress_saves`, a scratch copy of the default install that `db.sh up` creates and the test loads afresh.
 

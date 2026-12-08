@@ -5,8 +5,8 @@ use hyscribe_testkit::{hs_admin_page, unhex};
 use super::*;
 use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 
-/// Every page of `reference/settings-more/golden.sh`, today's date the test
-/// site's.
+/// Every page of `reference/settings-more/golden.sh`, the Privacy Policy
+/// Guide's included, today's date the test site's.
 #[test]
 fn pages_are_php_s() {
     let golden = include_str!("../../tests/golden/settings-more.tsv");
@@ -18,13 +18,14 @@ fn pages_are_php_s() {
             "default" => Box::leak(f[2].to_string().into_boxed_str()),
             variant => Box::leak(format!("{variant}:{}", f[2]).into_boxed_str()),
         };
-        let file = f[1].trim_end_matches(".php");
+        let file = f[1].replace(".php", "");
         let path = format!("/hs-admin/{file}");
-        let screen = match file {
+        let screen = match file.as_str() {
             "options-discussion" => discussion,
             "options-media" => media,
             "options-permalink" => permalink,
-            _ => privacy,
+            "options-privacy" => privacy,
+            _ => policy_guide,
         };
         let canonical = format!("{SITE}{path}");
         let ours = screen(&Role(role), &request(&canonical, &path, &BROWSER));
@@ -43,5 +44,5 @@ fn pages_are_php_s() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(pages, 20);
+    assert_eq!(pages, 22);
 }

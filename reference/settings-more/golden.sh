@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Records the PHP oracle's Discussion, Media, Permalinks and Privacy settings
-# screens for each role and in the variants of
+# screens and the Privacy Policy Guide for each role and in the variants of
 # reference/settings-more/variants.php as
 # crates/hyscribe-admin/tests/golden/settings-more.tsv, today's date in the
 # permalink examples masked as %ymd% and %ym%:
@@ -70,4 +70,10 @@ done
 for variant in s2published s2unset s2missing s2trashed s2nopages s2orphan; do
   record "$variant" options-privacy.php administrator
 done
+# The Privacy Policy Guide, last: its first view caches the suggested text
+# in the policy page's meta, which the screens after it check.
+for role in administrator editor author contributor subscriber; do
+  record default "options-privacy.php?tab=policyguide" "$role"
+done
+record s2unset "options-privacy.php?tab=policyguide" administrator
 wc -l "$OUT"

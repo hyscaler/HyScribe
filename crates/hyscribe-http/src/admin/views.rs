@@ -3,8 +3,9 @@
 //! A page view's writes in primary mode: the user settings synced with
 //! their cookie and a list's `?mode=`, the welcome panel's
 //! `?welcome=`, the Quick Draft form's auto-draft, the Settings
-//! saves' notices, deleted once a screen shows them, and the Permalinks
-//! screen's rewrite rules. They are kept with the page, and
+//! saves' notices, deleted once a screen shows them, the Permalinks
+//! screen's rewrite rules, and the suggested privacy policy texts' cache
+//! (`policy`). They are kept with the page, and
 //! `?mode=`'s with the redirect past a list's last page.
 
 use axum::http::StatusCode;
@@ -25,11 +26,12 @@ use hyscribe_write::options::settings_errors_shown;
 use hyscribe_write::posts::{Context, Edited, block_editor_view, site_editor_view};
 use tokio::runtime::Handle;
 
+use super::policy::Policy;
 use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
 use super::saves::screen::{Found, Synced, save_settings, sync};
 use super::saves::update_post_meta;
-use super::{Admin, Preloads, failed, with_cookies};
+use super::{Admin, Preloads, failed, only_argument, with_cookies};
 use crate::Site;
 use crate::login::{Names, cookie, is_ssl, php_cookie};
 
@@ -53,6 +55,8 @@ pub(super) struct View {
     site_editor: bool,
     /// The attachment whose edit screen takes the user's edit lock.
     lock: Option<u64>,
+    /// The suggested privacy policy texts' cache.
+    policy: Policy,
 }
 
 /// The Settings screens, whose `options-head.php` shows a save's notices.
@@ -110,12 +114,15 @@ pub(super) fn plan(
         _ => None,
     };
     let editor = screen.and_then(|screen| target(&*admin, screen, query));
+    let guide = path == "/hs-admin/options-privacy"
+        && only_argument(query, "tab").flatten().as_deref() == Some("policyguide");
     let preloads = |paths: &[_]| crate::rest::preloads(admin.reads, (admin.user.id, host), paths);
     View {
         synced,
         welcome,
         draft: dashboard && needs_draft(admin),
-        settings: updated && SETTINGS.contains(&path),
+        // The guide has no `options-head.php`.
+        settings: updated && SETTINGS.contains(&path) && !guide,
         rules: path == "/hs-admin/options-permalink",
         recent: path == "/hs-admin/plugins",
         editor: editor.filter(|target| answered_before(admin, target, &preloads)),
@@ -123,6 +130,7 @@ pub(super) fn plan(
         lock: (path == "/hs-admin/post")
             .then(|| free_attachment(admin, query))
             .flatten(),
+        policy: Policy::plan(admin, guide),
     }
 }
 
@@ -205,6 +213,8 @@ pub(super) fn quick_press(admin: &Admin) -> View {
         editor: None,
         site_editor: false,
         lock: None,
+        // `post.php` runs `admin_init` too.
+        policy: Policy::plan(admin, false),
     }
 }
 
@@ -218,6 +228,10 @@ pub(super) async fn written<'w>(
     page: bool,
 ) -> Result<(Write<'w>, Option<u64>), Error> {
     let mut write = write?;
+    // `admin_init` checks the policy texts before the screen runs.
+    if page {
+        view.policy.write(&mut write, ctx.now).await?;
+    }
     // `options-permalink.php` flushes before its header syncs the settings.
     if view.rules && page {
         flush_rewrite_rules(&mut write).await?;
@@ -359,7 +373,8 @@ pub(super) fn viewed(
         || view.settings
         || view.rules
         || view.recent
-        || view.lock.is_some();
+        || view.lock.is_some()
+        || view.policy.writes();
     let saved = match drafted {
         // The Quick Draft form is shown to all who may write posts.
         Some((write, _)) => handle.block_on(write.commit()).map_err(Error::from),

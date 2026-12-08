@@ -21,6 +21,7 @@ fn view(settings: bool, rules: bool) -> View {
         editor: None,
         site_editor: false,
         lock: None,
+        policy: crate::admin::policy::Policy::default(),
     }
 }
 

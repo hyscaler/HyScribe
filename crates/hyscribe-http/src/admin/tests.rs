@@ -315,7 +315,12 @@ async fn logged_in_users_are_let_in() {
             &auth,
         )
         .await;
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{file}");
+        // Only Privacy has the guide's tab.
+        let tab = match file {
+            "options-privacy" => StatusCode::OK,
+            _ => StatusCode::NOT_IMPLEMENTED,
+        };
+        assert_eq!(response.status(), tab, "{file}");
         let form = axum::http::Request::builder()
             .method("POST")
             .uri(&path)

@@ -1763,8 +1763,9 @@ fn screen(
             if !bundled("stylesheet") || !bundled("template") {
                 return None;
             }
+            // An empty tab is the Status tab, as the Info tab links it.
             match tab.as_deref() {
-                None => Answer::from_page(status(admin, &request)),
+                None | Some("") => Answer::from_page(status(admin, &request)),
                 Some("debug") => Answer::from_page(info(admin, &request)),
                 Some(_) => return None,
             }

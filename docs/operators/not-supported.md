@@ -1,6 +1,6 @@
 # Not supported yet
 
-HyScribe answers `501 Not Implemented` where it reaches something it does not handle yet, rather than guess at what PHP WordPress would do. A 501 never writes anything. This page groups what answers 501 today, and the other gaps an operator should know before moving a site.
+HyScribe answers `501 Not Implemented` where it reaches something it does not handle yet, rather than guess at what PHP WordPress would do. A 501 never writes anything. Where it would be empty, a page view gets a short page that says so, never cached, with a link back, so a browser shows it instead of saving an empty file; what scripts read (the REST API, `admin-ajax.php`, `async-upload.php`, XML-RPC and `wp-cron.php`) keeps its empty 501, and a 501 with a body of its own, such as a REST error's JSON, is left as it is. This page groups what answers 501 today, and the other gaps an operator should know before moving a site.
 
 A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScribe still works there, on the same database.
 

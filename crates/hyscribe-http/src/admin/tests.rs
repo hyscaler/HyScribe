@@ -204,7 +204,6 @@ async fn logged_in_users_are_let_in() {
         "/hs-admin/edit-comments?same=999",
         "/hs-admin/edit-comments?approved[]=1",
         "/hs-admin/edit-comments?x=1",
-        "/hs-admin/edit-comments?p=3",
         "/hs-admin/edit-comments?orderby=meta_value",
         "/hs-admin/edit-comments?comment_status[]=x",
         "/hs-admin/edit-comments?comment_status=%FF",
@@ -220,7 +219,9 @@ async fn logged_in_users_are_let_in() {
         .find(|l| l.starts_with("default\tadministrator\t"))
         .unwrap();
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
-    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
+    let php = unviewed(&hyscribe_testkit::hs_admin_page(
+        &String::from_utf8(php).unwrap(),
+    ));
     assert_eq!(with_values(&php, &page), page);
     let path = "/hs-admin/users?role=editor&s=admin&orderby=post_count&order=desc";
     let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
@@ -401,7 +402,8 @@ async fn logged_in_users_are_let_in() {
     let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
     assert!(page.contains("name=\"wp_http_referer\" value=\"/hs-admin/users\""));
     assert!(page.contains("var userProfileL10n = {\"user_id\":\"1\""));
-    assert!(page.contains("id='wp-admin-bar-view'"));
+    // Author archives are off in the fixture, so no View User node.
+    assert!(!page.contains("id='wp-admin-bar-view'"));
     let response = get(
         &site,
         "/hs-admin/user-edit?user_id=9",
@@ -515,7 +517,8 @@ async fn logged_in_users_are_let_in() {
             continue;
         }
         let page = hyscribe_testkit::settled_page(&page_of(response).await);
-        let php = hyscribe_testkit::settled_page(&hyscribe_testkit::hs_admin_page(&php));
+        let php = unviewed(&hyscribe_testkit::hs_admin_page(&php));
+        let php = hyscribe_testkit::settled_page(&php);
         assert_eq!(with_values(&php, &page), page, "{path}");
     }
     // The settings cookie the admin's scripts keep chooses the view.
@@ -1353,6 +1356,23 @@ async fn the_site_health_status_tab() {
     };
     let (php, framed) = (frame(&php), frame(&page));
     assert_eq!(with_values(&php, &framed), framed);
+    // The Status tab as the Info tab links it, `?tab`, and with `?tab=`:
+    // the same page, its canonical URL `?tab` in both, as PHP's.
+    for empty in ["site-health.php?tab", "site-health.php?tab="] {
+        let row = golden
+            .lines()
+            .find(|l| l.starts_with(&format!("{empty}\tadministrator\t")))
+            .unwrap();
+        let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
+        let php = frame(&hyscribe_testkit::hs_admin_page(
+            &String::from_utf8(php).unwrap(),
+        ));
+        let path = format!("/hs-admin/{}", empty.replace(".php", ""));
+        let response = get(&site, &path, host, &cookies).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = frame(&page_of(response).await);
+        assert_eq!(with_values(&php, &page), page, "{path}");
+    }
     for test in [
         "hyscribe_version",
         "sql_server",
@@ -2203,9 +2223,36 @@ async fn ajax_actions_are_checked_first() {
             .await
             .starts_with("{\"wp-auth-check\":false,")
     );
-    let generate = Some((form, "action=generate-password"));
-    let response = send(&site, "POST", ajax, "", generate).await;
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    // `wp_ajax_nopriv_generate_password()`, by either method, and
+    // `wp_ajax_generate_password()`, by POST only: 24 characters of
+    // `wp_generate_password()`'s, new each time.
+    let generated = async |method: &str, cookies: &str| {
+        let (path, body) = match method {
+            "GET" => (format!("{ajax}?action=generate-password"), None),
+            _ => (ajax.to_string(), Some((form, "action=generate-password"))),
+        };
+        let response = send(&site, method, &path, cookies, body).await;
+        assert_eq!(response.status(), StatusCode::OK, "{method} {cookies}");
+        let kind = response.headers().get(header::CONTENT_TYPE).unwrap();
+        assert_eq!(kind, "application/json; charset=UTF-8");
+        let json = page_of(response).await;
+        let password = json
+            .strip_prefix("{\"success\":true,\"data\":\"")
+            .and_then(|rest| rest.strip_suffix("\"}"))
+            .unwrap()
+            .to_string();
+        assert_eq!(password.len(), 24, "{json}");
+        let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()";
+        assert!(password.chars().all(|c| chars.contains(c)), "{json}");
+        password
+    };
+    let first = generated("POST", "").await;
+    assert_ne!(first, generated("GET", "").await);
+    assert_ne!(first, generated("POST", &cookies).await);
+    let get = format!("{ajax}?action=generate-password");
+    let response = send(&site, "GET", &get, &cookies, None).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(page_of(response).await, "0");
     let logged_in = cookies
         .split("; ")
         .find(|cookie| cookie.contains("logged_in"))
@@ -3043,7 +3090,6 @@ async fn the_site_health_info_tab() {
         assert!(page.contains(&row), "{row}");
     }
     for path in [
-        "/hs-admin/site-health?tab=",
         "/hs-admin/site-health?tab=status",
         "/hs-admin/site-health?tab=debug&x=1",
         "/hs-admin/site-health?tab[]=debug",
@@ -3190,6 +3236,35 @@ async fn an_attachment_edit_screen_takes_the_lock() {
     assert_eq!(lock(805).await, None);
 }
 
+/// A draft's comments are listed, the toolbar previewing the draft, as
+/// `cdraft` of `comments-list.tsv`; a type no list shows is not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_s_comments_are_listed() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let path = "/hs-admin/edit-comments?p=3";
+    // The Privacy Policy page is a draft.
+    let page = page_of(get(&site, path, "127.0.0.1:8081", &cookies).await).await;
+    assert!(page.contains(
+        "<li role='group' id='wp-admin-bar-preview'><a class='ab-item' role=\"menuitem\" href='http://127.0.0.1:8081/?page_id=3&#038;preview=true' target='wp-preview-3'>View Page</a></li>"
+    ));
+    assert!(!page.contains("id='wp-admin-bar-view'"));
+    let block = "UPDATE wp_posts SET post_type = 'wp_block' WHERE ID = 3";
+    hyscribe_testkit::writes::run_sql(&db, block.into())
+        .await
+        .unwrap();
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+}
+
 /// The Site Health checks over `admin-ajax.php`: the Status tab's counts
 /// are kept as the transient the dashboard reads, the checks HyScribe has
 /// no test for answer an error, and counts that PHP would repair are 501.
@@ -3305,4 +3380,35 @@ async fn the_posts_list_reads_its_posts_at_once() {
     })
     .await
     .unwrap();
+}
+
+/// The Users list links to each author's archive only while author
+/// archives are served.
+#[tokio::test(flavor = "multi_thread")]
+async fn view_links_follow_author_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let users = async |site: &Arc<Site>| {
+        page_of(get(site, "/hs-admin/users", "127.0.0.1:8081", &cookies).await).await
+    };
+    let page = users(&site).await;
+    assert!(page.contains("<strong><a href=") && !page.contains("View posts by"));
+    let site = Arc::new(
+        Arc::try_unwrap(site)
+            .ok()
+            .unwrap()
+            .with_author_archives(true),
+    );
+    let page = users(&site).await;
+    assert!(
+        page.contains("aria-label=\"View posts by admin\">View</a>"),
+        "{page}"
+    );
+}
+
+/// PHP's users list without the administrator's View link, which a row
+/// has only where HyScribe serves author archives, off in the fixture.
+fn unviewed(php: &str) -> String {
+    let view = " | </span><span class='view'><a href=\"http://127.0.0.1:8081/?author=1\" aria-label=\"View posts by admin\">View</a></span>";
+    php.replacen(view, "</span>", 1)
 }

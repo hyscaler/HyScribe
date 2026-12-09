@@ -8,6 +8,21 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The checks read the machine and the database server, so the HTTP layer hands the cron a callback that runs them as a page view does; `hyscribe cron run` takes the running service as the server the service check looks at
 - Every logged in admin request and every run of the cron loop schedule the event a day ahead, weekly, when it is missing, as `wp-settings.php` does on every request through `WP_Site_Health`; front end and REST requests, which also do in PHP, leave it to the next logged in admin request or cron run. Checks that fail write nothing and leave the event due. The write oracle's `cron-site-health` and `cron-schedule-site-health*` actions match row for row
 
+## 2026-12-08: v0.2.4
+
+- The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load
+- A database account per extension (ADR 0025 amendment, `DB_EXTENSION_USERS`): each active extension with a `[database]` grant runs its statements outside actions as an account of its own, granted its tables alone, where the main database user may make accounts
+- Seen by users: the toolbar on a classic theme's pages, the comment form's hooks and the comment edit links as PHP prints them, the Site Health Ajax checks and the attachment edit lock, `GET /wp/v2/themes` listing every installed theme, a relative `redirect_to` at login, upload names that are not UTF-8, and fragmented, compressed and iPhone MP4 and QuickTime uploads
+- A port renamed for HyScribe may stand in for another plugin's file: `replaces` may name another folder than the id (`<folder>/<file>.php`), and each folder of `/wp-content/plugins/` belongs to one installed plugin
+- Extension packages are published separately, from the HyScribe-Extensions repository. The first signed ones, eleven partial ports of popular plugins on SDK 0.8, were published with v0.2.4 (`HyScribe Extensions for v0.2.4`), signed with the project key `DC51D52E2C325EEB` (ADR 0024), which the operator docs give for `EXTENSION_TRUSTED_KEYS`
+- serde_json 1.0.157 for two security advisories published since v0.2.3 (below)
+- The reference scripts `db.sh` and `look.sh` run on macOS, with BSD sed and BSD tar (issue #21)
+
+## 2026-12-08: serde_json 1.0.157 for two security advisories
+
+- serde_json moves from 1.0.154 to 1.0.157 in every lockfile (the workspace, the fuzz crate and the test extension), for two advisories published after v0.2.3: parsing a `Value` from crafted input could overflow the stack, and deserializing a `RawValue` from a map skipped JSON validation
+- serde_json is now trusted through its publisher, as the other crates of the same publisher already are, in place of its supply chain exemption
+
 ## 2026-12-06: Renamed ports keep the original plugin's file
 
 - A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)

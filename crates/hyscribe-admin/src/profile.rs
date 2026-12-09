@@ -10,7 +10,7 @@ use hyscribe_phpser::{
 };
 use hyscribe_render::user_avatar;
 
-use crate::admin_bar::BarSite;
+use crate::admin_bar::{BarSite, BarView};
 use crate::assets::Urls;
 use crate::list_table::{checked, fill, selected, wp_nonce_field};
 use crate::menu::Screen;
@@ -609,7 +609,10 @@ fn profile_page(
         content,
         canonical: request.canonical,
         origin: request.origin,
-        view: (!shown.profile_page).then_some(("View User", author.as_str())),
+        view: author
+            .as_deref()
+            .filter(|_| !shown.profile_page)
+            .map(|url| BarView::view("View User", url)),
     };
     admin_page(site, &page, request.browser)
 }

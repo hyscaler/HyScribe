@@ -95,6 +95,13 @@ for query in p=1 p=2 p=501 p=999 p=abc 'p=1&comment_status=moderated' 'p=1&comme
 done
 record content editor '?p=1'
 record content author '?p=1'
+# A draft's comments: the toolbar previews the post.
+echo "UPDATE wp_posts SET post_status = 'draft' WHERE ID = 1;" | sql
+for role in administrator editor author; do
+  record cdraft "$role" '?p=1'
+done
+record cdraft administrator '?p=1&comment_status=approved'
+echo "UPDATE wp_posts SET post_status = 'publish' WHERE ID = 1;" | sql
 for query in s=example 's=127.0.0.1&mode=detail' s=zzz s=0 s=100%25 s=Pat%27s comment_type=comment comment_type=comments \
   comment_type=pings comment_type=pingback comment_type=note comment_type=all 'comment_type=pings&comment_status=approved' \
   'orderby=comment_author&order=asc' orderby=comment_author 'orderby=comment_post_ID&order=desc' \

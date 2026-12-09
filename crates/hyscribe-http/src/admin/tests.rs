@@ -1313,12 +1313,14 @@ async fn the_plugins_screen_is_php_s() {
         .find(|l| l.starts_with("default\tplugins.php\tadministrator\t"))
         .unwrap();
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
-    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap())
+    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
+    // The default install's list is empty: PHP's message, once, which
+    // hs-admin follows with where extensions come from.
+    let none = hyscribe_admin::plugins::NONE_AVAILABLE;
+    assert_eq!(php.matches(none).count(), 1);
+    let php = php
         .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/")
-        .replace(
-            hyscribe_admin::plugins::NONE_AVAILABLE,
-            hyscribe_admin::plugins::NONE_INSTALLED,
-        );
+        .replace(none, hyscribe_admin::plugins::NONE_INSTALLED);
     let page = page_of(get(&site, "/hs-admin/plugins", "127.0.0.1:8081", &cookies).await).await;
     assert_eq!(with_values(&php, &page), page);
     assert!(page.contains("<code>hyscribe plugin install</code>"));

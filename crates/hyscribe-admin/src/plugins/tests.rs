@@ -8,13 +8,11 @@ use crate::tests::{BROWSER, Role, SITE, first_difference, request};
 
 const GOLDEN: &str = include_str!("../../tests/golden/plugins.tsv");
 
-/// Where PHP names its plugins folder, HyScribe names its own, and an
-/// empty list says where extensions come from.
+/// Where PHP names its plugins folder, HyScribe names its own.
 fn folder(php: &str) -> String {
     let path = "<code>/var/www/html/wp-content/plugins</code>";
     assert!(php.contains(path));
     php.replace(path, &format!("<code>{PLUGIN_DIR}</code>"))
-        .replace(NONE_AVAILABLE, NONE_INSTALLED)
 }
 
 /// The plugin the test extension stands in for, as its manifest has it.
@@ -50,7 +48,8 @@ fn without_grants(page: &str) -> String {
 }
 
 /// With no plugin installed, the plugin folder of the PHP oracle's image
-/// is the one place the page differs.
+/// and the empty list's pointer to `hyscribe plugin install` are the places
+/// the page differs.
 #[test]
 fn plugins_are_php_s() {
     let mut failures = Vec::new();
@@ -58,7 +57,12 @@ fn plugins_are_php_s() {
     let canonical = format!("{SITE}/hs-admin/plugins");
     let request = request(&canonical, "/hs-admin/plugins", &BROWSER);
     for (role, php) in &rows {
-        let php = php.as_deref().map(folder);
+        // PHP's empty list message, once, which hs-admin follows with where
+        // extensions come from.
+        let php = php.as_deref().map(|php| {
+            assert_eq!(php.matches(NONE_AVAILABLE).count(), 1);
+            folder(php).replace(NONE_AVAILABLE, NONE_INSTALLED)
+        });
         let ours = plugins(role, &request, (&[], false), &Args::default()).unwrap();
         failures.extend(check(role, ours, php.as_ref()));
     }

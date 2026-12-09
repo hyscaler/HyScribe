@@ -15,7 +15,7 @@ use hyscribe_render::{
     admin_comment_text, comment_author_of, comment_author_url, comment_avatar, number_format,
 };
 
-use crate::admin_bar::{BarSite, html_excerpt};
+use crate::admin_bar::{BarSite, BarView, html_excerpt};
 use crate::dashboard::{CommentCounts, DashboardSite, RecentComment, approved_of};
 use crate::list_table::{Column, Order, Paging, Sort, View, bulk_actions, column_headers};
 use crate::list_table::{
@@ -26,7 +26,8 @@ use crate::media::image::response_thumbnail;
 use crate::menu::{Screen, esc_link, link};
 use crate::page::{HelpTab, Page, Request, admin_page, wp_admin_notice};
 use crate::posts::{
-    Answer, comments_bubble, edit_link, hidden_columns, per_page, view_mode, view_mode_fields,
+    Answer, comments_bubble, edit_link, hidden_columns, per_page, preview_link, view_mode,
+    view_mode_fields,
 };
 use crate::text;
 
@@ -1157,8 +1158,9 @@ struct ListedPost {
     heading: String,
     /// The link to the post on the site, beside the heading.
     view_link: String,
-    /// `wp_admin_bar_edit_menu()`'s View link, for a post the user may read.
-    bar_view: Option<(&'static str, String)>,
+    /// `wp_admin_bar_edit_menu()`'s View link, for a post the user may read:
+    /// its label, its link and, for a draft, its ID, which previews it.
+    bar_view: Option<(&'static str, String, Option<u64>)>,
 }
 
 impl ListedPost {
@@ -1197,7 +1199,14 @@ impl ListedPost {
             });
         let bar_view = viewed
             .filter(|(post, ..)| site.can_post("read_post", post))
-            .map(|(_, label, href)| (label, href));
+            .map(|(post, label, href)| match post.status.as_str() {
+                "draft" => {
+                    let preview = preview_link(site, &href, &[]);
+                    let preview = String::from_utf8_lossy(&preview).into_owned();
+                    (label, preview, Some(post.id))
+                }
+                _ => (label, href, None),
+            });
         ListedPost {
             name: listed.map(|(_, name)| name),
             heading,
@@ -1353,7 +1362,11 @@ pub fn edit_comments(
     let view = listed
         .bar_view
         .as_ref()
-        .map(|(label, href)| (*label, href.as_str()));
+        .map(|(title, href, preview)| BarView {
+            title,
+            href,
+            preview: *preview,
+        });
     let page = comments_page(site, request, &content, &screen_options, &title, view);
     Some(Answer::from_page(page))
 }
@@ -1365,7 +1378,7 @@ fn comments_page(
     content: &str,
     screen_options: &str,
     title: &str,
-    view: Option<(&str, &str)>,
+    view: Option<BarView>,
 ) -> Option<String> {
     let help = [
         HelpTab {

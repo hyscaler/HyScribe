@@ -827,7 +827,7 @@ fn layered(
         ))
         .layer(axum::middleware::from_fn_with_state(statics, files::fast))
         .layer(axum::middleware::from_fn(request_line_limit))
-        .layer(axum::middleware::map_response(not_handled))
+        .layer(axum::middleware::from_fn(not_handled))
         .layer(axum::middleware::map_response(security_headers))
 }
 
@@ -838,18 +838,21 @@ const NOT_HANDLED_TITLE: &str = "Not handled by HyScribe";
 const NOT_HANDLED: &str = "<p>HyScribe does not handle this request yet, so it changed nothing.</p><p>PHP WordPress handles it over the same database. See <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/not-supported.md\">what HyScribe does not support yet</a>.</p>";
 
 /// A `501` with nothing to say, the answer to what HyScribe does not
-/// handle yet, as a page in `wp_die()`'s look that says so: a browser
-/// shows it, where it saves an empty answer of no type as a file. A `501`
-/// with a body or a type of its own, as the REST API's, is left as it is.
-async fn not_handled(mut response: Response) -> Response {
+/// handle yet, as a page in `wp_die()`'s look that says so, never cached
+/// (`nocache_headers()`): a browser shows it, where it saves an empty
+/// answer of no type as a file. A `501` with a body or a type of its own,
+/// or one a script asked for ([`for_scripts`]), is left as it is.
+async fn not_handled(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
     use axum::body::HttpBody;
+    let scripts = for_scripts(request.uri());
+    let mut response = next.run(request).await;
     // `application/octet-stream` is what axum gives bytes of no type.
     let untyped = response
         .headers()
         .get(header::CONTENT_TYPE)
         .is_none_or(|kind| kind == "application/octet-stream");
     let bare = response.body().size_hint().exact() == Some(0) && untyped;
-    if response.status() != StatusCode::NOT_IMPLEMENTED || !bare {
+    if scripts || response.status() != StatusCode::NOT_IMPLEMENTED || !bare {
         return response;
     }
     let page = hyscribe_admin::die::page_with_back_link(false, NOT_HANDLED_TITLE, NOT_HANDLED);
@@ -860,7 +863,24 @@ async fn not_handled(mut response: Response) -> Response {
         HeaderValue::from_static("text/html; charset=UTF-8"),
     );
     *response.body_mut() = axum::body::Body::from(page);
-    response
+    uncached(response, true)
+}
+
+/// Whether `uri` is one a script reads, not a page a browser shows: the
+/// REST API (`/wp-json/` or `?rest_route=`), `admin-ajax.php`,
+/// `async-upload.php`, XML-RPC and `wp-cron.php`.
+fn for_scripts(uri: &Uri) -> bool {
+    let path = uri.path();
+    let file = path.rsplit('/').next().unwrap_or_default();
+    let file = file.trim_end_matches(".php");
+    let rest_route = uri.query().is_some_and(|query| {
+        hyscribe_phpser::parse_str(query.as_bytes())
+            .get_str("rest_route")
+            .is_some()
+    });
+    rest_route
+        || path.split('/').any(|part| part == "wp-json")
+        || matches!(file, "admin-ajax" | "async-upload" | "xmlrpc" | "wp-cron")
 }
 
 /// What an upload's form may add to its file.

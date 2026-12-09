@@ -4342,54 +4342,78 @@ async fn pages_keep_to_their_query_budgets() {
     }
 }
 
-/// A `501` without a body or a type of its own becomes a page saying what it means,
-/// with the security headers every answer has; any other answer is left
-/// as it is.
+/// Through every layer: a `501` without a body or a type of its own becomes
+/// a page saying what it means, never cached, with the security headers
+/// every answer has, for a GET or a HEAD; one a script asked for (the REST
+/// API, Ajax, uploads, XML-RPC, cron), with a body or a type, or another
+/// status is left as it is.
 #[tokio::test]
 async fn bare_501s_are_explained() {
-    use axum::body::to_bytes;
-    // Empty bytes, which axum types `application/octet-stream`, count as
-    // no type: hs-admin's 501 is such.
-    let bytes = (StatusCode::NOT_IMPLEMENTED, Vec::<u8>::new()).into_response();
-    let explained = not_handled(bytes).await;
-    let kind = &explained.headers()[header::CONTENT_TYPE];
-    assert_eq!(kind, "text/html; charset=UTF-8");
-    let explained = not_handled(StatusCode::NOT_IMPLEMENTED.into_response()).await;
-    let explained = security_headers(explained).await;
-    assert_eq!(explained.status(), StatusCode::NOT_IMPLEMENTED);
-    let headers = explained.headers();
-    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=UTF-8");
-    assert!(headers.contains_key("x-content-type-options"));
-    assert!(!headers.contains_key(header::CONTENT_LENGTH));
-    let page = to_bytes(explained.into_body(), usize::MAX).await.unwrap();
-    let page = String::from_utf8(page.to_vec()).unwrap();
-    assert!(page.contains("<title>Not handled by HyScribe</title>"));
-    assert!(page.contains("<meta name='robots' content='noindex, nofollow' />"));
-    assert!(page.contains("so it changed nothing."));
-    assert!(page.contains("&laquo; Back</a>"));
-    // A body, a type, or another status: as it was.
-    let json = (
-        StatusCode::NOT_IMPLEMENTED,
-        [(header::CONTENT_TYPE, "application/json")],
-        "{}",
+    async fn answered(request: axum::extract::Request) -> Response {
+        let empty = (StatusCode::NOT_IMPLEMENTED, Vec::<u8>::new());
+        let json = [(header::CONTENT_TYPE, "application/json")];
+        let typed = [(header::CONTENT_TYPE, "text/plain")];
+        match request.uri().path() {
+            "/json" => (StatusCode::NOT_IMPLEMENTED, json, "{}").into_response(),
+            "/typed" => (StatusCode::NOT_IMPLEMENTED, typed).into_response(),
+            "/texted" => (StatusCode::NOT_IMPLEMENTED, "no").into_response(),
+            "/none" => StatusCode::NO_CONTENT.into_response(),
+            // hs-admin's 501: empty bytes, typed `application/octet-stream`.
+            "/hs-admin/about" => empty.into_response(),
+            _ => StatusCode::NOT_IMPLEMENTED.into_response(),
+        }
+    }
+    let site = fixture_site(None).await;
+    let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
+    let app = layered(
+        Router::new().fallback(answered),
+        1 << 20,
+        Duration::from_secs(5),
+        statics,
     );
-    let typed = (
-        StatusCode::NOT_IMPLEMENTED,
-        [(header::CONTENT_TYPE, "text/plain")],
-    );
-    let texted = (StatusCode::NOT_IMPLEMENTED, "no");
-    for (response, body) in [
-        (json.into_response(), "{}"),
-        (typed.into_response(), ""),
-        (texted.into_response(), "no"),
-        (StatusCode::NO_CONTENT.into_response(), ""),
+    for (method, uri) in [
+        ("GET", "/hs-admin/font-library"),
+        ("GET", "/hs-admin/about"),
+        ("HEAD", "/hs-admin/options-connectors"),
     ] {
-        let status = response.status();
-        let kind = response.headers().get(header::CONTENT_TYPE).cloned();
-        let kept = not_handled(response).await;
-        assert_eq!(kept.status(), status);
-        assert_eq!(kept.headers().get(header::CONTENT_TYPE), kind.as_ref());
-        let kept = to_bytes(kept.into_body(), usize::MAX).await.unwrap();
-        assert_eq!(kept, body.as_bytes());
+        let reply = answer(app.clone(), method, uri).await;
+        assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED, "{uri}");
+        let headers = &reply.headers;
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=UTF-8");
+        let cache = headers[header::CACHE_CONTROL].to_str().unwrap();
+        assert_eq!(
+            cache,
+            "no-cache, must-revalidate, max-age=0, no-store, private"
+        );
+        assert_eq!(headers[header::EXPIRES], "Wed, 11 Jan 1984 05:00:00 GMT");
+        assert!(headers.contains_key("x-content-type-options"));
+        if method == "GET" {
+            let page = &reply.body;
+            assert!(page.contains("<title>Not handled by HyScribe</title>"));
+            assert!(page.contains("<meta name='robots' content='noindex, nofollow' />"));
+            assert!(page.contains("so it changed nothing."));
+            assert!(page.contains("&laquo; Back</a>"));
+        }
+    }
+    for (uri, status, kind, body) in [
+        ("/wp-json/wp/v2/media/9", 501, None, ""),
+        ("/blog/wp-json", 501, None, ""),
+        ("/?rest_route=/wp/v2/media/9", 501, None, ""),
+        ("/?rest%5Froute=/", 501, None, ""),
+        ("/hs-admin/admin-ajax", 501, None, ""),
+        ("/wp-admin/admin-ajax.php", 501, None, ""),
+        ("/hs-admin/async-upload", 501, None, ""),
+        ("/xmlrpc.php", 501, None, ""),
+        ("/wp-cron.php", 501, None, ""),
+        ("/json", 501, Some("application/json"), "{}"),
+        ("/typed", 501, Some("text/plain"), ""),
+        ("/texted", 501, Some("text/plain; charset=utf-8"), "no"),
+        ("/none", 204, None, ""),
+    ] {
+        let reply = answer(app.clone(), "GET", uri).await;
+        assert_eq!(reply.status.as_u16(), status, "{uri}");
+        let got = reply.headers.get(header::CONTENT_TYPE);
+        assert_eq!(got.map(|kind| kind.to_str().unwrap()), kind, "{uri}");
+        assert_eq!(reply.body, body, "{uri}");
     }
 }

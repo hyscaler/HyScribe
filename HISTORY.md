@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-09: One registry root key
+
+- The hosted registry's key list is signed by one offline root key, compiled into the binary, instead of two of three (ADR 0024 amendment, OQ-91): a binary with one root accepts that root's signature alone, one with more still needs two distinct roots. Its cost is accepted: until more roots ship, the root is a single point of loss or theft
+- One online key, named in the key list, signs the index and the packages; the key list may also name the project key that signed the first released packages
+- The registry is served at `https://registry.hyscribe.org/`; `EXTENSION_REGISTRY` has no default, so operators set it
+- A test that serves a built registry folder over HTTPS and installs every plugin it lists by name checks the registry's documents before they are published
+
 ## 2026-12-08: v0.2.4
 
 - The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load

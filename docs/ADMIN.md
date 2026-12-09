@@ -45,7 +45,7 @@ In the order they are built, driven by the default install fixture ([TESTING.md]
 
 ## Intended differences
 
-Only for security (ADR 0006), the look of the amendment above, and links to what HyScribe does not serve. Each difference is listed here and shown in the compatibility report.
+Only for security (ADR 0006), the look of the amendment above, screens of features HyScribe does not have, and links to what HyScribe does not serve. Each difference is listed here and shown in the compatibility report.
 
 | `wp-admin` feature | hs-admin | Reason |
 | --- | --- | --- |
@@ -55,6 +55,7 @@ Only for security (ADR 0006), the look of the amendment above, and links to what
 | Login cookies | HyScribe's own names (`hyscribe_<hash>`, `hyscribe_logged_in_<hash>`, `hyscribe_test_cookie`), `SameSite=Lax`, with sessions in files (ADR 0011) | Separate from a PHP WordPress login on the same domain |
 | Secure login cookies | Set when the site URL is https, as served through a TLS proxy | HyScribe serves plain HTTP, so `is_ssl()` has nothing to read; an https site's sessions must never travel over HTTP |
 | Compressed loader links (`load-styles.php?c=1` once `can_compress_scripts` is set) | Always `c=0` | The loaders never gzip themselves; compressing responses is the web server's or proxy's job |
+| Post via email (Settings, Writing) | Hidden, and its mail server options are not saved, as when `enable_post_by_email_configuration` returns false (since 2026-12-08) | HyScribe never collects that mail (`wp-mail.php` is not ported); the stored options stay for a switch back |
 | Links to a user's author archive (the Users list's View, Edit User's View User in the toolbar) | Left out while `AUTHOR_ARCHIVES` is off, the default (since 2026-12-08) | The archive answers 404 then, so they do not give away login names |
 | Logging in in shadow mode | The login screen says the site is read only, and nobody logs in | Shadow mode never writes |
 | What a HyScribe extension asks for (its manifest's grants and limits) | Listed in its Plugins screen row until its activation approves it (ADR 0022) | An extension runs only with grants an administrator approved |

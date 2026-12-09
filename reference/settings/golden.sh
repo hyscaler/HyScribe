@@ -5,8 +5,7 @@
 # each role and in the variants of reference/settings/variants.php, General
 # also over reference/settings/content.sql, which it adds and deletes after,
 # for mobile browsers, and Reading asked with a query its referer field
-# escapes, as crates/hyscribe-admin/tests/golden/settings.tsv,
-# the Writing screen's random strings masked as %password%:
+# escapes, as crates/hyscribe-admin/tests/golden/settings.tsv:
 #   variant<TAB>role<TAB>screen<TAB>hex(page)
 # A refusal is kept as 403<TAB>page. Masks as reference/admin-page/golden.sh.
 # Start from a fresh db.sh up, then php.sh up, and take both down after.
@@ -51,7 +50,6 @@ record() {
       $p = str_replace( $nonce, "%nonce:$action%", $p );
     }
     $p = preg_replace( "/\"time\":\"[0-9]+\"/", "\"time\":\"%time%\"", $p );
-    $p = preg_replace( "/<kbd>[A-Za-z0-9]{8}<\/kbd>/", "<kbd>%password%</kbd>", $p );
     echo bin2hex( $p );' "$TMP" "$NONCES")
   printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$page" >> "$OUT"
 }

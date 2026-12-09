@@ -1113,9 +1113,6 @@ impl SettingsSite for Admin<'_> {
     fn defined(&self, name: &str) -> bool {
         self.site.defined.contains(&name)
     }
-    fn random_key(&self) -> String {
-        hyscribe_auth::generate_password(8, false).unwrap_or_default()
-    }
 }
 
 impl TermsSite for Admin<'_> {

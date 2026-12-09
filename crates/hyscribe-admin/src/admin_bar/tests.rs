@@ -175,7 +175,7 @@ fn names_counts_and_avatars() {
             ..fake()
         },
         &agent(b""),
-        Some(("View Post", "http://x/?p=1")),
+        Some(BarView::view("View Post", "http://x/?p=1")),
     );
     assert!(bar.contains("class=\"menupop with-avatar\""));
     assert!(bar.contains("id='wp-admin-bar-view'><a class='ab-item' role=\"menuitem\" href='http://x/?p=1'>View Post</a>"));

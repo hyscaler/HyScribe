@@ -88,7 +88,7 @@ case "${1:-}" in
     done
     # MySQL's client takes the sandbox line MariaDB's dumps start with for a
     # command; to MariaDB's client and both servers it is a comment.
-    sql() { sed '1{/^\/\*M!999999/d}' "$@"; }
+    sql() { sed '1{/^\/\*M!999999/d;}' "$@"; }
     sql "$dump" | "$DOCKER" exec -i "$NAME" "$CLIENT" -uroot -preference-only wordpress
     # A read only user, as DB_READ_USER names one (ADR 0010).
     "$DOCKER" exec "$NAME" "$CLIENT" -uroot -preference-only \

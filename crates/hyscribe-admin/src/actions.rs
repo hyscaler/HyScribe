@@ -1208,6 +1208,7 @@ pub fn admin_ajax(site: Option<&dyn ActionSite>, asked: &Asked) -> Checked {
         _ => return Err(ajax(400, "0")),
     };
     let action = String::from_utf8_lossy(&action).into_owned();
+    // A visitor's actions; hyscribe-http answers each one that passes here.
     let Some(site) = site else {
         return match action.as_str() {
             "generate-password" | "heartbeat" => Ok(()),

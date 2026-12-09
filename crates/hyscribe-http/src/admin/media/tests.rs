@@ -237,6 +237,9 @@ async fn uploaded_items_match_php() {
     let _saves = SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let db = loaded().await;
+    let titles = include_str!("../../../../../reference/media-ajax/titles.sql");
+    let ran = hyscribe_testkit::writes::run_sql(&db, titles.to_string());
+    ran.await.unwrap();
     let form = "application/x-www-form-urlencoded";
     let upload = "/hs-admin/async-upload";
     let mut compared = 0;
@@ -250,7 +253,7 @@ async fn uploaded_items_match_php() {
         assert_eq!(with_values(&case.answer, &ours), ours, "{what}");
         compared += 1;
     }
-    assert_eq!(compared, 17);
+    assert_eq!(compared, 19);
     as_role(&db, "administrator").await;
     let (site, cookies) = site(&db, dir.path(), false).await;
     for body in [

@@ -227,7 +227,8 @@ fn uploaded_items_are_php_s() {
         else {
             panic!("{line}");
         };
-        if !flags.contains("async") || status != "200" {
+        // `reference/media-ajax/titles.sql`'s, compared in `hyscribe-http`.
+        if !flags.contains("async") || flags.contains("titles") || status != "200" {
             continue;
         }
         let id = body

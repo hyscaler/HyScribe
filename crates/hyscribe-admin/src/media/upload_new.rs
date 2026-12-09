@@ -193,6 +193,8 @@ pub fn uploaded_item(site: &dyn PostsSite, post: &Post) -> String {
     } else {
         &post.title
     };
+    // A title of invalid UTF-8, which utf8mb4 columns do not keep, would be
+    // empty in PHP's `esc_html()`, where this keeps U+FFFD.
     let title = html_excerpt(&String::from_utf8_lossy(title), 60, "&hellip;");
     let tool = if site.can_post("edit_post", post) {
         let href = String::from_utf8_lossy(&esc_url(edit_link(site, post).as_bytes())).into_owned();

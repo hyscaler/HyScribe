@@ -131,11 +131,8 @@ fn downsize(
     let mut name = wp_basename(&url);
     let (mut width, mut height) = (0, 0);
     if !image {
-        let full = meta
-            .get_path(&["sizes", "full"])
-            .filter(|full| !full.is_empty())?;
-        let full_file = full.get_str("file").map(Value::to_php_string);
-        let full_file = full_file.unwrap_or_default();
+        let full = stored_size(meta, "full")?;
+        let full_file = size_file(full);
         url = replace(&url, &name, &full_file);
         name = full_file;
         (width, height) = dimensions(full);
@@ -167,14 +164,8 @@ pub fn site_icon_url(site: &dyn PostsSite, size: i64) -> Option<Vec<u8>> {
     } else {
         // `image_downsize( $id, 'full' )`: a stored `full` size, which a
         // file that is not an image needs.
-        match meta
-            .get_path(&["sizes", "full"])
-            .filter(|full| !full.is_empty())
-        {
-            Some(full) => {
-                let full = full.get_str("file").map(Value::to_php_string);
-                replace(&url, &wp_basename(&url), &full.unwrap_or_default())
-            }
+        match stored_size(&meta, "full") {
+            Some(full) => replace(&url, &wp_basename(&url), &size_file(full)),
             None if image => url,
             None => return None,
         }
@@ -220,30 +211,17 @@ pub(super) fn image_src(
     let image = is_image(&file, &post.mime_type);
     let found = attachment_url(site, post)
         .and_then(|url| downsize(url, &metadata(site, post), image, size));
-    found.unwrap_or_else(|| {
-        let icon = icon_name(&file, &post.mime_type);
-        let src = format!("{}/wp-includes/images/media/{icon}.svg", site.site_url());
-        (src.into_bytes(), 48, 64)
-    })
+    found.unwrap_or_else(|| (icon_url(site, &file, &post.mime_type).into_bytes(), 48, 64))
 }
 
 /// `wp_get_attachment_image_src( $id, 'thumbnail', true )`'s URL: the
 /// attachment's stored `thumbnail` size, else its own image, or its type's
 /// icon. The `thumb` key of metadata older than WordPress 2.7, which PHP
 /// reads only when that file exists on disk, is not.
-pub(crate) fn thumbnail_url(site: &dyn PostsSite, post: &Post) -> Vec<u8> {
+pub(super) fn thumbnail_url(site: &dyn PostsSite, post: &Post) -> Vec<u8> {
     let file = site.meta(post, "_wp_attached_file").unwrap_or_default();
     let meta = metadata(site, post);
-    let sized = |name: &str| {
-        let size = meta
-            .get_path(&["sizes", name])
-            .filter(|size| !size.is_empty())?;
-        Some(
-            size.get_str("file")
-                .map(Value::to_php_string)
-                .unwrap_or_default(),
-        )
-    };
+    let sized = |name| stored_size(&meta, name).map(size_file);
     let found = attachment_url(site, post).and_then(|mut url| {
         let mut name = wp_basename(&url);
         if !is_image(&file, &post.mime_type) {
@@ -253,10 +231,27 @@ pub(crate) fn thumbnail_url(site: &dyn PostsSite, post: &Post) -> Vec<u8> {
         }
         Some(sized("thumbnail").map_or_else(|| url.clone(), |thumb| replace(&url, &name, &thumb)))
     });
-    found.unwrap_or_else(|| {
-        let icon = icon_name(&file, &post.mime_type);
-        format!("{}/wp-includes/images/media/{icon}.svg", site.site_url()).into_bytes()
-    })
+    found.unwrap_or_else(|| icon_url(site, &file, &post.mime_type).into_bytes())
+}
+
+/// The size `name` the metadata `meta` stores, when it is not empty.
+fn stored_size<'a>(meta: &'a Value, name: &str) -> Option<&'a Value> {
+    meta.get_path(&["sizes", name])
+        .filter(|size| !size.is_empty())
+}
+
+/// A stored size's file name.
+fn size_file(size: &Value) -> Vec<u8> {
+    size.get_str("file")
+        .map(Value::to_php_string)
+        .unwrap_or_default()
+}
+
+/// `wp_mime_type_icon( $id, '.svg' )`: the URL of the icon of `file`, of
+/// type `mime`.
+fn icon_url(site: &dyn PostsSite, file: &[u8], mime: &str) -> String {
+    let icon = icon_name(file, mime);
+    format!("{}/wp-includes/images/media/{icon}.svg", site.site_url())
 }
 
 /// The thumbnail of attachment `id`: its image, or its type's icon.

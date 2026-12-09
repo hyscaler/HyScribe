@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The key list, `keys.json` (ADR 0024): the online keys and the revoked ones,
-//! signed by two roots with the comment `hyscribe-keys serial=<n> expires=<unix>`.
+//! signed with the comment `hyscribe-keys serial=<n> expires=<unix>` by the
+//! one root a binary carries, or by two of its roots when it carries more.
 
 use hyscribe_ext::signature::{Claim, PublicKey, Signature, is_key_id, prehash};
 
@@ -76,8 +77,9 @@ impl KeyList {
         })
     }
 
-    /// The key list in `bytes`, if two distinct `roots` signed it among
-    /// `signatures` (others are passed over) and it has not expired at `now`.
+    /// The key list in `bytes`, if `roots` signed it among `signatures`
+    /// (others are passed over) and it has not expired at `now`: the root
+    /// when there is one, two distinct roots when there are more.
     pub fn verify(
         bytes: &[u8],
         signatures: &[Vec<u8>],
@@ -102,8 +104,12 @@ impl KeyList {
                 signers.push(root);
             }
         }
-        if signers.len() < 2 {
-            return Err("keys.json is not signed by two of the root keys".into());
+        let (needed, whose) = match roots.len() {
+            1 => (1, "the root key"),
+            _ => (2, "two of the root keys"),
+        };
+        if signers.len() < needed {
+            return Err(format!("keys.json is not signed by {whose}"));
         }
         if now >= list.expires {
             return Err(format!("keys.json expired at {}", list.expires));

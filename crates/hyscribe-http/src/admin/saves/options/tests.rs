@@ -499,7 +499,7 @@ async fn unported_saves() {
 }
 
 /// The error a save stopped with; PHP's `wp_die()` fails the test.
-fn failed(stop: Stop) -> Error {
+fn failed<T>(stop: Stop<T>) -> Error {
     match stop {
         Stop::Failed(err) => err,
         Stop::Died(_) => panic!("died"),
@@ -565,6 +565,17 @@ async fn saves_fail_at_each_statement() {
         });
         assert!(saved.await.is_ok());
     }
+    // The compression test's result, kept as `can_compress_scripts`.
+    let get = form(&[("test", "yes")]);
+    let asked = asked("/hs-admin/admin-ajax", &get, &[]);
+    let saved = settled(async |budget| {
+        let mut write = writer.begin().await?;
+        write.fail_after(budget);
+        can_compress_scripts(&mut write, &asked, &Unread::default())
+            .await
+            .map_err(failed)
+    });
+    assert!(saved.await.is_ok());
 }
 
 /// Sites installed before database 32453 also save the Writing screen's

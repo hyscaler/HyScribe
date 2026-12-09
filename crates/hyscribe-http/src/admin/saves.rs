@@ -185,6 +185,8 @@ pub(super) enum Ajax {
     Text(String),
     /// `wp_send_json()`'s JSON.
     Json(String),
+    /// Text sent as JavaScript, as the compression test's answers are.
+    Script(String),
     /// `WP_Ajax_Response::send()`'s XML.
     Xml(String),
     /// The terms list's row of a term saved (`single_row()`).
@@ -252,6 +254,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"send-password-reset" => Some(user_edit::password_reset),
         b"update-welcome-panel" => Some(dashboard::update_welcome_panel),
         b"health-check-site-status-result" => Some(dashboard::site_status_result),
+        b"wp-compression-test" => Some(options::can_compress_scripts),
         b"closed-postboxes" => Some(screen::closed_postboxes),
         b"hidden-columns" => Some(screen::hidden_columns),
         b"meta-box-order" => Some(screen::meta_box_order),
@@ -276,6 +279,7 @@ pub(super) fn ajax_served(admin: &Admin, asked: &Asked, answer: Ajax) -> Respons
     let referer = || String::from_utf8_lossy(&referer(asked).unwrap_or_default()).into_owned();
     let (kind, body) = match answer {
         Ajax::Text(text) => (HTML, text),
+        Ajax::Script(text) => (super::compression::JAVASCRIPT, text),
         Ajax::Json(json) => (JSON, json),
         Ajax::Xml(xml) => (XML, xml),
         Ajax::TermRow(taxonomy, term) => (HTML, saved_row(admin, taxonomy, &term, &referer())),

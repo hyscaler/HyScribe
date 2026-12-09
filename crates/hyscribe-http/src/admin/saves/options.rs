@@ -22,7 +22,7 @@ use hyscribe_write::options::{
 use hyscribe_write::posts::{PostArgs, wp_insert_post};
 
 use super::dashboard::context;
-use super::{Acting, Saving, text};
+use super::{Acting, Ajax, Saving, text};
 use crate::mail::{MailSite, Queued};
 use crate::redirect::wp_validate_redirect;
 use crate::rewrite::{Settings, rules};
@@ -587,6 +587,21 @@ pub(super) fn create_privacy_page<'a>(
         update_option(write, "wp_page_for_privacy_policy", &option, None).await?;
         let to = admin_url(write, &format!("post.php?post={id}&action=edit")).await?;
         Ok(Answer::Redirect(to))
+    })
+}
+
+/// `wp_ajax_wp_compression_test()`'s `no` and `yes`, once checked: the
+/// result kept as `can_compress_scripts`, autoloaded, then `wp_die( 0 )`.
+pub(super) fn can_compress_scripts<'a>(
+    write: &'a mut Write<'_>,
+    asked: &'a Asked<'a>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let can = asked.get("test").and_then(Value::as_bytes) == Some(&b"yes"[..]);
+        let value = Value::Int(i64::from(can));
+        update_option(write, "can_compress_scripts", &value, Some(Autoload::On)).await?;
+        Ok(Ajax::Script("0".into()))
     })
 }
 

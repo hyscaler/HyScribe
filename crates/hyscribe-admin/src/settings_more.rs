@@ -31,6 +31,13 @@ const GUIDE: &str = include_str!("settings_more/guide.html");
 /// name (`add_suggested_content()`), and caches in the policy page's meta.
 pub const POLICY_TEXT: &str = include_str!("settings_more/policy.html");
 
+/// [`POLICY_TEXT`] for `site`, its `%s` as `get_bloginfo( 'url' )` fills
+/// it: `home_url()` without the slash. The guide shows it and the policy
+/// page's meta caches it.
+pub fn policy_text(site: &dyn BarSite) -> String {
+    POLICY_TEXT.replace("%s", BarSite::home_url(site).trim_end_matches('/'))
+}
+
 /// The editable upload folder and URL, shown when either is not the default.
 const UPLOAD_PATHS: &str = "<tr>\n<th scope=\"row\"><label for=\"upload_path\">Store uploads in this folder</label></th>\n<td><input name=\"upload_path\" type=\"text\" id=\"upload_path\" value=\"%upload_path%\" class=\"regular-text code\" />\n<p class=\"description\">\n\t\tDefault is <code>wp-content/uploads</code></p>\n</td>\n</tr>\n\n<tr>\n<th scope=\"row\"><label for=\"upload_url_path\">Full URL path to files</label></th>\n<td><input name=\"upload_url_path\" type=\"text\" id=\"upload_url_path\" value=\"%upload_url_path%\" class=\"regular-text code\" />\n<p class=\"description\">Configuring this is optional. By default, it should be blank.</p>\n</td>\n</tr>\n<tr>\n<td colspan=\"2\" class=\"td-full\">\n";
 
@@ -481,9 +488,9 @@ pub fn privacy(site: &dyn SettingsSite, request: &Request) -> Answer {
     )
 }
 
-/// `options-privacy.php?tab=policyguide`, `privacy-policy-guide.php`: the
-/// policies are core's suggested text alone, as no plugin adds one. Who may
-/// not manage privacy options is refused before.
+/// `options-privacy.php?tab=policyguide`: the policies are core's
+/// suggested text alone, as no plugin adds one. Who may not manage privacy
+/// options is refused before.
 pub fn policy_guide(site: &dyn SettingsSite, request: &Request) -> Answer {
     let admin_url = |path: &str| url(&BarSite::admin_url(site, path));
     let content = fill(
@@ -494,11 +501,7 @@ pub fn policy_guide(site: &dyn SettingsSite, request: &Request) -> Answer {
                 "guide_url",
                 admin_url("options-privacy.php?tab=policyguide"),
             ),
-            (
-                "policy",
-                // `get_bloginfo( 'url' )`: `home_url()`, without the slash.
-                POLICY_TEXT.replace("%s", BarSite::home_url(site).trim_end_matches('/')),
-            ),
+            ("policy", policy_text(site)),
         ],
     );
     let form = Form {

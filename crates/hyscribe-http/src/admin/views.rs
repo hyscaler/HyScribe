@@ -31,7 +31,7 @@ use super::saves::dashboard::{context, quick_press_draft, welcome};
 use super::saves::options::flush_rewrite_rules;
 use super::saves::screen::{Found, Synced, save_settings, sync};
 use super::saves::update_post_meta;
-use super::{Admin, Preloads, failed, only_argument, with_cookies};
+use super::{Admin, Preloads, failed, with_cookies};
 use crate::Site;
 use crate::login::{Names, cookie, is_ssl, php_cookie};
 
@@ -114,8 +114,7 @@ pub(super) fn plan(
         _ => None,
     };
     let editor = screen.and_then(|screen| target(&*admin, screen, query));
-    let guide = path == "/hs-admin/options-privacy"
-        && only_argument(query, "tab").flatten().as_deref() == Some("policyguide");
+    let guide = path == "/hs-admin/options-privacy" && super::policy::is_guide(query);
     let preloads = |paths: &[_]| crate::rest::preloads(admin.reads, (admin.user.id, host), paths);
     View {
         synced,

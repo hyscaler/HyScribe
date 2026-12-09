@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use hyscribe_admin::settings_more::POLICY_TEXT;
 use hyscribe_db::Connection;
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
@@ -202,6 +203,26 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
         )
         .await;
     }
+    // Core's text marked updated: PHP prints its badge, so the guide is not
+    // served, and the screens find the texts as they were.
+    let field = |name: &str, value| (Key::String(name.as_bytes().to_vec()), value);
+    let updated = Value::Array(vec![
+        field("plugin_name", Value::String(CORE.to_vec())),
+        field("policy_text", Value::String(text())),
+        field("updated", Value::Int(1)),
+    ]);
+    sqlx::query("UPDATE wp_postmeta SET meta_value = ? WHERE meta_key = ?")
+        .bind(hyscribe_phpser::encode(&updated))
+        .bind(CACHE)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(get(&site, GUIDE).await.0, 501);
+    assert_eq!(get(&site, "/hs-admin/").await.0, 200);
+    assert_eq!(
+        stored(&mut conn, 3).await.1.as_deref(),
+        Some(&b"not-changed"[..])
+    );
     run(
         &mut conn,
         &format!(
@@ -210,6 +231,11 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
     )
     .await;
     assert_eq!(get(&site, GUIDE).await.0, 501);
+    run(
+        &mut conn,
+        &format!("UPDATE wp_options SET option_value = 'kept' WHERE option_name = '{CHANGED}'"),
+    )
+    .await;
     // A page the user may not edit is not checked.
     run(&mut conn, "UPDATE wp_options SET option_value = '999' WHERE option_name = 'wp_page_for_privacy_policy'").await;
     run(
@@ -218,6 +244,16 @@ async fn the_guide_and_the_screens_after_keep_the_cache() {
     )
     .await;
     let site = serving(dir.path()).await;
+    assert_eq!(get(&site, "/hs-admin/").await.0, 200);
+    assert_eq!(
+        stored(&mut conn, 999).await.1.as_deref(),
+        Some(&b"kept"[..])
+    );
+    // A negative page id: PHP caches on its `absint()`, so the guide is not
+    // served, and no screen checks it, as no post has that id.
+    run(&mut conn, "UPDATE wp_options SET option_value = '-999' WHERE option_name = 'wp_page_for_privacy_policy'").await;
+    let site = serving(dir.path()).await;
+    assert_eq!(get(&site, GUIDE).await.0, 501);
     assert_eq!(get(&site, "/hs-admin/").await.0, 200);
     assert_eq!(
         stored(&mut conn, 999).await.1.as_deref(),
@@ -253,14 +289,20 @@ fn a_view_writes_only_what_it_plans() {
     assert!(changed.writes() && cache.writes());
 }
 
-/// `! empty( $old_data['removed'] )`, as `text_change_check()` reads it.
+/// `! empty( $old_data['removed'] )` and `! empty( $section['updated'] )`,
+/// as PHP reads them.
 #[test]
-fn an_entry_is_removed_when_its_flag_is_not_empty() {
-    let removed = |flag: &str| {
-        let raw = format!("a:2:{{s:11:\"plugin_name\";s:9:\"WordPress\";s:7:\"removed\";{flag}}}");
-        entry(raw.as_bytes()).unwrap().removed
+fn an_entry_is_removed_or_updated_when_its_flag_is_not_empty() {
+    let flags = |name: &str, flag: &str| {
+        let raw = format!("a:2:{{s:11:\"plugin_name\";s:9:\"WordPress\";s:7:\"{name}\";{flag}}}");
+        let entry = entry(raw.as_bytes()).unwrap();
+        (entry.removed, entry.updated)
     };
-    assert!(removed("i:1;"));
-    assert!(!removed("i:0;") && !removed("s:0:\"\";"));
+    assert_eq!(flags("removed", "i:1;"), (true, false));
+    assert_eq!(flags("updated", "i:1;"), (false, true));
+    for flag in ["i:0;", "s:0:\"\";"] {
+        assert_eq!(flags("removed", flag), (false, false));
+        assert_eq!(flags("updated", flag), (false, false));
+    }
     assert!(entry(b"text").is_none());
 }

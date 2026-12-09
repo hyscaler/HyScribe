@@ -1684,9 +1684,7 @@ fn screen(
             }
         }
         // The guide, once the policy page caches no other texts than core's.
-        "/hs-admin/options-privacy"
-            if only_argument(query, "tab").flatten().as_deref() == Some("policyguide") =>
-        {
+        "/hs-admin/options-privacy" if policy::is_guide(query) => {
             policy::cached(admin)?;
             settings_more::policy_guide(admin, &request)
         }

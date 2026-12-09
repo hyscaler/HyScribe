@@ -8,13 +8,13 @@
 //! plugin adds one.
 
 use hyscribe_admin::posts::PostsSite;
-use hyscribe_admin::settings_more::POLICY_TEXT;
+use hyscribe_admin::settings_more::policy_text;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::{Key, Maybe, Value, maybe_unserialize};
 use hyscribe_write::Error;
 use hyscribe_write::options::{Autoload, Meta, add_metadata, update_option};
 
-use super::Admin;
+use super::{Admin, only_argument};
 
 /// The policy page's meta key of the cached texts.
 const CACHE: &str = "_wp_suggested_privacy_policy_content";
@@ -65,24 +65,36 @@ impl Policy {
     }
 }
 
-/// `(int) get_option( 'wp_page_for_privacy_policy' )`, when a page is set.
+/// `(int) get_option( 'wp_page_for_privacy_policy' )`.
+fn page_id(admin: &Admin) -> i64 {
+    PostsSite::option(admin, "wp_page_for_privacy_policy")
+        .map_or(0, |id| Value::String(id).to_int())
+}
+
+/// The policy page, when one is set. A negative id names no post, so
+/// `current_user_can( 'edit_post' )` refuses it.
 fn page(admin: &Admin) -> Option<u64> {
-    let id = PostsSite::option(admin, "wp_page_for_privacy_policy")?;
-    let id = Value::String(id).to_int();
-    u64::try_from(id).ok().filter(|id| *id != 0)
+    u64::try_from(page_id(admin)).ok().filter(|id| *id != 0)
 }
 
 /// Core's text with the site's address.
 fn core_text(admin: &Admin) -> Vec<u8> {
-    POLICY_TEXT.replace("%s", &admin.site.home).into_bytes()
+    policy_text(admin).into_bytes()
+}
+
+/// Whether the query asks `options-privacy.php` for the guide: `tab` as its
+/// only argument, `policyguide`.
+pub(super) fn is_guide(query: &str) -> bool {
+    only_argument(query, "tab").flatten().as_deref() == Some("policyguide")
 }
 
 /// A cached entry's name and text, if it is an array, and whether it was
-/// removed.
+/// removed or updated.
 struct Entry {
     name: Option<Vec<u8>>,
     text: Option<Vec<u8>>,
     removed: bool,
+    updated: bool,
 }
 
 fn entry(raw: &[u8]) -> Option<Entry> {
@@ -90,12 +102,13 @@ fn entry(raw: &[u8]) -> Option<Entry> {
         return None;
     };
     let field = |name| value.get_str(name).map(Value::to_php_string);
+    // `! empty( $data[ $name ] )`.
+    let flag = |name| value.get_str(name).is_some_and(|flag| !flag.is_empty());
     Some(Entry {
         name: field("plugin_name"),
         text: field("policy_text"),
-        removed: value
-            .get_str("removed")
-            .is_some_and(|removed| !removed.is_empty()),
+        removed: flag("removed"),
+        updated: flag("updated"),
     })
 }
 
@@ -136,18 +149,22 @@ fn text_change_check(admin: &Admin) -> Option<&'static str> {
 }
 
 /// The guide's view of the cache: `None` when it holds what HyScribe does
-/// not keep as PHP would (other texts, another version's, a removed one),
-/// else the policy page whose empty cache the view fills.
+/// not keep or show as PHP would (other texts, another version's, a removed
+/// one, an updated one, whose badge PHP prints), or when the page id is
+/// negative (PHP's meta functions take its `absint()`), else the policy page
+/// whose empty cache the view fills.
 pub(super) fn cached(admin: &Admin) -> Option<Option<u64>> {
-    let Some(id) = page(admin) else {
+    let id = page_id(admin);
+    if id == 0 {
         return Some(None);
-    };
+    }
+    let id = u64::try_from(id).ok()?;
     let old = entries(admin, id);
     let text = core_text(admin);
     match &old[..] {
         [] => Some(Some(id)),
         [raw] => entry(raw)
-            .filter(|entry| is_core(entry, &text) && !entry.removed)
+            .filter(|entry| is_core(entry, &text) && !entry.removed && !entry.updated)
             .map(|_| None),
         _ => None,
     }

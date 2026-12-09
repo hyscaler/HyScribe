@@ -110,7 +110,7 @@ Differences from PHP's checks of the same name:
 - The binary version, the `.env` permissions and the service have no counterpart in WordPress; they use the same markup and the grouping the script gives them.
 - HyScribe's `SiteHealth.site_status.issues` counts come from the transient the page's script posts back, as in PHP.
 
-The Plugins screen (`plugins`) is PHP's with no plugin installed, byte for byte in the goldens but for one sentence: its Troubleshooting help names the plugins folder as `hyscribe/plugins/`, relative to the HyScribe folder, where PHP prints the absolute `WP_PLUGIN_DIR`. Arguments and actions answer `501`.
+The Plugins screen (`plugins`) is PHP's with no plugin installed, byte for byte in the goldens but for two sentences: its Troubleshooting help names the plugins folder as `hyscribe/plugins/`, relative to the HyScribe folder, where PHP prints the absolute `WP_PLUGIN_DIR`, and since 2026-12-08 the empty list adds to "No plugins are currently available." that extensions are installed on the server with `hyscribe plugin install`, with a link to the service's commands in `docs/operators/service.md`, as the screen has no Add Plugin button. Arguments and actions answer `501`.
 
 ## Testing
 

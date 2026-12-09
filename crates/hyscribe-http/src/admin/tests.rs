@@ -1295,7 +1295,8 @@ async fn a_missing_theme_is_php_s() {
 }
 
 /// The Plugins screen as PHP shows the default install, but for the
-/// plugins folder, which it names relative to HyScribe's.
+/// plugins folder, which it names relative to HyScribe's, and the empty
+/// list's pointer to `hyscribe plugin install`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_plugins_screen_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
@@ -1306,10 +1307,17 @@ async fn the_plugins_screen_is_php_s() {
         .find(|l| l.starts_with("default\tplugins.php\tadministrator\t"))
         .unwrap();
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
-    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap())
-        .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
+    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
+    // The default install's list is empty: PHP's message, once, which
+    // hs-admin follows with where extensions come from.
+    let none = hyscribe_admin::plugins::NONE_AVAILABLE;
+    assert_eq!(php.matches(none).count(), 1);
+    let php = php
+        .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/")
+        .replace(none, hyscribe_admin::plugins::NONE_INSTALLED);
     let page = page_of(get(&site, "/hs-admin/plugins", "127.0.0.1:8081", &cookies).await).await;
     assert_eq!(with_values(&php, &page), page);
+    assert!(page.contains("<code>hyscribe plugin install</code>"));
     assert!(page.contains("<code>hyscribe/plugins/</code> directory"));
     // An option PHP would repair by writing is not ported.
     let mut odd = Arc::try_unwrap(site).ok().unwrap();

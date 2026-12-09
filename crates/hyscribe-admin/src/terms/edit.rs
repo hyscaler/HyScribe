@@ -6,7 +6,7 @@ use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_raw};
 use hyscribe_phpser::{Value, absint, add_query_arg, remove_query_arg, urldecode};
 
 use super::{CATEGORY, Taxonomy, TermsSite, term_message};
-use crate::admin_bar::BarSite;
+use crate::admin_bar::{BarSite, BarView};
 use crate::list_table::{fill, wp_nonce_field};
 use crate::menu::Screen;
 use crate::page::{Page, Request, admin_page, query_strings, wp_admin_notice};
@@ -220,7 +220,7 @@ pub fn term_edit(site: &dyn TermEditSite, args: &TermEditArgs, request: &Request
         content: &content,
         canonical: request.canonical,
         origin: request.origin,
-        view: Some((&view, &link)),
+        view: Some(BarView::view(&view, &link)),
     };
     Answer::from_page(admin_page(site, &page, request.browser))
 }

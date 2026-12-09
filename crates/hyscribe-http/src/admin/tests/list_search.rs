@@ -89,7 +89,8 @@ async fn list_searches_are_php_s() {
                 continue;
             }
             let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
-            let php = hyscribe_testkit::settled_page(&hyscribe_testkit::hs_admin_page(&php));
+            let php = unviewed(&hyscribe_testkit::hs_admin_page(&php));
+            let php = hyscribe_testkit::settled_page(&php);
             let page = hyscribe_testkit::settled_page(&page);
             let (php, page) = (unfooted(&php), unfooted(&page));
             let php = with_values(&php, &page);

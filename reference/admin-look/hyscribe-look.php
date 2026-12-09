@@ -7,7 +7,7 @@
 
 // Settings, Writing without Post via email, whose mail HyScribe never
 // collects: the section is hidden and options.php saves none of its mail
-// server's options, as on a network.
+// server's options, as a site may do with the filter.
 add_filter( 'enable_post_by_email_configuration', '__return_false' );
 
 // HyScribe's scheme (reference/admin-colors), registered as core registers

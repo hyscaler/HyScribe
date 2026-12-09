@@ -206,6 +206,8 @@ async fn saves_write_php_s_rows() {
     let golden = "admin-options-general-errors";
     check(golden, migrating, options, &[], &post, &back("general")).await;
     assert!(mailed().is_empty());
+    // The mail server's fields are posted and ignored: `check_writes`
+    // compares every changed row with the oracle's, which has none of them.
     let post = page_form(
         "writing",
         &[

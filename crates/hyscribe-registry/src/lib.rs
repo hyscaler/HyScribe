@@ -15,14 +15,10 @@ pub mod remote;
 pub mod revoke;
 pub mod versions;
 
-/// The offline root keys, as minisign prints them (ADR 0024); tests pass
-/// their own, never configuration. One root signs the key list alone; with
-/// more, two of them must.
-///
-/// ROOT KEY GOES HERE: the registry's root key is not made yet, so none is
-/// listed and no key list verifies. It goes in as `[&str; 1] = ["RW..."]`,
-/// the second line of its `minisign.pub`.
-pub const ROOTS: [&str; 0] = [];
+/// The root keys, as minisign prints them (ADR 0024); tests pass their own,
+/// never configuration. One root signs the key list alone; with more, two
+/// of them must. The one root is the project key `DC51D52E2C325EEB`.
+pub const ROOTS: [&str; 1] = ["RWTrXjIsLtVR3IjvT4CDGQdkw7q3rJP8pnyHMwEDjJUhWQgsuqjLY5v3"];
 
 #[cfg(test)]
 mod tests;

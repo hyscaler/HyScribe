@@ -189,7 +189,7 @@ pub(crate) fn publish(
 }
 
 #[test]
-fn the_placeholder_roots_verify_nothing() {
+fn the_compiled_in_root_is_no_test_key() {
     let list = key_list(1, NOW + 1, &[], &[]);
     let signatures = sign_keys(&list, 1, NOW + 1, &[&Key(1), &Key(2), &Key(3)]);
     let signatures: Vec<Vec<u8>> = signatures.into_iter().map(String::into_bytes).collect();
@@ -198,5 +198,11 @@ fn the_placeholder_roots_verify_nothing() {
         .into_iter()
         .filter_map(PublicKey::parse)
         .collect();
-    assert!(KeyList::verify(list.as_bytes(), &signatures, &roots, NOW).is_err());
+    let ids: Vec<String> = roots.iter().map(PublicKey::id).collect();
+    assert_eq!(ids, ["DC51D52E2C325EEB"]);
+    let refused = KeyList::verify(list.as_bytes(), &signatures, &roots, NOW);
+    assert_eq!(
+        refused.unwrap_err(),
+        "keys.json is not signed by the root key"
+    );
 }

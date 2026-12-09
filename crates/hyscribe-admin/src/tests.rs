@@ -470,6 +470,7 @@ impl Role {
             ("x13recent", "recently_activated") => {
                 b"a:2:{s:31:\"hyscribe-test/hyscribe-test.php\";i:4102444800;s:11:\"old/old.php\";i:1000000000;}"
             }
+            ("x30on", "_site_transient_update_plugins") => crate::plugin_install::tests::KNOWN,
             ("o36one", "active_plugins") => b"a:1:{i:0;s:19:\"missing/missing.php\";}",
             ("o36two", "active_plugins") => b"a:2:{i:0;s:11:\"one/one.php\";i:1;s:7:\"two.php\";}",
             ("o36path", "active_plugins") => b"a:1:{i:0;s:11:\"../evil.php\";}",
@@ -879,9 +880,14 @@ impl CapabilityData for Role {
             .find(|taxonomy| self.all_terms(taxonomy).iter().any(|term| term.id == id))
             .map(String::from)
     }
-    /// HyScribe's default, without `DISALLOW_UNFILTERED_HTML` in `u5html`.
+    /// HyScribe's default, without `DISALLOW_UNFILTERED_HTML` in `u5html`,
+    /// with `EXTENSION_BROWSER_INSTALL` in the `x30` variants.
     fn constant(&self, name: &str) -> bool {
-        name == "DISALLOW_UNFILTERED_HTML" && self.variant() != "u5html"
+        match name {
+            "DISALLOW_UNFILTERED_HTML" => self.variant() != "u5html",
+            "EXTENSION_BROWSER_INSTALL" => self.variant().starts_with("x30"),
+            _ => false,
+        }
     }
 }
 

@@ -32,7 +32,7 @@ pub(super) mod heartbeat;
 pub(super) mod media;
 pub(super) mod options;
 pub(super) mod plugins;
-mod posts;
+pub(super) mod posts;
 pub(super) use posts::update_post_meta;
 pub(super) mod screen;
 mod terms;

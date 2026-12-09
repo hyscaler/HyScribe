@@ -205,3 +205,22 @@ Built on `adr-0024-update-check`, after the amendments above. With it every part
 - **Revoked rows.** A `revoked` line in `origin.txt` gives the row with `notice-error` (PHP's class for an offer the site cannot take), the reason escaped, and the commands that update or delete it; it takes the place of any offer. It needs no index, so it shows while the index is out of date.
 - **Origins.** HyScribe's own part of the row says "Unsigned package, installed from a local file by the server's operator" or "Signed by a key this site trusts", on every row of such a package, active or not; a package the registry signed, or one installed before ADR 0024, says nothing.
 - **Escaping.** Everything the row prints from the index, the manifest or `origin.txt` goes through `esc_html`, `esc_attr` or `esc_url`, the plugin's name through the screen's `wp_kses` as before.
+
+## Amendment: installing from hs-admin (2026-12-09)
+
+An operator who cannot reach the server's command line may install plugins from the browser, when the site allows it. Updating and deleting stay on the command line, and themes and the code editors stay out.
+
+- **The switch.** `EXTENSION_BROWSER_INSTALL` (`off` by default) is read at start from `.env` or the environment and cannot be changed from the browser. Off, nothing changes: `install_plugins` and `upload_plugins` are never granted, Add Plugins and `update.php` answer 501 as before, and every existing golden passes unchanged. On, `map_meta_cap` maps the two capabilities to `install_plugins` plus `administrator`, so only administrators get them; editors and below are refused as PHP refuses a user without them.
+- **Two ways in, one installer.** Add Plugins (`/hs-admin/plugin-install`) lists and searches the kept, verified index (ids, kind and versions only; the index format is unchanged), and its upload form takes a `.hyx` package with its `.minisig` signature. Both go through `hyscribe-registry`'s existing paths: an upload verifies as `hyscribe plugin install <file>` verifies it, against the kept key list's `packages` key or a key in `EXTENSION_TRUSTED_KEYS`, and a registry plugin is fetched and verified as `hyscribe plugin install <name>` does. There is no unsigned install from the browser and no second verifier.
+- **Staged, then confirmed.** A verified package waits as `packages/.staged-<user>.hyx` (with its signature and where it came from) for an hour. The page that follows shows who signed it and what it asks for, then takes the administrator's password, a nonce of its own and the package's SHA-256. The confirmation verifies the package again and installs it through `installed::install`. A wrong password, another package, a cancel or a new attempt removes what waits. Activation still approves the grants separately (ADR 0022).
+- **The password check** keeps the login limits (ADR 0018): the client's turn, the site wide cap on checks and the lockouts. A wrong password counts as a failed login.
+- **Bounds.** Uploads go through the existing multipart reader under `UPLOAD_MAX_SIZE` (and never past the package format's 256 MiB). The signature is at most 4 KiB. The uploaded name is only shown (its base name, escaped) and never used as a path. A plugin is never installed over an installed one.
+- **The registry's state is said plainly.** The list says when the site has no registry keys, cannot reach the registry (`HTTP_OUTBOUND` and `EXTENSION_REGISTRY`), has never fetched the index or keeps one that does not verify.
+- **Against PHP.** `reference/plugin-install/golden.sh` records Add Plugins, its upload form, search, the refusals and the install result page from PHP 7.1.5, with a must-use plugin answering `plugins_api` from a registry of two plugins. The differences are intended and named in the tests:
+  - Cards drop the ratings, last updated date, installations and compatibility (the index has none of them) and the More Details link.
+  - The install button is a plain link, without `install-now`, because Ajax installs stay refused.
+  - The upload form takes `.hyx` and `.minisig`, and refuses other files with "Only .hyx packages may be uploaded."
+  - The confirmation page comes before the install.
+  - The result page is titled "Plugin Installation" and names the package.
+  - The help texts and the views sentence are HyScribe's.
+  - `admin-ajax.php`'s `install-plugin` and REST plugin installs still answer 501 or refuse.

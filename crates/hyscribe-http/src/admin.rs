@@ -60,11 +60,14 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod install;
 mod media;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
 mod uploads;
 mod views;
+
+pub(crate) use install::takes_package;
 
 /// Whether `path` is an hs-admin screen: its files have an extension and
 /// are served, or missing, as Apache serves `wp-admin`'s.
@@ -1746,6 +1749,7 @@ fn screen(
         // Nobody may update here (the updates are HyScribe's releases;
         // `update_core` is never granted): refused as PHP refuses the menu.
         "/hs-admin/update-core" => Answer::from_page(None),
+        "/hs-admin/plugin-install" => install::screen(admin, query, &request)?,
         // The installed extensions listed.
         "/hs-admin/plugins" => {
             let (installed, stale) = admin.site.installed_plugins(admin.reads.now);
@@ -2203,6 +2207,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 let asked = action_request(site, asking, &get, raw_uri.as_bytes(), (id, now));
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
+                let installs = name == "update" && site.browser_install.is_some();
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
@@ -2220,7 +2225,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         let renewed = renewed_cookies(&reads, &names, logged_in, https);
                         return with_cookies(saved, renewed);
                     }
-                    None if post => return not_ported(),
+                    None if post && !installs => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -2236,6 +2241,21 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
+                if let Some(install) = site.browser_install.as_deref().filter(|_| installs) {
+                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                    let request = Request {
+                        canonical: &canonical,
+                        origin: &origin,
+                        uri: &requested,
+                        browser: &browser,
+                    };
+                    let client = std::str::from_utf8(&asking.ip).ok().and_then(|ip| ip.parse().ok());
+                    let asked = (&asked, post, asking.files);
+                    let answer = install::update(&admin, install, asked, &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
                 let render = |admin: &Admin| {
                     screen(admin, uri.path(), &requested, &url, &origin, &browser)
                         .unwrap_or_else(not_ported)

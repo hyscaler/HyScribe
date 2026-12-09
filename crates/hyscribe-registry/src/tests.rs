@@ -14,7 +14,7 @@ use crate::keys::KeyList;
 /// The test extension, built from source as `hyscribe-ext`'s tests build it.
 #[allow(dead_code, reason = "only its component is used here")]
 #[path = "../../hyscribe-ext/tests/guest/mod.rs"]
-mod guest;
+pub(crate) mod guest;
 
 /// The test clock.
 pub(crate) const NOW: u64 = 1_800_000_000;

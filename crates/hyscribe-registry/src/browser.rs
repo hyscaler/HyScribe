@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Browser installs (ADR 0024's 2026-12-09 amendment): a verified package
+//! waits as `packages/.staged-<user>.hyx` until a second request installs it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use hyscribe_ext::hyx::{Hyx, MAX_TOTAL};
+use hyscribe_ext::installed::{self, Vouch, read_at_most};
+use hyscribe_ext::manifest::{self, Kind, Manifest};
+use hyscribe_ext::origin::Signer;
+use hyscribe_ext::signature::{self, MAX_BYTES, PublicKey};
+
+use crate::index::Index;
+use crate::install::{Site, asks, fetched};
+use crate::local;
+use crate::remote::Remote;
+
+/// How long a staged package waits for its confirmation, in seconds.
+pub const STAGED_FOR: u64 = 3600;
+
+/// Where a staged package came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Uploaded with its signature.
+    Upload,
+    /// Downloaded from the registry by name.
+    Registry,
+}
+
+impl Source {
+    fn word(self) -> &'static str {
+        match self {
+            Source::Upload => "upload",
+            Source::Registry => "registry",
+        }
+    }
+}
+
+/// A verified package kept aside until its user confirms the install.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Staged {
+    /// Its manifest.
+    pub manifest: Manifest,
+    /// Where it came from.
+    pub from: Source,
+    /// Who signed it.
+    pub signer: Signer,
+    /// The id of the key that signed it.
+    pub key: String,
+    /// Its SHA-256, which the confirmation names.
+    pub sha256: String,
+    /// What it asks for, as lines.
+    pub asks: Vec<String>,
+}
+
+/// The plugins of the kept `index` with a version for an SDK this binary
+/// links, in its order: id, the newest such SDK, and its version.
+pub fn listed(index: &Index) -> Vec<(&str, &str, &str)> {
+    let plugins = index.extensions.iter().filter(|entry| entry.kind == Kind::Plugin);
+    let offered = plugins.filter_map(|entry| {
+        let mut linked = manifest::SDK.iter().rev();
+        let (sdk, version) =
+            linked.find_map(|sdk| entry.latest.iter().find(|(listed, _)| listed == sdk))?;
+        Some((entry.id.as_str(), sdk.as_str(), version.as_str()))
+    });
+    offered.collect()
+}
+
+/// Verifies an upload as `hyscribe plugin install <file>` does and stages it
+/// in place of what `user` staged before, which a refusal also removes.
+pub fn stage_upload(
+    site: &Site<'_>,
+    trusted: &[PublicKey],
+    user: u64,
+    (bytes, file): (&[u8], &[u8]),
+) -> Result<Staged, String> {
+    discard(site.home, user);
+    let (signer, key, claim) =
+        local::vouched(site.home, (trusted, site.roots), (bytes, file), site.now)?;
+    let manifest = Hyx::read(bytes)?.manifest;
+    if manifest.kind != Kind::Plugin {
+        return Err("not a plugin package".into());
+    }
+    if (&claim.id, &claim.version, &claim.sdk) != (&manifest.id, &manifest.version, &manifest.sdk) {
+        return Err(format!(
+            "its signature is for {} {} of SDK {}",
+            claim.id, claim.version, claim.sdk
+        ));
+    }
+    stage(
+        site,
+        user,
+        Source::Upload,
+        (bytes, file),
+        (signer, &key),
+        manifest,
+    )
+}
+
+/// Fetches and verifies `name` as `hyscribe plugin install <name>` does, and
+/// stages it in place of what `user` staged before.
+pub async fn stage_registry(
+    remote: &Remote<'_>,
+    site: &Site<'_>,
+    user: u64,
+    name: &str,
+) -> Result<Staged, String> {
+    discard(site.home, user);
+    absent(site.home, name)?;
+    let got = fetched(remote, site, name).await?;
+    let signed = (Signer::Registry, &got.key);
+    stage(
+        site,
+        user,
+        Source::Registry,
+        (&got.bytes, &got.file),
+        signed,
+        got.manifest,
+    )
+}
+
+/// Installs `user`'s staged package if its SHA-256 is `sha256`, verified
+/// again; the staged files are removed whatever the outcome.
+pub fn install_staged(
+    site: &Site<'_>,
+    trusted: &[PublicKey],
+    user: u64,
+    sha256: &str,
+) -> Result<Manifest, String> {
+    let packages = site.home.join("packages");
+    let path = staged(&packages, user);
+    let done = staged_install(site, trusted, &path, sha256);
+    remove(&packages, user);
+    done
+}
+
+fn staged_install(
+    site: &Site<'_>,
+    trusted: &[PublicKey],
+    path: &Path,
+    sha256: &str,
+) -> Result<Manifest, String> {
+    let read = |suffix: &str, max: u64| {
+        let bytes = read_at_most(&with(path, suffix), max).ok();
+        bytes.filter(|bytes| bytes.len() as u64 <= max)
+    };
+    let gone = || "no package waits to be installed: upload it or choose it again".to_string();
+    let from = read(".from", 64)
+        .and_then(|line| from_line(&line))
+        .ok_or_else(gone)?;
+    if site.now.saturating_sub(from.1) > STAGED_FOR || from.1 > site.now {
+        return Err(gone());
+    }
+    let bytes = read("", MAX_TOTAL).ok_or_else(gone)?;
+    if signature::sha256(&bytes) != sha256 {
+        return Err(
+            "the package waiting is not the one shown: upload it or choose it again".into(),
+        );
+    }
+    let file = read(".minisig", MAX_BYTES).ok_or_else(gone)?;
+    let (signer, key, _) =
+        local::vouched(site.home, (trusted, site.roots), (&bytes, &file), site.now)?;
+    let signer = match (from.0, signer) {
+        (Source::Upload, signer) => signer,
+        (Source::Registry, Signer::Signed) => Signer::Registry,
+        (Source::Registry, _) => return Err("the registry did not sign it".into()),
+    };
+    let manifest = Hyx::read(&bytes)?.manifest;
+    absent(site.home, &manifest.id)?;
+    let plugins = site.home.join("plugins");
+    let vouch = Vouch::Signed(signer, &key, &file);
+    installed::install((&plugins, &site.home.join("packages")), &bytes, vouch)
+}
+
+/// Removes what `user` staged, if anything.
+pub fn discard(home: &Path, user: u64) {
+    remove(&home.join("packages"), user);
+}
+
+fn remove(packages: &Path, user: u64) {
+    let path = staged(packages, user);
+    for suffix in ["", ".minisig", ".from"] {
+        let _ = fs::remove_file(with(&path, suffix));
+    }
+}
+
+/// Keeps `bytes` and its signature `file` aside for `user`, replacing what
+/// they staged before; others' staged packages past [`STAGED_FOR`] go.
+fn stage(
+    site: &Site<'_>,
+    user: u64,
+    from: Source,
+    (bytes, file): (&[u8], &[u8]),
+    (signer, key): (Signer, &PublicKey),
+    manifest: Manifest,
+) -> Result<Staged, String> {
+    absent(site.home, &manifest.id)?;
+    let packages = site.home.join("packages");
+    expire(&packages, site.now);
+    let path = staged(&packages, user);
+    let line = format!("{} {}\n", from.word(), site.now);
+    let written = fs::create_dir_all(&packages)
+        .and_then(|()| installed::replace(&path, bytes))
+        .and_then(|()| installed::replace(&with(&path, ".minisig"), file))
+        .and_then(|()| installed::replace(&with(&path, ".from"), line.as_bytes()));
+    if let Err(e) = written {
+        remove(&packages, user);
+        return Err(format!("cannot write {}: {e}", packages.display()));
+    }
+    Ok(Staged {
+        asks: asks(&manifest, None),
+        manifest,
+        from,
+        signer,
+        key: key.id(),
+        sha256: signature::sha256(bytes),
+    })
+}
+
+/// Refuses an id a plugin's folder already has: the browser installs, it
+/// never updates or replaces.
+fn absent(home: &Path, id: &str) -> Result<(), String> {
+    if !manifest::slug(id) {
+        return Err(format!("{id} is not a plugin's name"));
+    }
+    if home.join("plugins").join(id).exists() {
+        return Err(format!(
+            "{id} is already installed; it is updated or deleted on the server, with `hyscribe plugin update {id}` or `hyscribe plugin delete {id}`"
+        ));
+    }
+    Ok(())
+}
+
+/// `packages/.staged-<user>.hyx`.
+fn staged(packages: &Path, user: u64) -> PathBuf {
+    packages.join(format!(".staged-{user}.hyx"))
+}
+
+fn with(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// The source and time of a `.from` file: `upload <unix>` or `registry <unix>`.
+fn from_line(line: &[u8]) -> Option<(Source, u64)> {
+    let line = std::str::from_utf8(line).ok()?.strip_suffix('\n')?;
+    let (word, time) = line.split_once(' ')?;
+    let from = match word {
+        "upload" => Source::Upload,
+        "registry" => Source::Registry,
+        _ => return None,
+    };
+    let digits = !time.is_empty() && time.bytes().all(|b| b.is_ascii_digit());
+    Some((from, time.parse().ok().filter(|_| digits)?))
+}
+
+/// Removes every staged package older than [`STAGED_FOR`], or whose time
+/// does not read.
+fn expire(packages: &Path, now: u64) {
+    let entries = fs::read_dir(packages).into_iter().flatten().flatten();
+    for entry in entries {
+        let name = entry.file_name();
+        let Some(user) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".staged-")?.strip_suffix(".hyx.from"))
+            .and_then(|user| user.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let line = read_at_most(&entry.path(), 64).unwrap_or_default();
+        let fresh = from_line(&line).is_some_and(|(_, at)| at <= now && now - at <= STAGED_FOR);
+        if !fresh {
+            remove(packages, user);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

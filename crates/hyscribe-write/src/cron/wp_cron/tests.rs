@@ -4,7 +4,10 @@
 //! commits its lock and its events as PHP's `wp-cron.php` does.
 
 use super::*;
-use crate::cron::{Event, args, wp_next_scheduled, wp_schedule_event, wp_schedule_single_event};
+use crate::cron::{
+    Event, args, wp_next_scheduled, wp_schedule_event, wp_schedule_single_event,
+    wp_unschedule_event,
+};
 use crate::tests::SAVES;
 use hyscribe_config::{Database, Mode};
 use hyscribe_db::{Write, Writer};
@@ -64,8 +67,8 @@ async fn next(writer: &Writer, hook: &str) -> Option<i64> {
 }
 
 /// The Site Health checks counted as two good, one recommended and one critical.
-fn counted() -> Pin<Box<dyn Future<Output = [u64; 3]>>> {
-    Box::pin(async { [2, 1, 1] })
+fn counted() -> Pin<Box<dyn Future<Output = Option<[u64; 3]>>>> {
+    Box::pin(async { Some([2, 1, 1]) })
 }
 
 /// A run at `time` with nothing failed before.
@@ -404,4 +407,59 @@ async fn the_site_health_check_keeps_the_counts() {
     let kept = option(&writer, "_transient_health-check-site-status-result").await;
     assert_eq!(kept.unwrap(), br#"{"good":2,"recommended":1,"critical":1}"#);
     assert_eq!(next(&writer, hook).await, Some(due + 604_800));
+}
+
+/// Checks that fail, as a fatal error in PHP's would, fail the job: the
+/// counts kept stay, the event stays due and its hook waits.
+#[tokio::test]
+async fn failed_site_health_checks_write_nothing() {
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let kept = "_transient_health-check-site-status-result";
+    let before = option(&writer, kept).await;
+    let failing =
+        || -> Pin<Box<dyn Future<Output = Option<[u64; 3]>>>> { Box::pin(async { None }) };
+    let settings = (
+        Constants::default(),
+        uploads.as_path(),
+        &failing as Checks<'_>,
+    );
+    let due = FIRST + 86_400;
+    let clock = || due as f64 + 60.0;
+    let mut failed = Vec::new();
+    let ran = wp_cron(&|| begun(writer.begin()), settings, &clock, &mut failed)
+        .await
+        .unwrap();
+    let Ran::Done { events, .. } = &ran else {
+        panic!("{ran:?}");
+    };
+    let hook = "wp_site_health_scheduled_check";
+    let checked = events.iter().find(|(job, _)| job.hook() == hook);
+    assert!(
+        matches!(checked, Some((_, Err(crate::Error::Failed(_))))),
+        "{events:?}"
+    );
+    assert_eq!(failed, [Job::SiteHealthCheck]);
+    assert_eq!(option(&writer, kept).await, before);
+    assert_eq!(next(&writer, hook).await, Some(due));
+}
+
+/// A run schedules the weekly check a day ahead when it is missing, as
+/// `wp-settings.php` does on `wp-cron.php`'s request too.
+#[tokio::test]
+async fn a_run_schedules_a_missing_site_health_check() {
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let hook = "wp_site_health_scheduled_check";
+    let none = Value::Array(Vec::new());
+    act(&writer, async |w| {
+        let removed = wp_unschedule_event(w, FIRST + 86_400, hook, &none).await;
+        assert!(removed.unwrap());
+    })
+    .await;
+    assert_eq!(next(&writer, hook).await, None);
+    at(&writer, FIRST as f64 + 100.5, &uploads).await;
+    assert_eq!(next(&writer, hook).await, Some(FIRST + 100 + 86_400));
 }

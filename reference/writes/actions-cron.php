@@ -217,8 +217,8 @@ $cron_view = function () {
 	}
 };
 
-// What the dashboard and the Site Health screens add for a user who may
-// view the checks: WP_Site_Health's constructor schedules its weekly check.
+// What WP_Site_Health's constructor adds, which wp-settings.php runs on
+// every request, for any user: its weekly check, a day ahead.
 $cron_site_health_view = function () use ( $cron_view ) {
 	$cron_view();
 	require_once ABSPATH . 'wp-admin/includes/admin.php';

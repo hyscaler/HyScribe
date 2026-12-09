@@ -44,6 +44,9 @@ pub enum Error {
     Unported(&'static str),
     /// The kernel's random source failed, so no password was hashed.
     Random(std::io::Error),
+    /// A job's own work failed outside the database, as a fatal error ends
+    /// PHP's: what failed. Nothing is written.
+    Failed(&'static str),
 }
 
 impl From<DbError> for Error {

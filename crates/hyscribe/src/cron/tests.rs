@@ -91,8 +91,8 @@ fn with_saves(sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
 /// The log of one run at `time` with `failed` hooks.
 async fn logged(writer: &Writer, settings: &Settings, time: f64) -> String {
     let mut out = Vec::new();
-    let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = [u64; 3]>>> {
-        Box::pin(async { [0; 3] })
+    let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<[u64; 3]>>>> {
+        Box::pin(async { Some([0; 3]) })
     };
     once(
         (writer, settings, &checks),
@@ -219,9 +219,10 @@ fn the_task_runs_until_it_is_stopped() {
             stop.notify_one();
         };
         let period = Duration::from_millis(10);
-        let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = [u64; 3]>>> {
-            Box::pin(async { [0; 3] })
-        };
+        let checks =
+            || -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<[u64; 3]>>>> {
+                Box::pin(async { Some([0; 3]) })
+            };
         let running = task((writer, settings, &checks), (period, &stop), &mut out);
         tokio::join!(running, stopping);
         let out = String::from_utf8(out).unwrap();
@@ -230,4 +231,18 @@ fn the_task_runs_until_it_is_stopped() {
             "{out}"
         );
     });
+}
+
+/// `cron run`'s Site Health checks load the site only when their event is
+/// due, and fail the job when it does not load.
+#[test]
+fn the_command_s_checks_fail_when_the_site_does_not_load() {
+    let config = primary(&[("DB_PORT", "1")]);
+    let home = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let counted = runtime.block_on(checked_by_command(&config, home.path()));
+    assert_eq!(counted, None);
 }

@@ -1433,8 +1433,10 @@ async fn the_scheduled_check_counts_the_status_tab_s_checks() {
     let _lock = hyscribe_service::hold(&hyscribe_service::Paths::new(dir.path())).unwrap();
     let pid_file = hyscribe_service::Paths::new(dir.path()).pid_file();
     std::fs::write(pid_file, "1\nlistening\n").unwrap();
-    let server = super::site_health_counts(Arc::clone(&site), true).await;
-    let cron_run = super::site_health_counts(site, false).await;
+    let server = super::site_health_counts(Arc::clone(&site), true)
+        .await
+        .unwrap();
+    let cron_run = super::site_health_counts(site, false).await.unwrap();
     assert_eq!(server.iter().sum::<u64>(), 6);
     assert_eq!(cron_run, [server[0] + 1, server[1] - 1, server[2]]);
 }

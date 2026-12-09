@@ -12,7 +12,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::Value;
 
-use super::{Job, Result, run, wp_get_ready_cron_jobs};
+use super::{Job, Result, maybe_create_scheduled_event, run, wp_get_ready_cron_jobs};
 use crate::options::{delete_transient, get_option, set_transient};
 use crate::posts::Context;
 
@@ -48,8 +48,9 @@ pub fn begun<'a, 'w>(
 }
 
 /// The Site Health checks run for their weekly event, as the HTTP layer
-/// runs them: how many are good, recommended and critical.
-pub type Checks<'a> = &'a dyn Fn() -> Pin<Box<dyn Future<Output = [u64; 3]>>>;
+/// runs them: how many are good, recommended and critical, or `None` when
+/// they failed.
+pub type Checks<'a> = &'a dyn Fn() -> Pin<Box<dyn Future<Output = Option<[u64; 3]>> + 'a>>;
 
 /// PHP's `microtime( true )`: seconds and microseconds.
 pub fn microtime() -> f64 {
@@ -106,9 +107,11 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
 
 /// One run of `wp-cron.php` at the times `clock` gives, each step an
 /// action `begin` starts: the due events of HyScribe's hooks behind the
-/// lock. A job that fails keeps its event and joins `failed`, whose hooks
-/// are not run again; `uploads` holds the personal data exports, and
-/// `checks` gives the Site Health check its counts.
+/// lock, after the Site Health check is scheduled when missing, as
+/// `wp-settings.php` does on `wp-cron.php`'s request too. A job that fails
+/// keeps its event and joins `failed`, whose hooks are not run again;
+/// `uploads` holds the personal data exports, and `checks` gives the Site
+/// Health check its counts, the checks failing as the job.
 pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
     (constants, uploads, checks): (Constants, &Path, Checks<'_>),
@@ -116,7 +119,13 @@ pub async fn wp_cron<'a, 'w>(
     failed: &mut Vec<Job>,
 ) -> Result<Ran> {
     let gmt = clock();
-    let events = wp_get_ready_cron_jobs(&mut begin().await?, gmt.floor() as i64).await?;
+    let mut write = begin().await?;
+    if maybe_create_scheduled_event(&mut write, gmt.floor() as i64).await? {
+        write.commit().await?;
+        write = begin().await?;
+    }
+    let events = wp_get_ready_cron_jobs(&mut write, gmt.floor() as i64).await?;
+    drop(write);
     let events: Vec<_> = events
         .into_iter()
         .filter(|event| !failed.contains(&event.job))
@@ -137,13 +146,19 @@ pub async fn wp_cron<'a, 'w>(
         // The checks read the site as a page view does, before the action.
         let counts = match event.job {
             Job::SiteHealthCheck => checks().await,
-            _ => [0; 3],
+            _ => Some([0; 3]),
         };
-        let mut write = begin().await?;
-        let ctx = context(&mut write, constants, clock().floor() as i64).await?;
-        let result = match run(&mut write, &ctx, (uploads, counts), &event).await {
-            Ok(()) => write.commit().await.map_err(Into::into),
-            Err(err) => Err(err),
+        let result = match counts {
+            Some(counts) => {
+                let mut write = begin().await?;
+                let ctx = context(&mut write, constants, clock().floor() as i64).await?;
+                match run(&mut write, &ctx, (uploads, counts), &event).await {
+                    Ok(()) => write.commit().await.map_err(Into::into),
+                    Err(err) => Err(err),
+                }
+            }
+            // As PHP's fatal error in the checks, nothing is written.
+            None => Err(crate::Error::Failed("the Site Health checks")),
         };
         if result.is_err() {
             failed.push(event.job);

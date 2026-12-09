@@ -781,7 +781,10 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             let cron = async {
                 if let (Some(cron), Some(writer)) = (cron, site.writer()) {
                     let every = (cron::EVERY, &*stops[0]);
-                    let checks = cron::checks(&site, true);
+                    // The Site Health checks of the server's site for their weekly event.
+                    let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = _>>> {
+                        Box::pin(hyscribe_http::site_health_counts(site.clone(), true))
+                    };
                     cron::task((&writer, &cron, &checks), every, &mut Shared(&log)).await;
                 }
             };
@@ -804,8 +807,6 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
     Ok(Reply::text(String::new()))
 }
 
-/// The writer of `mode`, none in shadow mode (ADR 0010), with a log line
-/// for each write it refuses: tables that cannot roll back, a `db_version` it does not write to.
 /// The site's options read over `config`'s database, as the server and
 /// `hyscribe cron run` start from.
 async fn loaded_site(config: &Config) -> Result<hyscribe_http::Site, String> {
@@ -817,6 +818,8 @@ async fn loaded_site(config: &Config) -> Result<hyscribe_http::Site, String> {
         .map_err(|err| format!("cannot read the site options: {err}"))
 }
 
+/// The writer of `mode`, none in shadow mode (ADR 0010), with a log line
+/// for each write it refuses: tables that cannot roll back, a `db_version` it does not write to.
 async fn open_writer<W: Write + ?Sized>(
     database: &hyscribe_config::Database,
     mode: Mode,

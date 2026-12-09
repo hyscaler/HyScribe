@@ -345,22 +345,31 @@ pub(crate) async fn schedule_unless_scheduled(
 /// The hook of the weekly Site Health check.
 const SITE_HEALTH_CHECK: &str = "wp_site_health_scheduled_check";
 
-/// The events a page view of the admin schedules that HyScribe's cron
-/// runs, in PHP's order: `init`'s (`wp_schedule_delete_old_privacy_export_files()`
-/// and `wp_schedule_personal_data_cleanup_requests()`), then those
-/// `wp-admin/admin.php` schedules once the user is logged in, then, with
-/// `site_health` (the dashboard and the Site Health screens), the check
-/// `WP_Site_Health::maybe_create_scheduled_event()` schedules a day ahead.
-pub async fn schedule_admin_events(
-    write: &mut Write<'_>,
-    now: i64,
-    site_health: bool,
-) -> Result<()> {
+/// `WP_Site_Health::maybe_create_scheduled_event()`, which `wp-settings.php`
+/// runs on every request through `WP_Site_Health::get_instance()`: the
+/// weekly check a day ahead, unless it is scheduled. Whether it was added.
+pub async fn maybe_create_scheduled_event(write: &mut Write<'_>, now: i64) -> Result<bool> {
+    let none = Value::Array(Vec::new());
+    if wp_next_scheduled(write, SITE_HEALTH_CHECK, &none)
+        .await?
+        .is_some()
+    {
+        return Ok(false);
+    }
+    wp_schedule_event(write, now + 86_400, "weekly", SITE_HEALTH_CHECK, &none).await?;
+    Ok(true)
+}
+
+/// The events a request of the admin schedules that HyScribe's cron runs,
+/// in PHP's order: the Site Health check `wp-settings.php` schedules
+/// ([`maybe_create_scheduled_event`]), then `init`'s
+/// (`wp_schedule_delete_old_privacy_export_files()` and
+/// `wp_schedule_personal_data_cleanup_requests()`), then those
+/// `wp-admin/admin.php` schedules once the user is logged in.
+pub async fn schedule_admin_events(write: &mut Write<'_>, now: i64) -> Result<()> {
+    maybe_create_scheduled_event(write, now).await?;
     for (recurrence, job) in ADMIN_EVENTS {
         schedule_unless_scheduled(write, now, recurrence, job.hook()).await?;
-    }
-    if site_health {
-        schedule_unless_scheduled(write, now + 86_400, "weekly", SITE_HEALTH_CHECK).await?;
     }
     Ok(())
 }
@@ -375,12 +384,11 @@ const ADMIN_EVENTS: [(&str, Job); 4] = [
 
 /// Whether [`schedule_admin_events`] would write nothing over the stored
 /// `cron` option: every event is there, or PHP's upgrade is not ported.
-pub fn admin_events_scheduled(stored: &[u8], site_health: bool) -> bool {
+pub fn admin_events_scheduled(stored: &[u8]) -> bool {
     let none = Value::Array(Vec::new());
     crons_of(stored).map_or(true, |crons| {
         let scheduled = |hook| next_scheduled(&crons, hook, &none).is_some();
-        let health = !site_health || scheduled(SITE_HEALTH_CHECK);
-        health && ADMIN_EVENTS.iter().all(|(_, job)| scheduled(job.hook()))
+        scheduled(SITE_HEALTH_CHECK) && ADMIN_EVENTS.iter().all(|(_, job)| scheduled(job.hook()))
     })
 }
 

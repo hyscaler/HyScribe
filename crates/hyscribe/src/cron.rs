@@ -63,14 +63,13 @@ pub(crate) struct Settings {
     uploads: PathBuf,
 }
 
-/// The Site Health checks of `site` for their weekly event, run in the
-/// server or, `in_server` false, by `hyscribe cron run`.
-pub(crate) fn checks(
-    site: &std::sync::Arc<hyscribe_http::Site>,
-    in_server: bool,
-) -> impl Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = [u64; 3]>>> {
-    let site = site.clone();
-    move || Box::pin(hyscribe_http::site_health_counts(site.clone(), in_server))
+/// The Site Health checks as `hyscribe cron run` runs them: over the site
+/// `config` names, loaded only when the event is due. A site that does not
+/// load fails the job.
+async fn checked_by_command(config: &Config, home: &Path) -> Option<[u64; 3]> {
+    let site = crate::loaded_site(config).await.ok()?;
+    let site = site.with_install(crate::install(config, &home.join("hyscribe")));
+    hyscribe_http::site_health_counts(std::sync::Arc::new(site), false).await
 }
 
 /// One run at the time `clock` gives, its log lines written to `out`;
@@ -149,11 +148,9 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
             let Some(writer) = crate::open_writer(&config.database, config.mode, out).await? else {
                 return Err(SHADOW.to_string());
             };
-            let site = crate::loaded_site(config).await?;
-            let site = std::sync::Arc::new(
-                site.with_install(crate::install(config, &home.join("hyscribe"))),
-            );
-            let checks = checks(&site, false);
+            let checks = || -> std::pin::Pin<Box<dyn std::future::Future<Output = _>>> {
+                Box::pin(checked_by_command(config, home))
+            };
             once(
                 (&writer, &settings, &checks),
                 &microtime,

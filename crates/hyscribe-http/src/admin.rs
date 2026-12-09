@@ -2175,15 +2175,12 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 reads.act_as(id, token);
                 let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
                 let mut admin = Admin::new(&reads, site, user);
-                let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 if let Some(writer) = &site.writer {
-                    // The screens that load `WP_Site_Health` for who may see it.
-                    let health = matches!(name, "" | "index" | "site-health" | "site-health-info")
-                        && admin.can("view_site_health_checks");
-                    views::scheduled(site, writer, (now, health));
+                    views::scheduled(site, writer, now);
                 }
                 let get = parse_str(uri.query().unwrap_or_default().as_bytes());
                 let asked = action_request(site, asking, &get, raw_uri.as_bytes(), (id, now));
+                let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
@@ -2274,9 +2271,10 @@ pub(crate) fn text(bytes: impl Into<Vec<u8>>) -> Value {
 
 /// The Site Health checks of `site` as its Status tab shows them, run for
 /// their weekly cron event (ADR 0017): how many are good, recommended and
-/// critical. They need no user. Run outside the server (`hyscribe cron
-/// run`), the service holding the pid file is the server they check.
-pub async fn site_health_counts(site: Arc<Site>, in_server: bool) -> [u64; 3] {
+/// critical, or `None` when they failed. They need no user. Run outside the
+/// server (`hyscribe cron run`), the service holding the pid file is the
+/// server they check.
+pub async fn site_health_counts(site: Arc<Site>, in_server: bool) -> Option<[u64; 3]> {
     let handle = Handle::current();
     let counted = tokio::task::spawn_blocking(move || {
         let reads = LoginReads::new(&site, handle, now());
@@ -2287,8 +2285,8 @@ pub async fn site_health_counts(site: Arc<Site>, in_server: bool) -> [u64; 3] {
         }
         hyscribe_admin::site_health::counts(&admin, env)
     });
-    // A check that panicked counts nothing.
-    counted.await.unwrap_or_default()
+    // A check that panicked fails the job, which then writes nothing.
+    counted.await.ok()
 }
 
 #[cfg(test)]

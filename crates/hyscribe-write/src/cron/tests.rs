@@ -558,7 +558,7 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
     let none = Value::Array(Vec::new());
     let view = async |conn: &mut Connection, ()| {
         act(writer, conn, &admin(), async |w, ctx| {
-            schedule_admin_events(w, ctx.now, false).await
+            schedule_admin_events(w, ctx.now).await
         })
         .await
     };
@@ -594,7 +594,7 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
         async |conn| {
             act(writer, conn, &admin(), async |w, ctx| {
                 cleared(w, &VIEW_EVENTS).await?;
-                schedule_admin_events(w, ctx.now, false).await
+                schedule_admin_events(w, ctx.now).await
             })
             .await
         },
@@ -603,15 +603,15 @@ async fn an_admin_page_view_schedules_its_events_as_php_does() {
     .await;
 }
 
-/// The dashboard's view adds the weekly Site Health check a day ahead,
-/// unless it is there.
+/// An admin request adds the weekly Site Health check a day ahead, unless it
+/// is there, as `wp-settings.php` constructs `WP_Site_Health` on every one.
 #[tokio::test]
-async fn the_dashboard_schedules_the_site_health_check_as_php_does() {
+async fn an_admin_request_schedules_the_site_health_check_as_php_does() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = &writer().await;
     let view = async |conn: &mut Connection, ()| {
         act(writer, conn, &admin(), async |w, ctx| {
-            schedule_admin_events(w, ctx.now, true).await
+            schedule_admin_events(w, ctx.now).await
         })
         .await
     };
@@ -644,7 +644,7 @@ async fn the_dashboard_schedules_the_site_health_check_as_php_does() {
 async fn scheduling_an_admin_page_view_s_events_stops_at_a_database_error() {
     fails_at_each_step(
         async |w| cleared(w, &VIEW_EVENTS).await.unwrap(),
-        async |w, ()| schedule_admin_events(w, NOW, false).await,
+        async |w, ()| schedule_admin_events(w, NOW).await,
     )
     .await;
 }
@@ -661,16 +661,14 @@ fn an_admin_view_needs_no_action_once_its_events_are_scheduled() {
         }
         encode(&Value::Array(crons))
     };
-    assert!(admin_events_scheduled(&stored(&VIEW_EVENTS, true), false));
-    for missing in 0..VIEW_EVENTS.len() {
-        let mut hooks = VIEW_EVENTS.to_vec();
+    // The Site Health check is one of them.
+    let all = [&VIEW_EVENTS[..], &["wp_site_health_scheduled_check"]].concat();
+    assert!(admin_events_scheduled(&stored(&all, true)));
+    for missing in 0..all.len() {
+        let mut hooks = all.clone();
         hooks.remove(missing);
-        assert!(!admin_events_scheduled(&stored(&hooks, true), false));
+        assert!(!admin_events_scheduled(&stored(&hooks, true)));
     }
-    assert!(admin_events_scheduled(&stored(&[], false), true));
-    // The dashboard's needs the Site Health check too.
-    let health = [&VIEW_EVENTS[..], &["wp_site_health_scheduled_check"]].concat();
-    assert!(!admin_events_scheduled(&stored(&VIEW_EVENTS, true), true));
-    assert!(admin_events_scheduled(&stored(&health, true), true));
-    assert!(!admin_events_scheduled(b"", false));
+    assert!(admin_events_scheduled(&stored(&[], false)));
+    assert!(!admin_events_scheduled(b""));
 }

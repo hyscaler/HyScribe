@@ -251,27 +251,22 @@ pub(super) async fn written<'w>(
 /// (ADR 0017). As in PHP, where a failed `update_option()` goes on, a
 /// database error is only printed, and a `cron` option older than version 2,
 /// which PHP upgrades, is left as it is. No action is begun when the
-/// request's autoloaded `cron` option holds every event (ADR 0026). With
-/// `health`, the Site Health check's event is one of them.
-pub(super) fn scheduled(site: &Site, writer: &Writer, (now, health): (i64, bool)) {
+/// request's autoloaded `cron` option holds every event (ADR 0026).
+pub(super) fn scheduled(site: &Site, writer: &Writer, now: i64) {
     let cron = site.options.get("cron").map_or(&[][..], Vec::as_slice);
-    if admin_events_scheduled(cron, health) {
+    if admin_events_scheduled(cron) {
         return;
     }
-    let done =
-        Handle::current().block_on(async { schedule(writer.begin().await, (now, health)).await });
+    let done = Handle::current().block_on(async { schedule(writer.begin().await, now).await });
     if let Err(err) = done {
         eprintln!("cron events not scheduled: {err:?}");
     }
 }
 
 /// [`scheduled`] in the action `write`, once begun.
-async fn schedule(
-    write: Result<Write<'_>, DbError>,
-    (now, health): (i64, bool),
-) -> Result<(), Error> {
+async fn schedule(write: Result<Write<'_>, DbError>, now: i64) -> Result<(), Error> {
     let mut write = write?;
-    match schedule_admin_events(&mut write, now, health).await {
+    match schedule_admin_events(&mut write, now).await {
         Ok(()) => write.commit().await.map_err(Error::from),
         Err(Error::Unported(_)) => Ok(()),
         Err(err) => Err(err),

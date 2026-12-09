@@ -93,15 +93,24 @@ async fn the_compression_test_answers_as_php() {
         }
         hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
     };
-    let get = async |uri: &str, encoding: &str| {
+    // `posted` is sent as a form; an `encoding` of `a|b` as a line each.
+    let get = async |uri: &str, encoding: &str, posted: Option<&str>| {
         let mut request = Request::builder()
             .uri(uri)
             .header(header::HOST, "127.0.0.1:8081")
             .header(header::COOKIE, &cookies);
-        if encoding != "-" {
-            request = request.header(header::ACCEPT_ENCODING, encoding);
+        for line in encoding.split('|').filter(|line| *line != "-") {
+            request = request.header(header::ACCEPT_ENCODING, line);
         }
-        let request = request.body(Body::empty()).unwrap();
+        let body = match posted {
+            Some(posted) => {
+                let form = "application/x-www-form-urlencoded";
+                request = request.method("POST").header(header::CONTENT_TYPE, form);
+                Body::from(posted.to_string())
+            }
+            None => Body::empty(),
+        };
+        let request = request.body(body).unwrap();
         router(Arc::clone(&site)).oneshot(request).await.unwrap()
     };
     let cases = include_str!("../../../../../reference/compression-test/cases.list");
@@ -122,6 +131,10 @@ async fn the_compression_test_answers_as_php() {
             continue;
         }
         set(before).await;
+        let (query, posted) = match query.strip_prefix("post:") {
+            Some(posted) => ("-", Some(posted)),
+            None => (query, None),
+        };
         let mut uri = "/hs-admin/admin-ajax?action=wp-compression-test".to_string();
         if query != "-" {
             uri = format!("{uri}&{query}");
@@ -132,7 +145,7 @@ async fn the_compression_test_answers_as_php() {
             "wrong" => uri = format!("{uri}&_ajax_nonce=0123456789"),
             _ => {}
         }
-        let response = get(&uri, encoding).await;
+        let response = get(&uri, encoding, posted).await;
         let status = response.status().as_u16().to_string();
         let shown = |name| {
             let value = response.headers().get(name);
@@ -164,10 +177,10 @@ async fn the_compression_test_answers_as_php() {
         assert_eq!(ours, php, "{name}");
         answered += 1;
     }
-    assert_eq!(answered, 18);
+    assert_eq!(answered, 20);
     for value in ["-", "0", "1"] {
         set(value).await;
-        let page = page_of(get("/hs-admin/", "-").await).await;
+        let page = page_of(get("/hs-admin/", "-", None).await).await;
         let name = if value == "-" { "none" } else { value };
         assert_eq!(loaders(&page), row(&format!("page-{name}"))[3], "{name}");
     }

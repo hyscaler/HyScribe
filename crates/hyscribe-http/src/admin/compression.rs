@@ -7,7 +7,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use hyscribe_admin::actions::{ActionSite, Asked};
 use hyscribe_phpser::Value;
 
@@ -73,22 +73,16 @@ fn compressed(headers: &HeaderMap) -> Option<(&'static str, Vec<u8>)> {
 /// The text sent with the test's headers, which keep no copy.
 fn sent(now: i64, body: Vec<u8>, encoding: Option<&str>) -> Response {
     let now = UNIX_EPOCH + Duration::from_secs(now.unsigned_abs());
-    let mut response = ajax_text(StatusCode::OK, JAVASCRIPT, body);
-    let headers = response.headers_mut();
-    let mut set = |name, value: &str| {
-        if let Ok(value) = HeaderValue::from_str(value) {
-            headers.insert(name, value);
-        }
-    };
-    set(
-        header::CACHE_CONTROL,
-        "no-cache, must-revalidate, max-age=0",
-    );
-    set(header::LAST_MODIFIED, &httpdate::fmt_http_date(now));
-    if let Some(encoding) = encoding {
-        set(header::CONTENT_ENCODING, encoding);
-    }
-    response
+    let headers = [
+        (
+            header::CACHE_CONTROL,
+            "no-cache, must-revalidate, max-age=0".to_string(),
+        ),
+        (header::LAST_MODIFIED, httpdate::fmt_http_date(now)),
+    ];
+    let encoding = encoding.map(|encoding| [(header::CONTENT_ENCODING, encoding)]);
+    let response = ajax_text(StatusCode::OK, JAVASCRIPT, body);
+    (headers, encoding, response).into_response()
 }
 
 #[cfg(test)]

@@ -46,6 +46,8 @@ stored() {
 : > "$OUT"
 while IFS=$'\t' read -r case role query encoding sent before; do
   option "$before"
+  posted=""
+  case $query in post:*) posted="${query#post:}" query=- ;; esac
   url="$BASE/wp-admin/admin-ajax.php?action=wp-compression-test"
   [ "$query" = - ] || url="$url&$query"
   case $sent in
@@ -54,7 +56,11 @@ while IFS=$'\t' read -r case role query encoding sent before; do
     wrong) url="$url&_ajax_nonce=0123456789" ;;
   esac
   args=(-g -s -o "$TMP/body" -D "$TMP/head" -w '%{http_code}' -b "hyscribe_role=$role")
-  [ "$encoding" = - ] || args+=(-H "Accept-Encoding: $encoding")
+  [ -z "$posted" ] || args+=(--data "$posted")
+  if [ "$encoding" != - ]; then
+    IFS='|' read -ra lines <<< "$encoding"
+    for line in "${lines[@]}"; do args+=(-H "Accept-Encoding: $line"); done
+  fi
   status=$(curl "${args[@]}" "$url")
   fields=$(php -r '
     $head = array();

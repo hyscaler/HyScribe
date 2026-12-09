@@ -440,16 +440,20 @@ impl MenuUser for Admin<'_> {
         DashboardSite::comment_counts(self).moderated
     }
     /// `get_transient()`: none once its timeout has passed, which PHP
-    /// would delete as it reads it.
+    /// would delete as it reads it; PHP checks the timeout only of a
+    /// transient not in `wp_load_alloptions()`.
     fn transient(&self, name: &str) -> Option<Vec<u8>> {
+        let option = format!("_transient_{name}");
         let timeout = self
             .reads
             .reads
             .option(&format!("_transient_timeout_{name}"));
-        if timeout.is_some_and(|timeout| Value::String(timeout).to_int() < self.reads.now) {
+        let expired =
+            timeout.is_some_and(|timeout| Value::String(timeout).to_int() < self.reads.now);
+        if expired && !self.site.options.contains_key(&option) {
             return None;
         }
-        self.reads.reads.option(&format!("_transient_{name}"))
+        self.reads.reads.option(&option)
     }
     fn plugin_pages(&self) -> Vec<hyscribe_admin::menu::PluginPage> {
         let running = self.site.running.as_ref();
@@ -717,6 +721,9 @@ impl DashboardSite for Admin<'_> {
     }
     fn drafts(&self) -> Vec<hyscribe_model::Post> {
         self.posts("draft", Some(self.user.id), StatusOrder::ModifiedDesc, 4)
+    }
+    fn user_locale(&self) -> Vec<u8> {
+        self.reads.locale(self.user.id)
     }
 }
 

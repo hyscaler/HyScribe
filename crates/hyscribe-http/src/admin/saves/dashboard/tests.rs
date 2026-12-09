@@ -171,6 +171,19 @@ async fn the_site_status_counts_are_php_s() {
     .await;
 }
 
+/// The news's save writes the rows PHP writes, autoload included.
+#[tokio::test]
+async fn the_news_save_is_php_s() {
+    let news = hyscribe_admin::dashboard::blocked_news();
+    ajax(
+        "dashboard-widgets",
+        "admin-ajax-dashboard-news",
+        "",
+        super::super::Ajax::Text(news),
+    )
+    .await;
+}
+
 /// A quick draft's save shows to the next read of the post.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quick_draft_shows_to_the_next_read() {
@@ -203,7 +216,7 @@ async fn the_news_cache_is_written_as_php_writes_it() {
         ..fixture_database()
     };
     let mut conn = crate::admin::media::tests::connect(&config).await;
-    let name = hyscribe_admin::dashboard::news_cache();
+    let name = hyscribe_admin::dashboard::news_cache(b"en_US");
     let (kept, timeout) = (
         format!("_transient_{name}"),
         format!("_transient_timeout_{name}"),

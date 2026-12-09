@@ -61,6 +61,8 @@ PHP WordPress may keep running on the same database, for example for WP-CLI or a
 4. Users log in again through `wp-login.php`
 5. Visit a page or run PHP's cron once, so the events HyScribe left due (plugins' events, update checks) run
 
+The dashboard's Events and News widget keeps the errors it showed while HyScribe made no outbound request (`HTTP_OUTBOUND=off`) for 12 hours, as PHP WordPress keeps them when its requests are blocked. A PHP install that can reach the network shows "RSS Error" in that widget until they expire; to clear them sooner, delete the options whose names start with `_transient_dash_v2_` and `_transient_timeout_dash_v2_`.
+
 Everything HyScribe wrote is in the WordPress tables, in WordPress's format, and the `cron` option keeps every event. Uploaded images are in `UPLOADS_DIR`, the folder PHP WordPress already uses. HyScribe keeps only its login sessions and logs outside the database, in `hyscribe/`, which PHP WordPress does not need. Keep the `hyscribe/` folder until you are sure; to remove HyScribe, delete it (for a site whose uploads live in `hyscribe/uploads/`, move them out first).
 
 ## What the switch-back suite guarantees

@@ -420,6 +420,17 @@ pub fn fixture_socket() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("hyscribe-db-{port}/mysqld.sock"))
 }
 
+/// The fields of the row of a tab separated golden whose first field is
+/// `name`; none without such a row, which the test's reading of a field
+/// then reports.
+pub fn golden_row<'a>(golden: &'a str, name: &str) -> Vec<&'a str> {
+    let line = golden
+        .lines()
+        .find(|line| line.split('\t').next() == Some(name));
+    line.map(|line| line.split('\t').collect())
+        .unwrap_or_default()
+}
+
 /// The bytes a golden file's hex field spells. Golden files hex encode
 /// their fields so any bytes survive a TSV line; a malformed pair is
 /// skipped, which the comparison against PHP's output then reports.

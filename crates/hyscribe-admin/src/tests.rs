@@ -940,7 +940,7 @@ impl MenuUser for Role {
                 br#"{"good":9,"recommended":2,"critical":0}"#
             }
             // The news cached as `reference/events-news/golden.sh` filled it.
-            (name, "news") if name == crate::dashboard::news_cache() => {
+            (name, "news" | "newsde") if name == crate::dashboard::news_cache(b"en_US") => {
                 return Some(crate::dashboard::blocked_news().into_bytes());
             }
             _ => return None,
@@ -1863,6 +1863,14 @@ impl crate::dashboard::DashboardSite for Role {
                 "One two three four five six seven eight nine ten eleven twelve",
             ),
         ]
+    }
+    fn user_locale(&self) -> Vec<u8> {
+        let locale: &[u8] = if self.variant() == "newsde" {
+            b"de_DE"
+        } else {
+            b"en_US"
+        };
+        locale.to_vec()
     }
 }
 

@@ -1123,12 +1123,7 @@ fn plugin_actions() {
 #[test]
 fn community_events_check_their_nonce() {
     let golden = include_str!("../../tests/golden/events-news.tsv");
-    let row = |name: &str| {
-        let row = golden
-            .lines()
-            .find(|row| row.starts_with(&format!("{name}\t")));
-        row.unwrap().split('\t').collect::<Vec<_>>()
-    };
+    let row = |name| hyscribe_testkit::golden_row(golden, name);
     let asked = |nonce: &str| format!("action=get-community-events{nonce}");
     for (name, nonce) in [
         ("events-none", String::new()),

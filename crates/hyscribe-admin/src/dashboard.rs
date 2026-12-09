@@ -111,6 +111,8 @@ pub trait DashboardSite: PostsSite {
     fn quick_draft(&self) -> Option<u64>;
     /// The user's four latest drafts, last modified first.
     fn drafts(&self) -> Vec<Post>;
+    /// `get_user_locale()`: the user's own, else the site's, else `en_US`.
+    fn user_locale(&self) -> Vec<u8>;
 }
 
 /// The welcome panel for a user who may `edit_theme_options`, as
@@ -837,7 +839,7 @@ fn events(site: &dyn DashboardSite) -> String {
     let events = EVENTS.replace("%ajax%", &String::from_utf8_lossy(&ajax));
     // `wp_dashboard_primary()` prints the news from its cache, else the
     // loading notice its script replaces.
-    match site.transient(&news_cache()) {
+    match site.transient(&news_cache(&site.user_locale())) {
         Some(news) => events.replacen(NEWS_LOADING, &String::from_utf8_lossy(&news), 1),
         None => events,
     }
@@ -847,10 +849,14 @@ fn events(site: &dyn DashboardSite) -> String {
 const NEWS_LOADING: &str = "<p class=\"widget-loading hide-if-no-js\">Loading&hellip;</p><div class=\"notice notice-error inline hide-if-js\"><p>This widget requires JavaScript.</p></div>";
 
 /// `wp_dashboard_cached_rss_widget()`'s cache of the news, a transient
-/// named for the widget and the user's locale, `en_US`.
-pub fn news_cache() -> String {
-    format!("dash_v2_{}", md5(b"dashboard_primary_en_US"))
+/// named for the widget and the user's `locale`.
+pub fn news_cache(locale: &[u8]) -> String {
+    format!("dash_v2_{}", md5(&[b"dashboard_primary_", locale].concat()))
 }
+
+/// The locale whose news HyScribe writes: PHP prints the feeds' errors in
+/// the user's language, which HyScribe does not translate.
+pub const NEWS_LOCALE: &[u8] = b"en_US";
 
 /// `WP_Http::request()`'s error for `url` while requests to other hosts are
 /// blocked (`WP_HTTP_BLOCK_EXTERNAL`), as HyScribe's are while

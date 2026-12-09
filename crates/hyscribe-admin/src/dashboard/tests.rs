@@ -500,18 +500,16 @@ fn comment_states_map_both_ways() {
 #[test]
 fn blocked_news_are_php_s() {
     let golden = include_str!("../../tests/golden/events-news.tsv");
-    let row = |name: &str| {
-        let row = golden
-            .lines()
-            .find(|row| row.starts_with(&format!("{name}\t")));
-        row.unwrap().split('\t').collect::<Vec<_>>()
-    };
+    let row = |name| hyscribe_testkit::golden_row(golden, name);
     let news = String::from_utf8(unhex(row("news")[3])).unwrap();
     assert_eq!(blocked_news(), news);
     let cache = String::from_utf8(unhex(row("news")[4])).unwrap();
     assert_eq!(
         cache,
-        format!("_transient_{}={news}\ntimeout=43200", news_cache())
+        format!(
+            "_transient_{}={news}\ntimeout=43200",
+            news_cache(NEWS_LOCALE)
+        )
     );
     let php = String::from_utf8(unhex(row("dashboard")[3])).unwrap();
     let cached = events(&Role("news:administrator"));
@@ -525,4 +523,7 @@ fn blocked_news_are_php_s() {
     );
     let loading = events(&Role("administrator"));
     assert!(loading.contains(NEWS_LOADING));
+    // The cache is the user's locale's: a German user's is another.
+    let german = events(&Role("newsde:administrator"));
+    assert!(german.contains(NEWS_LOADING));
 }

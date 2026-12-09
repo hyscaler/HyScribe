@@ -179,15 +179,16 @@ pub(super) fn site_status_result<'a>(
 /// `wp_dashboard_cached_rss_widget()` over Ajax with no news cached:
 /// `get_transient()` deletes a cache whose timeout has passed, then the
 /// news, each feed's error while requests to other hosts are blocked, are
-/// kept for 12 hours. A cache without a timeout is read, never saved here,
-/// so a missing timeout (`false`, 0) deletes only what is not there.
+/// kept for 12 hours, as an `en_US` user's, the only one `events.rs` lets
+/// through. A cache without a timeout is read, never saved here, so a
+/// missing timeout (`false`, 0) deletes only what is not there.
 pub(super) fn news<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
     _: &'a dyn Acting,
 ) -> Saving<'a, Ajax> {
     Box::pin(async move {
-        let name = hyscribe_admin::dashboard::news_cache();
+        let name = hyscribe_admin::dashboard::news_cache(hyscribe_admin::dashboard::NEWS_LOCALE);
         let timeout = format!("_transient_timeout_{name}");
         if get_option(write, &timeout).await?.to_int() < asked.now {
             delete_option(write, &format!("_transient_{name}")).await?;

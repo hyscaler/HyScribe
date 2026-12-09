@@ -1,0 +1,12 @@
+# The rows PHP WordPress writes for the action admin-ajax-dashboard-news (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-09 01:30:40 to 2026-12-09 01:30:40 UTC.
+# %wp_options:1% is 128.
+# %wp_options:2% is 129.
+wp_options	_transient_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	autoload	off
+wp_options	_transient_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	option_id	%wp_options:2%
+wp_options	_transient_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	option_name	_transient_dash_v2_88ae138922fe95674369b1cb3d215a2b
+wp_options	_transient_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	option_value	<div class="rss-widget"><p><strong>RSS Error:</strong> WP HTTP Error: User has blocked requests through HTTP to the URL: https://wordpress.org/news/feed/.</p></div><div class="rss-widget"><p><strong>RSS Error:</strong> WP HTTP Error: User has blocked requests through HTTP to the URL: https://planet.wordpress.org/feed/.</p></div>
+wp_options	_transient_timeout_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	autoload	off
+wp_options	_transient_timeout_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	option_id	%wp_options:1%
+wp_options	_transient_timeout_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	option_name	_transient_timeout_dash_v2_88ae138922fe95674369b1cb3d215a2b
+wp_options	_transient_timeout_dash_v2_88ae138922fe95674369b1cb3d215a2b	+	option_value	%expiry%

@@ -173,6 +173,22 @@ return array(
 			$views_run( 'wp_ajax_health_check_site_status_result', true );
 		},
 	),
+	// The Events and News widget's news over admin-ajax.php with requests to
+	// other hosts blocked, as HyScribe's are while HTTP_OUTBOUND is off: each
+	// feed's error, kept as the news cache of user 1's locale (en_US).
+	'admin-ajax-dashboard-news'    => array(
+		'action' => function () use ( $views_run ) {
+			if ( ! defined( 'WP_HTTP_BLOCK_EXTERNAL' ) ) {
+				define( 'WP_HTTP_BLOCK_EXTERNAL', true );
+			}
+			$_GET     = array(
+				'widget'  => 'dashboard_primary',
+				'pagenow' => 'dashboard',
+			);
+			$_REQUEST = $_GET;
+			$views_run( 'wp_ajax_dashboard_widgets', true );
+		},
+	),
 	// admin.php's set_screen_options() for the posts list.
 	'admin-screen-options'         => array(
 		'action' => function () use ( $views_run, $views_post ) {

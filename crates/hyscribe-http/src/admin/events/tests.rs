@@ -17,10 +17,7 @@ const GOLDEN: &str = include_str!("../../../../hyscribe-admin/tests/golden/event
 
 /// The golden's row `name`: its status, type, body and news cache after.
 fn row(name: &str) -> (u16, &'static str, String, String) {
-    let line = GOLDEN
-        .lines()
-        .find(|line| line.starts_with(&format!("{name}\t")));
-    let fields: Vec<&str> = line.unwrap().split('\t').collect();
+    let fields = hyscribe_testkit::golden_row(GOLDEN, name);
     let text = |hex: &str| match hex {
         "-" => String::new(),
         hex => String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap(),
@@ -84,7 +81,7 @@ const NEWS: &str = "action=dashboard-widgets&widget=dashboard_primary&pagenow=da
 
 /// The cache PHP kept: the news, and its timeout from now.
 async fn cache(conn: &mut sqlx::MySqlConnection) -> Option<(String, i64)> {
-    let name = hyscribe_admin::dashboard::news_cache();
+    let name = hyscribe_admin::dashboard::news_cache(b"en_US");
     let read = format!(
         "SELECT a.option_value, CAST(b.option_value AS SIGNED) - UNIX_TIMESTAMP() \
          FROM wp_options a JOIN wp_options b ON b.option_name = '_transient_timeout_{name}' \
@@ -157,7 +154,7 @@ async fn events_and_news_are_php_s_while_blocked() {
         (status, kind.into(), news.clone())
     );
     let (kept, timeout) = cache(&mut conn).await.unwrap();
-    let name = hyscribe_admin::dashboard::news_cache();
+    let name = hyscribe_admin::dashboard::news_cache(b"en_US");
     assert_eq!(php, format!("_transient_{name}={kept}\ntimeout=43200"));
     assert!((43_195..=43_200).contains(&timeout), "{timeout}");
     // From the cache, which the dashboard prints in place of its notice.
@@ -192,6 +189,34 @@ async fn events_and_news_are_php_s_while_blocked() {
     assert_eq!(ajax(&site, &cookies, "POST", &events).await.0, 501);
     let search = format!("{events}&location=Paris");
     assert_eq!(ajax(&site, &cookies, "POST", &search).await.0, 200);
+    // `get_user_option()` reads the key without the prefix too, as
+    // `update_user_meta()` writes it.
+    let plain = "UPDATE wp_usermeta SET meta_key = 'community-events-location' \
+                 WHERE meta_key = 'wp_community-events-location'";
+    conn.execute(sqlx::raw_sql(plain)).await.unwrap();
+    assert_eq!(ajax(&site, &cookies, "POST", &events).await.0, 501);
+    // A German user's news are another cache, which PHP fills with the
+    // errors in German: answered once cached, not written.
+    // The install's own `locale` row, the first `get_user_meta()` reads.
+    let german =
+        "UPDATE wp_usermeta SET meta_value = 'de_DE' WHERE user_id = 1 AND meta_key = 'locale'";
+    conn.execute(sqlx::raw_sql(german)).await.unwrap();
+    let count = "SELECT COUNT(*) FROM wp_options WHERE option_name LIKE '%dash_v2_%'";
+    let cached = async |conn: &mut sqlx::MySqlConnection| -> i64 {
+        sqlx::query_scalar(count).fetch_one(conn).await.unwrap()
+    };
+    let before = cached(&mut conn).await;
+    assert_eq!(ajax(&site, &cookies, "GET", NEWS).await.0, 501);
+    assert_eq!(cached(&mut conn).await, before);
+    let name = hyscribe_admin::dashboard::news_cache(b"de_DE");
+    let kept = format!(
+        "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
+         ('_transient_timeout_{name}', '4102444800', 'off'), ('_transient_{name}', 'de', 'off')"
+    );
+    conn.execute(sqlx::raw_sql(sqlx::AssertSqlSafe(kept)))
+        .await
+        .unwrap();
+    assert_eq!(ajax(&site, &cookies, "GET", NEWS).await.2, "de");
     drop(site);
     hyscribe_testkit::writes::load_default_install(&db)
         .await
@@ -211,7 +236,8 @@ async fn events_and_news_are_php_s_while_blocked() {
 }
 
 /// `get_transient()` keeps a transient until its timeout has passed: at
-/// the timeout it is still read, a second later it is not.
+/// the timeout it is still read, a second later it is not, but for an
+/// autoloaded one, whose timeout PHP does not check.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transient_lasts_until_its_timeout() {
     let _saves = SAVES.lock().await;
@@ -224,7 +250,8 @@ async fn a_transient_lasts_until_its_timeout() {
         .unwrap();
     let mut conn = connect(&db).await;
     let rows = "INSERT INTO wp_options (option_name, option_value, autoload) VALUES \
-                ('_transient_timeout_kept', '2000000000', 'off'), ('_transient_kept', 'k', 'off')";
+                ('_transient_timeout_kept', '2000000000', 'off'), ('_transient_kept', 'k', 'off'), \
+                ('_transient_timeout_auto', '2000000000', 'off'), ('_transient_auto', 'a', 'on')";
     conn.execute(sqlx::raw_sql(rows)).await.unwrap();
     let site = Arc::new(
         Site::load(hyscribe_db::Db::connect(&db).await.unwrap(), None, None)
@@ -236,10 +263,11 @@ async fn a_transient_lasts_until_its_timeout() {
         let read = |now| {
             let reads = crate::login::LoginReads::new(&site, handle.clone(), now);
             let admin = super::Admin::reading(&reads, &site, hyscribe_model::User::default());
-            admin.transient("kept")
+            (admin.transient("kept"), admin.transient("auto"))
         };
-        assert_eq!(read(2_000_000_000), Some(b"k".to_vec()));
-        assert_eq!(read(2_000_000_001), None);
+        let (kept, auto) = (Some(b"k".to_vec()), Some(b"a".to_vec()));
+        assert_eq!(read(2_000_000_000), (kept, auto.clone()));
+        assert_eq!(read(2_000_000_001), (None, auto));
     })
     .await
     .unwrap();

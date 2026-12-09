@@ -8,7 +8,7 @@
 use axum::http::StatusCode;
 use axum::response::Response;
 use hyscribe_admin::actions::Asked;
-use hyscribe_admin::dashboard::{blocked, news_cache};
+use hyscribe_admin::dashboard::{DashboardSite as _, NEWS_LOCALE, blocked, news_cache};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_phpser::{Value, json_encode, lookup};
 
@@ -44,16 +44,18 @@ fn community_events(admin: &Admin, asked: &Asked) -> Response {
 }
 
 /// `wp_ajax_dashboard_widgets()`: the news of `wp_dashboard_primary()` from
-/// their cache, else written to it by `ajax_save`; nothing for another widget.
+/// the cache of the user's locale, else written to it by `ajax_save` for
+/// [`NEWS_LOCALE`] only; nothing for another widget.
 fn dashboard_widgets(admin: &Admin, asked: &Asked) -> Response {
     let widget = lookup(asked.get, "widget").and_then(Value::as_bytes);
     if widget != Some(b"dashboard_primary") {
         return ajax_text(StatusCode::OK, HTML, Vec::new());
     }
-    if let Some(news) = admin.transient(&news_cache()) {
+    let locale = admin.user_locale();
+    if let Some(news) = admin.transient(&news_cache(&locale)) {
         return ajax_text(StatusCode::OK, HTML, news);
     }
-    if admin.site.fetch.is_some() {
+    if admin.site.fetch.is_some() || locale != NEWS_LOCALE {
         return not_ported();
     }
     ajax_save(admin, asked)

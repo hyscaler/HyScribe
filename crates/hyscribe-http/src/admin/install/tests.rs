@@ -475,10 +475,13 @@ async fn a_registry_plugin_installs_once_confirmed() {
     let (_, page) = choose(&test, "nothing").await;
     let missing = "<h1>Installing Plugin: nothing</h1><p>nothing is not a plugin in the registry</p>";
     assert!(page.contains(missing), "{page}");
-    for setup in [Setup { keys: false, kept: false, ..ON }, Setup { reach: false, ..ON }] {
+    // Without keys it stops before asking the registry, though it could reach it.
+    let keyless = Setup { keys: false, kept: false, ..ON };
+    for (setup, why) in [(keyless, super::NO_KEYS), (Setup { reach: false, ..ON }, super::UNREACHED)] {
         let test = Test::new(setup).await;
         let (_, page) = choose(&test, "hyscribe-test").await;
         assert!(page.contains("<p>Plugin installation failed.</p>"), "{page}");
+        assert!(page.contains(&format!("<p>{why}</p>")), "{page}");
         assert!(test.files().is_empty());
     }
 }

@@ -12,14 +12,58 @@ fn a_registry_url_is_https_and_ends_in_a_slash() {
     let served = Served::start().unwrap();
     let client = client(&served);
     assert!(Remote::new(&client, BASE).is_ok());
-    for base in [
-        "http://pages.test/",
-        "https://pages.test/v1",
-        "https://pages.test:22/",
-        "x",
-    ] {
+    for base in ["http://pages.test/", "https://pages.test:22/", "x"] {
         let refused = Remote::new(&client, base).err().unwrap();
         assert_eq!(refused, format!("{base} is not an https: registry URL"));
+    }
+}
+
+#[test]
+fn a_refused_registry_url_says_why() {
+    let served = Served::start().unwrap();
+    let client = client(&served);
+    let why = |base: &str| Remote::new(&client, base).err().unwrap();
+    for base in [
+        "https://127.0.0.1:1/",
+        "https://127.0.0.1/",
+        "https://10.1.2.3/",
+        "https://192.168.0.1/x/",
+    ] {
+        assert_eq!(why(base), format!("{base} is not a public address"));
+    }
+    for base in ["https://pages.test/v1/", "https://pages.test/x/v1"] {
+        let hint = format!("{base} ends in /v1: give the registry's base URL without it");
+        assert_eq!(why(base), hint);
+    }
+    // A host that is a name, or a path that only looks like it.
+    for base in [
+        "https://v1/",
+        "https://pages.test/v10/",
+        "https://pages.test/xv1",
+    ] {
+        assert_eq!(
+            why(base),
+            format!("{base} is not an https: registry URL"),
+            "{base}"
+        );
+    }
+}
+
+#[test]
+fn a_failed_fetch_says_why() {
+    let kinds = [
+        (Kind::Invalid, "the URL is not valid"),
+        (Kind::Refused, "the address is not public"),
+        (Kind::Resolve, "the host name does not resolve"),
+        (Kind::Connect, "no connection could be made"),
+        (Kind::Tls, "the TLS connection failed"),
+        (Kind::Timeout, "the time ran out"),
+        (Kind::Redirects, "too many redirects"),
+        (Kind::Disallowed, "it redirected to another host"),
+        (Kind::Protocol, "the answer was not HTTP"),
+    ];
+    for (kind, text) in kinds {
+        assert_eq!(why(kind), text);
     }
 }
 
@@ -90,7 +134,7 @@ async fn reports_what_it_cannot_fetch() {
     let refused = remote.refresh(folder.path(), &test_roots(), NOW).await;
     assert_eq!(
         refused.unwrap_err(),
-        "cannot fetch https://two.test/v1/keys.json: Tls"
+        "cannot fetch https://two.test/v1/keys.json: the TLS connection failed"
     );
     // An answer other than 200 or 404.
     let remote = Remote::new(&client, BASE).unwrap();
@@ -184,6 +228,6 @@ async fn stays_on_the_registry_s_host_and_needs_each_file() {
     let stopped = refresh().await.unwrap_err();
     assert_eq!(
         stopped,
-        "cannot fetch https://pages.test/v1/keys.json: Disallowed"
+        "cannot fetch https://pages.test/v1/keys.json: it redirected to another host"
     );
 }

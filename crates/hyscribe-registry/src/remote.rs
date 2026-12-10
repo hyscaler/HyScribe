@@ -4,11 +4,12 @@
 //! `hyscribe-fetch` from its host only, each verified before it is used or
 //! kept. Nothing is sent but the request: no site, no installed list.
 
+use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
 
 use hyscribe_ext::signature::{MAX_BYTES as MAX_SIGNATURE, PublicKey};
-use hyscribe_fetch::{Args, Client, validate_url};
+use hyscribe_fetch::{Args, Client, Kind, is_public, validate_url};
 
 use crate::index::{self, Entry, Index};
 use crate::kept::{self, State, Verified};
@@ -22,6 +23,35 @@ pub struct Remote<'a> {
     host: String,
 }
 
+/// Why `base` is no registry's base URL.
+fn refused(base: &str) -> String {
+    let rest = base.strip_prefix("https://");
+    let host = rest.and_then(|rest| rest.split(['/', ':']).next());
+    let literal = host.and_then(|host| host.parse::<IpAddr>().ok());
+    if literal.is_some_and(|ip| !is_public(ip)) {
+        format!("{base} is not a public address")
+    } else if rest.is_some_and(|rest| rest.trim_end_matches('/').ends_with("/v1")) {
+        format!("{base} ends in /v1: give the registry's base URL without it")
+    } else {
+        format!("{base} is not an https: registry URL")
+    }
+}
+
+/// What a failed fetch says.
+fn why(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Invalid => "the URL is not valid",
+        Kind::Refused => "the address is not public",
+        Kind::Resolve => "the host name does not resolve",
+        Kind::Connect => "no connection could be made",
+        Kind::Tls => "the TLS connection failed",
+        Kind::Timeout => "the time ran out",
+        Kind::Redirects => "too many redirects",
+        Kind::Disallowed => "it redirected to another host",
+        Kind::Protocol => "the answer was not HTTP",
+    }
+}
+
 /// What every request says it is.
 fn user_agent() -> String {
     format!("HyScribe/{}", env!("CARGO_PKG_VERSION"))
@@ -33,7 +63,7 @@ impl<'a> Remote<'a> {
     pub fn new(client: &'a Client, base: &str) -> Result<Remote<'a>, String> {
         let target = validate_url(base.as_bytes(), b"");
         let target = target.filter(|target| target.https && base.ends_with('/'));
-        let target = target.ok_or_else(|| format!("{base} is not an https: registry URL"))?;
+        let target = target.ok_or_else(|| refused(base))?;
         Ok(Remote {
             client,
             base: base.into(),
@@ -59,7 +89,7 @@ impl<'a> Remote<'a> {
         let allowed = |host: &str| host == self.host;
         let fetched = self.client.get_within(url.as_bytes(), b"", args, &allowed);
         let fetched = fetched.await;
-        let fetched = fetched.map_err(|e| format!("cannot fetch {url}: {:?}", e.kind))?;
+        let fetched = fetched.map_err(|e| format!("cannot fetch {url}: {}", why(e.kind)))?;
         match fetched.status {
             404 => Ok(None),
             200 if fetched.body.len() as u64 <= max => Ok(Some(fetched.body)),
@@ -82,7 +112,14 @@ impl<'a> Remote<'a> {
         roots: &[PublicKey],
         now: u64,
     ) -> Result<(KeyList, Index), String> {
-        let keys = self.need("v1/keys.json", keys::MAX_BYTES).await?;
+        let found = self.get("v1/keys.json", keys::MAX_BYTES).await?;
+        let keys = found.ok_or_else(|| {
+            format!(
+                "{} is not there: {} is not a registry's base URL",
+                self.url("v1/keys.json"),
+                self.base
+            )
+        })?;
         let mut signatures = Vec::new();
         for n in 1..=3 {
             let path = format!("v1/keys.json.{n}.minisig");

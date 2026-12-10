@@ -12,7 +12,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::Value;
 
-use super::{Job, Result, maybe_create_scheduled_event, run, wp_get_ready_cron_jobs};
+use super::{Event, Job, Result, maybe_create_scheduled_event, run, wp_get_ready_cron_jobs};
 use crate::options::{delete_transient, get_option, set_transient};
 use crate::posts::Context;
 
@@ -89,6 +89,15 @@ async fn take_lock(mut write: Write<'_>, gmt: f64) -> Result<Option<Vec<u8>>> {
         .map_err(Into::into)
 }
 
+/// The Site Health check scheduled when missing, as `wp-settings.php`
+/// does on `wp-cron.php`'s request, then the events due at `now`, in one
+/// action.
+async fn ready(mut write: Write<'_>, now: i64) -> Result<Vec<Event>> {
+    maybe_create_scheduled_event(&mut write, now).await?;
+    let events = wp_get_ready_cron_jobs(&mut write, now).await?;
+    write.commit().await.map(|()| events).map_err(Into::into)
+}
+
 /// The posts' context of a job at `now`, with no user, the site's
 /// addresses read in its action.
 async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Result<Context> {
@@ -119,13 +128,7 @@ pub async fn wp_cron<'a, 'w>(
     failed: &mut Vec<Job>,
 ) -> Result<Ran> {
     let gmt = clock();
-    let mut write = begin().await?;
-    if maybe_create_scheduled_event(&mut write, gmt.floor() as i64).await? {
-        write.commit().await?;
-        write = begin().await?;
-    }
-    let events = wp_get_ready_cron_jobs(&mut write, gmt.floor() as i64).await?;
-    drop(write);
+    let events = ready(begin().await?, gmt.floor() as i64).await?;
     let events: Vec<_> = events
         .into_iter()
         .filter(|event| !failed.contains(&event.job))

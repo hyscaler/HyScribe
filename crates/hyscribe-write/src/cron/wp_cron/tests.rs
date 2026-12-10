@@ -66,6 +66,17 @@ async fn next(writer: &Writer, hook: &str) -> Option<i64> {
     wp_next_scheduled(&mut write, hook, &none).await.unwrap()
 }
 
+/// Takes the fixture's weekly Site Health check off the schedule.
+async fn unschedule_check(writer: &Writer) {
+    let none = Value::Array(Vec::new());
+    act(writer, async |w| {
+        let hook = "wp_site_health_scheduled_check";
+        let removed = wp_unschedule_event(w, FIRST + 86_400, hook, &none).await;
+        assert!(removed.unwrap());
+    })
+    .await;
+}
+
 /// The Site Health checks counted as two good, one recommended and one critical.
 fn counted() -> Pin<Box<dyn Future<Output = Option<[u64; 3]>>>> {
     Box::pin(async { Some([2, 1, 1]) })
@@ -453,13 +464,49 @@ async fn a_run_schedules_a_missing_site_health_check() {
     let uploads = tempfile_dir();
     let writer = saves(&[]).await;
     let hook = "wp_site_health_scheduled_check";
-    let none = Value::Array(Vec::new());
-    act(&writer, async |w| {
-        let removed = wp_unschedule_event(w, FIRST + 86_400, hook, &none).await;
-        assert!(removed.unwrap());
-    })
-    .await;
+    unschedule_check(&writer).await;
     assert_eq!(next(&writer, hook).await, None);
     at(&writer, FIRST as f64 + 100.5, &uploads).await;
+    assert_eq!(next(&writer, hook).await, Some(FIRST + 100 + 86_400));
+}
+
+/// With the weekly check missing, each statement of a run's first action
+/// fails in turn, the check's schedule among them: the run stops with the
+/// error and the check stays missing, until the action has all it needs.
+#[tokio::test]
+async fn a_failed_schedule_of_the_check_stops_a_run() {
+    let _saves = SAVES.lock().await;
+    let uploads = tempfile_dir();
+    let writer = saves(&[]).await;
+    let hook = "wp_site_health_scheduled_check";
+    unschedule_check(&writer).await;
+    let settings = (
+        Constants::default(),
+        uploads.as_path(),
+        &counted as Checks<'_>,
+    );
+    let clock = || FIRST as f64 + 100.5;
+    let mut budget = 0;
+    loop {
+        let first = std::cell::Cell::new(true);
+        let begin = || {
+            let (failing, writer) = (first.replace(false), &writer);
+            begun(async move {
+                let mut write = writer.begin().await?;
+                if failing {
+                    write.fail_after(budget);
+                }
+                Ok(write)
+            })
+        };
+        let Err(err) = wp_cron(&begin, settings, &clock, &mut Vec::new()).await else {
+            break;
+        };
+        assert!(matches!(err, crate::Error::Db(_)), "{err:?}");
+        assert_eq!(next(&writer, hook).await, None);
+        budget += 1;
+    }
+    // The cron array's read and the schedule's write failed at least.
+    assert!(budget > 1, "{budget}");
     assert_eq!(next(&writer, hook).await, Some(FIRST + 100 + 86_400));
 }

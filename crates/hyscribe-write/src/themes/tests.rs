@@ -57,7 +57,7 @@ async fn check_case<T>(
 
 /// The next load of a site whose active theme is `theme`.
 async fn next_load(write: &mut Write<'_>, theme: (&str, &str)) {
-    if after_switch_theme(write, theme.0, theme.1).await.unwrap() {
+    if after_switch_theme(write, theme.0, theme.1, Registered::default()).await.unwrap() {
         theme_switch_done(write).await.unwrap();
     }
 }
@@ -130,14 +130,14 @@ async fn a_switch_is_php_s() {
         check_case(
             name,
             async |_| {},
-            async |write, ()| switch_theme(write, to, to.0, FIVE).await.unwrap(),
+            async |write, ()| switch_theme(write, to, to.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap(),
         )
         .await;
     }
     check_case(
         "admin-themes-activate-active",
         async |_| {},
-        async |write, ()| switch_theme(write, FIVE, FIVE.0, FIVE).await.unwrap(),
+        async |write, ()| switch_theme(write, FIVE, FIVE.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap(),
     )
     .await;
 }
@@ -146,14 +146,14 @@ async fn a_switch_is_php_s() {
 async fn the_next_load_is_php_s() {
     check_case(
         "admin-themes-next-load-twentytwentyfour",
-        async |write| switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap(),
+        async |write| switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap(),
         async |write, ()| next_load(write, FOUR).await,
     )
     .await;
     check_case(
         "admin-themes-via-customizer",
         async |write| {
-            switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
             let on = Value::Bool(true);
             update_option(write, "theme_switched_via_customizer", &on, None)
                 .await
@@ -169,7 +169,7 @@ async fn the_next_load_is_php_s() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_theme_is_switched_as_php_switches_it() {
     let to_child = async |write: &mut Write<'_>| {
-        switch_theme(write, CHILD, FIVE.0, FIVE).await.unwrap();
+        switch_theme(write, CHILD, FIVE.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
     };
     check_case(
         "admin-themes-activate-hyscribe-fixture-child",
@@ -188,18 +188,18 @@ async fn a_child_theme_is_switched_as_php_switches_it() {
     )
     .await;
     check_case("admin-themes-child-to-parent", there, async |write, ()| {
-        switch_theme(write, FIVE, FIVE.0, CHILD).await.unwrap()
+        switch_theme(write, FIVE, FIVE.0, CHILD, Some(Value::Array(Vec::new()))).await.unwrap()
     })
     .await;
     check_case("admin-themes-child-to-other", there, async |write, ()| {
-        switch_theme(write, FOUR, FOUR.0, CHILD).await.unwrap()
+        switch_theme(write, FOUR, FOUR.0, CHILD, Some(Value::Array(Vec::new()))).await.unwrap()
     })
     .await;
     check_case(
         "admin-themes-next-load-child-to-parent",
         async |write| {
             there(write).await;
-            switch_theme(write, FIVE, FIVE.0, CHILD).await.unwrap();
+            switch_theme(write, FIVE, FIVE.0, CHILD, Some(Value::Array(Vec::new()))).await.unwrap();
         },
         async |write, ()| next_load(write, FIVE).await,
     )
@@ -210,18 +210,18 @@ async fn a_child_theme_is_switched_as_php_switches_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn switching_back_is_php_s() {
     let there = async |write: &mut Write<'_>| {
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
         next_load(write, FOUR).await;
     };
     check_case("admin-themes-switch-back", there, async |write, ()| {
-        switch_theme(write, FIVE, FIVE.0, FOUR).await.unwrap()
+        switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await.unwrap()
     })
     .await;
     check_case(
         "admin-themes-next-load-back",
         async |write| {
             there(write).await;
-            switch_theme(write, FIVE, FIVE.0, FOUR).await.unwrap();
+            switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await.unwrap();
         },
         async |write, ()| next_load(write, FIVE).await,
     )
@@ -237,7 +237,7 @@ async fn widgets_are_carried_as_php_carries_them() {
         "admin-themes-widgets-carried",
         widgets,
         async |write, ()| {
-            switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
             next_load(write, FOUR).await;
         },
     )
@@ -265,11 +265,11 @@ async fn widgets_are_carried_as_php_carries_them() {
         update_option(write, "sidebars_widgets", &sidebars, None)
             .await
             .unwrap();
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
         next_load(write, FOUR).await;
     };
     check_case("admin-themes-widgets-revived", kept, async |write, ()| {
-        switch_theme(write, FIVE, FIVE.0, FOUR).await.unwrap();
+        switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await.unwrap();
         next_load(write, FIVE).await;
     })
     .await;
@@ -301,7 +301,7 @@ async fn pattern_caches_are_deleted_as_php_deletes_them() {
         }
     };
     check_case("admin-themes-pattern-caches", caches, async |write, ()| {
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap()
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap()
     })
     .await;
 }
@@ -315,9 +315,9 @@ async fn a_site_without_sidebars_is_php_s() {
         update_option(write, "sidebars_widgets", &sidebars, None)
             .await
             .unwrap();
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
         next_load(write, FOUR).await;
-        switch_theme(write, FIVE, FIVE.0, FOUR).await.unwrap();
+        switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await.unwrap();
     };
     check_case("admin-themes-no-sidebars", none, async |write, ()| {
         next_load(write, FIVE).await;
@@ -336,7 +336,7 @@ async fn widgets_the_site_changed_are_php_s() {
             ("sidebar-2", &["block-4", "block-5"]),
         ];
         sidebars(write, &all).await;
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
         next_load(write, FOUR).await;
     };
     check_case(
@@ -350,7 +350,7 @@ async fn widgets_the_site_changed_are_php_s() {
             sidebars(write, &inactive).await;
         },
         async |write, ()| {
-            switch_theme(write, FIVE, FIVE.0, FOUR).await.unwrap();
+            switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await.unwrap();
             next_load(write, FIVE).await;
         },
     )
@@ -363,7 +363,7 @@ async fn widgets_the_site_changed_are_php_s() {
             sidebars(write, &none).await;
         },
         async |write, ()| {
-            switch_theme(write, FIVE, FIVE.0, FOUR).await.unwrap();
+            switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await.unwrap();
             next_load(write, FIVE).await;
         },
     )
@@ -383,7 +383,7 @@ async fn widgets_are_ordered_as_php_orders_them() {
         sidebars(write, &all).await;
     };
     check_case("admin-themes-widgets-order", mixed, async |write, ()| {
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
         next_load(write, FOUR).await;
     })
     .await;
@@ -399,7 +399,7 @@ async fn a_theme_without_mods_is_php_s() {
                 .await
                 .unwrap();
         },
-        async |write, ()| switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap(),
+        async |write, ()| switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap(),
     )
     .await;
     check_case(
@@ -412,7 +412,7 @@ async fn a_theme_without_mods_is_php_s() {
                 .await
                 .unwrap();
         },
-        async |write, ()| switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap(),
+        async |write, ()| switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap(),
     )
     .await;
 }
@@ -438,7 +438,7 @@ async fn odd_sites_are_php_s() {
                 .unwrap();
         },
         async |write, ()| {
-            switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
             next_load(write, FOUR).await;
         },
     )
@@ -449,7 +449,7 @@ async fn odd_sites_are_php_s() {
             delete_option(write, "sidebars_widgets").await.unwrap();
         },
         async |write, ()| {
-            switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
             next_load(write, FOUR).await;
         },
     )
@@ -461,7 +461,7 @@ async fn odd_sites_are_php_s() {
                 .await
                 .unwrap();
         },
-        async |write, ()| switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap(),
+        async |write, ()| switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap(),
     )
     .await;
 }
@@ -470,7 +470,7 @@ async fn odd_sites_are_php_s() {
 #[tokio::test(flavor = "multi_thread")]
 async fn no_switch_leaves_the_next_load_alone() {
     rolled_back(async |write| {
-        assert!(!after_switch_theme(write, FIVE.0, FIVE.1).await.unwrap());
+        assert!(!after_switch_theme(write, FIVE.0, FIVE.1, Registered::default()).await.unwrap());
     })
     .await;
 }
@@ -480,13 +480,13 @@ async fn no_switch_leaves_the_next_load_alone() {
 #[tokio::test(flavor = "multi_thread")]
 async fn each_statement_can_fail() {
     let load = async |write: &mut Write<'_>, theme: (&str, &str)| -> Result<(), crate::Error> {
-        if after_switch_theme(write, theme.0, theme.1).await? {
+        if after_switch_theme(write, theme.0, theme.1, Registered::default()).await? {
             theme_switch_done(write).await?;
         }
         Ok(())
     };
     fails_at_each_step(widgets, async |write, ()| {
-        switch_theme(write, FOUR, FOUR.0, FIVE).await?;
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await?;
         load(write, FOUR).await
     })
     .await;
@@ -498,7 +498,7 @@ async fn each_statement_can_fail() {
                 .unwrap();
         },
         async |write, ()| {
-            switch_theme(write, FOUR, FOUR.0, FIVE).await?;
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await?;
             load(write, FOUR).await
         },
     )
@@ -512,9 +512,9 @@ async fn each_statement_can_fail() {
                 .unwrap();
         },
         async |write, ()| {
-            switch_theme(write, FOUR, FOUR.0, FIVE).await?;
+            switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await?;
             load(write, FOUR).await?;
-            switch_theme(write, FIVE, FIVE.0, FOUR).await?;
+            switch_theme(write, FIVE, FIVE.0, FOUR, Some(Value::Array(Vec::new()))).await?;
             load(write, FIVE).await
         },
     )
@@ -537,7 +537,7 @@ async fn what_is_not_ported_is_refused() {
             .await
             .unwrap();
         update_option(write, name, &value, None).await.unwrap();
-        let refused = switch_theme(write, FOUR, FOUR.0, FIVE).await;
+        let refused = switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await;
         assert!(matches!(refused, Err(Error::Unported(_))), "{mods:?}");
     })
     .await;
@@ -546,7 +546,7 @@ async fn what_is_not_ported_is_refused() {
         update_option(write, "mods_Twenty Twenty-Four", &value, None)
             .await
             .unwrap();
-        let refused = switch_theme(write, FOUR, FOUR.0, FIVE).await;
+        let refused = switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -554,8 +554,8 @@ async fn what_is_not_ported_is_refused() {
         update_option(write, "link_manager_enabled", &Value::Int(1), None)
             .await
             .unwrap();
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1).await;
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
+        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default()).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -563,13 +563,13 @@ async fn what_is_not_ported_is_refused() {
         update_option(write, "sidebars_widgets", &Value::Int(1), None)
             .await
             .unwrap();
-        let refused = switch_theme(write, FOUR, FOUR.0, FIVE).await;
+        let refused = switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
     // The sidebars a theme had that are not lists.
     rolled_back(async |write| {
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
         let odd = Value::Array(vec![(Key::String(b"sidebar-1".to_vec()), text("x"))]);
         let data = (Key::String(b"data".to_vec()), odd);
         let kept = Value::Array(vec![(
@@ -579,7 +579,7 @@ async fn what_is_not_ported_is_refused() {
         update_option(write, "theme_mods_twentytwentyfour", &kept, None)
             .await
             .unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1).await;
+        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default()).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -589,8 +589,8 @@ async fn what_is_not_ported_is_refused() {
         update_option(write, "sidebars_widgets", &odd, None)
             .await
             .unwrap();
-        switch_theme(write, FOUR, FOUR.0, FIVE).await.unwrap();
-        let refused = after_switch_theme(write, FOUR.0, FOUR.1).await;
+        switch_theme(write, FOUR, FOUR.0, FIVE, Some(Value::Array(Vec::new()))).await.unwrap();
+        let refused = after_switch_theme(write, FOUR.0, FOUR.1, Registered::default()).await;
         assert!(matches!(refused, Err(Error::Unported(_))));
     })
     .await;
@@ -612,4 +612,185 @@ fn templates_are_widgets_without_instances() {
     ] {
         assert_eq!(is_template(id.as_bytes()), template, "{id}");
     }
+}
+
+/// The classic theme the test theme package stands in for in the oracle
+/// (reference/writes/themes), and what its setup registers.
+const CLASSIC: (&str, &str) = ("hyscribe-theme", "HyScribe Theme");
+const CLASSIC_TWO: (&str, &str) = ("hyscribe-theme-two", "HyScribe Theme Two");
+
+fn classic_sidebars() -> Vec<String> {
+    vec!["sidebar-1".into()]
+}
+
+fn two_menus() -> Vec<String> {
+    ["main-menu", "site-footer", "social", "7"].map(String::from).to_vec()
+}
+
+fn two_sidebars() -> Vec<String> {
+    ["left-column", "footer-area", "top"].map(String::from).to_vec()
+}
+
+/// `$wp_registered_sidebars` of [`CLASSIC`], as `register_sidebar()` keeps
+/// its arguments.
+fn classic_registered() -> Value {
+    let field = |name: &str, value: &str| (key(name), text(value));
+    let args = vec![
+        field("name", "Footer"),
+        field("id", "sidebar-1"),
+        field("description", ""),
+        field("class", ""),
+        field("before_widget", "<section id=\"%1$s\" class=\"widget %2$s\">"),
+        field("after_widget", "</section>"),
+        field("before_title", "<h2 class=\"widget-title\">"),
+        field("after_title", "</h2>"),
+        field("before_sidebar", ""),
+        field("after_sidebar", ""),
+        (key("show_in_rest"), Value::Bool(false)),
+    ];
+    Value::Array(vec![(key("sidebar-1"), Value::Array(args))])
+}
+
+/// The next load of a site whose active theme is `theme`, which registered
+/// `menus` and `sidebars`.
+async fn next_load_of(write: &mut Write<'_>, theme: (&str, &str), menus: &[String], sidebars: &[String]) {
+    let registered = Registered { menus, sidebars };
+    if after_switch_theme(write, theme.0, theme.1, registered).await.unwrap() {
+        theme_switch_done(write).await.unwrap();
+    }
+}
+
+/// Widgets in the sidebars, one inactive (`$themes_kept`).
+async fn kept_widgets(write: &mut Write<'_>) {
+    let all: [(&str, &[&str]); 3] = [
+        ("wp_inactive_widgets", &["block-6"]),
+        ("sidebar-1", &["block-2", "block-3"]),
+        ("sidebar-2", &["block-4", "block-5"]),
+    ];
+    sidebars(write, &all).await;
+}
+
+/// To a classic theme and back to a block theme: two sidebars carried to
+/// the one it registered, and the block theme keeping its sidebars.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_classic_theme_is_switched_to_and_from_as_php_does() {
+    let to_classic = async |write: &mut Write<'_>| {
+        switch_theme(write, CLASSIC, CLASSIC.0, FIVE, None).await.unwrap();
+    };
+    check_case("admin-themes-to-classic", kept_widgets, async |write, ()| {
+        to_classic(write).await;
+    })
+    .await;
+    let switched = async |write: &mut Write<'_>| {
+        kept_widgets(write).await;
+        to_classic(write).await;
+    };
+    check_case("admin-themes-next-load-classic", switched, async |write, ()| {
+        next_load_of(write, CLASSIC, &[], &classic_sidebars()).await;
+    })
+    .await;
+    let loaded = async |write: &mut Write<'_>| {
+        kept_widgets(write).await;
+        to_classic(write).await;
+        next_load_of(write, CLASSIC, &[], &classic_sidebars()).await;
+    };
+    let to_block = async |write: &mut Write<'_>| {
+        let kept = Some(classic_registered());
+        switch_theme(write, FIVE, FIVE.0, CLASSIC, kept).await.unwrap();
+    };
+    check_case("admin-themes-classic-to-block", loaded, async |write, ()| {
+        to_block(write).await;
+    })
+    .await;
+    let back = async |write: &mut Write<'_>| {
+        loaded(write).await;
+        to_block(write).await;
+    };
+    check_case("admin-themes-next-load-classic-to-block", back, async |write, ()| {
+        next_load_of(write, FIVE, &[], &[]).await;
+    })
+    .await;
+}
+
+/// Between classic themes: widgets and menu locations mapped by the phrases
+/// their ids share, and back to a theme that kept its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn classic_themes_map_menus_and_widgets_as_php_does() {
+    let to_two = async |write: &mut Write<'_>, from: (&str, &str)| {
+        switch_theme(write, CLASSIC_TWO, CLASSIC_TWO.0, from, None).await.unwrap();
+        next_load_of(write, CLASSIC_TWO, &two_menus(), &two_sidebars()).await;
+    };
+    let to_one = async |write: &mut Write<'_>, from: (&str, &str)| {
+        switch_theme(write, CLASSIC, CLASSIC.0, from, None).await.unwrap();
+        next_load_of(write, CLASSIC, &[], &classic_sidebars()).await;
+    };
+    let setup = async |write: &mut Write<'_>| {
+        widgets(write).await;
+        to_one(write, FIVE).await;
+        let all: [(&str, &[&str]); 5] = [
+            ("wp_inactive_widgets", &["text-2"]),
+            ("sidebar-1", &["block-2"]),
+            ("primary-sidebar", &["block-3"]),
+            ("left-bar", &["block-4"]),
+            ("header", &["block-5"]),
+        ];
+        sidebars(write, &all).await;
+        let menu = |name: &str, id: i64| (key(name), Value::Int(id));
+        let locations = Value::Array(vec![
+            menu("primary", 2),
+            menu("menu-2", 3),
+            menu("header-top", 4),
+            menu("social", 0),
+            menu("footer", 5),
+        ]);
+        set_theme_mod(write, CLASSIC, "nav_menu_locations", locations).await.unwrap();
+    };
+    check_case("admin-themes-classic-to-classic", setup, async |write, ()| {
+        to_two(write, CLASSIC).await;
+    })
+    .await;
+    let setup = async |write: &mut Write<'_>| {
+        kept_widgets(write).await;
+        switch_theme(write, CLASSIC_TWO, CLASSIC_TWO.0, FIVE, None).await.unwrap();
+        next_load_of(write, CLASSIC_TWO, &two_menus(), &two_sidebars()).await;
+        let locations = Value::Array(vec![(key("main-menu"), Value::Int(2))]);
+        set_theme_mod(write, CLASSIC_TWO, "nav_menu_locations", locations).await.unwrap();
+        to_one(write, CLASSIC_TWO).await;
+    };
+    check_case("admin-themes-classic-back", setup, async |write, ()| {
+        to_two(write, CLASSIC).await;
+    })
+    .await;
+}
+
+/// `wp_map_nav_menu_locations()` past the cases the oracle records: one
+/// location each way, and a location of a theme registering none.
+#[test]
+fn menu_locations_map_as_php_maps_them() {
+    let entry = |name: &str, id: i64| (Key::from_php_string(name.as_bytes().to_vec()), Value::Int(id));
+    let keys = |names: &[&str]| names.iter().map(|name| Key::from_php_string(name.as_bytes().to_vec())).collect::<Vec<_>>();
+    // Just one location each: mapped whatever its name.
+    let one = map_nav_menu_locations(vec![], vec![entry("anything", 4)], &keys(&["else"]));
+    assert_eq!(one, vec![entry("else", 4)]);
+    // None left over once the same names are mapped.
+    let same = map_nav_menu_locations(
+        vec![entry("gone", 1), entry("a", 9)],
+        vec![entry("a", 2), entry("b", 3)],
+        &keys(&["a", "b"]),
+    );
+    assert_eq!(same, vec![entry("a", 2), entry("b", 3)]);
+    // Nothing to map.
+    assert_eq!(map_nav_menu_locations(vec![entry("a", 1)], vec![], &keys(&["a"])), vec![entry("a", 1)]);
+}
+
+/// Menu locations kept as something other than an array are not ported.
+#[tokio::test(flavor = "multi_thread")]
+async fn odd_menu_locations_are_refused() {
+    rolled_back(async |write| {
+        update_option(write, "theme_switch_menu_locations", &text("x"), None).await.unwrap();
+        update_option(write, "theme_switched", &text("twentytwentyfive"), None).await.unwrap();
+        let refused = after_switch_theme(write, FIVE.0, FIVE.1, Registered::default()).await;
+        assert!(matches!(refused, Err(Error::Unported(_))));
+    })
+    .await;
 }

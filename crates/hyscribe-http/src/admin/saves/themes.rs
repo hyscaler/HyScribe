@@ -3,14 +3,20 @@
 //! The Themes screen's activation (`themes.php?action=activate`), and what
 //! the next load does once a theme was switched (`check_theme_switched()`).
 
+use std::path::Path;
+
 use hyscribe_admin::actions::Asked;
+use hyscribe_admin::appearance::{HEADER_BYTES, file_data};
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::Write;
-use hyscribe_phpser::{Value, lookup};
+use hyscribe_ext::installed::{self, Installed};
+use hyscribe_phpser::{Key, Value, lookup};
+use hyscribe_render::classic::Sidebar;
+use hyscribe_render::kses::wp_kses_plugin_data;
 use hyscribe_render::theme;
 use hyscribe_write::Error;
 use hyscribe_write::options::get_option;
-use hyscribe_write::themes::{after_switch_theme, switch_theme, theme_switch_done};
+use hyscribe_write::themes::{Registered, after_switch_theme, switch_theme, theme_switch_done};
 
 use super::options::flush_rewrite_rules;
 use super::{Acting, Saving, Stop, text};
@@ -19,33 +25,90 @@ use crate::Site;
 /// What `wp_die()` says of a theme the site does not have.
 const MISSING: &str = "<h1>An error occurred.</h1><p>The requested theme does not exist.</p>";
 
-/// An embedded theme's stylesheet and its `Name` header.
-fn embedded(stylesheet: &[u8]) -> Option<(&'static str, String)> {
-    let slug = theme::slugs().find(|slug| slug.as_bytes() == stylesheet)?;
-    let entry = theme::screen_entry(slug).unwrap_or_default();
-    let name = entry.get_str("name").map(Value::to_php_string);
-    Some((slug, text(&name.unwrap_or_default())))
+/// Why a theme's approval was not written.
+const UNAPPROVED: &str = "the theme's approval could not be written";
+
+/// A theme the site has, as a switch reads it.
+struct Known {
+    slug: String,
+    /// `get( 'Name' )`.
+    name: String,
+    /// `get_template()` once it is active.
+    template: String,
+    /// Its package, for a theme installed in `hyscribe/themes/`.
+    installed: Option<Installed>,
+}
+
+/// The theme `stylesheet` names: an embedded one, or one installed in
+/// `themes` whose parent is installed too.
+fn known(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
+    if let Some(slug) = theme::slugs().find(|slug| slug.as_bytes() == stylesheet) {
+        let entry = theme::screen_entry(slug).unwrap_or_default();
+        let name = entry.get_str("name").map(Value::to_php_string);
+        return Some(Known {
+            slug: slug.into(),
+            name: text(&name.unwrap_or_default()),
+            template: theme::template_of(slug).unwrap_or(slug).into(),
+            installed: None,
+        });
+    }
+    let themes = themes?;
+    let slug = String::from_utf8_lossy(stylesheet);
+    let slug = slug.as_ref();
+    let style = installed::read_at_most(&themes.join(slug).join("public/style.css"), HEADER_BYTES as u64);
+    let style = style.unwrap_or_default();
+    let template = text(&file_data(&style, "Template"));
+    let template = if template.is_empty() { slug.to_string() } else { template };
+    let found = installed::theme(themes, slug, &template)?;
+    Some(Known {
+        slug: slug.into(),
+        name: text(&wp_kses_plugin_data(&file_data(&style, "Theme Name"), false)),
+        template,
+        installed: Some(found),
+    })
+}
+
+/// `$wp_registered_sidebars` of the request's active theme, as a block
+/// theme keeps them in `wp_classic_sidebars`.
+fn registered_sidebars(sidebars: Vec<Sidebar>) -> Value {
+    let kept = sidebars.into_iter().map(|sidebar| {
+        let id = Key::from_php_string(sidebar.id);
+        (id, Value::Array(sidebar.args))
+    });
+    Value::Array(kept.collect())
 }
 
 /// `switch_theme()` of the theme `stylesheet` names, for a user who may
-/// switch themes and passed the nonce, then the Themes screen. Only the
-/// embedded themes exist, and only a site on one is switched.
+/// switch themes and passed the nonce, then the Themes screen. An installed
+/// theme's grants are approved, and its faults forgotten, once it is
+/// switched to.
 pub(super) fn activate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
     site: &'a dyn Acting,
 ) -> Saving<'a> {
     Box::pin(async move {
+        let themes = site.extensions().map(hyscribe_ext::Runtime::themes);
         let wanted = lookup(asked.get, "stylesheet").map(Value::to_php_string);
-        let Some(new) = embedded(&wanted.unwrap_or_default()) else {
+        let Some(new) = known(themes, &wanted.unwrap_or_default()) else {
             return Err(Stop::Died(Answer::Denied(MISSING)));
         };
         let old = get_option(write, "stylesheet").await?.to_php_string();
-        let Some(old) = embedded(&old) else {
+        let Some(old) = known(themes, &old) else {
             return Err(Error::Unported("a switch from a theme the site does not have").into());
         };
-        let template = theme::template_of(new.0).unwrap_or(new.0);
-        switch_theme(write, (new.0, &new.1), template, (old.0, &old.1)).await?;
+        // A block theme keeps the classic sidebars of the theme it replaces.
+        let classic = new.installed.is_none().then(|| match old.installed {
+            Some(_) => registered_sidebars(site.registered_sidebars()),
+            None => Value::Array(Vec::new()),
+        });
+        let names = ((new.slug.as_str(), new.name.as_str()), (old.slug.as_str(), old.name.as_str()));
+        switch_theme(write, names.0, &new.template, names.1, classic).await?;
+        if let Some(installed) = &new.installed {
+            let approved = hyscribe_ext::faults::clear(&installed.folder)
+                .and_then(|()| hyscribe_ext::installed::approve(installed));
+            approved.map_err(|_| Error::Refused(UNAPPROVED))?;
+        }
         let to = site.admin_url("themes.php?activated=true");
         Ok(Answer::Redirect(to))
     })
@@ -54,36 +117,61 @@ pub(super) fn activate<'a>(
 /// The site once `check_theme_switched()` ran, which every request runs on
 /// `init`: after a switch to an embedded theme the menus and widgets of the
 /// theme left are carried over and the rewrite rules flushed. A site
-/// without a writer, or on a theme that is not embedded, is as it was.
+/// without a writer, or on an installed theme, which [`set_up`] follows
+/// up once its setup registered its menus and sidebars, is as it was.
 pub(crate) async fn checked(site: Site) -> Site {
+    let themes = site.extensions.as_deref().map(hyscribe_ext::Runtime::themes);
+    let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
+    match known(themes, &stylesheet) {
+        Some(theme) if theme.installed.is_none() => {
+            let ran = run(&site, &theme, Registered::default()).await;
+            match ran {
+                true => site.reloaded().await.unwrap_or(site),
+                false => site,
+            }
+        }
+        _ => site,
+    }
+}
+
+/// `check_theme_switched()` for an installed theme, once its setup
+/// registered `registered`: the site reloaded when it wrote.
+pub(crate) async fn set_up(site: &Site, registered: Registered<'_>) -> Option<Site> {
+    let themes = site.extensions.as_deref().map(hyscribe_ext::Runtime::themes);
+    let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
+    let theme = known(themes, &stylesheet).filter(|theme| theme.installed.is_some())?;
+    if !run(site, &theme, registered).await {
+        return None;
+    }
+    site.reloaded().await.ok()
+}
+
+/// The follow up of a switch to `theme` in its own action, when one is due:
+/// whether it was committed.
+async fn run(site: &Site, theme: &Known, registered: Registered<'_>) -> bool {
     let switched = site.options.get("theme_switched");
     let Some(writer) = site
         .writer
         .as_ref()
         .filter(|_| switched.is_some_and(|value| is_set(value)))
     else {
-        return site;
+        return false;
     };
-    let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
-    let Some((slug, name)) = embedded(&stylesheet) else {
-        return site;
+    let Ok(mut write) = writer.begin().await else {
+        return false;
     };
-    let ran = async {
-        let Ok(mut write) = writer.begin().await else {
-            return false;
-        };
-        follow_up(&mut write, slug, &name).await.is_ok() && write.commit().await.is_ok()
-    };
-    match ran.await {
-        true => site.reloaded().await.unwrap_or(site),
-        false => site,
-    }
+    let names = (theme.slug.as_str(), theme.name.as_str());
+    follow_up(&mut write, names, registered).await.is_ok() && write.commit().await.is_ok()
 }
 
 /// `check_theme_switched()` in one action: the menus and widgets carried
 /// over, the rewrite rules flushed, the switch done.
-async fn follow_up(write: &mut Write<'_>, slug: &str, name: &str) -> Result<(), Error> {
-    if after_switch_theme(write, slug, name).await? {
+async fn follow_up(
+    write: &mut Write<'_>,
+    (slug, name): (&str, &str),
+    registered: Registered<'_>,
+) -> Result<(), Error> {
+    if after_switch_theme(write, slug, name, registered).await? {
         flush_rewrite_rules(write).await?;
         theme_switch_done(write).await?;
     }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Switching themes as `switch_theme()` writes it from the admin, and what
-//! `check_theme_switched()` does on the next load, for the embedded block
-//! themes: they register no sidebars and no navigation menus, so the
-//! widgets and menu locations of the theme left are carried over as
-//! `retrieve_widgets()` and `_wp_menus_changed()` carry them to such a theme.
-//! Each runs inside the caller's [`Write`], which the caller commits.
+//! `check_theme_switched()` does on the next load: the widgets and menu
+//! locations of the theme left carried over to the sidebars and locations
+//! the new theme registered, as `retrieve_widgets()` and
+//! `_wp_menus_changed()` carry them. Each runs inside the caller's
+//! [`Write`], which the caller commits.
 
 use hyscribe_db::Write;
 use hyscribe_phpser::{Key, Value};
@@ -173,16 +173,19 @@ async fn delete_pattern_caches(write: &mut Write<'_>, stylesheets: &[&str]) -> R
     Ok(())
 }
 
-/// `switch_theme( $stylesheet )` of the embedded block theme `stylesheet`,
-/// named `name`, whose parent is `template` (itself for a theme that is no
-/// child), from the admin, when the active theme is the embedded `old`
-/// (named `old_name`): what is written at once. `theme_switched` is left
-/// for the next load, [`after_switch_theme`].
+/// `switch_theme( $stylesheet )` of the theme `stylesheet`, named `name`,
+/// whose parent is `template` (itself for a theme that is no child), from
+/// the admin, when the active theme is `old` (named `old_name`): what is
+/// written at once. A block theme is given `classic_sidebars`, the
+/// sidebars the theme left registered, `$wp_registered_sidebars`; a
+/// classic one `None`. `theme_switched` is left for the next load,
+/// [`after_switch_theme`].
 pub async fn switch_theme(
     write: &mut Write<'_>,
     stylesheet: (&str, &str),
     template: &str,
     old: (&str, &str),
+    classic_sidebars: Option<Value>,
 ) -> Result<(), Error> {
     let ((stylesheet, name), (old, old_name)) = (stylesheet, old);
     // `$sidebars_widgets`, which the admin has set.
@@ -218,16 +221,10 @@ pub async fn switch_theme(
         let defaults = Value::Array(defaults);
         add_option(write, &mods_option(stylesheet), &defaults, None).await?;
     }
-    // Stores classic sidebars for later use by block themes: a block
-    // theme registers none.
-    let theme = (stylesheet, name);
-    set_theme_mod(
-        write,
-        theme,
-        "wp_classic_sidebars",
-        Value::Array(Vec::new()),
-    )
-    .await?;
+    // Stores classic sidebars for later use by block themes.
+    if let Some(sidebars) = classic_sidebars {
+        set_theme_mod(write, (stylesheet, name), "wp_classic_sidebars", sidebars).await?;
+    }
     update_option(write, "theme_switched", &text_value(old), None).await?;
     delete_pattern_caches(write, &[stylesheet, old]).await?;
     set_autoload(write, &mods_option(old), false).await?;
@@ -313,68 +310,185 @@ fn merged(lists: &[&Widgets]) -> Widgets {
         .collect()
 }
 
-/// What `wp_map_sidebars_widgets()` gives a theme that registers no sidebar:
-/// its inactive widgets, and the sidebars it had when it was last active.
-struct Mapped {
-    inactive: Widgets,
-    restored: Sidebars,
+/// What a theme's setup registered, which a switch to it maps menus and
+/// widgets over: `register_nav_menus()`' locations and the sidebars' ids,
+/// each in order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Registered<'a> {
+    /// The menu locations.
+    pub menus: &'a [String],
+    /// The sidebars.
+    pub sidebars: &'a [String],
 }
 
-/// `wp_map_sidebars_widgets()` of a theme that registers no sidebar, with
-/// `previous` the `sidebars_widgets` theme mod's data from when the theme
-/// was last active.
+/// An entry's place in an ordered map.
+fn place<T>(map: &[(Key, T)], wanted: &Key) -> Option<usize> {
+    map.iter().position(|(known, _)| known == wanted)
+}
+
+/// `$map[ $key ] = $value`: in place, or last.
+fn set<T>(map: &mut Vec<(Key, T)>, wanted: Key, value: T) {
+    match place(map, &wanted) {
+        Some(at) => map[at].1 = value,
+        None => map.push((wanted, value)),
+    }
+}
+
+/// `unset( $map[ $key ] )`, and what it held.
+fn take<T>(map: &mut Vec<(Key, T)>, wanted: &Key) -> Option<T> {
+    place(map, wanted).map(|at| map.remove(at).1)
+}
+
+/// A key as `stripos()` reads it.
+fn key_text(known: &Key) -> Vec<u8> {
+    match known {
+        Key::Int(number) => number.to_string().into_bytes(),
+        Key::String(text) => text.clone(),
+    }
+}
+
+/// `false !== stripos( $a, $b ) || false !== stripos( $b, $a )`.
+fn either_contains(a: &[u8], b: &[u8]) -> bool {
+    let within = |haystack: &[u8], needle: &[u8]| {
+        let (haystack, needle) = (haystack.to_ascii_lowercase(), needle.to_ascii_lowercase());
+        needle.is_empty() || haystack.windows(needle.len()).any(|part| part == needle)
+    };
+    within(a, b) || within(b, a)
+}
+
+fn orphaned(sidebar: &Key) -> bool {
+    matches!(sidebar, Key::String(name) if name.starts_with(b"orphaned_widgets"))
+}
+
+/// `wp_map_sidebars_widgets( $existing )` for a theme that registered the
+/// sidebars `registered`, with `previous` the `sidebars_widgets` theme mod's
+/// data from when the theme was last active.
 fn map_sidebars_widgets(
-    existing: &Sidebars,
+    mut existing: Sidebars,
+    registered: &[Key],
     previous: Option<&Value>,
     allowed: &[Vec<u8>],
-) -> Result<Mapped, Error> {
-    let inactive_key = key("wp_inactive_widgets");
-    let orphaned = |sidebar: &Key| matches!(sidebar, Key::String(name) if name.starts_with(b"orphaned_widgets"));
-    let mut mapped = Mapped {
-        inactive: Widgets::new(),
-        restored: Sidebars::new(),
-    };
+) -> Result<Sidebars, Error> {
+    let inactive = key("wp_inactive_widgets");
+    let mut new: Sidebars = vec![(inactive.clone(), Widgets::new())];
     if existing.is_empty() {
-        return Ok(mapped);
+        return Ok(new);
     }
-    // The inactive and orphaned widgets first, then those left over.
-    let (first, left): (Vec<_>, Vec<_>) = existing
-        .iter()
-        .partition(|(sidebar, _)| *sidebar == inactive_key || orphaned(sidebar));
-    for (_, widgets) in first.into_iter().chain(left) {
-        mapped.inactive = merged(&[&mapped.inactive, widgets]);
+    let mut moved = Widgets::new();
+    existing.retain(|(sidebar, widgets)| {
+        let gone = *sidebar == inactive || orphaned(sidebar);
+        if gone {
+            moved = merged(&[&moved, widgets]);
+        }
+        !gone
+    });
+    new[0].1 = moved;
+    // If old and new theme have just one sidebar, map it and we're done.
+    if let ([(_, widgets)], [only]) = (existing.as_slice(), registered) {
+        set(&mut new, only.clone(), widgets.clone());
+        return Ok(new);
     }
-    let Some(Value::Array(previous)) = previous else {
-        return Ok(mapped);
-    };
-    // Sidebars from when the theme was last active, but the empty ones, the
-    // inactive ones if some are inactive now, and the orphaned ones.
-    let old: Vec<(Key, Value)> = previous
-        .iter()
-        .filter(|(_, widgets)| !widgets.is_empty())
-        .filter(|(sidebar, _)| mapped.inactive.is_empty() || *sidebar != inactive_key)
-        .filter(|(sidebar, _)| !orphaned(sidebar))
-        .cloned()
-        .collect();
-    let old = remove_unregistered(lists(&old)?, allowed);
-    // The widgets revived leave the inactive ones.
-    for (_, widgets) in &old {
-        let snapshot = mapped.inactive.clone();
-        for (_, widget) in widgets {
-            if let Some((found, _)) = snapshot.iter().find(|(_, listed)| listed == widget) {
-                mapped.inactive.retain(|(at, _)| at != found);
+    // Map locations with the same slug.
+    for sidebar in registered {
+        match take(&mut existing, sidebar) {
+            Some(widgets) => set(&mut new, sidebar.clone(), widgets),
+            None if place(&new, sidebar).is_none() => new.push((sidebar.clone(), Widgets::new())),
+            None => {}
+        }
+    }
+    if !existing.is_empty() {
+        map_by_groups(&mut existing, &mut new, registered);
+    }
+    // Move any left over widgets to inactive sidebar.
+    for (_, widgets) in &existing {
+        if !widgets.is_empty() {
+            new[0].1 = merged(&[&new[0].1, widgets]);
+        }
+    }
+    if let Some(Value::Array(previous)) = previous {
+        restore(&mut new, previous, allowed)?;
+    }
+    Ok(new)
+}
+
+/// `wp_map_sidebars_widgets()`' guesses: sidebars whose ids share a phrase
+/// of one group. As PHP's loops share `$slug`, the inner loop's last slug is
+/// the one the next new sidebar is matched with.
+fn map_by_groups(existing: &mut Sidebars, new: &mut Sidebars, registered: &[Key]) {
+    const GROUPS: [&[&str]; 4] = [
+        &["sidebar", "primary", "main", "right"],
+        &["second", "left"],
+        &["sidebar-2", "footer", "bottom"],
+        &["header", "top"],
+    ];
+    for group in GROUPS {
+        for &first in group {
+            let mut slug = first;
+            'new_sidebar: for new_sidebar in registered {
+                if !either_contains(&key_text(new_sidebar), slug.as_bytes()) {
+                    continue;
+                }
+                let snapshot: Vec<Key> = existing.iter().map(|(sidebar, _)| sidebar.clone()).collect();
+                for sidebar in &snapshot {
+                    for &other in group {
+                        slug = other;
+                        if !either_contains(&key_text(sidebar), other.as_bytes()) {
+                            continue;
+                        }
+                        let live = place(existing, sidebar).filter(|&at| !existing[at].1.is_empty());
+                        if let Some(at) = live {
+                            let (_, widgets) = existing.remove(at);
+                            let target = place(new, new_sidebar).unwrap_or_default();
+                            new[target].1 = merged(&[&new[target].1, &widgets]);
+                            continue 'new_sidebar;
+                        }
+                    }
+                }
             }
         }
     }
-    // What the theme had comes back, over the inactive widgets if it had any.
-    for (sidebar, widgets) in old {
-        if sidebar == inactive_key {
-            mapped.inactive = widgets;
-        } else {
-            mapped.restored.push((sidebar, widgets));
+}
+
+/// The sidebars the theme had when it was last active, `previous`, brought
+/// back over `new` as `wp_map_sidebars_widgets()` restores them.
+fn restore(new: &mut Sidebars, previous: &[(Key, Value)], allowed: &[Vec<u8>]) -> Result<(), Error> {
+    let inactive = key("wp_inactive_widgets");
+    // Remove empty sidebars, and those mapped to already.
+    let old: Vec<(Key, Value)> = previous
+        .iter()
+        .filter(|(_, widgets)| !widgets.is_empty())
+        .filter(|(sidebar, _)| place(new, sidebar).is_none_or(|at| new[at].1.is_empty()))
+        .filter(|(sidebar, _)| !orphaned(sidebar))
+        .cloned()
+        .collect();
+    let mut old = remove_unregistered(lists(&old)?, allowed);
+    let snapshot = old.clone();
+    for (old_sidebar, old_widgets) in &snapshot {
+        let seen = new.clone();
+        for (new_sidebar, new_widgets) in &seen {
+            for (at, widget) in old_widgets {
+                let Some((active, _)) = new_widgets.iter().find(|(_, listed)| listed == widget) else {
+                    continue;
+                };
+                if *new_sidebar == inactive {
+                    new[0].1.retain(|(known, _)| known != active);
+                } else if let Some(listed) = place(&old, old_sidebar) {
+                    old[listed].1.retain(|(known, _)| known != at);
+                }
+            }
         }
     }
-    Ok(mapped)
+    // `array_merge()`: what the theme had replaces, the rest follows.
+    for (sidebar, widgets) in old {
+        match sidebar {
+            Key::String(_) => set(new, sidebar, widgets),
+            Key::Int(_) => {
+                let next = new.iter().filter(|(known, _)| matches!(known, Key::Int(_))).count();
+                new.push((Key::Int(i64::try_from(next).unwrap_or_default()), widgets));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `wp_set_sidebars_widgets()` of sidebars that have no version yet: the
@@ -388,29 +502,30 @@ async fn set_sidebars_widgets(
     Ok(())
 }
 
-/// `retrieve_widgets( true )` for the active embedded block theme
-/// `stylesheet` (named `name`), which registers no sidebar.
+/// `retrieve_widgets( true )` for the active theme `stylesheet` (named
+/// `name`), which registered the sidebars `registered`.
 async fn retrieve_widgets(
     write: &mut Write<'_>,
-    stylesheet: &str,
-    name: &str,
+    (stylesheet, name): (&str, &str),
+    registered: &[Key],
 ) -> Result<(), Error> {
     let allowed = registered_widgets(write).await?;
     let sidebars = sidebars_widgets(write).await?;
     let previous = get_theme_mod(write, stylesheet, name, "sidebars_widgets").await?;
-    if !matches!(previous, Value::Array(_)) && sidebars.is_empty() {
-        return Ok(());
+    if !matches!(previous, Value::Array(_)) {
+        let same = sidebars.len() == registered.len()
+            && sidebars.iter().all(|(sidebar, _)| registered.contains(sidebar));
+        // Unchanged sidebars are kept as they are, and not saved.
+        if sidebars.is_empty() || same {
+            return Ok(());
+        }
     }
     let sidebars = remove_unregistered(lists(&sidebars)?, &allowed);
-    let mapped = map_sidebars_widgets(&sidebars, previous.get_str("data"), &allowed)?;
-    let restored = mapped.restored.iter().flat_map(|(_, widgets)| widgets);
-    let mut shown: Vec<Vec<u8>> = restored.map(|(_, widget)| widget.to_php_string()).collect();
-    shown.extend(
-        mapped
-            .inactive
-            .iter()
-            .map(|(_, widget)| widget.to_php_string()),
-    );
+    let mapped = map_sidebars_widgets(sidebars, registered, previous.get_str("data"), &allowed)?;
+    let shown: Vec<Vec<u8>> = mapped
+        .iter()
+        .flat_map(|(_, widgets)| widgets.iter().map(|(_, widget)| widget.to_php_string()))
+        .collect();
     // Lost multi widget instances: only the active and default ones are kept.
     let lost: Widgets = allowed
         .iter()
@@ -420,11 +535,15 @@ async fn retrieve_widgets(
         .zip(0..)
         .map(|(id, at)| (Key::Int(at), id))
         .collect();
-    let inactive = Value::Array(merged(&[&lost, &mapped.inactive]));
-    let mut sidebars = vec![(key("wp_inactive_widgets"), inactive)];
-    let restored = mapped.restored.into_iter();
-    sidebars.extend(restored.map(|(sidebar, widgets)| (sidebar, Value::Array(widgets))));
-    set_sidebars_widgets(write, sidebars).await
+    let sidebars = mapped.into_iter().map(|(sidebar, widgets)| {
+        let widgets = if sidebar == key("wp_inactive_widgets") {
+            merged(&[&lost, &widgets])
+        } else {
+            widgets
+        };
+        (sidebar, Value::Array(widgets))
+    });
+    set_sidebars_widgets(write, sidebars.collect()).await
 }
 
 /// Whether a widget's ID ends in a number below 2, the template of a widget
@@ -438,40 +557,118 @@ fn is_template(id: &[u8]) -> bool {
     digits && !head.is_empty() && number.parse::<u64>().is_ok_and(|number| number < 2)
 }
 
-/// `_wp_menus_changed()` for the active embedded block theme, which
-/// registers no menu location: none is kept.
-async fn menus_changed(write: &mut Write<'_>, stylesheet: &str, name: &str) -> Result<(), Error> {
-    set_theme_mod(
-        write,
-        (stylesheet, name),
-        "nav_menu_locations",
-        Value::Array(Vec::new()),
-    )
-    .await?;
+/// `_wp_menus_changed()` for the active theme `stylesheet` (named `name`),
+/// which registered the menu locations `registered`.
+async fn menus_changed(
+    write: &mut Write<'_>,
+    (stylesheet, name): (&str, &str),
+    registered: &[Key],
+) -> Result<(), Error> {
+    let old = match get_option(write, "theme_switch_menu_locations").await? {
+        Value::Array(old) => old,
+        old if old.is_empty() => Vec::new(),
+        _ => return Err(Error::Unported("menu locations that are not an array")),
+    };
+    let new = match get_theme_mod(write, stylesheet, name, "nav_menu_locations").await? {
+        Value::Array(new) => new,
+        _ => Vec::new(),
+    };
+    let mapped = map_nav_menu_locations(new, old, registered);
+    set_theme_mod(write, (stylesheet, name), "nav_menu_locations", Value::Array(mapped)).await?;
     delete_option(write, "theme_switch_menu_locations").await?;
     Ok(())
 }
 
+/// `wp_map_nav_menu_locations( $new, $old )` for a theme that registered
+/// the locations `registered`. As PHP's loops share `$slug`, the inner
+/// loop's last slug is the one the next location is matched with.
+fn map_nav_menu_locations(
+    new: Vec<(Key, Value)>,
+    mut old: Vec<(Key, Value)>,
+    registered: &[Key],
+) -> Vec<(Key, Value)> {
+    const GROUPS: [&[&str]; 3] = [
+        &["primary", "menu-1", "main", "header", "navigation", "top"],
+        &["secondary", "menu-2", "footer", "subsidiary", "bottom"],
+        &["social"],
+    ];
+    let mut new: Vec<(Key, Value)> = new
+        .into_iter()
+        .filter(|(location, _)| registered.contains(location))
+        .collect();
+    if old.is_empty() {
+        return new;
+    }
+    if let ([(_, menu)], [only]) = (old.as_slice(), registered) {
+        set(&mut new, only.clone(), menu.clone());
+        return new;
+    }
+    for location in registered {
+        if let Some(menu) = take(&mut old, location) {
+            set(&mut new, location.clone(), menu);
+        }
+    }
+    if old.is_empty() {
+        return new;
+    }
+    // A numeric location matches no slug.
+    let matches = |location: &Key, slug: &str| {
+        matches!(location, Key::String(text) if either_contains(text, slug.as_bytes()))
+    };
+    for group in GROUPS {
+        for &first in group {
+            let mut slug = first;
+            'location: for new_location in registered {
+                if !matches(new_location, slug) {
+                    continue;
+                }
+                let snapshot: Vec<Key> = old.iter().map(|(location, _)| location.clone()).collect();
+                for location in &snapshot {
+                    for &other in group {
+                        slug = other;
+                        if !matches(location, other) {
+                            continue;
+                        }
+                        let live = place(&old, location).filter(|&at| !old[at].1.is_empty());
+                        if let Some(at) = live {
+                            let (_, menu) = old.remove(at);
+                            set(&mut new, new_location.clone(), menu);
+                            continue 'location;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    new
+}
+
 /// What `check_theme_switched()` does on the next load once a theme was
-/// switched to the active embedded block theme `stylesheet` (named `name`):
-/// `after_switch_theme`'s menus and widgets carried over. False when no
-/// theme was switched; otherwise the caller flushes the rewrite rules, then
-/// calls [`theme_switch_done`].
+/// switched to the active theme `stylesheet` (named `name`), which
+/// registered `registered`: `after_switch_theme`'s menus and widgets
+/// carried over. False when no theme was switched; otherwise the caller
+/// flushes the rewrite rules, then calls [`theme_switch_done`].
 pub async fn after_switch_theme(
     write: &mut Write<'_>,
     stylesheet: &str,
     name: &str,
+    registered: Registered<'_>,
 ) -> Result<bool, Error> {
     if get_option(write, "theme_switched").await?.is_empty() {
         return Ok(false);
     }
+    let keys = |ids: &[String]| -> Vec<Key> {
+        ids.iter()
+            .map(|id| Key::from_php_string(id.as_bytes().to_vec()))
+            .collect()
+    };
     // The Customizer carried menus and widgets over up front.
     if get_option(write, "theme_switched_via_customizer")
         .await?
         .is_empty()
     {
-        menus_changed(write, stylesheet, name).await?;
-        retrieve_widgets(write, stylesheet, name).await?;
+        menus_changed(write, (stylesheet, name), &keys(registered.menus)).await?;
+        retrieve_widgets(write, (stylesheet, name), &keys(registered.sidebars)).await?;
     } else {
         update_option(
             write,

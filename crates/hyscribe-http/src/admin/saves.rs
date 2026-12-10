@@ -103,6 +103,10 @@ pub(super) trait Acting: ActionSite {
     fn account_made(&self, id: &str);
     /// The extensions whose accounts the action made, forgotten after.
     fn made_accounts(&self) -> Vec<String>;
+    /// The sidebars the request's active theme registered.
+    fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        Vec::new()
+    }
 }
 
 /// An answer once the action's mails were sent: changed only by mails it
@@ -115,6 +119,10 @@ pub(super) trait Mailed {
 impl Acting for Admin<'_> {
     fn admin_url(&self, path: &str) -> String {
         hyscribe_admin::assets::Urls::admin_url(self, path)
+    }
+    fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
+        let running = self.site.running.as_ref();
+        running.map(|running| running.theme.registered().1).unwrap_or_default()
     }
     fn constants(&self) -> Constants {
         self.site.constants

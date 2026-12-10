@@ -457,17 +457,15 @@ pub fn update(
 /// HyScribe's step before the install: what the package is and asks for,
 /// and the form that installs it with the user's password.
 fn confirmation(site: &dyn PostsSite, waiting: &Waiting) -> String {
-    let asks = match waiting.asks.is_empty() {
-        true => "<p>It asks for nothing.</p>\n".to_string(),
-        false => format!(
-            "<p>It asks for:</p>\n<ul class=\"ul-disc\">\n{}</ul>\n",
-            waiting
-                .asks
-                .iter()
-                .map(|line| format!("<li>{}</li>\n", esc_html(line.as_bytes())))
-                .collect::<String>()
-        ),
-    };
+    // Never empty: a package always asks for its limits.
+    let asks = format!(
+        "<p>It asks for:</p>\n<ul class=\"ul-disc\">\n{}</ul>\n",
+        waiting
+            .asks
+            .iter()
+            .map(|line| format!("<li>{}</li>\n", esc_html(line.as_bytes())))
+            .collect::<String>()
+    );
     let action = BarSite::admin_url(site, "update.php?action=install-confirm");
     let cancel = BarSite::admin_url(site, "update.php?action=install-cancel");
     let nonce = site.nonce("install-cancel");

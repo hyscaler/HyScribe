@@ -187,25 +187,6 @@ fn the_counts_follow_the_update_transient() {
     }
 }
 
-/// A package that asks for nothing says so before its password form.
-#[test]
-fn a_package_asking_nothing_says_so() {
-
-    let canonical = format!("{SITE}/hs-admin/update?action=upload-plugin");
-    let request = request(&canonical, "/hs-admin/update?action=upload-plugin", &BROWSER);
-    let waiting = Waiting {
-        name: "x 1.0".into(),
-        signed: "is uploaded".into(),
-        asks: Vec::new(),
-        sha256: "0".repeat(64),
-    };
-    let said = Said::Waiting(&waiting);
-    let Answer::Page(page) = update(&Role("administrator"), &request, (Came::Upload("x.hyx"), "x 1.0"), &said) else {
-        panic!("not a page");
-    };
-    assert!(page.contains("<p>x 1.0 is uploaded.</p>\n<p>It asks for nothing.</p>\n"), "{page}");
-}
-
 /// With installs allowed, the dashboard loads the install scripts as PHP's
 /// does for an administrator.
 #[test]

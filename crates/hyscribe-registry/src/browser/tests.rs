@@ -242,6 +242,11 @@ async fn a_confirmation_installs_only_what_was_shown() {
         );
         test.upload(1, &bytes, 7).unwrap();
     }
+    // A signed time is refused, though `parse` takes it.
+    fs::write(&path, format!("upload +{NOW}\n")).unwrap();
+    let signed = test.install(1, &sha).unwrap_err();
+    assert!(signed.starts_with("no package waits"), "{signed}");
+    test.upload(1, &bytes, 7).unwrap();
     fs::write(test.home().join("packages/.staged-1.hyx.minisig"), "x").unwrap();
     let unread = test.install(1, &sha).unwrap_err();
     assert_eq!(unread, "signature: a signature file has four lines");
@@ -272,6 +277,11 @@ async fn a_confirmation_installs_only_what_was_shown() {
         there.starts_with("hyscribe-test is already installed;"),
         "{there}"
     );
+    // The last second it waits still installs.
+    fs::remove_dir(test.home().join("plugins/hyscribe-test")).unwrap();
+    test.upload(1, &bytes, 7).unwrap();
+    test.now = NOW + STAGED_FOR;
+    assert_eq!(test.install(1, &sha).unwrap().id, "hyscribe-test");
 }
 
 /// The registry's package is chosen, downloaded and verified as `hyscribe

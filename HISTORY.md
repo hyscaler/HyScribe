@@ -2,6 +2,14 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-10: v0.2.5
+
+- The registry release. The hosted registry at `https://registry.hyscribe.org/` is live: an operator sets `EXTENSION_REGISTRY` to it and `HTTP_OUTBOUND=on`, and `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it
+- The registry's key list is signed by one root key compiled into the binary, which also signs the index and the packages (ADR 0024 amendments)
+- Plugin installs from hs-admin's Add Plugins, by upload or from the registry, behind `EXTENSION_BROWSER_INSTALL` (off by default), with the administrator's password to confirm
+- Seen by users: the footer's compression test answered and kept, Site Health's Status tab with an empty tab argument, admin-ajax `generate-password`, a draft's comments listed with the toolbar previewing the draft, links to author archives left out of the Users screens while `AUTHOR_ARCHIVES` is off, Settings, Writing without Post via email, an empty Plugins screen that says how extensions are installed, and a 501 without a body shown as a page that says so
+- The eleven ports published with v0.2.4 are in the registry; the README, the roadmap and the operator pages no longer say that no popular plugin is ported
+
 ## 2026-12-09: One registry root key
 
 - The hosted registry's key list is signed by one root key, compiled into the binary, instead of two of three (ADR 0024 amendment, OQ-91): a binary with one root accepts that root's signature alone, one with more still needs two distinct roots. The root is the project key `DC51D52E2C325EEB`, held by the signing machine's service. Its cost is accepted: until more roots ship, the root is a single point of loss or theft

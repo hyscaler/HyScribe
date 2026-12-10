@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Roles and capabilities: `WP_User::has_cap()` over `map_meta_cap()`, for
-//! a single site. HyScribe never changes code or files from the browser, so
-//! the capabilities to do so map to `do_not_allow` (docs/ADMIN.md).
+//! `WP_User::has_cap()` over `map_meta_cap()`; changing code or files maps to
+//! `do_not_allow` (docs/ADMIN.md) but for `EXTENSION_BROWSER_INSTALL`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -347,6 +346,11 @@ fn map_meta_cap(data: &dyn CapabilityData, user: &User, cap: &str, args: &[Value
     let one = |name: &str| vec![name.to_string()];
     let registry = registry();
     let user_id = i64::try_from(user.id).unwrap_or(0);
+    // As PHP maps them when file changes are allowed, for administrators only.
+    let installs = matches!(cap, "install_plugins" | "upload_plugins");
+    if installs && data.constant("EXTENSION_BROWSER_INSTALL") {
+        return vec!["install_plugins".to_string(), "administrator".to_string()];
+    }
     if FILE_MODS.contains(&cap) {
         return deny();
     }

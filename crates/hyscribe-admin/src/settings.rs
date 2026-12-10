@@ -26,8 +26,6 @@ pub use writing::writing;
 pub trait SettingsSite: UsersSite {
     /// Whether `wp-config.php` defines the constant `name`.
     fn defined(&self, name: &str) -> bool;
-    /// `wp_generate_password( 8, false )`.
-    fn random_key(&self) -> String;
 }
 
 const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/settings-%s-screen/\">Documentation on %S Settings</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";

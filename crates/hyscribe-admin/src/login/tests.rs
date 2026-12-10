@@ -268,6 +268,9 @@ impl Urls for AnyEmail {
     fn fill(&self, text: &str) -> String {
         self.0.fill(text)
     }
+    fn can_compress_scripts(&self) -> bool {
+        self.0.can_compress_scripts()
+    }
 }
 
 impl Site for AnyEmail {

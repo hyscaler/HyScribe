@@ -79,6 +79,7 @@ fn defaults_are_safe() {
                 allow_unfiltered_uploads: false,
                 empty_trash_days: 30,
                 media_trash: false,
+                browser_install: false,
             },
             login_limits: LoginLimits {
                 address: 5,
@@ -300,16 +301,20 @@ fn reads_the_capability_constants() {
         ("DISALLOW_UNFILTERED_HTML", "False"),
         ("ALLOW_UNFILTERED_UPLOADS", "TRUE"),
         ("MEDIA_TRASH", "true"),
+        ("EXTENSION_BROWSER_INSTALL", "on"),
         ("MULTISITE", "false"),
     ])
     .unwrap();
     assert!(!set.disallow_unfiltered_html && set.allow_unfiltered_uploads && set.media_trash);
+    let browser = set.defined("EXTENSION_BROWSER_INSTALL");
+    assert!(browser && !Constants::default().defined("EXTENSION_BROWSER_INSTALL"));
     assert!(!set.defined("DISALLOW_UNFILTERED_HTML") && set.defined("ALLOW_UNFILTERED_UPLOADS"));
     assert!(set.defined("MEDIA_TRASH") && !Constants::default().defined("MEDIA_TRASH"));
     let numbers = constants(&[
         ("DISALLOW_UNFILTERED_HTML", "0"),
         ("ALLOW_UNFILTERED_UPLOADS", "1"),
         ("MEDIA_TRASH", "1"),
+        ("EXTENSION_BROWSER_INSTALL", "1"),
         ("MULTISITE", "0"),
     ]);
     assert_eq!(numbers, Ok(set));
@@ -330,6 +335,7 @@ fn reads_the_capability_constants() {
         "DISALLOW_UNFILTERED_HTML",
         "ALLOW_UNFILTERED_UPLOADS",
         "MEDIA_TRASH",
+        "EXTENSION_BROWSER_INSTALL",
     ] {
         for value in ["y", "2", "'true'", " true"] {
             assert_eq!(
@@ -786,6 +792,7 @@ fn every_boolean_key_takes_the_same_values() {
             "HTTP_OUTBOUND" => config.http_outbound,
             "AUTHOR_ARCHIVES" => config.author_archives,
             "EXTENSION_UPDATE_CHECK" => config.extension_update_check,
+            "EXTENSION_BROWSER_INSTALL" => config.constants.browser_install,
             "PAGE_CACHE" => config.page_cache.on,
             "DISALLOW_UNFILTERED_HTML" => config.constants.disallow_unfiltered_html,
             _ => config.constants.allow_unfiltered_uploads,
@@ -797,6 +804,7 @@ fn every_boolean_key_takes_the_same_values() {
         ("HTTP_OUTBOUND", false),
         ("AUTHOR_ARCHIVES", false),
         ("EXTENSION_UPDATE_CHECK", false),
+        ("EXTENSION_BROWSER_INSTALL", false),
         ("PAGE_CACHE", false),
         ("DISALLOW_UNFILTERED_HTML", true),
         ("ALLOW_UNFILTERED_UPLOADS", false),

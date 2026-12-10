@@ -2,11 +2,33 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-08: The weekly Site Health check runs in the service (issue #20)
+## 2026-12-10: The weekly Site Health check runs in the service (issue #20)
 
 - The service's cron now runs `wp_site_health_scheduled_check`, so the dashboard's Site Health widget has counts without anyone opening the Status tab. It keeps the transient PHP keeps, `{"good":n,"recommended":n,"critical":n}`, counted over HyScribe's own six checks, the ones the Status tab shows, not PHP's 22 tests, which call wordpress.org and the site itself (ADR 0017 amendment)
 - The checks read the machine and the database server, so the HTTP layer hands the cron a callback that runs them as a page view does; `hyscribe cron run` takes the running service as the server the service check looks at
 - Every logged in admin request and every run of the cron loop schedule the event a day ahead, weekly, when it is missing, as `wp-settings.php` does on every request through `WP_Site_Health`; front end and REST requests, which also do in PHP, leave it to the next logged in admin request or cron run. Checks that fail write nothing and leave the event due. The write oracle's `cron-site-health` and `cron-schedule-site-health*` actions match row for row
+
+## 2026-12-10: v0.2.5
+
+- The registry release. The hosted registry at `https://registry.hyscribe.org/` is live: an operator sets `EXTENSION_REGISTRY` to it and `HTTP_OUTBOUND=on`, and `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it
+- The registry's key list is signed by one root key compiled into the binary, which also signs the index and the packages (ADR 0024 amendments)
+- Plugin installs from hs-admin's Add Plugins, by upload or from the registry, behind `EXTENSION_BROWSER_INSTALL` (off by default), with the administrator's password to confirm
+- Seen by users: the footer's compression test answered and kept, Site Health's Status tab with an empty tab argument, admin-ajax `generate-password`, a draft's comments listed with the toolbar previewing the draft, links to author archives left out of the Users screens while `AUTHOR_ARCHIVES` is off, Settings, Writing without Post via email, an empty Plugins screen that says how extensions are installed, and a 501 without a body shown as a page that says so
+- lettre 0.11.26, for RUSTSEC-2026-0669 (SMTP command injection through line breaks) and the advisories published with it, and serde 1.0.230 in place of the yanked 1.0.229
+- The eleven ports published with v0.2.4 are in the registry; the README, the roadmap and the operator pages no longer say that no popular plugin is ported
+
+## 2026-12-09: One registry root key
+
+- The hosted registry's key list is signed by one root key, compiled into the binary, instead of two of three (ADR 0024 amendment, OQ-91): a binary with one root accepts that root's signature alone, one with more still needs two distinct roots. The root is the project key `DC51D52E2C325EEB`, held by the signing machine's service. Its cost is accepted: until more roots ship, the root is a single point of loss or theft
+- The online keys the key list names sign the index and the packages
+- The registry is served at `https://registry.hyscribe.org/`; `EXTENSION_REGISTRY` has no default, so operators set it
+- A test that serves a built registry folder over HTTPS and installs every plugin it lists by name checks the registry's documents before they are published
+
+## 2026-12-09: Installing plugins from hs-admin
+
+- `EXTENSION_BROWSER_INSTALL` (off by default, read at start only) lets administrators install plugins from Add Plugins: from the kept registry index, or by uploading a `.hyx` with its `.minisig` (ADR 0024 amendment). With it off, nothing changes
+- A package verifies as `hyscribe plugin install` verifies it, through the same code, with no unsigned install. It waits until the administrator confirms it with their password, on a page that shows who signed it and what it asks for. The password check keeps the login limits, and activation still approves the grants
+- Add Plugins, its upload form, its search, the refusals and the result page match PHP's, recorded by `reference/plugin-install/golden.sh`. The differences are named in the ADR amendment and docs/ADMIN.md. Updating and deleting stay on the command line
 
 ## 2026-12-08: v0.2.4
 

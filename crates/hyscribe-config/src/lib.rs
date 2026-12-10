@@ -191,6 +191,9 @@ pub struct Constants {
     /// `MEDIA_TRASH`, default false: attachments go to the trash before
     /// they are deleted only when it is true.
     pub media_trash: bool,
+    /// `EXTENSION_BROWSER_INSTALL`, default false: administrators may
+    /// install signed extension packages from hs-admin (ADR 0024).
+    pub browser_install: bool,
 }
 
 impl Default for Constants {
@@ -200,6 +203,7 @@ impl Default for Constants {
             allow_unfiltered_uploads: false,
             empty_trash_days: 30,
             media_trash: false,
+            browser_install: false,
         }
     }
 }
@@ -212,6 +216,7 @@ impl Constants {
             "DISALLOW_UNFILTERED_HTML" => self.disallow_unfiltered_html,
             "ALLOW_UNFILTERED_UPLOADS" => self.allow_unfiltered_uploads,
             "MEDIA_TRASH" => self.media_trash,
+            "EXTENSION_BROWSER_INSTALL" => self.browser_install,
             _ => false,
         }
     }
@@ -610,6 +615,11 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
                 .map_err(|_| invalid("EMPTY_TRASH_DAYS", "must be a number of days, 0 or more"))?,
         },
         media_trash: boolean(get("MEDIA_TRASH"), "MEDIA_TRASH", safer.media_trash)?,
+        browser_install: boolean(
+            get("EXTENSION_BROWSER_INSTALL"),
+            "EXTENSION_BROWSER_INSTALL",
+            safer.browser_install,
+        )?,
     };
 
     let limits = LoginLimits::default();

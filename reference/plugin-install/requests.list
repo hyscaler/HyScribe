@@ -1,0 +1,17 @@
+# variant	request	role (see golden.sh)
+x30on	plugin-install.php	administrator
+x30on	plugin-install.php?tab=upload	administrator
+x30on	plugin-install.php?tab=search&type=term&s=forms	administrator
+x30on	plugin-install.php?tab=search&type=term&s=nothing	administrator
+x30on	plugin-install.php?tab=search&type=tag&s=forms	administrator
+x30on	plugin-install.php?tab=featured	administrator
+x30none	plugin-install.php	administrator
+x30on	plugin-install.php	editor
+x30on	plugins.php	administrator
+x30on	index.php	administrator
+x30on	update.php?action=install-plugin&plugin=hyscribe-forms&_wpnonce=%nonce:install-plugin_hyscribe-forms%	editor
+x30on	update.php?action=install-plugin&plugin=hyscribe-forms&_wpnonce=0123456789	administrator
+x30on	POST update.php?action=upload-plugin pluginzip=@%work%/hyscribe-forms.zip	editor
+x30on	POST update.php?action=upload-plugin pluginzip=@%work%/hyscribe-forms.zip	administrator
+x30on	POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.hyx	administrator
+x30on	POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.zip	administrator

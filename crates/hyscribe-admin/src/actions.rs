@@ -66,7 +66,8 @@ impl Asked<'_> {
         String::from_utf8_lossy(&plugin.unwrap_or_default()).into_owned()
     }
 
-    fn get(&self, name: &str) -> Option<&Value> {
+    /// `$_GET[ $name ]`.
+    pub fn get(&self, name: &str) -> Option<&Value> {
         lookup(self.get, name)
     }
 
@@ -1265,6 +1266,9 @@ fn screen_page(asked: &Asked) -> Checked {
 
 fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
     match action {
+        // The nonce of the answers that keep the result is checked once the
+        // test's headers are set, as `wp_ajax_wp_compression_test()` does.
+        "wp-compression-test" => allowed(site.current_user_can("manage_options", &[])),
         "delete-tag" => {
             let id = post_int(asked, "tag_ID");
             ajax_referer(site, asked, &format!("delete-tag_{id}"), None)?;

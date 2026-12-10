@@ -28,8 +28,8 @@ use tokio::runtime::Handle;
 
 use super::{Admin, died, not_ported, refused, served};
 use crate::uploads::Sent;
-use hyscribe_model::UserField;
 use crate::{BrowserInstall, Site};
+use hyscribe_model::UserField;
 
 /// Why the registry is not listed: no address or no outbound requests.
 const UNREACHED: &str = "Installing from the plugin registry needs HTTP_OUTBOUND=on and EXTENSION_REGISTRY in the site&#8217;s settings. You can still upload a signed plugin package.";
@@ -137,19 +137,32 @@ pub(super) fn update(
     }
     let home = Home {
         home: &install.home,
-        roots: admin.site.registry.as_deref().map_or(&[][..], |(_, roots)| roots),
+        roots: admin
+            .site
+            .registry
+            .as_deref()
+            .map_or(&[][..], |(_, roots)| roots),
         now: u64::try_from(admin.reads.now).unwrap_or_default(),
     };
     let user = admin.user.id;
     let answer = match action.as_slice() {
         b"upload-plugin" => {
             let file = |field: &str| files.iter().find(|(name, _)| name == field.as_bytes());
-            let Some((_, package)) = file("pluginzip").filter(|(_, sent)| !sent.name.is_empty()) else {
-                return died(admin, StatusCode::INTERNAL_SERVER_ERROR, "Please select a file");
+            let Some((_, package)) = file("pluginzip").filter(|(_, sent)| !sent.name.is_empty())
+            else {
+                return died(
+                    admin,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Please select a file",
+                );
             };
             let name = String::from_utf8_lossy(&package.name).into_owned();
             if !name.to_lowercase().ends_with(".hyx") {
-                return died(admin, StatusCode::INTERNAL_SERVER_ERROR, "Only .hyx packages may be uploaded.");
+                return died(
+                    admin,
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Only .hyx packages may be uploaded.",
+                );
             }
             if let Some(error) = &package.error {
                 return died(admin, StatusCode::INTERNAL_SERVER_ERROR, error);
@@ -173,20 +186,30 @@ pub(super) fn update(
             shown_staged(admin, request, Came::Upload(shown), "", staged)
         }
         b"install-plugin" => {
-            let plugin = asked.request("plugin").map(Value::to_php_string).unwrap_or_default();
+            let plugin = asked
+                .request("plugin")
+                .map(Value::to_php_string)
+                .unwrap_or_default();
             let plugin = String::from_utf8_lossy(&plugin).into_owned();
             let staged = match (&install.registry, admin.site.fetch.as_deref(), home.roots) {
                 (_, _, []) => Err(NO_KEYS.into()),
                 (Some(base), Some(client), _) => Remote::new(client, base).and_then(|remote| {
-                    Handle::current().block_on(browser::stage_registry(&remote, &home, user, &plugin))
+                    Handle::current()
+                        .block_on(browser::stage_registry(&remote, &home, user, &plugin))
                 }),
                 _ => Err(UNREACHED.into()),
             };
             shown_staged(admin, request, Came::Registry, &plugin, staged)
         }
         b"install-confirm" => {
-            let password = asked.post("pwd").map(Value::to_php_string).unwrap_or_default();
-            let sha256 = asked.post("package").map(Value::to_php_string).unwrap_or_default();
+            let password = asked
+                .post("pwd")
+                .map(Value::to_php_string)
+                .unwrap_or_default();
+            let sha256 = asked
+                .post("package")
+                .map(Value::to_php_string)
+                .unwrap_or_default();
             let sha256 = String::from_utf8_lossy(&sha256).into_owned();
             let done = match password_matches(admin, &password, client) {
                 true => browser::install_staged(&home, &install.trusted, user, &sha256),
@@ -200,7 +223,12 @@ pub(super) fn update(
                     // A plugin's manifest always names its file.
                     let file = manifest.replaces.clone().unwrap_or_default();
                     let heading = format!("{} {}", manifest.id, manifest.version);
-                    page(admin, request, (Came::Registry, &heading), &Said::Installed(&file))
+                    page(
+                        admin,
+                        request,
+                        (Came::Registry, &heading),
+                        &Said::Installed(&file),
+                    )
                 }
                 Err(why) => page(admin, request, (Came::Registry, ""), &Said::Stopped(&why)),
             }
@@ -230,7 +258,9 @@ fn shown_staged(
             };
             let signer = match staged.signer {
                 Signer::Trusted => format!("signed by key {}, which this site trusts", staged.key),
-                Signer::Registry | Signer::Signed => format!("signed by the plugin registry&#8217;s key {}", staged.key),
+                Signer::Registry | Signer::Signed => {
+                    format!("signed by the plugin registry&#8217;s key {}", staged.key)
+                }
             };
             let waiting = Waiting {
                 name: heading.clone(),
@@ -259,7 +289,9 @@ fn password_matches(admin: &Admin, password: &[u8], client: Option<IpAddr>) -> b
     };
     let found = admin.site.db.credentials(UserField::Login, &user.login);
     let credentials = admin.reads.reads.wait(found);
-    let hash = credentials.filter(|found| found.id == user.id).map(|found| found.pass);
+    let hash = credentials
+        .filter(|found| found.id == user.id)
+        .map(|found| found.pass);
     let matched = hash.is_some_and(|hash| hyscribe_auth::check_password(password, &hash));
     limiter.record(client, &[(user.id, matched)], now);
     matched

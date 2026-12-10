@@ -58,7 +58,10 @@ pub struct Staged {
 /// The plugins of the kept `index` with a version for an SDK this binary
 /// links, in its order: id, the newest such SDK, and its version.
 pub fn listed(index: &Index) -> Vec<(&str, &str, &str)> {
-    let plugins = index.extensions.iter().filter(|entry| entry.kind == Kind::Plugin);
+    let plugins = index
+        .extensions
+        .iter()
+        .filter(|entry| entry.kind == Kind::Plugin);
     let offered = plugins.filter_map(|entry| {
         let mut linked = manifest::SDK.iter().rev();
         let (sdk, version) =

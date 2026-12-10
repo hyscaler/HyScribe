@@ -35,7 +35,10 @@ fn golden(variant: &str, request: &str, role: &str) -> (String, String) {
     let row = GOLDEN.lines().find(|line| line.starts_with(&start));
     let fields: Vec<&str> = row.unwrap().split('\t').collect();
     let page = String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap();
-    (fields[3].to_string(), hyscribe_testkit::hs_admin_page(&page))
+    (
+        fields[3].to_string(),
+        hyscribe_testkit::hs_admin_page(&page),
+    )
 }
 
 /// Fails with where `ours` first differs from `php`, nonces and the time
@@ -48,7 +51,12 @@ fn same(php: &str, ours: &str, what: &str) {
         let text = text.get(at.saturating_sub(80)..).unwrap_or_default();
         text.chars().take(240).collect::<String>()
     };
-    assert!(php == ours, "{what}\n  php:  {:?}\n  ours: {:?}", near(&php), near(&ours));
+    assert!(
+        php == ours,
+        "{what}\n  php:  {:?}\n  ours: {:?}",
+        near(&php),
+        near(&ours)
+    );
 }
 
 /// The clock, in Unix seconds.
@@ -127,12 +135,18 @@ fn registry() -> (Served, hyscribe_fetch::Client) {
         document.len()
     );
     let comment = format!("hyscribe-index serial=1 expires={}", now + 1000);
-    served.put("v1/index.json.minisig", Key(10).sign(index.as_bytes(), &comment));
+    served.put(
+        "v1/index.json.minisig",
+        Key(10).sign(index.as_bytes(), &comment),
+    );
     served.put("v1/index.json", index);
     served.put("v1/extensions/hyscribe-test.json", document);
     let net = Arc::new(Local(served.address));
     let roots = hyscribe_testkit::registry::roots();
-    (served, hyscribe_fetch::Client::new(roots, net, Arc::new(())))
+    (
+        served,
+        hyscribe_fetch::Client::new(roots, net, Arc::new(())),
+    )
 }
 
 /// How the test site is set up.
@@ -236,7 +250,11 @@ impl Test {
     }
 
     /// A form POSTed to `uri`: each field's name, file name and value.
-    async fn post(&self, uri: &str, fields: &[(&str, Option<&str>, &[u8])]) -> (StatusCode, String) {
+    async fn post(
+        &self,
+        uri: &str,
+        fields: &[(&str, Option<&str>, &[u8])],
+    ) -> (StatusCode, String) {
         let mut body = Vec::new();
         for (name, file, value) in fields {
             body.extend_from_slice(b"--B\r\nContent-Disposition: form-data; name=\"");
@@ -249,7 +267,8 @@ impl Test {
             body.extend_from_slice(b"\r\n");
         }
         body.extend_from_slice(b"--B--\r\n");
-        self.post_body(uri, "multipart/form-data; boundary=B", body).await
+        self.post_body(uri, "multipart/form-data; boundary=B", body)
+            .await
     }
 
     async fn post_body(&self, uri: &str, kind: &str, body: Vec<u8>) -> (StatusCode, String) {
@@ -267,33 +286,52 @@ impl Test {
 
     /// The upload of the file `name` with `bytes` and its `signature`, if
     /// any, with a nonce of `plugin-upload`.
-    async fn upload(&self, (name, bytes): (&str, &[u8]), signature: Option<&str>) -> (StatusCode, String) {
+    async fn upload(
+        &self,
+        (name, bytes): (&str, &[u8]),
+        signature: Option<&str>,
+    ) -> (StatusCode, String) {
         let nonce = self.nonce("plugin-upload").await;
-        let mut fields: Vec<(&str, Option<&str>, &[u8])> =
-            vec![("_wpnonce", None, nonce.as_bytes()), ("pluginzip", Some(name), bytes)];
+        let mut fields: Vec<(&str, Option<&str>, &[u8])> = vec![
+            ("_wpnonce", None, nonce.as_bytes()),
+            ("pluginzip", Some(name), bytes),
+        ];
         if let Some(signature) = signature {
             fields.push(("pluginsig", Some("a.hyx.minisig"), signature.as_bytes()));
         }
-        self.post("/hs-admin/update?action=upload-plugin", &fields).await
+        self.post("/hs-admin/update?action=upload-plugin", &fields)
+            .await
     }
 
     /// The confirmation of the package with `sha256` by `password`, with
     /// `nonce` or one of `install-confirm`.
-    async fn confirm(&self, sha256: &str, password: &str, nonce: Option<&str>) -> (StatusCode, String) {
+    async fn confirm(
+        &self,
+        sha256: &str,
+        password: &str,
+        nonce: Option<&str>,
+    ) -> (StatusCode, String) {
         let nonce = match nonce {
             Some(nonce) => nonce.to_string(),
             None => self.nonce("install-confirm").await,
         };
         let body = format!("_wpnonce={nonce}&package={sha256}&pwd={password}");
         let form = "application/x-www-form-urlencoded";
-        self.post_body("/hs-admin/update?action=install-confirm", form, body.into_bytes()).await
+        self.post_body(
+            "/hs-admin/update?action=install-confirm",
+            form,
+            body.into_bytes(),
+        )
+        .await
     }
 
     /// What the plugins and packages folders hold.
     fn files(&self) -> Vec<String> {
         let mut found = Vec::new();
         for folder in ["plugins", "packages"] {
-            let entries = std::fs::read_dir(self.home().join(folder)).into_iter().flatten();
+            let entries = std::fs::read_dir(self.home().join(folder))
+                .into_iter()
+                .flatten();
             for entry in entries.flatten() {
                 found.push(format!("{folder}/{}", entry.file_name().to_string_lossy()));
             }
@@ -314,7 +352,9 @@ fn package_of(page: &str) -> String {
 fn cards_cut(page: &str) -> String {
     let mut out = String::new();
     let mut rest = page;
-    while let Some((before, after)) = rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">") {
+    while let Some((before, after)) =
+        rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">")
+    {
         out.push_str(before);
         let (_, tail) = after.split_once("\n\t\t\t</div>\n").unwrap();
         rest = tail;
@@ -335,9 +375,20 @@ async fn the_screens_answer_as_php() {
         name: "wordpress_saves".into(),
         ..hyscribe_testkit::fixture_database()
     };
-    hyscribe_testkit::writes::load_default_install(&db).await.unwrap();
-    hyscribe_testkit::writes::run_sql(&db, KNOWN.into()).await.unwrap();
-    let test = Test::over(&db.name, Setup { installed: true, ..ON }).await;
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(&db, KNOWN.into())
+        .await
+        .unwrap();
+    let test = Test::over(
+        &db.name,
+        Setup {
+            installed: true,
+            ..ON
+        },
+    )
+    .await;
     for query in [
         "",
         "?tab=upload",
@@ -347,7 +398,11 @@ async fn the_screens_answer_as_php() {
         "?tab=featured",
     ] {
         let (status, page) = test.get(&format!("/hs-admin/plugin-install{query}")).await;
-        let (php_status, php) = golden("x30on", &format!("plugin-install.php{query}"), "administrator");
+        let (php_status, php) = golden(
+            "x30on",
+            &format!("plugin-install.php{query}"),
+            "administrator",
+        );
         assert_eq!(status.as_str(), php_status, "{query}");
         same(&cards_cut(&php), &page, query);
     }
@@ -367,11 +422,29 @@ async fn the_screens_answer_as_php() {
     };
     same(&scripts(&php), &scripts(&dashboard), "dashboard");
     let active = r#"UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:"hyscribe-test/hyscribe-test.php";}' WHERE option_name = 'active_plugins'"#;
-    hyscribe_testkit::writes::run_sql(&db, active.into()).await.unwrap();
-    let test = Test::over(&db.name, Setup { installed: true, ..ON }).await;
+    hyscribe_testkit::writes::run_sql(&db, active.into())
+        .await
+        .unwrap();
+    let test = Test::over(
+        &db.name,
+        Setup {
+            installed: true,
+            ..ON
+        },
+    )
+    .await;
     let (_, page) = test.get("/hs-admin/plugin-install").await;
-    assert!(page.contains("button-disabled\" disabled=\"disabled\">Active</button>"), "{page}");
-    let test = Test::new(Setup { keys: false, kept: false, installed: true, ..ON }).await;
+    assert!(
+        page.contains("button-disabled\" disabled=\"disabled\">Active</button>"),
+        "{page}"
+    );
+    let test = Test::new(Setup {
+        keys: false,
+        kept: false,
+        installed: true,
+        ..ON
+    })
+    .await;
     let (_, page) = test.get("/hs-admin/plugin-install").await;
     let (_, php) = golden("x30none", "plugin-install.php", "administrator");
     same(&php, &page, "no keys");
@@ -382,13 +455,23 @@ async fn the_screens_answer_as_php() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_screen_says_why_the_registry_is_not_listed() {
     let said = |page: &str| {
-        let (_, rest) = page.split_once("<div class=\"notice inline error\"><p>").unwrap();
+        let (_, rest) = page
+            .split_once("<div class=\"notice inline error\"><p>")
+            .unwrap();
         rest.split_once("</p>").unwrap().0.to_string()
     };
-    for setup in [Setup { reach: false, ..ON }, Setup { outbound: false, ..ON }] {
+    for setup in [
+        Setup { reach: false, ..ON },
+        Setup {
+            outbound: false,
+            ..ON
+        },
+    ] {
         let test = Test::new(setup).await;
         let (_, page) = test.get("/hs-admin/plugin-install").await;
-        assert!(said(&page).starts_with("Installing from the plugin registry needs HTTP_OUTBOUND=on"));
+        assert!(
+            said(&page).starts_with("Installing from the plugin registry needs HTTP_OUTBOUND=on")
+        );
     }
     let test = Test::new(Setup { kept: false, ..ON }).await;
     let (_, page) = test.get("/hs-admin/plugin-install").await;
@@ -396,16 +479,31 @@ async fn the_screen_says_why_the_registry_is_not_listed() {
     let test = Test::new(ON).await;
     std::fs::write(test.home().join("registry/keys.json"), "{}").unwrap();
     let (_, page) = test.get("/hs-admin/plugin-install").await;
-    assert!(said(&page).starts_with("The plugin registry&#8217;s kept index cannot be used: "), "{page}");
+    assert!(
+        said(&page).starts_with("The plugin registry&#8217;s kept index cannot be used: "),
+        "{page}"
+    );
     let test = Test::new(ON).await;
-    for (query, status) in [("?paged=1", 200), ("?paged=2", 501), ("?paged=x", 501), ("?from=import", 501), ("?tab[]=x", 501)] {
+    for (query, status) in [
+        ("?paged=1", 200),
+        ("?paged=2", 501),
+        ("?paged=x", 501),
+        ("?from=import", 501),
+        ("?tab[]=x", 501),
+    ] {
         let (got, _) = test.get(&format!("/hs-admin/plugin-install{query}")).await;
         assert_eq!(got.as_u16(), status, "{query}");
     }
-    let (_, page) = test.get("/hs-admin/plugin-install?tab=search&type=x&s=nothing").await;
-    assert!(page.contains("plugin-card-hyscribe-forms") && page.contains("plugin-card-hyscribe-test"));
+    let (_, page) = test
+        .get("/hs-admin/plugin-install?tab=search&type=x&s=nothing")
+        .await;
+    assert!(
+        page.contains("plugin-card-hyscribe-forms") && page.contains("plugin-card-hyscribe-test")
+    );
     let (_, page) = test.get("/hs-admin/plugin-install?tab=search&s=TEST").await;
-    assert!(!page.contains("plugin-card-hyscribe-forms") && page.contains("plugin-card-hyscribe-test"));
+    assert!(
+        !page.contains("plugin-card-hyscribe-forms") && page.contains("plugin-card-hyscribe-test")
+    );
     assert!(page.contains("<option value=\"term\" selected='selected'>Keyword</option>"));
 }
 
@@ -425,7 +523,11 @@ async fn an_upload_installs_once_confirmed() {
     assert!(page.contains(asks), "{page}");
     let sha = package_of(&page);
     assert_eq!(sha, sha256(&bytes));
-    let staged = ["packages/.staged-1.hyx", "packages/.staged-1.hyx.from", "packages/.staged-1.hyx.minisig"];
+    let staged = [
+        "packages/.staged-1.hyx",
+        "packages/.staged-1.hyx.from",
+        "packages/.staged-1.hyx.minisig",
+    ];
     assert_eq!(test.files(), staged);
     let cancel = test.nonce("install-cancel").await;
     let uri = format!("/hs-admin/update?action=install-cancel&_wpnonce={cancel}");
@@ -437,20 +539,40 @@ async fn an_upload_installs_once_confirmed() {
     let (_, page) = test.confirm(&sha, PASSWORD, None).await;
     let gone = "<p>no package waits to be installed: upload it or choose it again</p>\n<p>Plugin installation failed.</p>";
     assert!(page.contains(gone), "{page}");
-    assert!(page.contains("<title>Plugin Installation &lsaquo;") && page.contains("<h1>Plugin Installation</h1>"));
+    assert!(
+        page.contains("<title>Plugin Installation &lsaquo;")
+            && page.contains("<h1>Plugin Installation</h1>")
+    );
     upload().await;
     let (status, page) = test.confirm(&sha, PASSWORD, None).await;
     assert_eq!(status, StatusCode::OK);
     let request = "POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.zip";
     let (_, php) = golden("x30on", request, "administrator");
     let php = php
-        .replace("update?action=upload-plugin", "update?action=install-confirm")
+        .replace(
+            "update?action=upload-plugin",
+            "update?action=install-confirm",
+        )
         .replace("Upload Plugin &lsaquo;", "Plugin Installation &lsaquo;")
-        .replace("Installing plugin from uploaded file: hyscribe-forms.zip", "Installing Plugin: hyscribe-test 0.1.0")
+        .replace(
+            "Installing plugin from uploaded file: hyscribe-forms.zip",
+            "Installing Plugin: hyscribe-test 0.1.0",
+        )
         .replace("hyscribe-forms", "hyscribe-test");
     same(&php, &page, "installed");
-    let kept = ["packages/hyscribe-test-0.1.0.hyx", "packages/hyscribe-test-0.1.0.hyx.minisig"];
-    assert_eq!(test.files(), [kept[0], kept[1], "plugins/.install.lock", "plugins/hyscribe-test"]);
+    let kept = [
+        "packages/hyscribe-test-0.1.0.hyx",
+        "packages/hyscribe-test-0.1.0.hyx.minisig",
+    ];
+    assert_eq!(
+        test.files(),
+        [
+            kept[0],
+            kept[1],
+            "plugins/.install.lock",
+            "plugins/hyscribe-test"
+        ]
+    );
     let origin = std::fs::read_to_string(test.home().join("plugins/hyscribe-test/origin.txt"));
     assert!(origin.unwrap().starts_with("trusted "));
     // Never over a plugin already there.
@@ -466,26 +588,46 @@ async fn a_registry_plugin_installs_once_confirmed() {
     let test = Test::new(ON).await;
     let choose = async |test: &Test, name: &str| {
         let nonce = test.nonce(&format!("install-plugin_{name}")).await;
-        test.get(&format!("/hs-admin/update?action=install-plugin&plugin={name}&_wpnonce={nonce}")).await
+        test.get(&format!(
+            "/hs-admin/update?action=install-plugin&plugin={name}&_wpnonce={nonce}"
+        ))
+        .await
     };
     let (status, page) = choose(&test, "hyscribe-test").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("<title>Plugin Installation &lsaquo;"), "{page}");
+    assert!(
+        page.contains("<title>Plugin Installation &lsaquo;"),
+        "{page}"
+    );
     let shown = "<h1>Installing Plugin: hyscribe-test 0.1.0</h1><p>hyscribe-test 0.1.0 is from the plugin registry, signed by the plugin registry&#8217;s key ";
     assert!(page.contains(shown), "{page}");
     let (_, page) = test.confirm(&package_of(&page), PASSWORD, None).await;
-    assert!(page.contains("<p>Plugin installed successfully.</p>"), "{page}");
+    assert!(
+        page.contains("<p>Plugin installed successfully.</p>"),
+        "{page}"
+    );
     let origin = std::fs::read_to_string(test.home().join("plugins/hyscribe-test/origin.txt"));
     assert!(origin.unwrap().starts_with("registry "));
     let (_, page) = choose(&test, "nothing").await;
-    let missing = "<h1>Installing Plugin: nothing</h1><p>nothing is not a plugin in the registry</p>";
+    let missing =
+        "<h1>Installing Plugin: nothing</h1><p>nothing is not a plugin in the registry</p>";
     assert!(page.contains(missing), "{page}");
     // Without keys it stops before asking the registry, though it could reach it.
-    let keyless = Setup { keys: false, kept: false, ..ON };
-    for (setup, why) in [(keyless, super::NO_KEYS), (Setup { reach: false, ..ON }, super::UNREACHED)] {
+    let keyless = Setup {
+        keys: false,
+        kept: false,
+        ..ON
+    };
+    for (setup, why) in [
+        (keyless, super::NO_KEYS),
+        (Setup { reach: false, ..ON }, super::UNREACHED),
+    ] {
         let test = Test::new(setup).await;
         let (_, page) = choose(&test, "hyscribe-test").await;
-        assert!(page.contains("<p>Plugin installation failed.</p>"), "{page}");
+        assert!(
+            page.contains("<p>Plugin installation failed.</p>"),
+            "{page}"
+        );
         assert!(page.contains(&format!("<p>{why}</p>")), "{page}");
         assert!(test.files().is_empty());
     }
@@ -497,13 +639,21 @@ async fn a_registry_plugin_installs_once_confirmed() {
 async fn a_site_without_the_switch_installs_nothing() {
     let bytes = package();
     let signature = signed(&bytes, 7, "0.1.0");
-    let off = Test::new(Setup { on: false, data: false, ..ON }).await;
+    let off = Test::new(Setup {
+        on: false,
+        data: false,
+        ..ON
+    })
+    .await;
     let (status, _) = off.get("/hs-admin/plugin-install").await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     let nonce = off.nonce("install-plugin_hyscribe-test").await;
-    let uri = format!("/hs-admin/update?action=install-plugin&plugin=hyscribe-test&_wpnonce={nonce}");
+    let uri =
+        format!("/hs-admin/update?action=install-plugin&plugin=hyscribe-test&_wpnonce={nonce}");
     assert_eq!(off.get(&uri).await.0, StatusCode::NOT_IMPLEMENTED);
-    let (status, _) = off.upload(("hyscribe-test.hyx", &bytes), Some(&signature)).await;
+    let (status, _) = off
+        .upload(("hyscribe-test.hyx", &bytes), Some(&signature))
+        .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     let (status, _) = off.confirm(&sha256(&bytes), PASSWORD, None).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
@@ -518,22 +668,31 @@ async fn a_site_without_the_switch_installs_nothing() {
     let (php_status, php) = golden("x30on", request, "editor");
     let refused = (php_status.as_str(), php);
     let nonce = denied.nonce("install-plugin_hyscribe-forms").await;
-    let uri = format!("/hs-admin/update?action=install-plugin&plugin=hyscribe-forms&_wpnonce={nonce}");
+    let uri =
+        format!("/hs-admin/update?action=install-plugin&plugin=hyscribe-forms&_wpnonce={nonce}");
     let (status, page) = denied.get(&uri).await;
     assert_eq!((status.as_str(), page), refused.clone());
     let upload = "POST update.php?action=upload-plugin pluginzip=@%work%/hyscribe-forms.zip";
     assert_eq!(golden("x30on", upload, "editor").1, refused.1);
-    let (status, page) = denied.upload(("hyscribe-test.hyx", &bytes), Some(&signature)).await;
+    let (status, page) = denied
+        .upload(("hyscribe-test.hyx", &bytes), Some(&signature))
+        .await;
     assert_eq!((status.as_str(), page), refused.clone());
     let (status, page) = denied.confirm(&sha256(&bytes), PASSWORD, None).await;
     assert_eq!((status.as_str(), page), refused);
     assert!(denied.files().is_empty());
     let test = Test::new(ON).await;
-    for uri in ["/hs-admin/update?action=upgrade-plugin", "/hs-admin/update?action=upload-plugin", "/hs-admin/update"] {
+    for uri in [
+        "/hs-admin/update?action=upgrade-plugin",
+        "/hs-admin/update?action=upload-plugin",
+        "/hs-admin/update",
+    ] {
         assert_eq!(test.get(uri).await.0, StatusCode::NOT_IMPLEMENTED, "{uri}");
     }
     let form = "application/x-www-form-urlencoded";
-    let (status, _) = test.post_body("/hs-admin/update?action=install-plugin", form, Vec::new()).await;
+    let (status, _) = test
+        .post_body("/hs-admin/update?action=install-plugin", form, Vec::new())
+        .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     let nonce = test.nonce("updates").await;
     let body = format!("action=install-plugin&slug=hyscribe-test&_ajax_nonce={nonce}").into_bytes();
@@ -563,7 +722,9 @@ async fn attacks_install_nothing() {
         ("pluginzip", Some("hyscribe-test.hyx"), &bytes),
         ("pluginsig", Some("a.minisig"), signature.as_bytes()),
     ];
-    let (status, page) = test.post("/hs-admin/update?action=upload-plugin", &fields).await;
+    let (status, page) = test
+        .post("/hs-admin/update?action=upload-plugin", &fields)
+        .await;
     assert_eq!((status.as_str(), page), expired.clone());
     let request = "update.php?action=install-plugin&plugin=hyscribe-forms&_wpnonce=0123456789";
     assert_eq!(golden("x30on", request, "administrator").1, php);
@@ -575,7 +736,10 @@ async fn attacks_install_nothing() {
     let (status, page) = test.confirm(&sha, PASSWORD, Some("0123456789")).await;
     assert_eq!((status.as_str(), page), expired);
     let other = test.nonce("install-cancel").await;
-    assert_eq!(test.confirm(&sha, PASSWORD, Some(&other)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        test.confirm(&sha, PASSWORD, Some(&other)).await.0,
+        StatusCode::FORBIDDEN
+    );
     // Only the upload is read as a form with files.
     let nonce = test.nonce("install-confirm").await;
     let fields: [(&str, Option<&str>, &[u8]); 3] = [
@@ -583,7 +747,9 @@ async fn attacks_install_nothing() {
         ("package", None, sha.as_bytes()),
         ("pwd", None, PASSWORD.as_bytes()),
     ];
-    let (status, _) = test.post("/hs-admin/update?action=install-confirm", &fields).await;
+    let (status, _) = test
+        .post("/hs-admin/update?action=install-confirm", &fields)
+        .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
     assert!(test.home().join("packages/.staged-1.hyx").exists());
     // A stolen session without the password: refused, the package dropped.
@@ -596,19 +762,35 @@ async fn attacks_install_nothing() {
     assert!(page.contains(wrong), "{page}");
     upload("hyscribe-test.hyx", &bytes, Some(&signature)).await;
     let (_, page) = test.confirm(&"0".repeat(64), PASSWORD, None).await;
-    assert!(page.contains("<p>the package waiting is not the one shown"), "{page}");
+    assert!(
+        page.contains("<p>the package waiting is not the one shown"),
+        "{page}"
+    );
     // A crafted name is shown, never used: the package waits under HyScribe's.
     let (_, page) = upload("../../../evil/x.hyx", &bytes, Some(&signature)).await;
-    assert!(page.contains("<h1>Installing plugin from uploaded file: x.hyx</h1>"), "{page}");
+    assert!(
+        page.contains("<h1>Installing plugin from uploaded file: x.hyx</h1>"),
+        "{page}"
+    );
     let (_, page) = upload("..\\..\\x<b>.HYX", &bytes, Some(&signature)).await;
-    assert!(page.contains("<h1>Installing plugin from uploaded file: x&lt;b&gt;.HYX</h1>"), "{page}");
-    let staged = ["packages/.staged-1.hyx", "packages/.staged-1.hyx.from", "packages/.staged-1.hyx.minisig"];
+    assert!(
+        page.contains("<h1>Installing plugin from uploaded file: x&lt;b&gt;.HYX</h1>"),
+        "{page}"
+    );
+    let staged = [
+        "packages/.staged-1.hyx",
+        "packages/.staged-1.hyx.from",
+        "packages/.staged-1.hyx.minisig",
+    ];
     assert_eq!(test.files(), staged);
     assert!(!test.dir.path().join("evil").exists() && !test.home().join("evil").exists());
     // Another kind of file, none, or one too large.
     let request = "POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.hyx";
     let (_, php) = golden("x30on", request, "administrator");
-    let php = php.replace("Only .zip archives may be uploaded.", "Only .hyx packages may be uploaded.");
+    let php = php.replace(
+        "Only .zip archives may be uploaded.",
+        "Only .hyx packages may be uploaded.",
+    );
     let (status, page) = upload("hyscribe-test.zip", &bytes, Some(&signature)).await;
     assert_eq!((status, page), (StatusCode::INTERNAL_SERVER_ERROR, php));
     let (status, page) = upload("", b"", Some(&signature)).await;
@@ -620,10 +802,13 @@ async fn attacks_install_nothing() {
     assert!(page.contains("upload_max_filesize"), "{page}");
     let over = vec![b'a'; (3 << 20) + 1];
     let kind = "multipart/form-data; boundary=B";
-    let (status, _) = test.post_body("/hs-admin/update?action=upload-plugin", kind, over).await;
+    let (status, _) = test
+        .post_body("/hs-admin/update?action=upload-plugin", kind, over)
+        .await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     // No signature, an empty one, one too long, a broken package, or another's signature.
-    let unsigned = "<p>no signature was uploaded with the package: choose its .hyx.minisig file too</p>";
+    let unsigned =
+        "<p>no signature was uploaded with the package: choose its .hyx.minisig file too</p>";
     let long = "x".repeat(5000);
     for signature in [None, Some(""), Some(long.as_str())] {
         let (_, page) = upload("hyscribe-test.hyx", &bytes, signature).await;
@@ -633,21 +818,36 @@ async fn attacks_install_nothing() {
     let broken = b"not a package".to_vec();
     let other = signed(&broken, 7, "0.1.0");
     let (_, page) = upload("hyscribe-test.hyx", &broken, Some(&other)).await;
-    assert!(page.contains("<p>Plugin installation failed.</p>"), "{page}");
+    assert!(
+        page.contains("<p>Plugin installation failed.</p>"),
+        "{page}"
+    );
     let other = signed(&bytes, 12, "0.1.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
-    assert!(page.contains(&format!("key {} is not in the key list", Key(12).id())), "{page}");
+    assert!(
+        page.contains(&format!("key {} is not in the key list", Key(12).id())),
+        "{page}"
+    );
     let other = signed(&bytes, 13, "0.1.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
-    assert!(page.contains(&format!("key {} is revoked", Key(13).id())), "{page}");
+    assert!(
+        page.contains(&format!("key {} is revoked", Key(13).id())),
+        "{page}"
+    );
     let other = signed(&bytes, 7, "0.2.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
-    assert!(page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.8"), "{page}");
+    assert!(
+        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.8"),
+        "{page}"
+    );
     assert!(test.files().is_empty());
     // The registry's packages key vouches for an upload, as for a file.
     let other = signed(&bytes, 11, "0.1.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
-    assert!(page.contains("is uploaded, signed by the plugin registry&#8217;s key "), "{page}");
+    assert!(
+        page.contains("is uploaded, signed by the plugin registry&#8217;s key "),
+        "{page}"
+    );
 }
 
 /// The password is refused unchecked while the client's turn is taken,
@@ -659,7 +859,9 @@ async fn the_password_check_keeps_the_login_limits() {
     let signature = signed(&bytes, 7, "0.1.0");
     let limiter = &test.site.limiter;
     let refused = async || {
-        let (_, page) = test.upload(("hyscribe-test.hyx", &bytes), Some(&signature)).await;
+        let (_, page) = test
+            .upload(("hyscribe-test.hyx", &bytes), Some(&signature))
+            .await;
         let (_, page) = test.confirm(&package_of(&page), PASSWORD, None).await;
         assert!(page.contains("the password is not yours"), "{page}");
         assert!(!test.home().join("plugins/hyscribe-test").exists());
@@ -667,7 +869,9 @@ async fn the_password_check_keeps_the_login_limits() {
     let turn = limiter.turn(None);
     refused().await;
     drop(turn);
-    let held: Vec<_> = std::iter::from_fn(|| limiter.checks.start()).take(4096).collect();
+    let held: Vec<_> = std::iter::from_fn(|| limiter.checks.start())
+        .take(4096)
+        .collect();
     refused().await;
     drop(held);
     for _ in 0..100 {

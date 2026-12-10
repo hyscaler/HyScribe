@@ -247,7 +247,10 @@ fn property<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     let Value::Object { properties, .. } = value else {
         return None;
     };
-    let found = properties.iter().rev().find(|(key, _)| key.to_php_string() == name.as_bytes());
+    let found = properties
+        .iter()
+        .rev()
+        .find(|(key, _)| key.to_php_string() == name.as_bytes());
     found.map(|(_, value)| value)
 }
 
@@ -276,7 +279,10 @@ fn listed(
     let pages = total.div_ceil(PER_PAGE).max(1);
     let page = match &args.paged {
         None => 1,
-        Some(paged) => paged.parse::<usize>().ok().filter(|p| (1..=pages).contains(p))?,
+        Some(paged) => paged
+            .parse::<usize>()
+            .ok()
+            .filter(|p| (1..=pages).contains(p))?,
     };
     let shown = found.iter().skip((page - 1) * PER_PAGE).take(PER_PAGE);
     let rows = match (listing, total) {
@@ -343,9 +349,12 @@ fn card(site: &dyn PostsSite, card: &Card) -> String {
             )
         }
     };
-    let details = BarSite::admin_url(site, &format!(
-        "plugin-install.php?tab=plugin-information&plugin={id}&TB_iframe=true&width=600&height=550"
-    ));
+    let details = BarSite::admin_url(
+        site,
+        &format!(
+            "plugin-install.php?tab=plugin-information&plugin={id}&TB_iframe=true&width=600&height=550"
+        ),
+    );
     format!(
         "\t\t<div class=\"plugin-card plugin-card-{}\">\n\t\t\t\t\t\t<div class=\"plugin-card-top\">\n\t\t\t\t<div class=\"name column-name\">\n\t\t\t\t\t<h3>\n\t\t\t\t\t\t<a href=\"{}\" class=\"thickbox open-plugin-details-modal\">\n\t\t\t\t\t\t{}\t\t\t\t\t\t<img src=\"\" class=\"plugin-icon\" alt=\"\" />\n\t\t\t\t\t\t</a>\n\t\t\t\t\t</h3>\n\t\t\t\t</div>\n\t\t\t\t<div class=\"action-links\">\n\t\t\t\t\t<ul class=\"plugin-action-buttons\"><li>{button}</li></ul>\t\t\t\t</div>\n\t\t\t\t<div class=\"desc column-description\">\n\t\t\t\t\t<p>Version {}, for HyScribe SDK {}.</p>\n\t\t\t\t\t<p class=\"authors\"></p>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t</div>\n\t\t\t",
         esc_attr(id.as_bytes()),
@@ -402,9 +411,14 @@ pub fn update(
     let (title, h1) = match came {
         Came::Upload(file) => (
             "Upload Plugin",
-            format!("Installing plugin from uploaded file: {}", esc_html(file.as_bytes())),
+            format!(
+                "Installing plugin from uploaded file: {}",
+                esc_html(file.as_bytes())
+            ),
         ),
-        Came::Registry if heading.is_empty() => ("Plugin Installation", "Plugin Installation".into()),
+        Came::Registry if heading.is_empty() => {
+            ("Plugin Installation", "Plugin Installation".into())
+        }
         Came::Registry => (
             "Plugin Installation",
             format!("Installing Plugin: {}", esc_html(heading.as_bytes())),

@@ -28,6 +28,9 @@ const PAGE: &str = include_str!("plugins/page.html");
 
 const OVERVIEW: &str = "<p>Plugins extend and expand the functionality of HyScribe. Once a plugin is installed, you may activate it or deactivate it here.</p><p>The search for installed plugins will search for terms in their name, description, or author. <span id=\"live-search-desc\" class=\"hide-if-no-js\">The search results will be updated as you type.</span></p><p>If you would like to see more plugins to choose from, click on the &#8220;Add Plugin&#8221; button and you will be able to browse or search for additional plugins from the <a href=\"https://wordpress.org/plugins/\">Plugin Directory</a>. Plugins in the Plugin Directory are designed and developed by third parties, and are compatible with the license HyScribe uses. Oh, and they are free!</p>";
 
+/// The Dependencies help, for those who may install plugins.
+const DEPENDENCIES: &str = "<p>Plugin Dependencies aims to make the process of installing and activating add-ons (dependents) and the plugins they rely on (dependencies) consistent and easy.</p><p>If a required plugin is deleted, a notice will be displayed on the Plugin administration screen informing the user that there is some missing dependencies to install and/or activate. Additionally, each plugin whose dependencies are not met will have an error notice on their plugin row.</p><p>If a dependent plugin is missing some dependencies, its activation button will be disabled until the required dependencies are activated.</p>";
+
 const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/manage-plugins/\">Documentation on Managing Plugins</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";
 
 /// Where the Troubleshooting help names the plugins folder: relative to the
@@ -355,6 +358,18 @@ struct Listing<'a> {
 }
 
 impl Listing<'_> {
+    /// Add Plugin beside the title, for those who may install plugins.
+    fn add_link(&self) -> String {
+        if !self.site.can("install_plugins") {
+            return String::new();
+        }
+        let url = crate::admin_bar::BarSite::admin_url(self.site, "plugin-install.php");
+        format!(
+            "\t<a href=\"{}\" class=\"page-title-action\">Add Plugin</a>\n\t",
+            text(&esc_url(url.as_bytes()))
+        )
+    }
+
     /// `display_rows_or_placeholder()` with `shown` columns; `none_installed`
     /// says so in the placeholder.
     fn rows(&self, none_installed: bool, shown: usize) -> String {
@@ -449,6 +464,7 @@ impl Listing<'_> {
                         views("Filter plugins list", &view_links(lists, status))
                     },
                 ),
+                ("add", self.add_link()),
                 ("search", search),
                 ("status", status.to_string()),
                 ("nonce", self.site.nonce("bulk-plugins")),
@@ -561,7 +577,16 @@ fn plugins_page(
             title: "Troubleshooting",
             content: &troubleshooting,
         },
+        HelpTab {
+            id: "plugins-dependencies",
+            title: "Dependencies",
+            content: DEPENDENCIES,
+        },
     ];
+    let help = match site.can("install_plugins") {
+        true => &help[..],
+        false => &help[..2],
+    };
     let page = Page {
         screen: Screen {
             pagenow: "plugins.php",
@@ -573,7 +598,7 @@ fn plugins_page(
         },
         id: "plugins",
         title: "Plugins",
-        help: &help,
+        help,
         sidebar: SIDEBAR,
         screen_options,
         styles: &["thickbox"],
@@ -897,4 +922,4 @@ fn wrap(notice: String) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

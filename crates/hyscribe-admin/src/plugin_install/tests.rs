@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+use crate::tests::{BROWSER, Role, SITE, first_difference, request};
+
+/// `reference/plugin-install/golden.sh`'s answers.
+const GOLDEN: &str = include_str!("../../../hyscribe-http/tests/golden/plugin-install.tsv");
+
+/// The update transient PHP kept while recording, naming the image's two
+/// plugins.
+pub(crate) const KNOWN: &[u8] = br#"O:8:"stdClass":2:{s:12:"last_checked";i:1;s:9:"no_update";a:2:{s:19:"akismet/akismet.php";O:8:"stdClass":2:{s:4:"slug";s:7:"akismet";s:6:"plugin";s:19:"akismet/akismet.php";}s:9:"hello.php";O:8:"stdClass":2:{s:4:"slug";s:11:"hello-dolly";s:6:"plugin";s:9:"hello.php";}}}"#;
+
+/// The recorded page of `request` as `variant` and `role`, as hs-admin
+/// prints it, its time masked.
+fn golden(variant: &str, request: &str, role: &str) -> String {
+    let start = format!("{variant}\t{request}\t{role}\t");
+    let row = GOLDEN.lines().find(|line| line.starts_with(&start)).unwrap();
+    let fields: Vec<&str> = row.split('\t').collect();
+    let page = String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap();
+    hyscribe_testkit::hs_admin_page(&page)
+}
+
+/// `page` with `userSettings`' time masked as the recording masks it.
+fn timeless(page: &str) -> String {
+    let Some((before, after)) = page.split_once("\"time\":\"") else {
+        return page.to_string();
+    };
+    let (_, rest) = after.split_once('"').unwrap();
+    format!("{before}\"time\":\"%time%\"{rest}")
+}
+
+/// Fails with where `ours` first differs from `php`.
+fn same(php: &str, ours: &str, what: &str) {
+    let ours = timeless(ours);
+    assert!(php == ours, "{what}{}", first_difference(php, &ours));
+}
+
+/// PHP's cards without what the index does not hold.
+fn cards_cut(page: &str) -> String {
+    let mut out = String::new();
+    let mut rest = page;
+    while let Some((before, after)) = rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">") {
+        out.push_str(before);
+        rest = after.split_once("\n\t\t\t</div>\n").unwrap().1;
+    }
+    out + rest
+}
+
+/// The registry's two plugins as the recording lists them.
+fn recorded() -> [Card; 2] {
+    let card = |id: &str, version: &str, installed: Option<(String, bool)>| Card {
+        id: id.into(),
+        version: version.into(),
+        sdk: "0.8".into(),
+        installed,
+    };
+    [
+        card("hyscribe-forms", "0.3.0", None),
+        card("hyscribe-test", "0.1.0", Some(("hyscribe-test/hyscribe-test.php".into(), false))),
+    ]
+}
+
+/// Add Plugins in each state as PHP's, but for the cards' last part, and
+/// the registry's refusal; an editor is refused.
+#[test]
+fn add_plugins_answers_as_php() {
+    let admin = Role("x30on:administrator");
+    for query in [
+        "",
+        "?tab=upload",
+        "?tab=search&type=term&s=forms",
+        "?tab=search&type=term&s=nothing",
+        "?tab=search&type=tag&s=forms",
+        "?tab=featured",
+    ] {
+        let path = format!("/hs-admin/plugin-install{query}");
+        let canonical = format!("{SITE}{path}");
+        let request = request(&canonical, &path, &BROWSER);
+        let args = Args::parse(query.trim_start_matches('?')).unwrap();
+        let Some(Answer::Page(ours)) = plugin_install(&admin, &request, &args, Ok(&recorded())) else {
+            panic!("{query}: not a page");
+        };
+        let php = golden("x30on", &format!("plugin-install.php{query}"), "administrator");
+        same(&cards_cut(&php), &ours, query);
+    }
+    let path = "/hs-admin/plugin-install";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let none = plugin_install(&Role("x30none:administrator"), &request, &Args::default(), Err(NO_KEYS));
+    let Some(Answer::Page(ours)) = none else {
+        panic!("not a page");
+    };
+    same(&golden("x30none", "plugin-install.php", "administrator"), &ours, "none");
+}
+
+/// The result page of an install is PHP's, named for the package, without
+/// the login check `update.php` leaves out.
+#[test]
+fn the_result_page_answers_as_php() {
+    let path = "/hs-admin/update?action=install-confirm";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let said = Said::Installed("hyscribe-test/hyscribe-test.php");
+    let came = (Came::Registry, "hyscribe-test 0.1.0");
+    let Answer::Page(ours) = update(&Role("x30on:administrator"), &request, came, &said) else {
+        panic!("not a page");
+    };
+    let recorded = "POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.zip";
+    let php = golden("x30on", recorded, "administrator")
+        .replace("update?action=upload-plugin", "update?action=install-confirm")
+        .replace("Upload Plugin &lsaquo;", "Plugin Installation &lsaquo;")
+        .replace("Installing plugin from uploaded file: hyscribe-forms.zip", "Installing Plugin: hyscribe-test 0.1.0")
+        .replace("hyscribe-forms", "hyscribe-test");
+    same(&php, &ours, "installed");
+    let stopped = Said::Stopped("why");
+    let Answer::Page(ours) = update(&Role("x30on:administrator"), &request, (Came::Upload("a.hyx"), ""), &stopped) else {
+        panic!("not a page");
+    };
+    let shown = "<title>Upload Plugin &lsaquo;";
+    let stop = "<h1>Installing plugin from uploaded file: a.hyx</h1><p>why</p>\n<p>Plugin installation failed.</p>";
+    assert!(ours.contains(shown) && ours.contains(stop), "{ours}");
+    let Answer::Page(ours) = update(&Role("x30on:administrator"), &request, (Came::Registry, ""), &stopped) else {
+        panic!("not a page");
+    };
+    assert!(ours.contains("<h1>Plugin Installation</h1><p>why</p>"), "{ours}");
+}
+
+/// The Plugins screen offers Add Plugin and its help on installing only
+/// with the switch, as PHP does for an administrator who may install.
+#[test]
+fn the_plugins_screen_offers_add_plugin() {
+    let path = "/hs-admin/plugins";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let installed = [crate::plugins::tests::installed()];
+    let screen = |role| {
+        let answer = crate::plugins::plugins(&Role(role), &request, (&installed, false), &crate::plugins::Args::default());
+        let Some(Answer::Page(page)) = answer else {
+            panic!("not a page");
+        };
+        page
+    };
+    let ours = screen("x30on:administrator");
+    let (before, after) = ours.split_once("<div class=\"hyscribe-grants ").unwrap();
+    let ours = before.to_string() + after.split_once("</div>").unwrap().1;
+    let php = golden("x30on", "plugins.php", "administrator").replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
+    same(&php, &ours, "plugins");
+    let plain = screen("administrator");
+    assert!(!plain.contains("Add Plugin</a>") && !plain.contains("plugins-dependencies"));
+}
+
+/// A plugin entry of the update transient, with its slug and file if given.
+fn entry(slug: Option<&str>, file: Option<&str>) -> String {
+    let field = |name: &str, value: Option<&str>| match value {
+        Some(value) => format!("s:{}:\"{name}\";s:{}:\"{value}\";", name.len(), value.len()),
+        None => String::new(),
+    };
+    let count = usize::from(slug.is_some()) + usize::from(file.is_some());
+    format!("O:8:\"stdClass\":{count}:{{{}{}}}", field("slug", slug), field("plugin", file))
+}
+
+/// The transient with `no_update` and `response` lists.
+fn transient(no_update: &[String], response: &[String]) -> Vec<u8> {
+    let list = |name: &str, entries: &[String]| {
+        let items: String = entries.iter().enumerate().map(|(n, e)| format!("i:{n};{e}")).collect();
+        format!("s:{}:\"{name}\";a:{}:{{{items}}}", name.len(), entries.len())
+    };
+    format!("O:8:\"stdClass\":3:{{s:12:\"last_checked\";i:1;{}{}}}", list("no_update", no_update), list("response", response)).into_bytes()
+}
+
+/// Keyed by slug, a response replacing the same slug in place to upgrade;
+/// entries without a slug left out, and none when nothing is known.
+#[test]
+fn the_counts_follow_the_update_transient() {
+    let a = entry(Some("a"), Some("a/a.php"));
+    let b = entry(Some("b"), Some("b.php"));
+    let listed = known_plugins(Some(&transient(&[a.clone(), entry(None, Some("x.php")), b.clone()], &[]))).unwrap();
+    let empty = "\"search\":[],\"active\":[],\"inactive\":[],\"recently_activated\":[],\"mustuse\":[],\"dropins\":[]";
+    assert_eq!(listed, format!("\"plugins\":{{\"all\":[\"a/a.php\",\"b.php\"],{empty}}},"));
+    let newer = entry(Some("a"), Some("a/a.php"));
+    let updated = known_plugins(Some(&transient(&[a, b], &[newer, entry(Some("c"), None)]))).unwrap();
+    let all = "[\"a/a.php\",\"b.php\"]";
+    assert_eq!(updated, format!("\"plugins\":{{\"all\":{all},{empty},\"upgrade\":[\"a/a.php\"]}},"));
+    assert_eq!(known_plugins(Some(&transient(&[entry(None, Some("x.php"))], &[]))), None);
+    for stored in [None, Some(&b"x"[..]), Some(b"b:0;"), Some(b"a:1:{s:9:\"no_update\";a:0:{}}"), Some(b"O:8:\"stdClass\":1:{s:8:\"response\";i:1;}")] {
+        assert_eq!(known_plugins(stored), None, "{stored:?}");
+    }
+}
+
+/// With installs allowed, the dashboard loads the install scripts as PHP's
+/// does for an administrator.
+#[test]
+fn the_dashboard_loads_the_install_scripts() {
+
+    let canonical = format!("{SITE}/hs-admin/index");
+    let request = request(&canonical, "/hs-admin/index", &BROWSER);
+    let golden = include_str!("../../../hyscribe-http/tests/golden/plugin-install.tsv");
+    let row = golden.lines().find(|line| line.starts_with("x30on\tindex.php\tadministrator\t"));
+    let fields: Vec<&str> = row.unwrap().split('\t').collect();
+    let php = String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap();
+    let scripts = |page: &str| {
+        let from = page.find("<script id=\"plugin-install-js\"").unwrap();
+        let to = page.find("updates.min.js").unwrap();
+        page.get(from..to).unwrap().replace("/wp-admin/", "/hs-admin/")
+    };
+    for (role, installs) in [("x30on:administrator", true), ("administrator", false)] {
+        let ours = crate::dashboard::dashboard(&Role(role), &request).unwrap();
+        assert_eq!(ours.contains("plugin-install-js"), installs, "{role}");
+        if installs {
+            assert_eq!(scripts(&ours), scripts(&php));
+        }
+    }
+}
+
+/// A card offers to install a plugin, to activate an installed one, and
+/// says an active one is active; only an administrator with the switch
+/// sees the screen.
+#[test]
+fn the_cards_follow_what_is_installed() {
+
+    let canonical = format!("{SITE}/hs-admin/plugin-install");
+    let request = request(&canonical, "/hs-admin/plugin-install", &BROWSER);
+    let card = |id: &str, installed: Option<(&str, bool)>| Card {
+        id: id.into(),
+        version: "1.0".into(),
+        sdk: "0.8".into(),
+        installed: installed.map(|(file, active)| (file.into(), active)),
+    };
+    let cards = [card("a", None), card("b", Some(("b/b.php", false))), card("c", Some(("c/c.php", true)))];
+    let args = Args::default();
+    let answer = plugin_install(&Role("x30on:administrator"), &request, &args, Ok(&cards));
+    let Some(Answer::Page(page)) = answer else {
+        panic!("not a page");
+    };
+    for button in [">Install Now</a>", "data-plugin=\"b/b.php\"", "disabled=\"disabled\">Active</button>"] {
+        assert_eq!(page.matches(button).count(), 1, "{button}");
+    }
+    let refused = plugin_install(&Role("administrator"), &request, &args, Ok(&cards));
+    assert!(!matches!(refused, Some(Answer::Page(_))));
+}
+
+/// The arguments PHP's tabs read, and none for any other or an array.
+#[test]
+fn the_arguments_are_read_as_php_reads_them() {
+    let args = Args {
+        tab: "search".into(),
+        term: "a".into(),
+        by: Some("term".into()),
+        paged: Some("2".into()),
+    };
+    assert_eq!(Args::parse("tab=search&s=a&type=term&paged=2"), Some(args));
+    for query in ["tab[]=x", "from=import"] {
+        assert_eq!(Args::parse(query), None, "{query}");
+    }
+}
+
+/// A page holds 36 cards, the next the rest; a page past the last is not
+/// answered.
+#[test]
+fn the_cards_are_paged() {
+    let path = "/hs-admin/plugin-install";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let cards: Vec<Card> = (0..37)
+        .map(|n| Card {
+            id: format!("p{n:02}"),
+            version: "1.0".into(),
+            sdk: "0.8".into(),
+            installed: None,
+        })
+        .collect();
+    let page = |paged: &str| {
+        let args = Args {
+            paged: Some(paged.into()),
+            ..Args::default()
+        };
+        plugin_install(&Role("x30on:administrator"), &request, &args, Ok(&cards))
+    };
+    let Some(Answer::Page(first)) = page("1") else {
+        panic!("not a page");
+    };
+    let Some(Answer::Page(second)) = page("2") else {
+        panic!("not a page");
+    };
+    assert_eq!(first.matches("class=\"plugin-card ").count(), 36);
+    assert!(first.contains("plugin-card-p35\"") && !first.contains("plugin-card-p36\""));
+    assert_eq!(second.matches("class=\"plugin-card ").count(), 1);
+    assert!(second.contains("plugin-card-p36\""));
+    assert!(page("3").is_none());
+}

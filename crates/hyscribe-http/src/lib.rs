@@ -79,6 +79,17 @@ pub use uploads::Uploads;
 
 pub use hyscribe_admin::site_health::Install;
 
+/// What installing plugins from hs-admin reads.
+#[derive(Debug)]
+pub struct BrowserInstall {
+    /// The `hyscribe/` folder, whose `plugins/` the plugins install into.
+    pub home: std::path::PathBuf,
+    /// `EXTENSION_TRUSTED_KEYS`, which may sign an uploaded package.
+    pub trusted: Vec<hyscribe_ext::signature::PublicKey>,
+    /// `EXTENSION_REGISTRY`, the registry plugins are installed from by name.
+    pub registry: Option<String>,
+}
+
 /// Parsers of request input that only the fuzz targets in `fuzz/` call
 /// from outside.
 #[doc(hidden)]
@@ -162,6 +173,9 @@ pub struct Site {
     /// The registry's kept files, `hyscribe/registry/`, and the root keys
     /// they are verified against (ADR 0024).
     registry: Option<Arc<(std::path::PathBuf, Vec<hyscribe_ext::signature::PublicKey>)>>,
+    /// What installing plugins from hs-admin reads, only while
+    /// `EXTENSION_BROWSER_INSTALL` is on.
+    browser_install: Option<Arc<BrowserInstall>>,
     /// The extensions a page view runs, once the site is loaded for it.
     running: Option<extensions::Running>,
     /// The installation as configured, which the admin shows.
@@ -256,6 +270,7 @@ impl Site {
             uploads: None,
             extensions: None,
             registry: None,
+            browser_install: None,
             running: None,
             install: unconfigured(),
             fetch: None,
@@ -314,6 +329,7 @@ impl Site {
             uploads: self.uploads.clone(),
             extensions: self.extensions.clone(),
             registry: self.registry.clone(),
+            browser_install: self.browser_install.clone(),
             running: None,
             install: Arc::clone(&self.install),
             fetch: self.fetch.clone(),
@@ -441,6 +457,15 @@ impl Site {
     ) -> Site {
         Site {
             registry: Some(Arc::new((folder.to_path_buf(), roots))),
+            ..self
+        }
+    }
+
+    /// The site that installs plugins from hs-admin (ADR 0024's 2026-12-09
+    /// amendment) with `install`; none while `EXTENSION_BROWSER_INSTALL` is off.
+    pub fn with_browser_install(self, install: Option<BrowserInstall>) -> Site {
+        Site {
+            browser_install: install.map(Arc::new),
             ..self
         }
     }
@@ -1304,8 +1329,12 @@ async fn page(
         {
             return refused;
         }
-        let max = site.upload_max();
-        let multipart = uploads::takes_upload(&inner)
+        let package = admin::takes_package(&site, &inner);
+        let max = match package {
+            true => site.upload_max().min(hyscribe_ext::hyx::MAX_TOTAL),
+            false => site.upload_max(),
+        };
+        let multipart = (uploads::takes_upload(&inner) || package)
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
         let (form, files) = match multipart {

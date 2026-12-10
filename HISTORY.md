@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-09: Installing plugins from hs-admin
+
+- `EXTENSION_BROWSER_INSTALL` (off by default, read at start only) lets administrators install plugins from Add Plugins: from the kept registry index, or by uploading a `.hyx` with its `.minisig` (ADR 0024 amendment). With it off, nothing changes
+- A package verifies as `hyscribe plugin install` verifies it, through the same code, with no unsigned install. It waits until the administrator confirms it with their password, on a page that shows who signed it and what it asks for. The password check keeps the login limits, and activation still approves the grants
+- Add Plugins, its upload form, its search, the refusals and the result page match PHP's, recorded by `reference/plugin-install/golden.sh`. The differences are named in the ADR amendment and docs/ADMIN.md. Updating and deleting stay on the command line
+
 ## 2026-12-08: v0.2.4
 
 - The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load

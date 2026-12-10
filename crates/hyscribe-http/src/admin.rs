@@ -45,8 +45,8 @@ use hyscribe_auth::caps::{CapPost, CapabilityData, User as Capabilities, roles_w
 use hyscribe_db::{CommentFilter, StatusOrder, StatusQuery, UserFilter};
 use hyscribe_model::{Post, PostQuery, Term, TermOrder, TermQuery, User};
 use hyscribe_phpser::{
-    Key, Value, addslashes, is_empty_string, lookup, parse_str, remove_query_arg, stripslashes,
-    urlencode,
+    Key, Value, addslashes, is_empty_string, json_encode, lookup, parse_str, remove_query_arg,
+    stripslashes, urlencode,
 };
 use hyscribe_render::comment_author_of;
 use hyscribe_render::date::Zone;
@@ -60,12 +60,16 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod compression;
 mod events;
+mod install;
 mod media;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
 mod uploads;
 mod views;
+
+pub(crate) use install::takes_package;
 
 /// Whether `path` is an hs-admin screen: its files have an extension and
 /// are served, or missing, as Apache serves `wp-admin`'s.
@@ -590,6 +594,9 @@ impl Urls for Admin<'_> {
     fn fill(&self, text: &str) -> String {
         self.reads.fill(text)
     }
+    fn can_compress_scripts(&self) -> bool {
+        self.reads.can_compress_scripts()
+    }
 }
 
 impl PageSite for Admin<'_> {
@@ -981,10 +988,13 @@ impl UsersSite for Admin<'_> {
             .reads
             .wait(self.site.db.users_without_role(&key, regex))
     }
-    fn author_url(&self, id: u64) -> String {
+    fn author_url(&self, id: u64) -> Option<String> {
+        if !self.site.author_archives {
+            return None;
+        }
         let id = i64::try_from(id).unwrap_or_default();
         let url = hyscribe_render::permalinks::author_posts_url(&self.reads.reads, id);
-        String::from_utf8_lossy(&url).into_owned()
+        Some(String::from_utf8_lossy(&url).into_owned())
     }
     fn owns_content(&self, id: u64) -> bool {
         self.reads.reads.wait(self.site.db.owns_content(id))
@@ -1124,9 +1134,6 @@ fn env_mode(_file: &std::fs::Metadata) -> EnvFile {
 impl SettingsSite for Admin<'_> {
     fn defined(&self, name: &str) -> bool {
         self.site.defined.contains(&name)
-    }
-    fn random_key(&self) -> String {
-        hyscribe_auth::generate_password(8, false).unwrap_or_default()
     }
 }
 
@@ -1758,6 +1765,7 @@ fn screen(
         // Nobody may update here (the updates are HyScribe's releases;
         // `update_core` is never granted): refused as PHP refuses the menu.
         "/hs-admin/update-core" => Answer::from_page(None),
+        "/hs-admin/plugin-install" => install::screen(admin, query, &request)?,
         // The installed extensions listed.
         "/hs-admin/plugins" => {
             let (installed, stale) = admin.site.installed_plugins(admin.reads.now);
@@ -1778,8 +1786,9 @@ fn screen(
             if !bundled("stylesheet") || !bundled("template") {
                 return None;
             }
+            // An empty tab is the Status tab, as the Info tab links it.
             match tab.as_deref() {
-                None => Answer::from_page(status(admin, &request)),
+                None | Some("") => Answer::from_page(status(admin, &request)),
                 Some("debug") => Answer::from_page(info(admin, &request)),
                 Some(_) => return None,
             }
@@ -1829,8 +1838,7 @@ fn screen(
         }
         "/hs-admin/edit-comments" => {
             let args = comment_args(query)?;
-            // Only posts', pages' and attachments' comments are listed, and
-            // a draft's Preview link is not ported.
+            // Only posts', pages' and attachments' comments are listed.
             let post = args
                 .post
                 .as_deref()
@@ -1838,7 +1846,6 @@ fn screen(
             let listed = post.and_then(|id| PostsSite::post(admin, id.unsigned_abs()));
             if listed.is_some_and(|post| {
                 !["post", "page", "attachment"].contains(&post.post_type.as_str())
-                    || post.status == "draft"
             }) {
                 return None;
             }
@@ -1920,6 +1927,19 @@ fn ajax_save(admin: &Admin, asked: &Asked) -> Response {
         Ok(answer) => saves::ajax_served(admin, asked, answer),
         Err(err) => failed(admin, err),
     }
+}
+
+/// `wp_ajax_generate_password()`, and `wp_ajax_nopriv_generate_password()`
+/// for a visitor: `wp_send_json_success( wp_generate_password( 24 ) )`.
+/// The kernel's random source does not fail in practice; if it did, the
+/// suggestion would be empty.
+fn generated_password() -> Response {
+    let password = hyscribe_auth::generate_password(24, true).unwrap_or_default();
+    let json = object(vec![
+        ("success", Value::Bool(true)),
+        ("data", text(password)),
+    ]);
+    ajax_text(StatusCode::OK, JSON, json_encode(&json).unwrap_or_default())
 }
 
 /// The type of `admin-ajax.php`'s answers but for XML and JSON.
@@ -2089,7 +2109,7 @@ fn ajax_answer(
     let uri = asking.request_uri.as_bytes();
     let id = user.as_ref().map_or(0, |(id, _)| *id);
     let asked = action_request(site, asking, &get, uri, (id, reads.now));
-    let checked = match user {
+    let refusal = match user {
         Some((id, token)) => {
             reads.act_as(id, token);
             let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
@@ -2098,11 +2118,12 @@ fn ajax_answer(
             if let Some(answer) = extension_ajax(site, &asked, true) {
                 return answer;
             }
+            let action = hyscribe_admin::actions::action("admin-ajax", &asked);
             match admin_ajax(Some(&admin), &asked) {
-                Ok(())
-                    if hyscribe_admin::actions::action("admin-ajax", &asked)
-                        == b"destroy-sessions" =>
-                {
+                Ok(()) if action == b"wp-compression-test" => {
+                    return compression::test(&admin, &asked, asking.headers);
+                }
+                Ok(()) if action == b"destroy-sessions" => {
                     let name = |id| {
                         PostsSite::userdata(&admin, id)
                             .unwrap_or_default()
@@ -2113,12 +2134,18 @@ fn ajax_answer(
                         saves::destroy_sessions(sessions, &asked, reads.session_token(), name);
                     return ajax_text(StatusCode::OK, JSON, json);
                 }
+                Ok(())
+                    if hyscribe_admin::actions::action("admin-ajax", &asked)
+                        == b"generate-password" =>
+                {
+                    return generated_password();
+                }
                 Ok(()) => {
                     return media::read(&admin, &asked)
                         .or_else(|| events::read(&admin, &asked))
                         .unwrap_or_else(|| ajax_save(&admin, &asked));
                 }
-                refused => refused,
+                Err(refusal) => refusal,
             }
         }
         None => {
@@ -2130,14 +2157,14 @@ fn ajax_answer(
                     let json = saves::heartbeat::nopriv(reads.now).into_bytes();
                     return ajax_text(StatusCode::OK, JSON, json);
                 }
-                checked => checked,
+                // `admin_ajax(None)` lets through `heartbeat` and
+                // `generate-password` alone.
+                Ok(()) => return generated_password(),
+                Err(refusal) => refusal,
             }
         }
     };
-    checked.map_or_else(
-        |refusal| refused(reads.public(), refusal),
-        |()| not_ported(),
-    )
+    refused(reads.public(), refusal)
 }
 
 fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
@@ -2198,6 +2225,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 let asked = action_request(site, asking, &get, raw_uri.as_bytes(), (id, now));
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
+                let installs = name == "update" && site.browser_install.is_some();
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
@@ -2215,7 +2243,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         let renewed = renewed_cookies(&reads, &names, logged_in, https);
                         return with_cookies(saved, renewed);
                     }
-                    None if post => return not_ported(),
+                    None if post && !installs => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -2231,6 +2259,23 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
+                if let Some(install) = site.browser_install.as_deref().filter(|_| installs) {
+                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                    let request = Request {
+                        canonical: &canonical,
+                        origin: &origin,
+                        uri: &requested,
+                        browser: &browser,
+                    };
+                    let client = std::str::from_utf8(&asking.ip)
+                        .ok()
+                        .and_then(|ip| ip.parse().ok());
+                    let asked = (&asked, post, asking.files);
+                    let answer = install::update(&admin, install, asked, &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
                 let render = |admin: &Admin| {
                     screen(admin, uri.path(), &requested, &url, &origin, &browser)
                         .unwrap_or_else(not_ported)

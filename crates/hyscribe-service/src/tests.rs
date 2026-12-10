@@ -684,9 +684,10 @@ fn start_reports_problems_while_waiting() {
     std::fs::remove_file(paths.log_file()).unwrap();
 
     // The child makes the pid file unreadable and keeps running; start
-    // reports it and does not leave the child behind.
-    let hide_pid = "mkdir -p run && : > run/hyscribe.pid && chmod 000 run/hyscribe.pid \
-                    && echo $$ > child.pid && exec sleep 30";
+    // reports it and does not leave the child behind. The child notes its
+    // pid first: start may stop it as soon as the pid file is unreadable.
+    let hide_pid = "echo $$ > child.pid && mkdir -p run && : > run/hyscribe.pid \
+                    && chmod 000 run/hyscribe.pid && exec sleep 30";
     assert_starts(
         start(&paths, &program("/bin/sh", &["-c", hide_pid]), LONG).unwrap_err(),
         "cannot open ",

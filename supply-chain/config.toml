@@ -334,10 +334,6 @@ criteria = "safe-to-deploy"
 version = "1.0.229"
 criteria = "safe-to-deploy"
 
-[[exemptions.serde_json]]
-version = "1.0.154"
-criteria = "safe-to-deploy"
-
 [[exemptions.serde_path_to_error]]
 version = "0.1.20"
 criteria = "safe-to-deploy"

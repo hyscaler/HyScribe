@@ -2,6 +2,43 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-10: v0.2.5
+
+- The registry release. The hosted registry at `https://registry.hyscribe.org/` is live: an operator sets `EXTENSION_REGISTRY` to it and `HTTP_OUTBOUND=on`, and `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it
+- The registry's key list is signed by one root key compiled into the binary, which also signs the index and the packages (ADR 0024 amendments)
+- Plugin installs from hs-admin's Add Plugins, by upload or from the registry, behind `EXTENSION_BROWSER_INSTALL` (off by default), with the administrator's password to confirm
+- Seen by users: the footer's compression test answered and kept, Site Health's Status tab with an empty tab argument, admin-ajax `generate-password`, a draft's comments listed with the toolbar previewing the draft, links to author archives left out of the Users screens while `AUTHOR_ARCHIVES` is off, Settings, Writing without Post via email, an empty Plugins screen that says how extensions are installed, and a 501 without a body shown as a page that says so
+- lettre 0.11.26, for RUSTSEC-2026-0669 (SMTP command injection through line breaks) and the advisories published with it, and serde 1.0.230 in place of the yanked 1.0.229
+- The eleven ports published with v0.2.4 are in the registry; the README, the roadmap and the operator pages no longer say that no popular plugin is ported
+
+## 2026-12-09: One registry root key
+
+- The hosted registry's key list is signed by one root key, compiled into the binary, instead of two of three (ADR 0024 amendment, OQ-91): a binary with one root accepts that root's signature alone, one with more still needs two distinct roots. The root is the project key `DC51D52E2C325EEB`, held by the signing machine's service. Its cost is accepted: until more roots ship, the root is a single point of loss or theft
+- The online keys the key list names sign the index and the packages
+- The registry is served at `https://registry.hyscribe.org/`; `EXTENSION_REGISTRY` has no default, so operators set it
+- A test that serves a built registry folder over HTTPS and installs every plugin it lists by name checks the registry's documents before they are published
+
+## 2026-12-09: Installing plugins from hs-admin
+
+- `EXTENSION_BROWSER_INSTALL` (off by default, read at start only) lets administrators install plugins from Add Plugins: from the kept registry index, or by uploading a `.hyx` with its `.minisig` (ADR 0024 amendment). With it off, nothing changes
+- A package verifies as `hyscribe plugin install` verifies it, through the same code, with no unsigned install. It waits until the administrator confirms it with their password, on a page that shows who signed it and what it asks for. The password check keeps the login limits, and activation still approves the grants
+- Add Plugins, its upload form, its search, the refusals and the result page match PHP's, recorded by `reference/plugin-install/golden.sh`. The differences are named in the ADR amendment and docs/ADMIN.md. Updating and deleting stay on the command line
+
+## 2026-12-08: v0.2.4
+
+- The plugin API release. HyScribe SDK 0.8 (the `hyscribe:sdk@0.8.0` WIT package): the WordPress basics plugins call most, save actions of posts, terms, comments, meta and options, updates to posts of an extension's own types, user options and date formatting, reads of posts' content, URLs, attachments and widget areas, own capabilities and roles, and admin page load actions; manifests naming SDK 0.1 to 0.7 still load
+- A database account per extension (ADR 0025 amendment, `DB_EXTENSION_USERS`): each active extension with a `[database]` grant runs its statements outside actions as an account of its own, granted its tables alone, where the main database user may make accounts
+- Seen by users: the toolbar on a classic theme's pages, the comment form's hooks and the comment edit links as PHP prints them, the Site Health Ajax checks and the attachment edit lock, `GET /wp/v2/themes` listing every installed theme, a relative `redirect_to` at login, upload names that are not UTF-8, and fragmented, compressed and iPhone MP4 and QuickTime uploads
+- A port renamed for HyScribe may stand in for another plugin's file: `replaces` may name another folder than the id (`<folder>/<file>.php`), and each folder of `/wp-content/plugins/` belongs to one installed plugin
+- Extension packages are published separately, from the HyScribe-Extensions repository. The first signed ones, eleven partial ports of popular plugins on SDK 0.8, were published with v0.2.4 (`HyScribe Extensions for v0.2.4`), signed with the project key `DC51D52E2C325EEB` (ADR 0024), which the operator docs give for `EXTENSION_TRUSTED_KEYS`
+- serde_json 1.0.157 for two security advisories published since v0.2.3 (below)
+- The reference scripts `db.sh` and `look.sh` run on macOS, with BSD sed and BSD tar (issue #21)
+
+## 2026-12-08: serde_json 1.0.157 for two security advisories
+
+- serde_json moves from 1.0.154 to 1.0.157 in every lockfile (the workspace, the fuzz crate and the test extension), for two advisories published after v0.2.3: parsing a `Value` from crafted input could overflow the stack, and deserializing a `RawValue` from a map skipped JSON validation
+- serde_json is now trusted through its publisher, as the other crates of the same publisher already are, in place of its supply chain exemption
+
 ## 2026-12-06: Renamed ports keep the original plugin's file
 
 - A plugin's `replaces` may now name another folder than its id, `<folder>/<file>.php`, so a port renamed for HyScribe (`hyscribe-contact-forms`) still stands in for `contact-form-7/wp-contact-form-7.php` in `active_plugins` (ADR 0022 amendment)

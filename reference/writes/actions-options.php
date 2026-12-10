@@ -171,8 +171,11 @@ return array(
 			);
 		},
 	),
+	// Post via email off, as hs-admin's look turns it off: its mail server
+	// fields are posted and ignored.
 	'admin-options-writing'        => array(
 		'action' => function () use ( $save ) {
+			add_filter( 'enable_post_by_email_configuration', '__return_false' );
 			$save(
 				'writing',
 				array(

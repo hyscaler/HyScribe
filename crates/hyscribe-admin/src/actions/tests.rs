@@ -1149,3 +1149,35 @@ fn community_events_check_their_nonce() {
         );
     }
 }
+
+/// The compression test is for who may manage options: the other roles get
+/// `wp_die( -1 )` before it, as `reference/compression-test/golden.sh`
+/// recorded; its nonce is checked once the test's headers are set.
+#[test]
+fn the_compression_test_is_for_who_manages_options() {
+    let cases = include_str!("../../../../reference/compression-test/cases.list");
+    let golden = include_str!("../../../hyscribe-http/tests/golden/compression-test.tsv");
+    let mut refused = 0;
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
+        let [name, who, query, ..] = case.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{case}");
+        };
+        let row = golden
+            .lines()
+            .find(|row| row.starts_with(&format!("{name}\t")));
+        let f: Vec<&str> = row.unwrap().split('\t').collect();
+        let mut target = "admin-ajax.php?action=wp-compression-test".to_string();
+        if query != "-" {
+            target = format!("{target}&{query}");
+        }
+        match check(&role(who), &target, None, None).unwrap() {
+            Ok(()) => assert_eq!(who, "administrator", "{name}"),
+            Err(refusal) => {
+                assert_eq!(refusal.status.to_string(), f[1], "{name}");
+                assert_eq!(sent(&refusal), hyscribe_testkit::unhex(f[3]), "{name}");
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(refused, 3);
+}

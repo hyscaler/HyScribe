@@ -513,6 +513,7 @@ async fn a_failed_read_is_the_database_error_page() {
         uploads: None,
         extensions: None,
         registry: None,
+        browser_install: None,
         running: None,
         install: crate::unconfigured(),
         fetch: None,

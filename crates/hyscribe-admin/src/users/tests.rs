@@ -268,3 +268,29 @@ fn a_form_sent_back_is_redirected() {
         Answer::Redirect("/hs-admin/users?s=a".into())
     );
 }
+
+/// While author archives are off, no row offers a View link to one: it
+/// would answer 404.
+#[test]
+fn view_links_need_author_archives() {
+    let view = |role: &'static str| {
+        let Answer::Page(page) = users(
+            &Role(role),
+            &UserArgs::default(),
+            &crate::tests::request(
+                &format!("{SITE}/hs-admin/users"),
+                "/hs-admin/users",
+                &crate::admin_bar::Browser::default(),
+            ),
+        ) else {
+            panic!("no page");
+        };
+        page
+    };
+    let shown = view("administrator");
+    assert!(shown.contains(&format!(
+        "<a href=\"{SITE}/?author=1\" aria-label=\"View posts by admin\">View</a>"
+    )));
+    let hidden = view("noarchives:administrator");
+    assert!(!hidden.contains(">View</a>") && hidden.contains(">Edit</a>"));
+}

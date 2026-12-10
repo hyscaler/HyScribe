@@ -9,9 +9,8 @@ use std::path::Path;
 
 use hyscribe_ext::installed::read_at_most;
 use hyscribe_ext::origin::Signer;
-use hyscribe_ext::signature::{self, MAX_BYTES, PublicKey, Signature};
-use hyscribe_registry::keys::package_key;
-use hyscribe_registry::{kept, revoke};
+use hyscribe_ext::signature::{MAX_BYTES, PublicKey};
+use hyscribe_registry::local;
 
 /// The clock, in unix seconds.
 pub(crate) fn now() -> u64 {
@@ -51,16 +50,12 @@ pub(crate) fn vouched(
         }
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    let signature = Signature::parse(&file).map_err(|e| format!("{}: {e}", path.display()))?;
     let trusted = trusted_keys(home, env)?;
-    let (signer, key) = match trusted
-        .into_iter()
-        .find(|key| key.id() == signature.key_id())
-    {
-        Some(key) => (Signer::Trusted, key),
-        None => (Signer::Signed, registry_key(home, &signature, now)?),
-    };
-    signature::vouch(bytes, &key, &file)?;
+    let vouched = local::vouched(home, (&trusted, &roots()), (bytes, &file), now);
+    let (signer, key, _) = vouched.map_err(|e| match e.strip_prefix("signature: ") {
+        Some(e) => format!("{}: {e}", path.display()),
+        None => e,
+    })?;
     Ok((signer, key, file))
 }
 
@@ -68,24 +63,7 @@ pub(crate) fn vouched(
 fn trusted_keys(home: &Path, env: &HashMap<String, String>) -> Result<Vec<PublicKey>, String> {
     let config = hyscribe_config::load(home, env).map_err(|e| e.to_string())?;
     let listed = config.map(|config| config.extension_trusted_keys);
-    let keys = listed.unwrap_or_default().into_iter().map(|key| {
-        PublicKey::parse(&key)
-            .ok_or_else(|| format!("EXTENSION_TRUSTED_KEYS: {key} is not a minisign public key"))
-    });
-    keys.collect()
-}
-
-/// The registry key that signed `signature`, by the kept key list, allowed
-/// to sign packages when it says it signed; a version the kept index
-/// revokes is refused.
-fn registry_key(home: &Path, signature: &Signature, now: u64) -> Result<PublicKey, String> {
-    let folder = home.join("registry");
-    let keys = kept::keys(&folder, &roots(), now)?.ok_or(
-        "no key list is kept in registry/ to check its signature against: copy the registry's v1/keys.json and its signatures there",
-    )?;
-    let index = kept::index(&folder, &keys, now)?;
-    revoke::revoke(&home.join("plugins"), &keys, index.as_ref(), now)?;
-    package_key(&keys, index.as_ref(), signature)
+    local::trusted(&listed.unwrap_or_default())
 }
 
 /// How the install tells who signed the package.

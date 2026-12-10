@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `hyscribe plugin install <name>[@<version>]` and `hyscribe plugin update`
-//! (ADR 0024): the hosted registry at `EXTENSION_REGISTRY`, fetched from
+//! (ADR 0024): the hosted registry at `EXTENSION_REGISTRY` (the project's unless set,
+//! off with `off`), fetched from
 //! whatever `HTTP_OUTBOUND` says, as the operator asked for it.
 
 use std::collections::HashMap;
@@ -36,7 +37,7 @@ pub(crate) fn command(
     allow: Allow,
 ) -> Result<Reply, String> {
     let base = configured(home, env)?.extension_registry.ok_or(
-        "EXTENSION_REGISTRY is not set: the hosted registry has no address yet, so set it to a registry's https: URL",
+        "EXTENSION_REGISTRY is off: remove it to use the project's registry, or set it to a registry's https: URL",
     )?;
     let remote = Remote::new(client, &base)?;
     let roots = signed::roots();

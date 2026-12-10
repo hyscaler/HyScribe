@@ -67,7 +67,7 @@ fn defaults_are_safe() {
             request_time_limit: 30,
             rss_allowed_hosts: Vec::new(),
             extension_trusted_keys: Vec::new(),
-            extension_registry: None,
+            extension_registry: Some(DEFAULT_REGISTRY.to_string()),
             extension_update_check: false,
             extension_users: ExtensionUsers::Auto,
             embed_allowed: EmbedAllowed {
@@ -929,4 +929,33 @@ fn a_registry_url_ends_in_one_slash() {
     let given = |url| super::registry(url).unwrap();
     assert_eq!(given("https://r.example/v/"), "https://r.example/v/");
     assert_eq!(given("https://r.example"), "https://r.example/");
+}
+
+/// Unset, `EXTENSION_REGISTRY` is the project's registry; `off` turns the
+/// registry off; a base ending in the API folder `v1/` loses it.
+#[test]
+fn the_registry_defaults_to_the_projects_and_can_be_turned_off() {
+    let registry = |extra: &[(&str, &str)]| {
+        let config = from_map(&with(extra)).unwrap();
+        config.extension_registry
+    };
+    assert_eq!(
+        registry(&[]).as_deref(),
+        Some("https://registry.hyscribe.org/")
+    );
+    assert_eq!(registry(&[("EXTENSION_REGISTRY", "off")]), None);
+    assert_eq!(registry(&[("EXTENSION_REGISTRY", "OFF")]), None);
+    for base in [
+        "https://registry.hyscribe.org/v1/",
+        "https://registry.hyscribe.org/v1",
+    ] {
+        let given = registry(&[("EXTENSION_REGISTRY", base)]);
+        assert_eq!(given.as_deref(), Some("https://registry.hyscribe.org/"));
+    }
+    let nested = registry(&[("EXTENSION_REGISTRY", "https://a.test/x/v1/")]);
+    assert_eq!(nested.as_deref(), Some("https://a.test/x/"));
+    let host = registry(&[("EXTENSION_REGISTRY", "https://v1/")]);
+    assert_eq!(host.as_deref(), Some("https://v1/"));
+    let kept = registry(&[("EXTENSION_REGISTRY", "https://a.test/v10/")]);
+    assert_eq!(kept.as_deref(), Some("https://a.test/v10/"));
 }

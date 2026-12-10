@@ -59,8 +59,14 @@ fn the_configuration_decides_whether_the_registry_is_checked() {
     assert_eq!(line(&[registry, outbound]), (None, None));
     let off = |why: &str| Some(format!("update check: off, since {why}"));
     assert_eq!(line(&[on, registry]), (off("HTTP_OUTBOUND is off"), None));
-    let unset = off("EXTENSION_REGISTRY is not set");
-    assert_eq!(line(&[on, outbound]), (unset, None));
+    let unset = off("EXTENSION_REGISTRY is off");
+    assert_eq!(
+        line(&[on, outbound, ("EXTENSION_REGISTRY", "off")]),
+        (unset, None)
+    );
+    // Unset, it is the project's registry.
+    let project = line(&[on, outbound]).1.unwrap().0;
+    assert_eq!(project, "https://registry.hyscribe.org/");
     let every = Some("update check: every 12 hours from https://pages.test/".to_string());
     let checked = Some(("https://pages.test/".to_string(), home.to_path_buf()));
     assert_eq!(line(&[on, outbound, registry]), (every, checked));
@@ -102,7 +108,7 @@ async fn the_task_checks_at_once_until_stopped() {
     let logged = String::from_utf8(out.out).unwrap();
     assert_eq!(
         logged,
-        "update check: Every plugin from the registry is up to date.\n"
+        "update check: No plugin installed from the registry.\n"
     );
     let state = std::fs::read_to_string(home.path().join("registry/state")).unwrap();
     assert_eq!(state, "keys 1\nindex 1\n");

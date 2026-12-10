@@ -715,6 +715,15 @@ fn start_reports_what_stops_it_serving() {
     };
     let home = tempfile::tempdir().unwrap();
     let output = start(&[("DB_PORT", "1")], home.path());
+    // A key to install from the browser with is read before the database.
+    let keys = [
+        ("EXTENSION_BROWSER_INSTALL", "on"),
+        ("EXTENSION_TRUSTED_KEYS", "RWQx"),
+        ("DB_PORT", "1"),
+    ];
+    let refused = start(&keys, home.path()).err;
+    let unread = "error: EXTENSION_TRUSTED_KEYS: RWQx is not a minisign public key";
+    assert!(refused.starts_with(unread), "{refused}");
     assert!(
         output
             .err
@@ -2430,3 +2439,38 @@ fn plugin_delete_drops_the_account() {
 }
 
 mod cache;
+
+/// Browser installs read the trusted keys and the registry only with the
+/// switch on, and a key that does not read stops the start.
+#[test]
+fn browser_installs_follow_the_switch() {
+    use hyscribe_testkit::minisign::Key;
+
+    let home = Path::new("/srv/hyscribe");
+    let config = |switch: &str, keys: &str| {
+        let values = [
+            ("DB_NAME", "x"),
+            ("DB_USER", "x"),
+            ("EXTENSION_BROWSER_INSTALL", switch),
+            ("EXTENSION_TRUSTED_KEYS", keys),
+            ("EXTENSION_REGISTRY", "https://pages.test/"),
+        ];
+        let values = values.map(|(k, v)| (k.to_string(), v.to_string()));
+        hyscribe_config::from_map(&values.into()).unwrap()
+    };
+    assert!(
+        browser_install(&config("off", "RWQx"), home)
+            .unwrap()
+            .is_none()
+    );
+    let on = browser_install(&config("on", &Key(7).public()), home)
+        .unwrap()
+        .unwrap();
+    assert_eq!(on.home, home);
+    assert_eq!(
+        on.trusted.iter().map(|key| key.id()).collect::<Vec<_>>(),
+        [Key(7).id()]
+    );
+    assert_eq!(on.registry.as_deref(), Some("https://pages.test/"));
+    assert!(browser_install(&config("on", "RWQx"), home).is_err());
+}

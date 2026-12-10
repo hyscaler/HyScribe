@@ -641,6 +641,22 @@ fn trusted_proxies(config: &Config) -> Option<Vec<hyscribe_config::proxies::Cidr
     }
 }
 
+/// What installing plugins from hs-admin reads with
+/// `EXTENSION_BROWSER_INSTALL=on`, the plugins of the installation `home`.
+fn browser_install(
+    config: &Config,
+    home: &Path,
+) -> Result<Option<hyscribe_http::BrowserInstall>, String> {
+    if !config.constants.browser_install {
+        return Ok(None);
+    }
+    Ok(Some(hyscribe_http::BrowserInstall {
+        home: home.to_path_buf(),
+        trusted: hyscribe_registry::local::trusted(&config.extension_trusted_keys)?,
+        registry: config.extension_registry.clone(),
+    }))
+}
+
 fn install(config: &Config, binary: &Path) -> hyscribe_http::Install {
     hyscribe_http::Install {
         binary: binary.display().to_string(),
@@ -705,6 +721,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 },
             };
             object_cache(&config, home, true);
+            let browser = browser_install(&config, home)?;
             let db = hyscribe_db::Db::connect(&config.database)
                 .await
                 .map_err(|err| format!("cannot connect to the database: {err}"))?;
@@ -731,6 +748,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                     .with_install(install(&config, &site.server.0))
                     .with_extensions(&home.join("plugins"), &home.join("themes"))
                     .with_registry(&home.join("registry"), signed::roots())
+                    .with_browser_install(browser)
                     .with_writer(writer);
             let (site, unmade) = site.with_accounts(accounts).await;
             let _ = write!(out, "{unmade}");

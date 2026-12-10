@@ -966,6 +966,10 @@ fn dashboard_assets(
         scripts.push("site-health");
     }
     scripts.push("dashboard");
+    if site.can("install_plugins") {
+        scripts.extend(["plugin-install", "updates"]);
+        script_data.push(("updates", crate::appearance::updates_settings(site, None)));
+    }
     if site.can("upload_files") {
         scripts.push("media-upload");
     }

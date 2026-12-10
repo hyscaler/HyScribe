@@ -11,7 +11,7 @@ use hyscribe_render::theme::Theme;
 
 use super::form::{self, Editing};
 use super::settings;
-use crate::admin_bar::BarSite;
+use crate::admin_bar::{BarSite, BarView};
 use crate::assets::{Assets, Urls};
 use crate::menu::Screen;
 use crate::page::{Extras, Page, Request, admin_page_with};
@@ -341,9 +341,7 @@ pub fn editor_page(
         content: &content,
         canonical: request.canonical,
         origin: request.origin,
-        view: view
-            .as_ref()
-            .map(|(label, url)| (label.as_str(), url.as_str())),
+        view: view.as_ref().map(|(label, url)| BarView::view(label, url)),
     };
     admin_page_with(site, &page, request.browser, &extras)
 }

@@ -8,8 +8,30 @@
 // (DISALLOW_FILE_MODS) and no unfiltered HTML, unless the
 // hyscribe_unfiltered_html cookie asks for an owner's .env that allows it.
 // It writes nothing, and offers no WordPress update, which hs-admin does not
-// show.
-define( 'DISALLOW_FILE_MODS', true );
+// show. A variant named x30... is an owner's .env with
+// EXTENSION_BROWSER_INSTALL=on: plugins may be installed and uploaded, and
+// every other change of files is refused as hs-admin refuses it.
+if ( 0 === strpos( $_COOKIE['hyscribe_variant'] ?? '', 'x30' ) ) {
+	add_filter(
+		'file_mod_allowed',
+		function ( $allowed, $context ) {
+			return 'capability_update_core' === $context;
+		},
+		10,
+		2
+	);
+	add_filter(
+		'map_meta_cap',
+		function ( $caps, $cap ) {
+			$mods = array( 'edit_files', 'edit_plugins', 'edit_themes', 'update_plugins', 'delete_plugins', 'update_themes', 'delete_themes', 'install_themes', 'upload_themes', 'update_core', 'update_php', 'install_languages', 'update_languages' );
+			return in_array( $cap, $mods, true ) ? array( 'do_not_allow' ) : $caps;
+		},
+		10,
+		2
+	);
+} else {
+	define( 'DISALLOW_FILE_MODS', true );
+}
 if ( ! isset( $_COOKIE['hyscribe_unfiltered_html'] ) ) {
 	define( 'DISALLOW_UNFILTERED_HTML', true );
 }

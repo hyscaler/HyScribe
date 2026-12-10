@@ -79,6 +79,17 @@ pub use uploads::Uploads;
 
 pub use hyscribe_admin::site_health::Install;
 
+/// What installing plugins from hs-admin reads.
+#[derive(Debug)]
+pub struct BrowserInstall {
+    /// The `hyscribe/` folder, whose `plugins/` the plugins install into.
+    pub home: std::path::PathBuf,
+    /// `EXTENSION_TRUSTED_KEYS`, which may sign an uploaded package.
+    pub trusted: Vec<hyscribe_ext::signature::PublicKey>,
+    /// `EXTENSION_REGISTRY`, the registry plugins are installed from by name.
+    pub registry: Option<String>,
+}
+
 /// Parsers of request input that only the fuzz targets in `fuzz/` call
 /// from outside.
 #[doc(hidden)]
@@ -162,6 +173,9 @@ pub struct Site {
     /// The registry's kept files, `hyscribe/registry/`, and the root keys
     /// they are verified against (ADR 0024).
     registry: Option<Arc<(std::path::PathBuf, Vec<hyscribe_ext::signature::PublicKey>)>>,
+    /// What installing plugins from hs-admin reads, only while
+    /// `EXTENSION_BROWSER_INSTALL` is on.
+    browser_install: Option<Arc<BrowserInstall>>,
     /// The extensions a page view runs, once the site is loaded for it.
     running: Option<extensions::Running>,
     /// The installation as configured, which the admin shows.
@@ -256,6 +270,7 @@ impl Site {
             uploads: None,
             extensions: None,
             registry: None,
+            browser_install: None,
             running: None,
             install: unconfigured(),
             fetch: None,
@@ -314,6 +329,7 @@ impl Site {
             uploads: self.uploads.clone(),
             extensions: self.extensions.clone(),
             registry: self.registry.clone(),
+            browser_install: self.browser_install.clone(),
             running: None,
             install: Arc::clone(&self.install),
             fetch: self.fetch.clone(),
@@ -441,6 +457,15 @@ impl Site {
     ) -> Site {
         Site {
             registry: Some(Arc::new((folder.to_path_buf(), roots))),
+            ..self
+        }
+    }
+
+    /// The site that installs plugins from hs-admin (ADR 0024's 2026-12-09
+    /// amendment) with `install`; none while `EXTENSION_BROWSER_INSTALL` is off.
+    pub fn with_browser_install(self, install: Option<BrowserInstall>) -> Site {
+        Site {
+            browser_install: install.map(Arc::new),
             ..self
         }
     }
@@ -827,7 +852,60 @@ fn layered(
         ))
         .layer(axum::middleware::from_fn_with_state(statics, files::fast))
         .layer(axum::middleware::from_fn(request_line_limit))
+        .layer(axum::middleware::from_fn(not_handled))
         .layer(axum::middleware::map_response(security_headers))
+}
+
+/// The title of the page a `501` without a body gets.
+const NOT_HANDLED_TITLE: &str = "Not handled by HyScribe";
+
+/// Its message, HTML.
+const NOT_HANDLED: &str = "<p>HyScribe does not handle this request yet, so it changed nothing.</p><p>PHP WordPress handles it over the same database. See <a href=\"https://github.com/hyscaler/HyScribe/blob/main/docs/operators/not-supported.md\">what HyScribe does not support yet</a>.</p>";
+
+/// A `501` with nothing to say, the answer to what HyScribe does not
+/// handle yet, as a page in `wp_die()`'s look that says so, never cached
+/// (`nocache_headers()`): a browser shows it, where it saves an empty
+/// answer of no type as a file. A `501` with a body or a type of its own,
+/// or one a script asked for ([`for_scripts`]), is left as it is.
+async fn not_handled(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::body::HttpBody;
+    let scripts = for_scripts(request.uri());
+    let mut response = next.run(request).await;
+    // `application/octet-stream` is what axum gives bytes of no type.
+    let untyped = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_none_or(|kind| kind == "application/octet-stream");
+    let bare = response.body().size_hint().exact() == Some(0) && untyped;
+    if scripts || response.status() != StatusCode::NOT_IMPLEMENTED || !bare {
+        return response;
+    }
+    let page = hyscribe_admin::die::page_with_back_link(false, NOT_HANDLED_TITLE, NOT_HANDLED);
+    let headers = response.headers_mut();
+    headers.remove(header::CONTENT_LENGTH);
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=UTF-8"),
+    );
+    *response.body_mut() = axum::body::Body::from(page);
+    uncached(response, true)
+}
+
+/// Whether `uri` is one a script reads, not a page a browser shows: the
+/// REST API (`/wp-json/` or `?rest_route=`), `admin-ajax.php`,
+/// `async-upload.php`, XML-RPC and `wp-cron.php`.
+fn for_scripts(uri: &Uri) -> bool {
+    let path = uri.path();
+    let file = path.rsplit('/').next().unwrap_or_default();
+    let file = file.trim_end_matches(".php");
+    let rest_route = uri.query().is_some_and(|query| {
+        hyscribe_phpser::parse_str(query.as_bytes())
+            .get_str("rest_route")
+            .is_some()
+    });
+    rest_route
+        || path.split('/').any(|part| part == "wp-json")
+        || matches!(file, "admin-ajax" | "async-upload" | "xmlrpc" | "wp-cron")
 }
 
 /// What an upload's form may add to its file.
@@ -1251,8 +1329,12 @@ async fn page(
         {
             return refused;
         }
-        let max = site.upload_max();
-        let multipart = uploads::takes_upload(&inner)
+        let package = admin::takes_package(&site, &inner);
+        let max = match package {
+            true => site.upload_max().min(hyscribe_ext::hyx::MAX_TOTAL),
+            false => site.upload_max(),
+        };
+        let multipart = (uploads::takes_upload(&inner) || package)
             .then(|| uploads::form(&headers, &body, max))
             .flatten();
         let (form, files) = match multipart {

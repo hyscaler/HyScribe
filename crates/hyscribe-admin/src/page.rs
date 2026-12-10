@@ -14,7 +14,7 @@ use hyscribe_render::kses::wp_kses_post;
 use hyscribe_render::post::sanitize_html_class;
 use hyscribe_render::theme::Theme;
 
-use crate::admin_bar::{BarSite, Browser, admin_bar};
+use crate::admin_bar::{BarSite, BarView, Browser, admin_bar};
 use crate::assets::{Assets, Urls, cookie_path, site_icon_tags};
 use crate::look::{bar_style, editor_icon_style, mark_icon, porting_mailto, welcome_style};
 use crate::menu::{Look, Screen, admin_menu, clean_links, commands};
@@ -197,8 +197,8 @@ pub struct Page<'a> {
     pub canonical: &'a str,
     /// The scheme and host of the request.
     pub origin: &'a str,
-    /// The admin bar's View link to what the screen is about: label and URL.
-    pub view: Option<(&'a str, &'a str)>,
+    /// The admin bar's View link to what the screen is about.
+    pub view: Option<BarView<'a>>,
 }
 
 /// The request a screen answers.
@@ -524,13 +524,16 @@ fn enqueue(
     for style in page.styles {
         assets.enqueue_style(style);
     }
+    let checked = auth_checked(page);
     for style in [
         "colors",
         "wp-auth-check",
         "wp-commands",
         "wp-view-transitions-admin",
     ] {
-        assets.enqueue_style(style);
+        if checked || style != "wp-auth-check" {
+            assets.enqueue_style(style);
+        }
     }
     // The extensions' callbacks run after those of `default-filters.php`
     // and before those of `admin-filters.php`, which load after them.
@@ -549,7 +552,9 @@ fn enqueue(
         "wp-commands",
         "wp-core-commands",
     ] {
-        assets.enqueue_script(script);
+        if checked || script != "wp-auth-check" {
+            assets.enqueue_script(script);
+        }
     }
     site.extension_assets(assets, false);
     let list = |entries: Vec<String>| {
@@ -712,6 +717,11 @@ fn head(site: &dyn PageSite, page: &Page) -> Vec<u8> {
 }
 
 /// `$hook_suffix`: an extension's page's hook, else the screen's file.
+/// Whether `wp_auth_check_load()` loads the login check: not on `update.php`.
+fn auth_checked(page: &Page) -> bool {
+    page.id != "update"
+}
+
 fn hook_suffix<'a>(page: &Page<'a>) -> &'a str {
     match page.screen.plugin_page {
         Some(_) => page.id,
@@ -925,8 +935,10 @@ fn footer(site: &dyn PageSite, (page, extras): (&Page, &Extras), assets: &mut As
             "%login%",
             &String::from_utf8_lossy(&esc_url(login.as_bytes())),
         );
-    out.push_str(&check);
-    out.push('\t');
+    if auth_checked(page) {
+        out.push_str(&check);
+        out.push('\t');
+    }
     let siteurl = urls.site_url();
     for script in page.late_scripts {
         assets.enqueue_script(script);

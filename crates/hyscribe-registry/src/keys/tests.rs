@@ -75,6 +75,38 @@ fn verifies_two_of_three_roots() {
 }
 
 #[test]
+fn one_root_signs_alone() {
+    let text = list(4, &[]);
+    let one = [PublicKey::parse(&Key(1).public()).unwrap()];
+    let verify = |signatures: &[Vec<u8>]| KeyList::verify(text.as_bytes(), signatures, &one, NOW);
+    assert_eq!(verify(&signed(&text, &[1])).unwrap().serial, 4);
+    assert!(verify(&signed(&text, &[2, 1, 3])).is_ok());
+    let alone = "keys.json is not signed by the root key";
+    assert_eq!(
+        verify(&signed(&text, &[2, 3])).unwrap_err(),
+        alone,
+        "unknown roots"
+    );
+    assert_eq!(
+        verify(&signed(&text, &[10])).unwrap_err(),
+        alone,
+        "an online key"
+    );
+    assert_eq!(verify(&[]).unwrap_err(), alone);
+    let other = sign_keys(&text, 5, EXPIRES, &[&Key(1)]);
+    let other: Vec<Vec<u8>> = other.into_iter().map(String::into_bytes).collect();
+    assert_eq!(
+        verify(&other).unwrap_err(),
+        alone,
+        "another serial's comment"
+    );
+    let twice = [one[0].clone(), one[0].clone()];
+    let refused = KeyList::verify(text.as_bytes(), &signed(&text, &[1, 1]), &twice, NOW);
+    let two = "keys.json is not signed by two of the root keys";
+    assert_eq!(refused.unwrap_err(), two, "a root listed twice counts once");
+}
+
+#[test]
 fn refuses_an_expired_or_unreadable_list() {
     let text = list(4, &[]);
     let signatures = signed(&text, &[1, 2]);

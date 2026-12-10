@@ -200,12 +200,7 @@ impl One<'_> {
         allow: Allow,
         update: bool,
     ) -> Result<String, String> {
-        let entry = self
-            .index
-            .extension(name)
-            .filter(|e| e.kind == Kind::Plugin);
-        let entry = entry.ok_or_else(|| format!("{name} is not a plugin in the registry"))?;
-        let versions = self.remote.versions(entry).await?;
+        let versions = self.versions(name).await?;
         let chosen = choose(&versions, self.index, asked)?;
         let plugins = self.site.plugins();
         let installed = installed::list(&plugins);
@@ -223,6 +218,50 @@ impl One<'_> {
             }
             older(&versions, plugin, chosen, allow)?;
         }
+        let fetched = self
+            .fetch(name, &versions, chosen, installed.as_ref(), allow)
+            .await?;
+        let Fetched {
+            bytes,
+            file,
+            key,
+            manifest,
+            ..
+        } = &fetched;
+        let vouch = Vouch::Signed(Signer::Registry, key, file);
+        let packages = self.site.home.join("packages");
+        installed::install((&plugins, &packages), bytes, vouch)?;
+        Ok(format!(
+            "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}. It asks for: {}. Its page: {}. It runs once activated from the Plugins screen.\n",
+            manifest.name,
+            manifest.version,
+            key.id(),
+            manifest.replaces.as_deref().unwrap_or_default(),
+            asks(manifest, None).join("; "),
+            fetched.page
+        ))
+    }
+
+    /// The version document of the plugin `name` in the index.
+    async fn versions(&self, name: &str) -> Result<Versions, String> {
+        let entry = self
+            .index
+            .extension(name)
+            .filter(|e| e.kind == Kind::Plugin);
+        let entry = entry.ok_or_else(|| format!("{name} is not a plugin in the registry"))?;
+        self.remote.versions(entry).await
+    }
+
+    /// `chosen`'s package, downloaded and verified against the key list, its
+    /// version document and, unless allowed otherwise, the approved grants.
+    async fn fetch(
+        &self,
+        name: &str,
+        versions: &Versions,
+        chosen: &Version,
+        installed: Option<&Installed>,
+        allow: Allow,
+    ) -> Result<Fetched, String> {
         let packages = self.site.home.join("packages");
         let (bytes, file) = self.remote.package(name, chosen, &packages).await?;
         let read = Signature::parse(&file).map_err(|e| format!("its signature: {e}"))?;
@@ -242,7 +281,7 @@ impl One<'_> {
                 chosen.version
             ));
         }
-        let approved = installed.as_ref().and_then(installed::approval);
+        let approved = installed.and_then(installed::approval);
         let changed = approved.as_ref().filter(|approved| {
             (&approved.grants, approved.limits) != (&manifest.grants, manifest.limits)
         });
@@ -258,18 +297,46 @@ impl One<'_> {
                 chosen.version
             ));
         }
-        let vouch = Vouch::Signed(Signer::Registry, &key, &file);
-        installed::install((&plugins, &packages), &bytes, vouch)?;
-        Ok(format!(
-            "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}. It asks for: {}. Its page: {}. It runs once activated from the Plugins screen.\n",
-            manifest.name,
-            manifest.version,
-            key.id(),
-            manifest.replaces.as_deref().unwrap_or_default(),
-            asks(&manifest, None).join("; "),
-            self.remote.url(&chosen.page)
-        ))
+        Ok(Fetched {
+            bytes,
+            file,
+            key,
+            manifest,
+            page: self.remote.url(&chosen.page),
+        })
     }
+}
+
+/// A package downloaded from the registry and verified, not yet installed.
+pub(crate) struct Fetched {
+    pub(crate) bytes: Vec<u8>,
+    /// Its signature file.
+    pub(crate) file: Vec<u8>,
+    /// The registry key that signed it.
+    pub(crate) key: PublicKey,
+    pub(crate) manifest: Manifest,
+    /// Its page on the registry's site.
+    pub(crate) page: String,
+}
+
+/// `hyscribe plugin install <name>`'s checks, short of installing: what
+/// hs-admin shows before it installs.
+pub(crate) async fn fetched(
+    remote: &Remote<'_>,
+    site: &Site<'_>,
+    name: &str,
+) -> Result<Fetched, String> {
+    let (keys, index, _) = refresh(remote, site).await?;
+    let one = One {
+        remote,
+        site,
+        keys: &keys,
+        index: &index,
+    };
+    let versions = one.versions(name).await?;
+    let chosen = choose(&versions, &index, None)?;
+    one.fetch(name, &versions, chosen, None, Allow::default())
+        .await
 }
 
 /// Whether the plugin's `origin.txt` marks it revoked.
@@ -345,7 +412,7 @@ fn choose<'v>(
 
 /// What `manifest` asks for, as lines; beside `approved`, only what is new
 /// to it, and its limits only when they differ.
-fn asks(manifest: &Manifest, approved: Option<&Manifest>) -> Vec<String> {
+pub(crate) fn asks(manifest: &Manifest, approved: Option<&Manifest>) -> Vec<String> {
     let before = approved.map(listed).unwrap_or_default();
     let mut lines: Vec<String> = listed(manifest)
         .into_iter()

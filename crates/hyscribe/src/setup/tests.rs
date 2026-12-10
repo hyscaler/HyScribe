@@ -177,6 +177,7 @@ fn an_existing_site_is_copied() {
             allow_unfiltered_uploads: true,
             empty_trash_days: 7,
             media_trash: true,
+            browser_install: false,
         }
     );
     let salts: Vec<_> = SALT_KEYS

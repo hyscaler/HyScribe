@@ -61,7 +61,6 @@ record() {
     $p = preg_replace( "/\"time\":\"[0-9]+\"/", "\"time\":\"%time%\"", $p );
     $p = preg_replace( "/data-pw=\"[^\"]+\"/", "data-pw=\"%password%\"", $p );
     $p = preg_replace( "/(name=\"pagegen_timestamp\" value=\")[^\"]*/", "\\1%pagegen%", $p );
-    $p = preg_replace( "/<kbd>[A-Za-z0-9]{8}<\/kbd>/", "<kbd>%password%</kbd>", $p );
     $p = str_replace( "/" . gmdate( "Y/m/d" ) . "/", "/%ymd%/", $p );
     $p = str_replace( "/" . gmdate( "Y/m" ) . "/", "/%ym%/", $p );
     echo bin2hex( $p );' "$TMP" "$NONCES")

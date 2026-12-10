@@ -26,6 +26,9 @@ pub trait Urls {
     fn admin_url(&self, path: &str) -> String;
     /// The registry's placeholders filled in for this request.
     fn fill(&self, text: &str) -> String;
+    /// `get_site_option( 'can_compress_scripts' )` is truthy, which
+    /// `script_concat_settings()` makes the loaders' `c=1`.
+    fn can_compress_scripts(&self) -> bool;
 }
 
 /// `preg_replace( '|https?://[^/]+|i', '', $url . '/' )`: a URL's path, for
@@ -1027,6 +1030,8 @@ impl Dependencies {
             .trim_matches(|c| c == ',' || c == ' ')
             .to_string();
         if !concat.is_empty() {
+            // `$zip`: `$compress_scripts` or `$compress_css`.
+            let zip = u8::from(urls.can_compress_scripts());
             let chunks: String = concat
                 .as_bytes()
                 .chunks(128)
@@ -1047,14 +1052,14 @@ impl Dependencies {
                     out.extend(tag(b"script", &[], Some(text.as_bytes())));
                 }
                 let src = format!(
-                    "{}?c=0{chunks}&ver={}",
+                    "{}?c={zip}{chunks}&ver={}",
                     urls.admin_url("load-scripts.php"),
                     VERSION.trim()
                 );
                 out.extend(tag(b"script", &[(b"src", Some(src.as_bytes()))], None));
             } else {
                 let href = format!(
-                    "{}?c=0&dir=ltr{chunks}&ver={}",
+                    "{}?c={zip}&dir=ltr{chunks}&ver={}",
                     urls.admin_url("load-styles.php"),
                     VERSION.trim()
                 );

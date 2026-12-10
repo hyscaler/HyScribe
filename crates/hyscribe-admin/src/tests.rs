@@ -52,6 +52,8 @@ pub struct Oracle {
     pub icon: Option<&'static str>,
     /// Names and arguments of the login hooks the screen fired, in order.
     pub fired: std::cell::RefCell<Vec<String>>,
+    /// `can_compress_scripts` is 1.
+    pub compress: bool,
 }
 
 impl Urls for Oracle {
@@ -68,6 +70,9 @@ impl Urls for Oracle {
             .replace("\"%admin_path%", "\"/wp-admin/")
             .replace("%site_url%", SITE)
             .replace("%user_id%", "0")
+    }
+    fn can_compress_scripts(&self) -> bool {
+        self.compress
     }
 }
 
@@ -470,6 +475,7 @@ impl Role {
             ("x13recent", "recently_activated") => {
                 b"a:2:{s:31:\"hyscribe-test/hyscribe-test.php\";i:4102444800;s:11:\"old/old.php\";i:1000000000;}"
             }
+            ("x30on", "_site_transient_update_plugins") => crate::plugin_install::tests::KNOWN,
             ("o36one", "active_plugins") => b"a:1:{i:0;s:19:\"missing/missing.php\";}",
             ("o36two", "active_plugins") => b"a:2:{i:0;s:11:\"one/one.php\";i:1;s:7:\"two.php\";}",
             ("o36path", "active_plugins") => b"a:1:{i:0;s:11:\"../evil.php\";}",
@@ -520,10 +526,6 @@ impl Role {
             ("s1writing", "use_smilies" | "use_balanceTags" | "link_manager_enabled") => b"1",
             ("s1writing", "default_category") => b"99",
             ("s1writing", "default_post_format") => b"aside",
-            ("s1writing", "mailserver_url") => b"mail.example.test",
-            ("s1writing", "mailserver_port") => b"995",
-            ("s1writing", "mailserver_login") => b"me@example.test",
-            ("s1writing", "mailserver_pass") => b"p\"w&<x>",
             ("s1writing", "ping_sites") => b"http://a.test/\nhttp://b.test/?x=<y>&z",
             ("s2discussion", "default_ping_status" | "default_comment_status") => b"closed",
             (
@@ -664,6 +666,7 @@ impl Role {
             "g9coldest",
             "g9attach",
             "e0comments",
+            "cdraft",
         ]
         .contains(&self.variant())
     }
@@ -878,9 +881,14 @@ impl CapabilityData for Role {
             .find(|taxonomy| self.all_terms(taxonomy).iter().any(|term| term.id == id))
             .map(String::from)
     }
-    /// HyScribe's default, without `DISALLOW_UNFILTERED_HTML` in `u5html`.
+    /// HyScribe's default, without `DISALLOW_UNFILTERED_HTML` in `u5html`,
+    /// with `EXTENSION_BROWSER_INSTALL` in the `x30` variants.
     fn constant(&self, name: &str) -> bool {
-        name == "DISALLOW_UNFILTERED_HTML" && self.variant() != "u5html"
+        match name {
+            "DISALLOW_UNFILTERED_HTML" => self.variant() != "u5html",
+            "EXTENSION_BROWSER_INSTALL" => self.variant().starts_with("x30"),
+            _ => false,
+        }
     }
 }
 
@@ -1021,6 +1029,9 @@ impl Urls for Role {
                 "%nonce:reset-password-for-user%",
                 "%nonce:reset-password-for-0%",
             )
+    }
+    fn can_compress_scripts(&self) -> bool {
+        false
     }
 }
 
@@ -1344,8 +1355,9 @@ impl crate::users::UsersSite for Role {
             .map(|listed| listed.user.id)
             .collect()
     }
-    fn author_url(&self, id: u64) -> String {
-        format!("{}/?author={id}", self.site())
+    /// None in a variant ending in `noarchives`, as with author archives off.
+    fn author_url(&self, id: u64) -> Option<String> {
+        (!self.variant().ends_with("noarchives")).then(|| format!("{}/?author={id}", self.site()))
     }
     /// Those with posts.
     fn owns_content(&self, id: u64) -> bool {
@@ -1412,9 +1424,6 @@ impl crate::settings::SettingsSite for Role {
     /// The fixture's `wp-config.php` sets both addresses.
     fn defined(&self, name: &str) -> bool {
         ["WP_HOME", "WP_SITEURL"].contains(&name) && self.variant() != "s1undefined"
-    }
-    fn random_key(&self) -> String {
-        "%password%".into()
     }
 }
 
@@ -2188,8 +2197,16 @@ impl crate::posts::PostsSite for Role {
         }
         if self.comments_content() {
             let attached = self.variant() == "g9attach" && [801, 802, 805].contains(&id);
+            // In `cdraft`, post 1 is a draft.
+            let draft = |post: hyscribe_model::Post| match (self.variant(), post.id) {
+                ("cdraft", 1) => hyscribe_model::Post {
+                    status: "draft".into(),
+                    ..post
+                },
+                _ => post,
+            };
             return ([1, 2, 501].contains(&id) || attached)
-                .then(|| crate::comments::content::post(id));
+                .then(|| draft(crate::comments::content::post(id)));
         }
         self.posts().into_iter().find(|post| post.id == id)
     }

@@ -8,13 +8,15 @@ Security is the first priority ([ADR 0006](adr/0006-security-first.md)), and eve
 
 | Release | Date | What shipped |
 | --- | --- | --- |
+| [v0.2.5](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.5) | 2026-12-10 | The registry release: the hosted registry at `https://registry.hyscribe.org/` for installs by name, its key list signed by one compiled-in root key that also signs the index and the packages (ADR 0024), plugin installs from hs-admin's Add Plugins behind `EXTENSION_BROWSER_INSTALL`, and fixes to the footer's compression test, Site Health, `generate-password`, a draft's comments and the Users list's author archive links |
+| [v0.2.4](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.4) | 2026-12-08 | The plugin API release: HyScribe SDK 0.8, save actions and content reads for extensions, a database account per extension (ADR 0025), the toolbar, the comment form's hooks and comment edit links on classic themes' pages, the Site Health Ajax checks, the themes list over REST, more MP4 and QuickTime uploads, and serde_json updated for two security advisories. The first signed extension packages, eleven ports, are [published beside it](https://github.com/hyscaler/HyScribe-Extensions/releases/tag/v0.2.4) |
+| [v0.2.3](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.3) | 2026-12-05 | The speed release: an object cache of database reads in memory (`OBJECT_CACHE`, ADR 0026), a page cache of visitors' pages on disk (`PAGE_CACHE`, ADR 0027), mimalloc in its secure mode on the Linux musl builds (ADR 0028), fewer and better indexed queries per page, static files served before the site loads, and wasmtime 50.0.4 for its security fixes |
+| [v0.2.2](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.2) | 2026-12-04 | The security release: served and checked against WordPress 7.1.5, with the security fixes of WordPress 7.1.4 and 7.1.5 ported, a site installed with 7.1.3 working unchanged; extensions read and write WordPress's options, meta tables and users within their grants, and the comment form greets a logged in user |
 | [v0.2.1](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.1) | 2026-12-03 | MySQL 8.4 supported as MariaDB's equal, with TLS to the database when offered (`DB_SSL_MODE`, `DB_SSL_CA`); the front end toolbar for a logged in user on block themes; an extension statement that uses up its call's time ends at once |
 | [v0.2.0](https://github.com/hyscaler/HyScribe/releases/tag/v0.2.0) | 2026-12-02 | Windows and macOS archives beside Linux amd64 and arm64, a container image for amd64 and arm64, the extension SDK with sandboxed grants and CPU time limits, database access for extensions with their own tables, and uploads up to `UPLOAD_MAX_SIZE` |
 | [v0.1.0](https://github.com/hyscaler/HyScribe/releases/tag/v0.1.0) | 2026-11-26 | The first release: the drop-in replacement for a default WordPress install, as accepted on 2026-11-20 ([ACCEPTANCE.md](ACCEPTANCE.md)) |
 
 The MVP, a drop-in replacement for a default install, was met on 2026-11-20: HyScribe drops in against the same database, serves it from the release archive, writes to it with the same checks as PHP, and hands it back to PHP WordPress with no check failing.
-
-On the development branch since v0.2.1: extensions read and write WordPress's options, meta tables and users limited to the rows their grants allow, with secrets never served, and the comment form greets a logged in user.
 
 ## What works today
 
@@ -25,7 +27,7 @@ On the development branch since v0.2.1: extensions read and write WordPress's op
 | Front end | The default install's pages match PHP byte for byte (98 of 99 whole pages; the other is a bad preview nonce), with routing, feeds, sitemaps, core blocks, global styles and shadow mode |
 | Authentication and users | Passwords in every WordPress format, HyScribe's own sessions, login limits, login and logout, the lost and reset password forms, registration, roles and capabilities |
 | Write path | REST writes, the admin's actions, the block editor's and site editor's saves, the media library and uploads of the types PHP allows that HyScribe reads |
-| Extensions | The sandboxed WebAssembly runtime (ADR 0022), SDK 0.1 to 0.7 (admin pages, the settings API, REST routes, uploads, a plugin's own tables and SQL under grants), the package format, installing, activating, deactivating and deleting plugins, signed packages and the hosted registry's client (ADR 0024) |
+| Extensions | The sandboxed WebAssembly runtime (ADR 0022), SDK 0.1 to 0.8 (admin pages, the settings API, REST routes, uploads, a plugin's own tables and SQL under grants run as a database account per extension, the WordPress basics, save actions, post writes and content reads), the package format, installing, activating, deactivating and deleting plugins, signed packages and the hosted registry's client (ADR 0024) |
 | Themes | The block themes Twenty Twenty-Two to Twenty-Five as data, switching them, child block themes, the classic theme model (ADR 0023), Hello Elementor's template tags and head |
 | Scheduled jobs | WP-Cron's core jobs in the service (ADR 0017) |
 
@@ -33,7 +35,6 @@ On the development branch since v0.2.1: extensions read and write WordPress's op
 
 - Multisite and XML-RPC are not supported.
 - A site on a theme other than the built-in block themes is served with Twenty Twenty-Five, and classic themes are served only in part.
-- No popular plugin is ported, and extensions' arbitrary SQL beyond their grants is not supported.
-- Comment edit links for logged in editors and the `comment_form` hooks are not there.
+- Eleven popular plugins are ported in part, each package listing what of its plugin it covers; other plugins are not ported, and extensions' arbitrary SQL beyond their grants is not supported.
 - PDF previews, some audio and video metadata, media trash and the theme and plugin actions answer `501`: the full list is in [operators/not-supported.md](operators/not-supported.md).
 - The macOS archives are not signed by Apple, and HyScribe has had no external security audit.

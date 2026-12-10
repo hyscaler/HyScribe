@@ -37,7 +37,7 @@ cleanup() {
   "$DOCKER" exec "$NAME" sh -c "[ ! -f $CONFIG.hyscribe ] || mv $CONFIG.hyscribe $CONFIG"
   "$DOCKER" exec "$DB" rm -f /tmp/media-ajax.sql
   echo "DELETE FROM wp_users WHERE ID IN (2, 3); DELETE FROM wp_usermeta WHERE umeta_id BETWEEN 801 AND 806;
-    DELETE FROM wp_posts WHERE ID BETWEEN 801 AND 833; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 801 AND 857;
+    DELETE FROM wp_posts WHERE ID BETWEEN 801 AND 834; DELETE FROM wp_postmeta WHERE meta_id BETWEEN 801 AND 859;
     DELETE FROM wp_comments WHERE comment_ID = 801;" | sql
   "$ROOT/reference/admin-look/look.sh" remove || true
 }

@@ -253,7 +253,7 @@ async fn uploaded_items_match_php() {
         assert_eq!(with_values(&case.answer, &ours), ours, "{what}");
         compared += 1;
     }
-    assert_eq!(compared, 19);
+    assert_eq!(compared, 20);
     as_role(&db, "administrator").await;
     let (site, cookies) = site(&db, dir.path(), false).await;
     for body in [

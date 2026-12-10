@@ -113,7 +113,7 @@ author	restore	action=delete-post&id=802&_ajax_nonce=%nonce:delete-post_802%
 # The uploaded item Add New Media fetches once an upload is done: an image,
 # a PDF, a file without an extension, an image without a title, an SVG, a
 # scaled image, a long slug, a video, a long title with markup, a file name
-# with markup; for an author who may not edit it,
+# with markup, a PDF with previews; for an author who may not edit it,
 # a subscriber, a post that is not an attachment, none, and fetch values
 # loosely equal to 3.
 administrator	async	attachment_id=801&fetch=3
@@ -126,6 +126,7 @@ administrator	async	attachment_id=830&fetch=3
 administrator	async	attachment_id=818&fetch=3
 administrator	async,titles	attachment_id=832&fetch=3
 administrator	async,titles	attachment_id=833&fetch=3
+administrator	async,titles	attachment_id=834&fetch=3
 author	async	attachment_id=801&fetch=3
 author	async	attachment_id=802&fetch=3
 subscriber	async	attachment_id=801&fetch=3

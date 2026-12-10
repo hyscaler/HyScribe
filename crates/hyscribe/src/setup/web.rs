@@ -112,7 +112,10 @@ pub(crate) async fn setup_mode(
         .await
         .map_err(failed(format!("cannot listen on {address}")))?;
     let minutes = timeout.as_secs() / 60;
-    let open = format!("Open http://{address}{STEP_1} and enter the one-time setup secret");
+    // Where a browser on this machine opens it, never an unspecified
+    // address such as a container's 0.0.0.0.
+    let shown = default_home(&server.bind_host.to_string(), &server.port.to_string());
+    let open = format!("Open {shown}{STEP_1} and enter the one-time setup secret");
     // The file is removed when setup mode ends, however it ends.
     let (_kept, given) = match start.secret_file {
         Some(path) => (

@@ -34,7 +34,16 @@ services:
         condition: service_healthy
     # Only this machine can open the site until you choose otherwise.
     ports:
-      - "${HYSCRIBE_ADDRESS:-127.0.0.1}:${HYSCRIBE_PORT:-8080}:8080"
+      - "${HYSCRIBE_ADDRESS:-127.0.0.1}:${HYSCRIBE_PORT:-8080}:${HYSCRIBE_PORT:-8080}"
+    environment:
+      # The same port inside, so the setup address and the wizard's default
+      # site address are the one a browser on this machine opens.
+      PORT: ${HYSCRIBE_PORT:-8080}
+      # Plugin registry settings, off unless set in .env beside this file.
+      HTTP_OUTBOUND: ${HTTP_OUTBOUND:-off}
+      EXTENSION_REGISTRY: ${EXTENSION_REGISTRY:-}
+      EXTENSION_UPDATE_CHECK: ${EXTENSION_UPDATE_CHECK:-off}
+      EXTENSION_BROWSER_INSTALL: ${EXTENSION_BROWSER_INSTALL:-off}
     volumes:
       - hyscribe:/hyscribe
     read_only: true

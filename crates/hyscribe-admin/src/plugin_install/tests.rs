@@ -14,7 +14,10 @@ pub(crate) const KNOWN: &[u8] = br#"O:8:"stdClass":2:{s:12:"last_checked";i:1;s:
 /// prints it, its time masked.
 fn golden(variant: &str, request: &str, role: &str) -> String {
     let start = format!("{variant}\t{request}\t{role}\t");
-    let row = GOLDEN.lines().find(|line| line.starts_with(&start)).unwrap();
+    let row = GOLDEN
+        .lines()
+        .find(|line| line.starts_with(&start))
+        .unwrap();
     let fields: Vec<&str> = row.split('\t').collect();
     let page = String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap();
     hyscribe_testkit::hs_admin_page(&page)
@@ -39,7 +42,9 @@ fn same(php: &str, ours: &str, what: &str) {
 fn cards_cut(page: &str) -> String {
     let mut out = String::new();
     let mut rest = page;
-    while let Some((before, after)) = rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">") {
+    while let Some((before, after)) =
+        rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">")
+    {
         out.push_str(before);
         rest = after.split_once("\n\t\t\t</div>\n").unwrap().1;
     }
@@ -56,7 +61,11 @@ fn recorded() -> [Card; 2] {
     };
     [
         card("hyscribe-forms", "0.3.0", None),
-        card("hyscribe-test", "0.1.0", Some(("hyscribe-test/hyscribe-test.php".into(), false))),
+        card(
+            "hyscribe-test",
+            "0.1.0",
+            Some(("hyscribe-test/hyscribe-test.php".into(), false)),
+        ),
     ]
 }
 
@@ -77,20 +86,34 @@ fn add_plugins_answers_as_php() {
         let canonical = format!("{SITE}{path}");
         let request = request(&canonical, &path, &BROWSER);
         let args = Args::parse(query.trim_start_matches('?')).unwrap();
-        let Some(Answer::Page(ours)) = plugin_install(&admin, &request, &args, Ok(&recorded())) else {
+        let Some(Answer::Page(ours)) = plugin_install(&admin, &request, &args, Ok(&recorded()))
+        else {
             panic!("{query}: not a page");
         };
-        let php = golden("x30on", &format!("plugin-install.php{query}"), "administrator");
+        let php = golden(
+            "x30on",
+            &format!("plugin-install.php{query}"),
+            "administrator",
+        );
         same(&cards_cut(&php), &ours, query);
     }
     let path = "/hs-admin/plugin-install";
     let canonical = format!("{SITE}{path}");
     let request = request(&canonical, path, &BROWSER);
-    let none = plugin_install(&Role("x30none:administrator"), &request, &Args::default(), Err(NO_KEYS));
+    let none = plugin_install(
+        &Role("x30none:administrator"),
+        &request,
+        &Args::default(),
+        Err(NO_KEYS),
+    );
     let Some(Answer::Page(ours)) = none else {
         panic!("not a page");
     };
-    same(&golden("x30none", "plugin-install.php", "administrator"), &ours, "none");
+    same(
+        &golden("x30none", "plugin-install.php", "administrator"),
+        &ours,
+        "none",
+    );
 }
 
 /// The result page of an install is PHP's, named for the package, without
@@ -107,22 +130,41 @@ fn the_result_page_answers_as_php() {
     };
     let recorded = "POST update.php?action=upload-plugin _wpnonce=%nonce:plugin-upload% pluginzip=@%work%/hyscribe-forms.zip";
     let php = golden("x30on", recorded, "administrator")
-        .replace("update?action=upload-plugin", "update?action=install-confirm")
+        .replace(
+            "update?action=upload-plugin",
+            "update?action=install-confirm",
+        )
         .replace("Upload Plugin &lsaquo;", "Plugin Installation &lsaquo;")
-        .replace("Installing plugin from uploaded file: hyscribe-forms.zip", "Installing Plugin: hyscribe-test 0.1.0")
+        .replace(
+            "Installing plugin from uploaded file: hyscribe-forms.zip",
+            "Installing Plugin: hyscribe-test 0.1.0",
+        )
         .replace("hyscribe-forms", "hyscribe-test");
     same(&php, &ours, "installed");
     let stopped = Said::Stopped("why");
-    let Answer::Page(ours) = update(&Role("x30on:administrator"), &request, (Came::Upload("a.hyx"), ""), &stopped) else {
+    let Answer::Page(ours) = update(
+        &Role("x30on:administrator"),
+        &request,
+        (Came::Upload("a.hyx"), ""),
+        &stopped,
+    ) else {
         panic!("not a page");
     };
     let shown = "<title>Upload Plugin &lsaquo;";
     let stop = "<h1>Installing plugin from uploaded file: a.hyx</h1><p>why</p>\n<p>Plugin installation failed.</p>";
     assert!(ours.contains(shown) && ours.contains(stop), "{ours}");
-    let Answer::Page(ours) = update(&Role("x30on:administrator"), &request, (Came::Registry, ""), &stopped) else {
+    let Answer::Page(ours) = update(
+        &Role("x30on:administrator"),
+        &request,
+        (Came::Registry, ""),
+        &stopped,
+    ) else {
         panic!("not a page");
     };
-    assert!(ours.contains("<h1>Plugin Installation</h1><p>why</p>"), "{ours}");
+    assert!(
+        ours.contains("<h1>Plugin Installation</h1><p>why</p>"),
+        "{ours}"
+    );
 }
 
 /// The Plugins screen offers Add Plugin and its help on installing only
@@ -134,7 +176,12 @@ fn the_plugins_screen_offers_add_plugin() {
     let request = request(&canonical, path, &BROWSER);
     let installed = [crate::plugins::tests::installed()];
     let screen = |role| {
-        let answer = crate::plugins::plugins(&Role(role), &request, (&installed, false), &crate::plugins::Args::default());
+        let answer = crate::plugins::plugins(
+            &Role(role),
+            &request,
+            (&installed, false),
+            &crate::plugins::Args::default(),
+        );
         let Some(Answer::Page(page)) = answer else {
             panic!("not a page");
         };
@@ -143,7 +190,8 @@ fn the_plugins_screen_offers_add_plugin() {
     let ours = screen("x30on:administrator");
     let (before, after) = ours.split_once("<div class=\"hyscribe-grants ").unwrap();
     let ours = before.to_string() + after.split_once("</div>").unwrap().1;
-    let php = golden("x30on", "plugins.php", "administrator").replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
+    let php = golden("x30on", "plugins.php", "administrator")
+        .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
     same(&php, &ours, "plugins");
     let plain = screen("administrator");
     assert!(!plain.contains("Add Plugin</a>") && !plain.contains("plugins-dependencies"));
@@ -156,16 +204,33 @@ fn entry(slug: Option<&str>, file: Option<&str>) -> String {
         None => String::new(),
     };
     let count = usize::from(slug.is_some()) + usize::from(file.is_some());
-    format!("O:8:\"stdClass\":{count}:{{{}{}}}", field("slug", slug), field("plugin", file))
+    format!(
+        "O:8:\"stdClass\":{count}:{{{}{}}}",
+        field("slug", slug),
+        field("plugin", file)
+    )
 }
 
 /// The transient with `no_update` and `response` lists.
 fn transient(no_update: &[String], response: &[String]) -> Vec<u8> {
     let list = |name: &str, entries: &[String]| {
-        let items: String = entries.iter().enumerate().map(|(n, e)| format!("i:{n};{e}")).collect();
-        format!("s:{}:\"{name}\";a:{}:{{{items}}}", name.len(), entries.len())
+        let items: String = entries
+            .iter()
+            .enumerate()
+            .map(|(n, e)| format!("i:{n};{e}"))
+            .collect();
+        format!(
+            "s:{}:\"{name}\";a:{}:{{{items}}}",
+            name.len(),
+            entries.len()
+        )
     };
-    format!("O:8:\"stdClass\":3:{{s:12:\"last_checked\";i:1;{}{}}}", list("no_update", no_update), list("response", response)).into_bytes()
+    format!(
+        "O:8:\"stdClass\":3:{{s:12:\"last_checked\";i:1;{}{}}}",
+        list("no_update", no_update),
+        list("response", response)
+    )
+    .into_bytes()
 }
 
 /// Keyed by slug, a response replacing the same slug in place to upgrade;
@@ -174,15 +239,35 @@ fn transient(no_update: &[String], response: &[String]) -> Vec<u8> {
 fn the_counts_follow_the_update_transient() {
     let a = entry(Some("a"), Some("a/a.php"));
     let b = entry(Some("b"), Some("b.php"));
-    let listed = known_plugins(Some(&transient(&[a.clone(), entry(None, Some("x.php")), b.clone()], &[]))).unwrap();
+    let listed = known_plugins(Some(&transient(
+        &[a.clone(), entry(None, Some("x.php")), b.clone()],
+        &[],
+    )))
+    .unwrap();
     let empty = "\"search\":[],\"active\":[],\"inactive\":[],\"recently_activated\":[],\"mustuse\":[],\"dropins\":[]";
-    assert_eq!(listed, format!("\"plugins\":{{\"all\":[\"a/a.php\",\"b.php\"],{empty}}},"));
+    assert_eq!(
+        listed,
+        format!("\"plugins\":{{\"all\":[\"a/a.php\",\"b.php\"],{empty}}},")
+    );
     let newer = entry(Some("a"), Some("a/a.php"));
-    let updated = known_plugins(Some(&transient(&[a, b], &[newer, entry(Some("c"), None)]))).unwrap();
+    let updated =
+        known_plugins(Some(&transient(&[a, b], &[newer, entry(Some("c"), None)]))).unwrap();
     let all = "[\"a/a.php\",\"b.php\"]";
-    assert_eq!(updated, format!("\"plugins\":{{\"all\":{all},{empty},\"upgrade\":[\"a/a.php\"]}},"));
-    assert_eq!(known_plugins(Some(&transient(&[entry(None, Some("x.php"))], &[]))), None);
-    for stored in [None, Some(&b"x"[..]), Some(b"b:0;"), Some(b"a:1:{s:9:\"no_update\";a:0:{}}"), Some(b"O:8:\"stdClass\":1:{s:8:\"response\";i:1;}")] {
+    assert_eq!(
+        updated,
+        format!("\"plugins\":{{\"all\":{all},{empty},\"upgrade\":[\"a/a.php\"]}},")
+    );
+    assert_eq!(
+        known_plugins(Some(&transient(&[entry(None, Some("x.php"))], &[]))),
+        None
+    );
+    for stored in [
+        None,
+        Some(&b"x"[..]),
+        Some(b"b:0;"),
+        Some(b"a:1:{s:9:\"no_update\";a:0:{}}"),
+        Some(b"O:8:\"stdClass\":1:{s:8:\"response\";i:1;}"),
+    ] {
         assert_eq!(known_plugins(stored), None, "{stored:?}");
     }
 }
@@ -191,17 +276,20 @@ fn the_counts_follow_the_update_transient() {
 /// does for an administrator.
 #[test]
 fn the_dashboard_loads_the_install_scripts() {
-
     let canonical = format!("{SITE}/hs-admin/index");
     let request = request(&canonical, "/hs-admin/index", &BROWSER);
     let golden = include_str!("../../../hyscribe-http/tests/golden/plugin-install.tsv");
-    let row = golden.lines().find(|line| line.starts_with("x30on\tindex.php\tadministrator\t"));
+    let row = golden
+        .lines()
+        .find(|line| line.starts_with("x30on\tindex.php\tadministrator\t"));
     let fields: Vec<&str> = row.unwrap().split('\t').collect();
     let php = String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap();
     let scripts = |page: &str| {
         let from = page.find("<script id=\"plugin-install-js\"").unwrap();
         let to = page.find("updates.min.js").unwrap();
-        page.get(from..to).unwrap().replace("/wp-admin/", "/hs-admin/")
+        page.get(from..to)
+            .unwrap()
+            .replace("/wp-admin/", "/hs-admin/")
     };
     for (role, installs) in [("x30on:administrator", true), ("administrator", false)] {
         let ours = crate::dashboard::dashboard(&Role(role), &request).unwrap();
@@ -217,7 +305,6 @@ fn the_dashboard_loads_the_install_scripts() {
 /// sees the screen.
 #[test]
 fn the_cards_follow_what_is_installed() {
-
     let canonical = format!("{SITE}/hs-admin/plugin-install");
     let request = request(&canonical, "/hs-admin/plugin-install", &BROWSER);
     let card = |id: &str, installed: Option<(&str, bool)>| Card {
@@ -226,13 +313,21 @@ fn the_cards_follow_what_is_installed() {
         sdk: "0.8".into(),
         installed: installed.map(|(file, active)| (file.into(), active)),
     };
-    let cards = [card("a", None), card("b", Some(("b/b.php", false))), card("c", Some(("c/c.php", true)))];
+    let cards = [
+        card("a", None),
+        card("b", Some(("b/b.php", false))),
+        card("c", Some(("c/c.php", true))),
+    ];
     let args = Args::default();
     let answer = plugin_install(&Role("x30on:administrator"), &request, &args, Ok(&cards));
     let Some(Answer::Page(page)) = answer else {
         panic!("not a page");
     };
-    for button in [">Install Now</a>", "data-plugin=\"b/b.php\"", "disabled=\"disabled\">Active</button>"] {
+    for button in [
+        ">Install Now</a>",
+        "data-plugin=\"b/b.php\"",
+        "disabled=\"disabled\">Active</button>",
+    ] {
         assert_eq!(page.matches(button).count(), 1, "{button}");
     }
     let refused = plugin_install(&Role("administrator"), &request, &args, Ok(&cards));

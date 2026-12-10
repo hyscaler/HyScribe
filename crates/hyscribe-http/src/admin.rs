@@ -2252,7 +2252,9 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         uri: &requested,
                         browser: &browser,
                     };
-                    let client = std::str::from_utf8(&asking.ip).ok().and_then(|ip| ip.parse().ok());
+                    let client = std::str::from_utf8(&asking.ip)
+                        .ok()
+                        .and_then(|ip| ip.parse().ok());
                     let asked = (&asked, post, asking.files);
                     let answer = install::update(&admin, install, asked, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);

@@ -296,7 +296,10 @@ async fn a_registry_install_is_staged_then_installed() {
         missing.unwrap_err(),
         "nothing is not a plugin in the registry"
     );
-    assert!(test.staged().is_empty(), "a refused choice unstages the last");
+    assert!(
+        test.staged().is_empty(),
+        "a refused choice unstages the last"
+    );
     let staged = stage_registry(&remote, &test.site(), 1, "hyscribe-test")
         .await
         .unwrap();
@@ -338,7 +341,10 @@ async fn a_registry_refusal_stages_nothing() {
     test.served.remove("v1/keys.json");
     let unreached = stage_registry(&remote, &site, 1, "hyscribe-test").await;
     let unreached = unreached.unwrap_err();
-    assert!(unreached.ends_with("v1/keys.json is not there"), "{unreached}");
+    assert!(
+        unreached.ends_with("v1/keys.json is not there"),
+        "{unreached}"
+    );
     assert!(!test.home().join("packages").exists());
 }
 
@@ -387,7 +393,10 @@ fn the_index_lists_plugins_for_a_linked_sdk() {
     let entry = |id: &str, kind, latest: &[(&str, &str)]| Entry {
         id: id.into(),
         kind,
-        latest: latest.iter().map(|(s, v)| (s.to_string(), v.to_string())).collect(),
+        latest: latest
+            .iter()
+            .map(|(s, v)| (s.to_string(), v.to_string()))
+            .collect(),
         sha256: String::new(),
         size: 0,
     };
@@ -396,7 +405,11 @@ fn the_index_lists_plugins_for_a_linked_sdk() {
         serial: 1,
         expires: 1,
         extensions: vec![
-            entry("both", Kind::Plugin, &[(oldest, "0.1.0"), (newest, "0.2.0")]),
+            entry(
+                "both",
+                Kind::Plugin,
+                &[(oldest, "0.1.0"), (newest, "0.2.0")],
+            ),
             entry("a-theme", Kind::Theme, &[(newest, "1.0.0")]),
             entry("future", Kind::Plugin, &[("99.0", "1.0.0")]),
             entry("old", Kind::Plugin, &[(oldest, "0.1.0")]),

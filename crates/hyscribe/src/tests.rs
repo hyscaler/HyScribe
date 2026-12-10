@@ -716,7 +716,11 @@ fn start_reports_what_stops_it_serving() {
     let home = tempfile::tempdir().unwrap();
     let output = start(&[("DB_PORT", "1")], home.path());
     // A key to install from the browser with is read before the database.
-    let keys = [("EXTENSION_BROWSER_INSTALL", "on"), ("EXTENSION_TRUSTED_KEYS", "RWQx"), ("DB_PORT", "1")];
+    let keys = [
+        ("EXTENSION_BROWSER_INSTALL", "on"),
+        ("EXTENSION_TRUSTED_KEYS", "RWQx"),
+        ("DB_PORT", "1"),
+    ];
     let refused = start(&keys, home.path()).err;
     let unread = "error: EXTENSION_TRUSTED_KEYS: RWQx is not a minisign public key";
     assert!(refused.starts_with(unread), "{refused}");
@@ -2454,10 +2458,19 @@ fn browser_installs_follow_the_switch() {
         let values = values.map(|(k, v)| (k.to_string(), v.to_string()));
         hyscribe_config::from_map(&values.into()).unwrap()
     };
-    assert!(browser_install(&config("off", "RWQx"), home).unwrap().is_none());
-    let on = browser_install(&config("on", &Key(7).public()), home).unwrap().unwrap();
+    assert!(
+        browser_install(&config("off", "RWQx"), home)
+            .unwrap()
+            .is_none()
+    );
+    let on = browser_install(&config("on", &Key(7).public()), home)
+        .unwrap()
+        .unwrap();
     assert_eq!(on.home, home);
-    assert_eq!(on.trusted.iter().map(|key| key.id()).collect::<Vec<_>>(), [Key(7).id()]);
+    assert_eq!(
+        on.trusted.iter().map(|key| key.id()).collect::<Vec<_>>(),
+        [Key(7).id()]
+    );
     assert_eq!(on.registry.as_deref(), Some("https://pages.test/"));
     assert!(browser_install(&config("on", "RWQx"), home).is_err());
 }

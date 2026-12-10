@@ -106,6 +106,9 @@ fn lists_only_plugins_in_their_own_folders() {
     write("large", &large);
     let names: Vec<String> = list(plugins).into_iter().map(|i| i.manifest.id).collect();
     assert_eq!(names, ["hyscribe-test"]);
+    // The same folder read as a themes folder lists the theme alone.
+    let themes: Vec<String> = themes(plugins).into_iter().map(|i| i.manifest.id).collect();
+    assert_eq!(themes, ["theme"]);
     assert_eq!(find(plugins, "hyscribe-test/other.php"), None);
     assert_eq!(find(plugins, "hello.php"), None);
     assert_eq!(find(plugins, "../x/hyscribe-test.php"), None);

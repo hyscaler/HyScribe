@@ -487,6 +487,10 @@ impl Role {
                 self.theme_slug().as_bytes()
             }
             ("kid5", "stylesheet") => self.theme_slug().as_bytes(),
+            ("x36active", "stylesheet" | "template") | ("x36child" | "x36wait", "template") => {
+                b"hyscribe-classic-fixture"
+            }
+            ("x36child" | "x36wait", "stylesheet") => b"hyscribe-classic-fixture-child",
             ("a5auto", "auto_update_themes") => b"a:1:{i:0;s:16:\"twentytwentyfive\";}",
             ("j9parent", "template") => b"gone",
             ("g9gone" | "g9noswitch" | "g9nooptions", "stylesheet" | "template")
@@ -1196,6 +1200,33 @@ impl PageSite for Role {
     fn stylesheet(&self) -> String {
         let stylesheet = CapabilityData::option(self, "stylesheet").unwrap_or_default();
         String::from_utf8(stylesheet).unwrap()
+    }
+    fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
+        if !self.variant().starts_with("x36") {
+            return Vec::new();
+        }
+        let theme = |slug: &str, style: &[u8], screenshot| crate::appearance::InstalledTheme {
+            slug: slug.into(),
+            style: style.to_vec(),
+            screenshot,
+            package: crate::plugins::Plugin {
+                approved: !(self.variant() == "x36wait" && slug.ends_with("child")),
+                grants: vec![("Options", vec!["theme_mods_hyscribe-classic-fixture-child".into()])],
+                ..crate::plugins::Plugin::default()
+            },
+        };
+        vec![
+            theme(
+                "hyscribe-classic-fixture",
+                include_bytes!("../../../reference/appearance/classic/hyscribe-classic-fixture/style.css"),
+                Some("png"),
+            ),
+            theme(
+                "hyscribe-classic-fixture-child",
+                include_bytes!("../../../reference/appearance/classic/hyscribe-classic-fixture-child/style.css"),
+                None,
+            ),
+        ]
     }
     fn active_theme(&self) -> &hyscribe_render::theme::Theme {
         static THEMES: [OnceLock<hyscribe_render::theme::Theme>; 4] = [

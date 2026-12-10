@@ -4,16 +4,17 @@
 //! themes and plugins a HyScribe installation has: the embedded block
 //! themes, and no PHP plugin.
 
-use hyscribe_kses::{esc_html, esc_url, esc_url_raw, parse_url};
+use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_raw, parse_url};
 use hyscribe_phpser::{
-    Key, Maybe, Value, add_query_arg, maybe_unserialize, stripslashes, urlencode,
+    Key, Maybe, Value, add_query_arg, maybe_unserialize, strnatcasecmp, stripslashes, urlencode,
 };
 use hyscribe_render::date::human_time_diff;
 use hyscribe_render::theme;
 
 use crate::admin_bar::BarSite;
 use crate::list_table::fill;
-use crate::menu::{Screen, link};
+use crate::menu::Screen;
+use crate::plugins::Plugin;
 use crate::page::{HelpTab, Page, Request, admin_page, json, text};
 use crate::posts::{Answer, PostsSite};
 use crate::tools::NOTICES;
@@ -60,9 +61,9 @@ pub fn auto_update_message(cron: &[u8], now: i64) -> String {
     }
 }
 
-/// An embedded theme as the Themes screen lists it.
-struct Listed {
-    slug: &'static str,
+/// A theme as the Themes screen lists it.
+struct Listed<'a> {
+    slug: String,
     name: String,
     version: String,
     description: String,
@@ -71,17 +72,23 @@ struct Listed {
     tags: String,
     /// The name of the theme this one is a child of.
     parent: Option<String>,
+    /// Its screenshot file's extension.
+    screenshot: Option<&'static str>,
+    /// Whether it is a block theme: an embedded one.
+    block: bool,
+    /// Its package, for an installed theme.
+    package: Option<&'a Plugin>,
 }
 
-impl Listed {
-    fn of(slug: &'static str) -> Listed {
+impl<'a> Listed<'a> {
+    fn of(slug: &'static str) -> Listed<'a> {
         let rest = theme::screen_entry(slug).unwrap_or_default();
         let field = |name: &str| {
             let text = rest.get_str(name).map(Value::to_php_string);
             String::from_utf8_lossy(&text.unwrap_or_default()).into_owned()
         };
         Listed {
-            slug,
+            slug: slug.into(),
             name: field("name"),
             version: field("version"),
             description: field("description"),
@@ -89,12 +96,28 @@ impl Listed {
             author_and_uri: field("authorAndUri"),
             tags: field("tags"),
             parent: theme::parent_name(slug),
+            screenshot: Some("png"),
+            block: true,
+            package: None,
         }
     }
 
-    /// The name as HTML.
-    fn title(&self) -> String {
-        esc_html(self.name.as_bytes())
+    /// The installed `theme`, whose parent is named `parent`.
+    fn installed(theme: &'a InstalledTheme, parent: Option<String>) -> Listed<'a> {
+        let shown = installed::shown(&theme.slug, &theme.style);
+        Listed {
+            slug: theme.slug.clone(),
+            name: shown.name,
+            version: shown.version,
+            description: shown.description,
+            author: shown.author,
+            author_and_uri: shown.author_and_uri,
+            tags: shown.tags,
+            parent,
+            screenshot: theme.screenshot,
+            block: false,
+            package: Some(&theme.package),
+        }
     }
 }
 
@@ -138,13 +161,16 @@ impl Grid<'_> {
     fn theme(&self, theme: &Listed) -> (String, String) {
         let site = self.site;
         let (stylesheet, template) = (self.stylesheet, self.template);
-        let slug = theme.slug;
+        let slug = theme.slug.as_str();
         let is_active = self.active && slug.as_bytes() == stylesheet;
-        let screenshot = format!(
-            "{}/wp-content/themes/{slug}/screenshot.png",
-            crate::assets::Urls::site_url(site)
-        );
-        let customize = self.options.then(|| {
+        let screenshot = theme.screenshot.map(|extension| {
+            format!(
+                "{}/wp-content/themes/{slug}/screenshot.{extension}",
+                crate::assets::Urls::site_url(site)
+            )
+        });
+        // A classic theme's Customizer answers 501, so it has no link.
+        let customize = (self.options && theme.block).then(|| {
             let preview = (!is_active).then_some(slug.as_bytes());
             let url = add_query_arg(
                 &[(b"wp_theme_preview", preview), (b"return", Some(self.back))],
@@ -176,7 +202,12 @@ impl Grid<'_> {
             &[
                 ("id", text(slug)),
                 ("name", text(&theme.name)),
-                ("screenshot", string(Some(screenshot.clone().into_bytes()))),
+                (
+                    "screenshot",
+                    screenshot
+                        .as_ref()
+                        .map_or("false".into(), |url| text(url)),
+                ),
                 ("description", text(&theme.description)),
                 ("author", text(&theme.author)),
                 ("author_and_uri", text(&theme.author_and_uri)),
@@ -199,24 +230,31 @@ impl Grid<'_> {
                 ),
                 ("enabled", auto_update.to_string()),
                 ("active", is_active.to_string()),
+                ("block", theme.block.to_string()),
             ],
         );
         let name = if is_active {
-            format!("\n\t\t\t\t<span>Active:</span> {}\t\t\t", theme.title())
+            format!("\n\t\t\t\t<span>Active:</span> {}\t\t\t", theme.name)
         } else {
-            theme.title()
+            theme.name.clone()
         };
+        let screenshot = screenshot.map_or(
+            "\t\t<div class=\"theme-screenshot blank\"></div>\n\t".into(),
+            |url| {
+                format!(
+                    "\t\t<div class=\"theme-screenshot\">\n\t\t\t<img src=\"{}\" alt=\"\" />\n\t\t</div>\n\t",
+                    escaped(format!("{url}?ver={}", theme.version).as_bytes())
+                )
+            },
+        );
         let block = fill(
             THEME_BLOCK,
             &[
                 ("class", if is_active { " active" } else { "" }.into()),
-                (
-                    "screenshot",
-                    escaped(format!("{screenshot}?ver={}", theme.version).as_bytes()),
-                ),
+                ("screenshot", screenshot),
                 ("slug", slug.into()),
-                ("title", theme.title()),
-                ("author", esc_html(theme.author.as_bytes())),
+                ("title", esc_attr(theme.name.as_bytes())),
+                ("author", theme.author.clone()),
                 ("name", name),
                 ("actions", buttons),
             ],
@@ -238,7 +276,7 @@ fn buttons(
             format!(
                 "\t\t<a class=\"button button-compact button-primary customize load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"{}\"\n\t\t\t\t\taria-label=\"Customize {}\"\n\t\t\t\t>Customize</a>\n\t\t\t\t\t",
                 escaped(url),
-                theme.title()
+                esc_attr(theme.name.as_bytes())
             )
         });
         return format!("\t\t\t\t\t\t\t{button}\n");
@@ -254,6 +292,50 @@ fn buttons(
         "\t\t\t\t\t\t\t\t<a class=\"button button-compact activate\"\n\t\t\t\thref=\"{}\"\n\t\t\t\taria-label=\"Activate {{{{ data.name }}}}\"\n\t\t\t>Activate</a>\n\n{preview}\t\t\t\t\t\n",
         escaped(activate.unwrap_or_default())
     )
+}
+
+/// `wp_get_theme()->display( 'Name' )` of the installed `theme`.
+pub fn theme_name(theme: &InstalledTheme) -> String {
+    installed::shown(&theme.slug, &theme.style).name
+}
+
+/// The installed themes the screen lists: each one whose parent is
+/// installed too, named by its parent's name.
+fn listed_installed(installed: &[InstalledTheme]) -> Vec<Listed<'_>> {
+    let parent_of = |theme: &InstalledTheme| installed::shown(&theme.slug, &theme.style).template;
+    installed
+        .iter()
+        .filter_map(|theme| {
+            let template = parent_of(theme);
+            if template == theme.slug {
+                return Some(Listed::installed(theme, None));
+            }
+            let parent = installed.iter().find(|other| other.slug == template)?;
+            let name = installed::shown(&parent.slug, &parent.style).name;
+            Some(Listed::installed(theme, Some(name)))
+        })
+        .collect()
+}
+
+/// The notice of an active installed theme that does not run: its grants
+/// wait for approval, or HyScribe stopped it after its faults.
+fn waiting(site: &dyn PostsSite, theme: &Listed) -> String {
+    let Some(package) = theme.package.filter(|package| !package.approved || package.disabled)
+    else {
+        return String::new();
+    };
+    let again = site.can("switch_themes").then(|| {
+        let url = BarSite::admin_url(
+            site,
+            &format!(
+                "themes.php?action=activate&stylesheet={}&_wpnonce={}",
+                theme.slug,
+                site.nonce(&format!("switch-theme_{}", theme.slug))
+            ),
+        );
+        esc_html(url.as_bytes())
+    });
+    crate::plugins::theme_grants(&theme.name, package, again.as_deref())
 }
 
 /// The notice of `asked`, or of an active theme or parent the site lacks.
@@ -285,12 +367,15 @@ fn themes_notice(site: &dyn PostsSite, asked: Notice, installed: bool) -> String
 pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer {
     let stylesheet = site.option("stylesheet").unwrap_or_default();
     let template = site.option("template").unwrap_or_default();
+    let installed = site.installed_themes();
     let mut themes: Vec<Listed> = theme::slugs().map(Listed::of).collect();
+    themes.extend(listed_installed(&installed));
     // `wp_get_themes()` sorts by name, and the active theme comes first.
-    themes.sort_by(|a, b| a.name.cmp(&b.name));
+    themes.sort_by(|a, b| strnatcasecmp(a.name.as_bytes(), b.name.as_bytes()));
     let current = themes.iter().position(|t| t.slug.as_bytes() == stylesheet);
     let active = current.is_some();
-    let parent = theme::slugs().any(|slug| slug.as_bytes() == template);
+    let parent = themes.iter().any(|t| t.slug.as_bytes() == template);
+    let waiting = current.map_or(String::new(), |at| waiting(site, &themes[at]));
     if let Some(at) = current {
         let first = themes.remove(at);
         themes.insert(0, first);
@@ -335,26 +420,15 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
             ("admin_path", json(&Value::String(admin_path))),
         ],
     );
-    // The Appearance submenu's items but the theme's own screens, of which
-    // Design and Editor are.
-    let actions = match (options, active || parent) {
-        (false, _) => String::new(),
-        (true, true) => format!(
-            "<a class='button button-compact' href='{}'>Fonts</a>",
-            link("font-library.php")
-        ),
-        (true, false) => format!(
-            "<a class='button button-compact' href='{}'>Patterns</a> <a class='button button-compact' href='{}'>Fonts</a>",
-            link("site-editor.php?p=/pattern"),
-            link("font-library.php")
-        ),
-    };
     let cron = site.option("cron").unwrap_or_default();
     let content = fill(
         THEMES,
         &[
             ("count", shown.len().to_string()),
-            ("notice", themes_notice(site, asked, active && parent)),
+            (
+                "notice",
+                themes_notice(site, asked, active && parent) + &waiting,
+            ),
             (
                 "theme",
                 if shown.is_empty() {
@@ -363,7 +437,6 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
                     format!("\n{}", blocks.join("\n"))
                 },
             ),
-            ("actions", actions),
             ("auto_update", auto_update_message(&cron, site.clock().1)),
         ],
     ) + NOTICES
@@ -442,6 +515,9 @@ pub(crate) fn updates_settings(site: &dyn PostsSite, items: Option<&str>) -> Str
         None => settings,
     }
 }
+
+mod installed;
+pub use installed::{HEADER_BYTES, InstalledTheme, SCREENSHOTS, file_data};
 
 #[cfg(test)]
 pub(crate) mod tests;

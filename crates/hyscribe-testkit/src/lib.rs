@@ -240,6 +240,7 @@ pub fn hs_admin_page(page: &str) -> String {
         ),
         None => page.to_string(),
     };
+    page = unbuilt_links(&page);
     for (from, to) in [
         ("/wp-admin/", "/hs-admin/"),
         ("\\/wp-admin\\/", "\\/hs-admin\\/"),
@@ -252,6 +253,95 @@ pub fn hs_admin_page(page: &str) -> String {
         page = admin_paths(&page, prefix, prefix);
     }
     hyscribe_version(&page, env!("CARGO_PKG_VERSION"))
+}
+
+/// `page` without its links to the screens hs-admin answers 501 for and
+/// leaves out: Fonts, the Customizer, and a classic theme's site editor
+/// (Design or Patterns), in the Appearance menu, its commands, the Themes
+/// screen's buttons, a classic theme's Live Preview, which PHP prints without
+/// its link, and the welcome panel.
+pub fn unbuilt_links(page: &str) -> String {
+    let mut page = page.to_string();
+    for link in [
+        "<li><a href='font-library.php'>Fonts</a></li>",
+        "<li><a href='site-editor.php?p=/pattern'>Patterns</a></li>",
+        "<li><a href='site-editor.php'>Design</a></li>",
+        "<a class='button button-compact' href='site-editor.php?p=/pattern'>Patterns</a> ",
+        "<a class='button button-compact' href='font-library.php'>Fonts</a>",
+    ] {
+        page = page.replace(link, "");
+    }
+    for (start, end) in [
+        (
+            "<li class=\"hide-if-no-customize\"><a href='customize.php",
+            "</a></li>",
+        ),
+        (",{\"label\":\"Appearance \\u003E Fonts\",", "}"),
+        (",{\"label\":\"Appearance \\u003E Patterns\",", "}"),
+        (",{\"label\":\"Appearance \\u003E Design\",", "}"),
+        (",{\"label\":\"Appearance \\u003E Customize\",", "}"),
+        (
+            "<a class=\"load-customize hide-if-no-customize\" href=\"",
+            ">Open the Customizer</a>",
+        ),
+        (
+            "\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"",
+            ">Live Preview</a>\n",
+        ),
+    ] {
+        page = cut(&page, start, end);
+    }
+    lone_themes(&page)
+}
+
+/// `page` with an Appearance menu left with Themes alone collapsed into its
+/// top item, as `wp-admin/includes/menu.php` drops a submenu whose only item
+/// is the parent's own screen.
+fn lone_themes(page: &str) -> String {
+    let head = "<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>";
+    let Some(top) = page.find("id=\"menu-appearance\">") else {
+        return page.to_string();
+    };
+    let start = page[..top].rfind("<li class=\"").unwrap_or(top);
+    let Some(list) = page[top..].find(head).map(|at| top + at) else {
+        return page.to_string();
+    };
+    let Some(end) = page[list..].find("</ul></li>").map(|at| list + at + 5) else {
+        return page.to_string();
+    };
+    if page[list + head.len()..end].matches("<li").count() != 1 {
+        return page.to_string();
+    }
+    let item = page[start..list]
+        .trim_end_matches("\n\t")
+        .replace("wp-has-submenu wp-has-current-submenu wp-menu-open", "current")
+        .replace("wp-has-submenu wp-not-current-submenu", "wp-not-current-submenu")
+        .replace(" data-ariahaspopup>", " >");
+    let item = if item.starts_with("<li class=\"current") {
+        item.replacen("\" ><div", "\" aria-current=\"page\"><div", 1)
+    } else {
+        item
+    };
+    let page = [&page[..start], &item, &page[end..]].concat();
+    cut(&page, ",{\"label\":\"Appearance \\u003E Themes\",", "}")
+}
+
+/// `page` without each span from `start` to the next `end`, both included.
+fn cut(page: &str, start: &str, end: &str) -> String {
+    let mut out = String::new();
+    let mut rest = page;
+    while let Some((head, tail)) = rest.split_once(start) {
+        out.push_str(head);
+        match tail.split_once(end) {
+            Some((_, after)) => rest = after,
+            None => {
+                out.push_str(start);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `page` with every HyScribe version the admin's own look prints (the
@@ -595,6 +685,49 @@ mod tests {
         ] {
             assert_eq!(hs_admin_page(php), hs, "{php}");
         }
+    }
+
+    #[test]
+    fn the_unbuilt_screens_links_are_left_out() {
+        let menu = "<li><a href='themes.php'>Themes </a></li><li><a href='site-editor.php'>Design</a></li><li><a href='font-library.php'>Fonts</a></li><li class=\"hide-if-no-customize\"><a href='customize.php?return=%2Fwp-admin%2Findex.php' class=\"hide-if-no-customize\">Customize</a></li></ul>";
+        assert_eq!(
+            hs_admin_page(menu),
+            "<li><a href='themes'>Themes </a></li></ul>"
+        );
+        let commands = "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"},{\"label\":\"Appearance \\u003E Patterns\",\"url\":\"site-editor.php?p=/pattern\"},{\"label\":\"Appearance \\u003E Customize\",\"url\":\"customize.php\"}]";
+        assert_eq!(
+            hs_admin_page(commands),
+            "[{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes\"}]"
+        );
+        let welcome = "</p>\n\t<a class=\"load-customize hide-if-no-customize\" href=\"x\">Open the Customizer</a>\n";
+        assert_eq!(hs_admin_page(welcome), "</p>\n\t\n");
+        // An Appearance menu left with Themes alone collapses, as does its
+        // command; with two items it does not.
+        let menu = |classes: &str, items: &str| {
+            format!("<li class=\"{classes} menu-top\" id=\"menu-appearance\">\n\t<a href='themes.php' class=\"{classes} menu-top\" ><div>A</div></a>\n\t<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>{items}</ul></li>,{{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"}}")
+        };
+        let themes = "<li><a href='themes.php'>Themes</a></li>";
+        let fonts = "<li><a href='font-library.php'>Fonts</a></li>";
+        assert_eq!(
+            hs_admin_page(&menu("wp-has-submenu wp-has-current-submenu wp-menu-open", &format!("{themes}{fonts}"))),
+            "<li class=\"current menu-top\" id=\"menu-appearance\">\n\t<a href='themes' class=\"current menu-top\" aria-current=\"page\"><div>A</div></a></li>"
+        );
+        let other = menu("wp-has-submenu wp-not-current-submenu", themes).replace("\" ><div", "\" data-ariahaspopup><div");
+        assert_eq!(
+            hs_admin_page(&other),
+            "<li class=\"wp-not-current-submenu menu-top\" id=\"menu-appearance\">\n\t<a href='themes' class=\"wp-not-current-submenu menu-top\" ><div>A</div></a></li>"
+        );
+        let two = menu("wp-has-submenu wp-not-current-submenu", &format!("{themes}{themes}"));
+        assert!(hs_admin_page(&two).contains("wp-submenu-wrap"));
+        let unopened = "<li class=\"x\" id=\"menu-appearance\">";
+        assert_eq!(hs_admin_page(unopened), unopened);
+        let unclosed = format!("{unopened}<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>");
+        assert_eq!(hs_admin_page(&unclosed), unclosed);
+        let preview = ">Activate</a>\n\n\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"\n\t\t\t\t\taria-label=\"Live Preview {{ data.name }}\"\n\t\t\t\t>Live Preview</a>\n\t\t\t\t\t\n";
+        assert_eq!(hs_admin_page(preview), ">Activate</a>\n\n\t\t\t\t\t\n");
+        // A span that never ends is kept.
+        let open = "<a class=\"load-customize hide-if-no-customize\" href=\"x\">Open";
+        assert_eq!(hs_admin_page(open), open);
     }
 
     #[test]

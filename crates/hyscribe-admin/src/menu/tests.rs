@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use hyscribe_testkit::unhex;
+use hyscribe_testkit::{unbuilt_links, unhex};
 
 use super::*;
 use crate::tests::Role;
@@ -166,7 +166,7 @@ fn the_admin_menu_is_php_s() {
         let (screen, caps) = screen(&user, f[1]);
         let allowed = caps.is_empty() || caps.iter().any(|cap| user.can(cap));
         let ours = admin_menu(&user, &screen, Look::Block).filter(|_| allowed);
-        let php = String::from_utf8(unhex(f[3])).unwrap();
+        let php = unbuilt_links(&String::from_utf8(unhex(f[3])).unwrap());
         match (f[2], ours) {
             ("403", None) => {}
             ("200", Some(ours)) if ours == hs_admin(&php) => {}

@@ -49,7 +49,16 @@ pub struct Installed {
 /// The plugins installed in `plugins`, by folder name; a folder whose
 /// manifest does not read, or names another id, is not one.
 pub fn list(plugins: &Path) -> Vec<Installed> {
-    let mut names: Vec<String> = fs::read_dir(plugins)
+    listed(plugins, Kind::Plugin)
+}
+
+/// The themes installed in `themes`, by folder name.
+pub fn themes(themes: &Path) -> Vec<Installed> {
+    listed(themes, Kind::Theme)
+}
+
+fn listed(folder: &Path, kind: Kind) -> Vec<Installed> {
+    let mut names: Vec<String> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
@@ -58,7 +67,7 @@ pub fn list(plugins: &Path) -> Vec<Installed> {
     names.sort();
     names
         .iter()
-        .filter_map(|name| read(plugins, name, Kind::Plugin))
+        .filter_map(|name| read(folder, name, kind))
         .collect()
 }
 

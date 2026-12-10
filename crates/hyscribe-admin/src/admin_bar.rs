@@ -399,8 +399,9 @@ impl Bar {
                 dashboard,
                 Meta::default(),
             );
-            // wp_admin_bar_appearance_menu(): a block theme supports neither
-            // widgets, menus nor a custom background or header.
+            // wp_admin_bar_appearance_menu(): Themes. A classic theme's
+            // Widgets, Menus, Background and Header answer 501, so hs-admin
+            // leaves them out.
             self.add_group("appearance", "site-name", "");
             if site.can("switch_themes") {
                 let themes = site.admin_url("themes.php");
@@ -411,11 +412,6 @@ impl Bar {
                     themes,
                     Meta::default(),
                 );
-            }
-            if let Screen::Classic(theme) = screen
-                && site.can("edit_theme_options")
-            {
-                self.appearance_items(site, theme);
             }
             if site.can("activate_plugins") {
                 let plugins = site.admin_url("plugins.php");
@@ -428,65 +424,6 @@ impl Bar {
                 );
             }
         }
-    }
-
-    /// The rest of `wp_admin_bar_appearance_menu()`, for a user who may edit
-    /// the theme's options: what the classic theme supports.
-    fn appearance_items(&mut self, site: &dyn BarSite, theme: &ClassicBar) {
-        let items = [
-            (theme.widgets, "widgets", "Widgets", "widgets.php", ""),
-            (
-                theme.menus || theme.widgets,
-                "menus",
-                "Menus",
-                "nav-menus.php",
-                "",
-            ),
-            (
-                theme.background,
-                "background",
-                "Background",
-                "themes.php?page=custom-background",
-                "hide-if-customize",
-            ),
-            (
-                theme.header,
-                "header",
-                "Header",
-                "themes.php?page=custom-header",
-                "hide-if-customize",
-            ),
-        ];
-        for (supported, id, title, path, class) in items {
-            if supported {
-                let meta = Meta {
-                    class: class.into(),
-                    ..Meta::default()
-                };
-                let href = site.admin_url(path);
-                self.add(id, "appearance", title.into(), href, meta);
-            }
-        }
-    }
-
-    /// `wp_admin_bar_customize_menu()`, for a classic theme and a user who
-    /// may customize: the Customizer on the page at `address`.
-    fn customize_menu(&mut self, site: &dyn BarSite, address: &str) {
-        let url = format!(
-            "customize.php?url={}",
-            String::from_utf8_lossy(&hyscribe_phpser::urlencode(address.as_bytes()))
-        );
-        let meta = Meta {
-            class: "hide-if-no-customize".into(),
-            ..Meta::default()
-        };
-        self.add(
-            "customize",
-            "",
-            "Customize".into(),
-            site.admin_url(&url),
-            meta,
-        );
     }
 
     /// `wp_admin_bar_command_palette_menu()`, its shortcut as `browser`'s
@@ -718,10 +655,8 @@ pub enum PageTheme<'a> {
     /// A block theme: `$_wp_current_template_id`, the block template the
     /// page was rendered from, as `theme//slug`.
     Block(&'a str),
-    /// A classic theme, with what it supports and the page's address
-    /// (`( is_ssl() ? 'https://' : 'http://' ) . $_SERVER['HTTP_HOST'] .
-    /// $_SERVER['REQUEST_URI']`), which the Customizer opens.
-    Classic(&'a ClassicBar, &'a str),
+    /// A classic theme, and whether its template opened the body.
+    Classic(&'a ClassicBar),
 }
 
 /// Where a toolbar is shown, which decides what its site menu has.
@@ -753,7 +688,7 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
     let mut bar = Bar::default();
     let screen = match &page.theme {
         PageTheme::Block(_) => Screen::Block,
-        PageTheme::Classic(theme, _) => Screen::Classic(theme),
+        PageTheme::Classic(theme) => Screen::Classic(theme),
     };
     bar.my_account_menu(site);
     bar.hyscribe_item(site);
@@ -766,13 +701,12 @@ pub fn front_bar(site: &dyn BarSite, browser: &Browser, page: &FrontPage) -> Str
         let href = site.admin_url(&path);
         bar.add("site-editor", "", "Edit Site".into(), href, Meta::default());
     }
-    let mut script = "";
-    if let PageTheme::Classic(_, address) = &page.theme
-        && site.can("customize")
-    {
-        bar.customize_menu(site, address);
-        script = CUSTOMIZE_SCRIPT;
-    }
+    // wp_admin_bar_customize_menu()'s script; the Customizer answers 501,
+    // so hs-admin leaves out its node.
+    let script = match &page.theme {
+        PageTheme::Classic(..) if site.can("customize") => CUSTOMIZE_SCRIPT,
+        _ => "",
+    };
     bar.comments_menu(site);
     bar.new_content_menu(site);
     if let Some((title, href)) = &page.edit {

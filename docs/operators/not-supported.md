@@ -6,7 +6,7 @@ A 501 is a reason to keep PHP WordPress at hand: whatever answers 501 in HyScrib
 
 ## The site as a whole
 
-- **Themes:** the block themes Twenty Twenty-Two, Twenty Twenty-Three, Twenty Twenty-Four and Twenty Twenty-Five are built into the binary, and Appearance > Themes switches between them as PHP does. A site whose active theme is not one of these four is served with Twenty Twenty-Five, as WordPress falls back to its default theme, and activating a theme that is not built in answers 501. Child block themes resolve over their parent as PHP does, but a release builds in no child theme, so a site's own child theme is served as Twenty Twenty-Five too. Classic themes are not served yet (planned as MVP phase 10): the first, Hello Elementor, is being ported. The templates, template parts, navigation menus and global styles saved in the site editor are used in place of the theme's files, as PHP does
+- **Themes:** the block themes Twenty Twenty-Two, Twenty Twenty-Three, Twenty Twenty-Four and Twenty Twenty-Five are built into the binary, and Appearance > Themes switches between them as PHP does. Theme packages installed in `hyscribe/themes/` are listed there too with the headers of their `style.css`, and switching to and from one carries menus and widgets over as PHP does; one installed but not yet approved says so on the Themes screen. A site whose active theme is none of these is served with Twenty Twenty-Five, as WordPress falls back to its default theme. Child block themes resolve over their parent as PHP does, but a release builds in no child theme, so a site's own child theme is served as Twenty Twenty-Five too. Classic themes are not served yet (planned as MVP phase 10): the first, Hello Elementor, is being ported. The templates, template parts, navigation menus and global styles saved in the site editor are used in place of the theme's files, as PHP does
 - **Plugins:** WordPress's PHP plugins never run, so their shortcodes, blocks, routes and admin screens are missing. HyScribe's own extension runtime is in early development: an extension is a sandboxed WebAssembly package, installed with `./hyscribe plugin install <file>` when its signature `<file>.minisig` verifies against a key in `EXTENSION_TRUSTED_KEYS` (or with `--unsigned`), and removed with `./hyscribe plugin delete <id>`. Eleven popular plugins are ported in part, as packages signed with the project key ([configuration.md](configuration.md), `EXTENSION_TRUSTED_KEYS`); each lists what of its plugin it covers, and the rest of that plugin is missing. The Plugins screen lists the site's plugins as PHP does (missing ones are listed without PHP's write), each installed extension as the plugin it stands in for, and activates and deactivates installed extensions; as under WordPress's `DISALLOW_FILE_MODS`, nothing is installed, updated or deleted from the browser. `./hyscribe plugin install <name>` and `./hyscribe plugin update` install from a hosted registry (`EXTENSION_REGISTRY`), which has no address yet, and a release carries no registry keys yet
 - **Uploads:** every type in WordPress's default allowed list can be uploaded through hs-admin and the REST media route, images (JPEG, PNG, GIF, WebP, AVIF) with their sizes made. PDFs are kept without preview images (PHP renders them through Ghostscript), MP3 files are read with their tags and cover pictures, MP4, M4A, M4V, QuickTime and 3GPP files with their cover pictures, and Word, Excel and PowerPoint 97 to 2003 files upload. Still 501: the metadata of Ogg, FLAC, ASF, Matroska, AVI and FLV files, MP3, MP4 and old Office files with unusual structure (listed in ADR 0020), bytes whose type PHP's libmagic would call `data`, the async uploader's long answer, a REST upload whose sizes would leave the attachment's folder and a custom `upload_path`. Images over the size threshold are scaled and rotated photos turned as PHP does (`-scaled`, `-rotated`). Everything under `uploads/` is served, shown in place for images, audio, video, PDF and text and sent as a download otherwise. Elsewhere under `/wp-content/` and `/wp-includes/` only the files built into the binary are served: WordPress's `wp-includes` and the four built-in themes
 - **Scheduled tasks:** in primary mode HyScribe runs WordPress's six core jobs (publishing scheduled posts, emptying the trash, deleting expired transients, old auto-drafts and personal data exports, failing stale privacy requests). Events of plugins and the update checks stay in the `cron` option until PHP WordPress runs its cron again (see [maintenance.md](maintenance.md))
@@ -54,14 +54,14 @@ Posting a comment works in primary mode, with comment paging on or off, from a U
 - Categories, Tags, term edit
 - Users list, Add User, Profile, Edit User
 - Settings: General, Writing, Reading, Discussion, Media, Permalinks, Privacy
-- Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in theme), Plugins (the list, and activating and deactivating installed extensions)
+- Tools, Import, Export, Site Health (the Status tab with HyScribe's own six checks, and the Info tab; its Ajax checks for reaching wordpress.org, background updates, loopback requests and directory sizes answer an error, as HyScribe has no such test), Export Personal Data, Erase Personal Data, Themes (the list, and activating a built-in or installed theme), Plugins (the list, and activating and deactivating installed extensions)
 - Profile and Edit User also when the site is reached over HTTPS, with the application passwords list
 - Updates, refused as PHP refuses it (no user holds `update_core`)
 
 Everything else answers 501, notably:
 
-- Appearance screens other than the Themes list and the Site Editor, the Customizer
-- Themes, Import and Export given other arguments (activating a theme that is not built in, importing or exporting)
+- Appearance screens other than the Themes list and the Site Editor, the Customizer; hs-admin offers no links to them (Patterns, Fonts, Customize, a classic theme's Widgets, Menus, Header and Background), so its menus, toolbar, Themes screen and welcome panel leave out what PHP WordPress shows for them
+- Themes, Import and Export given other arguments (importing or exporting)
 - Any form sent as `multipart/form-data` other than an upload
 
 ## hs-admin actions
@@ -76,10 +76,10 @@ Ported, through the same checks as PHP:
 - Settings screens' saves, the permalink structure, creating the privacy policy page
 - Dashboard: welcome panel, box order and closed boxes, hidden columns, admin color scheme
 - Media: uploads, the attachment edit screen's save, attach and detach, delete
-- Themes: activating a built-in theme
+- Themes: activating a built-in or installed theme
 - Plugins: activating and deactivating an installed extension
 
-Every other action answers 501 once its permission and nonce checks pass, for example the personal data screens (adding, resending, completing or deleting a request, the export file and the erasure steps), saving a post from the classic `post.php` form, adding an existing user, theme actions other than activating a built-in theme, and every Customizer request.
+Every other action answers 501 once its permission and nonce checks pass, for example the personal data screens (adding, resending, completing or deleting a request, the export file and the erasure steps), saving a post from the classic `post.php` form, adding an existing user, theme actions other than activating a built-in or installed theme, and every Customizer request.
 
 ## REST API (`/wp-json/`)
 

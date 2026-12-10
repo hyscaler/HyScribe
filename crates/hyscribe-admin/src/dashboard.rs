@@ -125,7 +125,7 @@ fn welcome_panel(site: &dyn DashboardSite) -> String {
         String::from_utf8_lossy(&esc_url(BarSite::admin_url(site, path).as_bytes())).into_owned()
     };
     let hyscribe = env!("CARGO_PKG_VERSION");
-    // `customize` maps to `edit_theme_options`, so the Customizer link shows.
+    // The Customizer answers 501, so hs-admin leaves out its link.
     let (site_column, look) = if crate::page::has_block_theme(site) {
         (
             format!(
@@ -139,10 +139,7 @@ fn welcome_panel(site: &dyn DashboardSite) -> String {
         )
     } else {
         (
-            format!(
-                "<h3>Start Customizing</h3>\n\t\t\t\t<p>Configure your site&#8217;s logo, header, menus, and more in the Customizer.</p>\n\t\t\t\t\t\t\t\t\t<a class=\"load-customize hide-if-no-customize\" href=\"{}\">Open the Customizer</a>\n\t\t\t\t\t\t\t\t\t\t",
-                url("customize.php")
-            ),
+            "<h3>Start Customizing</h3>\n\t\t\t\t<p>Configure your site&#8217;s logo, header, menus, and more in the Customizer.</p>\n\t\t\t\t\t\t\t\t\t\n\t\t\t\t\t\t\t\t\t\t".into(),
             "<h3>Discover a new way to build your site.</h3>\n\t\t\t\t<p>There is a new kind of theme, called a block theme, that lets you build the site you&#8217;ve always wanted &#8212; with blocks and styles.</p>\n\t\t\t\t<a href=\"https://wordpress.org/documentation/article/block-themes/\">Learn about block themes</a>\n\t\t\t\t\t\t".into(),
         )
     };
@@ -308,12 +305,13 @@ fn right_now(site: &dyn DashboardSite) -> String {
     // update_right_now_message(): nobody here may `update_core`.
     // A theme that is not found is named after its folder.
     let stylesheet = site.stylesheet();
-    let name = if crate::page::has_block_theme(site) {
-        site.active_theme().name()
-    } else {
-        stylesheet
+    let installed = site.installed_themes();
+    let installed = installed.iter().find(|theme| theme.slug == stylesheet);
+    let theme = match installed {
+        Some(theme) => crate::appearance::theme_name(theme),
+        None if crate::page::has_block_theme(site) => esc_html(site.active_theme().name().as_bytes()),
+        None => esc_html(stylesheet.as_bytes()),
     };
-    let theme = esc_html(name.as_bytes());
     let theme = if site.can("switch_themes") {
         format!("<a href=\"{}\">{theme}</a>", link("themes.php"))
     } else {

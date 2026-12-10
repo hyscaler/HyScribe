@@ -332,12 +332,12 @@ fn add_submenu_page(menu: &mut Menu, user: &dyn MenuUser, parent: &str, page: Pl
 
 /// The active theme as the Appearance menu shows it.
 #[derive(Clone, Copy)]
-pub enum Look<'a> {
+pub enum Look {
     /// The bundled block theme.
     Block,
-    /// A missing theme, classic without supports: its Customize link, and
-    /// whether its parent is the bundled theme, whose `theme.json` it has.
-    Classic(&'a str, bool),
+    /// A classic theme, or a missing one: whether its parent is the bundled
+    /// theme, whose `theme.json` it has.
+    Classic(bool),
 }
 
 /// The menus `wp-admin/menu.php` registers, in its order.
@@ -531,26 +531,13 @@ impl Registry {
         ));
         self.submenu
             .add("themes.php", sub("Themes ", appearance, "themes.php"));
-        let editor = match look {
-            Look::Block => sub("Editor", "edit_theme_options", "site-editor.php"),
-            Look::Classic(_, true) => sub("Design", "edit_theme_options", "site-editor.php"),
-            Look::Classic(_, false) => sub(
-                "Patterns",
-                "edit_theme_options",
-                "site-editor.php?p=/pattern",
-            ),
-        };
-        self.submenu.add("themes.php", editor);
-        self.submenu.add(
-            "themes.php",
-            sub("Fonts", "edit_theme_options", "font-library.php"),
-        );
-        if let Look::Classic(url, _) = look {
-            let entry = Sub {
-                class: "hide-if-no-customize",
-                ..sub("Customize", "customize", url)
-            };
-            self.submenu.add("themes.php", entry);
+        // Fonts, the Customizer and a classic theme's site editor answer 501,
+        // so hs-admin leaves out their links.
+        if let Look::Block = look {
+            self.submenu.add(
+                "themes.php",
+                sub("Editor", "edit_theme_options", "site-editor.php"),
+            );
         }
     }
 

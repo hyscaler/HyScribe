@@ -11,7 +11,7 @@ use hyscribe_testkit::writes::check_writes;
 use super::super::Stop;
 use super::super::screen::tests::{ajax, answered, cut, run};
 use super::super::tests::unread::Unread;
-use super::super::tests::{SITE, asked, fields, turn, writer};
+use super::super::tests::{SITE, asked, fields, settled, turn, writer};
 use super::*;
 
 /// `$views_draft()`: the Quick Draft form's auto-draft, user 1's.
@@ -207,7 +207,8 @@ async fn a_quick_draft_shows_to_the_next_read() {
 
 /// The news's save as `get_transient()` and `set_transient()` write it: a
 /// cache at its timeout is updated in place, one past it deleted and added
-/// anew, and a timeout whose news are gone kept as it was.
+/// anew, and a timeout whose news are gone kept as it was; a failed
+/// statement fails the save.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_news_cache_is_written_as_php_writes_it() {
     let saves = super::super::tests::Scratch::load().await;
@@ -241,15 +242,25 @@ async fn the_news_cache_is_written_as_php_writes_it() {
             .bind(&kept);
         query.fetch_all(conn).await.unwrap()
     };
+    // Each save once every statement budget short of it has failed, so
+    // each of its writes fails once, rolled back.
     let save = async |now: i64| {
-        let mut write = saves.writer.begin().await.unwrap();
         let asked = Asked {
             now,
             ..asked("/hs-admin/admin-ajax", &[], &[])
         };
-        let answer = super::news(&mut write, &asked, &site).await;
-        assert!(matches!(answer, Ok(Ajax::Text(text)) if text == news));
-        write.commit().await.unwrap();
+        let answer = settled(async |budget| {
+            let mut write = saves.writer.begin().await?;
+            write.fail_after(budget);
+            let answer = super::news(&mut write, &asked, &site).await;
+            let answer = answer.map_err(|stop| match stop {
+                Stop::Failed(err) => err,
+                Stop::Died(_) => panic!("died"),
+            })?;
+            write.commit().await?;
+            Ok(answer)
+        });
+        assert!(matches!(answer.await, Ok(Ajax::Text(text)) if text == news));
     };
     let before = rows(&mut conn).await;
     // At its timeout: updated in place.

@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-09: One registry root key
+
+- The hosted registry's key list is signed by one root key, compiled into the binary, instead of two of three (ADR 0024 amendment, OQ-91): a binary with one root accepts that root's signature alone, one with more still needs two distinct roots. The root is the project key `DC51D52E2C325EEB`, held by the signing machine's service. Its cost is accepted: until more roots ship, the root is a single point of loss or theft
+- The online keys the key list names sign the index and the packages
+- The registry is served at `https://registry.hyscribe.org/`; `EXTENSION_REGISTRY` has no default, so operators set it
+- A test that serves a built registry folder over HTTPS and installs every plugin it lists by name checks the registry's documents before they are published
+
 ## 2026-12-09: Installing plugins from hs-admin
 
 - `EXTENSION_BROWSER_INSTALL` (off by default, read at start only) lets administrators install plugins from Add Plugins: from the kept registry index, or by uploading a `.hyx` with its `.minisig` (ADR 0024 amendment). With it off, nothing changes

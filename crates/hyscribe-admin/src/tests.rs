@@ -52,6 +52,8 @@ pub struct Oracle {
     pub icon: Option<&'static str>,
     /// Names and arguments of the login hooks the screen fired, in order.
     pub fired: std::cell::RefCell<Vec<String>>,
+    /// `can_compress_scripts` is 1.
+    pub compress: bool,
 }
 
 impl Urls for Oracle {
@@ -68,6 +70,9 @@ impl Urls for Oracle {
             .replace("\"%admin_path%", "\"/wp-admin/")
             .replace("%site_url%", SITE)
             .replace("%user_id%", "0")
+    }
+    fn can_compress_scripts(&self) -> bool {
+        self.compress
     }
 }
 
@@ -521,10 +526,6 @@ impl Role {
             ("s1writing", "use_smilies" | "use_balanceTags" | "link_manager_enabled") => b"1",
             ("s1writing", "default_category") => b"99",
             ("s1writing", "default_post_format") => b"aside",
-            ("s1writing", "mailserver_url") => b"mail.example.test",
-            ("s1writing", "mailserver_port") => b"995",
-            ("s1writing", "mailserver_login") => b"me@example.test",
-            ("s1writing", "mailserver_pass") => b"p\"w&<x>",
             ("s1writing", "ping_sites") => b"http://a.test/\nhttp://b.test/?x=<y>&z",
             ("s2discussion", "default_ping_status" | "default_comment_status") => b"closed",
             (
@@ -1029,6 +1030,9 @@ impl Urls for Role {
                 "%nonce:reset-password-for-0%",
             )
     }
+    fn can_compress_scripts(&self) -> bool {
+        false
+    }
 }
 
 impl PageSite for Role {
@@ -1420,9 +1424,6 @@ impl crate::settings::SettingsSite for Role {
     /// The fixture's `wp-config.php` sets both addresses.
     fn defined(&self, name: &str) -> bool {
         ["WP_HOME", "WP_SITEURL"].contains(&name) && self.variant() != "s1undefined"
-    }
-    fn random_key(&self) -> String {
-        "%password%".into()
     }
 }
 

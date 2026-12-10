@@ -64,6 +64,9 @@ impl Urls for Fake {
     fn fill(&self, text: &str) -> String {
         text.into()
     }
+    fn can_compress_scripts(&self) -> bool {
+        false
+    }
 }
 
 impl PageSite for Fake {

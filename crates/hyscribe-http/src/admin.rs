@@ -60,6 +60,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+mod compression;
 mod install;
 mod media;
 pub(crate) mod saves;
@@ -580,6 +581,9 @@ impl Urls for Admin<'_> {
     }
     fn fill(&self, text: &str) -> String {
         self.reads.fill(text)
+    }
+    fn can_compress_scripts(&self) -> bool {
+        self.reads.can_compress_scripts()
     }
 }
 
@@ -1115,9 +1119,6 @@ fn env_mode(_file: &std::fs::Metadata) -> EnvFile {
 impl SettingsSite for Admin<'_> {
     fn defined(&self, name: &str) -> bool {
         self.site.defined.contains(&name)
-    }
-    fn random_key(&self) -> String {
-        hyscribe_auth::generate_password(8, false).unwrap_or_default()
     }
 }
 
@@ -2102,11 +2103,12 @@ fn ajax_answer(
             if let Some(answer) = extension_ajax(site, &asked, true) {
                 return answer;
             }
+            let action = hyscribe_admin::actions::action("admin-ajax", &asked);
             match admin_ajax(Some(&admin), &asked) {
-                Ok(())
-                    if hyscribe_admin::actions::action("admin-ajax", &asked)
-                        == b"destroy-sessions" =>
-                {
+                Ok(()) if action == b"wp-compression-test" => {
+                    return compression::test(&admin, &asked, asking.headers);
+                }
+                Ok(()) if action == b"destroy-sessions" => {
                     let name = |id| {
                         PostsSite::userdata(&admin, id)
                             .unwrap_or_default()

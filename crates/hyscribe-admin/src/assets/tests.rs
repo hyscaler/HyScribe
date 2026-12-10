@@ -49,6 +49,41 @@ fn assets_print_as_php_prints_them() {
     );
 }
 
+/// With `can_compress_scripts` at 1 the loaders are asked for `c=1`, as
+/// PHP's dashboard asks for them (`page-1` of
+/// `crates/hyscribe-http/tests/golden/compression-test.tsv`).
+#[test]
+fn compressed_scripts_ask_the_loaders_for_c_1() {
+    let golden = include_str!("../../tests/golden/assets.tsv");
+    let print = |f: &[&str], site: &Oracle| {
+        let mut assets = Assets::new(f[0] == "1");
+        for handle in f[1].split(',').filter(|h| !h.is_empty()) {
+            assets.enqueue_style(handle);
+        }
+        for handle in f[2].split(',').filter(|h| !h.is_empty()) {
+            assets.enqueue_script(handle);
+        }
+        let mut out = assets.print_admin_styles(site);
+        out.extend(assets.print_head_scripts(site));
+        out.extend(assets.print_footer_scripts(site));
+        String::from_utf8(out).unwrap()
+    };
+    let both = golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .find(|f| {
+            let plain = print(f, &Oracle::default());
+            plain.contains("load-styles.php?c=0") && plain.contains("load-scripts.php?c=0")
+        })
+        .unwrap();
+    let compress = Oracle {
+        compress: true,
+        ..Oracle::default()
+    };
+    let plain = print(&both, &Oracle::default());
+    assert_eq!(print(&both, &compress), plain.replace("?c=0", "?c=1"));
+}
+
 /// What the printer leaves out of `WP_Styles` and `WP_Scripts`, because
 /// core registers nothing that needs it.
 #[test]

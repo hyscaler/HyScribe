@@ -375,6 +375,23 @@ async fn logged_in_users_are_let_in() {
         let response = get(&site, path, "127.0.0.1:8081", &auth).await;
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
     }
+    // A link to a screen not ported shows a page saying so, which a browser
+    // does not save as a file: the menu's Fonts and Connectors, About.
+    for path in [
+        "/hs-admin/font-library",
+        "/hs-admin/options-connectors",
+        "/hs-admin/about",
+    ] {
+        let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{path}");
+        let kind = &response.headers()[header::CONTENT_TYPE];
+        assert_eq!(kind, "text/html; charset=UTF-8", "{path}");
+        let page = page_of(response).await;
+        assert!(
+            page.contains("<title>Not handled by HyScribe</title>"),
+            "{path}"
+        );
+    }
     // Updates is refused as PHP refuses it where no one may update, with or
     // without an action.
     for path in [
@@ -413,8 +430,7 @@ async fn logged_in_users_are_let_in() {
     .await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert!(page_of(response).await.contains("Invalid user ID."));
-    // The Settings screens; Writing with its random strings masked, and
-    // General, whose dates are now's, by its parts.
+    // The Settings screens; General, whose dates are now's, by its parts.
     let settings = include_str!("../../../hyscribe-admin/tests/golden/settings.tsv");
     for screen in ["writing", "reading"] {
         let path = format!("/hs-admin/options-{screen}");
@@ -423,15 +439,7 @@ async fn logged_in_users_are_let_in() {
         let row = settings.lines().find(|l| l.starts_with(&start)).unwrap();
         let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
         let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
-        // The random strings are the eight characters of their `<kbd>`s.
-        let parts: Vec<&str> = page.split("<kbd>").collect();
-        let mut masked = parts[0].to_string();
-        for part in &parts[1..] {
-            let key = part.get(8..).filter(|rest| rest.starts_with("</kbd>"));
-            masked.push_str("<kbd>");
-            masked.push_str(&key.map_or(part.to_string(), |rest| format!("%password%{rest}")));
-        }
-        assert_eq!(with_values(&php, &masked), masked, "{screen}");
+        assert_eq!(with_values(&php, &page), page, "{screen}");
     }
     let page = page_of(
         get(
@@ -1304,7 +1312,8 @@ async fn a_missing_theme_is_php_s() {
 }
 
 /// The Plugins screen as PHP shows the default install, but for the
-/// plugins folder, which it names relative to HyScribe's.
+/// plugins folder, which it names relative to HyScribe's, and the empty
+/// list's pointer to `hyscribe plugin install`.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_plugins_screen_is_php_s() {
     let dir = tempfile::tempdir().unwrap();
@@ -1315,10 +1324,17 @@ async fn the_plugins_screen_is_php_s() {
         .find(|l| l.starts_with("default\tplugins.php\tadministrator\t"))
         .unwrap();
     let php = hyscribe_testkit::unhex(row.rsplit('\t').next().unwrap());
-    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap())
-        .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/");
+    let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(php).unwrap());
+    // The default install's list is empty: PHP's message, once, which
+    // hs-admin follows with where extensions come from.
+    let none = hyscribe_admin::plugins::NONE_AVAILABLE;
+    assert_eq!(php.matches(none).count(), 1);
+    let php = php
+        .replace("/var/www/html/wp-content/plugins", "hyscribe/plugins/")
+        .replace(none, hyscribe_admin::plugins::NONE_INSTALLED);
     let page = page_of(get(&site, "/hs-admin/plugins", "127.0.0.1:8081", &cookies).await).await;
     assert_eq!(with_values(&php, &page), page);
+    assert!(page.contains("<code>hyscribe plugin install</code>"));
     assert!(page.contains("<code>hyscribe/plugins/</code> directory"));
     // An option PHP would repair by writing is not ported.
     let mut odd = Arc::try_unwrap(site).ok().unwrap();

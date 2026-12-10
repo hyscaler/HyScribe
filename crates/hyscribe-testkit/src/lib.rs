@@ -15,6 +15,13 @@ pub mod registry;
 pub mod unshuffle;
 pub mod writes;
 
+/// Clears the process's umask for the rest of the test binary, as `docker
+/// exec` leaves it, so a file gets only the mode its code asks for.
+#[cfg(unix)]
+pub fn clear_umask() {
+    rustix::process::umask(rustix::fs::Mode::empty());
+}
+
 /// A column value from an `INSERT` statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SqlValue {

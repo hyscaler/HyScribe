@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-11: Explicit file modes
+
+- Every folder and file HyScribe writes in the installation gets its mode explicitly, whatever the umask the command runs with: `plugins/`, `packages/`, `registry/` and `cache/` and what they hold are `0700` folders and `0600` files, as `logs/`, `run/` and `sessions/` already were, and an install or a registry refresh sets `plugins/`, `packages/` and `registry/` back to `0700`
+- Uploads take their modes as PHP WordPress gives them: a new folder the mode of the folder above it, a file its folder's mode without execute bits
+
 ## 2026-12-10: v0.2.5
 
 - The registry release. The hosted registry at `https://registry.hyscribe.org/` is live: an operator sets `EXTENSION_REGISTRY` to it and `HTTP_OUTBOUND=on`, and `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it

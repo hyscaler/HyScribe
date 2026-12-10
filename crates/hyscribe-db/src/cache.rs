@@ -489,11 +489,28 @@ fn stamp_of(path: &Path) -> Stamp {
     Some((metadata.modified().ok(), metadata.len(), inode))
 }
 
+/// `cache/`, the stamp file's folder, made mode 0700 whatever the umask.
+fn stamp_folder(path: &Path) -> std::io::Result<()> {
+    let mut folder = fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    path.parent().map_or(Ok(()), |dir| folder.create(dir))
+}
+
+/// Options for a new file in it, mode 0600 whatever the umask.
+fn stamp_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+}
+
 /// The lock beside the stamp file that writers hold while they check and
 /// replace it; none if it cannot be taken, as on a read only folder.
 fn writers_turn(path: &Path) -> Option<fs::File> {
-    let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
-    let mut options = fs::OpenOptions::new();
+    let dir = stamp_folder(path);
+    let mut options = stamp_options();
     options.create(true).truncate(false).write(true);
     let opened = dir.and_then(|()| options.open(path.with_extension("lock")));
     let file = opened.ok()?;
@@ -504,13 +521,19 @@ fn writers_turn(path: &Path) -> Option<fs::File> {
 /// wrote, which the rename keeps.
 fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let dir = stamp_folder(path);
     // Dated past the last version to the nanosecond, as the file system's
     // own clock may not move between two writes.
     let after = last.and_then(|(modified, _, _)| modified);
     let after = after.map(|time| time + Duration::from_nanos(1));
     let modified = after.map_or(SystemTime::now(), |after| after.max(SystemTime::now()));
-    let made = dir.and_then(|()| fs::File::create(&temp));
+    let made = dir.and_then(|()| {
+        stamp_options()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&temp)
+    });
     let dated = made.and_then(|file| file.set_modified(modified));
     let version = dated.ok().and_then(|()| stamp_of(&temp));
     let renamed = fs::rename(&temp, path).ok();

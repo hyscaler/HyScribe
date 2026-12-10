@@ -204,7 +204,7 @@ fn stage(
     expire(&packages, site.now);
     let path = staged(&packages, user);
     let line = format!("{} {}\n", from.word(), site.now);
-    let written = fs::create_dir_all(&packages)
+    let written = installed::private_dir(&packages)
         .and_then(|()| installed::replace(&path, bytes))
         .and_then(|()| installed::replace(&with(&path, ".minisig"), file))
         .and_then(|()| installed::replace(&with(&path, ".from"), line.as_bytes()));

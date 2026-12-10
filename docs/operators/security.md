@@ -67,6 +67,6 @@ PHP stops a request at `max_execution_time`; HyScribe stops one at `REQUEST_TIME
 ## Files
 
 - `.env` holds the database password and the keys: mode `0600`, owned by the service user. Its permissions are checked at start only
-- `logs/`, `run/` and `sessions/` are `0700`, their files `0600`
+- `logs/`, `run/`, `sessions/`, `cache/`, `plugins/`, `packages/` and `registry/` are `0700`, their files `0600`, whatever the umask; uploads take their folder's mode, as in PHP WordPress
 - On Windows there are no modes and HyScribe neither sets nor reads access lists: every file takes the permissions of the `hyscribe` folder, and an `.env` others can read is not refused. Keep the folder in the account's profile folder or restrict it with `icacls` ([install.md](install.md), "On Windows"). Nor does HyScribe refuse an administrator account there: run it from an ordinary one
 - Run HyScribe as its own unprivileged user, and give the database user only what PHP WordPress's user needs; better, add a `DB_READ_USER` with only `SELECT`

@@ -89,6 +89,8 @@ fn claim(bytes: &[u8], version: &str) -> String {
 /// installed once confirmed with its SHA-256, as a local file is.
 #[tokio::test]
 async fn an_upload_is_staged_then_installed() {
+    #[cfg(unix)]
+    hyscribe_testkit::clear_umask();
     let test = Test::new().await;
     let bytes = package("0.1.0", "");
     let staged = test.upload(2, &bytes, 7).unwrap();
@@ -110,6 +112,18 @@ async fn an_upload_is_staged_then_installed() {
     );
     let from = fs::read_to_string(test.home().join("packages/.staged-2.hyx.from")).unwrap();
     assert_eq!(from, format!("upload {NOW}\n"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |name: &str| {
+            let path = test.home().join(name);
+            fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode("packages"), 0o700);
+        for name in test.staged() {
+            assert_eq!(mode(&format!("packages/{name}")), 0o600, "{name}");
+        }
+    }
     assert!(
         test.install(3, &staged.sha256)
             .unwrap_err()

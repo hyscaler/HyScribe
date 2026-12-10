@@ -45,13 +45,6 @@ fn installs_lists_and_approves() {
     assert_eq!(fs::read(folder.join("public/css/a.css")).unwrap(), b"a {}");
     assert_eq!(fs::read(folder.join(COMPONENT)).unwrap(), component());
     assert!(packages.join("hyscribe-test-0.1.0.hyx").is_file());
-    #[cfg(unix)]
-    let mode = fs::metadata(folder.join(manifest::FILE))
-        .unwrap()
-        .permissions()
-        .mode();
-    #[cfg(unix)]
-    assert_eq!(mode & 0o777, 0o644);
     let installed = list(&plugins);
     assert_eq!(installed.len(), 1);
     let found = find(&plugins, "hyscribe-test/hyscribe-test.php").unwrap();
@@ -78,6 +71,50 @@ fn installs_lists_and_approves() {
     revoke(&updated).unwrap();
     assert!(!folder.join(APPROVED).exists());
     assert_eq!(entries(&plugins), [LOCK, "hyscribe-test"]);
+}
+
+/// The mode bits of `path`.
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+#[test]
+fn writes_for_its_owner_alone_whatever_the_umask() {
+    hyscribe_testkit::clear_umask();
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    // A folder left open by an earlier install is closed again.
+    fs::create_dir(&plugins).unwrap();
+    fs::set_permissions(&plugins, fs::Permissions::from_mode(0o777)).unwrap();
+    let bytes = package(MANIFEST);
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let file = signed(&bytes, 7, CLAIM);
+    let vouch = Vouch::Signed(Signer::Signed, &key, &file);
+    install((&plugins, &packages), &bytes, vouch).unwrap();
+    let folder = plugins.join("hyscribe-test");
+    let installed = list(&plugins).remove(0);
+    approve(&installed).unwrap();
+    mark_upgraded(&folder, "0.1.0").unwrap();
+    for path in [&plugins, &packages, &folder, &folder.join("public/css")] {
+        assert_eq!(mode(path), 0o700, "{path:?}");
+    }
+    let kept = packages.join("hyscribe-test-0.1.0.hyx");
+    let files = [
+        plugins.join(LOCK),
+        kept.with_extension("hyx.minisig"),
+        kept,
+        folder.join(manifest::FILE),
+        folder.join(COMPONENT),
+        folder.join("public/css/a.css"),
+        folder.join(origin::FILE),
+        folder.join(APPROVED),
+        folder.join(UPGRADED),
+    ];
+    for path in &files {
+        assert_eq!(mode(path), 0o600, "{path:?}");
+    }
 }
 
 #[test]

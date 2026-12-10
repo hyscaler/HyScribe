@@ -122,6 +122,35 @@ fn folders_stay_inside_the_uploads() {
     assert!(folder(&dir.path().join("missing\0"), "").is_none());
 }
 
+/// As `wp_mkdir_p()` and `_wp_handle_upload()` set them, whatever the
+/// umask: new folders take the mode of the folder above them, files their
+/// folder's without execute bits.
+#[cfg(unix)]
+#[test]
+fn folders_and_files_take_their_parent_s_mode() {
+    hyscribe_testkit::clear_umask();
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(dir.path(), 0o2750);
+    let base = dir.path().join("uploads");
+    let made = folder(&base, "/2026/11").unwrap();
+    for path in [&base, &base.join("2026"), &made] {
+        assert_eq!(mode(path), 0o2750, "{path:?}");
+    }
+    place(&made, "a.txt", b"a", false).unwrap();
+    assert_eq!(mode(&made.join("a.txt")), 0o640);
+    set(&made, 0o755);
+    place(&made, "a.txt", b"b", true).unwrap();
+    assert_eq!(mode(&made.join("a.txt")), 0o644);
+    // A folder already there keeps its own mode.
+    set(&base, 0o700);
+    assert!(folder(&base, "/2026/12").is_some());
+    assert_eq!((mode(&base), mode(&base.join("2026/12"))), (0o700, 0o2750));
+}
+
 /// A site over the fixture with `options` changed.
 async fn site_with(options: &[(&str, &[u8])]) -> Site {
     let site = crate::tests::oracle_site().await;

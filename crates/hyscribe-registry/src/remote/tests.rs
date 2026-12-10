@@ -107,6 +107,8 @@ async fn reports_what_it_cannot_fetch() {
 
 #[tokio::test]
 async fn downloads_a_package_and_its_signature() {
+    #[cfg(unix)]
+    hyscribe_testkit::clear_umask();
     let served = Served::start().unwrap();
     publish(&served, 1, &[release("0.1.0")], &[]);
     let client = client(&served);
@@ -129,6 +131,13 @@ async fn downloads_a_package_and_its_signature() {
     let agent = format!("\r\nuser-agent: HyScribe/{}\r\n", env!("CARGO_PKG_VERSION"));
     assert!(served.heads().iter().all(|head| head.contains(&agent)));
     assert_eq!(fs::read_dir(&packages).unwrap().count(), 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&registry), mode(&packages)), (0o700, 0o700));
+        assert_eq!(mode(&registry.join("index.json")), 0o600);
+    }
     // Another package of the same size.
     let mut other = version.clone();
     other.sha256 = "0".repeat(64);

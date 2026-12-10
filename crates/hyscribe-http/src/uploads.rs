@@ -370,11 +370,14 @@ fn place(folder: &Path, name: &str, bytes: &[u8], replace: bool) -> std::io::Res
     }
     let n = TEMPORARY.fetch_add(1, Ordering::Relaxed);
     let temporary = folder.join(format!(".hyscribe-upload-{}-{n}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.write(true).create_new(true).open(&temporary)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| folder_mode(folder, &file))
+        .and_then(|()| file.sync_all());
     let placed = written.and_then(|()| match replace {
         true => std::fs::rename(&temporary, folder.join(name)),
         false => std::fs::hard_link(&temporary, folder.join(name)),
@@ -384,15 +387,55 @@ fn place(folder: &Path, name: &str, bytes: &[u8], replace: bool) -> std::io::Res
     placed
 }
 
+/// `_wp_handle_upload()`'s mode for a file of `folder`: the folder's own
+/// without execute bits, whatever the umask.
+#[cfg(unix)]
+fn folder_mode(folder: &Path, file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(folder)?.permissions().mode() & 0o666;
+    file.set_permissions(std::fs::Permissions::from_mode(mode))
+}
+
+/// Windows keeps the folder's permissions.
+#[cfg(not(unix))]
+fn folder_mode(_: &Path, _: &std::fs::File) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// `wp_upload_dir()`'s folder for `subdir`, made if missing: `None` when
 /// it cannot be made or leads outside `base`.
 fn folder(base: &Path, subdir: &str) -> Option<PathBuf> {
     let folder = base.join(subdir.trim_start_matches('/'));
+    let made: Vec<&Path> = folder
+        .ancestors()
+        .take_while(|path| !path.is_dir())
+        .collect();
     std::fs::create_dir_all(&folder).ok()?;
     match (base.canonicalize(), folder.canonicalize()) {
-        (Ok(base), Ok(folder)) if folder.starts_with(&base) => Some(folder),
+        (Ok(base), Ok(folder)) if folder.starts_with(&base) => {
+            parent_mode(&made).ok().map(|()| folder)
+        }
         _ => None,
     }
+}
+
+/// `wp_mkdir_p()`'s modes: the folders `made`, nearest first, take the
+/// mode of the folder above the last of them, whatever the umask.
+#[cfg(unix)]
+fn parent_mode(made: &[&Path]) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(above) = made.last().and_then(|top| top.parent()) else {
+        return Ok(());
+    };
+    let mode = std::fs::metadata(above)?.permissions().mode() & 0o7777;
+    let set = |path: &&Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    made.iter().try_for_each(set)
+}
+
+/// Windows keeps the parent's permissions.
+#[cfg(not(unix))]
+fn parent_mode(_: &[&Path]) -> std::io::Result<()> {
+    Ok(())
 }
 
 impl Uploads {

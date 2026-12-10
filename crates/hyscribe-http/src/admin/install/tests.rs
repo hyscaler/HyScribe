@@ -144,8 +144,10 @@ struct Setup {
     data: bool,
     /// The registry's keys built in.
     keys: bool,
-    /// `HTTP_OUTBOUND` and `EXTENSION_REGISTRY`.
+    /// `EXTENSION_REGISTRY`.
     reach: bool,
+    /// `HTTP_OUTBOUND`, the fetch client.
+    outbound: bool,
     /// Its key list and index kept.
     kept: bool,
     /// The test extension installed beforehand.
@@ -157,6 +159,7 @@ const ON: Setup = Setup {
     data: true,
     keys: true,
     reach: true,
+    outbound: true,
     kept: true,
     installed: false,
 };
@@ -209,7 +212,7 @@ impl Test {
             .with_extensions(&plugins, &home.join("themes"))
             .with_registry(&home.join("registry"), keys)
             .with_browser_install(setup.data.then_some(install))
-            .with_fetch(setup.reach.then_some(client))
+            .with_fetch(setup.outbound.then_some(client))
             .with_uploads(uploads);
         Test {
             dir,
@@ -382,9 +385,11 @@ async fn the_screen_says_why_the_registry_is_not_listed() {
         let (_, rest) = page.split_once("<div class=\"notice inline error\"><p>").unwrap();
         rest.split_once("</p>").unwrap().0.to_string()
     };
-    let test = Test::new(Setup { reach: false, ..ON }).await;
-    let (_, page) = test.get("/hs-admin/plugin-install").await;
-    assert!(said(&page).starts_with("Installing from the plugin registry needs HTTP_OUTBOUND=on"));
+    for setup in [Setup { reach: false, ..ON }, Setup { outbound: false, ..ON }] {
+        let test = Test::new(setup).await;
+        let (_, page) = test.get("/hs-admin/plugin-install").await;
+        assert!(said(&page).starts_with("Installing from the plugin registry needs HTTP_OUTBOUND=on"));
+    }
     let test = Test::new(Setup { kept: false, ..ON }).await;
     let (_, page) = test.get("/hs-admin/plugin-install").await;
     assert!(said(&page).starts_with("The plugin registry&#8217;s index has not been fetched yet"));
@@ -475,10 +480,13 @@ async fn a_registry_plugin_installs_once_confirmed() {
     let (_, page) = choose(&test, "nothing").await;
     let missing = "<h1>Installing Plugin: nothing</h1><p>nothing is not a plugin in the registry</p>";
     assert!(page.contains(missing), "{page}");
-    for setup in [Setup { keys: false, kept: false, ..ON }, Setup { reach: false, ..ON }] {
+    // Without keys it stops before asking the registry, though it could reach it.
+    let keyless = Setup { keys: false, kept: false, ..ON };
+    for (setup, why) in [(keyless, super::NO_KEYS), (Setup { reach: false, ..ON }, super::UNREACHED)] {
         let test = Test::new(setup).await;
         let (_, page) = choose(&test, "hyscribe-test").await;
         assert!(page.contains("<p>Plugin installation failed.</p>"), "{page}");
+        assert!(page.contains(&format!("<p>{why}</p>")), "{page}");
         assert!(test.files().is_empty());
     }
 }
@@ -614,10 +622,10 @@ async fn attacks_install_nothing() {
     let kind = "multipart/form-data; boundary=B";
     let (status, _) = test.post_body("/hs-admin/update?action=upload-plugin", kind, over).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    // No signature, one too long, a broken package, or another's signature.
+    // No signature, an empty one, one too long, a broken package, or another's signature.
     let unsigned = "<p>no signature was uploaded with the package: choose its .hyx.minisig file too</p>";
     let long = "x".repeat(5000);
-    for signature in [None, Some(long.as_str())] {
+    for signature in [None, Some(""), Some(long.as_str())] {
         let (_, page) = upload("hyscribe-test.hyx", &bytes, signature).await;
         assert!(page.contains(unsigned), "{page}");
         assert!(test.files().is_empty());

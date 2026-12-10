@@ -27,10 +27,10 @@ const CORE: &[u8] = b"WordPress";
 #[derive(Default)]
 pub(super) struct Policy {
     /// `text_change_check()`'s state, when the option keeps another.
-    changed: Option<&'static str>,
+    pub(super) changed: Option<&'static str>,
     /// The policy page whose empty cache the guide fills with core's text,
     /// and that text.
-    cache: Option<(u64, Vec<u8>)>,
+    pub(super) cache: Option<(u64, Vec<u8>)>,
 }
 
 impl Policy {

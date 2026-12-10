@@ -9,7 +9,7 @@ use sqlx::Executor as _;
 use super::*;
 use crate::Site;
 use crate::admin::media::tests::connect;
-use crate::admin::saves::tests::{SITE, writer};
+use crate::admin::saves::tests::{SITE, settled, writer};
 use crate::admin::tests::{SAVES, logged_in, page_of, send, with_values};
 use std::sync::Arc;
 
@@ -18,7 +18,8 @@ fn text() -> Vec<u8> {
     POLICY_TEXT.replace("%s", SITE).into_bytes()
 }
 
-/// `policy`'s writes, after `setup`'s, against the write oracle's `golden`.
+/// `policy`'s writes, after `setup`'s, against the write oracle's `golden`,
+/// once each statement budget short of them has failed, rolled back.
 async fn written_as(golden: &str, setup: Policy, policy: Policy) {
     let writer = writer().await;
     let setup = async |conn: &mut Connection| {
@@ -27,14 +28,16 @@ async fn written_as(golden: &str, setup: Policy, policy: Policy) {
         write.commit().await.map_err(|err| err.to_string())
     };
     let action = async |conn: &mut Connection, ()| {
-        let mut write = writer.begin_on(conn).await.map_err(|err| err.to_string())?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let now = i64::try_from(now.unwrap().as_secs()).unwrap();
-        policy
-            .write(&mut write, now)
-            .await
-            .map_err(|err| format!("{err:?}"))?;
-        write.commit().await.map_err(|err| err.to_string())
+        let written = settled(async |budget| {
+            let mut write = writer.begin_on(conn).await?;
+            write.fail_after(budget);
+            policy.write(&mut write, now).await?;
+            write.commit().await?;
+            Ok(())
+        });
+        written.await.map_err(|err| format!("{err:?}"))
     };
     check_writes(&fixture_database(), golden, setup, action)
         .await

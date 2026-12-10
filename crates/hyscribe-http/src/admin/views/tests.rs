@@ -26,13 +26,17 @@ fn view(settings: bool, rules: bool) -> View {
 }
 
 /// A Settings screen's view fails at the statement that fails while it
-/// refreshes the rules or deletes the notices it showed, and so writes
-/// nothing.
+/// keeps the policy texts' state and cache, refreshes the rules or deletes
+/// the notices it showed, and so writes nothing.
 #[tokio::test]
 async fn a_settings_view_fails_with_its_statement() {
     let writer = writer().await;
     let view = View {
         recent: true,
+        policy: crate::admin::policy::Policy {
+            changed: Some("changed"),
+            cache: Some((3, b"A policy.".to_vec())),
+        },
         ..view(true, true)
     };
     let ctx = context(1, SITE, SITE, Default::default());

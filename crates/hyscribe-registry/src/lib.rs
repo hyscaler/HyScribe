@@ -6,11 +6,13 @@
 //! documents, and installs by name. Only `remote` reaches the network, and
 //! only the registry's host; nothing here reaches the database.
 
+pub mod browser;
 pub mod index;
 pub mod install;
 mod json;
 pub mod kept;
 pub mod keys;
+pub mod local;
 pub mod remote;
 pub mod revoke;
 pub mod versions;

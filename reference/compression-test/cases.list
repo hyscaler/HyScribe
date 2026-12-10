@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# name	role	query after action=wp-compression-test	Accept-Encoding	nonce	option before
+# A query, header or option of - is none; the nonce is none, wrong, valid
+# (update_can_compress_scripts, in _ajax_nonce as the footer sends it) or
+# wpnonce (the valid one in _wpnonce). A query post:<body> sends <body> as
+# a form instead, and an Accept-Encoding a|b sends a header line each.
+test-1	administrator	test=1	-	none	-
+test-2-deflate	administrator	test=2	deflate	none	-
+test-2-gzip	administrator	test=2	gzip	none	-
+test-2-both	administrator	test=2	gzip, deflate, br	none	-
+test-2-upper	administrator	test=2	GZIP	none	-
+test-2-none	administrator	test=2	-	none	-
+test-2-other	administrator	test=2	br	none	-
+test-2-lines	administrator	test=2	br|gzip	none	-
+test-no	administrator	test=no	-	valid	-
+test-yes	administrator	test=yes	-	valid	-
+test-yes-over	administrator	test=yes	-	valid	0
+test-no-over	administrator	test=no	-	valid	1
+test-yes-wrong	administrator	test=yes	-	wrong	-
+test-yes-none	administrator	test=yes	-	none	-
+test-wpnonce	administrator	test=yes	-	wpnonce	-
+test-yes-posted	administrator	post:test=yes	-	valid	-
+test-other	administrator	test=3	-	none	-
+test-array	administrator	test[]=1	-	none	-
+test-empty	administrator	test=	-	none	-
+test-missing	administrator	-	-	none	-
+editor-test-1	editor	test=1	-	none	-
+editor-test-yes	editor	test=yes	-	valid	-
+subscriber-test-2	subscriber	test=2	deflate	none	-

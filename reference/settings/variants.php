@@ -69,10 +69,6 @@ $hyscribe_options = array(
 		'default_category'     => '99',
 		'default_post_format'  => 'aside',
 		'link_manager_enabled' => '1',
-		'mailserver_url'       => 'mail.example.test',
-		'mailserver_port'      => '995',
-		'mailserver_login'     => 'me@example.test',
-		'mailserver_pass'      => 'p"w&<x>',
 		'ping_sites'           => "http://a.test/\nhttp://b.test/?x=<y>&z",
 	),
 );

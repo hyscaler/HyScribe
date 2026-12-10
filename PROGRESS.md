@@ -251,6 +251,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-09 (ADR 0024 amendment): installing plugins from hs-admin behind `EXTENSION_BROWSER_INSTALL`, for administrators only: Add Plugins lists and searches the kept registry index and takes an upload of a signed `.hyx`, verified by the command line's code; the install follows a confirmation with the password; matched against PHP (`reference/plugin-install/golden.sh`)
+
 Done 2026-12-05 (ADR 0026 amendment): the object cache keeps the autoloaded options without secret and role rows, read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing.
 
 Done 2026-12-03 (issue #3): the comment form for a logged in user as PHP's `comment_form()` prints it (the logged in note, no visitor fields, the form where registration is required), matched against PHP for a visitor and each role on Twenty Twenty-Five and Twenty Twenty-One (`reference/comment-form/golden.sh`, 42 cases).

@@ -6,25 +6,20 @@ use hyscribe_kses::{esc_attr, esc_html, esc_textarea};
 use hyscribe_phpser::{Value, is_empty_string};
 use hyscribe_render::post::POST_FORMATS;
 
-use super::{
-    Form, SettingsSite, checks, form_option, option, settings_fields, settings_page, text,
-};
+use super::{Form, SettingsSite, checks, option, settings_fields, settings_page, text};
 use crate::list_table::{fill, selected};
 use crate::page::{HelpTab, Request};
 use crate::posts::{Answer, term_options};
 
 const CONTENT: &str = include_str!("writing.html");
 
-const HELP: [HelpTab; 3] = [
+// Post via email is left out, as `enable_post_by_email_configuration`
+// returning false leaves it out: HyScribe never collects that mail.
+const HELP: [HelpTab; 2] = [
     HelpTab {
         id: "overview",
         title: "Overview",
         content: "<p>You can submit content in several different ways; this screen holds the settings for all of them. The top section controls the editor within the dashboard, while the rest control external publishing methods. For more information on any of these methods, use the documentation links.</p><p>You must click the Save Changes button at the bottom of the screen for new settings to take effect.</p>",
-    },
-    HelpTab {
-        id: "options-postemail",
-        title: "Post Via Email",
-        content: "<p>Post via email settings allow you to send your HyScribe installation an email with the content of your post. You must set up a secret email account with POP3 access to use this, and any mail received at this address will be posted, so it&#8217;s a good idea to keep this address very secret.</p>",
     },
     HelpTab {
         id: "options-services",
@@ -100,17 +95,6 @@ pub fn writing(site: &dyn SettingsSite, request: &Request) -> Answer {
             ("category", categories(site, "default_category", "category")),
             ("formats", formats),
             ("link", link),
-            ("key1", site.random_key()),
-            ("key2", site.random_key()),
-            ("key3", site.random_key()),
-            ("mailserver_url", form_option(site, "mailserver_url")),
-            ("mailserver_port", form_option(site, "mailserver_port")),
-            ("mailserver_login", form_option(site, "mailserver_login")),
-            ("mailserver_pass", form_option(site, "mailserver_pass")),
-            (
-                "email_category",
-                categories(site, "default_email_category", "category"),
-            ),
             ("services", services),
         ],
     );

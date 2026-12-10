@@ -1309,4 +1309,4 @@ async fn bulk_edit_posts(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(in crate::admin) mod tests;

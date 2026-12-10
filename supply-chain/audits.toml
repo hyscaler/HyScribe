@@ -79,6 +79,12 @@ criteria = "safe-to-deploy"
 delta = "0.4.2 -> 0.4.3"
 notes = "Changes to the body encoding chooser and the RFC 2231 and header writers, plus version and licence metadata. Still #![forbid(unsafe_code)]; no build script, proc macros, or filesystem, network, process or environment access added; dependencies unchanged."
 
+[[audits.email-encoding]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+delta = "0.4.3 -> 0.4.4"
+notes = "Adds body::crlf, which converts the line endings of a text body to CRLF in one pass over the line feeds memchr finds (linear time, slicing only at the ASCII line feed), and the header writer no longer folds before the first word of a line nothing was written to, which would have left an empty line ending the headers. Still #![forbid(unsafe_code)]; no build script, proc macros, or filesystem, network, process or environment access; dependencies unchanged but for the minimum memchr going from 2.1 to 2.3."
+
 [[audits.email_address]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"
 criteria = "safe-to-deploy"
@@ -151,6 +157,12 @@ criteria = "safe-to-deploy"
 delta = "0.11.23 -> 0.11.24"
 notes = "The RUSTSEC-2026-0565 fix: SMTP replies are read line by line into a buffer capped at MAX_RESPONSE_BYTES (100,000) through a new ResponseParser, so a line that never ends cannot take memory without bound. Also: bytes already buffered after the STARTTLS reply end the connection instead of being read as if they came over TLS; DATA and the message end must get replies of the expected class; NOOP needs a 250; an opt-in for partially rejected recipients (off by default). Still #![forbid(unsafe_code)]; no build script, proc macros, or new filesystem, process or environment access; dependency changes are only minimum version bumps of existing ones."
 
+[[audits.lettre]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+delta = "0.11.24 -> 0.11.26"
+notes = "The fixes for RUSTSEC-2026-0669 and the four advisories published with it, plus 0.11.25's bug fixes. SMTP commands that are not a single line ending in CRLF are refused before anything is written, on the sync and async connections, so a hello_name or command argument cannot add commands, and XText encodes DEL and writes every escape as two hex digits. Header names must be RFC 5322 ftext (no CR, LF or other control characters), and header values with control characters other than tab are RFC 2047 encoded. String bodies get CRLF line endings in linear time through email-encoding 0.4.4's crlf module. FileTransport::read refuses an id that is not a single file name, and on wasm32-unknown-unknown boundaries and Message-IDs panic while fastrand has its constant seed (both outside HyScribe's features and targets). Also: EHLO keywords and AUTH mechanisms match case insensitively, so a server announcing starttls in lower case gets STARTTLS; connection URLs with an unknown or repeated parameter or a fragment are refused; address literals and internationalized domains are checked so they parse back from the headers; with rustls a PEM without certificates is refused; MessageBuilder::body adds MIME-Version; formatted messages are allocated from their exact length. Certificate verification, the dangerous_accept_invalid_* switches and the MAX_RESPONSE_BYTES cap are unchanged. Still #![forbid(unsafe_code)]; no build script, proc macros, or new filesystem, process or environment access; dependency changes are minimum version bumps of email-encoding (0.4.4) and email_address (0.2.5), and fastrand's js feature under the web feature, which HyScribe does not enable."
+
 [[audits.libmimalloc-sys]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"
 criteria = "safe-to-deploy"
@@ -216,6 +228,24 @@ who = "Devadatta Sahoo <webmaster@nettantra.com>"
 criteria = "safe-to-deploy"
 delta = "0.103.16 -> 0.103.17"
 notes = "Adds a certificate transparency SCT list parser (src/sct.rs) over untrusted::Reader with bounds checked reads and no unsafe code, records the SCT extension instead of treating it as unknown, and adds spki_for_anchor and VerifiedPath::issuer_spki, which rewrap the anchor's SubjectPublicKeyInfo. No new dependencies, build script, I/O or unsafe code."
+
+[[audits.serde]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.229 -> 1.0.230"
+notes = "The release after the yanked 1.0.229. Raises the minimum Rust to 1.71 and drops the cfgs for older compilers (no_core_cstr, no_std_atomic, no_std_atomic64, no_target_has_atomic, no_serde_derive): the build script no longer reads TARGET and only emits fewer cfgs, and current compilers build the same items. Also drops the never_type attribute of the unstable feature, gives the deprecated serde_if_integer128 macro a since, and inlines format arguments. No new unsafe code or filesystem, network, process or environment access; depends on serde_core =1.0.230 as before on its own version."
+
+[[audits.serde_core]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.229 -> 1.0.230"
+notes = "The same changes as serde 1.0.230: minimum Rust 1.71, the cfgs for older compilers dropped from the build script (which no longer reads TARGET and still only writes private.rs to OUT_DIR) and from the CStr, CString and atomic impls, the never_type attribute dropped and format arguments inlined. No new unsafe code or filesystem, network, process or environment access; dependencies unchanged but for the serde_derive version pin under cfg(any())."
+
+[[audits.serde_derive]]
+who = "Devadatta Sahoo <webmaster@nettantra.com>"
+criteria = "safe-to-deploy"
+delta = "1.0.229 -> 1.0.230"
+notes = "The only code change: the inherent impl generated for #[serde(remote)] no longer carries #[automatically_derived]. Otherwise version metadata and the README. The proc macro gains no unsafe code or filesystem, network, process or environment access; dependencies unchanged."
 
 [[audits.sqlparser]]
 who = "Devadatta Sahoo <webmaster@nettantra.com>"

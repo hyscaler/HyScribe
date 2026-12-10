@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-11: Installed themes on the Themes screen
+
+- Appearance > Themes lists the theme packages installed in `hyscribe/themes/`, read from their `style.css` as `WP_Theme` reads it, and activates them; a package that waits for approval shows what it asks for and a link to activate it again, as the Plugins screen does
+- Switching from or between classic themes is ported: `_wp_menus_changed()` with `wp_map_nav_menu_locations()` and `wp_map_sidebars_widgets()` for themes that register menus and sidebars, and `wp_classic_sidebars` for a block theme replacing a classic one (ADR 0023 amendment), checked against new write oracle cases with two classic themes
+- hs-admin leaves out its links to screens that answer 501 (Patterns, Fonts, the Customizer, a classic theme's Widgets, Menus, Header and Background); the tests take the same links off PHP's pages, and the admin look plugin off the pages recorded since
+- The dashboard's At a Glance names the active theme; installing a theme package from the command line says themes cannot be installed yet
+
 ## 2026-12-11: Operator test fixes
 
 - Add Plugins fetches the registry's index when its tab opens and none is kept yet (with `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY` set), as `hyscribe plugin update --check` does, so the list is not empty for want of `EXTENSION_UPDATE_CHECK`; a fetch that fails is said on the screen

@@ -25,6 +25,10 @@ pub const APPROVED: &str = "approved.ext.toml";
 /// plugins and swaps its own in; no slug, so never a plugin.
 pub const LOCK: &str = ".install.lock";
 
+/// Why a theme's package is refused: themes are not installed from a
+/// package yet.
+pub const THEME_PACKAGE: &str = "a theme package: themes cannot be installed yet";
+
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
 pub const UPGRADED: &str = "upgraded.txt";
@@ -249,7 +253,7 @@ pub fn install(
     let hyx = Hyx::read(bytes)?;
     let manifest = &hyx.manifest;
     if manifest.kind != Kind::Plugin {
-        return Err("not a plugin package".into());
+        return Err(THEME_PACKAGE.into());
     }
     if let Some(claim) = claim {
         let signed = (&claim.id, &claim.version, &claim.sdk);

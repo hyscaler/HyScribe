@@ -172,7 +172,10 @@ async fn an_upload_needs_a_signature_the_site_trusts() {
     ]);
     let file = Key(7).sign(&theme, &claim(&theme, "0.1.0"));
     let refused = stage_upload(&site, &test.trusted, 1, (&theme, file.as_bytes()));
-    assert_eq!(refused.unwrap_err(), "not a plugin package");
+    assert_eq!(
+        refused.unwrap_err(),
+        hyscribe_ext::installed::THEME_PACKAGE
+    );
     test.trusted.clear();
     let untrusted = test.upload(1, &bytes, 7).unwrap_err();
     assert!(untrusted.contains(&Key(7).id()), "{untrusted}");

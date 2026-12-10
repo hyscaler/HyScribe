@@ -126,6 +126,10 @@ pub struct Upgrade {
     pub previous: String,
 }
 
+/// Why an active theme installed without its approval is served with the
+/// default theme in its place.
+const UNAPPROVED: &str = "not approved: the site is served with Twenty Twenty-Five until the theme is activated on hs-admin's Themes screen";
+
 /// A report of what loading the extension `id` met.
 fn loading(id: &str, fault: Fault) -> Report {
     Report {
@@ -190,14 +194,15 @@ impl Runtime {
     /// and template with a `:`), reported as `id`, whose files stand at
     /// `now` and which `find` finds, as approved, loaded anew when its
     /// files changed, which are all a request reads while they do not; the
-    /// second value is a fault met anew. A stalled `init` alone runs again, the compiled
+    /// second value is a fault met anew, `unapproved` among them for one
+    /// installed but not approved when it is given. A stalled `init` alone runs again, the compiled
     /// package kept, after a wait that doubles: no load for a busy machine.
     fn active(
         &self,
         cache: &mut Cache,
         (key, id): (&str, &str),
         now: Option<Version>,
-        find: &dyn Fn() -> Option<Installed>,
+        (find, unapproved): (&dyn Fn() -> Option<Installed>, Option<&str>),
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let cached = cache.loaded.get(key);
         match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
@@ -212,12 +217,12 @@ impl Runtime {
                 (Some(Ok(prepared)), LONGEST.min(wait * 2))
             }
             _ => {
-                let prepared = find().and_then(|found| {
-                    let approved = installed::approval(&found)?;
-                    Some(
+                let prepared = find().and_then(|found| match installed::approval(&found) {
+                    Some(approved) => Some(
                         self.prepare(&found, approved)
                             .map(|(prepared, _)| Box::new(prepared)),
-                    )
+                    ),
+                    None => unapproved.map(|why| Err(Fault::Refused(why.into()))),
                 });
                 (prepared, WAIT)
             }
@@ -267,7 +272,7 @@ impl Runtime {
             .map_or(unclaimed, |id| version(&self.plugins.join(id)));
         let find = || installed::find(&self.plugins, file);
         let named = (file, id.as_deref().unwrap_or(file));
-        self.active(cache, named, Some(now), &find)
+        self.active(cache, named, Some(now), (&find, None))
     }
 
     /// The active theme's component, with its parent installed beside it
@@ -286,7 +291,7 @@ impl Runtime {
         });
         let find = || installed::theme(&self.themes, stylesheet, template);
         let key = format!("{stylesheet}:{template}");
-        self.active(cache, (&key, stylesheet), now, &find)
+        self.active(cache, (&key, stylesheet), now, (&find, Some(UNAPPROVED)))
     }
 
     /// The extensions active in a request, the plugin files `files` names

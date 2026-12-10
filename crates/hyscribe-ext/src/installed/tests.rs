@@ -125,7 +125,7 @@ fn refuses_and_changes_nothing() {
         (b"not a zip".to_vec(), "not a zip archive"),
         (
             zip(&[(manifest::FILE, theme.as_bytes(), false)]),
-            "not a plugin package",
+            THEME_PACKAGE,
         ),
         (
             zip(&[

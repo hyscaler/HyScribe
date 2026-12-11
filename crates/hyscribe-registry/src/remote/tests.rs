@@ -36,16 +36,21 @@ fn a_refused_registry_url_says_why() {
         assert_eq!(why(base), hint);
     }
     // A host that is a name, or a path that only looks like it.
-    for base in [
-        "https://v1/",
-        "https://pages.test/v10/",
-        "https://pages.test/xv1",
-    ] {
+    for base in ["https://pages.test/xv1"] {
         assert_eq!(
             why(base),
             format!("{base} is not an https: registry URL"),
             "{base}"
         );
+    }
+}
+
+#[test]
+fn a_path_that_only_looks_like_the_api_folder_is_fine() {
+    let served = Served::start().unwrap();
+    let client = client(&served);
+    for base in ["https://pages.test/v10/", "https://v1/"] {
+        assert!(Remote::new(&client, base).is_ok(), "{base}");
     }
 }
 

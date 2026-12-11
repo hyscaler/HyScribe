@@ -23,6 +23,12 @@ pub struct Remote<'a> {
     host: String,
 }
 
+/// Whether `base` ends in the API folder `v1`, which the client adds.
+fn ends_in_v1(base: &str) -> bool {
+    let rest = base.strip_prefix("https://");
+    rest.is_some_and(|rest| rest.trim_end_matches('/').ends_with("/v1"))
+}
+
 /// Why `base` is no registry's base URL.
 fn refused(base: &str) -> String {
     let rest = base.strip_prefix("https://");
@@ -30,7 +36,7 @@ fn refused(base: &str) -> String {
     let literal = host.and_then(|host| host.parse::<IpAddr>().ok());
     if literal.is_some_and(|ip| !is_public(ip)) {
         format!("{base} is not a public address")
-    } else if rest.is_some_and(|rest| rest.trim_end_matches('/').ends_with("/v1")) {
+    } else if ends_in_v1(base) {
         format!("{base} ends in /v1: give the registry's base URL without it")
     } else {
         format!("{base} is not an https: registry URL")
@@ -62,7 +68,8 @@ impl<'a> Remote<'a> {
     /// through `client`.
     pub fn new(client: &'a Client, base: &str) -> Result<Remote<'a>, String> {
         let target = validate_url(base.as_bytes(), b"");
-        let target = target.filter(|target| target.https && base.ends_with('/'));
+        let target =
+            target.filter(|target| target.https && base.ends_with('/') && !ends_in_v1(base));
         let target = target.ok_or_else(|| refused(base))?;
         Ok(Remote {
             client,

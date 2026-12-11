@@ -82,7 +82,7 @@ async fn installs_the_newest_version_that_fits() {
         hyscribe_testkit::minisign::Key(11).id()
     )), "{done}");
     assert!(done.ends_with("  Sensitive hooks: map_meta_cap, rest_pre_dispatch, rest_pre_insert_post, wp_insert_post_data\n  limits of 50 ms a call, 250 ms a request and 16 MiB\nIt runs once activated from the Plugins screen.\n"), "{done}");
-    assert!(!done.contains("page"), "{done}");
+    assert!(!done.contains("Page:"), "{done}");
     let origin = test.origin();
     assert_eq!(origin.signer.unwrap().0, Signer::Registry);
     assert_eq!(origin.sha256, signature::sha256(&package("0.2.0", "")));

@@ -244,7 +244,8 @@ Rust throughout: one static binary serves the site, hs-admin and the REST API ov
 - [docs.hyscribe.com](https://docs.hyscribe.com) and [docs/operators](docs/operators): installing, configuration, running the service, switching a site over and back, backups, upgrades and security.
 - [What is not supported](docs/operators/not-supported.md): the full list of what still answers `501` or differs from WordPress.
 - [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md): the security rules and the compatibility contract.
-- [docs/EXTENSIONS.md](docs/EXTENSIONS.md): writing plugins for the extension runtime.
+- [Writing extensions](docs/extensions/README.md): step by step guides to plugins and themes, by language.
+- [docs/EXTENSIONS.md](docs/EXTENSIONS.md): the extension runtime's manifest, SDK surface and lifecycle.
 - [docs/ROADMAP.md](docs/ROADMAP.md) and [PROGRESS.md](PROGRESS.md): the releases, what works today and the live checklist.
 
 ## Build from source

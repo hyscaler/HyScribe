@@ -1,0 +1,22 @@
+# The rows PHP WordPress writes for the action admin-themes-to-classic (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 19:11:48 to 2026-12-10 19:11:48 UTC.
+# %wp_options:1% is 304.
+# %wp_options:2% is 305.
+# %wp_options:3% is 306.
+# %wp_options:4% is 307.
+wp_options	current_theme	+	autoload	auto
+wp_options	current_theme	+	option_id	%wp_options:2%
+wp_options	current_theme	+	option_name	current_theme
+wp_options	current_theme	+	option_value	HyScribe Theme
+wp_options	stylesheet	~	option_value	twentytwentyfive	hyscribe-theme
+wp_options	template	~	option_value	twentytwentyfive	hyscribe-theme
+wp_options	theme_mods_hyscribe-theme	+	autoload	on
+wp_options	theme_mods_hyscribe-theme	+	option_id	%wp_options:3%
+wp_options	theme_mods_hyscribe-theme	+	option_name	theme_mods_hyscribe-theme
+wp_options	theme_mods_hyscribe-theme	+	option_value	a:1:{i:0;b:0;}
+wp_options	theme_mods_twentytwentyfive	~	autoload	auto	off
+wp_options	theme_mods_twentytwentyfive	~	option_value	a:1:{s:18:"custom_css_post_id";i:-1;}	a:2:{s:18:"custom_css_post_id";i:-1;s:16:"sidebars_widgets";a:2:{s:4:"time";i:%unix%;s:4:"data";a:3:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:2:{i:0;s:7:"block-2";i:1;s:7:"block-3";}s:9:"sidebar-2";a:2:{i:0;s:7:"block-4";i:1;s:7:"block-5";}}}}
+wp_options	theme_switched	+	autoload	auto
+wp_options	theme_switched	+	option_id	%wp_options:4%
+wp_options	theme_switched	+	option_name	theme_switched
+wp_options	theme_switched	+	option_value	twentytwentyfive

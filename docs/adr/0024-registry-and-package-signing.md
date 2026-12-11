@@ -237,3 +237,8 @@ An operator who cannot reach the server's command line may install plugins from 
   - The result page is titled "Plugin Installation" and names the package.
   - The help texts and the views sentence are HyScribe's.
   - `admin-ajax.php`'s `install-plugin` and REST plugin installs still answer 501 or refuse.
+
+## Amendment: the default registry and the client's messages (2026-12-11)
+- **Default address.** `EXTENSION_REGISTRY` unset is `https://registry.hyscribe.org/`; `off` turns the registry off, so the commands, the update check and Add Plugins say it is off. This replaces the "No default registry yet" and "No default address" notes above.
+- **Base URL.** A base ending in `v1/` (the folder the client adds) is accepted and the `v1/` dropped in the configuration; a client given one directly refuses it with a hint.
+- **Messages.** A failed fetch names its reason (host does not resolve, address not public, TLS failed, and so on); a literal private or loopback address is refused as not public; a `keys.json` that is not there says the base is no registry's; `install` of the installed version says it is already installed and changes nothing; `update --check` with no plugin from the registry says so; the install result lists what the plugin asks for one line each, and prints a page only when the version document gives a full `https:` URL.

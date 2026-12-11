@@ -294,7 +294,7 @@ impl ClassicPage<'_> {
         // `wp_admin_bar_render()`, for a template that never called
         // `wp_body_open()`.
         if !self.body_opened {
-            let bar = ClassicBar::of(self.supports);
+            let bar = ClassicBar::default();
             core.push(Core::at(1000, move || {
                 self.site.toolbar(self.request, &bar).into_bytes()
             }));

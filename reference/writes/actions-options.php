@@ -88,6 +88,36 @@ $kept = function () {
 	);
 };
 
+// The settings the plugin the test extension stands in for registers on
+// admin_init (reference/plugins/hyscribe-test), its own callbacks run alone.
+$plugin_settings = function () {
+	global $wp_filter;
+	$before = isset( $wp_filter['admin_init'] ) ? $wp_filter['admin_init']->callbacks : array();
+	include_once __DIR__ . '/plugins/hyscribe-test.php';
+	foreach ( $wp_filter['admin_init']->callbacks as $priority => $callbacks ) {
+		foreach ( array_diff_key( $callbacks, $before[ $priority ] ?? array() ) as $callback ) {
+			$callback['function']();
+		}
+	}
+};
+
+// All Settings' save (options.php's own page) of $fields.
+$save_all = function ( $fields ) use ( $admin, $request, $options_php ) {
+	$admin();
+	$request(
+		array_merge(
+			array(
+				'option_page'      => 'options',
+				'action'           => 'update',
+				'_wpnonce'         => wp_create_nonce( 'options-options' ),
+				'_wp_http_referer' => '/wp-admin/options.php',
+			),
+			$fields
+		)
+	);
+	$options_php();
+};
+
 // options-head.php's settings_errors() on the screen sent back.
 $shown = function () use ( $admin, $request ) {
 	$admin();
@@ -245,6 +275,45 @@ return array(
 					'large_size_h'     => '1024.9',
 				)
 			);
+		},
+	),
+	// The settings group of the plugin the test extension stands in for:
+	// its option saved through its sanitize callback, a field it did not
+	// register ignored.
+	'admin-options-plugin'         => array(
+		'action' => function () use ( $plugin_settings, $save ) {
+			$plugin_settings();
+			$save(
+				'hyscribe_test',
+				array(
+					'ext_title' => ' Hello <b>World</b>! ',
+					'ext_hooks' => 'admin',
+				)
+			);
+		},
+	),
+	// All Settings: the options page_options names, trimmed, each saved as
+	// update_option() sanitizes it, one not sent saved empty, a changed admin
+	// email with its notice to the old address.
+	'admin-options-all'            => array(
+		'action' => function () use ( $save_all ) {
+			$save_all(
+				array(
+					'page_options'    => 'blogname, blogdescription,admin_email,oracle_new,oracle_unsent,posts_per_page,blogname',
+					'blogname'        => ' All <i>settings</i> & co ',
+					'blogdescription' => "Two\nlines ",
+					'admin_email'     => 'Oracle@Example.test',
+					'oracle_new'      => '  kept as text ',
+					'posts_per_page'  => '-4',
+					'oracle_other'    => 'not listed',
+				)
+			);
+		},
+	),
+	// All Settings without page_options: the save fails.
+	'admin-options-all-none'       => array(
+		'action' => function () use ( $save_all ) {
+			$save_all( array( 'blogname' => 'Unsaved' ) );
 		},
 	),
 	// The privacy group has no options left: the save fails.

@@ -177,7 +177,12 @@ fn offers(installed: &[Installed], index: &Index) -> String {
         }
     }
     if text.is_empty() {
-        text.push_str("Every plugin from the registry is up to date.\n");
+        let any = installed.iter().any(from_registry);
+        text.push_str(if any {
+            "Every plugin from the registry is up to date.\n"
+        } else {
+            "No plugin installed from the registry.\n"
+        });
     }
     text
 }
@@ -213,8 +218,14 @@ impl One<'_> {
                     "{name} was installed from a local file, not from the registry; --replace-local replaces it with the registry's"
                 ));
             }
-            if update && plugin.manifest.version == chosen.version && !revoked(plugin) {
-                return Ok(format!("{name} {} is up to date.\n", chosen.version));
+            let same = plugin.manifest.version == chosen.version;
+            if same && from_registry(plugin) && !revoked(plugin) {
+                let state = if update {
+                    "up to date"
+                } else {
+                    "already installed"
+                };
+                return Ok(format!("{name} {} is {state}.\n", chosen.version));
             }
             older(&versions, plugin, chosen, allow)?;
         }
@@ -231,15 +242,18 @@ impl One<'_> {
         let vouch = Vouch::Signed(Signer::Registry, key, file);
         let packages = self.site.home.join("packages");
         installed::install((&plugins, &packages), bytes, vouch)?;
-        Ok(format!(
-            "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}. It asks for: {}. Its page: {}. It runs once activated from the Plugins screen.\n",
+        let mut text = format!(
+            "Installed {} {} into plugins/{name}/ from the registry, signed by its key {}, standing in for {}.\nIt asks for:\n",
             manifest.name,
             manifest.version,
             key.id(),
             manifest.replaces.as_deref().unwrap_or_default(),
-            asks(manifest, None).join("; "),
-            fetched.page
-        ))
+        );
+        for line in asks(manifest, None) {
+            text.push_str(&format!("  {line}\n"));
+        }
+        text.push_str("It runs once activated from the Plugins screen.\n");
+        Ok(text)
     }
 
     /// The version document of the plugin `name` in the index.
@@ -302,7 +316,6 @@ impl One<'_> {
             file,
             key,
             manifest,
-            page: self.remote.url(&chosen.page),
         })
     }
 }
@@ -315,8 +328,6 @@ pub(crate) struct Fetched {
     /// The registry key that signed it.
     pub(crate) key: PublicKey,
     pub(crate) manifest: Manifest,
-    /// Its page on the registry's site.
-    pub(crate) page: String,
 }
 
 /// `hyscribe plugin install <name>`'s checks, short of installing: what

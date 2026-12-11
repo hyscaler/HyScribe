@@ -1001,11 +1001,15 @@ async fn current(
             if let Some(running) = &running {
                 running.theme.read_from(&site.0);
             }
-            let setup = running.is_some();
+            let setup = running.clone();
             let served = async move {
-                if setup {
-                    extensions::after_setup_theme();
-                }
+                let site = match setup {
+                    Some(running) => {
+                        extensions::after_setup_theme();
+                        switched(site, running).await
+                    }
+                    None => site,
+                };
                 page(site, method, uri, headers, query, peer, body).await
             };
             let response =
@@ -1018,6 +1022,31 @@ async fn current(
         }
         Err(err) => html(database_error(&site, &err)),
     }
+}
+
+/// The site once `check_theme_switched()` followed up a switch to an
+/// installed theme, with the menus and sidebars its setup registered.
+async fn switched(site: State<Arc<Site>>, running: extensions::Running) -> State<Arc<Site>> {
+    let (menus, sidebars) = running.theme.registered();
+    let sidebars: Vec<String> = sidebars
+        .iter()
+        .map(|sidebar| String::from_utf8_lossy(&sidebar.id).into_owned())
+        .collect();
+    let registered = hyscribe_write::themes::Registered {
+        menus: &menus,
+        sidebars: &sidebars,
+    };
+    let Some(fresh) = admin::saves::themes::set_up(&site.0, registered).await else {
+        return site;
+    };
+    let mut fresh = Site {
+        running: Some(running.clone()),
+        ..fresh
+    };
+    fresh.build_rewriter();
+    let fresh = State(Arc::new(fresh));
+    running.theme.read_from(&fresh.0);
+    fresh
 }
 
 /// The longest request line (method, URL and protocol with their spaces)

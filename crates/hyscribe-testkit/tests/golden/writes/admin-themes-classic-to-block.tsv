@@ -1,0 +1,19 @@
+# The rows PHP WordPress writes for the action admin-themes-classic-to-block (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 19:11:48 to 2026-12-10 19:11:48 UTC.
+# %wp_options:1% is 316.
+# %wp_options:2% is 317.
+# %wp_options:3% is 318.
+# %wp_options:4% is 319.
+# %wp_options:5% is 320.
+wp_options	current_theme	~	option_value	HyScribe Theme	Twenty Twenty-Five
+wp_options	stylesheet	~	option_value	hyscribe-theme	twentytwentyfive
+wp_options	template	~	option_value	hyscribe-theme	twentytwentyfive
+wp_options	theme_mods_hyscribe-theme	~	autoload	on	off
+wp_options	theme_mods_hyscribe-theme	~	option_value	a:2:{i:0;b:0;s:18:"nav_menu_locations";a:0:{}}	a:3:{i:0;b:0;s:18:"nav_menu_locations";a:0:{}s:16:"sidebars_widgets";a:2:{s:4:"time";i:%unix%;s:4:"data";a:2:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:4:{i:0;s:7:"block-2";i:1;s:7:"block-3";i:2;s:7:"block-4";i:3;s:7:"block-5";}}}}
+wp_options	theme_mods_twentytwentyfive	~	autoload	off	on
+wp_options	theme_mods_twentytwentyfive	~	option_value	a:2:{s:18:"custom_css_post_id";i:-1;s:16:"sidebars_widgets";a:2:{s:4:"time";i:%unix%;s:4:"data";a:3:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:2:{i:0;s:7:"block-2";i:1;s:7:"block-3";}s:9:"sidebar-2";a:2:{i:0;s:7:"block-4";i:1;s:7:"block-5";}}}}	a:3:{s:18:"custom_css_post_id";i:-1;s:16:"sidebars_widgets";a:2:{s:4:"time";i:%unix%;s:4:"data";a:3:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:2:{i:0;s:7:"block-2";i:1;s:7:"block-3";}s:9:"sidebar-2";a:2:{i:0;s:7:"block-4";i:1;s:7:"block-5";}}}s:19:"wp_classic_sidebars";a:1:{s:9:"sidebar-1";a:11:{s:4:"name";s:6:"Footer";s:2:"id";s:9:"sidebar-1";s:11:"description";s:0:"";s:5:"class";s:0:"";s:13:"before_widget";s:39:"<section id="%1$s" class="widget %2$s">";s:12:"after_widget";s:10:"</section>";s:12:"before_title";s:25:"<h2 class="widget-title">";s:11:"after_title";s:5:"</h2>";s:14:"before_sidebar";s:0:"";s:13:"after_sidebar";s:0:"";s:12:"show_in_rest";b:0;}}}
+wp_options	theme_switch_menu_locations	+	autoload	on
+wp_options	theme_switch_menu_locations	+	option_id	%wp_options:5%
+wp_options	theme_switch_menu_locations	+	option_name	theme_switch_menu_locations
+wp_options	theme_switch_menu_locations	+	option_value	a:0:{}
+wp_options	theme_switched	~	option_value		hyscribe-theme

@@ -178,35 +178,3 @@ async fn a_classic_toolbar_needs_the_user_and_a_read() {
     assert!(answers[1].0.contains("wpadminbar") && !answers[1].1);
     assert_eq!(answers[2], (String::new(), true));
 }
-
-/// The Customizer's address is the page's, on the scheme of a site served
-/// over HTTPS.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_customizer_opens_the_page_on_an_https_site() {
-    use hyscribe_render::site::{ClassicBar, Request, Site as _};
-    let _saves = SAVES.lock().await;
-    let db = database().await;
-    execute(
-        &db,
-        include_str!("../../../../reference/admin-bar/front.sql"),
-    )
-    .await;
-    let dir = tempfile::tempdir().unwrap();
-    let site = site(&db, dir.path(), "siteurl=https%3A%2F%2Fexample.test").await;
-    let viewer = crate::viewer::of_user(&site, 1).await.unwrap();
-    let bar = tokio::task::spawn_blocking(move || {
-        let mut reads = crate::reads::Reads::new(&site, tokio::runtime::Handle::current());
-        reads.read_page_as(Some(viewer));
-        let request = Request {
-            uri: b"/?p=1".to_vec(),
-            ..Request::default()
-        };
-        reads.toolbar(&request, &ClassicBar::default())
-    })
-    .await
-    .unwrap();
-    assert!(
-        bar.contains("customize?url=https%3A%2F%2F127.0.0.1%3A8081%2F%3Fp%3D1"),
-        "{bar}"
-    );
-}

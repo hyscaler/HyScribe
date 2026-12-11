@@ -340,6 +340,37 @@ async fn saves_write_php_s_rows() {
     )
     .await;
     assert!(mailed().is_empty());
+    // All Settings: what `page_options` names, each once, the old admin
+    // email told of its change.
+    let all = |pairs: &[(&str, &str)]| {
+        let mut post = form(&[
+            ("option_page", "options"),
+            ("action", "update"),
+            ("_wp_http_referer", "/hs-admin/options"),
+        ]);
+        post.extend(form(pairs));
+        post
+    };
+    let listed =
+        "blogname, blogdescription,admin_email,oracle_new,oracle_unsent,posts_per_page,blogname";
+    let post = all(&[
+        ("page_options", listed),
+        ("blogname", " All <i>settings</i> & co "),
+        ("blogdescription", "Two\nlines "),
+        ("admin_email", "Oracle@Example.test"),
+        ("oracle_new", "  kept as text "),
+        ("posts_per_page", "-4"),
+        ("oracle_other", "not listed"),
+    ]);
+    let back = "/hs-admin/options?settings-updated=true";
+    check("admin-options-all", none, options, &[], &post, back).await;
+    let mails = mailed();
+    let to: Vec<&[u8]> = mails.iter().map(|mail| &mail.to[..]).collect();
+    assert_eq!(to, [&b"admin@default-install.test"[..]]);
+    assert!(mails[0].subject.ends_with(b"] Admin Email Changed"));
+    let post = all(&[("blogname", "Unsaved")]);
+    check("admin-options-all-none", none, options, &[], &post, back).await;
+    assert!(mailed().is_empty());
 }
 
 /// The new privacy policy page, whose ID the editor link carries.
@@ -397,7 +428,7 @@ async fn saves_answer_as_php() {
         assert_eq!(to, hs(php_location), "{case}");
         answered += 1;
     }
-    assert_eq!(answered, 14);
+    assert_eq!(answered, 17);
 }
 
 /// What a save of `post` (and `get`) on `screen` answers after `setup`, in
@@ -432,8 +463,37 @@ async fn unported_saves() {
     let text = |text: &str| Value::String(text.as_bytes().to_vec());
     let options = "/hs-admin/options";
     let general = |pairs: &[(&str, &str)]| page_form("general", pairs);
+    // All Settings' `page_options` as a list, with a name that is not
+    // UTF-8, or naming a protected option.
+    let mut listed = form(&[("action", "update")]);
+    listed.push((
+        Key::String(b"page_options".to_vec()),
+        Value::Array(Vec::new()),
+    ));
+    assert_eq!(answer(&[], options, &[], &listed).await, None);
+    let mut latin = form(&[("action", "update")]);
+    latin.push((
+        Key::String(b"page_options".to_vec()),
+        Value::String(b"caf\xe9".to_vec()),
+    ));
+    assert_eq!(answer(&[], options, &[], &latin).await, None);
+    let protected = form(&[
+        ("action", "update"),
+        ("page_options", "blogname,alloptions"),
+    ]);
+    assert_eq!(answer(&[], options, &[], &protected).await, None);
     let unregistered = form(&[("action", "update"), ("page_options", "blogname")]);
-    assert_eq!(answer(&[], options, &[], &unregistered).await, None);
+    let saved = answer(&[], options, &[], &unregistered).await;
+    let all = Some("/hs-admin/options?settings-updated=true");
+    assert_eq!(saved.as_deref(), all);
+    // No notice goes to an admin email that was empty.
+    let email = form(&[
+        ("action", "update"),
+        ("page_options", "admin_email"),
+        ("admin_email", "new@example.test"),
+    ]);
+    let empty = [("admin_email", text(""))];
+    assert_eq!(answer(&empty, options, &[], &email).await.as_deref(), all);
     let mut zones = general(&[]);
     zones.push((
         Key::String(b"timezone_string".to_vec()),
@@ -519,6 +579,15 @@ async fn saves_fail_at_each_statement() {
         (
             "/hs-admin/options",
             page_form("reading", &[("page_on_front", "2")]),
+        ),
+        (
+            "/hs-admin/options",
+            form(&[
+                ("option_page", "options"),
+                ("action", "update"),
+                ("page_options", "admin_email"),
+                ("admin_email", "new@example.test"),
+            ]),
         ),
         (
             "/hs-admin/options-permalink",

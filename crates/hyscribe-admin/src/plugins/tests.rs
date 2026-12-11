@@ -448,3 +448,18 @@ fn row_filters_are_given_the_plugin_s_data() {
     let keys: Vec<&Key> = meta.iter().map(|(key, _)| key).collect();
     assert_eq!(keys, [&Key::Int(0), &Key::Int(1), &Key::Int(2)]);
 }
+
+/// A theme stopped after its faults is told so, and a user who may not
+/// switch themes is offered no link to activate it again.
+#[test]
+fn a_stopped_theme_says_why() {
+    let package = Plugin {
+        approved: true,
+        disabled: true,
+        ..Plugin::default()
+    };
+    assert_eq!(
+        theme_grants("<em>T</em>", &package, None),
+        "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>HyScribe stopped running the theme <em>T</em> after repeated faults, and serves the site with Twenty Twenty-Five.</strong> Activate it again to run it.</p></div>"
+    );
+}

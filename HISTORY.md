@@ -8,12 +8,30 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An extension's `init` reads granted options, and the extension loads again once an option it read there changes, as PHP registers what an option holds on the next request (ADR 0022 amendment); where it loads on no site, as at install, the reads answer none
 - Actions that load extensions (activation, deactivation, upgrade, uninstall, cron) now run the database calls of their `init` in the action
 
+## 2026-12-11: Plugin settings saved from hs-admin
+
+- `options.php` saves the settings group of an extension's settings page (SDK 0.4) as PHP saves a plugin's `register_setting()` group: its capability through `option_page_capability_{$group}`, its nonce, its registered options alone, each through `sanitize_option()` and then the extension's sanitize callback on `sanitize_option_{$option}`, the notice kept and shown on the page sent back. Checked against PHP through the plugin the test extension stands in for
+- All Settings' save (`option_page=options`, and the unregistered form) saves the options `page_options` names, as PHP does; the All Settings screen itself is not ported
+- The `allowed_options` filter does not reach extensions, so an extension's group never saves an option its manifest does not grant; no secret option is handed to a sanitize filter
+- admin-ajax `rest-nonce` answers the user's `wp_rest` nonce as PHP does
+## 2026-12-11: Installed themes on the Themes screen
+
+- Appearance > Themes lists the theme packages installed in `hyscribe/themes/`, read from their `style.css` as `WP_Theme` reads it, and activates them; a package that waits for approval shows what it asks for and a link to activate it again, as the Plugins screen does
+- Switching from or between classic themes is ported: `_wp_menus_changed()` with `wp_map_nav_menu_locations()` and `wp_map_sidebars_widgets()` for themes that register menus and sidebars, and `wp_classic_sidebars` for a block theme replacing a classic one (ADR 0023 amendment), checked against new write oracle cases with two classic themes
+- hs-admin leaves out its links to screens that answer 501 (Patterns, Fonts, the Customizer, a classic theme's Widgets, Menus, Header and Background); the tests take the same links off PHP's pages, and the admin look plugin off the pages recorded since
+- The dashboard's At a Glance names the active theme; installing a theme package from the command line says themes cannot be installed yet
+
 ## 2026-12-11: Operator test fixes
 
 - Add Plugins fetches the registry's index when its tab opens and none is kept yet (with `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY` set), as `hyscribe plugin update --check` does, so the list is not empty for want of `EXTENSION_UPDATE_CHECK`; a fetch that fails is said on the screen
 - Setup mode names the address a browser opens (`127.0.0.1`) when it listens on every interface, as in a container, never `0.0.0.0`
 - `docker/compose.yaml` listens on `HYSCRIBE_PORT` inside the container as well, so the wizard's default site address is the published one, and passes `HTTP_OUTBOUND`, `EXTENSION_REGISTRY`, `EXTENSION_UPDATE_CHECK` and `EXTENSION_BROWSER_INSTALL` through from its `.env`
 - The operator pages list every folder the binary makes, say what `logs/setup-secret` holds at a terminal and in the background, and say that a downgrade below v0.2.5 cannot use the registry
+
+## 2026-12-11: The default registry and clearer client messages
+
+- `EXTENSION_REGISTRY` unset is now `https://registry.hyscribe.org/`, `off` turns the registry off, and a base ending in `v1/` is accepted (ADR 0024 amendment)
+- The registry client says why a fetch failed, why an address is refused (not public, or ends in `/v1`), and when a host is no registry; `plugin install` of the installed version says it is already installed, `plugin update --check` says when no plugin came from the registry, and the install result lists permissions one per line
 
 ## 2026-12-10: v0.2.5
 

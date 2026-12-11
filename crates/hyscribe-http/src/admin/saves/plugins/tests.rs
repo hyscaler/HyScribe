@@ -1506,6 +1506,134 @@ async fn the_extension_s_admin_pages_are_php_s() {
     crate::admin::media::tests::as_role(&config, "administrator").await;
 }
 
+/// A POST of `body` through the router that reloads the site.
+async fn posted(
+    site: &std::sync::Arc<crate::Site>,
+    uri: &str,
+    cookies: &str,
+    body: String,
+) -> axum::response::Response {
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(axum::http::header::HOST, "127.0.0.1:8081")
+        .header(axum::http::header::COOKIE, cookies)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body(axum::body::Body::from(body))
+        .unwrap();
+    tower::ServiceExt::oneshot(crate::live(site.clone()), request)
+        .await
+        .unwrap()
+}
+
+/// The value of the option `name` as the write oracle's `golden` added it.
+fn golden_option(golden: &str, name: &str) -> String {
+    let start = format!("wp_options\t{name}\t+\toption_value\t");
+    let line = golden.lines().find(|line| line.starts_with(&start));
+    line.unwrap().strip_prefix(&start).unwrap().to_string()
+}
+
+/// The test extension's settings page saved through `options.php` as the
+/// plugin it stands in for is (`x30` of `reference/plugins/golden.sh`):
+/// its form's group, nonce and referer, its option through its sanitize
+/// callback, the rows of the write oracle's `admin-options-plugin`, the
+/// page sent back with its notice, and the save refused to an editor,
+/// with an expired nonce and for a group no extension registered.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_settings_save_as_php() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/extension-admin.tsv");
+    let rows = include_str!(
+        "../../../../../hyscribe-testkit/tests/golden/writes/admin-options-plugin.tsv"
+    );
+    let page = "/hs-admin/options-general?page=hyscribe-test";
+    // The form the settings page prints, which a browser posts.
+    let form = page_of(live(&site, page, &cookies).await).await;
+    assert!(form.contains("<input type='hidden' name='option_page' value='hyscribe_test' />"));
+    let referer = "<input type=\"hidden\" name=\"_wp_http_referer\" value=\"/hs-admin/options-general?page=hyscribe-test\" />";
+    assert!(form.contains(referer), "{form}");
+    let mut seen = 0;
+    for line in golden.lines().filter(|line| line.starts_with("x30")) {
+        let [variant, path, role, status, php] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        crate::admin::media::tests::as_role(&config, role).await;
+        let mut write = writer.begin().await.unwrap();
+        let title = Value::String(b"Hello World".to_vec());
+        if variant != "x30saved" {
+            update_option(&mut write, "ext_title", &title, None)
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        let group = match variant {
+            "x30unknown" => "hyscribe_other",
+            _ => "hyscribe_test",
+        };
+        let given = match variant {
+            "x30expired" => "0123456789".to_string(),
+            _ => session_nonce(&site, &cookies, &format!("{group}-options")).await,
+        };
+        let response = match variant {
+            "x30saved" => {
+                live(
+                    &site,
+                    &format!("/hs-admin/{}", path.replacen(".php", "", 1)),
+                    &cookies,
+                )
+                .await
+            }
+            _ => {
+                let body = format!(
+                    "option_page={group}&action=update&_wpnonce={given}&_wp_http_referer=%2Fhs-admin%2Foptions-general%3Fpage%3Dhyscribe-test&ext_title=+Hello+%3Cb%3EWorld%3C%2Fb%3E%21+&submit=Save+Changes"
+                );
+                posted(&site, "/hs-admin/options", &cookies, body).await
+            }
+        };
+        assert_eq!(response.status().as_str(), status, "{variant}");
+        let location = response.headers().get(axum::http::header::LOCATION);
+        let location = location.map(|to| format!("Location: {}\n", to.to_str().unwrap()));
+        let ours = location.unwrap_or_default() + &page_of(response).await;
+        let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+        let php = hyscribe_testkit::hs_admin_page(&php);
+        same(&compared(&php), &compared(&ours), variant);
+        if variant == "x30save" {
+            let sql = "SELECT option_value FROM wp_options WHERE option_name IN ('ext_title', '_transient_settings_errors') ORDER BY option_name";
+            let saved = rows_of(&config, sql).await;
+            let expected = ["_transient_settings_errors", "ext_title"]
+                .map(|name| vec![Some(golden_option(rows, name))]);
+            assert_eq!(saved, expected);
+        }
+        seen += 1;
+    }
+    crate::admin::media::tests::as_role(&config, "administrator").await;
+    assert_eq!(seen, 5);
+}
+
 /// The test extension's REST routes (SDK 0.5) answer as the plugin it
 /// stands in for answers them (`reference/rest/extension.list`), user 1
 /// taking each role in turn: the routes, their arguments, permissions, an

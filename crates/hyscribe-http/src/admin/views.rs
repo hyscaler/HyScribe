@@ -311,8 +311,11 @@ pub(super) fn viewed(
     render: &dyn Fn(&Admin) -> Response,
 ) -> Response {
     let handle = Handle::current();
+    // One time for the view's writes and its page, as PHP's `post.php` prints
+    // the lock `wp_set_post_lock()` stored.
     let ctx = Context {
         unfiltered_html: admin.can("unfiltered_html"),
+        now: admin.reads.now,
         ..context(
             admin.user.id,
             &admin.site.home,

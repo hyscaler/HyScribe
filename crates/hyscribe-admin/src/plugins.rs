@@ -876,6 +876,33 @@ pub fn grants(plugin: &Plugin, active: bool) -> String {
     } else {
         "<p><strong>Activating this plugin allows it:</strong></p>"
     });
+    out.push_str(&asked(plugin));
+    wrap(out)
+}
+
+/// The notice of the active theme `name` (HTML) that does not run: what it
+/// asks for while that waits for approval, or that its faults stopped it,
+/// with the link that activates it again when the user may.
+pub fn theme_grants(name: &str, package: &Plugin, again: Option<&str>) -> String {
+    let mut out = String::new();
+    if package.disabled {
+        out.push_str(&format!("<p><strong>HyScribe stopped running the theme {name} after repeated faults, and serves the site with Twenty Twenty-Five.</strong> Activate it again to run it.</p>"));
+    }
+    if !package.approved {
+        out.push_str(&format!("<p><strong>The theme {name} asks for more than was approved, and does not run until it is approved: the site is served with Twenty Twenty-Five.</strong> Activating it again approves it to:</p>"));
+        out.push_str(&asked(package));
+    }
+    if let Some(url) = again {
+        out.push_str(&format!(
+            "<p><a class=\"button\" href=\"{url}\">Activate {name} again</a></p>"
+        ));
+    }
+    wrap(out)
+}
+
+/// What `plugin` asks for: its grants, security sensitive hooks and limits.
+fn asked(plugin: &Plugin) -> String {
+    let mut out = String::new();
     let items: Vec<String> = plugin
         .grants
         .iter()
@@ -908,7 +935,7 @@ pub fn grants(plugin: &Plugin, active: bool) -> String {
             "<p>Limits: up to {call} ms a call, {request} ms a request and {memory} MiB of memory.</p>"
         ));
     }
-    wrap(out)
+    out
 }
 
 fn wrap(notice: String) -> String {

@@ -12,6 +12,7 @@ use hyscribe_render::formatting::{is_email, sanitize_email};
 use hyscribe_render::kses::wp_kses_data;
 
 use crate::Error;
+use crate::actions::{apply_filters, fired, secret_option};
 
 use super::get_option;
 
@@ -97,12 +98,18 @@ async fn role_exists(write: &mut Write<'_>, role: &[u8]) -> Result<bool, Error> 
     Ok(matches!(maybe_unserialize(&roles), Maybe::Value(roles) if roles.get(&role).is_some()))
 }
 
-/// `sanitize_option( $option, $value )` for `option`, with the error it adds.
+/// `sanitize_option( $option, $value )` for `option`, with the error it
+/// adds, then its `sanitize_option_{$option}` filter, which an extension's
+/// `register_setting()` sanitize callback is on; a secret option's value is
+/// never handed to one.
 pub async fn sanitize_option(
     write: &mut Write<'_>,
     option: &str,
     value: Value,
 ) -> Result<Sanitized, Error> {
+    let hook = format!("sanitize_option_{option}");
+    let filtered = fired(&hook) && !secret_option(option.as_bytes());
+    let original = filtered.then(|| value.clone());
     let string = |bytes: Vec<u8>| Value::String(bytes);
     let mut error = None;
     let value = match option {
@@ -236,10 +243,14 @@ pub async fn sanitize_option(
         }
         _ => value,
     };
-    let value = match error {
+    let mut value = match error {
         Some(_) => get_option(write, option).await?,
         None => value,
     };
+    if let Some(original) = original {
+        let args = vec![Value::String(option.as_bytes().to_vec()), original];
+        value = apply_filters(write, &hook, value, args);
+    }
     Ok(Sanitized { value, error })
 }
 

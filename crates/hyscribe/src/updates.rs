@@ -31,7 +31,7 @@ pub(crate) struct Check {
 
 /// The check the configuration asks for, with the line the start logs:
 /// none unless `EXTENSION_UPDATE_CHECK` is on, `HTTP_OUTBOUND` is on and
-/// `EXTENSION_REGISTRY` is set.
+/// `EXTENSION_REGISTRY` is not `off`.
 pub(crate) fn service(
     config: &Config,
     home: &Path,
@@ -43,7 +43,7 @@ pub(crate) fn service(
     let off = |why| Some(format!("update check: off, since {why}"));
     match (config.http_outbound, &config.extension_registry) {
         (false, _) => (off("HTTP_OUTBOUND is off"), None),
-        (true, None) => (off("EXTENSION_REGISTRY is not set"), None),
+        (true, None) => (off("EXTENSION_REGISTRY is off"), None),
         (true, Some(base)) => {
             let line = format!("update check: every 12 hours from {base}");
             let check = Check {

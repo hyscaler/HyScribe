@@ -327,11 +327,12 @@ pub struct Config {
     /// `hyscribe plugin install` reads each and refuses one that does not.
     pub extension_trusted_keys: Vec<String>,
     /// `EXTENSION_REGISTRY`: the hosted registry's base URL, HTTPS only,
-    /// ending in `/` (ADR 0024); none until the project's own is named.
+    /// ending in `/` (ADR 0024); the project's own when unset, none for
+    /// `off`.
     pub extension_registry: Option<String>,
     /// `EXTENSION_UPDATE_CHECK`: `on` lets the service fetch the registry's
     /// key list and index every 12 hours, with `HTTP_OUTBOUND=on` and
-    /// `EXTENSION_REGISTRY` set (ADR 0024). Default off.
+    /// a registry (ADR 0024). Default off.
     pub extension_update_check: bool,
     /// `DB_EXTENSION_USERS`: `auto` (default), `on` or `off`.
     pub extension_users: ExtensionUsers,
@@ -579,7 +580,11 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         .map(str::trim)
         .filter(|key| !key.is_empty());
     let extension_trusted_keys = extension_trusted_keys.map(String::from).collect();
-    let extension_registry = get("EXTENSION_REGISTRY").map(registry).transpose()?;
+    let extension_registry = match get("EXTENSION_REGISTRY") {
+        None => Some(DEFAULT_REGISTRY.to_string()),
+        Some(value) if value.eq_ignore_ascii_case("off") => None,
+        Some(value) => Some(registry(value)?),
+    };
     let extension_update_check = boolean(
         get("EXTENSION_UPDATE_CHECK"),
         "EXTENSION_UPDATE_CHECK",
@@ -894,8 +899,12 @@ fn embed_allowed(value: Option<&str>) -> Result<EmbedAllowed, ConfigError> {
     Ok(EmbedAllowed { providers, hosts })
 }
 
+/// The project's registry, used when `EXTENSION_REGISTRY` is not set.
+pub const DEFAULT_REGISTRY: &str = "https://registry.hyscribe.org/";
+
 /// `EXTENSION_REGISTRY`: an `https:` URL without a query or fragment,
-/// given a final `/`.
+/// given a final `/`; a trailing `v1/` (the API folder, which the client
+/// adds) is dropped.
 fn registry(url: &str) -> Result<String, ConfigError> {
     let rest = url.strip_prefix("https://").filter(|rest| {
         !rest.is_empty()
@@ -905,7 +914,9 @@ fn registry(url: &str) -> Result<String, ConfigError> {
     });
     let rest = rest.ok_or_else(|| invalid("EXTENSION_REGISTRY", "must be an https: URL"))?;
     let slash = if rest.ends_with('/') { "" } else { "/" };
-    Ok(format!("https://{rest}{slash}"))
+    let rest = format!("{rest}{slash}");
+    let bare = rest.strip_suffix("v1/").filter(|bare| bare.ends_with('/'));
+    Ok(format!("https://{}", bare.unwrap_or(&rest)))
 }
 
 fn invalid(key: &'static str, reason: &str) -> ConfigError {

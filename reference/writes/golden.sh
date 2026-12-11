@@ -16,7 +16,10 @@ NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-testkit/tests/golden/writes"
 DIR=/tmp/hyscribe-writes
-cleanup() { "$DOCKER" exec "$NAME" rm -rf "$DIR"; }
+THEMES=/var/www/html/wp-content/themes
+cleanup() {
+  "$DOCKER" exec "$NAME" rm -rf "$DIR" "$THEMES/hyscribe-theme" "$THEMES/hyscribe-theme-two"
+}
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$DIR"
 for path in "$ROOT"/reference/writes/*.php; do
@@ -38,6 +41,8 @@ done
 # The plugin the test extension stands in for (actions-plugins.php).
 "$DOCKER" exec "$NAME" mkdir -p "$DIR/plugins"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $DIR/plugins/hyscribe-test.php" < "$ROOT/reference/plugins/hyscribe-test/hyscribe-test.php"
+# The classic themes of reference/writes/themes (actions-themes.php).
+tar -C "$ROOT/reference/writes/themes" -cf - . | "$DOCKER" exec -i "$NAME" tar -C "$THEMES" -xf -
 mkdir -p "$OUT"
 if [ $# -eq 0 ]; then
   set -- $("$DOCKER" exec "$NAME" php "$DIR/run.php")

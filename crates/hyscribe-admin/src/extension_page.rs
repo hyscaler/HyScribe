@@ -11,15 +11,17 @@ use crate::menu::Screen;
 use crate::page::{Page, PageSite, Request, admin_page};
 
 /// The page asked as `page` under `pagenow`, whose hook is `hook`: `title`
-/// its page title, `printed` what its callback printed; `None` when
+/// its page title, `head` what the admin header prints before the page
+/// (`options-head.php`'s notices under Settings), `printed` what its
+/// callback printed; `None` when
 /// `user_can_access_admin_page()` turns the user away.
 pub fn extension_page(
     site: &dyn PageSite,
     (pagenow, page, hook): (&str, &str, &str),
-    (title, printed): (&str, &[u8]),
+    (title, head, printed): (&str, &str, &[u8]),
     request: &Request,
 ) -> Option<String> {
-    let content = String::from_utf8_lossy(printed);
+    let content = format!("{head}{}", String::from_utf8_lossy(printed));
     let page = Page {
         screen: Screen {
             pagenow,

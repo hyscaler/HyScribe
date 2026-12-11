@@ -427,11 +427,17 @@ fn loads_the_active_theme_after_the_plugins() {
     // A child whose parent is not installed does not run.
     let orphan = runtime.request(&[], theme("hyscribe-theme", "gone"), site());
     assert!(orphan.0.is_none() && orphan.1.is_empty());
-    // Neither does a theme that is only a manifest, nor a plugin's slug.
+    // Neither does a theme that is only a manifest, nor a plugin's slug;
+    // the theme installed without its approval says why, once.
     for stylesheet in ["parent", "hyscribe-test", "../x", "twentytwentyfive"] {
         let request = runtime.request(&[], theme(stylesheet, stylesheet), site());
         assert!(request.0.is_none(), "{stylesheet}");
+        let unapproved =
+            (stylesheet == "parent").then(|| loading("parent", Fault::Refused(UNAPPROVED.into())));
+        assert_eq!(request.1, Vec::from_iter(unapproved), "{stylesheet}");
     }
+    let again = runtime.request(&[], theme("parent", "parent"), site());
+    assert!(again.0.is_none() && again.1.is_empty());
     let alone = runtime.request(&[], theme("hyscribe-theme", "hyscribe-theme"), site());
     assert_eq!(
         alone

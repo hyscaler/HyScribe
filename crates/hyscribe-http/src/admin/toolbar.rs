@@ -35,19 +35,7 @@ pub(crate) fn classic(
     request: &Request,
     theme: &ClassicBar,
 ) -> Result<String, DbError> {
-    // `$_SERVER['HTTP_HOST']` is the home URL's, as the extensions see it.
-    let scheme = if crate::login::is_ssl(site) {
-        "https"
-    } else {
-        "http"
-    };
-    let host = hyscribe_render::link::host(site.home.as_bytes());
-    let address = format!(
-        "{scheme}://{}{}",
-        String::from_utf8_lossy(&host),
-        String::from_utf8_lossy(&request.uri)
-    );
-    on_page(site, viewer, request, PageTheme::Classic(theme, &address))
+    on_page(site, viewer, request, PageTheme::Classic(theme))
 }
 
 fn on_page(

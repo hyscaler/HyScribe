@@ -1,0 +1,9 @@
+# The rows PHP WordPress writes for the action admin-themes-next-load-classic (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 19:11:48 to 2026-12-10 19:11:48 UTC.
+# %wp_options:1% is 310.
+# %wp_options:2% is 311.
+# %wp_options:3% is 312.
+# %wp_options:4% is 313.
+wp_options	sidebars_widgets	~	option_value	a:4:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:2:{i:0;s:7:"block-2";i:1;s:7:"block-3";}s:9:"sidebar-2";a:2:{i:0;s:7:"block-4";i:1;s:7:"block-5";}s:13:"array_version";i:3;}	a:3:{s:19:"wp_inactive_widgets";a:1:{i:0;s:7:"block-6";}s:9:"sidebar-1";a:4:{i:0;s:7:"block-2";i:1;s:7:"block-3";i:2;s:7:"block-4";i:3;s:7:"block-5";}s:13:"array_version";i:3;}
+wp_options	theme_mods_hyscribe-theme	~	option_value	a:1:{i:0;b:0;}	a:2:{i:0;b:0;s:18:"nav_menu_locations";a:0:{}}
+wp_options	theme_switched	~	option_value	twentytwentyfive	

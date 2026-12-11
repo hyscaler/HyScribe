@@ -9,7 +9,7 @@ You should know how a WordPress theme is laid out and have read a little Rust. F
 Read this first, because a theme is the part of HyScribe that is furthest from "install and activate".
 
 - A classic theme is a package (`.hyx`) holding a WebAssembly component and its `public/` files. It is unpacked into `hyscribe/themes/<slug>/` and activated, and it renders the front end.
-- There is no theme install command yet. `hyscribe plugin install` refuses a theme package with `error: not a plugin package`. You unpack the package yourself, see [Installing, activating and switching](#installing-activating-and-switching).
+- There is no theme install command yet. `hyscribe plugin install` refuses a theme package with `error: a theme package: themes cannot be installed yet` (HyScribe 0.2.5 said `error: not a plugin package`). You unpack the package yourself, see [Installing, activating and switching](#installing-activating-and-switching).
 - A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
 - The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It does not yet serve theme mods (`get_theme_mod()` and its two siblings), image sizes, block styles and patterns registered from Rust, or the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
 
@@ -505,7 +505,7 @@ then `hyscribe cache flush` (the running service empties its object cache on its
 
 and the global styles carry the theme's `theme.json`: `--wp--preset--color--accent: #0b5cad`, `--wp--preset--font-family--serif: Georgia, 'Times New Roman', serif` and `--wp--style--global--content-size: 40rem`. A single post, a page and a 404 use `single.html`, `page.html` and `404.html`. The theme's files are served as a web server serves a theme folder: `style.css`, `theme.json`, `screenshot.png` and `templates/index.html` answer 200 and `patterns/banner.php` answers 404, as PHP is never served.
 
-A block theme is not a package. A `.hyx` with only `public/` and no component can be unpacked into `themes/` and may appear on the Themes screen, where it can be activated, but HyScribe cannot load it: the site falls back to Twenty Twenty-Five, the log says `load None: Refused(".../extension.wasm: No such file or directory")`, and while that theme is the active one the Themes screen answers 501 to every switch. If that happens, set `template` and `stylesheet` back in the database.
+A block theme is not a package. A `.hyx` with only `public/` and no component can be unpacked into `themes/` and may appear on the Themes screen, where it can be activated, but HyScribe cannot load it: the site falls back to Twenty Twenty-Five, the log says `load None: Refused(".../extension.wasm: No such file or directory")`. Switch back to another theme on the Themes screen. HyScribe 0.2.5 answered 501 to every switch away from an installed theme, so there set `template` and `stylesheet` back in the database.
 
 ## A child theme
 
@@ -675,7 +675,7 @@ A theme package is unpacked into `themes/<id>/` of the installation (the folder 
 
 ```
 $ hyscribe plugin install dist/hyscribe-hello-classic-0.1.0.hyx --unsigned
-error: not a plugin package
+error: a theme package: themes cannot be installed yet
 ```
 
 so unpack it yourself, checking the checksum first:
@@ -686,13 +686,13 @@ mkdir -p "$HYSCRIBE_HOME/themes/hyscribe-hello-classic"
 unzip -q hyscribe-hello-classic-0.1.0.hyx -d "$HYSCRIBE_HOME/themes/hyscribe-hello-classic"
 ```
 
-For a child, unpack the parent's package beside it. The theme loads when it is the active one, with the grants of its approval. A theme's folder must hold `approved.ext.toml`, the manifest as an administrator approved it. Activation on the Themes screen writes it. If the grants of the manifest change in a new version, activate it again.
+For a child, unpack the parent's package beside it. The theme loads when it is the active one, with the grants of its approval. A theme's folder must hold `approved.ext.toml`, the manifest as an administrator approved it. Activation on the Themes screen writes it. If the grants of the manifest change in a new version, activate it again. Until then the site is served with Twenty Twenty-Five, the Themes screen shows the grants waiting for approval with a link to activate the theme again, and the log says so once for each change of the theme's files: `extension <id>: load None: Refused("not approved: the site is served with Twenty Twenty-Five until the theme is activated on hs-admin's Themes screen")`.
 
 ### Activate
 
 On the Themes screen (Appearance > Themes), the installed themes are listed from their `style.css` headers and screenshots, a theme waiting for approval shows a link to activate it, and Activate writes the approval and the `template` and `stylesheet` options as PHP's `switch_theme()` does, mapping menu locations and widget areas for a theme that registers them. Activating the child above wrote `template` = `hyscribe-hello-classic` and `stylesheet` = `hyscribe-hello-classic-child`. Switching back to Twenty Twenty-Five is the same link on its card.
 
-If your build's Themes screen lists only the built-in themes, do what the screen does by hand, on a development site:
+HyScribe 0.2.5's Themes screen lists only the built-in themes and answers 501 to a switch away from an installed theme. On that release, do what the screen does by hand, on a development site:
 
 ```
 cp hyscribe.ext.toml approved.ext.toml        # in themes/hyscribe-hello-classic/
@@ -719,7 +719,7 @@ A page answered 200, an unknown post answered 404 with the 404 template, `?s=hel
 
 ### Remove
 
-Switch to another theme, then delete the theme's folder. There is no delete command for themes. A theme that is active when its folder goes leaves the site on Twenty Twenty-Five, without a line in the log.
+Switch to another theme, then delete the theme's folder. There is no delete command for themes. A theme that is active when its folder goes leaves the site on Twenty Twenty-Five, without a line in the log, and the Themes screen then answers 501 to every switch until `template` and `stylesheet` name a theme the site has, set in the database.
 
 ## Debugging
 
@@ -758,10 +758,10 @@ Switch to another theme, then delete the theme's folder. There is no delete comm
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `error: not a plugin package` | `hyscribe plugin install` takes plugins only | Unpack the theme package into `themes/<id>/` |
-| The site shows Twenty Twenty-Five after activating | The component did not load or the theme is not approved | Read the log; check `extension.wasm`, the manifest's hooks and `approved.ext.toml` |
+| `error: a theme package: themes cannot be installed yet` (0.2.5: `error: not a plugin package`) | `hyscribe plugin install` takes plugins only | Unpack the theme package into `themes/<id>/` |
+| The site shows Twenty Twenty-Five after activating | The component did not load or the theme is not approved | Read the log; check `extension.wasm` and the manifest's hooks; activate the theme again on the Themes screen if it waits for approval |
 | Every page is a 500 error page, `the theme failed: Disabled` | Three traps within ten minutes | Fix the theme, delete `themes/<id>/faults.txt`, flush the cache |
-| The Themes screen answers 501 to every switch | The active theme is a package that cannot load, such as a block theme without a component | Set `template` and `stylesheet` to a theme that loads, in the database |
+| The Themes screen answers 501 to every switch | The active theme's folder is gone, or on 0.2.5 the active theme is an installed one | Set `template` and `stylesheet` to a theme the site has, in the database |
 | A database change does not show | The object cache and the page cache | `hyscribe cache flush`, empty `cache/pages/`, or `PAGE_CACHE=off` |
 | `Refused("SdkError::Denied(...)")` naming a hook | The theme adds a hook the manifest does not list | Add it under `[hooks]` and package again |
 | A `get_mod` call fails with `not served by this host yet` | Theme mods are not served yet | Use an option granted in `[capabilities] options` |

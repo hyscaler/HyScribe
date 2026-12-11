@@ -84,7 +84,7 @@ pub fn stage_upload(
         local::vouched(site.home, (trusted, site.roots), (bytes, file), site.now)?;
     let manifest = Hyx::read(bytes)?.manifest;
     if manifest.kind != Kind::Plugin {
-        return Err("not a plugin package".into());
+        return Err(installed::THEME_PACKAGE.into());
     }
     if (&claim.id, &claim.version, &claim.sdk) != (&manifest.id, &manifest.version, &manifest.sdk) {
         return Err(format!(

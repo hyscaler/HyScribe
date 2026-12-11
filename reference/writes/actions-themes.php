@@ -33,9 +33,12 @@ $themes_roots = function () {
 	search_theme_directories( true );
 };
 
+$themes_register = null;
+
 // themes.php's activation of `$stylesheet`, as the administrator's request.
-$themes_activate = function ( $stylesheet ) use ( $admin_code, $admin_run ) {
+$themes_activate = function ( $stylesheet ) use ( $admin_code, $admin_run, &$themes_register ) {
 	set_current_screen( 'themes' );
+	$themes_register( get_stylesheet() );
 	// What the admin has loaded before the screen's code runs.
 	$GLOBALS['sidebars_widgets'] = wp_get_sidebars_widgets();
 	$_GET     = array(
@@ -50,14 +53,49 @@ $themes_activate = function ( $stylesheet ) use ( $admin_code, $admin_run ) {
 
 // The next load: a new process has no `$sidebars_widgets` yet, and registers
 // the widgets the options hold now.
-$themes_next_load = function () {
+$themes_next_load = function () use ( &$themes_register ) {
 	global $wp_widget_factory, $wp_registered_widgets;
+	$themes_register( get_stylesheet() );
 	unset( $GLOBALS['sidebars_widgets'] );
 	$wp_registered_widgets = array();
 	foreach ( $wp_widget_factory->widgets as $widget ) {
 		$widget->_register();
 	}
 	check_theme_switched();
+};
+
+// What a request's active theme registered: `$wp_registered_sidebars` and
+// `$_wp_registered_nav_menus` as the theme's setup leaves them, none for a
+// block theme. The classic themes of reference/writes/themes register what
+// the test theme package does (its `widgets_init`), `hyscribe-theme-two`
+// more, to map menus and widgets between classic themes.
+$themes_register = function ( $stylesheet ) {
+	$GLOBALS['wp_registered_sidebars']   = array();
+	$GLOBALS['_wp_registered_nav_menus'] = array();
+	if ( 'hyscribe-theme' === $stylesheet ) {
+		register_sidebar(
+			array(
+				'name'          => 'Footer',
+				'id'            => 'sidebar-1',
+				'before_widget' => '<section id="%1$s" class="widget %2$s">',
+				'after_widget'  => '</section>',
+				'before_title'  => '<h2 class="widget-title">',
+				'after_title'   => '</h2>',
+			)
+		);
+	} elseif ( 'hyscribe-theme-two' === $stylesheet ) {
+		register_nav_menus(
+			array(
+				'main-menu'  => 'Main',
+				'site-footer' => 'Footer',
+				'social'     => 'Social',
+				7            => 'Numbered',
+			)
+		);
+		register_sidebar( array( 'id' => 'left-column' ) );
+		register_sidebar( array( 'id' => 'footer-area' ) );
+		register_sidebar( array( 'id' => 'top' ) );
+	}
 };
 
 // A case: its setup after the site every case starts from, and its action.
@@ -319,6 +357,84 @@ return array(
 			}
 		},
 		fn() => $themes_activate( 'twentytwentyfour' )
+	),
+	// To and from the classic themes of reference/writes/themes (ADR 0023):
+	// widgets in two sidebars carried to one, a block theme keeping the
+	// classic sidebars, and menus and widgets mapped between classic themes.
+	'admin-themes-to-classic'                 => $themes_case(
+		$themes_kept,
+		fn() => $themes_activate( 'hyscribe-theme' )
+	),
+	'admin-themes-next-load-classic'          => $themes_case(
+		function () use ( $themes_kept, $themes_activate ) {
+			$themes_kept();
+			$themes_activate( 'hyscribe-theme' );
+		},
+		$themes_next_load
+	),
+	'admin-themes-classic-to-block'           => $themes_case(
+		function () use ( $themes_kept, $themes_activate, $themes_next_load ) {
+			$themes_kept();
+			$themes_activate( 'hyscribe-theme' );
+			$themes_next_load();
+		},
+		fn() => $themes_activate( 'twentytwentyfive' )
+	),
+	'admin-themes-next-load-classic-to-block' => $themes_case(
+		function () use ( $themes_kept, $themes_activate, $themes_next_load ) {
+			$themes_kept();
+			$themes_activate( 'hyscribe-theme' );
+			$themes_next_load();
+			$themes_activate( 'twentytwentyfive' );
+		},
+		$themes_next_load
+	),
+	'admin-themes-classic-to-classic'         => $themes_case(
+		function () use ( $themes_widgets, $themes_activate, $themes_next_load ) {
+			$themes_widgets();
+			$themes_activate( 'hyscribe-theme' );
+			$themes_next_load();
+			update_option(
+				'sidebars_widgets',
+				array(
+					'wp_inactive_widgets' => array( 'text-2' ),
+					'sidebar-1'           => array( 'block-2' ),
+					'primary-sidebar'     => array( 'block-3' ),
+					'left-bar'            => array( 'block-4' ),
+					'header'              => array( 'block-5' ),
+					'array_version'       => 3,
+				)
+			);
+			set_theme_mod(
+				'nav_menu_locations',
+				array(
+					'primary'    => 2,
+					'menu-2'     => 3,
+					'header-top' => 4,
+					'social'     => 0,
+					'footer'     => 5,
+				)
+			);
+		},
+		function () use ( $themes_activate, $themes_next_load ) {
+			$themes_activate( 'hyscribe-theme-two' );
+			$themes_next_load();
+		}
+	),
+	// Back to a classic theme that kept its widgets and menus.
+	'admin-themes-classic-back'               => $themes_case(
+		function () use ( $themes_kept, $themes_activate, $themes_next_load ) {
+			$themes_kept();
+			$themes_activate( 'hyscribe-theme-two' );
+			$themes_next_load();
+			set_theme_mod( 'nav_menu_locations', array( 'main-menu' => 2 ) );
+			$themes_activate( 'hyscribe-theme' );
+			$themes_next_load();
+		},
+		function () use ( $themes_activate, $themes_next_load ) {
+			$themes_activate( 'hyscribe-theme-two' );
+			$themes_next_load();
+		}
 	),
 	// A visitor's page view with a classic theme active (ADR 0023), whose
 	// mods are not yet written: wp_head()'s `wp_custom_css_cb` looks up the

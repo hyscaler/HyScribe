@@ -70,9 +70,6 @@ const NEWER: Release = Release {
     ..release("0.3.0")
 };
 
-const ASKS: &str =
-    "Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_title";
-
 #[tokio::test]
 async fn installs_the_newest_version_that_fits() {
     let test = Test::new(&[release("0.1.0"), release("0.2.0"), NEWER], &[]);
@@ -81,10 +78,11 @@ async fn installs_the_newest_version_that_fits() {
         .await
         .unwrap();
     assert!(done.starts_with(&format!(
-        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php. It asks for: {ASKS}; ",
+        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_title\n",
         hyscribe_testkit::minisign::Key(11).id()
     )), "{done}");
-    assert!(done.contains("Sensitive hooks: map_meta_cap, rest_pre_dispatch, rest_pre_insert_post, wp_insert_post_data; limits of 50 ms a call, 250 ms a request and 16 MiB. Its page: https://pages.test/extensions/hyscribe-test/. It runs once activated from the Plugins screen.\n"), "{done}");
+    assert!(done.ends_with("  Sensitive hooks: map_meta_cap, rest_pre_dispatch, rest_pre_insert_post, wp_insert_post_data\n  limits of 50 ms a call, 250 ms a request and 16 MiB\nIt runs once activated from the Plugins screen.\n"), "{done}");
+    assert!(!done.contains("Page:"), "{done}");
     let origin = test.origin();
     assert_eq!(origin.signer.unwrap().0, Signer::Registry);
     assert_eq!(origin.sha256, signature::sha256(&package("0.2.0", "")));
@@ -316,7 +314,7 @@ async fn a_local_install_is_replaced_only_when_asked() {
     let all = test.update(Update::All, allow).await.unwrap();
     assert_eq!(all, "No plugin installed from the registry.\n");
     let check = test.update(Update::Check, allow).await.unwrap();
-    assert_eq!(check, "Every plugin from the registry is up to date.\n");
+    assert_eq!(check, "No plugin installed from the registry.\n");
     // Replacing a local build is no downgrade, whatever its version.
     let replace = Allow {
         replace_local: true,
@@ -359,6 +357,13 @@ async fn updates_check_and_install_the_newest() {
     assert_eq!(again, "hyscribe-test 0.2.0 is up to date.\n");
     let check = test.update(Update::Check, allow).await.unwrap();
     assert_eq!(check, "Every plugin from the registry is up to date.\n");
+    // Installing the installed version by name changes nothing.
+    let before = test.origin();
+    let same = test.install("hyscribe-test", None, allow).await.unwrap();
+    assert_eq!(same, "hyscribe-test 0.2.0 is already installed.\n");
+    let same = test.install("hyscribe-test", Some("0.2.0"), allow).await;
+    assert_eq!(same.unwrap(), "hyscribe-test 0.2.0 is already installed.\n");
+    assert_eq!(test.origin(), before);
 }
 
 /// The kept index offers a newer version to a plugin the registry signed
@@ -471,7 +476,7 @@ async fn reports_each_step_that_fails() {
     let refused = test.install("hyscribe-test", None, allow).await;
     assert_eq!(
         refused.unwrap_err(),
-        "https://pages.test/v1/keys.json is not there"
+        "https://pages.test/v1/keys.json is not there: https://pages.test/ is not a registry's base URL"
     );
 }
 

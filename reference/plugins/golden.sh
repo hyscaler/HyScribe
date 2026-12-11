@@ -21,6 +21,11 @@
 # - its top level page's load action (SDK 0.8) in x29die, x29die-plain,
 #   x29redirect and x29away (ext_hooks die and so on): wp_die() and
 #   wp_safe_redirect(), the page column led by the Location header sent
+# - the settings page's save through options.php in x30save (the Location
+#   header, then the page), the page it sends back to in x30saved, and the
+#   save refused to an editor (x30editor), with an expired nonce
+#   (x30expired) and for a group nothing registered (x30unknown), from the
+#   x14page state, into the same extension-admin.tsv
 # - the extension's admin pages (SDK 0.4) in the x14page variant, the
 #   plugin active and ext_title set (a top level page asked under Media
 #   by one without its capability: "Cannot load"), as
@@ -79,7 +84,7 @@ trap cleanup EXIT
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$HERE/variants.php"
 file=hyscribe-test/hyscribe-test.php
-actions="log-out heartbeat-nonce wp_rest update_can_compress_scripts updates bulk-plugins screen-options-nonce activate-plugin_$file deactivate-plugin_$file activate-plugin_missing/missing.php activate-plugin_../x.php plugin-activation-error_$file hyscribe_test-options"
+actions="log-out heartbeat-nonce wp_rest update_can_compress_scripts updates bulk-plugins screen-options-nonce activate-plugin_$file deactivate-plugin_$file activate-plugin_missing/missing.php activate-plugin_../x.php plugin-activation-error_$file hyscribe_test-options hyscribe_other-options"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
   $actions > "$NONCES"
@@ -217,6 +222,28 @@ for variant in x29die x29die-plain x29redirect x29away; do
   status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=$variant" "$BASE/wp-admin/admin.php?page=hyscribe-test-top")
   { grep -i '^location:' "$TMP.h" | tr -d '\r' || true; cat "$TMP"; } > "$TMP.p"
   printf '%s\t%s\t%s\t%s\t%s\n' "$variant" admin.php?page=hyscribe-test-top administrator "$status" "$(mask "$TMP.p")" >> "$ADMIN"
+  sql < "$OPTIONS"
+done
+# The settings page's save (x30): its form's fields, the group and nonce given.
+save_body() {
+  printf 'option_page=%s&action=update&_wpnonce=%s&_wp_http_referer=%%2Fwp-admin%%2Foptions-general.php%%3Fpage%%3Dhyscribe-test&ext_title=+Hello+%%3Cb%%3EWorld%%3C%%2Fb%%3E%%21+&submit=Save+Changes' "$1" "$2"
+}
+for asked in x30save:administrator:hyscribe_test x30editor:editor:hyscribe_test x30expired:administrator:hyscribe_test x30unknown:administrator:hyscribe_other; do
+  IFS=: read -r variant role group <<< "$asked"
+  state x14page
+  given=$(nonce "$group-options")
+  [ "$variant" != x30expired ] || given=0123456789
+  : > "$TMP"
+  status=$(curl -s -D "$TMP.h" -o "$TMP" -w '%{http_code}' -b "hyscribe_role=$role; hyscribe_variant=x14page" \
+    -H 'Content-Type: application/x-www-form-urlencoded' --data-raw "$(save_body "$group" "$given")" "$BASE/wp-admin/options.php")
+  { grep -i '^location:' "$TMP.h" | tr -d '\r' || true; cat "$TMP"; } > "$TMP.p"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$variant" options.php "$role" "$status" "$(mask "$TMP.p")" >> "$ADMIN"
+  if [ "$variant" = x30save ]; then
+    : > "$TMP"
+    path='options-general.php?page=hyscribe-test&settings-updated=true'
+    status=$(curl -s -o "$TMP" -w '%{http_code}' -b "hyscribe_role=administrator; hyscribe_variant=x14page" "$BASE/wp-admin/$path")
+    printf '%s\t%s\t%s\t%s\t%s\n' x30saved "$path" administrator "$status" "$(mask "$TMP")" >> "$ADMIN"
+  fi
   sql < "$OPTIONS"
 done
 # The front end as a visitor: user 1 no longer logged in, the client

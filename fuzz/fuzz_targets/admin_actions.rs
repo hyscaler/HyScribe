@@ -69,6 +69,9 @@ impl ActionSite for Open {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         None
     }
+    fn registered_settings(&self) -> Vec<(String, String)> {
+        vec![("hello_settings".into(), "hello_greeting".into())]
+    }
 }
 
 const SCREENS: [&str; 11] = [

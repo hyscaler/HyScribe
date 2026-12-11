@@ -92,12 +92,11 @@ struct Item {
     icon: String,
 }
 
-/// A `$submenu` entry: title, capability, slug and classes.
+/// A `$submenu` entry: title, capability and slug.
 struct Sub {
     title: String,
     cap: String,
     slug: String,
-    class: &'static str,
 }
 
 fn item(title: &str, cap: &str, slug: &str, classes: &str, id: &str, icon: &str) -> Item {
@@ -120,7 +119,6 @@ fn sub(title: &str, cap: &str, slug: &str) -> Sub {
         title: title.into(),
         cap: cap.into(),
         slug: slug.into(),
-        class: "",
     }
 }
 
@@ -1166,9 +1164,6 @@ fn output(menu: &Menu, user: &dyn MenuUser, screen: &Screen, parent_file: &str, 
                 if current {
                     class.push("current");
                     aria = " aria-current=\"page\"";
-                }
-                if !entry.class.is_empty() {
-                    class.push(entry.class);
                 }
                 let class = if class.is_empty() {
                     String::new()

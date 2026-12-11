@@ -107,11 +107,11 @@ pub(super) fn activate<'a>(
         let Some(old) = known(themes, &old) else {
             return Err(Error::Unported("a switch from a theme the site does not have").into());
         };
-        // A block theme keeps the classic sidebars of the theme it replaces.
-        let classic = new.installed.is_none().then(|| match old.installed {
-            Some(_) => registered_sidebars(site.registered_sidebars()),
-            None => Value::Array(Vec::new()),
-        });
+        // A block theme keeps the sidebars registered when it replaces the active theme.
+        let classic = new
+            .installed
+            .is_none()
+            .then(|| registered_sidebars(site.registered_sidebars()));
         let names = (
             (new.slug.as_str(), new.name.as_str()),
             (old.slug.as_str(), old.name.as_str()),

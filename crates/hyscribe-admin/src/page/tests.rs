@@ -398,3 +398,9 @@ fn localhost_is_a_secure_context() {
     assert!(!localhost("http://127.0.0.1:8081"));
     assert!(!localhost("http://"));
 }
+
+/// A site that reads no themes folder has no installed theme.
+#[test]
+fn no_theme_is_installed_without_a_themes_folder() {
+    assert!(site().installed_themes().is_empty());
+}

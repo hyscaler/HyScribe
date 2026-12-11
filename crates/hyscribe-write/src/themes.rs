@@ -391,8 +391,11 @@ fn map_sidebars_widgets(
     for sidebar in registered {
         match take(&mut existing, sidebar) {
             Some(widgets) => set(&mut new, sidebar.clone(), widgets),
-            None if place(&new, sidebar).is_none() => new.push((sidebar.clone(), Widgets::new())),
-            None => {}
+            None => {
+                if place(&new, sidebar).is_none() {
+                    new.push((sidebar.clone(), Widgets::new()));
+                }
+            }
         }
     }
     if !existing.is_empty() {
@@ -660,11 +663,12 @@ fn map_nav_menu_locations(
                         let live = old
                             .iter()
                             .position(|(known, menu)| known == location && !menu.is_empty());
-                        if let Some(at) = live {
-                            let (_, menu) = old.remove(at);
-                            set(&mut new, new_location.clone(), menu);
-                            continue 'location;
-                        }
+                        let Some(at) = live else {
+                            continue;
+                        };
+                        let (_, menu) = old.remove(at);
+                        set(&mut new, new_location.clone(), menu);
+                        continue 'location;
                     }
                 }
             }

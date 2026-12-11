@@ -937,3 +937,84 @@ async fn odd_menu_locations_are_refused() {
     })
     .await;
 }
+
+/// Widgets as `wp_map_sidebars_widgets()` lists them: `ids` in order.
+fn listed(ids: &[&str]) -> Widgets {
+    ids.iter()
+        .zip(0..)
+        .map(|(id, at)| (Key::Int(at), text(id)))
+        .collect()
+}
+
+fn ids(names: &[&str]) -> Vec<Vec<u8>> {
+    names.iter().map(|name| name.as_bytes().to_vec()).collect()
+}
+
+/// `wp_map_sidebars_widgets()` past the cases the oracle records: one
+/// sidebar each way, a numbered sidebar matched by the groups, and the
+/// sidebars the theme had brought back over what was mapped.
+#[test]
+fn sidebars_map_as_php_maps_them() {
+    let inactive = key("wp_inactive_widgets");
+    // One sidebar each way: mapped whatever its name, orphans made inactive.
+    let one = map_sidebars_widgets(
+        vec![
+            (inactive.clone(), listed(&["a"])),
+            (key("orphaned_widgets_1"), listed(&["o"])),
+            (key("old"), listed(&["b"])),
+        ],
+        &[key("x")],
+        None,
+        &[],
+    );
+    let expected = vec![
+        (inactive.clone(), listed(&["a", "o"])),
+        (key("x"), listed(&["b"])),
+    ];
+    assert_eq!(one.unwrap(), expected);
+    // A numbered sidebar matches no group; `footer-area` takes `sidebar-2`'s.
+    let grouped = map_sidebars_widgets(
+        vec![
+            (key("sidebar-2"), listed(&["c"])),
+            (key("misc"), listed(&["d"])),
+        ],
+        &[Key::Int(7), key("footer-area")],
+        None,
+        &[],
+    );
+    let expected = vec![
+        (inactive.clone(), listed(&["d"])),
+        (Key::Int(7), Widgets::new()),
+        (key("footer-area"), listed(&["c"])),
+    ];
+    assert_eq!(grouped.unwrap(), expected);
+    // What the theme had: an inactive widget it used made active again, a
+    // widget now shown elsewhere left there, a numbered sidebar renumbered.
+    let previous = Value::Array(vec![
+        (key("s2"), Value::Array(listed(&["w1", "w3", "w4"]))),
+        (key("s1"), Value::Array(listed(&["w9"]))),
+        (key("orphaned_widgets_1"), Value::Array(listed(&["w5"]))),
+        (key("e"), Value::Array(Vec::new())),
+        (Key::Int(4), Value::Array(listed(&["w6"]))),
+    ]);
+    let restored = map_sidebars_widgets(
+        vec![
+            (inactive.clone(), listed(&["w1", "w2"])),
+            (key("s1"), listed(&["w3"])),
+        ],
+        &[key("s1"), key("s3")],
+        Some(&previous),
+        &ids(&["w1", "w2", "w3", "w4", "w6", "w9"]),
+    );
+    let expected = vec![
+        (inactive, vec![(Key::Int(1), text("w2"))]),
+        (key("s1"), listed(&["w3"])),
+        (key("s3"), Widgets::new()),
+        (
+            key("s2"),
+            vec![(Key::Int(0), text("w1")), (Key::Int(2), text("w4"))],
+        ),
+        (Key::Int(0), listed(&["w6"])),
+    ];
+    assert_eq!(restored.unwrap(), expected);
+}

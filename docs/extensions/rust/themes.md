@@ -69,6 +69,26 @@ Rules to remember:
 - Everything in `public/` is served to anyone as a static file, as a web server serves a theme folder. Put no secrets there. No PHP runs, and nothing outside `public/` is served.
 - A theme's name, author, description, version and `Template:` are read from `public/style.css`, as PHP reads a theme's headers. The manifest has no `name`, `description`, `author`, `author_uri` or `plugin_uri` for a theme, and a package that has them is refused.
 
+### `style.css`
+
+`public/style.css` carries the theme's headers in its first comment, which the Themes screen reads (the classic sample's):
+
+```css
+/*
+Theme Name: HyScribe Hello Classic
+Theme URI: https://hyscribe.org/
+Author: NetTantra Technologies
+Description: A small classic theme for HyScribe, with its templates written in Rust.
+Version: 0.1.0
+Requires at least: 7.0
+Requires PHP: 8.1
+License: AGPL-3.0-or-later
+Text Domain: hyscribe-hello-classic
+*/
+```
+
+A child adds `Template: <parent's id>`. `public/screenshot.png` is the theme's picture on the Themes screen, 1200 by 900.
+
 ### The manifest
 
 The manifest of the classic theme is short:
@@ -347,6 +367,7 @@ and `templates/index.html`:
 {% endfor %}
 ```
 
+- `header.php` prints the head with `html("wp_head", &[])` and the body's start with `body_class` and `wp_body_open`; `footer.php` prints `html("wp_footer", &[])`. The host answers them as WordPress would: core's callbacks, the styles and scripts enqueued, and what the theme's own `wp_head` callbacks answered, in priority order
 - `framed` is the sample's `get_header()` plus the body plus `get_footer()`: it renders the file each call answers (`header.php`, `footer.php`) around the body
 - The sample lists `index.php`, `header.php`, `footer.php`, `single.php`, `page.php` and `404.php`. The host picked `single.php` for a post, `page.php` for a page, `404.php` for a miss and `index.php` for the front page, archives and search, as the hierarchy says
 - askama drops the last newline of a template. A page that must match PHP byte for byte accounts for it
@@ -398,7 +419,18 @@ hyscribe-hello-block/
 ```
 
 - `style.css` holds only the header comment: `Theme Name`, `Author`, `Description`, `Version`, `Requires at least`, `License` and `Text Domain`. For a child, `Template:` names the parent
-- `theme.json` is version 3 here: a palette, a layout width, a font family, element styles and the template parts' areas
+- `theme.json` is version 3 here: a palette, a layout width, a font family, element styles and the template parts' areas:
+
+```json
+"settings": {
+	"appearanceTools": true,
+	"color": { "palette": [ { "slug": "accent", "name": "Accent", "color": "#0b5cad" } ] },
+	"layout": { "contentSize": "40rem", "wideSize": "64rem" }
+},
+"styles": {
+	"elements": { "link": { "color": { "text": "var(--wp--preset--color--accent)" } } }
+}
+```
 - `templates/*.html` are block markup and the template hierarchy applies: `index`, `single`, `page`, `404`, and the rest of WordPress's names
 - `parts/header.html` and `parts/footer.html` are used with `<!-- wp:template-part {"slug":"header"} /-->`
 - `patterns/*.php` are PHP files with a header comment (`Title`, `Slug`, `Categories`, `Description`) followed by block markup. HyScribe never runs PHP, so each pattern is run once, when the theme is exported, into block markup in `patterns.json`
@@ -559,8 +591,8 @@ What a child cannot do today:
 | Theme support | `theme::add_support( feature, args )`, `remove_support` | `remove_support` is not served by the running host |
 | Menu locations | `theme::register_nav_menus` | `wp_nav_menu` and `has_nav_menu` read them |
 | Widget areas | `theme::register_sidebar( json )` | `is_active_sidebar` and `dynamic_sidebar` read them |
-| Editor styles | `theme::add_editor_style( files )` | Files of `public/` |
-| Content width | `theme::set_content_width` | |
+| Editor styles | `theme::add_editor_style( files )` | Files of `public/`; marks the support, and nothing reads the files yet |
+| Content width | `theme::set_content_width` | Accepted; nothing reads it yet |
 | Styles and scripts | `assets::register`, `assets::enqueue`, `add_inline`, `add_data`, `localize` | Printed in WordPress's order |
 | Image sizes | `theme::add_image_size`, `set_post_thumbnail_size` | Not served by the running host |
 | Block styles and patterns | `theme::register_block_style`, `register_block_pattern` | Not served by the running host |
@@ -736,7 +768,7 @@ Switch to another theme, then delete the theme's folder. There is no delete comm
 | The child's CSS or script from the parent is a 404 | A parent's assets resolve under the child's URL | Ship the file in the child's `public/` |
 | A build fails with `no global memory allocator found` | A dependency built as a `cdylib` | Give the parent no `crate-type` and build its component with `cargo rustc --crate-type cdylib` |
 | Login answers 500 with an empty body | `.env` has no `AUTH_KEY`, `SECURE_AUTH_KEY`, `LOGGED_IN_KEY`, `NONCE_KEY` or the four salts | Give the keys values, see [configuration.md](../../operators/configuration.md) |
-| The page ends a newline short of PHP's | askama drops the last newline of a template | End the template with a blank line, or account for it |
+| The page ends a newline short of PHP's | askama drops the last newline of a template | Account for it where the template is rendered |
 
 ## Where to go next
 

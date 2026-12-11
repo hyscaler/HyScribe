@@ -1,12 +1,13 @@
 # Writing a HyScribe plugin in Ruby
 
-This guide builds one complete plugin, `hyscribe-hello-ruby`, from an empty folder to an installed, activated and tested extension, written in Ruby. It has a content filter, a shortcode, a `wp_head` action, an option, a settings page, REST routes and a small table of its own. The last section builds a minimal classic theme in Ruby. Every command and every output below comes from a real run: the plugin was built with ruby.wasm's libruby, packaged, installed into a HyScribe built from this repository (0.2.5 plus 25 later commits, SDK 0.8) over the default install fixture, activated, and each feature was checked over HTTP. The full source is in the [appendices](#appendix-a-the-full-source-of-hyscribe-hello-ruby).
+This guide builds one complete plugin, `hyscribe-hello-ruby`, from an empty folder to an installed, activated and tested extension, written in Ruby. It has a content filter, a shortcode, a `wp_head` action, an option, a settings page, REST routes and a small table of its own. The last section builds a minimal classic theme in Ruby. Every command and every output below comes from a real run: the plugin was built with ruby.wasm's libruby, packaged, installed into a HyScribe built from this repository (0.2.5 plus 31 later commits, SDK 0.8) over the default install fixture, activated, and each feature was checked over HTTP. The full source is in the [appendices](#appendix-a-the-full-source-of-hyscribe-hello-ruby).
 
-You should know how WordPress plugins work and some Ruby. There is no Ruby SDK in this repository. The plugin author writes `plugin.rb` and a manifest and runs one build script; underneath, a small runtime folder that every Ruby plugin copies unchanged (a C bridge of about 550 lines, a Ruby prelude of about 340 lines and the WASI stubs) links the Ruby interpreter into the component. Other guides are listed in [Writing extensions](../README.md). The Rust guide, [Writing a plugin in Rust](../rust/plugins.md), has the SDK's own wrappers and test host, and its sections on the manifest, grants, limits and signing apply to Ruby unchanged. This guide points to them instead of repeating them.
+You should know how WordPress plugins work and some Ruby. There is no Ruby SDK in this repository. The plugin author writes `plugin.rb` and a manifest and runs one build script; underneath, a small runtime folder that every Ruby plugin copies unchanged (a C bridge of about 570 lines, a Ruby prelude of about 350 lines and the WASI stubs) links the Ruby interpreter into the component. Other guides are listed in [Writing extensions](../README.md). The Rust guide, [Writing a plugin in Rust](../rust/plugins.md), has the SDK's own wrappers and test host, and its sections on the manifest, grants, limits and signing apply to Ruby unchanged. This guide points to them instead of repeating them.
 
 ## What works today
 
-- Status: experimental. Everything listed in [section 13](#13-install-activate-and-check) works, but the runtime is new, the cost of a call is that of starting Ruby (section 13) and the first request after a start waits several seconds for the component to compile
+- Status: experimental. Everything listed in [section 13](#13-install-activate-and-check) works, but the runtime is new, and after each start the server answers only once it has compiled the 6 to 7 MiB component, about 8 seconds
+- Pre-initialize for real use: `PREINIT=1 ./build.sh` starts Ruby and runs `plugin.rb` at build time and keeps the snapshot (section 11). A request then costs about 1.3 ms more than core's own route instead of about 15 ms (section 13)
 - A Ruby plugin is a first class citizen of the host: the `.hyx` is installed, approved, activated and run exactly as a Rust one is, with the same grants, limits and fault handling. It runs within the default limits (16 MiB of memory, 50 ms a call)
 - The host links no WASI. ruby.wasm's interpreter is built for WASI, so the WASI functions it calls are defined inside the module as stubs: no files, no network, no environment, output dropped. [Section 4](#4-keeping-wasi-out) shows how, and what it costs
 - Ruby's core classes work (String, Hash, Array, Integer, Struct, Regexp, blocks, exceptions). The standard library does not: there is no filesystem, so `require` finds nothing, and the minimal build has no C extensions (no `json`, no `strscan`). The prelude brings its own small JSON reader and writer
@@ -20,6 +21,7 @@ You should know how WordPress plugins work and some Ruby. There is no Ruby SDK i
 - [binaryen](https://github.com/WebAssembly/binaryen) version_134.a, for `wasm-opt --asyncify`, which Ruby on WebAssembly needs (section 5)
 - [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) 0.64.0, which writes the C bindings from the WIT file
 - [wasm-tools](https://github.com/bytecodealliance/wasm-tools) 1.264.0, which turns the core module into a component
+- For pre-initializing (section 11, recommended): Rust 1.85 or later (the guide used 1.99.1) to build the small `preinit` tool on [wasmtime-wizer](https://crates.io/crates/wasmtime-wizer) 50.0.4 once
 - `zip` to package the `.hyx`, and optionally a native Ruby 3.4 (or Docker with the `ruby:3.4.1-slim` image) for the tests of section 12
 - A HyScribe to try the plugin on: a [release archive](https://github.com/hyscaler/HyScribe/releases), or a checkout built with `cargo build --release -p hyscribe`. Its default install needs a MariaDB or MySQL database, see [docs/operators/install.md](../../operators/install.md)
 - The SDK's WIT file, [crates/hyscribe-ext/wit/sdk.wit](../../../crates/hyscribe-ext/wit/sdk.wit), copied into your project. It is Apache-2.0 OR MIT, so a plugin of any license can use it
@@ -53,13 +55,14 @@ The commands in the rest of the guide assume these three variables are set and t
 
 ## 2. How a Ruby plugin becomes a component
 
-`build.sh` in [section 11](#11-build-and-package) runs four steps:
+`build.sh` in [section 11](#11-build-and-package) runs four steps, five with `PREINIT=1`:
 
 ```
 sdk.wit  --wit-bindgen c-->  plugin.c, plugin.h, plugin_component_type.o
 hyscribe.c (#embed prelude.rb, plugin.rb) + plugin.c + wasi_stubs.c + libruby-static.a
          --clang (wasm32-wasip1)-->  linked.wasm
 linked.wasm  --wasm-opt --asyncify-->  core.wasm
+core.wasm  --preinit (PREINIT=1 only)-->  core.wasm with Ruby started
 core.wasm  --wasm-tools component new-->  extension.wasm   (a component)
 ```
 
@@ -67,6 +70,7 @@ core.wasm  --wasm-tools component new-->  extension.wasm   (a component)
 - `hyscribe.c` is the bridge. It defines the six exports of the `guest` interface (`init`, `activate`, `deactivate`, `invoke`, `upgrade`, `uninstall`), starts Ruby on the first of them in an instance, and defines a Ruby module, `HyScribe::Native`, whose functions call the SDK's imports. `prelude.rb` puts WordPress's names on those functions (`add_filter`, `get_option`, `register_rest_route` and so on)
 - The target is `wasm32-wasip1`, linked with `-nostartfiles -Wl,--no-entry`: no `main`, no `_start`. `wasm-tools component new` makes the component with the imports the bindings declare and nothing else, and stops with `module requires an import interface named wasi_snapshot_preview1` if anything still imports WASI
 - `wasm-opt --asyncify` rewrites the module so Ruby can unwind and rewind the WebAssembly stack, which is how ruby.wasm implements `setjmp`, exceptions and the garbage collector's stack scan
+- With `PREINIT=1`, `preinit` runs the module's `wizer-initialize` export once at build time, which starts Ruby and runs the prelude and `plugin.rb`, and writes the module back with that memory as its starting state
 
 ## 3. Project layout
 
@@ -81,10 +85,12 @@ hyscribe-hello-ruby/
   runtime/prelude.rb       the Ruby API (same for every Ruby plugin)
   runtime/wasi_stubs.c     WASI inside the module (same for every Ruby plugin)
   runtime/NOTICE           the licences of what the component links (section 16)
+  preinit/Cargo.toml       the build-time pre-initializer (same for every Ruby plugin)
+  preinit/src/main.rs
   test/plugin_test.rb      native tests with a fake host
 ```
 
-The bindings are generated by `build.sh` into a temporary folder every time and are not kept in the project. Copy `runtime/`, `wit/` and `build.sh` into a new plugin and write its `plugin.rb` and manifest.
+The bindings are generated by `build.sh` into a temporary folder every time and are not kept in the project. Copy `runtime/`, `preinit/`, `wit/` and `build.sh` into a new plugin and write its `plugin.rb` and manifest. `preinit` is a tool for the build machine: build it once and put it on `PATH` (section 11); nothing of it goes into the package.
 
 ## 4. Keeping WASI out
 
@@ -100,7 +106,7 @@ What the stubs answer:
 
 - Files and sockets: every path is refused (`ENOTCAPABLE`), every descriptor but 0 to 2 is bad. Standard input reads nothing; standard output and error accept and drop what is written, so `puts` and `warn` go nowhere
 - The wall clock is the host's (`clock::time()` through the SDK); the monotonic clock is a counter
-- `random_get` is a xorshift generator seeded from the clock. **It is not cryptographically secure.** Ruby uses it for its hash seed and for `Random`; do not make secrets with Ruby's `Random` or `SecureRandom` in a plugin. Ask the host instead: `wp(:wp_rand, 0, 1000)` and `wp(:wp_generate_password, 20, false)` are answered by the host (`context::get`)
+- `random_get` is a xorshift generator seeded from the clock. **It is not cryptographically secure.** Ruby uses it for its hash seed and for `Random`; do not make secrets with Ruby's `Random` or `SecureRandom` in a plugin. In a pre-initialized build it is worse: there is no clock at build time (the stub reads 0), the generator's state is in the snapshot and is never seeded again, so every instance on every site that runs the package starts with the same hash seed and the same generator, and `rand` answers the same numbers in every request. Ask the host instead: `wp(:wp_rand, 0, 1000)` and `wp(:wp_generate_password, 20, false)` are answered by the host (`context::get`)
 - `proc_exit` traps, which the host counts as a fault
 
 One more thing had to be replaced. wasi-libc's emulated `mmap` in wasi-sdk 34 refuses the `MAP_STACK` flag Ruby's fiber pool passes, and Ruby stopped at start with `TypeError: wrong argument type false (expected Class)` (the `FiberError` it wanted to raise did not exist yet). The stubs file therefore defines `mmap`, `munmap`, `mprotect` and `madvise` itself, from `aligned_alloc`, and the build no longer links `-lwasi-emulated-mman`. Ruby unmaps the unaligned ends of a heap mapping; those parts stay allocated until the instance ends, which is at the end of the request.
@@ -130,6 +136,14 @@ You do not edit the runtime, but knowing what it does explains the costs and the
 A fresh instance serves each request and is dropped at its end, as for every language. The first export called in an instance starts Ruby: `ruby_sysinit`, `ruby_setup`, then `rb_call_builtin_inits()`, which loads the core methods Ruby 3.4 writes in Ruby (`Kernel#loop`, `Integer#times` and others; without it they fail with an unreadable symbol name), then the prelude, then `plugin.rb`. Every later callback in the same request reuses that interpreter. Nothing survives the request: keep state in options, transients or your own table.
 
 `plugin.rb` runs in every instance, so its `add_filter`, `add_shortcode` and other registrations run every time. They reach the host only during `init`, when the package loads; in an instance that serves a request they only number the blocks again, in the same order, so the numbers the host hands back to `invoke` find the same blocks. Keep `plugin.rb`'s top level deterministic: no registration that depends on an option or the time.
+
+### Pre-initialized
+
+Built with `PREINIT=1`, the bridge also exports `wizer-initialize`, and the build calls it: Ruby starts and runs the prelude and `plugin.rb` there, with no host behind it (the tool links every SDK import as a trap and caps memory at 16 MiB, as the host caps an instance). The module is written back with that memory as its starting state, so an instance starts with Ruby running and every block already numbered, and a request goes straight to its callback.
+
+- The prelude keeps each registration `plugin.rb` made at build time. When the host calls `init` at load, the bridge hands those to the host (`HyScribe.__replay`) instead of starting Ruby again
+- `plugin.rb`'s top level may not call the host: there is none at build time. A `get_option` or `wp(...)` at the top level stops the build with `unknown import: hyscribe:sdk/options@0.8.0::get has not been defined`, which is the build failing, not the site. Calls inside blocks are made at request time, as before
+- What the top level computes is frozen into the package: constants, and the random state of section 4
 
 ### Asyncify and the entry loop
 
@@ -341,26 +355,49 @@ S="--target=wasm32-wasip1 --sysroot=$WASI_SDK/share/wasi-sysroot -Os"
   -lwasi-emulated-process-clocks -lm -o "$work/linked.wasm"
 "$BINARYEN/bin/wasm-opt" "$work/linked.wasm" --asyncify --pass-arg=asyncify-ignore-imports \
   -Os --strip-debug -o "$work/core.wasm"
+preinit "$work/booting.wasm" "$work/core.wasm"     # PREINIT=1 only, on the module wasm-opt wrote
 wasm-tools component new "$work/core.wasm" -o "$work/extension.wasm"
 ```
 
 - The `-D_WASI_EMULATED_*` defines and the three `-lwasi-emulated-*` libraries are what ruby.wasm's own build uses (from its `rbconfig.rb`), less the `mman` one of section 4
 - A 1 MiB stack is enough for the sample; ruby.wasm's own `ruby` command uses 16 MiB, which would not fit the default memory limit. How deep recursion ends with 1 MiB (a `SystemStackError` or a trap) was not tried
 - `--strip-debug` keeps the component small. For a trap you cannot read, build once with `-O1 -g` in place of `-Os --strip-debug`: the host's message then names the functions of the WebAssembly backtrace
-- `mktemp -d` follows `TMPDIR`; set it to a folder in memory (`/dev/shm` on Linux) to keep intermediate files off the disk. A build takes about 10 seconds, most of it in `wasm-opt`
+- `mktemp -d` follows `TMPDIR`; set it to a folder in memory (`/dev/shm` on Linux) to keep intermediate files off the disk. A build takes about 8 seconds, most of it in `wasm-opt`, and about 15 with `PREINIT=1`
 - The package holds one licence file, so `build.sh` writes the plugin's `LICENSE` followed by `runtime/NOTICE` into it (section 16)
 
 ```
 $ ./build.sh out
 /path/out/hyscribe-hello-ruby-0.1.0.hyx
-f14c794c3484e703b56a53a216c3bae7f596ab4c748c2f0ef4a5014e30728411  /path/out/hyscribe-hello-ruby-0.1.0.hyx
+8e1c7d53934d9118a51164fc644861b89565def3f4c35624c61c50bee01c68a2  /path/out/hyscribe-hello-ruby-0.1.0.hyx
 $ unzip -l out/hyscribe-hello-ruby-0.1.0.hyx
       684  hyscribe.ext.toml
-  6529412  extension.wasm
+  6529951  extension.wasm
     53728  LICENSE
 ```
 
 The SHA-256 changes with every build, since the zip records file times. It is what a signature binds.
+
+### Pre-initializing
+
+`PREINIT=1` adds the step of [section 5](#pre-initialized): the build starts Ruby and runs `plugin.rb`, and the component starts from that state. Build the tool once, from `preinit/` ([Appendix A](#appendix-a-the-full-source-of-hyscribe-hello-ruby)), and put it on `PATH`:
+
+```sh
+cargo build --release --manifest-path preinit/Cargo.toml   # set CARGO_TARGET_DIR to a folder in memory if you like
+export PATH=$PWD/preinit/target/release:$PATH
+PREINIT=1 ./build.sh out
+```
+
+```
+$ unzip -l out/hyscribe-hello-ruby-0.1.0.hyx
+      684  hyscribe.ext.toml
+  7406793  extension.wasm
+    53728  LICENSE
+```
+
+- The component grows by about 0.9 MB, Ruby's started heap, and the package from 1,827,605 to 2,159,680 bytes
+- Two pre-initialized builds of the same sources gave the same `extension.wasm`, byte for byte
+- The tool runs the module with every SDK import a trap, so it cannot reach a site or the network; a `plugin.rb` that calls the host at its top level fails the build (section 5)
+- `preinit` is the tool of the [PHP guide](../php/plugins.md), with a memory cap added. It is a build tool only: wasmtime and wasmtime-wizer are not linked into the package
 
 ## 12. Testing
 
@@ -407,7 +444,7 @@ Installing a new version whose manifest differs (here, a changed `[limits]`) lef
 
 ### What was checked
 
-With a post containing `[hello name="Ada <b>"] and [hello]` on a default install:
+With a post containing `[hello name="Ada <b>"] and [hello]` on a default install, for the plain build and again for the pre-initialized one (the same results):
 
 | Feature | Result |
 | --- | --- |
@@ -417,27 +454,28 @@ With a post containing `[hello name="Ada <b>"] and [hello]` on a default install
 | `GET /hello/v1/greeting` as a visitor | `{"greeting":"Hello from HyScribe"}` |
 | `POST /hello/v1/greeting` as the administrator, with the `X-WP-Nonce`, body `{"greeting":"Hi <i>& bye"}` | 200 `{"greeting":"Hi i& bye"}`: the sanitizer took the angle brackets out, and the post's note became `Hi i&amp; bye`. As a visitor 401 `rest_forbidden` |
 | `POST /hello/v1/log` with `{"message":"first <b>entry</b> ünï"}` | 201 `{"id":1}`; `{"message":"<b></b>"}` 400 `hello_empty`; a missing message 400 `rest_missing_callback_param` |
-| `GET /hello/v1/log` as the administrator | `[{"id":1,"created":"2026-12-11 05:31:08","message":"first entry ünï"}]`; as a visitor 401 |
+| `GET /hello/v1/log` as the administrator | `[{"id":1,"created":"2026-12-11 10:25:03","message":"first entry \u00fcn\u00ef"}]`; as a visitor 401 |
 | Settings page | Renders under Settings with the group's nonce, the section, the label and the saved value escaped (`value="Hi i&amp; bye"`); the save through `options.php` is the limit of section 9 |
-| Default limits | The plugin ran with no `[limits]` table (16 MiB, 50 ms a call) |
+| Default limits | The plugin ran with no `[limits]` table (16 MiB, 50 ms a call), built plain and pre-initialized |
 | Deactivate, then `plugin delete` | Table and option dropped by `uninstall`: `Deleted plugins/hyscribe-hello-ruby/ and 1 kept package(s).` |
 | The host's log | No line from the plugin after the conditional's fix of section 8 |
 
 ### Size and speed
 
-Measured on the build of this repository, over the fixture database, on one machine (an AMD Ryzen 9 7950X3D), with `curl` against a local server, so the figures include the HTTP round trip and are for comparison, not benchmarks:
+Measured on the build of this repository, over the fixture database, on one machine (an AMD Ryzen 9 7950X3D, shared with other work), with `curl` against a local server, so the figures include the HTTP round trip and are for comparison, not benchmarks. Each average is of 100 sequential calls:
 
-| | Ruby plugin | Notes |
-| --- | --- | --- |
-| Component (`extension.wasm`) | 6,529,412 bytes (6.2 MiB) | libruby is most of it. The C example of the same plugin is 44,006 bytes, and the Rust one about 160 KiB according to its guide |
-| Package (`.hyx`) | 1,827,643 bytes | The component compresses to about 28 percent |
-| Install (`hyscribe plugin install`) | about 8 s | The host compiles the component to check it loads |
-| Activation | about 8 s | Compiled again |
-| First request that runs the plugin after the server starts | about 7.6 s | Compiled again, and that request waits. With the classic theme of section 17 as well, the first page took 15.9 s |
-| `GET /hello/v1/greeting`, warm, 100 sequential `curl` calls | 19.8 ms each | Core's `/wp/v2/types/post` in the same run: 3.7 ms each |
-| A single post, logged in (no page cache) | 30 ms | 5 ms with the plugin deactivated |
+| | Plain build | `PREINIT=1` | Notes |
+| --- | --- | --- | --- |
+| Component (`extension.wasm`) | 6,529,951 bytes | 7,406,793 bytes | libruby is most of it. The C example of the same plugin is 44,006 bytes, and the Rust one about 160 KiB according to its guide |
+| Package (`.hyx`) | 1,827,605 bytes | 2,159,680 bytes | |
+| Build | about 8 s | about 15 s | |
+| Install (`hyscribe plugin install`) | 7.6 s | 7.6 s | The host compiles the component to check it loads |
+| Activation | 7.4 s | 7.3 s | Compiled again |
+| Server start with the plugin active, until it answers | 7.8 s | 7.8 s | Compiled again at each start; the first request after it is as fast as the rest |
+| `GET /hello/v1/greeting` | 18.6 to 18.8 ms | 4.5 to 4.7 ms | Core's `/wp/v2/types/post` in the same runs: 3.2 to 3.4 ms |
+| A single post, logged in (no page cache), Twenty Twenty-Five | 23.6 ms | 8.4 to 9.0 ms | 7.9 ms with the plugin deactivated |
 
-Each request that runs a Ruby callback starts Ruby once in its fresh instance, about 15 ms here, and its further callbacks in that request cost little: the single post runs the filter, two shortcodes and the head action for one start. That start is the price of the language: the C plugin's route answered in 0.6 to 0.8 ms on the same kind of build. The per-call cost against the Rust example was not measured in this run. Two ways to lower it were not tried: pre-initializing the module at build time (booting Ruby once and snapshotting memory, as `wizer` does), and the host caching compiled components between starts.
+A plain build starts Ruby in each request's fresh instance, about 15 ms here; further callbacks in that request cost little, since the single post runs the filter, two shortcodes and the head action for one start. Pre-initialized, the instance starts from the snapshot and the route costs about 1.3 ms more than core's, the single post about 1 ms more than without the plugin. For comparison, the C plugin's route answered in 0.6 to 0.8 ms on the same kind of build. The per-call cost against the Rust example was not measured in this run. The compile at each start is the host's, the same for both builds, and caching compiled components between starts was not tried.
 
 ## 14. Debugging and limits
 
@@ -453,7 +491,7 @@ What Ruby adds:
 
 - `puts`, `p` and `warn` print nothing. Put context into an exception's message instead; it reaches the log
 - `require` fails: there is no load path and no filesystem. Keep the plugin in `plugin.rb`, or concatenate files into it at build time
-- Every callback pays for starting Ruby. Keep `plugin.rb`'s top level to registrations and small constants, since it runs in every instance
+- In a plain build, every request that runs a callback pays for starting Ruby, and `plugin.rb`'s top level runs in every instance. Pre-initialize (section 11); either way keep the top level to registrations and small constants
 - Ruby's garbage collector runs inside the 16 MiB instance. A plugin that builds large strings or reads many rows should raise `memory_mib`
 
 ## 15. Security rules for Ruby authors
@@ -462,7 +500,7 @@ The rules of [the Rust guide](../rust/plugins.md#14-security-rules-for-authors) 
 
 - **Escape output you build.** `esc_html` and `esc_attr` for text and attribute values; the sample escapes the greeting, the shortcode's name and the settings field. String interpolation escapes nothing
 - **Never interpolate values into SQL.** `DB.query("... VALUES (%s, %s)", a, b)` sends the values apart. The table name is the only thing interpolated, and it comes from `DB.prefix` and a constant
-- **No secrets from Ruby's random numbers.** The stubs' generator is not secure (section 4). Use `wp(:wp_rand, ...)` or `wp(:wp_generate_password, ...)`, which the host answers
+- **No secrets from Ruby's random numbers.** The stubs' generator is not secure, and in a pre-initialized build it answers the same numbers in every request (section 4). Use `wp(:wp_rand, ...)` or `wp(:wp_generate_password, ...)`, which the host answers
 - **No `eval` of input**, no `send` or `public_send` with a method name from a request, no `instance_variable_get` driven by input. The sandbox holds, but inside it Ruby can still be steered into your own data
 - **Validate structure you rely on.** `request["params"]["greeting"]` is whatever the client sent that the schema allowed; the schema's `type` and `required` are checked by the host, the rest is yours
 - The component has no filesystem or network, only the SDK's calls. Outbound requests go through the `http` interface to hosts in `[http]`, which this sample does not wire
@@ -529,7 +567,7 @@ end
 
 ### Build, install and activate
 
-The theme folder holds `runtime/`, `wit/` and `build.sh` copied from the plugin, unchanged. Its component is 6,531,389 bytes. As in the C guide, `hyscribe plugin install` refuses a theme package (`error: not a plugin package`) and the Themes screen does not list an installed theme of its own, so the steps the Rust theme guide gives for that case were used by hand, on a development site:
+The theme folder holds `runtime/`, `wit/` and `build.sh` copied from the plugin, unchanged, and `PREINIT=1` works for it as for the plugin: `theme.rb` runs at build time and the template list is handed to the host at load. Its component is 6,531,399 bytes, 7,411,422 pre-initialized. As in the C guide, `hyscribe plugin install` refuses a theme package (`error: not a plugin package`) and the Themes screen does not list an installed theme of its own, so the steps the Rust theme guide gives for that case were used by hand, on a development site:
 
 ```
 unzip -oq out/hyscribe-hello-classic-ruby-0.1.0.hyx -d themes/hyscribe-hello-classic-ruby
@@ -544,7 +582,6 @@ hyscribe cache flush
 $ curl -s http://127.0.0.1:18471/ | grep -E '<body|<h1|<h2'
 <body class="home blog wp-theme-hyscribe-hello-classic-ruby">
 <header><h1>HyScribe Default Install</h1></header>
-<article class="post-8 post type-post status-publish format-standard hentry category-uncategorized"><h2><a href="http://127.0.0.1:18471/?p=8">Ruby test</a></h2>
 <article class="post-7 post type-post status-publish format-standard hentry category-uncategorized"><h2><a href="http://127.0.0.1:18471/?p=7">Ruby test</a></h2>
 <article class="post-6 post type-post status-publish format-standard hentry category-uncategorized"><h2><a href="http://127.0.0.1:18471/?p=6">Ruby test</a></h2>
 <article class="post-1 post type-post status-publish format-standard hentry category-uncategorized"><h2><a href="http://127.0.0.1:18471/?p=1">Hello world!</a></h2>
@@ -554,7 +591,8 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18471/wp-content/the
 
 - The home page and single posts both rendered through `index.php`; `wp_head()` printed core's head and the Ruby plugin's meta tag
 - In the theme's pages the Ruby plugin's shortcodes and, on a single post, its note ran: `<p><span class="hello-shortcode">Hello, Ada &lt;b&gt;!</span> and ...</p>` and `<p class="hello-note">Hi i&amp; bye</p></article>`
-- A logged in page with both the Ruby theme and the Ruby plugin took about 34 ms warm: two instances, each starting Ruby
+- Both builds of the theme rendered the same pages. A single post, logged in, with the theme and the Ruby plugin both active (two instances), averaged over 100 calls: 36.8 ms with both plain, 21.1 ms with the plugin pre-initialized and the theme plain, 6.6 ms with both pre-initialized
+- With both components active the server took about 15 s to start answering: each is compiled at start
 
 ### Not tested
 
@@ -571,6 +609,8 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18471/wp-content/the
 | `TypeError: wrong argument type false (expected Class)` at load | Ruby's fiber pool could not map memory: `-lwasi-emulated-mman` is linked in place of the stubs' `mmap` (section 4) |
 | `undefined method '#<Symbol:0x...>'` | A core method written in Ruby (`loop`, `times`) before `rb_call_builtin_inits()` ran. The bridge calls it; a bridge of your own must too |
 | `Refused("... denied: the_content is not in the manifest ...")` | Add the hook to `[hooks] filters` or `actions`. The same shape appears for a shortcode, a REST namespace, a table or an option |
+| `PREINIT=1 ./build.sh` stops with `unknown import: ... has not been defined` | `plugin.rb` calls the host at its top level, where the pre-initializer has none. Move the call into a block (section 5) |
+| `preinit: not found` | Build the tool and put its folder on `PATH` (section 11) |
 | `NOTICE is not a name a package may hold` | A package's top level holds only the manifest, the component and `LICENSE`. Append notices to `LICENSE` (section 16) |
 | `error: not a plugin package` | A theme package given to `hyscribe plugin install`; install a theme by hand (section 17) |
 | A callback answers nothing and the log shows `failed: no page is being rendered` | A conditional tag or template call outside a page view, as `the_content` during a REST request. `conditional` answers `false` there; handle it for other calls |
@@ -744,7 +784,9 @@ cp "$here/runtime/hyscribe.c" "$here/runtime/wasi_stubs.c" "$here/runtime/prelud
 cp "$here/$source" "$work/plugin.rb"
 S="--target=wasm32-wasip1 --sysroot=$WASI_SDK/share/wasi-sysroot -Os"
 D="-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID -D_WASI_EMULATED_PROCESS_CLOCKS"
-"$WASI_SDK/bin/clang" $S $D $theme -std=c23 -Wall -Wno-unused-parameter -Wno-default-const-init-field-unsafe -I"$inc" -I"$inc/wasm32-wasi" -I"$work" \
+preinit_flag=
+if [ "${PREINIT:-0}" = 1 ]; then preinit_flag=-DHYSCRIBE_PREINIT; fi
+"$WASI_SDK/bin/clang" $S $D $theme $preinit_flag -std=c23 -Wall -Wno-unused-parameter -Wno-default-const-init-field-unsafe -I"$inc" -I"$inc/wasm32-wasi" -I"$work" \
   -c "$work/hyscribe.c" -o "$work/hyscribe.o" >&2
 "$WASI_SDK/bin/clang" $S -D_WASI_EMULATED_MMAN -c "$work/wasi_stubs.c" -o "$work/wasi_stubs.o" >&2
 "$WASI_SDK/bin/clang" $S -c "$work/plugin.c" -o "$work/bindings.o" >&2
@@ -756,6 +798,13 @@ D="-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_GETPID -D_WASI
 # 3. Asyncify: Ruby raises exceptions and scans the stack by unwinding it.
 "$BINARYEN/bin/wasm-opt" "$work/linked.wasm" --asyncify --pass-arg=asyncify-ignore-imports \
   -Os --strip-debug -o "$work/core.wasm" >&2
+
+# Optional: start Ruby and run plugin.rb now, and keep the snapshot, so a
+# request does not pay for it (PREINIT=1, with the preinit tool on PATH).
+if [ "${PREINIT:-0}" = 1 ]; then
+  mv "$work/core.wasm" "$work/booting.wasm"
+  preinit "$work/booting.wasm" "$work/core.wasm" >&2
+fi
 
 # 4. The component. It must import only hyscribe:sdk interfaces.
 wasm-tools component new "$work/core.wasm" -o "$work/extension.wasm" >&2
@@ -790,6 +839,18 @@ sha256sum "$hyx" >&2
 module HyScribe
   @callbacks = []
   @lifecycle = {}
+  @registered = []
+
+  # A registration for the host, kept to be handed over again by a
+  # pre-initialized module's init.
+  def self.register(name, *args)
+    @registered << [name, args]
+    Native.public_send(name, *args)
+  end
+
+  def self.__replay
+    @registered.each { |name, args| Native.public_send(name, *args) }
+  end
 
   # A block kept for the host, which calls it back by its number.
   def self.callback(block)
@@ -800,7 +861,7 @@ module HyScribe
 
   def self.__load(source)
     TOPLEVEL_BINDING.eval(source, "plugin.rb", 1)
-    HyScribe::Native.templates(@templates.keys) unless @templates.empty?
+    register(:templates, @templates.keys) unless @templates.empty?
   end
 
   def self.__invoke(number, args)
@@ -996,18 +1057,18 @@ ACTION = 0
 FILTER = 1
 
 def add_filter(hook, priority = 10, accepted_args = 1, &block)
-  HyScribe::Native.add_hook(FILTER, hook.to_s, HyScribe.callback(block), priority, accepted_args)
+  HyScribe.register(:add_hook, FILTER, hook.to_s, HyScribe.callback(block), priority, accepted_args)
 end
 
 def add_action(hook, priority = 10, accepted_args = 0, &block)
-  HyScribe::Native.add_hook(ACTION, hook.to_s, HyScribe.callback(block), priority, accepted_args)
+  HyScribe.register(:add_hook, ACTION, hook.to_s, HyScribe.callback(block), priority, accepted_args)
 end
 
 # The block gets the attributes as a Hash (empty when there are none),
 # the enclosed content and the tag, as a PHP shortcode callback does.
 def add_shortcode(tag, &block)
   wrapped = proc { |atts, content = nil, name = tag| block.call(atts.is_a?(Hash) ? atts : {}, content, name) }
-  HyScribe::Native.add_shortcode(tag.to_s, HyScribe.callback(wrapped))
+  HyScribe.register(:add_shortcode, tag.to_s, HyScribe.callback(wrapped))
 end
 
 def get_option(name, default = false)
@@ -1045,7 +1106,7 @@ alias esc_attr esc_html
 # rest_response(data, status) or rest_error(code, message, status).
 def register_rest_route(namespace, route, methods: "GET", permission: nil, args: {}, &block)
   raise ArgumentError, "a permission callback is required" unless permission
-  HyScribe::Native.rest_register(namespace, route, Array(methods), HyScribe.callback(block),
+  HyScribe.register(:rest_register, namespace, route, Array(methods), HyScribe.callback(block),
                                  HyScribe.callback(permission), HyScribe::Json.encode(args))
 end
 
@@ -1056,19 +1117,19 @@ def rest_error(code, message, status = 400)
 end
 
 def add_options_page(page_title, menu_title, capability, slug, &block)
-  HyScribe::Native.add_page("options-general.php", page_title, menu_title, capability, slug, HyScribe.callback(block))
+  HyScribe.register(:add_page, "options-general.php", page_title, menu_title, capability, slug, HyScribe.callback(block))
 end
 
 def register_setting(group, name, args = {}, &sanitize)
-  HyScribe::Native.register_setting(group, name, HyScribe::Json.encode(args), sanitize && HyScribe.callback(sanitize))
+  HyScribe.register(:register_setting, group, name, HyScribe::Json.encode(args), sanitize && HyScribe.callback(sanitize))
 end
 
 def add_settings_section(id, title, page, &block)
-  HyScribe::Native.add_section(id, title, block && HyScribe.callback(block), page)
+  HyScribe.register(:add_section, id, title, block && HyScribe.callback(block), page)
 end
 
 def add_settings_field(id, title, page, section, args = {}, &block)
-  HyScribe::Native.add_field(id, title, HyScribe.callback(block), page, section, HyScribe::Json.encode(args))
+  HyScribe.register(:add_field, id, title, HyScribe.callback(block), page, section, HyScribe::Json.encode(args))
 end
 
 def settings_fields(group) = HyScribe::Native.settings_fields(group)
@@ -1156,6 +1217,7 @@ extern int rb_wasm_rt_start(int (*main)(int, char **), int, char **);
 extern void rb_call_builtin_inits(void);
 
 static int booted, registering;
+static int wizer;   /* set while a build-time pre-initializer runs: no host */
 static VALUE mHyScribe, mNative, cJson, eError;
 
 /* ---- values ---- */
@@ -1520,6 +1582,7 @@ static void define_native(void) {
 
 int64_t hs_ruby_time(void) {
     int64_t now = 0;
+    if (wizer) return 0;
     hs_error e;
     if (!hyscribe_sdk_clock_time(&now, &e)) { hyscribe_sdk_types_sdk_error_free(&e); return 0; }
     return now;
@@ -1527,7 +1590,7 @@ int64_t hs_ruby_time(void) {
 
 /* ---- entries ---- */
 
-enum { OP_BOOT, OP_INVOKE, OP_LIFECYCLE, OP_RENDER };
+enum { OP_BOOT, OP_INVOKE, OP_LIFECYCLE, OP_RENDER, OP_REPLAY };
 static int op;
 static uint32_t op_callback;
 static exports_hyscribe_sdk_guest_list_value_t *op_args;
@@ -1574,6 +1637,14 @@ static VALUE call_render(VALUE unused) {
     return Qnil;
 }
 
+/* A pre-initialized module started Ruby and ran plugin.rb at build time,
+ * without a host: init hands the host what plugin.rb registered then. */
+static VALUE call_replay(VALUE unused) {
+    (void)unused;
+    rb_funcall(mHyScribe, rb_intern("__replay"), 0);
+    return Qnil;
+}
+
 static VALUE call_lifecycle(VALUE unused) {
     (void)unused;
     VALUE previous = op_previous.ptr ? rb_utf8_str_new((const char *)op_previous.ptr, (long)op_previous.len) : Qnil;
@@ -1614,6 +1685,7 @@ static int entry(int argc, char **argv) {
     if (op == OP_INVOKE) rb_protect(call_invoke, Qnil, &state);
     else if (op == OP_LIFECYCLE) rb_protect(call_lifecycle, Qnil, &state);
     else if (op == OP_RENDER) rb_protect(call_render, Qnil, &state);
+    else if (op == OP_REPLAY) rb_protect(call_replay, Qnil, &state);
     if (state) keep_error();
     return 0;
 }
@@ -1633,7 +1705,7 @@ static bool run(int what, plugin_string_t *err) {
 
 bool exports_hyscribe_sdk_guest_init(plugin_string_t *err) {
     registering = 1;
-    bool ok = run(OP_BOOT, err);
+    bool ok = run(booted ? OP_REPLAY : OP_BOOT, err);
     registering = 0;
     return ok;
 }
@@ -1673,6 +1745,18 @@ bool exports_hyscribe_sdk_theme_guest_render(plugin_string_t *file, plugin_list_
     plugin_string_free(file);
     if (ok) *ret = op_page;
     return ok;
+}
+#endif
+
+#ifdef HYSCRIBE_PREINIT
+/* The pre-initializer's entry (wasmtime-wizer, build.sh PREINIT=1): Ruby
+ * started and plugin.rb run at build time, so an instance starts from the
+ * snapshot. */
+__attribute__((export_name("wizer-initialize"))) void hs_preinit(void) {
+    plugin_string_t err = {0, 0};
+    wizer = 1;
+    if (!run(OP_BOOT, &err)) __builtin_trap();
+    wizer = 0;
 }
 #endif
 ```
@@ -1885,6 +1969,75 @@ class PluginTest < Minitest::Test
     assert_equal "Hi i& bye", clean_greeting(" Hi <i>& bye ")
   end
 end
+```
+
+</details>
+
+<details>
+<summary>preinit/Cargo.toml</summary>
+
+```toml
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+[package]
+name = "preinit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wasmtime = { version = "=50.0.4", default-features = false, features = ["cranelift", "async", "runtime"] }
+wasmtime-wizer = { version = "=50.0.4", features = ["wasmtime"] }
+
+[workspace]
+```
+
+</details>
+
+<details>
+<summary>preinit/src/main.rs</summary>
+
+```rust
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+//! Pre-initializes a Ruby extension's core module with wasmtime-wizer:
+//! runs `wizer-initialize` (Ruby started and plugin.rb run) with every SDK
+//! import a trap, and writes the snapshot. preinit <in.wasm> <out.wasm> [MiB]
+//! The memory is capped as the host caps an instance's (16 MiB unless
+//! given), so Ruby collects garbage at start as it would there and the
+//! snapshot's memory fits the manifest's `memory_mib`.
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+use wasmtime::{Config, Engine, Linker, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime_wizer::Wizer;
+
+fn block_on<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return out;
+        }
+    }
+}
+
+fn main() -> wasmtime::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let wasm = std::fs::read(&args[1])?;
+    let config = Config::new();
+    let engine = Engine::new(&config)?;
+    let mib: usize = args.get(3).map_or(Ok(16), |n| n.parse())?;
+    let limits = StoreLimitsBuilder::new().memory_size(mib << 20).build();
+    let mut store: Store<StoreLimits> = Store::new(&engine, limits);
+    store.limiter(|limits| limits);
+    let snapshot = block_on(Wizer::new().run(&mut store, &wasm, async |store, module| {
+        let mut linker = Linker::new(store.engine());
+        linker.define_unknown_imports_as_traps(module)?;
+        linker.instantiate_async(store, module).await
+    }))?;
+    std::fs::write(&args[2], snapshot)?;
+    Ok(())
+}
 ```
 
 </details>

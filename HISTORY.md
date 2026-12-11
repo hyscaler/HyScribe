@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-11: Plugin settings saved from hs-admin
+
+- `options.php` saves the settings group of an extension's settings page (SDK 0.4) as PHP saves a plugin's `register_setting()` group: its capability through `option_page_capability_{$group}`, its nonce, its registered options alone, each through `sanitize_option()` and then the extension's sanitize callback on `sanitize_option_{$option}`, the notice kept and shown on the page sent back. Checked against PHP through the plugin the test extension stands in for
+- All Settings' save (`option_page=options`, and the unregistered form) saves the options `page_options` names, as PHP does; the All Settings screen itself is not ported
+- The `allowed_options` filter does not reach extensions, so an extension's group never saves an option its manifest does not grant; no secret option is handed to a sanitize filter
+- admin-ajax `rest-nonce` answers the user's `wp_rest` nonce as PHP does
+
 ## 2026-12-11: Operator test fixes
 
 - Add Plugins fetches the registry's index when its tab opens and none is kept yet (with `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY` set), as `hyscribe plugin update --check` does, so the list is not empty for want of `EXTENSION_UPDATE_CHECK`; a fetch that fails is said on the screen

@@ -76,6 +76,13 @@ const SECRET_OPTIONS: [&str; 9] = [
     "secret_key",
 ];
 
+/// Whether the option `name` holds a secret, which no extension is handed.
+pub(crate) fn secret_option(name: &[u8]) -> bool {
+    SECRET_OPTIONS
+        .iter()
+        .any(|secret| name == secret.as_bytes())
+}
+
 /// Fields of a post, comment or user an action never hands an extension:
 /// secrets, and the commenter's address and IP, which are personal.
 const WITHHELD: [&[u8]; 5] = [
@@ -91,7 +98,7 @@ const WITHHELD: [&[u8]; 5] = [
 pub fn redacted(hook: &str, args: Vec<Value>) -> Option<Vec<Value>> {
     let text = |n: usize| args.get(n).and_then(Value::as_bytes).unwrap_or_default();
     let option = matches!(hook, "added_option" | "updated_option" | "deleted_option");
-    if option && SECRET_OPTIONS.iter().any(|name| text(0) == name.as_bytes()) {
+    if option && secret_option(text(0)) {
         return None;
     }
     let key = text(2);
@@ -125,12 +132,39 @@ pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
     let Some(args) = redacted(hook, args) else {
         return;
     };
-    let (sender, mut jobs) = mpsc::channel::<Job>(1);
     let hook = hook.to_string();
-    let callbacks = hooks::carry(move || {
-        let _firing = Firing::on(sender);
+    in_write(write, move || {
         let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
         hooks::do_action(&hook, &args);
+    });
+}
+
+/// `apply_filters( $hook, $value, ...$args )` from within `write`, its
+/// callbacks run as [`do_action`] runs them: the value they leave. The
+/// caller checks that the hook is [`fired`] first.
+pub(crate) fn apply_filters(
+    write: &mut Write<'_>,
+    hook: &str,
+    value: Value,
+    args: Vec<Value>,
+) -> Value {
+    let hook = hook.to_string();
+    in_write(write, move || {
+        let args: Vec<&dyn Any> = args.iter().map(|arg| arg as &dyn Any).collect();
+        hooks::apply_filters(&hook, value, &args)
+    })
+}
+
+/// Runs `callbacks` on a blocking thread, the database work they send run
+/// in `write` on this one, and gives back what they answered.
+fn in_write<T: Send + 'static>(
+    write: &mut Write<'_>,
+    callbacks: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let (sender, mut jobs) = mpsc::channel::<Job>(1);
+    let callbacks = hooks::carry(move || {
+        let _firing = Firing::on(sender);
+        callbacks()
     });
     tokio::task::block_in_place(|| {
         Handle::current().block_on(async {
@@ -138,11 +172,11 @@ pub fn do_action(write: &mut Write<'_>, hook: &str, args: Vec<Value>) {
             while let Some(job) = jobs.recv().await {
                 job(write).await;
             }
-            if let Err(err) = callbacks.await {
-                std::panic::resume_unwind(err.into_panic());
-            }
-        });
-    });
+            callbacks
+                .await
+                .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
+        })
+    })
 }
 
 #[cfg(test)]

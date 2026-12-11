@@ -2327,9 +2327,26 @@ async fn actions_read_the_site() {
         assert!(page_of(response).await.is_empty(), "{body}");
     }
     // An action past its checks with no handler.
-    let ajax = "/hs-admin/admin-ajax?action=rest-nonce";
+    let ajax = "/hs-admin/admin-ajax?action=oembed-cache";
     let response = send(&site, "GET", ajax, &cookies, None).await;
     assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    // `wp_ajax_rest_nonce()`, which writes nothing, answers in shadow mode
+    // too: the user's `wp_rest` nonce, as `reference/admin-saves/golden.sh`
+    // recorded it.
+    use crate::admin::saves::tests::{ANSWERS, case_row};
+    let row = case_row(ANSWERS, "ajax-rest-nonce").unwrap();
+    let (status, body) = (row[1], hyscribe_testkit::unhex(row[3]));
+    let ajax = "/hs-admin/admin-ajax?action=rest-nonce&_ajax_nonce=x";
+    let response = send(&site, "GET", ajax, &cookies, None).await;
+    assert_eq!(response.status().as_str(), status);
+    let kind = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .unwrap();
+    assert_eq!(kind, "text/html; charset=UTF-8");
+    let rest = session_nonce(&site, &cookies, "wp_rest").await;
+    let ours = page_of(response).await.replace(&rest, "%nonce:wp_rest%");
+    assert_eq!(ours.as_bytes(), body);
     let own = format!("/hs-admin/users?changeit=1&new_role=none&users[]=1&_wpnonce={nonce}");
     let response = send(&site, "GET", &own, &cookies, None).await;
     assert!(

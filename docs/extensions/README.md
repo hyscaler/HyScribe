@@ -9,6 +9,7 @@ Every extension talks to the host through one interface, the WIT package in [cra
 | Language | Plugins | Themes |
 | --- | --- | --- |
 | Rust | [Writing a plugin in Rust](rust/plugins.md) | [Writing a theme in Rust](rust/themes.md) |
+| Ruby | [Writing a plugin in Ruby](ruby/plugins.md) | [Themes in Ruby](ruby/plugins.md#17-themes-in-ruby) |
 | C and C++ | [Writing a plugin in C](c/plugins.md) | [Themes in C](c/plugins.md#17-themes-in-c) |
 | JavaScript and TypeScript | [Writing a plugin in JavaScript](javascript/plugins.md) | [Themes in JavaScript](javascript/plugins.md#20-themes-in-javascript) |
 | Go | [Writing a plugin in Go](go/plugins.md) | [Themes in Go](go/plugins.md#themes-in-go) |

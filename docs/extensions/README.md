@@ -13,6 +13,7 @@ Every extension talks to the host through one interface, the WIT package in [cra
 | JavaScript and TypeScript | [Writing a plugin in JavaScript](javascript/plugins.md) | [Themes in JavaScript](javascript/plugins.md#20-themes-in-javascript) |
 | Go | [Writing a plugin in Go](go/plugins.md) | [Themes in Go](go/plugins.md#themes-in-go) |
 | C# (experimental) | [Writing a plugin in C#](csharp/plugins.md) | [Themes in C#](csharp/plugins.md#themes-in-c) |
+| Python (experimental) | [Writing a plugin in Python](python/plugins.md) | [Themes in Python](python/plugins.md#themes-in-python) |
 
 Other languages can target the same WIT interface; a language gets a row when its guide is tested end to end.
 

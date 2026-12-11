@@ -530,6 +530,11 @@ async fn events_are_scheduled_found_and_unscheduled_by_name() {
             .await
             .unwrap();
         assert_eq!(wp_next_scheduled(w, "h", &none).await.unwrap(), None);
+        assert_eq!(wp_clear_scheduled_hook(w, "h", &none).await.unwrap(), 1);
+        // Clearing nothing writes nothing, as PHP adds no `cron` option.
+        crate::options::delete_option(w, "cron").await.unwrap();
+        assert_eq!(wp_clear_scheduled_hook(w, "h", &none).await.unwrap(), 0);
+        assert_eq!(w.option_value("cron").await.unwrap(), None);
         w.fail_after(0);
         for result in [
             wp_schedule_event(w, NOW, "daily", "h", &none).await,

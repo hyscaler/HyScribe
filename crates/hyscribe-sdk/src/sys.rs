@@ -3,8 +3,8 @@
 //! The SDK's interfaces built natively: the same functions and types the
 //! bindings give a component, answered by the test host's state on this
 //! thread (`crate::test`). Registrations are taken while it registers, as
-//! in `init`, and refused otherwise; every other call is refused while it
-//! registers, as the host refuses them in `init`.
+//! in `init`, and refused otherwise; every other call but `options::get`
+//! is refused while it registers, as the host refuses them in `init`.
 
 use alloc::format;
 use alloc::vec::Vec;

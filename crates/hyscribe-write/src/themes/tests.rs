@@ -915,6 +915,14 @@ fn menu_locations_map_as_php_maps_them() {
         &keys(&["a", "b"]),
     );
     assert_eq!(same, vec![entry("a", 2), entry("b", 3)]);
+    // A matching location without a menu maps nothing, nor does another
+    // location's menu in its place.
+    let empty = map_nav_menu_locations(
+        vec![],
+        vec![entry("zzz", 9), entry("header-top", 0)],
+        &keys(&["main-menu"]),
+    );
+    assert_eq!(empty, vec![]);
     // Nothing to map.
     assert_eq!(
         map_nav_menu_locations(vec![entry("a", 1)], vec![], &keys(&["a"])),
@@ -1017,4 +1025,23 @@ fn sidebars_map_as_php_maps_them() {
         (Key::Int(0), listed(&["w6"])),
     ];
     assert_eq!(restored.unwrap(), expected);
+}
+
+/// Sidebars already the ones the theme registered, or none, are left as
+/// they are by `retrieve_widgets()`, the widgets they lack not gathered.
+#[tokio::test(flavor = "multi_thread")]
+async fn sidebars_already_registered_are_left_alone() {
+    for all in [&[("sidebar-1", &["block-2"][..])][..], &[]] {
+        rolled_back(async |write| {
+            sidebars(write, all).await;
+            update_option(write, "theme_switched", &text(FIVE.0), None)
+                .await
+                .unwrap();
+            let before = get_option(write, "sidebars_widgets").await.unwrap();
+            next_load_of(write, CLASSIC, &[], &classic_sidebars()).await;
+            let after = get_option(write, "sidebars_widgets").await.unwrap();
+            assert_eq!(after, before);
+        })
+        .await;
+    }
 }

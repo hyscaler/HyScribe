@@ -126,9 +126,7 @@ pub trait PageSite: BarSite + Urls {
     /// and enqueued, added to `assets`: their styles, or their scripts.
     fn extension_assets(&self, _assets: &mut Assets, _styles: bool) {}
     /// The themes installed in `hyscribe/themes/`, by folder name.
-    fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
-        Vec::new()
-    }
+    fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme>;
 }
 
 /// Whether the site's active theme is one of the embedded block themes, and

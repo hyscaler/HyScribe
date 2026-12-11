@@ -108,6 +108,9 @@ impl PageSite for Fake {
     fn font_faces(&self, _: bool) -> Vec<u8> {
         Vec::new()
     }
+    fn installed_themes(&self) -> Vec<crate::appearance::InstalledTheme> {
+        Vec::new()
+    }
 }
 
 fn site() -> Fake {
@@ -397,10 +400,4 @@ fn localhost_is_a_secure_context() {
     assert!(!localhost("http://localhost.example.test"));
     assert!(!localhost("http://127.0.0.1:8081"));
     assert!(!localhost("http://"));
-}
-
-/// A site that reads no themes folder has no installed theme.
-#[test]
-fn no_theme_is_installed_without_a_themes_folder() {
-    assert!(site().installed_themes().is_empty());
 }

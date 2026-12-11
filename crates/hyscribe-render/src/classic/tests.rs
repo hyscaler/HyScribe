@@ -783,6 +783,7 @@ fn a_sidebar_keeps_its_arguments_as_php() {
         (Key::Int(7), text("loose")),
         (Key::String(b"extra".to_vec()), Value::Int(1)),
         (Key::String(b"show_in_rest".to_vec()), Value::Bool(true)),
+        (Key::Int(3), text("later")),
     ]);
     let sidebar = Sidebar::registered(&given, 2).unwrap();
     assert_eq!(
@@ -806,7 +807,7 @@ fn a_sidebar_keeps_its_arguments_as_php() {
     ]
     .map(named)
     .to_vec();
-    expected.extend([Key::Int(0), named("extra")]);
+    expected.extend([Key::Int(0), named("extra"), Key::Int(1)]);
     assert_eq!(keys, expected);
     assert_eq!(sidebar.args[10].1, Value::Bool(true));
     assert_eq!(Sidebar::registered(&text("x"), 1), None);

@@ -28,6 +28,9 @@ fn headers_are_read_as_get_file_data_reads_them() {
     let mut long = vec![b' '; HEADER_BYTES];
     long.extend_from_slice(b"\nVersion: 2");
     assert_eq!(file_data(&long, "Version"), b"");
+    let mut near = vec![b' '; 8 * 1024 - 16];
+    near.extend_from_slice(b"\nVersion: 2");
+    assert_eq!(file_data(&near, "Version"), b"2");
 }
 
 /// What `wp_prepare_themes_for_js()` shows of a theme's headers.

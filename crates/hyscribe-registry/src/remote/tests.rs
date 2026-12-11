@@ -36,13 +36,8 @@ fn a_refused_registry_url_says_why() {
         assert_eq!(why(base), hint);
     }
     // A host that is a name, or a path that only looks like it.
-    for base in ["https://pages.test/xv1"] {
-        assert_eq!(
-            why(base),
-            format!("{base} is not an https: registry URL"),
-            "{base}"
-        );
-    }
+    let base = "https://pages.test/xv1";
+    assert_eq!(why(base), format!("{base} is not an https: registry URL"));
 }
 
 #[test]

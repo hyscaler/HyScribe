@@ -713,4 +713,17 @@ INSERT INTO `u` VALUES (3,'x');\n";
         assert_eq!(db.prefix.as_str(), "wp_");
         assert!(NO_FIXTURE_DATABASE.contains("db.sh up"));
     }
+
+    /// A file made after the umask is cleared keeps every bit it asks for.
+    #[cfg(unix)]
+    #[test]
+    fn a_cleared_umask_takes_no_bits_away() {
+        use std::os::unix::fs::PermissionsExt;
+        clear_umask();
+        let path = std::env::temp_dir().join(format!("hyscribe-umask-{}", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(mode, 0o666);
+    }
 }

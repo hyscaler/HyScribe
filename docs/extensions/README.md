@@ -9,7 +9,7 @@ Every extension talks to the host through one interface, the WIT package in [cra
 | Language | Plugins | Themes |
 | --- | --- | --- |
 | Rust | [Writing a plugin in Rust](rust/plugins.md) | [Writing a theme in Rust](rust/themes.md) |
-| C and C++ | [Writing a plugin in C](c/plugins.md) | [Themes in C](c/plugins.md#themes-in-c) |
+| C and C++ | [Writing a plugin in C](c/plugins.md) | [Themes in C](c/plugins.md#17-themes-in-c) |
 
 Other languages can target the same WIT interface; a language gets a row when its guide is tested end to end.
 

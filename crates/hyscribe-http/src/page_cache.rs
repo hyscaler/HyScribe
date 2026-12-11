@@ -646,9 +646,7 @@ impl PageCache {
         let placed = written.is_ok()
             && allowed
             && index.generation == generation
-            && path
-                .parent()
-                .is_some_and(|dir| private_dir(dir).is_ok())
+            && path.parent().is_some_and(|dir| private_dir(dir).is_ok())
             && std::fs::rename(&name, &path).is_ok();
         if !placed {
             let _ = std::fs::remove_file(&name);

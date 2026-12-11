@@ -392,8 +392,8 @@ fn place(folder: &Path, name: &str, bytes: &[u8], replace: bool) -> std::io::Res
 #[cfg(unix)]
 fn folder_mode(folder: &Path, file: &std::fs::File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(folder)?.permissions().mode() & 0o666;
-    file.set_permissions(std::fs::Permissions::from_mode(mode))
+    let mode = std::fs::metadata(folder).map(|meta| meta.permissions().mode() & 0o666);
+    mode.and_then(|mode| file.set_permissions(std::fs::Permissions::from_mode(mode)))
 }
 
 /// Windows keeps the folder's permissions.
@@ -427,9 +427,13 @@ fn parent_mode(made: &[&Path]) -> std::io::Result<()> {
     let Some(above) = made.last().and_then(|top| top.parent()) else {
         return Ok(());
     };
-    let mode = std::fs::metadata(above)?.permissions().mode() & 0o7777;
-    let set = |path: &&Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-    made.iter().try_for_each(set)
+    let mode = std::fs::metadata(above).map(|meta| meta.permissions().mode() & 0o7777);
+    let set = |mode| {
+        let to =
+            |path: &&Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+        made.iter().try_for_each(to)
+    };
+    mode.and_then(set)
 }
 
 /// Windows keeps the parent's permissions.

@@ -788,3 +788,70 @@ async fn secrets_and_missing_posts_fire_nothing() {
     .await;
     assert!(recorder.0.lock().unwrap().is_empty());
 }
+
+/// Answers a `sanitize_option_` filter with what it was handed and the
+/// option as the firing write holds it, read in that write.
+struct Sanitizing;
+
+impl Dispatch for Sanitizing {
+    fn attached(&self, hook: &str) -> bool {
+        hook.starts_with("sanitize_option_")
+    }
+
+    fn filter(&self, _: &str, value: Value, args: &[Value]) -> Value {
+        assert!(firing());
+        let (sender, stored) = std::sync::mpsc::channel();
+        let job: Job = Box::new(move |write| {
+            Box::pin(async move {
+                let stored = get_option(write, "ext_title").await.unwrap();
+                sender.send(stored).unwrap();
+            })
+        });
+        assert!(run_in_firing_write(job).is_ok());
+        let stored = stored.recv().unwrap().to_php_string();
+        let [option, original] = args else {
+            panic!("{args:?}");
+        };
+        let parts = [value.to_php_string(), option.to_php_string()];
+        let parts = [&parts[..], &[original.to_php_string(), stored]].concat();
+        Value::String(parts.join(&b'|'))
+    }
+
+    fn action(&self, _: &str, _: &[Value]) {}
+}
+
+/// `sanitize_option()` ends with its `sanitize_option_{$option}` filter,
+/// handed the sanitized value, the option and the value given, its
+/// callbacks reading in the write; after an error, the stored value is
+/// filtered; no secret option reaches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn sanitize_option_ends_with_its_filter() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    add_option(&mut write, "ext_title", &text("Stored"), None)
+        .await
+        .unwrap();
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Sanitizing);
+    let sanitized = hooks::within(Some(dispatch), async {
+        let mut sanitized = Vec::new();
+        for (option, given) in [
+            ("blogname", "a & b"),
+            ("siteurl", "nope"),
+            ("auth_key", "k"),
+        ] {
+            let value = crate::options::sanitize_option(&mut write, option, text(given));
+            sanitized.push(value.await.unwrap().value.to_php_string());
+        }
+        sanitized
+    })
+    .await;
+    let siteurl = get_option(&mut write, "siteurl")
+        .await
+        .unwrap()
+        .to_php_string();
+    let siteurl = format!("{}|siteurl|nope|Stored", String::from_utf8_lossy(&siteurl));
+    let expected = ["a &amp; b|blogname|a & b|Stored", &siteurl, "k"];
+    assert_eq!(sanitized, expected.map(|s| s.as_bytes().to_vec()));
+}

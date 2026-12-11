@@ -118,7 +118,7 @@ const TAG_MAP: [(&str, &str); 2] = [
 
 /// `get_file_data()`'s value of the header `name` in `file`.
 pub fn file_data(file: &[u8], name: &str) -> Vec<u8> {
-    let file = &file[..file.len().min(HEADER_BYTES)];
+    let file = file.get(..HEADER_BYTES).unwrap_or(file);
     let text: Vec<u8> = file
         .iter()
         .map(|&byte| if byte == b'\r' { b'\n' } else { byte })
@@ -137,9 +137,9 @@ pub fn file_data(file: &[u8], name: &str) -> Vec<u8> {
 /// `line` after `[ \t]*<\?php`, matched without regard to case.
 fn strip_php_open(line: &[u8]) -> Option<&[u8]> {
     let start = line.iter().position(|b| !matches!(b, b' ' | b'\t'))?;
-    let rest = &line[start..];
-    let open = rest.get(..5)?;
-    open.eq_ignore_ascii_case(b"<?php").then(|| &rest[5..])
+    let rest = line.get(start..)?;
+    let (open, after) = rest.split_at_checked(5)?;
+    open.eq_ignore_ascii_case(b"<?php").then_some(after)
 }
 
 /// What follows `[ \t\/*#@]*<name>:` at the start of `line`.
@@ -148,10 +148,10 @@ fn value_after<'a>(line: &'a [u8], name: &str) -> Option<&'a [u8]> {
         .iter()
         .position(|b| !matches!(b, b' ' | b'\t' | b'/' | b'*' | b'#' | b'@'))
         .unwrap_or(line.len());
-    let rest = &line[start..];
-    let key = rest.get(..name.len())?;
-    let colon = rest.get(name.len())?;
-    (key.eq_ignore_ascii_case(name.as_bytes()) && *colon == b':').then(|| &rest[name.len() + 1..])
+    let rest = line.get(start..)?;
+    let (key, after) = rest.split_at_checked(name.len())?;
+    let value = after.strip_prefix(b":")?;
+    key.eq_ignore_ascii_case(name.as_bytes()).then_some(value)
 }
 
 /// `_cleanup_header_comment()`: the value up to a comment's or PHP's close,
@@ -162,12 +162,12 @@ fn cleanup_header_comment(value: &[u8]) -> Vec<u8> {
         .position(|pair| pair == b"*/" || pair == b"?>");
     let value = match close {
         Some(at) => {
-            let head = &value[..at];
+            let head = value.get(..at).unwrap_or_default();
             let kept = head
                 .iter()
                 .rposition(|b| !matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
                 .map_or(0, |last| last + 1);
-            &head[..kept]
+            head.get(..kept).unwrap_or_default()
         }
         None => value,
     };
@@ -178,8 +178,11 @@ fn cleanup_header_comment(value: &[u8]) -> Vec<u8> {
 fn php_trim(value: &[u8]) -> &[u8] {
     let space = |b: &u8| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0 | 0x0b);
     let first = value.iter().position(|b| !space(b)).unwrap_or(value.len());
-    let last = value.iter().rposition(|b| !space(b)).map_or(first, |last| last + 1);
-    &value[first..last]
+    let last = value
+        .iter()
+        .rposition(|b| !space(b))
+        .map_or(first, |last| last + 1);
+    value.get(first..last).unwrap_or_default()
 }
 
 /// A theme's headers as the Themes screen shows them, each as
@@ -252,10 +255,17 @@ fn tags(header: &[u8], translate: bool) -> String {
         let tag = String::from_utf8_lossy(php_trim(tag)).into_owned();
         (!tag.is_empty() && tag != "0").then_some(tag)
     });
-    let named = |tag: &str| TAGS.iter().find(|(key, _)| *key == tag).map(|(_, name)| *name);
+    let named = |tag: &str| {
+        TAGS.iter()
+            .find(|(key, _)| *key == tag)
+            .map(|(_, name)| *name)
+    };
     let shown: Vec<String> = listed
         .map(|tag| {
-            let renamed = TAG_MAP.iter().find(|(old, _)| *old == tag).map(|(_, new)| *new);
+            let renamed = TAG_MAP
+                .iter()
+                .find(|(old, _)| *old == tag)
+                .map(|(_, new)| *new);
             let translated = named(&tag).or_else(|| renamed.and_then(named));
             match translated {
                 Some(name) if translate => name.to_string(),

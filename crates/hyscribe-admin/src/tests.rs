@@ -1211,19 +1211,26 @@ impl PageSite for Role {
             screenshot,
             package: crate::plugins::Plugin {
                 approved: !(self.variant() == "x36wait" && slug.ends_with("child")),
-                grants: vec![("Options", vec!["theme_mods_hyscribe-classic-fixture-child".into()])],
+                grants: vec![(
+                    "Options",
+                    vec!["theme_mods_hyscribe-classic-fixture-child".into()],
+                )],
                 ..crate::plugins::Plugin::default()
             },
         };
         vec![
             theme(
                 "hyscribe-classic-fixture",
-                include_bytes!("../../../reference/appearance/classic/hyscribe-classic-fixture/style.css"),
+                include_bytes!(
+                    "../../../reference/appearance/classic/hyscribe-classic-fixture/style.css"
+                ),
                 Some("png"),
             ),
             theme(
                 "hyscribe-classic-fixture-child",
-                include_bytes!("../../../reference/appearance/classic/hyscribe-classic-fixture-child/style.css"),
+                include_bytes!(
+                    "../../../reference/appearance/classic/hyscribe-classic-fixture-child/style.css"
+                ),
                 None,
             ),
         ]

@@ -6,7 +6,7 @@
 
 use hyscribe_kses::{esc_attr, esc_html, esc_url, esc_url_raw, parse_url};
 use hyscribe_phpser::{
-    Key, Maybe, Value, add_query_arg, maybe_unserialize, strnatcasecmp, stripslashes, urlencode,
+    Key, Maybe, Value, add_query_arg, maybe_unserialize, stripslashes, strnatcasecmp, urlencode,
 };
 use hyscribe_render::date::human_time_diff;
 use hyscribe_render::theme;
@@ -14,8 +14,8 @@ use hyscribe_render::theme;
 use crate::admin_bar::BarSite;
 use crate::list_table::fill;
 use crate::menu::Screen;
-use crate::plugins::Plugin;
 use crate::page::{HelpTab, Page, Request, admin_page, json, text};
+use crate::plugins::Plugin;
 use crate::posts::{Answer, PostsSite};
 use crate::tools::NOTICES;
 
@@ -204,9 +204,7 @@ impl Grid<'_> {
                 ("name", text(&theme.name)),
                 (
                     "screenshot",
-                    screenshot
-                        .as_ref()
-                        .map_or("false".into(), |url| text(url)),
+                    screenshot.as_ref().map_or("false".into(), |url| text(url)),
                 ),
                 ("description", text(&theme.description)),
                 ("author", text(&theme.author)),
@@ -320,7 +318,9 @@ fn listed_installed(installed: &[InstalledTheme]) -> Vec<Listed<'_>> {
 /// The notice of an active installed theme that does not run: its grants
 /// wait for approval, or HyScribe stopped it after its faults.
 fn waiting(site: &dyn PostsSite, theme: &Listed) -> String {
-    let Some(package) = theme.package.filter(|package| !package.approved || package.disabled)
+    let Some(package) = theme
+        .package
+        .filter(|package| !package.approved || package.disabled)
     else {
         return String::new();
     };
@@ -375,7 +375,9 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
     let current = themes.iter().position(|t| t.slug.as_bytes() == stylesheet);
     let active = current.is_some();
     let parent = themes.iter().any(|t| t.slug.as_bytes() == template);
-    let waiting = current.map_or(String::new(), |at| waiting(site, &themes[at]));
+    let waiting = current
+        .and_then(|at| themes.get(at))
+        .map_or(String::new(), |theme| waiting(site, theme));
     if let Some(at) = current {
         let first = themes.remove(at);
         themes.insert(0, first);

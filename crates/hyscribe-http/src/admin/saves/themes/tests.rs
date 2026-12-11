@@ -377,9 +377,14 @@ fn install_theme(dir: &std::path::Path) {
 
 /// The value an option takes in the write golden `golden`.
 fn golden_value(golden: &str, option: &str) -> String {
-    let path = format!("{}/../hyscribe-testkit/tests/golden/writes/{golden}.tsv", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../hyscribe-testkit/tests/golden/writes/{golden}.tsv",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let rows = std::fs::read_to_string(path).unwrap();
-    let row = rows.lines().find(|row| row.starts_with(&format!("wp_options\t{option}\t~\toption_value\t")));
+    let row = rows
+        .lines()
+        .find(|row| row.starts_with(&format!("wp_options\t{option}\t~\toption_value\t")));
     row.unwrap().rsplit('\t').next().unwrap().to_string()
 }
 
@@ -393,12 +398,18 @@ async fn an_installed_theme_is_switched_to_and_from() {
     install_theme(dir.path());
     let (site, cookies) = site(dir.path()).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let site = Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
+    let site =
+        Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
     let kept = "a:4:{s:19:\"wp_inactive_widgets\";a:1:{i:0;s:7:\"block-6\";}s:9:\"sidebar-1\";a:2:{i:0;s:7:\"block-2\";i:1;s:7:\"block-3\";}s:9:\"sidebar-2\";a:2:{i:0;s:7:\"block-4\";i:1;s:7:\"block-5\";}s:13:\"array_version\";i:3;}";
     let mut write = site.writer.as_ref().unwrap().begin().await.unwrap();
-    update_option(&mut write, "sidebars_widgets", &hyscribe_phpser::unserialize(kept.as_bytes()).unwrap(), None)
-        .await
-        .unwrap();
+    update_option(
+        &mut write,
+        "sidebars_widgets",
+        &hyscribe_phpser::unserialize(kept.as_bytes()).unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
     write.commit().await.unwrap();
     // Through the router that reloads the site and runs its theme.
     let live = async |uri: &str| {
@@ -406,20 +417,34 @@ async fn an_installed_theme_is_switched_to_and_from() {
             .header(axum::http::header::HOST, "127.0.0.1:8081")
             .header(axum::http::header::COOKIE, &cookies);
         let request = request.body(axum::body::Body::empty()).unwrap();
-        tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), request).await.unwrap()
+        tower::ServiceExt::oneshot(crate::live(Arc::clone(&site)), request)
+            .await
+            .unwrap()
     };
     let activate = async |slug: &str| {
         let nonce = session_nonce(&site, &cookies, &format!("switch-theme_{slug}")).await;
-        let response = live(&format!("/hs-admin/themes?action=activate&stylesheet={slug}&_wpnonce={nonce}")).await;
-        assert_eq!(location(&response), format!("{SITE}/hs-admin/themes?activated=true"));
+        let response = live(&format!(
+            "/hs-admin/themes?action=activate&stylesheet={slug}&_wpnonce={nonce}"
+        ))
+        .await;
+        assert_eq!(
+            location(&response),
+            format!("{SITE}/hs-admin/themes?activated=true")
+        );
     };
     let option = async |name: &str| {
         let value = site.db.option(name).await.unwrap().unwrap_or_default();
         String::from_utf8(value).unwrap()
     };
     activate("hyscribe-theme").await;
-    assert!(hyscribe_ext::installed::theme(&dir.path().join("themes"), "hyscribe-theme", "hyscribe-theme")
-        .is_some_and(|theme| theme.approved));
+    assert!(
+        hyscribe_ext::installed::theme(
+            &dir.path().join("themes"),
+            "hyscribe-theme",
+            "hyscribe-theme"
+        )
+        .is_some_and(|theme| theme.approved)
+    );
     assert_eq!(option("current_theme").await, "HyScribe Theme");
     // The next load runs the theme's setup, then the follow up.
     live("/hs-admin/themes").await;
@@ -432,8 +457,13 @@ async fn an_installed_theme_is_switched_to_and_from() {
     activate("twentytwentyfive").await;
     live("/hs-admin/themes").await;
     let mods = option("theme_mods_twentytwentyfive").await;
-    let golden = golden_value("admin-themes-classic-to-block", "theme_mods_twentytwentyfive");
-    let classic = golden.get(golden.find("s:19:\"wp_classic_sidebars\"").unwrap()..).unwrap();
+    let golden = golden_value(
+        "admin-themes-classic-to-block",
+        "theme_mods_twentytwentyfive",
+    );
+    let classic = golden
+        .get(golden.find("s:19:\"wp_classic_sidebars\"").unwrap()..)
+        .unwrap();
     // The mods' own closing brace left out: the next load adds menu locations.
     let classic = classic.strip_suffix('}').unwrap();
     assert!(mods.contains(classic), "{mods}");
@@ -449,30 +479,42 @@ async fn the_themes_screen_lists_installed_themes() {
     std::fs::write(public.join("screenshot.webp"), b"").unwrap();
     let (site, cookies) = site(dir.path()).await;
     let site = Arc::try_unwrap(site).ok().unwrap();
-    let site = Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
+    let site =
+        Arc::new(site.with_extensions(&dir.path().join("plugins"), &dir.path().join("themes")));
     let page = page_of(send(&site, "GET", "/hs-admin/themes", &cookies, None).await).await;
     let shot = "<img src=\"http://127.0.0.1:8081/wp-content/themes/hyscribe-theme/screenshot.webp?ver=0.1.0\" alt=\"\" />";
     assert!(page.contains(shot), "{page}");
-    assert!(page.contains("<h2 class=\"theme-name\" id=\"hyscribe-theme-name\">HyScribe Theme</h2>"));
+    assert!(
+        page.contains("<h2 class=\"theme-name\" id=\"hyscribe-theme-name\">HyScribe Theme</h2>")
+    );
 }
 
 /// A theme whose parent is not installed is not one the site has, and one
 /// whose approval cannot be written is not switched to.
 #[tokio::test(flavor = "multi_thread")]
 async fn installed_themes_that_cannot_run_are_refused() {
-    use std::os::unix::fs::PermissionsExt;
     use hyscribe_admin::posts::Answer;
+    use std::os::unix::fs::PermissionsExt;
     let _turn = turn().await;
     let writer = writer().await;
     let dir = tempfile::tempdir().unwrap();
     install_theme(dir.path());
     let child = dir.path().join("themes/orphan/public");
     std::fs::create_dir_all(&child).unwrap();
-    std::fs::write(child.join("style.css"), "/*\nTheme Name: Orphan\nTemplate: gone\n*/").unwrap();
+    std::fs::write(
+        child.join("style.css"),
+        "/*\nTheme Name: Orphan\nTemplate: gone\n*/",
+    )
+    .unwrap();
     let folder = dir.path().join("themes/hyscribe-theme");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let runtime = hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
-    let site = crate::admin::saves::tests::unread::Unread(hyscribe_config::Constants::default(), false, Some(runtime));
+    let runtime =
+        hyscribe_ext::Runtime::new(&dir.path().join("plugins"), &dir.path().join("themes"));
+    let site = crate::admin::saves::tests::unread::Unread(
+        hyscribe_config::Constants::default(),
+        false,
+        Some(runtime),
+    );
     let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
     let _ = check_writes(
         &fixture_database(),

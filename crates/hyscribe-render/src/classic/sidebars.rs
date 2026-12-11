@@ -54,7 +54,10 @@ impl Sidebar {
             ("id", text(&format!("sidebar-{number}"))),
             ("description", text("")),
             ("class", text("")),
-            ("before_widget", text("<li id=\"%1$s\" class=\"widget %2$s\">")),
+            (
+                "before_widget",
+                text("<li id=\"%1$s\" class=\"widget %2$s\">"),
+            ),
             ("after_widget", text("</li>\n")),
             ("before_title", text("<h2 class=\"widgettitle\">")),
             ("after_title", text("</h2>\n")),
@@ -82,7 +85,9 @@ impl Sidebar {
         let arg = |name: &str| {
             let key = Key::String(name.as_bytes().to_vec());
             let found = merged.iter().find(|(known, _)| *known == key);
-            found.map(|(_, value)| value.to_php_string()).unwrap_or_default()
+            found
+                .map(|(_, value)| value.to_php_string())
+                .unwrap_or_default()
         };
         Some(Sidebar {
             id: arg("id"),

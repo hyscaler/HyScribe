@@ -122,7 +122,9 @@ impl Acting for Admin<'_> {
     }
     fn registered_sidebars(&self) -> Vec<hyscribe_render::classic::Sidebar> {
         let running = self.site.running.as_ref();
-        running.map(|running| running.theme.registered().1).unwrap_or_default()
+        running
+            .map(|running| running.theme.registered().1)
+            .unwrap_or_default()
     }
     fn constants(&self) -> Constants {
         self.site.constants

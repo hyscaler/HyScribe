@@ -55,14 +55,24 @@ fn known(themes: Option<&Path>, stylesheet: &[u8]) -> Option<Known> {
     let themes = themes?;
     let slug = String::from_utf8_lossy(stylesheet);
     let slug = slug.as_ref();
-    let style = installed::read_at_most(&themes.join(slug).join("public/style.css"), HEADER_BYTES as u64);
+    let style = installed::read_at_most(
+        &themes.join(slug).join("public/style.css"),
+        HEADER_BYTES as u64,
+    );
     let style = style.unwrap_or_default();
     let template = text(&file_data(&style, "Template"));
-    let template = if template.is_empty() { slug.to_string() } else { template };
+    let template = if template.is_empty() {
+        slug.to_string()
+    } else {
+        template
+    };
     let found = installed::theme(themes, slug, &template)?;
     Some(Known {
         slug: slug.into(),
-        name: text(&wp_kses_plugin_data(&file_data(&style, "Theme Name"), false)),
+        name: text(&wp_kses_plugin_data(
+            &file_data(&style, "Theme Name"),
+            false,
+        )),
         template,
         installed: Some(found),
     })
@@ -102,7 +112,10 @@ pub(super) fn activate<'a>(
             Some(_) => registered_sidebars(site.registered_sidebars()),
             None => Value::Array(Vec::new()),
         });
-        let names = ((new.slug.as_str(), new.name.as_str()), (old.slug.as_str(), old.name.as_str()));
+        let names = (
+            (new.slug.as_str(), new.name.as_str()),
+            (old.slug.as_str(), old.name.as_str()),
+        );
         switch_theme(write, names.0, &new.template, names.1, classic).await?;
         if let Some(installed) = &new.installed {
             let approved = hyscribe_ext::faults::clear(&installed.folder)
@@ -120,7 +133,10 @@ pub(super) fn activate<'a>(
 /// without a writer, or on an installed theme, which [`set_up`] follows
 /// up once its setup registered its menus and sidebars, is as it was.
 pub(crate) async fn checked(site: Site) -> Site {
-    let themes = site.extensions.as_deref().map(hyscribe_ext::Runtime::themes);
+    let themes = site
+        .extensions
+        .as_deref()
+        .map(hyscribe_ext::Runtime::themes);
     let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
     match known(themes, &stylesheet) {
         Some(theme) if theme.installed.is_none() => {
@@ -137,7 +153,10 @@ pub(crate) async fn checked(site: Site) -> Site {
 /// `check_theme_switched()` for an installed theme, once its setup
 /// registered `registered`: the site reloaded when it wrote.
 pub(crate) async fn set_up(site: &Site, registered: Registered<'_>) -> Option<Site> {
-    let themes = site.extensions.as_deref().map(hyscribe_ext::Runtime::themes);
+    let themes = site
+        .extensions
+        .as_deref()
+        .map(hyscribe_ext::Runtime::themes);
     let stylesheet = site.options.get("stylesheet").cloned().unwrap_or_default();
     let theme = known(themes, &stylesheet).filter(|theme| theme.installed.is_some())?;
     if !run(site, &theme, registered).await {

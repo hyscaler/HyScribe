@@ -785,7 +785,10 @@ fn a_sidebar_keeps_its_arguments_as_php() {
         (Key::String(b"show_in_rest".to_vec()), Value::Bool(true)),
     ]);
     let sidebar = Sidebar::registered(&given, 2).unwrap();
-    assert_eq!((&sidebar.id[..], &sidebar.name[..]), (&b"sidebar-2"[..], &b"Footer"[..]));
+    assert_eq!(
+        (&sidebar.id[..], &sidebar.name[..]),
+        (&b"sidebar-2"[..], &b"Footer"[..])
+    );
     let keys: Vec<Key> = sidebar.args.iter().map(|(key, _)| key.clone()).collect();
     let named = |name: &str| Key::String(name.as_bytes().to_vec());
     let mut expected: Vec<Key> = [

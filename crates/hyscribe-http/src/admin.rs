@@ -1377,7 +1377,10 @@ impl crate::Site {
             .into_iter()
             .map(|installed| {
                 let public = installed.folder.join("public");
-                let style = hyscribe_ext::installed::read_at_most(&public.join("style.css"), HEADER_BYTES as u64);
+                let style = hyscribe_ext::installed::read_at_most(
+                    &public.join("style.css"),
+                    HEADER_BYTES as u64,
+                );
                 let screenshot = SCREENSHOTS
                     .into_iter()
                     .find(|extension| public.join(format!("screenshot.{extension}")).is_file());

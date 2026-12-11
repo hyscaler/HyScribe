@@ -52,7 +52,11 @@ fn headers_are_shown_as_wp_theme_displays_them() {
     // folder names it, and without an author it is anonymous.
     let bare = shown("k<b>", b"Tags: one-column\nTemplate: base\n");
     assert_eq!(
-        (bare.name.as_str(), bare.author_and_uri.as_str(), bare.tags.as_str()),
+        (
+            bare.name.as_str(),
+            bare.author_and_uri.as_str(),
+            bare.tags.as_str()
+        ),
         ("k&lt;b&gt;", "Anonymous", "one-column")
     );
     assert_eq!(bare.template, "base");

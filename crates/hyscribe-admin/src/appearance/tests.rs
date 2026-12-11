@@ -86,16 +86,19 @@ fn an_unapproved_theme_waits_on_the_themes_screen() {
     let path = "/hs-admin/themes";
     let canonical = format!("{SITE}{path}");
     let role = Role("x36wait:administrator");
-    let Answer::Page(ours) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None) else {
+    let Answer::Page(ours) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+    else {
         panic!("no page");
     };
     let notice = "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>The theme HyScribe Classic Fixture Child asks for more than was approved, and does not run until it is approved: the site is served with Twenty Twenty-Five.</strong> Activating it again approves it to:</p><ul class=\"ul-disc\"><li>Options: <code>theme_mods_hyscribe-classic-fixture-child</code></li></ul><p><a class=\"button\" href=\"http://127.0.0.1:8081/hs-admin/themes?action=activate&amp;stylesheet=hyscribe-classic-fixture-child&amp;_wpnonce=";
     let at = ours.find(notice).expect("the notice");
-    let end = ours[at..].find("</div>").unwrap() + at + 6;
-    assert!(ours[at..end].ends_with("\">Activate HyScribe Classic Fixture Child again</a></p></div>"));
+    let (before, from) = ours.split_at(at);
+    let end = from.find("</div>").unwrap() + 6;
+    let (shown, after) = from.split_at(end);
+    assert!(shown.ends_with("\">Activate HyScribe Classic Fixture Child again</a></p></div>"));
     let message = auto_update_message(&options()["cron"], 1_794_500_000);
     let php = php.replace("%auto-update%", &message);
-    let without = [&ours[..at], &ours[end..]].concat();
+    let without = format!("{before}{after}");
     assert_eq!(check(&role, Answer::Page(without), Some(&php)), None);
 }
 

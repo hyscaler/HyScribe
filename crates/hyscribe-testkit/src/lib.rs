@@ -302,27 +302,59 @@ fn lone_themes(page: &str) -> String {
     let Some(top) = page.find("id=\"menu-appearance\">") else {
         return page.to_string();
     };
-    let start = page[..top].rfind("<li class=\"").unwrap_or(top);
-    let Some(list) = page[top..].find(head).map(|at| top + at) else {
+    let start = page
+        .get(..top)
+        .unwrap_or_default()
+        .rfind("<li class=\"")
+        .unwrap_or(top);
+    let Some(list) = page
+        .get(top..)
+        .unwrap_or_default()
+        .find(head)
+        .map(|at| top + at)
+    else {
         return page.to_string();
     };
-    let Some(end) = page[list..].find("</ul></li>").map(|at| list + at + 5) else {
+    let Some(end) = page
+        .get(list..)
+        .unwrap_or_default()
+        .find("</ul></li>")
+        .map(|at| list + at + 5)
+    else {
         return page.to_string();
     };
-    if page[list + head.len()..end].matches("<li").count() != 1 {
+    if page
+        .get(list + head.len()..end)
+        .unwrap_or_default()
+        .matches("<li")
+        .count()
+        != 1
+    {
         return page.to_string();
     }
-    let item = page[start..list]
+    let item = page
+        .get(start..list)
+        .unwrap_or_default()
         .trim_end_matches("\n\t")
-        .replace("wp-has-submenu wp-has-current-submenu wp-menu-open", "current")
-        .replace("wp-has-submenu wp-not-current-submenu", "wp-not-current-submenu")
+        .replace(
+            "wp-has-submenu wp-has-current-submenu wp-menu-open",
+            "current",
+        )
+        .replace(
+            "wp-has-submenu wp-not-current-submenu",
+            "wp-not-current-submenu",
+        )
         .replace(" data-ariahaspopup>", " >");
     let item = if item.starts_with("<li class=\"current") {
         item.replacen("\" ><div", "\" aria-current=\"page\"><div", 1)
     } else {
         item
     };
-    let page = [&page[..start], &item, &page[end..]].concat();
+    let (before, after) = (
+        page.get(..start).unwrap_or_default(),
+        page.get(end..).unwrap_or_default(),
+    );
+    let page = format!("{before}{item}{after}");
     cut(&page, ",{\"label\":\"Appearance \\u003E Themes\",", "}")
 }
 
@@ -704,24 +736,35 @@ mod tests {
         // An Appearance menu left with Themes alone collapses, as does its
         // command; with two items it does not.
         let menu = |classes: &str, items: &str| {
-            format!("<li class=\"{classes} menu-top\" id=\"menu-appearance\">\n\t<a href='themes.php' class=\"{classes} menu-top\" ><div>A</div></a>\n\t<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>{items}</ul></li>,{{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"}}")
+            format!(
+                "<li class=\"{classes} menu-top\" id=\"menu-appearance\">\n\t<a href='themes.php' class=\"{classes} menu-top\" ><div>A</div></a>\n\t<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>{items}</ul></li>,{{\"label\":\"Appearance \\u003E Themes\",\"url\":\"themes.php\"}}"
+            )
         };
         let themes = "<li><a href='themes.php'>Themes</a></li>";
         let fonts = "<li><a href='font-library.php'>Fonts</a></li>";
         assert_eq!(
-            hs_admin_page(&menu("wp-has-submenu wp-has-current-submenu wp-menu-open", &format!("{themes}{fonts}"))),
+            hs_admin_page(&menu(
+                "wp-has-submenu wp-has-current-submenu wp-menu-open",
+                &format!("{themes}{fonts}")
+            )),
             "<li class=\"current menu-top\" id=\"menu-appearance\">\n\t<a href='themes' class=\"current menu-top\" aria-current=\"page\"><div>A</div></a></li>"
         );
-        let other = menu("wp-has-submenu wp-not-current-submenu", themes).replace("\" ><div", "\" data-ariahaspopup><div");
+        let other = menu("wp-has-submenu wp-not-current-submenu", themes)
+            .replace("\" ><div", "\" data-ariahaspopup><div");
         assert_eq!(
             hs_admin_page(&other),
             "<li class=\"wp-not-current-submenu menu-top\" id=\"menu-appearance\">\n\t<a href='themes' class=\"wp-not-current-submenu menu-top\" ><div>A</div></a></li>"
         );
-        let two = menu("wp-has-submenu wp-not-current-submenu", &format!("{themes}{themes}"));
+        let two = menu(
+            "wp-has-submenu wp-not-current-submenu",
+            &format!("{themes}{themes}"),
+        );
         assert!(hs_admin_page(&two).contains("wp-submenu-wrap"));
         let unopened = "<li class=\"x\" id=\"menu-appearance\">";
         assert_eq!(hs_admin_page(unopened), unopened);
-        let unclosed = format!("{unopened}<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>");
+        let unclosed = format!(
+            "{unopened}<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li>"
+        );
         assert_eq!(hs_admin_page(&unclosed), unclosed);
         let preview = ">Activate</a>\n\n\t\t\t\t\t\t\t<a class=\"button button-compact button-primary load-customize hide-if-no-customize\"\n\t\t\t\t\thref=\"\"\n\t\t\t\t\taria-label=\"Live Preview {{ data.name }}\"\n\t\t\t\t>Live Preview</a>\n\t\t\t\t\t\n";
         assert_eq!(hs_admin_page(preview), ">Activate</a>\n\n\t\t\t\t\t\n");

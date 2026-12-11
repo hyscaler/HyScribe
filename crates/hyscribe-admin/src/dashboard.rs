@@ -309,7 +309,9 @@ fn right_now(site: &dyn DashboardSite) -> String {
     let installed = installed.iter().find(|theme| theme.slug == stylesheet);
     let theme = match installed {
         Some(theme) => crate::appearance::theme_name(theme),
-        None if crate::page::has_block_theme(site) => esc_html(site.active_theme().name().as_bytes()),
+        None if crate::page::has_block_theme(site) => {
+            esc_html(site.active_theme().name().as_bytes())
+        }
         None => esc_html(stylesheet.as_bytes()),
     };
     let theme = if site.can("switch_themes") {

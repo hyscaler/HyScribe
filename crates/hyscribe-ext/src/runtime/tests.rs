@@ -432,7 +432,8 @@ fn loads_the_active_theme_after_the_plugins() {
     for stylesheet in ["parent", "hyscribe-test", "../x", "twentytwentyfive"] {
         let request = runtime.request(&[], theme(stylesheet, stylesheet), site());
         assert!(request.0.is_none(), "{stylesheet}");
-        let unapproved = (stylesheet == "parent").then(|| loading("parent", Fault::Refused(UNAPPROVED.into())));
+        let unapproved =
+            (stylesheet == "parent").then(|| loading("parent", Fault::Refused(UNAPPROVED.into())));
         assert_eq!(request.1, Vec::from_iter(unapproved), "{stylesheet}");
     }
     let again = runtime.request(&[], theme("parent", "parent"), site());

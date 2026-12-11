@@ -328,8 +328,8 @@ fn place<T>(map: &[(Key, T)], wanted: &Key) -> Option<usize> {
 
 /// `$map[ $key ] = $value`: in place, or last.
 fn set<T>(map: &mut Vec<(Key, T)>, wanted: Key, value: T) {
-    match place(map, &wanted) {
-        Some(at) => map[at].1 = value,
+    match map.iter_mut().find(|(known, _)| *known == wanted) {
+        Some(entry) => entry.1 = value,
         None => map.push((wanted, value)),
     }
 }
@@ -370,9 +370,8 @@ fn map_sidebars_widgets(
     allowed: &[Vec<u8>],
 ) -> Result<Sidebars, Error> {
     let inactive = key("wp_inactive_widgets");
-    let mut new: Sidebars = vec![(inactive.clone(), Widgets::new())];
     if existing.is_empty() {
-        return Ok(new);
+        return Ok(vec![(inactive, Widgets::new())]);
     }
     let mut moved = Widgets::new();
     existing.retain(|(sidebar, widgets)| {
@@ -382,7 +381,7 @@ fn map_sidebars_widgets(
         }
         !gone
     });
-    new[0].1 = moved;
+    let mut new: Sidebars = vec![(inactive, moved)];
     // If old and new theme have just one sidebar, map it and we're done.
     if let ([(_, widgets)], [only]) = (existing.as_slice(), registered) {
         set(&mut new, only.clone(), widgets.clone());
@@ -401,8 +400,8 @@ fn map_sidebars_widgets(
     }
     // Move any left over widgets to inactive sidebar.
     for (_, widgets) in &existing {
-        if !widgets.is_empty() {
-            new[0].1 = merged(&[&new[0].1, widgets]);
+        if let Some((_, first)) = new.first_mut().filter(|_| !widgets.is_empty()) {
+            *first = merged(&[first, widgets]);
         }
     }
     if let Some(Value::Array(previous)) = previous {
@@ -428,18 +427,25 @@ fn map_by_groups(existing: &mut Sidebars, new: &mut Sidebars, registered: &[Key]
                 if !either_contains(&key_text(new_sidebar), slug.as_bytes()) {
                     continue;
                 }
-                let snapshot: Vec<Key> = existing.iter().map(|(sidebar, _)| sidebar.clone()).collect();
+                let snapshot: Vec<Key> = existing
+                    .iter()
+                    .map(|(sidebar, _)| sidebar.clone())
+                    .collect();
                 for sidebar in &snapshot {
                     for &other in group {
                         slug = other;
                         if !either_contains(&key_text(sidebar), other.as_bytes()) {
                             continue;
                         }
-                        let live = place(existing, sidebar).filter(|&at| !existing[at].1.is_empty());
+                        let live = existing
+                            .iter()
+                            .position(|(known, widgets)| known == sidebar && !widgets.is_empty());
                         if let Some(at) = live {
                             let (_, widgets) = existing.remove(at);
-                            let target = place(new, new_sidebar).unwrap_or_default();
-                            new[target].1 = merged(&[&new[target].1, &widgets]);
+                            let target = new.iter_mut().find(|(known, _)| known == new_sidebar);
+                            if let Some((_, mapped)) = target {
+                                *mapped = merged(&[mapped, &widgets]);
+                            }
                             continue 'new_sidebar;
                         }
                     }
@@ -451,13 +457,21 @@ fn map_by_groups(existing: &mut Sidebars, new: &mut Sidebars, registered: &[Key]
 
 /// The sidebars the theme had when it was last active, `previous`, brought
 /// back over `new` as `wp_map_sidebars_widgets()` restores them.
-fn restore(new: &mut Sidebars, previous: &[(Key, Value)], allowed: &[Vec<u8>]) -> Result<(), Error> {
+fn restore(
+    new: &mut Sidebars,
+    previous: &[(Key, Value)],
+    allowed: &[Vec<u8>],
+) -> Result<(), Error> {
     let inactive = key("wp_inactive_widgets");
     // Remove empty sidebars, and those mapped to already.
     let old: Vec<(Key, Value)> = previous
         .iter()
         .filter(|(_, widgets)| !widgets.is_empty())
-        .filter(|(sidebar, _)| place(new, sidebar).is_none_or(|at| new[at].1.is_empty()))
+        .filter(|(sidebar, _)| {
+            new.iter()
+                .find(|(known, _)| known == sidebar)
+                .is_none_or(|(_, widgets)| widgets.is_empty())
+        })
         .filter(|(sidebar, _)| !orphaned(sidebar))
         .cloned()
         .collect();
@@ -467,13 +481,18 @@ fn restore(new: &mut Sidebars, previous: &[(Key, Value)], allowed: &[Vec<u8>]) -
         let seen = new.clone();
         for (new_sidebar, new_widgets) in &seen {
             for (at, widget) in old_widgets {
-                let Some((active, _)) = new_widgets.iter().find(|(_, listed)| listed == widget) else {
+                let Some((active, _)) = new_widgets.iter().find(|(_, listed)| listed == widget)
+                else {
                     continue;
                 };
                 if *new_sidebar == inactive {
-                    new[0].1.retain(|(known, _)| known != active);
-                } else if let Some(listed) = place(&old, old_sidebar) {
-                    old[listed].1.retain(|(known, _)| known != at);
+                    if let Some((_, first)) = new.first_mut() {
+                        first.retain(|(known, _)| known != active);
+                    }
+                } else if let Some((_, listed)) =
+                    old.iter_mut().find(|(known, _)| known == old_sidebar)
+                {
+                    listed.retain(|(known, _)| known != at);
                 }
             }
         }
@@ -483,7 +502,10 @@ fn restore(new: &mut Sidebars, previous: &[(Key, Value)], allowed: &[Vec<u8>]) -
         match sidebar {
             Key::String(_) => set(new, sidebar, widgets),
             Key::Int(_) => {
-                let next = new.iter().filter(|(known, _)| matches!(known, Key::Int(_))).count();
+                let next = new
+                    .iter()
+                    .filter(|(known, _)| matches!(known, Key::Int(_)))
+                    .count();
                 new.push((Key::Int(i64::try_from(next).unwrap_or_default()), widgets));
             }
         }
@@ -514,7 +536,9 @@ async fn retrieve_widgets(
     let previous = get_theme_mod(write, stylesheet, name, "sidebars_widgets").await?;
     if !matches!(previous, Value::Array(_)) {
         let same = sidebars.len() == registered.len()
-            && sidebars.iter().all(|(sidebar, _)| registered.contains(sidebar));
+            && sidebars
+                .iter()
+                .all(|(sidebar, _)| registered.contains(sidebar));
         // Unchanged sidebars are kept as they are, and not saved.
         if sidebars.is_empty() || same {
             return Ok(());
@@ -574,7 +598,13 @@ async fn menus_changed(
         _ => Vec::new(),
     };
     let mapped = map_nav_menu_locations(new, old, registered);
-    set_theme_mod(write, (stylesheet, name), "nav_menu_locations", Value::Array(mapped)).await?;
+    set_theme_mod(
+        write,
+        (stylesheet, name),
+        "nav_menu_locations",
+        Value::Array(mapped),
+    )
+    .await?;
     delete_option(write, "theme_switch_menu_locations").await?;
     Ok(())
 }
@@ -612,9 +642,7 @@ fn map_nav_menu_locations(
         return new;
     }
     // A numeric location matches no slug.
-    let matches = |location: &Key, slug: &str| {
-        matches!(location, Key::String(text) if either_contains(text, slug.as_bytes()))
-    };
+    let matches = |location: &Key, slug: &str| matches!(location, Key::String(text) if either_contains(text, slug.as_bytes()));
     for group in GROUPS {
         for &first in group {
             let mut slug = first;
@@ -629,7 +657,9 @@ fn map_nav_menu_locations(
                         if !matches(location, other) {
                             continue;
                         }
-                        let live = place(&old, location).filter(|&at| !old[at].1.is_empty());
+                        let live = old
+                            .iter()
+                            .position(|(known, menu)| known == location && !menu.is_empty());
                         if let Some(at) = live {
                             let (_, menu) = old.remove(at);
                             set(&mut new, new_location.clone(), menu);

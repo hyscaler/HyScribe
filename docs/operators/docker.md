@@ -58,7 +58,7 @@ printf 'DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
 
 In PowerShell 7: `"DB_PASSWORD=" + [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)) | Set-Content .env`. Keep the file private; nothing in the repository holds a password.
 
-`.env` may also set `HYSCRIBE_PORT` (8080), `HYSCRIBE_ADDRESS` (`127.0.0.1`; `0.0.0.0` publishes it on every interface), `HYSCRIBE_IMAGE` (another tag or registry), and `DB_NAME` and `DB_USER` (both `wordpress`).
+`.env` may also set `HYSCRIBE_PORT` (8080; the container listens on the same port, so the setup address and the wizard's default site address follow it), `HYSCRIBE_ADDRESS` (`127.0.0.1`; `0.0.0.0` publishes it on every interface), `HYSCRIBE_IMAGE` (another tag or registry), and `DB_NAME` and `DB_USER` (both `wordpress`). For the plugin registry it passes `HTTP_OUTBOUND`, `EXTENSION_REGISTRY`, `EXTENSION_UPDATE_CHECK` and `EXTENSION_BROWSER_INSTALL` through to HyScribe (off or empty unless set; see [configuration.md](configuration.md)); they are read at start, so `docker compose up -d` again after changing them.
 
 ### A new site
 
@@ -68,7 +68,7 @@ docker compose cp hyscribe:/hyscribe/logs/setup-secret .
 cat setup-secret        # Windows: type setup-secret
 ```
 
-HyScribe starts in setup mode and writes the one-time setup secret into its volume, which `docker compose cp` copies out (`docker compose exec hyscribe cat /hyscribe/logs/setup-secret` shows it too). Open `http://127.0.0.1:8080/`, enter the secret, tick "This is a new site", and answer the database questions with host `db`, port 3306, database `wordpress`, user `wordpress` and the password from `.env`, then the site title, the administrator and the site's address (`http://127.0.0.1:8080`). HyScribe installs WordPress 7.1.3's tables and first content ([ADR 0021](../adr/0021-new-site-install.md)), writes `/hyscribe/.env` and serves the site straight away, in primary mode. Delete the `setup-secret` copy; it no longer works anyway.
+HyScribe starts in setup mode and writes the one-time setup secret into its volume, which `docker compose cp` copies out (`docker compose exec hyscribe cat /hyscribe/logs/setup-secret` shows it too). Open `http://127.0.0.1:8080/` (the port of `HYSCRIBE_PORT`; the line in the file names it), enter the secret, tick "This is a new site", and answer the database questions with host `db`, port 3306, database `wordpress`, user `wordpress` and the password from `.env`, then the site title, the administrator and the site's address (offered as `http://127.0.0.1:8080`, with your port). HyScribe installs WordPress 7.1.3's tables and first content ([ADR 0021](../adr/0021-new-site-install.md)), writes `/hyscribe/.env` and serves the site straight away, in primary mode. Delete the `setup-secret` copy; it no longer works anyway.
 
 The terminal wizard does the same with no browser: `docker compose run --rm -it hyscribe setup` before the first `up`, answering `new` to the first question.
 

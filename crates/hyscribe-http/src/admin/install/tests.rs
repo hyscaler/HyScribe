@@ -473,9 +473,20 @@ async fn the_screen_says_why_the_registry_is_not_listed() {
             said(&page).starts_with("Installing from the plugin registry needs HTTP_OUTBOUND=on")
         );
     }
+    // Nothing kept: the index is fetched when the tab opens and kept.
     let test = Test::new(Setup { kept: false, ..ON }).await;
+    assert!(!test.home().join("registry/index.json").exists());
     let (_, page) = test.get("/hs-admin/plugin-install").await;
-    assert!(said(&page).starts_with("The plugin registry&#8217;s index has not been fetched yet"));
+    assert!(page.contains("hyscribe-test") && !page.contains("notice inline error"));
+    assert!(test.home().join("registry/index.json").exists());
+    // Nothing kept and the registry answers nothing: said, not empty.
+    let test = Test::new(Setup { kept: false, ..ON }).await;
+    test._served.remove("v1/index.json");
+    let (_, page) = test.get("/hs-admin/plugin-install").await;
+    assert!(
+        said(&page).starts_with("The plugin registry&#8217;s index could not be fetched: "),
+        "{page}"
+    );
     let test = Test::new(ON).await;
     std::fs::write(test.home().join("registry/keys.json"), "{}").unwrap();
     let (_, page) = test.get("/hs-admin/plugin-install").await;

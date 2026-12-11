@@ -34,9 +34,6 @@ use hyscribe_model::UserField;
 /// Why the registry is not listed: no address or no outbound requests.
 const UNREACHED: &str = "Installing from the plugin registry needs HTTP_OUTBOUND=on and EXTENSION_REGISTRY in the site&#8217;s settings. You can still upload a signed plugin package.";
 
-/// Why the registry is not listed: its index was never fetched.
-const UNFETCHED: &str = "The plugin registry&#8217;s index has not been fetched yet: the service fetches it with EXTENSION_UPDATE_CHECK=on, as hyscribe plugin update --check does. You can still upload a signed plugin package.";
-
 /// `wp_die()`'s message to a user who may not install plugins.
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to install plugins on this site.";
 
@@ -71,13 +68,26 @@ fn cards(admin: &Admin, install: &BrowserInstall) -> Result<Vec<Card>, String> {
     let Some((folder, roots)) = registry.filter(|(_, roots)| !roots.is_empty()) else {
         return Err(NO_KEYS.into());
     };
-    if install.registry.is_none() || admin.site.fetch.is_none() {
+    let (Some(base), Some(client)) = (&install.registry, admin.site.fetch.as_deref()) else {
         return Err(UNREACHED.into());
-    }
+    };
     let now = u64::try_from(admin.reads.now).unwrap_or_default();
     let index = match kept::shown(folder, roots, now) {
         Ok(Some(index)) => index,
-        Ok(None) => return Err(UNFETCHED.into()),
+        // Nothing kept yet: fetched now, as the update check would, so
+        // the tab is not empty for want of it.
+        Ok(None) => {
+            let fetched = Remote::new(client, base)
+                .and_then(|remote| Handle::current().block_on(remote.refresh(folder, roots, now)));
+            match fetched {
+                Ok((_, index)) => index,
+                Err(e) => {
+                    return Err(format!(
+                        "The plugin registry&#8217;s index could not be fetched: {e}. You can still upload a signed plugin package."
+                    ));
+                }
+            }
+        }
         Err(e) => {
             return Err(format!(
                 "The plugin registry&#8217;s kept index cannot be used: {e}. You can still upload a signed plugin package."

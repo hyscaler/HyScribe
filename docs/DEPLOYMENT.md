@@ -101,7 +101,7 @@ hyscribe/
   .env                        configuration, written by the wizard (mode 0600)
   .env.example                every configuration key, documented
   docs/                       the operator documentation (docs/operators/ in the repository)
-  logs/                       hyscribe.log and rotated logs; setup-secret while setup mode runs without a terminal
+  logs/                       hyscribe.log and rotated logs; setup-secret while setup mode runs in the background
   sessions/                   login sessions, one file per user (ADR 0011)
   run/                        hyscribe.pid
 ```

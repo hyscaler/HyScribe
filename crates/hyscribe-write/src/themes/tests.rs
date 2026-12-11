@@ -996,6 +996,19 @@ fn sidebars_map_as_php_maps_them() {
         (key("footer-area"), listed(&["c"])),
     ];
     assert_eq!(grouped.unwrap(), expected);
+    // A theme registering the inactive sidebar keeps it in its place, and
+    // sidebars matching nothing end there.
+    let kept = map_sidebars_widgets(
+        vec![(key("qq"), listed(&["b"])), (key("kk"), listed(&["c"]))],
+        &[inactive.clone(), key("zz")],
+        None,
+        &[],
+    );
+    let expected = vec![
+        (inactive.clone(), listed(&["b", "c"])),
+        (key("zz"), Widgets::new()),
+    ];
+    assert_eq!(kept.unwrap(), expected);
     // What the theme had: an inactive widget it used made active again, a
     // widget now shown elsewhere left there, a numbered sidebar renumbered.
     let previous = Value::Array(vec![

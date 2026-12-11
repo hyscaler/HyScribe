@@ -164,3 +164,16 @@ fn the_automatic_update_message_is_php_s() {
         "Automatic update not scheduled. There may be a problem with WP-Cron."
     );
 }
+
+/// A child theme whose parent is not installed is not listed, as
+/// `wp_get_themes()` leaves out a broken theme.
+#[test]
+fn a_child_without_its_parent_is_not_listed() {
+    let orphan = InstalledTheme {
+        slug: "orphan".into(),
+        style: b"/*\nTheme Name: Orphan\nTemplate: gone\n*/".to_vec(),
+        screenshot: None,
+        package: crate::plugins::Plugin::default(),
+    };
+    assert!(listed_installed(std::slice::from_ref(&orphan)).is_empty());
+}

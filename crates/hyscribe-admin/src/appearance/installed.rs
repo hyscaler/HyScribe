@@ -136,19 +136,20 @@ pub fn file_data(file: &[u8], name: &str) -> Vec<u8> {
 
 /// `line` after `[ \t]*<\?php`, matched without regard to case.
 fn strip_php_open(line: &[u8]) -> Option<&[u8]> {
-    let start = line.iter().position(|b| !matches!(b, b' ' | b'\t'))?;
-    let rest = line.get(start..)?;
+    let mut rest = line;
+    while let [b' ' | b'\t', tail @ ..] = rest {
+        rest = tail;
+    }
     let (open, after) = rest.split_at_checked(5)?;
     open.eq_ignore_ascii_case(b"<?php").then_some(after)
 }
 
 /// What follows `[ \t\/*#@]*<name>:` at the start of `line`.
 fn value_after<'a>(line: &'a [u8], name: &str) -> Option<&'a [u8]> {
-    let start = line
-        .iter()
-        .position(|b| !matches!(b, b' ' | b'\t' | b'/' | b'*' | b'#' | b'@'))
-        .unwrap_or(line.len());
-    let rest = line.get(start..)?;
+    let mut rest = line;
+    while let [b' ' | b'\t' | b'/' | b'*' | b'#' | b'@', tail @ ..] = rest {
+        rest = tail;
+    }
     let (key, after) = rest.split_at_checked(name.len())?;
     let value = after.strip_prefix(b":")?;
     key.eq_ignore_ascii_case(name.as_bytes()).then_some(value)

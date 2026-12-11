@@ -445,8 +445,10 @@ fn map_by_groups(existing: &mut Sidebars, new: &mut Sidebars, registered: &[Key]
                             .position(|(known, widgets)| known == sidebar && !widgets.is_empty());
                         if let Some(at) = live {
                             let (_, widgets) = existing.remove(at);
-                            let target = new.iter_mut().find(|(known, _)| known == new_sidebar);
-                            if let Some((_, mapped)) = target {
+                            // Every registered sidebar has its place in `new` by now.
+                            for (_, mapped) in
+                                new.iter_mut().filter(|(known, _)| known == new_sidebar)
+                            {
                                 *mapped = merged(&[mapped, &widgets]);
                             }
                             continue 'new_sidebar;
@@ -488,14 +490,15 @@ fn restore(
                 else {
                     continue;
                 };
+                // The inactive widgets lead `new`, and `old` keeps each of its sidebars.
                 if *new_sidebar == inactive {
-                    if let Some((_, first)) = new.first_mut() {
+                    for (_, first) in new.iter_mut().take(1) {
                         first.retain(|(known, _)| known != active);
                     }
-                } else if let Some((_, listed)) =
-                    old.iter_mut().find(|(known, _)| known == old_sidebar)
-                {
-                    listed.retain(|(known, _)| known != at);
+                } else {
+                    for (_, listed) in old.iter_mut().filter(|(known, _)| known == old_sidebar) {
+                        listed.retain(|(known, _)| known != at);
+                    }
                 }
             }
         }

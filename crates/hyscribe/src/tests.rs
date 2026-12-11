@@ -1987,13 +1987,17 @@ fn plugin_delete_uninstalls_first() {
 #[test]
 fn plugin_install_by_name_needs_a_registry() {
     let home = tempfile::tempdir().unwrap();
-    let site = [("DB_NAME", "x"), ("DB_USER", "x")];
-    let unset = run_with(&["plugin", "install", "hyscribe-test"], &site, home.path());
+    let off = [
+        ("DB_NAME", "x"),
+        ("DB_USER", "x"),
+        ("EXTENSION_REGISTRY", "off"),
+    ];
+    let unset = run_with(&["plugin", "install", "hyscribe-test"], &off, home.path());
     assert_eq!(
         (unset.code, unset.err.as_str()),
         (
             1,
-            "error: EXTENSION_REGISTRY is not set: the hosted registry has no address yet, so set it to a registry's https: URL\n"
+            "error: EXTENSION_REGISTRY is off: remove it to use the project's registry, or set it to a registry's https: URL\n"
         )
     );
     let local = [
@@ -2008,7 +2012,7 @@ fn plugin_install_by_name_needs_a_registry() {
         &["plugin", "update", "a", "b"],
     ] {
         let refused = run_with(args, &local, home.path());
-        let why = "error: https://127.0.0.1/ is not an https: registry URL\n";
+        let why = "error: https://127.0.0.1/ is not a public address\n";
         assert_eq!((refused.code, refused.err.as_str()), (1, why), "{args:?}");
     }
     let unset = run_with(&["plugin", "update", "--all"], &[], home.path());
@@ -2092,7 +2096,7 @@ fn registry_commands_reach_the_registry() {
     let check = reply(Asked::Update(Update::Check)).unwrap();
     assert_eq!(
         check,
-        ("Every plugin from the registry is up to date.\n".into(), 0)
+        ("No plugin installed from the registry.\n".into(), 0)
     );
     let all = reply(Asked::Update(Update::All)).unwrap();
     assert_eq!(all, ("No plugin installed from the registry.\n".into(), 0));
@@ -2114,7 +2118,26 @@ fn registry_commands_reach_the_registry() {
     assert!(!registry::is_file("a"));
     served.remove("v1/keys.json");
     let gone = reply(Asked::Update(Update::Check)).unwrap_err();
-    assert_eq!(gone, "https://pages.test/v1/keys.json is not there");
+    assert_eq!(
+        gone,
+        "https://pages.test/v1/keys.json is not there: https://pages.test/ is not a registry's base URL"
+    );
+    // Without EXTENSION_REGISTRY the project's registry is asked, here the
+    // test server, whose certificate is for another name.
+    let unset = [("DB_NAME", "x"), ("DB_USER", "x")]
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .into();
+    let default = registry::command(
+        home.path(),
+        &unset,
+        &client,
+        Asked::Update(Update::Check),
+        Allow::default(),
+    );
+    assert_eq!(
+        default.err().unwrap(),
+        "cannot fetch https://registry.hyscribe.org/v1/keys.json: the TLS connection failed"
+    );
 }
 
 /// `update`'s and `install`'s flags reach the registry commands as given.

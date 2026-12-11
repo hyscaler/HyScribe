@@ -342,7 +342,7 @@ async fn a_registry_refusal_stages_nothing() {
     let unreached = stage_registry(&remote, &site, 1, "hyscribe-test").await;
     let unreached = unreached.unwrap_err();
     assert!(
-        unreached.ends_with("v1/keys.json is not there"),
+        unreached.contains("v1/keys.json is not there: "),
         "{unreached}"
     );
     assert!(!test.home().join("packages").exists());

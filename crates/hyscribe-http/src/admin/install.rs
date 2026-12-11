@@ -31,8 +31,8 @@ use crate::uploads::Sent;
 use crate::{BrowserInstall, Site};
 use hyscribe_model::UserField;
 
-/// Why the registry is not listed: no address or no outbound requests.
-const UNREACHED: &str = "Installing from the plugin registry needs HTTP_OUTBOUND=on and EXTENSION_REGISTRY in the site&#8217;s settings. You can still upload a signed plugin package.";
+/// Why the registry is not listed: it is off, or outbound requests are not allowed.
+const UNREACHED: &str = "Installing from the plugin registry needs HTTP_OUTBOUND=on in the site&#8217;s settings, and EXTENSION_REGISTRY not set to off. You can still upload a signed plugin package.";
 
 /// `wp_die()`'s message to a user who may not install plugins.
 const NOT_ALLOWED: &str = "Sorry, you are not allowed to install plugins on this site.";

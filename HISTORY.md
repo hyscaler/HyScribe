@@ -9,6 +9,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `docker/compose.yaml` listens on `HYSCRIBE_PORT` inside the container as well, so the wizard's default site address is the published one, and passes `HTTP_OUTBOUND`, `EXTENSION_REGISTRY`, `EXTENSION_UPDATE_CHECK` and `EXTENSION_BROWSER_INSTALL` through from its `.env`
 - The operator pages list every folder the binary makes, say what `logs/setup-secret` holds at a terminal and in the background, and say that a downgrade below v0.2.5 cannot use the registry
 
+## 2026-12-11: The default registry and clearer client messages
+
+- `EXTENSION_REGISTRY` unset is now `https://registry.hyscribe.org/`, `off` turns the registry off, and a base ending in `v1/` is accepted (ADR 0024 amendment)
+- The registry client says why a fetch failed, why an address is refused (not public, or ends in `/v1`), and when a host is no registry; `plugin install` of the installed version says it is already installed, `plugin update --check` says when no plugin came from the registry, and the install result lists permissions one per line
+
 ## 2026-12-10: v0.2.5
 
 - The registry release. The hosted registry at `https://registry.hyscribe.org/` is live: an operator sets `EXTENSION_REGISTRY` to it and `HTTP_OUTBOUND=on`, and `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it

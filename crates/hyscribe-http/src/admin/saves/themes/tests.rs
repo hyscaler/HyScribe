@@ -446,14 +446,16 @@ async fn an_installed_theme_is_switched_to_and_from() {
         .is_some_and(|theme| theme.approved)
     );
     assert_eq!(option("current_theme").await, "HyScribe Theme");
-    // The next load runs the theme's setup, then the follow up.
-    live("/hs-admin/themes").await;
+    // The next load runs the theme's setup, then the follow up, and is
+    // served with what it wrote: the widgets carried to the theme's sidebar.
+    let first = page_of(live("/").await).await;
     let carried = golden_value("admin-themes-next-load-classic", "sidebars_widgets");
     assert_eq!(option("sidebars_widgets").await, carried);
     assert_eq!(option("theme_switched").await, "");
     // Nothing more to follow up on the next loads.
-    live("/hs-admin/themes").await;
+    let again = page_of(live("/").await).await;
     assert_eq!(option("sidebars_widgets").await, carried);
+    assert_eq!(first, again);
     activate("twentytwentyfive").await;
     live("/hs-admin/themes").await;
     let mods = option("theme_mods_twentytwentyfive").await;

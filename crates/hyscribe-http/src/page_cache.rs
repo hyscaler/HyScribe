@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, he
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hyscribe_db::cache::{Changes, Table};
+use hyscribe_ext::installed::private_dir;
 use sha2::{Digest, Sha256};
 
 /// The mark of a response its route lets the cache keep.
@@ -373,19 +374,6 @@ pub(crate) fn gzip(data: &[u8], level: u8) -> Vec<u8> {
     out
 }
 
-/// Makes `folder` the service's alone.
-#[cfg(unix)]
-fn keep_private(folder: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
-}
-
-/// Windows's access lists are not set (docs/SECURITY_MODEL.md).
-#[cfg(not(unix))]
-fn keep_private(_: &Path) -> std::io::Result<()> {
-    Ok(())
-}
-
 /// The seconds since the epoch.
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -444,9 +432,7 @@ impl PageCache {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
             _ => {}
         }
-        std::fs::create_dir_all(&root)
-            .and_then(|()| keep_private(cache))
-            .and_then(|()| keep_private(&root))?;
+        private_dir(&root).and_then(|()| private_dir(cache))?;
         Ok(PageCache {
             root,
             db: None,
@@ -640,9 +626,11 @@ impl PageCache {
         let name = tmp.join(key.hex());
         // Made new, so nothing left in its place, a link in particular, is
         // written through.
-        let written = std::fs::create_dir_all(&tmp).and_then(|()| {
+        let written = private_dir(&tmp).and_then(|()| {
             let _ = std::fs::remove_file(&name);
             let mut options = std::fs::OpenOptions::new();
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             let file = options.write(true).create_new(true).open(&name);
             file.and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
         });
@@ -660,7 +648,7 @@ impl PageCache {
             && index.generation == generation
             && path
                 .parent()
-                .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+                .is_some_and(|dir| private_dir(dir).is_ok())
             && std::fs::rename(&name, &path).is_ok();
         if !placed {
             let _ = std::fs::remove_file(&name);

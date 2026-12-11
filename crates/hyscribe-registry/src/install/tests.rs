@@ -366,17 +366,6 @@ async fn updates_check_and_install_the_newest() {
     assert_eq!(test.origin(), before);
 }
 
-#[test]
-fn a_page_is_printed_only_as_a_full_https_url() {
-    assert_eq!(
-        page_url("https://hyscribe.example/p/"),
-        Some("https://hyscribe.example/p/".into())
-    );
-    for page in ["extensions/hyscribe-test/", "http://a.test/", ""] {
-        assert_eq!(page_url(page), None, "{page}");
-    }
-}
-
 /// The kept index offers a newer version to a plugin the registry signed
 /// only, never to one an operator's key signed.
 #[tokio::test]

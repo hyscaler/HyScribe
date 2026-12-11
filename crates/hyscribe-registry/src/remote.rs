@@ -107,8 +107,8 @@ impl<'a> Remote<'a> {
 
     /// The file at `path`, which must be there.
     async fn need(&self, path: &str, max: u64) -> Result<Vec<u8>, String> {
-        let found = self.get(path, max).await?;
-        found.ok_or_else(|| format!("{} is not there", self.url(path)))
+        let found = self.get(path, max).await;
+        found.and_then(|found| found.ok_or_else(|| format!("{} is not there", self.url(path))))
     }
 
     /// The key list and index, fetched, verified against `roots` at `now`

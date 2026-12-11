@@ -252,9 +252,6 @@ impl One<'_> {
         for line in asks(manifest, None) {
             text.push_str(&format!("  {line}\n"));
         }
-        if let Some(page) = &fetched.page {
-            text.push_str(&format!("Page: {page}\n"));
-        }
         text.push_str("It runs once activated from the Plugins screen.\n");
         Ok(text)
     }
@@ -319,7 +316,6 @@ impl One<'_> {
             file,
             key,
             manifest,
-            page: page_url(&chosen.page),
         })
     }
 }
@@ -332,14 +328,6 @@ pub(crate) struct Fetched {
     /// The registry key that signed it.
     pub(crate) key: PublicKey,
     pub(crate) manifest: Manifest,
-    /// Its page for people, when the version document names one.
-    pub(crate) page: Option<String>,
-}
-
-/// `page` as a link to print: a full `https:` URL only, not a path under
-/// the registry, which is the JSON document and no page.
-fn page_url(page: &str) -> Option<String> {
-    page.starts_with("https://").then(|| page.to_string())
 }
 
 /// `hyscribe plugin install <name>`'s checks, short of installing: what

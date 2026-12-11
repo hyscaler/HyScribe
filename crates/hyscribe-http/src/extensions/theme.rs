@@ -1263,5 +1263,14 @@ fn part(
     found.map_or(Value::Null, |file| Value::String(file.into()))
 }
 
+impl Theme {
+    /// What the active theme's setup registered, which a theme switch maps
+    /// over: `register_nav_menus()`' locations and the sidebars.
+    pub(crate) fn registered(&self) -> (Vec<String>, Vec<Sidebar>) {
+        let state = lock(&self.0);
+        (state.menus.clone(), state.sidebars.clone())
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests;

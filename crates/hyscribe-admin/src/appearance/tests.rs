@@ -72,7 +72,34 @@ fn themes_are_php_s() {
         failures.extend(check(role, ours, php.as_ref()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(rows.len(), 23);
+    assert_eq!(rows.len(), 27);
+}
+
+/// An active installed theme whose grants wait for approval is shown as
+/// PHP shows it active, with a notice of what activating it again allows,
+/// which PHP, approving nothing, has not.
+#[test]
+fn an_unapproved_theme_waits_on_the_themes_screen() {
+    let rows = rows("themes.php");
+    let php = rows.iter().find(|(role, _)| role.variant() == "x36child");
+    let php = php.and_then(|(_, php)| php.as_ref()).unwrap();
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let role = Role("x36wait:administrator");
+    let Answer::Page(ours) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+    else {
+        panic!("no page");
+    };
+    let notice = "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>The theme HyScribe Classic Fixture Child asks for more than was approved, and does not run until it is approved: the site is served with Twenty Twenty-Five.</strong> Activating it again approves it to:</p><ul class=\"ul-disc\"><li>Options: <code>theme_mods_hyscribe-classic-fixture-child</code></li></ul><p><a class=\"button\" href=\"http://127.0.0.1:8081/hs-admin/themes?action=activate&amp;stylesheet=hyscribe-classic-fixture-child&amp;_wpnonce=";
+    let at = ours.find(notice).expect("the notice");
+    let (before, from) = ours.split_at(at);
+    let end = from.find("</div>").unwrap() + 6;
+    let (shown, after) = from.split_at(end);
+    assert!(shown.ends_with("\">Activate HyScribe Classic Fixture Child again</a></p></div>"));
+    let message = auto_update_message(&options()["cron"], 1_794_500_000);
+    let php = php.replace("%auto-update%", &message);
+    let without = format!("{before}{after}");
+    assert_eq!(check(&role, Answer::Page(without), Some(&php)), None);
 }
 
 /// The dashboard with an active theme or parent the site does not have.
@@ -88,7 +115,7 @@ fn the_dashboard_of_a_missing_theme_is_php_s() {
         failures.extend(check(role, ours, php.as_ref()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 15);
 }
 
 /// The Tools screen's frame with a missing child or parent of the bundled
@@ -136,4 +163,17 @@ fn the_automatic_update_message_is_php_s() {
         auto_update_message(b"", now),
         "Automatic update not scheduled. There may be a problem with WP-Cron."
     );
+}
+
+/// A child theme whose parent is not installed is not listed, as
+/// `wp_get_themes()` leaves out a broken theme.
+#[test]
+fn a_child_without_its_parent_is_not_listed() {
+    let orphan = InstalledTheme {
+        slug: "orphan".into(),
+        style: b"/*\nTheme Name: Orphan\nTemplate: gone\n*/".to_vec(),
+        screenshot: None,
+        package: crate::plugins::Plugin::default(),
+    };
+    assert!(listed_installed(std::slice::from_ref(&orphan)).is_empty());
 }

@@ -654,6 +654,9 @@ impl PageSite for Admin<'_> {
     fn active_theme(&self) -> &hyscribe_render::theme::Theme {
         &self.site.theme
     }
+    fn installed_themes(&self) -> Vec<hyscribe_admin::appearance::InstalledTheme> {
+        self.site.installed_themes()
+    }
     fn font_faces(&self, with_theme: bool) -> Vec<u8> {
         let url = self.reads.site_url();
         self.site.theme.admin_font_faces(&url, with_theme)
@@ -1389,6 +1392,35 @@ fn listed(
 }
 
 impl crate::Site {
+    /// The themes installed in the themes folder, with what the Themes
+    /// screen reads of each: its `style.css` headers and its screenshot.
+    pub(crate) fn installed_themes(&self) -> Vec<hyscribe_admin::appearance::InstalledTheme> {
+        use hyscribe_admin::appearance::{HEADER_BYTES, InstalledTheme, SCREENSHOTS};
+        let Some(runtime) = self.extensions.as_deref() else {
+            return Vec::new();
+        };
+        let found = hyscribe_ext::installed::themes(runtime.themes());
+        found
+            .into_iter()
+            .map(|installed| {
+                let public = installed.folder.join("public");
+                let style = hyscribe_ext::installed::read_at_most(
+                    &public.join("style.css"),
+                    HEADER_BYTES as u64,
+                );
+                let screenshot = SCREENSHOTS
+                    .into_iter()
+                    .find(|extension| public.join(format!("screenshot.{extension}")).is_file());
+                InstalledTheme {
+                    slug: installed.manifest.id.clone(),
+                    style: style.unwrap_or_default(),
+                    screenshot,
+                    package: listed(installed, None),
+                }
+            })
+            .collect()
+    }
+
     /// The extensions installed in the plugins folder, as the Plugins
     /// screen lists them at `now` (none without the folder), and whether
     /// the kept registry index is out of date.

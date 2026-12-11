@@ -16,6 +16,8 @@
 # with an active theme the site does not have, or its parent missing: each sets stylesheet and template in the
 # database, and the options table is put back from a dump after every view,
 # since the Themes screen then switches to the default theme.
+# The x36 variants list the classic themes of reference/appearance/classic,
+# copied into the container for the run.
 # Start from a fresh db.sh up, then php.sh up, and take both down after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
@@ -30,17 +32,21 @@ NONCES=$(mktemp)
 OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress; }
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
+CLASSIC="hyscribe-classic-fixture hyscribe-classic-fixture-child"
 cleanup() {
   sql < "$OPTIONS"
+  for theme in $CLASSIC; do "$DOCKER" exec "$NAME" rm -rf "/var/www/html/wp-content/themes/$theme"; done
   rm -f "$TMP" "$TMP.403" "$NONCES" "$OPTIONS"
   "$DOCKER" exec "$NAME" rm -f "$MU/hyscribe-as-role.php" "$MU/hyscribe-variants.php"
   "$ROOT/reference/admin-look/look.sh" remove || true
 }
 trap cleanup EXIT
 "$ROOT/reference/admin-look/look.sh" add
+# Through tar: `docker cp` fails on a rootless daemon beside read-only mounts.
+tar -C "$ROOT/reference/appearance/classic" -cf - . | "$DOCKER" exec -i "$NAME" tar -C /var/www/html/wp-content/themes -xf -
 "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-as-role.php" < "$ROOT/reference/admin-menu/as-role.php"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $MU/hyscribe-variants.php" < "$ROOT/reference/appearance/variants.php"
-actions="log-out heartbeat-nonce wp_rest update_can_compress_scripts updates switch-theme_twentytwentyfive switch-theme_twentytwentyfour switch-theme_twentytwentythree switch-theme_twentytwentytwo switch-theme_hyscribe-fixture-child personal-data-request bulk-privacy_requests bulk-plugins screen-options-nonce health-check-site-status health-check-site-status-result welcome-panel-nonce replyto-comment add-post closedpostboxes meta-box-order internal-linking community_events approve-comment_1 delete-comment_1"
+actions="log-out heartbeat-nonce wp_rest update_can_compress_scripts updates switch-theme_twentytwentyfive switch-theme_twentytwentyfour switch-theme_twentytwentythree switch-theme_twentytwentytwo switch-theme_hyscribe-fixture-child switch-theme_hyscribe-classic-fixture switch-theme_hyscribe-classic-fixture-child personal-data-request bulk-privacy_requests bulk-plugins screen-options-nonce health-check-site-status health-check-site-status-result welcome-panel-nonce replyto-comment add-post closedpostboxes meta-box-order internal-linking community_events approve-comment_1 delete-comment_1"
 # shellcheck disable=SC2086
 "$DOCKER" exec "$NAME" php -r 'require "/var/www/html/wp-load.php"; wp_set_current_user( 1 ); foreach ( array_slice( $argv, 1 ) as $action ) { echo wp_create_nonce( $action ), "\t", $action, "\n"; }' \
   $actions > "$NONCES"
@@ -126,6 +132,16 @@ for screen in themes.php index.php tools.php; do
     missing j9parent twentytwentyfive gone "$screen" "$role"
   done
 done
+# The installed classic themes of reference/appearance/classic, which the
+# x36 variants list: inactive, then the theme and its child active.
+record x36 themes.php administrator
+for screen in themes.php index.php; do
+  for role in administrator editor; do
+    missing x36active hyscribe-classic-fixture hyscribe-classic-fixture "$screen" "$role"
+  done
+done
+missing x36child hyscribe-classic-fixture-child hyscribe-classic-fixture themes.php administrator
+missing x36child hyscribe-classic-fixture-child hyscribe-classic-fixture index.php administrator
 after=$(message)
 if [ "${before#*	}" != "${after#*	}" ]; then
   echo "The automatic update message changed while recording; run again" >&2

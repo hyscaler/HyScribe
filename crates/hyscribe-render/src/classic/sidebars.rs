@@ -37,6 +37,10 @@ pub struct Sidebar {
     pub before_sidebar: Vec<u8>,
     /// `after_sidebar`.
     pub after_sidebar: Vec<u8>,
+    /// Its arguments as `$wp_registered_sidebars` keeps them: the defaults
+    /// in their order, each replaced by the one given, then the others
+    /// given, as `array_merge()` leaves them.
+    pub args: Vec<(Key, Value)>,
 }
 
 impl Sidebar {
@@ -44,21 +48,58 @@ impl Sidebar {
     /// counted from 1; `None` for arguments that are not an array.
     pub fn registered(args: &Value, number: usize) -> Option<Sidebar> {
         let given = args.as_array()?;
-        let arg = |name: &str, default: &[u8]| {
+        let text = |value: &str| Value::String(value.as_bytes().to_vec());
+        let defaults = [
+            ("name", text(&format!("Sidebar {number}"))),
+            ("id", text(&format!("sidebar-{number}"))),
+            ("description", text("")),
+            ("class", text("")),
+            (
+                "before_widget",
+                text("<li id=\"%1$s\" class=\"widget %2$s\">"),
+            ),
+            ("after_widget", text("</li>\n")),
+            ("before_title", text("<h2 class=\"widgettitle\">")),
+            ("after_title", text("</h2>\n")),
+            ("before_sidebar", text("")),
+            ("after_sidebar", text("")),
+            ("show_in_rest", Value::Bool(false)),
+        ];
+        let mut merged: Vec<(Key, Value)> = defaults
+            .into_iter()
+            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value))
+            .collect();
+        let mut next = 0;
+        for (key, value) in given {
+            match key {
+                Key::Int(_) => {
+                    merged.push((Key::Int(next), value.clone()));
+                    next += 1;
+                }
+                Key::String(_) => match merged.iter_mut().find(|(known, _)| known == key) {
+                    Some((_, old)) => *old = value.clone(),
+                    None => merged.push((key.clone(), value.clone())),
+                },
+            }
+        }
+        let arg = |name: &str| {
             let key = Key::String(name.as_bytes().to_vec());
-            let found = given.iter().find(|(given, _)| *given == key);
-            found.map_or(default.to_vec(), |(_, value)| value.to_php_string())
+            let found = merged.iter().find(|(known, _)| *known == key);
+            found
+                .map(|(_, value)| value.to_php_string())
+                .unwrap_or_default()
         };
         Some(Sidebar {
-            id: arg("id", format!("sidebar-{number}").as_bytes()),
-            name: arg("name", format!("Sidebar {number}").as_bytes()),
-            class: arg("class", b""),
-            before_widget: arg("before_widget", b"<li id=\"%1$s\" class=\"widget %2$s\">"),
-            after_widget: arg("after_widget", b"</li>\n"),
-            before_title: arg("before_title", b"<h2 class=\"widgettitle\">"),
-            after_title: arg("after_title", b"</h2>\n"),
-            before_sidebar: arg("before_sidebar", b""),
-            after_sidebar: arg("after_sidebar", b""),
+            id: arg("id"),
+            name: arg("name"),
+            class: arg("class"),
+            before_widget: arg("before_widget"),
+            after_widget: arg("after_widget"),
+            before_title: arg("before_title"),
+            after_title: arg("after_title"),
+            before_sidebar: arg("before_sidebar"),
+            after_sidebar: arg("after_sidebar"),
+            args: merged,
         })
     }
 }

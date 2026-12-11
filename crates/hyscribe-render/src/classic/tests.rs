@@ -626,20 +626,13 @@ fn wp_body_open_opens_the_body() {
 /// The toolbar is told what the theme supports and that the body opened.
 #[test]
 fn wp_body_open_hands_the_theme_to_the_toolbar() {
-    let supports = |feature: &str| matches!(feature, "menus" | "custom-header");
     let printed = on_page(
         &Fixture::default(),
         Vec::new(),
-        (&supports, false),
+        (&|_: &str| false, false),
         |page, scope| page.print(scope, ("wp_body_open", &[])),
     );
-    let bar = ClassicBar {
-        widgets: false,
-        menus: true,
-        background: false,
-        header: true,
-        body_opened: true,
-    };
+    let bar = ClassicBar { body_opened: true };
     assert_eq!(printed, Ok(format!("{bar:?}").into_bytes()));
 }
 
@@ -743,7 +736,7 @@ fn comment_form_takes_the_reply_title_arguments() {
 /// A site that does not show the toolbar prints none.
 #[test]
 fn a_site_without_a_toolbar_prints_none() {
-    let bar = ClassicBar::of(&|_| true);
+    let bar = ClassicBar::default();
     assert_eq!(
         crate::fixture::NoData.toolbar(&Request::default(), &bar),
         ""
@@ -778,4 +771,44 @@ fn the_comment_form_takes_its_titles() {
     let html = String::from_utf8(titled).unwrap();
     assert!(html.contains("<h9>Say hi</h9>"), "{html}");
     assert_eq!(form(vec![(key("class_form"), text("x"))]), Err(Unserved));
+}
+
+/// `$wp_registered_sidebars`' entry keeps the defaults in their order, each
+/// replaced by what is given, then the other arguments, numbered anew.
+#[test]
+fn a_sidebar_keeps_its_arguments_as_php() {
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let given = Value::Array(vec![
+        (Key::String(b"name".to_vec()), text("Footer")),
+        (Key::Int(7), text("loose")),
+        (Key::String(b"extra".to_vec()), Value::Int(1)),
+        (Key::String(b"show_in_rest".to_vec()), Value::Bool(true)),
+        (Key::Int(3), text("later")),
+    ]);
+    let sidebar = Sidebar::registered(&given, 2).unwrap();
+    assert_eq!(
+        (&sidebar.id[..], &sidebar.name[..]),
+        (&b"sidebar-2"[..], &b"Footer"[..])
+    );
+    let keys: Vec<Key> = sidebar.args.iter().map(|(key, _)| key.clone()).collect();
+    let named = |name: &str| Key::String(name.as_bytes().to_vec());
+    let mut expected: Vec<Key> = [
+        "name",
+        "id",
+        "description",
+        "class",
+        "before_widget",
+        "after_widget",
+        "before_title",
+        "after_title",
+        "before_sidebar",
+        "after_sidebar",
+        "show_in_rest",
+    ]
+    .map(named)
+    .to_vec();
+    expected.extend([Key::Int(0), named("extra"), Key::Int(1)]);
+    assert_eq!(keys, expected);
+    assert_eq!(sidebar.args[10].1, Value::Bool(true));
+    assert_eq!(Sidebar::registered(&text("x"), 1), None);
 }

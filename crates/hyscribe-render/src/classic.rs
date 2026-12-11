@@ -231,10 +231,7 @@ impl Classic {
             "wp_body_open" => {
                 self.body_opened = true;
                 // `wp_admin_bar_render()`, at priority 0.
-                let bar = ClassicBar {
-                    body_opened: true,
-                    ..ClassicBar::of(supports)
-                };
+                let bar = ClassicBar { body_opened: true };
                 let toolbar = Core::at(0, || site.toolbar(request, &bar).into_bytes());
                 do_action_printing("wp_body_open", &[], vec![toolbar])
             }

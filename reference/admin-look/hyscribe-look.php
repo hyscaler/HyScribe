@@ -118,6 +118,45 @@ add_action(
 	},
 	11
 );
+// No links to the screens hs-admin answers 501 for (Fonts, the Customizer,
+// a classic theme's site editor, its widgets, menus, background and header):
+// the toolbar's nodes and the Appearance submenu's items, which the Themes
+// screen's buttons are made from. The welcome panel's Customizer link is
+// printed whatever the filters say; its goldens leave it out in Rust.
+add_action(
+	'admin_bar_menu',
+	function ( $bar ) {
+		foreach ( array( 'customize', 'widgets', 'menus', 'background', 'header' ) as $node ) {
+			$bar->remove_node( $node );
+		}
+	},
+	999
+);
+add_action(
+	'admin_menu',
+	function () {
+		global $submenu;
+		foreach ( $submenu['themes.php'] ?? array() as $at => $item ) {
+			$classic_editor = 'site-editor.php' === $item[2] && ! wp_is_block_theme();
+			if ( $classic_editor || in_array( $item[2], array( 'font-library.php', 'site-editor.php?p=/pattern', 'widgets.php', 'nav-menus.php', 'custom-header', 'custom-background' ), true ) || str_starts_with( $item[2], 'customize.php' ) ) {
+				unset( $submenu['themes.php'][ $at ] );
+			}
+		}
+	},
+	999
+);
+// A classic theme's Customize and Live Preview lead to the Customizer.
+add_filter(
+	'wp_prepare_themes_for_js',
+	function ( $themes ) {
+		foreach ( $themes as $slug => $theme ) {
+			if ( ! $theme['blockTheme'] ) {
+				$themes[ $slug ]['actions']['customize'] = null;
+			}
+		}
+		return $themes;
+	}
+);
 function hyscribe_look_bar_style() {
 	wp_add_inline_style(
 		'admin-bar',

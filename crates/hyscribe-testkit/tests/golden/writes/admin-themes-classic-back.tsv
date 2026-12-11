@@ -1,0 +1,14 @@
+# The rows PHP WordPress writes for the action admin-themes-classic-back (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 19:11:49 to 2026-12-10 19:11:49 UTC.
+# %wp_options:1% is 341.
+# %wp_options:2% is 342.
+# %wp_options:3% is 343.
+# %wp_options:4% is 344.
+# %wp_options:5% is 346.
+wp_options	current_theme	~	option_value	HyScribe Theme	HyScribe Theme Two
+wp_options	sidebars_widgets	~	option_value	a:3:{s:19:"wp_inactive_widgets";a:5:{i:0;s:7:"block-6";i:1;s:7:"block-2";i:2;s:7:"block-3";i:3;s:7:"block-4";i:4;s:7:"block-5";}s:9:"sidebar-1";a:0:{}s:13:"array_version";i:3;}	a:5:{s:19:"wp_inactive_widgets";a:3:{i:0;s:7:"block-6";i:1;s:7:"block-2";i:2;s:7:"block-3";}s:11:"left-column";a:0:{}s:11:"footer-area";a:2:{i:0;s:7:"block-4";i:1;s:7:"block-5";}s:3:"top";a:0:{}s:13:"array_version";i:3;}
+wp_options	stylesheet	~	option_value	hyscribe-theme	hyscribe-theme-two
+wp_options	template	~	option_value	hyscribe-theme	hyscribe-theme-two
+wp_options	theme_mods_hyscribe-theme	~	autoload	on	off
+wp_options	theme_mods_hyscribe-theme	~	option_value	a:2:{i:0;b:0;s:18:"nav_menu_locations";a:0:{}}	a:3:{i:0;b:0;s:18:"nav_menu_locations";a:0:{}s:16:"sidebars_widgets";a:2:{s:4:"time";i:%unix%;s:4:"data";a:2:{s:19:"wp_inactive_widgets";a:5:{i:0;s:7:"block-6";i:1;s:7:"block-2";i:2;s:7:"block-3";i:3;s:7:"block-4";i:4;s:7:"block-5";}s:9:"sidebar-1";a:0:{}}}}
+wp_options	theme_mods_hyscribe-theme-two	~	autoload	off	on

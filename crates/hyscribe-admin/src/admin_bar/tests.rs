@@ -334,10 +334,10 @@ fn front_bars() {
     assert!(bar.contains("id='wp-admin-bar-edit'><a class='ab-item' role=\"menuitem\" href='https://www.example.test/hs-admin/post?post=1&#038;action=edit'>Edit Post</a>"));
 }
 
-/// A classic theme's toolbar: the Customizer on the page's address, the
-/// appearance items the theme supports, a skip link when the template did
-/// not open its body with `wp_body_open()`, and none of it for a user who
-/// may not edit the theme's options.
+/// A classic theme's toolbar: the Customizer's support script, a skip link
+/// when the template did not open its body with `wp_body_open()`, and none
+/// of the Customizer's, widgets', menus', background's or header's items,
+/// whose screens answer 501; no script for a user who may not customize.
 #[test]
 fn classic_front_bars() {
     let admin = Fake {
@@ -345,24 +345,26 @@ fn classic_front_bars() {
         ..fake()
     };
     let bar = |site: &Fake, theme: ClassicBar| {
-        let address = "http://x.test/a b?c=1&d=2";
         let page = FrontPage {
-            theme: PageTheme::Classic(&theme, address),
+            theme: PageTheme::Classic(&theme),
             edit: None,
         };
         front_bar(site, &agent(b""), &page)
     };
-    let nothing = ClassicBar::default();
-    let bare = bar(&admin, nothing);
+    let bare = bar(&admin, ClassicBar::default());
     assert!(bare.starts_with("<script>\n\t\t(function() {\n"));
     assert!(bare.contains(
         "//# sourceURL=wp_customize_support_script\n</script>\n\t\t<div id=\"wpadminbar\""
     ));
-    assert!(bare.contains(
-        "id='wp-admin-bar-customize' class=\"hide-if-no-customize\"><a class='ab-item' role=\"menuitem\" href='https://www.example.test/hs-admin/customize?url=http%3A%2F%2Fx.test%2Fa+b%3Fc%3D1%26d%3D2'>Customize</a>"
-    ));
     assert!(bare.contains("id='wp-admin-bar-themes'"));
-    for item in ["widgets", "menus", "background", "header", "site-editor"] {
+    for item in [
+        "customize",
+        "widgets",
+        "menus",
+        "background",
+        "header",
+        "site-editor",
+    ] {
         assert!(
             !bare.contains(&format!("id='wp-admin-bar-{item}'")),
             "{item}"
@@ -370,65 +372,9 @@ fn classic_front_bars() {
     }
     // The body was not opened: the skip link leads the bar.
     assert!(bare.contains("\">\n\t\t\t\t\t\t\t<a class=\"screen-reader-shortcut\" href=\"#wp-toolbar\" tabindex=\"1\">Skip to toolbar</a>\n\t\t\t\t\t\t<div class=\"quicklinks\""));
-    let opened = bar(
-        &admin,
-        ClassicBar {
-            body_opened: true,
-            ..nothing
-        },
-    );
+    let opened = bar(&admin, ClassicBar { body_opened: true });
     assert!(!opened.contains("Skip to toolbar"));
-    // Widgets bring Menus along, and each feature its own item.
-    let widgets = bar(
-        &admin,
-        ClassicBar {
-            widgets: true,
-            ..nothing
-        },
-    );
-    assert!(
-        widgets.contains("id='wp-admin-bar-widgets'")
-            && widgets.contains("id='wp-admin-bar-menus'")
-    );
-    assert!(!widgets.contains("id='wp-admin-bar-background'"));
-    let menus = bar(
-        &admin,
-        ClassicBar {
-            menus: true,
-            ..nothing
-        },
-    );
-    assert!(
-        menus.contains("id='wp-admin-bar-menus'") && !menus.contains("id='wp-admin-bar-widgets'")
-    );
-    let styled = bar(
-        &admin,
-        ClassicBar {
-            background: true,
-            header: true,
-            ..nothing
-        },
-    );
-    for (item, page) in [
-        ("background", "custom-background"),
-        ("header", "custom-header"),
-    ] {
-        let html = format!(
-            "id='wp-admin-bar-{item}' class=\"hide-if-customize\"><a class='ab-item' role=\"menuitem\" href='https://www.example.test/hs-admin/themes?page={page}'>"
-        );
-        assert!(styled.contains(&html), "{item}");
-    }
-    assert!(!styled.contains("id='wp-admin-bar-menus'"));
-    // A user who may edit posts only has no Customizer, script or appearance.
-    let editor = bar(
-        &fake(),
-        ClassicBar {
-            widgets: true,
-            ..nothing
-        },
-    );
+    let editor = bar(&fake(), ClassicBar::default());
     assert!(editor.starts_with("\t\t<div id=\"wpadminbar\""));
-    for gone in ["customize", "wp-admin-bar-widgets", "wp-admin-bar-themes"] {
-        assert!(!editor.contains(gone), "{gone}");
-    }
+    assert!(!editor.contains("wp-admin-bar-themes"));
 }

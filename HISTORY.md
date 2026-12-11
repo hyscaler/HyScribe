@@ -8,6 +8,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - All Settings' save (`option_page=options`, and the unregistered form) saves the options `page_options` names, as PHP does; the All Settings screen itself is not ported
 - The `allowed_options` filter does not reach extensions, so an extension's group never saves an option its manifest does not grant; no secret option is handed to a sanitize filter
 - admin-ajax `rest-nonce` answers the user's `wp_rest` nonce as PHP does
+## 2026-12-11: Installed themes on the Themes screen
+
+- Appearance > Themes lists the theme packages installed in `hyscribe/themes/`, read from their `style.css` as `WP_Theme` reads it, and activates them; a package that waits for approval shows what it asks for and a link to activate it again, as the Plugins screen does
+- Switching from or between classic themes is ported: `_wp_menus_changed()` with `wp_map_nav_menu_locations()` and `wp_map_sidebars_widgets()` for themes that register menus and sidebars, and `wp_classic_sidebars` for a block theme replacing a classic one (ADR 0023 amendment), checked against new write oracle cases with two classic themes
+- hs-admin leaves out its links to screens that answer 501 (Patterns, Fonts, the Customizer, a classic theme's Widgets, Menus, Header and Background); the tests take the same links off PHP's pages, and the admin look plugin off the pages recorded since
+- The dashboard's At a Glance names the active theme; installing a theme package from the command line says themes cannot be installed yet
 
 ## 2026-12-11: Operator test fixes
 

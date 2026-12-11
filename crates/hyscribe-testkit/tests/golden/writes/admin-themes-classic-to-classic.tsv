@@ -1,0 +1,17 @@
+# The rows PHP WordPress writes for the action admin-themes-classic-to-classic (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 19:11:49 to 2026-12-10 19:11:49 UTC.
+# %wp_options:1% is 332.
+# %wp_options:2% is 333.
+# %wp_options:3% is 334.
+# %wp_options:4% is 335.
+# %wp_options:5% is 337.
+wp_options	current_theme	~	option_value	HyScribe Theme	HyScribe Theme Two
+wp_options	sidebars_widgets	~	option_value	a:6:{s:19:"wp_inactive_widgets";a:1:{i:0;s:6:"text-2";}s:9:"sidebar-1";a:1:{i:0;s:7:"block-2";}s:15:"primary-sidebar";a:1:{i:0;s:7:"block-3";}s:8:"left-bar";a:1:{i:0;s:7:"block-4";}s:6:"header";a:1:{i:0;s:7:"block-5";}s:13:"array_version";i:3;}	a:5:{s:19:"wp_inactive_widgets";a:5:{i:0;s:6:"text-3";i:1;s:7:"block-6";i:2;s:6:"text-2";i:3;s:7:"block-2";i:4;s:7:"block-3";}s:11:"left-column";a:1:{i:0;s:7:"block-4";}s:11:"footer-area";a:0:{}s:3:"top";a:1:{i:0;s:7:"block-5";}s:13:"array_version";i:3;}
+wp_options	stylesheet	~	option_value	hyscribe-theme	hyscribe-theme-two
+wp_options	template	~	option_value	hyscribe-theme	hyscribe-theme-two
+wp_options	theme_mods_hyscribe-theme	~	autoload	on	off
+wp_options	theme_mods_hyscribe-theme	~	option_value	a:2:{i:0;b:0;s:18:"nav_menu_locations";a:5:{s:7:"primary";i:2;s:6:"menu-2";i:3;s:10:"header-top";i:4;s:6:"social";i:0;s:6:"footer";i:5;}}	a:3:{i:0;b:0;s:18:"nav_menu_locations";a:5:{s:7:"primary";i:2;s:6:"menu-2";i:3;s:10:"header-top";i:4;s:6:"social";i:0;s:6:"footer";i:5;}s:16:"sidebars_widgets";a:2:{s:4:"time";i:%unix%;s:4:"data";a:5:{s:19:"wp_inactive_widgets";a:1:{i:0;s:6:"text-2";}s:9:"sidebar-1";a:1:{i:0;s:7:"block-2";}s:15:"primary-sidebar";a:1:{i:0;s:7:"block-3";}s:8:"left-bar";a:1:{i:0;s:7:"block-4";}s:6:"header";a:1:{i:0;s:7:"block-5";}}}}
+wp_options	theme_mods_hyscribe-theme-two	+	autoload	on
+wp_options	theme_mods_hyscribe-theme-two	+	option_id	%wp_options:5%
+wp_options	theme_mods_hyscribe-theme-two	+	option_name	theme_mods_hyscribe-theme-two
+wp_options	theme_mods_hyscribe-theme-two	+	option_value	a:2:{i:0;b:0;s:18:"nav_menu_locations";a:3:{s:6:"social";i:0;s:9:"main-menu";i:2;s:11:"site-footer";i:3;}}

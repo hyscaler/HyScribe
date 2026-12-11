@@ -116,7 +116,7 @@ async fn publish_post(
         .await?
         .is_none()
     {
-        cron::wp_schedule_single_event(write, (ctx.now, ctx.now), "do_pings", None).await?;
+        cron::wp_schedule_single_event(write, (ctx.now, ctx.now), "do_pings", &none).await?;
     }
     Ok(())
 }
@@ -154,7 +154,8 @@ pub(super) async fn transition(
         let guid = link::permalink(write, ctx, id, &post).await?;
         write.set_post_guid(id, &guid).await?;
     }
-    cron::wp_clear_scheduled_hook(write, "publish_future_post", id).await?;
+    let future = cron::args(Some(id));
+    cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
     let crosses_publish = new != old && (new == "publish") != (old == "publish");
     // _update_term_count_on_transition_post_status().
     if crosses_publish {
@@ -187,9 +188,9 @@ pub(super) async fn transition(
         ("publish", Kind::Page) => fresh_site_is_used(write).await,
         // _future_post_hook().
         ("future", _) => {
-            cron::wp_clear_scheduled_hook(write, "publish_future_post", id).await?;
+            cron::wp_clear_scheduled_hook(write, "publish_future_post", &future).await?;
             let at = date::Dates::read(write, ctx.now).await?.unix(&post.date);
-            cron::wp_schedule_single_event(write, (ctx.now, at), "publish_future_post", Some(id))
+            cron::wp_schedule_single_event(write, (ctx.now, at), "publish_future_post", &future)
                 .await
         }
         _ => Ok(()),

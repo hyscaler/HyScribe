@@ -225,11 +225,13 @@ pub mod options {
     //! `options`.
 
     use super::types::{SdkError, Value as Wire};
-    use super::{live, value};
+    use super::{failing, live, value, with};
 
+    /// Also in `init`, as the host answers it there.
     pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
-        live("options.get", |state| {
-            state.options.get(name).map(crate::Value::__to_wit)
+        with(|state| {
+            failing(state, "options.get")?;
+            Ok(state.options.get(name).map(crate::Value::__to_wit))
         })
     }
 

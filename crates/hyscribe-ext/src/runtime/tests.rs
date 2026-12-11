@@ -550,3 +550,58 @@ fn runs_a_renamed_port_for_its_plugin_file() {
     assert!(runtime.request(&listed, None, site()).0.is_none());
     assert!(runtime.upgrades(&listed).0.is_empty());
 }
+
+/// The post types the request's first extension registered.
+fn types(request: &Request) -> Vec<String> {
+    let types = request.0.extensions.list[0].post_types().iter();
+    types.map(|(name, _)| name.clone()).collect()
+}
+
+/// An extension whose `init` read an option loads again once the option
+/// changes, its fault record going on; one disabled since stays loaded.
+#[test]
+fn an_option_init_read_loads_it_again_when_it_changes() {
+    let (_dir, _, runtime) = installed();
+    approve(&runtime);
+    let site = TestSite::new();
+    let on: Arc<dyn Site> = site.clone();
+    let active = files(&[FILE]);
+    let first = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert!(!types(&first).contains(&"ext_stored".to_string()));
+    let again = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_eq!(set_of(&first), set_of(&again));
+    let fault = faults::Counted {
+        at: 1,
+        kind: faults::Kind::Trap,
+        hook: "ext_trap".into(),
+    };
+    first.0.extensions.list[0].count(fault);
+    let counted = first.0.extensions.list[0].record();
+    site.update_option("ext_types", text("ext_stored"), None)
+        .unwrap();
+    let stored = runtime.request(&active, None, on.clone()).0.unwrap();
+    assert_ne!(set_of(&first), set_of(&stored));
+    assert!(types(&stored).contains(&"ext_stored".to_string()));
+    assert_eq!(stored.0.extensions.list[0].record(), counted);
+    stored.0.extensions.list[0]
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    site.update_option("ext_types", text("ext_item_named_too_long"), None)
+        .unwrap();
+    let kept = runtime.request(&active, None, on).0.unwrap();
+    assert_eq!(set_of(&stored), set_of(&kept));
+}
+
+/// The cron fires a hook to the approved active extensions that name it
+/// as an action, never a sensitive one they do not.
+#[test]
+fn the_cron_hooks_are_the_active_extensions_actions() {
+    let (_dir, _, runtime) = installed();
+    assert!(!runtime.cron_hooks(&files(&[FILE])).answers("ext_event"));
+    approve(&runtime);
+    let hooks = runtime.cron_hooks(&files(&[FILE, "missing/missing.php"]));
+    assert!(hooks.answers("ext_event"));
+    assert!(!hooks.answers("ext_cron"));
+    assert!(!hooks.answers("wp_version_check"));
+    assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
+}

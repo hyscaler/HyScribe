@@ -3,11 +3,14 @@
 //! WP-Cron over the `cron` option as PHP stores it: the events posts
 //! schedule and clear (`wp_schedule_single_event()`, `wp_schedule_event()`,
 //! `wp_clear_scheduled_hook()` and `wp_next_scheduled()`), and `wp-cron.php`'s
-//! run of a due event of a hook HyScribe runs ([`Job`]): rescheduled when
-//! recurring, unscheduled, and its job done, in one action (ADR 0015).
-//! Events of any other hook stay in the option, untouched, for PHP WordPress.
+//! run of a due event of a hook HyScribe runs ([`Hook`]): rescheduled when
+//! recurring, unscheduled, and its job done or its extensions' callbacks
+//! fired, in one action (ADR 0015, ADR 0017). Events of any other hook stay
+//! in the option, untouched, for PHP WordPress.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 
 use hyscribe_db::Write;
 use hyscribe_phpser::{Key, Value, encode, md5, strnatcasecmp, unserialize};
@@ -79,6 +82,40 @@ impl Job {
     }
 }
 
+/// The hook of a due event HyScribe runs: a core job, or a hook an active
+/// extension answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hook {
+    /// A core job.
+    Core(Job),
+    /// An extension's hook, which its callbacks answer.
+    Extension(String),
+}
+
+impl Hook {
+    /// The hook's name.
+    pub fn name(&self) -> &str {
+        match self {
+            Hook::Core(job) => job.hook(),
+            Hook::Extension(hook) => hook,
+        }
+    }
+}
+
+/// The active extensions, as the cron runs their events.
+pub trait Extensions {
+    /// Whether an active extension answers the events of `hook`.
+    fn answers(&self, hook: &str) -> bool;
+    /// `do_action_ref_array( $hook, $args )` over the extensions' callbacks,
+    /// with no user, their database calls in `write`.
+    fn fire<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        hook: &'a str,
+        args: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
+}
+
 /// A recurrence's name and interval in seconds.
 pub type Schedule = (String, i64);
 
@@ -116,8 +153,8 @@ fn with_core_schedules(mut schedules: Vec<Schedule>) -> Vec<Schedule> {
 pub struct Event {
     /// The Unix time the event is due.
     pub at: i64,
-    /// The work the event's hook does.
-    pub job: Job,
+    /// The event's hook.
+    pub hook: Hook,
     /// The `$args` array the event was scheduled with, PHP-serialized in the option.
     pub args: Value,
     /// The recurrence and interval of a recurring event.
@@ -125,7 +162,7 @@ pub struct Event {
 }
 
 /// An event's arguments: none, or one post ID.
-fn args(post: Option<u64>) -> Value {
+pub(crate) fn args(post: Option<u64>) -> Value {
     let id = post.map(|id| {
         (
             Key::Int(0),
@@ -174,9 +211,8 @@ fn update(entries: &mut Vec<(Key, Value)>, key: Key, f: impl FnOnce(Crons) -> Cr
 
 /// `wp_schedule_single_event()` on `crons` at `now`: nothing for a
 /// duplicate within ten minutes.
-fn add(crons: &mut Crons, (now, at): (i64, i64), hook: &str, post: Option<u64>) {
-    let args = args(post);
-    let key = key(&args);
+fn add(crons: &mut Crons, (now, at): (i64, i64), hook: &str, args: &Value) {
+    let key = key(args);
     let min = if at < now + 600 { 0 } else { at - 600 };
     let max = at.max(now) + 600;
     for (stamp, cron) in crons.iter() {
@@ -191,7 +227,10 @@ fn add(crons: &mut Crons, (now, at): (i64, i64), hook: &str, post: Option<u64>) 
             return;
         }
     }
-    let event = vec![(name("schedule"), Value::Bool(false)), (name("args"), args)];
+    let event = vec![
+        (name("schedule"), Value::Bool(false)),
+        (name("args"), args.clone()),
+    ];
     put(crons, at, hook, key, event);
 }
 
@@ -209,9 +248,9 @@ fn put(crons: &mut Crons, at: i64, hook: &str, key: Key, event: Crons) {
 
 /// `wp_unschedule_event()` on `crons` of the event of `hook` with `key`
 /// at `at`, or at each timestamp that has it (`wp_clear_scheduled_hook()`),
-/// dropping what that leaves empty: whether there was one.
-fn remove(crons: &mut Crons, at: Option<i64>, hook: &str, key: &Key) -> bool {
-    let (mut removed, named) = (false, name(hook));
+/// dropping what that leaves empty: how many there were.
+fn remove(crons: &mut Crons, at: Option<i64>, hook: &str, key: &Key) -> u32 {
+    let (mut removed, named) = (0, name(hook));
     crons.retain_mut(|(stamp, cron)| {
         let Value::Array(hooks) = cron else {
             return true;
@@ -220,7 +259,7 @@ fn remove(crons: &mut Crons, at: Option<i64>, hook: &str, key: &Key) -> bool {
         if at.map_or(!found, |at| *stamp != Key::Int(at)) {
             return true;
         }
-        removed |= found;
+        removed += u32::from(found);
         hooks.retain_mut(|(name, events)| {
             if *name != named {
                 return true;
@@ -278,16 +317,20 @@ fn next_scheduled(crons: &Crons, hook: &str, args: &Value) -> Option<i64> {
     next.filter(|&at| at != 0)
 }
 
-/// `wp_schedule_single_event( $at, $hook, $args )` at `now`.
-pub(crate) async fn wp_schedule_single_event(
+/// `wp_schedule_single_event( $at, $hook, $args )` at `now`, `args` an
+/// array: nothing for a timestamp below 1.
+pub async fn wp_schedule_single_event(
     write: &mut Write<'_>,
-    times: (i64, i64),
+    (now, at): (i64, i64),
     hook: &str,
-    post: Option<u64>,
+    args: &Value,
 ) -> Result<()> {
+    if at <= 0 {
+        return Ok(());
+    }
     let mut crons = _get_cron_array(write).await?;
     // A duplicate leaves the option as it is, which writes nothing.
-    add(&mut crons, times, hook, post);
+    add(&mut crons, (now, at), hook, args);
     _set_cron_array(write, crons).await.map(drop)
 }
 
@@ -382,17 +425,19 @@ pub async fn wp_unschedule_event(
     _set_cron_array(write, crons).await
 }
 
-/// `wp_clear_scheduled_hook( $hook, array( $post ) )`.
-pub(crate) async fn wp_clear_scheduled_hook(
+/// `wp_clear_scheduled_hook( $hook, $args )`, `args` an array: the events
+/// removed.
+pub async fn wp_clear_scheduled_hook(
     write: &mut Write<'_>,
     hook: &str,
-    post: u64,
-) -> Result<()> {
+    args: &Value,
+) -> Result<u32> {
     let mut crons = _get_cron_array(write).await?;
-    if remove(&mut crons, None, hook, &key(&args(Some(post)))) {
+    let removed = remove(&mut crons, None, hook, &key(args));
+    if removed > 0 {
         _set_cron_array(write, crons).await?;
     }
-    Ok(())
+    Ok(removed)
 }
 
 /// `wp_reschedule_event()` of a recurring `event` at `now`: again at the
@@ -404,14 +449,19 @@ fn reschedule(crons: &mut Crons, now: i64, event: &Event) {
     // An event not yet due moves a whole interval on from now.
     let behind = (now - event.at).max(0);
     let at = now + interval - behind % interval;
-    let hook = event.job.hook();
+    let hook = event.hook.name();
     put_recurring(crons, at, hook, event.args.clone(), (recurrence, *interval));
 }
 
 /// `wp_get_ready_cron_jobs()` at `now` as `wp-cron.php` goes through them:
-/// the due events of the hooks HyScribe runs, in PHP's order. An event of
-/// a recurrence a plugin adds, or with no arguments array, is left for PHP.
-pub async fn wp_get_ready_cron_jobs(write: &mut Write<'_>, now: i64) -> Result<Vec<Event>> {
+/// the due events of the hooks HyScribe runs, core's and those `extensions`
+/// answer, in PHP's order. An event of a recurrence a plugin adds, or with
+/// no arguments array, is left for PHP.
+pub async fn wp_get_ready_cron_jobs(
+    write: &mut Write<'_>,
+    now: i64,
+    extensions: Option<&dyn Extensions>,
+) -> Result<Vec<Event>> {
     let schedules = wp_get_schedules();
     let mut due = Vec::new();
     for (stamp, hooks) in _get_cron_array(write).await? {
@@ -421,7 +471,9 @@ pub async fn wp_get_ready_cron_jobs(write: &mut Write<'_>, now: i64) -> Result<V
             break;
         }
         for (hook, events) in hooks.as_array().unwrap_or_default() {
-            let Some(job) = Job::of(hook) else { continue };
+            let Some(hook) = runs(hook, extensions) else {
+                continue;
+            };
             for (_, event) in events.as_array().unwrap_or_default() {
                 let recurrence = match event.get_str("schedule").filter(|s| !s.is_empty()) {
                     Some(schedule) => {
@@ -441,7 +493,7 @@ pub async fn wp_get_ready_cron_jobs(write: &mut Write<'_>, now: i64) -> Result<V
                     let args = args.clone();
                     due.push(Event {
                         at,
-                        job,
+                        hook: hook.clone(),
                         args,
                         recurrence,
                     });
@@ -452,26 +504,45 @@ pub async fn wp_get_ready_cron_jobs(write: &mut Write<'_>, now: i64) -> Result<V
     Ok(due)
 }
 
+/// The hook HyScribe runs of a stored hook name: core's job, else an
+/// extension's that `extensions` answers.
+fn runs(hook: &Key, extensions: Option<&dyn Extensions>) -> Option<Hook> {
+    if let Some(job) = Job::of(hook) {
+        return Some(Hook::Core(job));
+    }
+    let name = String::from_utf8(hook.to_php_string()).ok()?;
+    let answered = extensions.is_some_and(|extensions| extensions.answers(&name));
+    answered.then_some(Hook::Extension(name))
+}
+
 /// `wp-cron.php`'s run of `event` at `ctx.now`, with no user: rescheduled
-/// when recurring, unscheduled, then its job, all in the one action, so
-/// a job that fails leaves its event as it was. `uploads` is the uploads
-/// folder, which holds the personal data exports.
+/// when recurring, unscheduled, then its job or `extensions`' callbacks,
+/// all in the one action, so a job that fails leaves its event as it was.
+/// `uploads` is the uploads folder, which holds the personal data exports.
 pub async fn run(
     write: &mut Write<'_>,
-    ctx: &Context,
-    uploads: &Path,
+    (ctx, uploads): (&Context, &Path),
     event: &Event,
+    extensions: Option<&dyn Extensions>,
 ) -> Result<()> {
     let mut crons = _get_cron_array(write).await?;
     reschedule(&mut crons, ctx.now, event);
-    remove(
-        &mut crons,
-        Some(event.at),
-        event.job.hook(),
-        &key(&event.args),
-    );
+    let hook = event.hook.name();
+    remove(&mut crons, Some(event.at), hook, &key(&event.args));
     _set_cron_array(write, crons).await?;
-    match event.job {
+    let job = match &event.hook {
+        Hook::Core(job) => *job,
+        Hook::Extension(hook) => {
+            // do_action_ref_array() passes the arguments' values in order.
+            let args = event.args.as_array().unwrap_or_default();
+            let args = args.iter().map(|(_, arg)| arg.clone()).collect();
+            return match extensions {
+                Some(extensions) => extensions.fire(write, hook, args).await,
+                None => Ok(()),
+            };
+        }
+    };
+    match job {
         Job::PublishFuturePost => {
             // do_action_ref_array() passes the arguments' values in order.
             let first = event.args.as_array().and_then(<[_]>::first);

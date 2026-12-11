@@ -68,10 +68,7 @@ impl Plugin for Demo {
         hooks::on_filter("demo_gone", Cb::Append, 10, 1).map_err(why)?;
         assert!(hooks::remove("demo_gone", Cb::Append, 10));
         assert!(!hooks::remove("demo_gone", Cb::Append, 10));
-        assert_eq!(
-            options::get("x"),
-            Err(SdkError::Failed("runs in a request, not in init".into()))
-        );
+        assert_eq!(options::get("x"), Ok(None));
         theme::templates(&[
             file("index.php"),
             file("header.php"),
@@ -999,10 +996,7 @@ fn a_theme_sets_itself_up() {
 fn the_lifecycle_and_the_wire() {
     let host: Host<Demo> = Host::default();
     host.state(|state| state.registering = true);
-    assert_eq!(
-        options::get("x"),
-        Err(SdkError::Failed("runs in a request, not in init".into()))
-    );
+    assert_eq!(options::get("x"), Ok(None));
     host.state(|state| state.registering = false);
     assert_eq!(host.activate(), Ok(()));
     assert_eq!(options::get("demo_active"), Ok(Some(Value::Bool(true))));

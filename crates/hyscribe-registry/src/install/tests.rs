@@ -70,8 +70,7 @@ const NEWER: Release = Release {
     ..release("0.3.0")
 };
 
-const ASKS: &str =
-    "Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_title";
+const ASKS: &str = "Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_ran, ext_title, ext_types";
 
 #[tokio::test]
 async fn installs_the_newest_version_that_fits() {

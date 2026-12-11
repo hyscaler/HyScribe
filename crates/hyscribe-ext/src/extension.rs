@@ -20,7 +20,7 @@ use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
 use crate::value::{Lifted, Lowered};
-use crate::{Fault, Grants, Host, Limits, ObjectKind};
+use crate::{Fault, Grants, Host, Limits, ObjectKind, Site};
 
 /// What a component's SDK names start with.
 const SDK: &str = "hyscribe:sdk/";
@@ -266,7 +266,7 @@ pub(crate) struct Prepared {
     pre: InstancePre<State>,
     init: ComponentExportIndex,
     exports: Exports,
-    record: Record,
+    pub(crate) record: Record,
 }
 
 /// A loaded extension.
@@ -279,6 +279,8 @@ pub struct Extension {
     pre: InstancePre<State>,
     pub(crate) exports: Exports,
     pub(crate) registered: Registrations,
+    /// The options its `init` read and what each was.
+    pub(crate) init_reads: Vec<(String, Option<Value>)>,
     /// The fault record, under the extension's lock.
     record: Mutex<Record>,
     pub(crate) disabled: AtomicBool,
@@ -288,7 +290,7 @@ impl Host {
     /// Loads an extension that is neither disabled nor revoked (fault record, `origin.txt`):
     /// checks its grants, links it against the SDK only and runs its `init` once.
     pub fn load(&self, package: Package<'_>) -> Result<Extension, Fault> {
-        self.prepare(package)?.start()
+        self.prepare(package)?.start(None)
     }
 
     /// The checks, the compilation and the linking of [`Host::load`].
@@ -376,8 +378,9 @@ impl Prepared {
         self.clock.wall()
     }
 
-    /// Runs `init` once in an instance of its own: the loaded extension.
-    pub(crate) fn start(&self) -> Result<Extension, Fault> {
+    /// Runs `init` once in an instance of its own, its option reads from
+    /// `site`, none without one: the loaded extension.
+    pub(crate) fn start(&self, site: Option<&Arc<dyn Site>>) -> Result<Extension, Fault> {
         let (exports, init) = (self.exports.clone(), &self.init);
         let mut store = State::store(
             &self.engine,
@@ -386,6 +389,7 @@ impl Prepared {
             self.limits.memory(),
             &self.clock,
         );
+        store.data_mut().init_site = site.cloned();
         begin(&mut store, bounded(self.limits.call()));
         let answer = self
             .pre
@@ -425,6 +429,7 @@ impl Prepared {
             Ok((Err(why),)) => return Err(Fault::Refused(why)),
             Err(e) => return Err(classify(&e, store.data()).1),
         }
+        let state = store.into_data();
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
@@ -433,7 +438,8 @@ impl Prepared {
             folder: self.folder.clone(),
             pre: self.pre.clone(),
             exports,
-            registered: store.into_data().registered,
+            registered: state.registered,
+            init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
             disabled: AtomicBool::new(false),
         })

@@ -4,7 +4,9 @@
 //! commits its lock and its events as PHP's `wp-cron.php` does.
 
 use super::*;
-use crate::cron::{Event, args, wp_next_scheduled, wp_schedule_event, wp_schedule_single_event};
+use crate::cron::{
+    Event, Hook, Job, args, wp_next_scheduled, wp_schedule_event, wp_schedule_single_event,
+};
 use crate::tests::SAVES;
 use hyscribe_config::{Database, Mode};
 use hyscribe_db::{Write, Writer};
@@ -67,7 +69,7 @@ async fn next(writer: &Writer, hook: &str) -> Option<i64> {
 async fn at(writer: &Writer, time: f64, uploads: &Path) -> Ran {
     wp_cron(
         &|| begun(writer.begin()),
-        (Constants::default(), uploads),
+        (Constants::default(), uploads, None),
         &|| time,
         &mut Vec::new(),
     )
@@ -77,12 +79,20 @@ async fn at(writer: &Writer, time: f64, uploads: &Path) -> Ran {
 
 /// The hooks a run went through, with whether each worked, and whether
 /// the lock was stolen.
-fn done(ran: Ran) -> (Vec<(&'static str, bool)>, bool) {
+fn done(ran: Ran) -> (Vec<(String, bool)>, bool) {
     let Ran::Done { events, stolen } = ran else {
         panic!("{ran:?}");
     };
-    let events = events.iter().map(|(job, r)| (job.hook(), r.is_ok()));
+    let events = events
+        .iter()
+        .map(|(hook, r)| (hook.name().into(), r.is_ok()));
     (events.collect(), stolen)
+}
+
+/// `hooks` as [`done`] lists them.
+fn named(hooks: &[(&str, bool)]) -> Vec<(String, bool)> {
+    let named = hooks.iter().map(|(hook, ok)| ((*hook).to_string(), *ok));
+    named.collect()
 }
 
 #[test]
@@ -141,10 +151,10 @@ async fn a_lock_php_holds_waits_and_a_stale_one_is_taken() {
     // Sixty seconds old: HyScribe's two due hooks run, PHP's stay.
     let time = PHP_TIME + 60.0;
     let ran = at(&writer, time, &uploads).await;
-    let hooks = vec![
+    let hooks = named(&[
         ("wp_privacy_delete_old_export_files", true),
         ("wp_privacy_personal_data_cleanup_requests", true),
-    ];
+    ]);
     assert_eq!(done(ran), (hooks, false));
     assert_eq!(option(&writer, "_transient_doing_cron").await, None);
     let now = time.floor() as i64;
@@ -222,7 +232,10 @@ async fn a_run_stops_when_its_lock_is_taken() {
     })
     .await;
     let ran = at(&writer, PHP_TIME + 60.0, &uploads).await;
-    assert_eq!(done(ran), (vec![("delete_expired_transients", true)], true));
+    assert_eq!(
+        done(ran),
+        (named(&[("delete_expired_transients", true)]), true)
+    );
     assert_eq!(option(&writer, "_transient_doing_cron").await, None);
     // The events after it were left.
     assert_eq!(
@@ -244,14 +257,14 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
     let now = FIRST + 100;
     act(&writer, async |w| {
         for (post, at) in [(1, FIRST - 2), (2, FIRST - 1)] {
-            wp_schedule_single_event(w, (now, at), "publish_future_post", Some(post))
+            wp_schedule_single_event(w, (now, at), "publish_future_post", &args(Some(post)))
                 .await
                 .unwrap();
         }
     })
     .await;
     let mut failed = Vec::new();
-    let settings = (Constants::default(), uploads.as_path());
+    let settings = (Constants::default(), uploads.as_path(), None);
     let clock = || now as f64;
     let ran = wp_cron(&|| begun(writer.begin()), settings, &clock, &mut failed)
         .await
@@ -262,10 +275,13 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
     assert!(!stolen);
     assert!(matches!(
         events[0],
-        (Job::PublishFuturePost, Err(crate::Error::Unported(_)))
+        (
+            Hook::Core(Job::PublishFuturePost),
+            Err(crate::Error::Unported(_))
+        )
     ));
     // The second post's event waits with the hook; the others ran.
-    let hooks: Vec<_> = events.iter().map(|(job, _)| job.hook()).collect();
+    let hooks: Vec<_> = events.iter().map(|(hook, _)| hook.name()).collect();
     assert_eq!(
         hooks,
         [
@@ -274,9 +290,9 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
             "wp_privacy_personal_data_cleanup_requests"
         ]
     );
-    assert_eq!(failed, [Job::PublishFuturePost]);
+    assert_eq!(failed, [Hook::Core(Job::PublishFuturePost)]);
     let mut write = writer.begin().await.unwrap();
-    let left = crate::cron::wp_get_ready_cron_jobs(&mut write, now)
+    let left = crate::cron::wp_get_ready_cron_jobs(&mut write, now, None)
         .await
         .unwrap();
     let posts: Vec<_> = left.iter().map(|e: &Event| e.args.clone()).collect();
@@ -311,7 +327,7 @@ async fn a_lock_taken_at_the_end_is_left() {
             writer.begin().await
         })
     };
-    let settings = (Constants::default(), uploads.as_path());
+    let settings = (Constants::default(), uploads.as_path(), None);
     let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
     assert!(!done(ran.unwrap()).1);
     assert_eq!(count.get(), 7);
@@ -357,7 +373,7 @@ async fn database_errors_stop_a_run() {
                     }
                 })
             };
-            let settings = (Constants::default(), uploads.as_path());
+            let settings = (Constants::default(), uploads.as_path(), None);
             let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
             started = count.get();
             if let Err(err) = ran {

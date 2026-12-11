@@ -14,7 +14,9 @@ use std::time::Duration;
 use crate::extension::Prepared;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
-use crate::{Extension, Extensions, Fault, Host, Package, Report, Request, Site, manifest, origin};
+use crate::{
+    Extension, Extensions, Fault, Grants, Host, Package, Report, Request, Site, manifest, origin,
+};
 
 /// The files an extension loads from; a change to any is a new version.
 const FILES: [&str; 4] = [manifest::FILE, APPROVED, COMPONENT, origin::FILE];
@@ -46,7 +48,9 @@ const LONGEST: Duration = Duration::from_secs(30);
 
 /// What is kept of an installed version.
 enum Kept {
-    Loaded(Loaded),
+    /// Loaded, with its compiled package where its `init` read options,
+    /// which loads it again once one of them changes.
+    Loaded(Loaded, Option<Box<Prepared>>),
     /// Compiled, its `init` stalled: tried again from `from` on the host's
     /// wall clock, after a wait of `wait`. In memory only.
     Stalled {
@@ -126,6 +130,27 @@ pub struct Upgrade {
     pub previous: String,
 }
 
+/// Whether `extension`, whose `init` read options, stands as loaded on
+/// `site`: disabled since, or each option it read as it was.
+fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
+    let read = |(name, value): &(String, Option<hyscribe_phpser::Value>)| {
+        site.get_option(name).as_ref() == Ok(value)
+    };
+    extension.disabled() || extension.init_reads.iter().all(read)
+}
+
+/// The hooks the cron fires to the active extensions: those their grants
+/// name as actions (ADR 0017).
+#[derive(Debug, Default)]
+pub struct CronHooks(Vec<Grants>);
+
+impl CronHooks {
+    /// Whether an active extension answers the events of `hook`.
+    pub fn answers(&self, hook: &str) -> bool {
+        self.0.iter().any(|grants| grants.cron(hook).is_ok())
+    }
+}
+
 /// A report of what loading the extension `id` met.
 fn loading(id: &str, fault: Fault) -> Report {
     Report {
@@ -189,19 +214,23 @@ impl Runtime {
     /// The extension `key` names (a plugin file, or a theme's stylesheet
     /// and template with a `:`), reported as `id`, whose files stand at
     /// `now` and which `find` finds, as approved, loaded anew when its
-    /// files changed, which are all a request reads while they do not; the
-    /// second value is a fault met anew. A stalled `init` alone runs again, the compiled
+    /// files changed, or an option its `init` read on `site` did, which
+    /// are all a request reads while they do not; the second value is a
+    /// fault met anew. A stalled `init` alone runs again, the compiled
     /// package kept, after a wait that doubles: no load for a busy machine.
     fn active(
         &self,
         cache: &mut Cache,
         (key, id): (&str, &str),
-        now: Option<Version>,
+        (now, site): (Option<Version>, &Arc<dyn Site>),
         find: &dyn Fn() -> Option<Installed>,
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let cached = cache.loaded.get(key);
         match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
-            Some((_, Kept::Loaded(loaded))) => return (loaded.clone().and_then(Result::ok), None),
+            Some((_, Kept::Loaded(Some(Ok(loaded)), Some(_)))) if !fresh(loaded, site) => {}
+            Some((_, Kept::Loaded(loaded, _))) => {
+                return (loaded.clone().and_then(Result::ok), None);
+            }
             Some((_, Kept::Stalled { prepared, from, .. })) if prepared.wall() < *from => {
                 return (None, None);
             }
@@ -210,6 +239,13 @@ impl Runtime {
         let (prepared, wait) = match cache.loaded.remove(key) {
             Some((seen, Kept::Stalled { prepared, wait, .. })) if now.as_ref() == Some(&seen) => {
                 (Some(Ok(prepared)), LONGEST.min(wait * 2))
+            }
+            // An option its `init` read changed: its record goes on.
+            Some((seen, Kept::Loaded(Some(Ok(loaded)), Some(mut prepared))))
+                if now.as_ref() == Some(&seen) =>
+            {
+                prepared.record = loaded.record();
+                (Some(Ok(prepared)), WAIT)
             }
             _ => {
                 let prepared = find().and_then(|found| {
@@ -223,19 +259,23 @@ impl Runtime {
             }
         };
         let kept = match prepared {
-            None => Kept::Loaded(None),
-            Some(Err(fault)) => Kept::Loaded(Some(Err(fault))),
-            Some(Ok(prepared)) => match prepared.start() {
+            None => Kept::Loaded(None, None),
+            Some(Err(fault)) => Kept::Loaded(Some(Err(fault)), None),
+            Some(Ok(prepared)) => match prepared.start(Some(site)) {
                 Err(Fault::Stalled) => Kept::Stalled {
                     from: prepared.wall() + wait,
                     prepared,
                     wait,
                 },
-                started => Kept::Loaded(Some(started.map(Arc::new))),
+                Ok(started) => {
+                    let again = (!started.init_reads.is_empty()).then_some(prepared);
+                    Kept::Loaded(Some(Ok(Arc::new(started))), again)
+                }
+                Err(fault) => Kept::Loaded(Some(Err(fault)), None),
             },
         };
         let (extension, fault) = match &kept {
-            Kept::Loaded(loaded) => (
+            Kept::Loaded(loaded, _) => (
                 loaded.clone().and_then(Result::ok),
                 loaded.clone().and_then(Result::err),
             ),
@@ -260,14 +300,19 @@ impl Runtime {
 
     /// The plugin standing in for `file`: its folder's files are its
     /// version, or the plugins folder's while none claims it.
-    fn plugin(&self, cache: &mut Cache, file: &str) -> (Option<Arc<Extension>>, Option<Report>) {
+    fn plugin(
+        &self,
+        cache: &mut Cache,
+        file: &str,
+        site: &Arc<dyn Site>,
+    ) -> (Option<Arc<Extension>>, Option<Report>) {
         let (id, unclaimed) = self.claimed(file);
         let now = id
             .as_ref()
             .map_or(unclaimed, |id| version(&self.plugins.join(id)));
         let find = || installed::find(&self.plugins, file);
         let named = (file, id.as_deref().unwrap_or(file));
-        self.active(cache, named, Some(now), &find)
+        self.active(cache, named, (Some(now), site), &find)
     }
 
     /// The active theme's component, with its parent installed beside it
@@ -276,6 +321,7 @@ impl Runtime {
         &self,
         cache: &mut Cache,
         theme: Active<'_>,
+        site: &Arc<dyn Site>,
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let (stylesheet, template) = (theme.stylesheet, theme.template);
         let now = manifest::slug(stylesheet).then(|| {
@@ -286,20 +332,25 @@ impl Runtime {
         });
         let find = || installed::theme(&self.themes, stylesheet, template);
         let key = format!("{stylesheet}:{template}");
-        self.active(cache, (&key, stylesheet), now, &find)
+        self.active(cache, (&key, stylesheet), (now, site), &find)
     }
 
     /// The extensions active in a request, the plugin files `files` names
     /// (as `active_plugins` lists them) in their order, then the theme,
-    /// each installed, approved and loading; with what failed to load since
-    /// it last changed, for the log.
-    fn set(&self, files: &[String], theme: Option<Active<'_>>) -> (Arc<Extensions>, Vec<Report>) {
+    /// each installed, approved and loading on `site`; with what failed to
+    /// load since it last changed, for the log.
+    fn set(
+        &self,
+        files: &[String],
+        theme: Option<Active<'_>>,
+        site: &Arc<dyn Site>,
+    ) -> (Arc<Extensions>, Vec<Report>) {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let mut reports = Vec::new();
         let mut list = Vec::new();
-        let plugins = files.iter().map(|file| self.plugin(&mut cache, file));
+        let plugins = files.iter().map(|file| self.plugin(&mut cache, file, site));
         let all: Vec<_> = plugins.collect();
-        let theme = theme.map(|theme| self.theme(&mut cache, theme));
+        let theme = theme.map(|theme| self.theme(&mut cache, theme, site));
         for (extension, report) in all.into_iter().chain(theme) {
             list.extend(extension);
             reports.extend(report);
@@ -327,7 +378,7 @@ impl Runtime {
         theme: Option<Active<'_>>,
         site: Arc<dyn Site>,
     ) -> (Option<Request>, Vec<Report>) {
-        let (set, reports) = self.set(files, theme);
+        let (set, reports) = self.set(files, theme, &site);
         // An extension in the set was loaded, so the host was made.
         let host = self.host.get().and_then(|host| host.as_ref().ok());
         let host = host.filter(|_| !set.list.is_empty());
@@ -343,7 +394,7 @@ impl Runtime {
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        let (set, _) = self.set(files, None);
+        let (set, _) = self.set(files, None, &site);
         self.with(set.list.clone(), installed, site)
     }
 
@@ -365,9 +416,18 @@ impl Runtime {
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
         let (prepared, host) = self.prepare(installed, installed.manifest.clone())?;
-        list.push(Arc::new(prepared.start()?));
+        list.push(Arc::new(prepared.start(Some(&site))?));
         let set = Arc::new(Extensions::new(list));
         Ok(Request::new(host, &set, site))
+    }
+
+    /// The cron hooks of the approved extensions of `files`.
+    pub fn cron_hooks(&self, files: &[String]) -> CronHooks {
+        let found = files
+            .iter()
+            .filter_map(|file| installed::find(&self.plugins, file));
+        let approved = found.filter_map(|found| installed::approval(&found));
+        CronHooks(approved.map(|manifest| manifest.grants).collect())
     }
 
     /// The approved extensions of `files` (SDK 0.7 or later) whose

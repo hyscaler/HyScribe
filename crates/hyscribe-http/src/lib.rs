@@ -52,7 +52,7 @@ mod attachment_page;
 mod canonical;
 mod comment_post;
 mod extensions;
-pub use extensions::uninstall;
+pub use extensions::{Cron, cron_extensions, uninstall};
 mod feed;
 mod files;
 mod front;
@@ -220,6 +220,24 @@ type ClassicStyled = (
 /// The address a connection comes from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Peer(pub(crate) std::net::IpAddr);
+
+/// Keys and salts as `wp_salt()` reads the constants.
+fn constants_of<'a>(
+    salts: &'a [(&'static str, hyscribe_config::Secret)],
+) -> Vec<(&'static str, &'a [u8])> {
+    let salts = salts.iter();
+    salts
+        .map(|(name, secret)| (*name, secret.expose().as_bytes()))
+        .collect()
+}
+
+/// The configured `SECRET_KEY` of `salts` where `wp_salt()` takes it.
+pub fn secret_key(
+    salts: &[(&'static str, hyscribe_config::Secret)],
+) -> Option<hyscribe_config::Secret> {
+    let key = hyscribe_auth::secret_key(&constants_of(salts))?;
+    Some(hyscribe_config::Secret::new(String::from_utf8_lossy(key)))
+}
 
 /// An installation before [`Site::with_install`]: `.env`'s defaults.
 pub(crate) fn unconfigured() -> Arc<Install> {
@@ -602,16 +620,12 @@ impl Site {
 
     /// The configured keys and salts, as `wp_salt()` reads the constants.
     fn salt_constants(&self) -> Vec<(&str, &[u8])> {
-        let salts = self.salts.iter();
-        salts
-            .map(|(name, secret)| (*name, secret.expose().as_bytes()))
-            .collect()
+        constants_of(&self.salts)
     }
 
     /// The configured `SECRET_KEY` where `wp_salt()` takes it.
     fn secret_key(&self) -> Option<hyscribe_config::Secret> {
-        let key = hyscribe_auth::secret_key(&self.salt_constants())?;
-        Some(hyscribe_config::Secret::new(String::from_utf8_lossy(key)))
+        secret_key(&self.salts)
     }
 
     /// The permalink options.

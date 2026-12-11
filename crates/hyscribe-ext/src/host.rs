@@ -159,6 +159,10 @@ pub(crate) struct State {
     pub(crate) queried: bool,
     /// Stopped at a wall time ceiling with time of its own left.
     stalled: bool,
+    /// The site `init` reads options from, if any.
+    pub(crate) init_site: Option<Arc<dyn Site>>,
+    /// The options `init` read and what each was.
+    pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
 }
 
 impl State {
@@ -190,6 +194,8 @@ impl State {
             answers: (DEFAULT.db_rows(), DEFAULT.db_bytes()),
             queried: false,
             stalled: false,
+            init_site: None,
+            init_reads: Vec::new(),
         };
         let mut store = Store::new(engine, state);
         store.limiter(|state| state);

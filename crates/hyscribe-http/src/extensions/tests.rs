@@ -871,6 +871,59 @@ async fn a_panic_on_the_extensions_thread_is_the_action_s() {
         .await;
 }
 
+/// A panic making the request is the action's too.
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "making the request")]
+async fn a_panic_making_the_request_is_the_action_s() {
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let make =
+        |_: Arc<dyn hyscribe_ext::Site>| -> Result<Request, ()> { panic!("making the request") };
+    let _ = Acted::new(&mut write, make, posting()).await;
+}
+
+/// The cron's extensions stop at a failed read; an event of an extension
+/// that does not load runs nothing and counts as run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_of_an_extension_that_does_not_load_runs_nothing() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let found = installed::find(dir.path(), FILE).unwrap();
+    installed::approve(&found).unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let given = || (hyscribe_config::Constants::default(), None);
+    for budget in 0..2 {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(budget);
+        let failed = cron_extensions(&mut write, runtime.clone(), given()).await;
+        assert!(failed.is_err(), "{budget}");
+    }
+    let mut write = writer.begin().await.unwrap();
+    let active = listed(&[text(FILE)]);
+    update_option(&mut write, "active_plugins", &active, None)
+        .await
+        .unwrap();
+    // `init` refuses the post type this option names.
+    let stored = text("ext_item_named_too_long");
+    update_option(&mut write, "ext_types", &stored, None)
+        .await
+        .unwrap();
+    let cron = cron_extensions(&mut write, runtime, given()).await.unwrap();
+    assert!(cron.answers("ext_event"));
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(write.option_value("ext_ran").await.unwrap(), None);
+}
+
 /// `is_admin()` is true for hs-admin's requests and wp-admin's PHP files,
 /// not for the front end or wp-admin's static files.
 #[test]

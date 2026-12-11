@@ -558,10 +558,11 @@ fn types(request: &Request) -> Vec<String> {
 }
 
 /// An extension whose `init` read an option loads again once the option
-/// changes, its fault record going on; one disabled since stays loaded.
+/// changes, its fault record going on from memory, not from its file; one
+/// disabled since stays loaded.
 #[test]
 fn an_option_init_read_loads_it_again_when_it_changes() {
-    let (_dir, _, runtime) = installed();
+    let (_dir, folder, runtime) = installed();
     approve(&runtime);
     let site = TestSite::new();
     let on: Arc<dyn Site> = site.clone();
@@ -577,6 +578,7 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
     };
     first.0.extensions.list[0].count(fault);
     let counted = first.0.extensions.list[0].record();
+    std::fs::remove_file(folder.join(faults::FILE)).unwrap();
     site.update_option("ext_types", text("ext_stored"), None)
         .unwrap();
     let stored = runtime.request(&active, None, on.clone()).0.unwrap();
@@ -588,8 +590,15 @@ fn an_option_init_read_loads_it_again_when_it_changes() {
         .store(true, std::sync::atomic::Ordering::Relaxed);
     site.update_option("ext_types", text("ext_item_named_too_long"), None)
         .unwrap();
-    let kept = runtime.request(&active, None, on).0.unwrap();
+    let kept = runtime.request(&active, None, on.clone()).0.unwrap();
     assert_eq!(set_of(&stored), set_of(&kept));
+    // Enabled again, it loads anew and its `init` fails on that name, once.
+    kept.0.extensions.list[0]
+        .disabled
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let (failed, reports) = runtime.request(&active, None, on.clone());
+    assert_eq!((failed.is_none(), reports.len()), (true, 1), "{reports:?}");
+    assert!(runtime.request(&active, None, on).1.is_empty());
 }
 
 /// The cron fires a hook to the approved active extensions that name it

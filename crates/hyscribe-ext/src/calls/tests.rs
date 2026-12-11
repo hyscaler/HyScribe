@@ -503,4 +503,13 @@ fn init_reads_granted_options_and_keeps_each_read() {
     let failed = SdkError::Failed("the database went away".into());
     assert_eq!(get_option(state, "o_fail"), Err(failed));
     assert_eq!(state.init_reads, Vec::new());
+    // Past init, from the request's site, while the request lasts.
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    let ended = SdkError::Failed("the request ended".into());
+    assert_eq!(get_option(state, "o_fail"), Err(ended));
+    assert_eq!(state.init_reads, Vec::new());
 }

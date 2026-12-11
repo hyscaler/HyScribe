@@ -1367,7 +1367,7 @@ fn uploads_go_to_their_folder() {
 /// The test extension, built from source as `hyscribe-ext`'s tests build it.
 #[allow(dead_code, reason = "only its component is used here")]
 #[path = "../../hyscribe-ext/tests/guest/mod.rs"]
-mod guest;
+pub(crate) mod guest;
 
 /// `plugin install` unpacks a local package into `plugins/`, and refuses
 /// root, a file it cannot read and a package it does not take.

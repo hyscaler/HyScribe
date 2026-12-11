@@ -156,3 +156,4 @@ themes-activate-tt3	GET	themes.php?action=activate&stylesheet=twentytwentythree	
 themes-activate-kid	GET	themes.php?action=activate&stylesheet=hyscribe-fixture-child	-	switch-theme_hyscribe-fixture-child	_wpnonce	->
 themes-activate-active	GET	themes.php?action=activate&stylesheet=twentytwentyfive	-	switch-theme_twentytwentyfive	_wpnonce	->
 themes-activate-missing	GET	themes.php?action=activate&stylesheet=nope	-	switch-theme_nope	_wpnonce
+ajax-rest-nonce	GET	admin-ajax.php?action=rest-nonce	-	wp_rest	_ajax_nonce

@@ -2108,6 +2108,11 @@ fn ajax_answer(
                 Ok(()) if action == b"wp-compression-test" => {
                     return compression::test(&admin, &asked, asking.headers);
                 }
+                // `wp_ajax_rest_nonce()`: `exit( wp_create_nonce( 'wp_rest' ) )`.
+                Ok(()) if action == b"rest-nonce" => {
+                    let nonce = PageSite::nonce(&admin, "wp_rest").into_bytes();
+                    return ajax_text(StatusCode::OK, HTML, nonce);
+                }
                 Ok(()) if action == b"destroy-sessions" => {
                     let name = |id| {
                         PostsSite::userdata(&admin, id)

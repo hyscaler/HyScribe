@@ -403,42 +403,68 @@ fn folder_mode(_: &Path, _: &std::fs::File) -> std::io::Result<()> {
 }
 
 /// `wp_upload_dir()`'s folder for `subdir`, made if missing: `None` when
-/// it cannot be made or leads outside `base`.
+/// it cannot be made or leads outside `base`. As `wp_mkdir_p()` does, the
+/// folders it makes take the mode of the folder above them, whatever the
+/// umask: they are made with that mode, never wider, then set to it.
 fn folder(base: &Path, subdir: &str) -> Option<PathBuf> {
     let folder = base.join(subdir.trim_start_matches('/'));
     let made: Vec<&Path> = folder
         .ancestors()
         .take_while(|path| !path.is_dir())
         .collect();
-    std::fs::create_dir_all(&folder).ok()?;
+    let mode = made.last().and_then(|top| top.parent()).and_then(mode_of);
+    make(&folder, mode).ok()?;
     match (base.canonicalize(), folder.canonicalize()) {
         (Ok(base), Ok(folder)) if folder.starts_with(&base) => {
-            parent_mode(&made).ok().map(|()| folder)
+            set_modes(&made, mode).ok().map(|()| folder)
         }
         _ => None,
     }
 }
 
-/// `wp_mkdir_p()`'s modes: the folders `made`, nearest first, take the
-/// mode of the folder above the last of them, whatever the umask.
+/// The mode of the folder at `path`, none if it cannot be read.
 #[cfg(unix)]
-fn parent_mode(made: &[&Path]) -> std::io::Result<()> {
+fn mode_of(path: &Path) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
-    let Some(above) = made.last().and_then(|top| top.parent()) else {
-        return Ok(());
-    };
-    let mode = std::fs::metadata(above).map(|meta| meta.permissions().mode() & 0o7777);
+    let metadata = std::fs::metadata(path).ok();
+    metadata.map(|metadata| metadata.permissions().mode() & 0o7777)
+}
+
+/// Makes `folder` and its missing parents with `mode` less the umask
+/// (mkdir's own `0777` without one).
+#[cfg(unix)]
+fn make(folder: &Path, mode: Option<u32>) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(mode.unwrap_or(0o777));
+    builder.create(folder)
+}
+
+/// Sets the folders `made` to `mode` exactly, as `wp_mkdir_p()` chmods them.
+#[cfg(unix)]
+fn set_modes(made: &[&Path], mode: Option<u32>) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     let set = |mode| {
         let to =
             |path: &&Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
         made.iter().try_for_each(to)
     };
-    mode.and_then(set)
+    mode.map_or(Ok(()), set)
 }
 
-/// Windows keeps the parent's permissions.
+/// Windows has no modes: the folders take their parent's permissions.
 #[cfg(not(unix))]
-fn parent_mode(_: &[&Path]) -> std::io::Result<()> {
+fn mode_of(_: &Path) -> Option<u32> {
+    None
+}
+
+#[cfg(not(unix))]
+fn make(folder: &Path, _: Option<u32>) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)
+}
+
+#[cfg(not(unix))]
+fn set_modes(_: &[&Path], _: Option<u32>) -> std::io::Result<()> {
     Ok(())
 }
 

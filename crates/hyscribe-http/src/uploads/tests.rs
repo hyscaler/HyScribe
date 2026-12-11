@@ -151,6 +151,30 @@ fn folders_and_files_take_their_parent_s_mode() {
     assert_eq!((mode(&base), mode(&base.join("2026/12"))), (0o700, 0o2750));
 }
 
+/// New folders are made with the mode of the folder above them, so they
+/// are never wider than it before they are set to it, even with no umask;
+/// what cannot be read, made or set fails.
+#[cfg(unix)]
+#[test]
+fn folders_are_made_no_wider_than_their_parent() {
+    hyscribe_testkit::clear_umask();
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let made = dir.path().join("a/b");
+    make(&made, Some(0o750)).unwrap();
+    assert_eq!((mode(&dir.path().join("a")), mode(&made)), (0o750, 0o750));
+    let open = dir.path().join("c");
+    make(&open, None).unwrap();
+    assert_eq!(mode(&open), 0o777);
+    assert_eq!(mode_of(&made), Some(0o750));
+    let missing = dir.path().join("missing");
+    assert_eq!(mode_of(&missing), None);
+    std::fs::write(dir.path().join("file"), "").unwrap();
+    assert!(make(&dir.path().join("file/d"), Some(0o700)).is_err());
+    assert!(set_modes(&[missing.as_path()], Some(0o700)).is_err());
+    assert!(set_modes(&[missing.as_path()], None).is_ok());
+}
+
 /// A site over the fixture with `options` changed.
 async fn site_with(options: &[(&str, &[u8])]) -> Site {
     let site = crate::tests::oracle_site().await;

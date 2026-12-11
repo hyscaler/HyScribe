@@ -498,9 +498,10 @@ fn stamp_folder(path: &Path) -> std::io::Result<()> {
     path.parent().map_or(Ok(()), |dir| folder.create(dir))
 }
 
-/// Options for a new file in it, mode 0600 whatever the umask.
+/// Options to write a file in it, made mode 0600 whatever the umask.
 fn stamp_options() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
+    options.write(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
@@ -510,9 +511,8 @@ fn stamp_options() -> fs::OpenOptions {
 /// replace it; none if it cannot be taken, as on a read only folder.
 fn writers_turn(path: &Path) -> Option<fs::File> {
     let dir = stamp_folder(path);
-    let mut options = stamp_options();
-    options.create(true).truncate(false).write(true);
-    let opened = dir.and_then(|()| options.open(path.with_extension("lock")));
+    let lock = path.with_extension("lock");
+    let opened = dir.and_then(|()| stamp_options().truncate(false).open(lock));
     let file = opened.ok()?;
     file.lock().ok().map(|()| file)
 }
@@ -527,13 +527,7 @@ fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     let after = last.and_then(|(modified, _, _)| modified);
     let after = after.map(|time| time + Duration::from_nanos(1));
     let modified = after.map_or(SystemTime::now(), |after| after.max(SystemTime::now()));
-    let made = dir.and_then(|()| {
-        stamp_options()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&temp)
-    });
+    let made = dir.and_then(|()| stamp_options().truncate(true).open(&temp));
     let dated = made.and_then(|file| file.set_modified(modified));
     let version = dated.ok().and_then(|()| stamp_of(&temp));
     let renamed = fs::rename(&temp, path).ok();

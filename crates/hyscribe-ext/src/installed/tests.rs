@@ -117,6 +117,21 @@ fn writes_for_its_owner_alone_whatever_the_umask() {
     }
 }
 
+/// A `.new` file an interrupted write left, wider than 0600, is narrowed
+/// before anything is written to it.
+#[cfg(unix)]
+#[test]
+fn a_leftover_new_file_is_narrowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(APPROVED);
+    let new = dir.path().join(format!("{APPROVED}.new"));
+    fs::write(&new, "left").unwrap();
+    fs::set_permissions(&new, fs::Permissions::from_mode(0o644)).unwrap();
+    replace(&path, b"yes\n").unwrap();
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(fs::read(&path).unwrap(), b"yes\n");
+}
+
 #[test]
 fn lists_only_plugins_in_their_own_folders() {
     let dir = tempfile::tempdir().unwrap();

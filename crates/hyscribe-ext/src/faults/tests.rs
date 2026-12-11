@@ -134,7 +134,15 @@ fn reads_writes_and_clears_its_file() -> std::io::Result<()> {
     assert_eq!(mode & 0o777, 0o600);
     assert!(!folder.path().join(NEW).exists());
     record.count(fault(8, Kind::Memory, "the_content"));
+    // A file an interrupted write left, wider than 0600, is narrowed.
+    fs::write(folder.path().join(NEW), "left")?;
+    #[cfg(unix)]
+    fs::set_permissions(folder.path().join(NEW), fs::Permissions::from_mode(0o644))?;
     write(folder.path(), &record)?;
+    #[cfg(unix)]
+    let mode = fs::metadata(folder.path().join(FILE))?.permissions().mode();
+    #[cfg(unix)]
+    assert_eq!(mode & 0o777, 0o600);
     assert_eq!(read(folder.path()), Some(record));
     clear(folder.path())?;
     assert!(!folder.path().join(FILE).exists());

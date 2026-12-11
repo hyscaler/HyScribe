@@ -289,7 +289,7 @@ fn field(_: Vec<Value>) -> Answer {
 
 The markup of the host's pieces is the host's; the markup your callbacks print is yours to escape, as in PHP.
 
-Current limit in v0.2.5: the page renders, with the group's nonce, but the save through `options.php` is not wired for an extension's own group, and answers "The hello_settings options page is not in the allowed options list". Until it is, give the option another way to change. The example has a REST route that saves it (section 7), which a script on the page or a tool can call. The save slice is listed as not yet in [docs/EXTENSIONS.md](../../EXTENSIONS.md#admin-pages-and-the-settings-api-sdk-04).
+Saving: the form posts to `options.php`, which saves the group as PHP saves a `register_setting()` group: the group's capability and nonce are checked, only the group's registered options are written, each through `sanitize_option()` and then the extension's sanitize callback, and the page comes back with its notice. An option the manifest does not grant is never saved. This needs a HyScribe built after v0.2.5; on v0.2.5 itself the save answers "not in the allowed options list", so the example also has a REST route that saves the option (section 7).
 
 ## 7. A REST route
 
@@ -585,10 +585,15 @@ With `EXTENSION_BROWSER_INSTALL=on` in `.env` (off by default), Plugins, Add Plu
 - **Signed with a key the site trusts**: a minisign signature `<file>.minisig` beside the package, made by a key listed in the site's `EXTENSION_TRUSTED_KEYS`. This is the route for your own packages without `--unsigned`, and the only one for a browser upload
 - **From the registry** (`hyscribe plugin install <name>`): signed by the registry's keys after review. The key list and index are checked against root keys compiled into the binary
 
-To sign for your own site with any minisign compatible tool (the example was signed with `rsign2`, `rsign generate -W` then `rsign sign -W`):
+To sign for your own site with [minisign](https://jedisct1.github.io/minisign/) (0.10 or later, whose signatures are prehashed) or a compatible tool that makes Ed25519 keys:
 
 1. Make a key pair, keep the secret key, and put the public key (the line starting `RW`) in `.env` as `EXTENSION_TRUSTED_KEYS=<key>` (comma separated for more)
 2. Sign the package as `<id>-<version>.hyx.minisig`, in the prehashed form, with a trusted comment that binds the signature to this package: `hyscribe-package id=<id> version=<version> sdk=<sdk> sha256=<sha256 of the .hyx> signed=<unix time>`
+   ```
+   minisign -G -p hello.pub -s hello.key
+   minisign -S -s hello.key -m out/hyscribe-hello-0.1.0.hyx \
+     -t "hyscribe-package id=hyscribe-hello version=0.1.0 sdk=0.8 sha256=$(sha256sum out/hyscribe-hello-0.1.0.hyx | cut -d' ' -f1) signed=$(date +%s)"
+   ```
 3. Install with the signature beside the package: no `--unsigned` needed, and `origin.txt` says `trusted <key id> <sha256>`
 
 ```

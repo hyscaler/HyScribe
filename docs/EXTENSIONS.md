@@ -1,5 +1,7 @@
 # Plugins and themes
 
+To write an extension, start with [Writing extensions](extensions/README.md), which has a step by step guide for each language.
+
 ## Requirements
 
 - Extensions are Rust packages

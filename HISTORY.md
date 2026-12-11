@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-11: Extensions' cron and options in `init`
+
+- Extensions schedule, clear and read WP-Cron events over the `cron` option as PHP's functions do, and the service's cron runs the due events of hooks an active extension names as actions, each in an action of its own with no user, bounded by the extension's limits (ADR 0017 amendment); a faulting callback counts in the fault record and its event counts as run, as in PHP
+- An extension's `init` reads granted options, and the extension loads again once an option it read there changes, as PHP registers what an option holds on the next request (ADR 0022 amendment); where it loads on no site, as at install, the reads answer none
+- Actions that load extensions (activation, deactivation, upgrade, uninstall, cron) now run the database calls of their `init` in the action
+
 ## 2026-12-11: Operator test fixes
 
 - Add Plugins fetches the registry's index when its tab opens and none is kept yet (with `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY` set), as `hyscribe plugin update --check` does, so the list is not empty for want of `EXTENSION_UPDATE_CHECK`; a fetch that fails is said on the screen

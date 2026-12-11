@@ -16,6 +16,8 @@ struct Oracle {
     lock: bool,
     /// The user's `media_library_mode`.
     mode: Option<&'static str>,
+    /// The settings an extension registered.
+    settings: &'static [(&'static str, &'static str)],
 }
 
 fn role(role: &'static str) -> Oracle {
@@ -23,6 +25,7 @@ fn role(role: &'static str) -> Oracle {
         role,
         lock: false,
         mode: Some("list"),
+        settings: &[],
     }
 }
 
@@ -124,6 +127,12 @@ impl ActionSite for Oracle {
     }
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         self.mode.map(|mode| mode.as_bytes().to_vec())
+    }
+    fn registered_settings(&self) -> Vec<(String, String)> {
+        let settings = self.settings.iter();
+        settings
+            .map(|(group, option)| ((*group).into(), (*option).into()))
+            .collect()
     }
 }
 
@@ -1147,4 +1156,47 @@ fn the_compression_test_is_for_who_manages_options() {
         }
     }
     assert_eq!(refused, 3);
+}
+
+/// `options.php` saves the group of a setting an extension registered, as
+/// the plugin it stands in for adds it to `allowed_options`; who may save
+/// it is what `option_page_capability_{$option_page}` leaves.
+#[test]
+fn an_extension_s_settings_group_is_allowed() {
+    let body = format!(
+        "option_page=hyscribe_test&action=update&{}",
+        nonce("hyscribe_test-options")
+    );
+    let site = Oracle {
+        settings: &[("hyscribe_test", "ext_title")],
+        ..role("administrator")
+    };
+    assert_eq!(outcome(&site, "options.php", Some(&body)), Some(501));
+    // Core's site default has no such group.
+    assert_eq!(
+        check(&role("administrator"), "options.php", Some(&body), None)
+            .unwrap()
+            .unwrap_err()
+            .status,
+        500
+    );
+    let editor = Oracle {
+        settings: &[("hyscribe_test", "ext_title")],
+        ..role("editor")
+    };
+    assert_eq!(outcome(&editor, "options.php", Some(&body)), Some(403));
+    let cap = Value::String(b"edit_posts".to_vec());
+    let answers = [("option_page_capability_hyscribe_test", cap)];
+    let (checked, fired) = hyscribe_testkit::hooks::recorded(&answers, || {
+        outcome(&editor, "options.php", Some(&body))
+    });
+    assert_eq!(checked, Some(501));
+    let manage = Value::String(b"manage_options".to_vec());
+    let asked = (
+        "option_page_capability_hyscribe_test".to_string(),
+        manage,
+        Vec::new(),
+    );
+    // Then the capability is checked, through `map_meta_cap`.
+    assert_eq!(fired.first(), Some(&asked));
 }

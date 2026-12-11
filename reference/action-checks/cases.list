@@ -49,6 +49,8 @@ profile-update	POST	profile.php	action=update&user_id=1&nickname=admin&email=adm
 user-edit-other	POST	user-edit.php	action=update&user_id=801&nickname=other&email=other%40example.test&display_name=other	update-user_801	_wpnonce
 options-general	POST	options.php	option_page=general&action=update&blogname=Renamed	general-options	_wpnonce
 options-unknown-page	POST	options.php	option_page=bogus&action=update	bogus-options	_wpnonce
+options-all	POST	options.php	option_page=options&action=update&page_options=blogname&blogname=HyScribe+Default+Install	options-options	_wpnonce
+options-unregistered	POST	options.php	action=update&page_options=blogname&blogname=HyScribe+Default+Install	update-options	_wpnonce
 options-permalink	POST	options-permalink.php	permalink_structure=%2F%25postname%25%2F	update-permalink	_wpnonce
 themes-activate	GET	themes.php?action=activate&stylesheet=twentytwentyfive	-	switch-theme_twentytwentyfive	_wpnonce
 ajax-no-action	POST	admin-ajax.php	x=1	heartbeat-nonce	_ajax_nonce

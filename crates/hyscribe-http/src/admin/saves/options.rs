@@ -22,7 +22,7 @@ use hyscribe_write::options::{
 use hyscribe_write::posts::{PostArgs, wp_insert_post};
 
 use super::dashboard::context;
-use super::{Acting, Ajax, Saving, text};
+use super::{Acting, Ajax, Saving, read, text};
 use crate::mail::{MailSite, Queued};
 use crate::redirect::wp_validate_redirect;
 use crate::rewrite::{Settings, rules};
@@ -253,9 +253,7 @@ async fn save(
     let old = get_option(write, option).await?;
     let sanitized = sanitize_option(write, option, value).await?;
     if let Some(message) = sanitized.error {
-        // The stored value is saved again: nothing changes.
         errors.add(option, &format!("invalid_{option}"), message, "error");
-        return Ok(());
     }
     let value = sanitized.value;
     if !update_option(write, option, &value, None).await? {
@@ -369,8 +367,64 @@ fn posted(post: &[(Key, Value)], option: &str) -> Value {
     }
 }
 
-/// `options.php`'s save of a Settings page, sent back with
-/// `settings-updated` and its notices kept in the `settings_errors` transient.
+/// The options `options.php` saves for `page`: All Settings' `page_options`
+/// (`None` when not sent), core's lists, or the options the extensions
+/// registered in the group `page`, each once.
+async fn page_options(
+    write: &mut Write<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
+    page: &[u8],
+) -> Result<Option<Vec<String>>, Error> {
+    if page == b"options" {
+        let Some(listed) = asked.post("page_options") else {
+            return Ok(None);
+        };
+        // `explode()` of an array is a fatal error.
+        let Some(listed) = listed.as_bytes() else {
+            return Err(Error::Unported("page_options as an array"));
+        };
+        let names = listed
+            .split(|&b| b == b',')
+            .map(|name| php_trim(name).to_vec());
+        let names: Result<Vec<String>, _> = names.map(String::from_utf8).collect();
+        let names = names.map_err(|_| Error::Unported("an option name that is not UTF-8"))?;
+        // `wp_protect_special_option()` dies part way, after the options before.
+        if names
+            .iter()
+            .any(|name| ["alloptions", "notoptions"].contains(&name.as_str()))
+        {
+            return Err(Error::Unported("a protected option among page_options"));
+        }
+        return Ok(Some(names));
+    }
+    // Core's Settings groups, which no extension may register into.
+    let core = [
+        b"general".as_slice(),
+        b"discussion",
+        b"media",
+        b"reading",
+        b"writing",
+        b"misc",
+        b"privacy",
+    ];
+    if core.contains(&page) {
+        let options = allowed(write, page).await?;
+        return Ok(Some(options.into_iter().map(String::from).collect()));
+    }
+    let registered = read(|| site.registered_settings()).into_iter();
+    let mut options: Vec<String> = registered
+        .filter(|(group, _)| group.as_bytes() == page)
+        .map(|(_, option)| option)
+        .collect();
+    // `add_allowed_options()` adds each once.
+    let mut seen = std::collections::HashSet::new();
+    options.retain(|option| seen.insert(option.clone()));
+    Ok(Some(options))
+}
+
+/// `options.php`'s save of a Settings page, All Settings or an extension's
+/// settings group, sent back with `settings-updated` and its notices kept
+/// in the `settings_errors` transient.
 pub(super) fn update<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -378,17 +432,15 @@ pub(super) fn update<'a>(
 ) -> Saving<'a> {
     Box::pin(async move {
         let page = option_page(asked);
-        if page == b"options" {
-            return Err(Error::Unported("the All Settings screen's save").into());
-        }
         let mut post = asked.post.to_vec();
         let mut errors = Errors::default();
-        let options = allowed(write, &page).await?;
+        let options = page_options(write, (asked, site), &page).await?;
         let mut pending = None;
         if page == b"general" {
             general(write, &mut post, &mut errors).await?;
             pending = Some(get_option(write, "adminhash").await?);
         }
+        let options = options.unwrap_or_default();
         if options.is_empty() {
             errors.add(
                 "general",
@@ -397,10 +449,12 @@ pub(super) fn update<'a>(
                 "error",
             );
         }
+        let email = get_option(write, "admin_email").await?.to_php_string();
         for option in options {
-            let value = posted(&post, option);
-            save(write, option, value, &mut errors).await?;
+            let value = posted(&post, &option);
+            save(write, &option, value, &mut errors).await?;
         }
+        admin_email_changed_notice(write, (asked, site), &email).await?;
         if let Some(pending) = pending {
             confirm_admin_email(write, (asked, site), &pending).await?;
         }
@@ -416,6 +470,25 @@ pub(super) fn update<'a>(
         let to = add_query_arg(&[(b"settings-updated", Some(b"true"))], &back);
         Ok(Answer::Redirect(text(&to)))
     })
+}
+
+/// `wp_site_admin_email_change_notification()`'s mail to the admin email
+/// `old`, when the action changed it.
+async fn admin_email_changed_notice(
+    write: &mut Write<'_>,
+    (asked, site): (&Asked<'_>, &dyn Acting),
+    old: &[u8],
+) -> Result<(), Error> {
+    let new = get_option(write, "admin_email").await?.to_php_string();
+    if old == new {
+        return Ok(());
+    }
+    let mail_site = MailSite::read(write, asked.home).await?;
+    let kind = "wp_site_admin_email_change_notification";
+    if let Some(mail) = admin_email_changed(&mail_site.site(), old, &new) {
+        site.outbox().queue(Queued::Background(kind, mail));
+    }
+    Ok(())
 }
 
 /// `update_option_new_admin_email()`'s mail to the new address, when the
@@ -465,15 +538,7 @@ pub(super) fn adminhash<'a>(
                 let mut errors = Errors::default();
                 let old = get_option(write, "admin_email").await?.to_php_string();
                 save(write, "admin_email", email, &mut errors).await?;
-                let new = get_option(write, "admin_email").await?.to_php_string();
-                let mail_site = MailSite::read(write, asked.home).await?;
-                let changed =
-                    (old != new).then(|| admin_email_changed(&mail_site.site(), &old, &new));
-                let kind = "wp_site_admin_email_change_notification";
-                let queued = changed.flatten().map(|mail| Queued::Background(kind, mail));
-                queued
-                    .into_iter()
-                    .for_each(|mail| site.outbox().queue(mail));
+                admin_email_changed_notice(write, (asked, site), &old).await?;
                 delete_option(write, "adminhash").await?;
                 delete_option(write, "new_admin_email").await?;
                 redirect = "options-general.php?updated=true";

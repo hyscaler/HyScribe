@@ -8,6 +8,7 @@
 
 use hyscribe_auth::caps::{CapPost, CapabilityData, post_type_exists, taxonomy_cap};
 use hyscribe_kses::{esc_html, esc_url, esc_url_raw, sanitize_key};
+use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, absint, addslashes, lookup, php_trim, remove_query_arg};
 use hyscribe_render::formatting::sanitize_text_field;
 
@@ -30,6 +31,9 @@ pub trait ActionSite: CapabilityData {
     fn lock_holder(&self, post: u64) -> Option<String>;
     /// `get_user_option( $name )` of the current user.
     fn user_option(&self, name: &str) -> Option<Vec<u8>>;
+    /// The settings the extensions registered (`register_setting()`), as
+    /// `(group, option)`, in the order registered.
+    fn registered_settings(&self) -> Vec<(String, String)>;
 }
 
 /// The request an action is read from.
@@ -966,9 +970,26 @@ fn dismissed(asked: &Asked) -> bool {
     asked.get("dismiss").and_then(Value::as_bytes) == Some(b"new_admin_email")
 }
 
+/// `options.php`'s capability for `$option_page`: `manage_options`, as its
+/// `option_page_capability_{$option_page}` filter leaves it.
+fn option_page_capability(page: &[u8]) -> String {
+    let hook = format!("option_page_capability_{}", String::from_utf8_lossy(page));
+    apply_filters(&hook, "manage_options".to_string(), &[])
+}
+
+/// `options.php`'s `$allowed_options` for `page`: core's pages, and the
+/// groups of the settings the extensions registered.
+fn allowed_page(site: &dyn ActionSite, page: &[u8]) -> bool {
+    OPTION_PAGES.iter().any(|known| known.as_bytes() == page)
+        || (site.registered_settings())
+            .iter()
+            .any(|(group, _)| group.as_bytes() == page)
+}
+
 /// `options.php`, which saves the Settings screens.
 fn options(site: &dyn ActionSite, asked: &Asked) -> Checked {
-    if !site.current_user_can("manage_options", &[]) {
+    let page = option_page(asked);
+    if !site.current_user_can(&option_page_capability(&page), &[]) {
         return Err(higher(
             "Sorry, you are not allowed to manage options for this site.",
         ));
@@ -982,14 +1003,13 @@ fn options(site: &dyn ActionSite, asked: &Asked) -> Checked {
     if asked.action() != b"update" {
         return Ok(());
     }
-    let page = option_page(asked);
     let nonce = if page == b"options" && asked.post("option_page").is_none() {
         "update-options".to_string()
     } else {
         format!("{}-options", String::from_utf8_lossy(&page))
     };
     referer(site, asked, &nonce)?;
-    if !OPTION_PAGES.iter().any(|known| known.as_bytes() == page) {
+    if !allowed_page(site, &page) {
         return Err(died(
             500,
             format!(

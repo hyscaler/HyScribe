@@ -10,7 +10,7 @@ use hyscribe_render::date::{DAYS, MONTHS, Zone, override_offset, site_zone};
 use crate::list_table::{checked, wp_nonce_field};
 use crate::menu::Screen;
 use crate::page::{HelpTab, Page, Request, admin_page, json, object, text as value_text};
-use crate::posts::Answer;
+use crate::posts::{Answer, PostsSite};
 use crate::text;
 use crate::users::UsersSite;
 
@@ -233,7 +233,7 @@ fn notices(errors: &[(Key, Value)]) -> String {
 /// own `errors`: on the screen a save sends back to (`settings-updated`),
 /// the notices it kept. Only read here: the page view's writes delete
 /// them in primary mode, as PHP does.
-fn options_head(site: &dyn SettingsSite, errors: &str, uri: &str) -> String {
+pub fn options_head(site: &dyn PostsSite, errors: &str, uri: &str) -> String {
     let query = uri.split_once('?').map_or("", |(_, query)| query);
     let args = hyscribe_phpser::parse_str(query.as_bytes());
     let updated = args

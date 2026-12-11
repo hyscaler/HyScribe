@@ -70,6 +70,9 @@ impl ActionSite for Unread {
     fn user_option(&self, _: &str) -> Option<Vec<u8>> {
         unreachable!()
     }
+    fn registered_settings(&self) -> Vec<(String, String)> {
+        unreachable!()
+    }
 }
 
 impl Acting for Unread {

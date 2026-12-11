@@ -1,0 +1,17 @@
+# The rows PHP WordPress writes for the action admin-options-plugin (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 18:42:13 to 2026-12-10 18:42:13 UTC.
+# %wp_options:1% is 130.
+# %wp_options:2% is 131.
+# %wp_options:3% is 132.
+wp_options	_transient_settings_errors	+	autoload	off
+wp_options	_transient_settings_errors	+	option_id	%wp_options:3%
+wp_options	_transient_settings_errors	+	option_name	_transient_settings_errors
+wp_options	_transient_settings_errors	+	option_value	a:1:{i:0;a:4:{s:7:"setting";s:7:"general";s:4:"code";s:16:"settings_updated";s:7:"message";s:15:"Settings saved.";s:4:"type";s:7:"success";}}
+wp_options	_transient_timeout_settings_errors	+	autoload	off
+wp_options	_transient_timeout_settings_errors	+	option_id	%wp_options:2%
+wp_options	_transient_timeout_settings_errors	+	option_name	_transient_timeout_settings_errors
+wp_options	_transient_timeout_settings_errors	+	option_value	%expiry%
+wp_options	ext_title	+	autoload	auto
+wp_options	ext_title	+	option_id	%wp_options:1%
+wp_options	ext_title	+	option_name	ext_title
+wp_options	ext_title	+	option_value	Hello bWorldb

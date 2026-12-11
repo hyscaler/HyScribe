@@ -433,6 +433,14 @@ impl ActionSite for Admin<'_> {
     fn user_option(&self, name: &str) -> Option<Vec<u8>> {
         PageSite::user_option(self, name)
     }
+    fn registered_settings(&self) -> Vec<(String, String)> {
+        let running = self.site.running.as_ref();
+        let settings = running.map(|running| running.request.settings());
+        let settings = settings.unwrap_or_default().into_iter();
+        settings
+            .map(|setting| (setting.group, setting.option))
+            .collect()
+    }
 }
 
 impl MenuUser for Admin<'_> {
@@ -459,6 +467,20 @@ impl MenuUser for Admin<'_> {
     }
 }
 
+/// The `page` an extension's admin page is asked with, alone, or under
+/// Settings also with the `settings-updated` a save sends it back with.
+fn page_argument(screen: &str, query: &str) -> Option<String> {
+    let mut page = None;
+    for (key, value) in query_strings(query)? {
+        match key.as_str() {
+            "page" => page = Some(value),
+            "settings-updated" if screen == "options-general" => {}
+            _ => return None,
+        }
+    }
+    page
+}
+
 /// An active extension's admin page asked with `page` alone under
 /// `screen` (`admin`, or a core menu's file), as `admin.php` serves it:
 /// the access check first, then its callback if it is on the page's hook
@@ -471,7 +493,7 @@ fn extension_screen(
 ) -> Option<Response> {
     use hyscribe_admin::extension_page::{extension_page, settings_fields};
     use hyscribe_admin::menu::{Look, Screen, admin_menu, plugin_page_hook};
-    let slug = only_argument(query, "page")??;
+    let slug = page_argument(screen, query)?;
     let running = admin.site.running.as_ref()?;
     let pages = running.request.pages();
     let (ext, page) = pages.into_iter().find(|(_, page)| page.slug == slug)?;
@@ -507,7 +529,12 @@ fn extension_screen(
     });
     running.fields.set(fields.collect());
     let printed = running.request.page(ext, &slug);
-    let titles = (page.page_title.as_str(), printed.as_slice());
+    // `admin-header.php` requires `options-head.php` under Settings.
+    let head = match screen {
+        "options-general" => hyscribe_admin::settings::options_head(admin, "", request.uri),
+        _ => String::new(),
+    };
+    let titles = (page.page_title.as_str(), head.as_str(), printed.as_slice());
     let page = extension_page(admin, (&pagenow, &slug, &hook), titles, request);
     Some(served(admin, Answer::from_page(page)))
 }

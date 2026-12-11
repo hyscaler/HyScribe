@@ -613,6 +613,39 @@ const AT_TERMINAL: Start<'static> = Start {
     listening: &|| (),
 };
 
+/// In a container the wizard listens on 0.0.0.0 and says where to open it
+/// on this machine, never 0.0.0.0.
+#[tokio::test]
+async fn setup_mode_names_a_usable_address_when_it_listens_on_every_interface() {
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let env = HashMap::from([
+        ("PORT".to_string(), port.clone()),
+        ("BIND_HOST".to_string(), "0.0.0.0".to_string()),
+    ]);
+    let (signal, mut stopped) = oneshot::channel();
+    signal.send(15).unwrap();
+    let mut out = Vec::new();
+    let ended = setup_mode(
+        home.path(),
+        &env,
+        &mut out,
+        &mut stopped,
+        SETUP_TIMEOUT,
+        &AT_TERMINAL,
+    )
+    .await;
+    assert_eq!(ended, Ok(Ended::Stopped(15)));
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.contains(&format!(
+            "Open http://127.0.0.1:{port}/installation/step-1 "
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("0.0.0.0"), "{out}");
+}
+
 #[tokio::test]
 async fn setup_mode_stops_on_a_signal_or_its_timeout() {
     let home = tempfile::tempdir().unwrap();

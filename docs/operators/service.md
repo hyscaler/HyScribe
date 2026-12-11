@@ -74,7 +74,7 @@ What it logs:
 - At start: the version, pid, mode and address, then `outbound fetches off`, `outbound fetches on` or `outbound fetches on over HTTP only: no certificate store was found`
 - `writes refused: ...` at start in primary mode, for each table or `db_version` HyScribe will not write to
 - `cron: ...` at start when the scheduled jobs do not run in the service (shadow mode, `DISABLE_WP_CRON`, an `object-cache.php`) or `ALTERNATE_WP_CRON` is set, and later for each run that does something, waits for PHP's lock or fails
-- In setup mode: the setup address and where the one-time secret is, `logs/setup-secret`, never the secret itself. That file is mode `0600` and deleted when setup mode ends. `service start` at a terminal prints the secret there instead, and `./hyscribe start` at a terminal prints it to the terminal and writes no file
+- In setup mode: the setup address and where the one-time secret is, `logs/setup-secret`, never the secret itself. That file is mode `0600` and deleted when setup mode ends. `service start` always writes that file, and at a terminal also prints the secret; `./hyscribe start` at a terminal prints it to the terminal and writes no file
 - `database error: ...` when a query fails; visitors see an error page without the details
 - `stopped on signal N` at the end
 

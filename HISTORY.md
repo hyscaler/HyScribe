@@ -7,6 +7,13 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Every folder and file HyScribe writes in the installation gets its mode explicitly, whatever the umask the command runs with: `plugins/`, `packages/`, `registry/` and `cache/` and what they hold are `0700` folders and `0600` files, as `logs/`, `run/` and `sessions/` already were, and an install or a registry refresh sets `plugins/`, `packages/` and `registry/` back to `0700`
 - Uploads take their modes as PHP WordPress gives them: a new folder the mode of the folder above it, a file its folder's mode without execute bits
 
+## 2026-12-11: Operator test fixes
+
+- Add Plugins fetches the registry's index when its tab opens and none is kept yet (with `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY` set), as `hyscribe plugin update --check` does, so the list is not empty for want of `EXTENSION_UPDATE_CHECK`; a fetch that fails is said on the screen
+- Setup mode names the address a browser opens (`127.0.0.1`) when it listens on every interface, as in a container, never `0.0.0.0`
+- `docker/compose.yaml` listens on `HYSCRIBE_PORT` inside the container as well, so the wizard's default site address is the published one, and passes `HTTP_OUTBOUND`, `EXTENSION_REGISTRY`, `EXTENSION_UPDATE_CHECK` and `EXTENSION_BROWSER_INSTALL` through from its `.env`
+- The operator pages list every folder the binary makes, say what `logs/setup-secret` holds at a terminal and in the background, and say that a downgrade below v0.2.5 cannot use the registry
+
 ## 2026-12-10: v0.2.5
 
 - The registry release. The hosted registry at `https://registry.hyscribe.org/` is live: an operator sets `EXTENSION_REGISTRY` to it and `HTTP_OUTBOUND=on`, and `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it

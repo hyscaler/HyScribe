@@ -58,9 +58,18 @@ The `hyscribe/` folder is the whole installation. Put it anywhere the service us
 The binary creates the rest when first needed, each with owner only permissions:
 
 - `.env`: the configuration, mode `0600`
-- `logs/`: `hyscribe.log` and its rotated copies, and `setup-secret` while setup mode runs without a terminal
+- `logs/`: `hyscribe.log` and its rotated copies, and `setup-secret` while setup mode runs in the background
 - `run/`: `hyscribe.pid`
 - `sessions/`: login sessions, one file per user (primary mode)
+- `cache/`: safe to delete; the object cache's stamp and visitors' pages as served
+- `plugins/`: installed plugins, one folder each, and `themes/` for installed themes
+- `packages/`: installed `.hyx` packages kept for rollback, with their signatures
+- `registry/`: the plugin registry's key list and index, verified, once fetched
+- `uploads/`: media of a new site
+- `reports/`: compatibility reports from the wizard and `doctor`
+- `languages/`: translations
+
+The full tree is in [DEPLOYMENT.md](../DEPLOYMENT.md).
 
 ## Set up
 
@@ -78,8 +87,8 @@ Without `.env`, the server starts in setup mode. At a terminal, `service start` 
 Setup mode: Open http://127.0.0.1:8080/installation/step-1 and enter the one-time setup secret <32 letters and digits>
 ```
 
-- Run without a terminal, it says the line is in `logs/setup-secret` instead (`cat logs/setup-secret`). That file is mode `0600` and is deleted when setup mode ends, however it ends. The secret never goes into `logs/hyscribe.log`
-- `./hyscribe start` in the foreground at a terminal prints the line itself and writes no file
+- `service start` runs the server in the background, and that server always writes the line to `logs/setup-secret` (`cat logs/setup-secret`), at a terminal or not; at a terminal `service start` also prints the line, and without one it says the line is in that file. The file is mode `0600` and is deleted when setup mode ends, however it ends. The secret never goes into `logs/hyscribe.log`
+- `./hyscribe start` in the foreground at a terminal prints the line itself and writes no file; without a terminal it writes the file as `service start` does
 
 - Setup mode listens on `BIND_HOST` and `PORT` from the environment, `127.0.0.1:8080` by default. On a remote server, use an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 server`), or start once with `BIND_HOST=0.0.0.0 ./hyscribe service start`
 - Every page redirects to `/installation/step-1` until setup is done. Enter the secret there; it works once, for one browser

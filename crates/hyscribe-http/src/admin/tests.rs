@@ -3414,3 +3414,15 @@ fn unviewed(php: &str) -> String {
     let view = " | </span><span class='view'><a href=\"http://127.0.0.1:8081/?author=1\" aria-label=\"View posts by admin\">View</a></span>";
     php.replacen(view, "</span>", 1)
 }
+
+/// An extension's page takes `settings-updated` beside `page` only under
+/// Settings, where a save sends it back; elsewhere the extra argument
+/// leaves the page to the screen, as `admin.php` does.
+#[test]
+fn only_settings_pages_take_settings_updated() {
+    let query = "page=ext&settings-updated=true";
+    assert_eq!(page_argument("options-general", query).as_deref(), Some("ext"));
+    assert_eq!(page_argument("admin", query), None);
+    assert_eq!(page_argument("tools", query), None);
+    assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
+}

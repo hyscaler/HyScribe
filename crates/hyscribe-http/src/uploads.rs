@@ -412,8 +412,7 @@ fn folder(base: &Path, subdir: &str) -> Option<PathBuf> {
         .ancestors()
         .take_while(|path| !path.is_dir())
         .collect();
-    let mode = made.last().and_then(|top| top.parent()).and_then(mode_of);
-    make(&folder, mode).ok()?;
+    let mode = make(&folder, &made).ok()?;
     match (base.canonicalize(), folder.canonicalize()) {
         (Ok(base), Ok(folder)) if folder.starts_with(&base) => {
             set_modes(&made, mode).ok().map(|()| folder)
@@ -422,30 +421,36 @@ fn folder(base: &Path, subdir: &str) -> Option<PathBuf> {
     }
 }
 
-/// The mode of the folder at `path`, none if it cannot be read (or on
-/// Windows, which has no modes).
+/// The mode of the folder at `path` (`0` on Windows, which has none), none
+/// if it cannot be read.
 fn mode_of(path: &Path) -> Option<u32> {
     #[cfg(unix)]
     let mode = |metadata: std::fs::Metadata| {
         use std::os::unix::fs::PermissionsExt;
-        Some(metadata.permissions().mode() & 0o7777)
+        metadata.permissions().mode() & 0o7777
     };
     #[cfg(not(unix))]
-    let mode = |_: std::fs::Metadata| None;
-    std::fs::metadata(path).ok().and_then(mode)
+    let mode = |_: std::fs::Metadata| 0;
+    std::fs::metadata(path).ok().map(mode)
 }
 
-/// Makes `folder` and its missing parents with `mode` less the umask
-/// (mkdir's own `0777` without one); on Windows they take their parent's
-/// permissions.
-fn make(folder: &Path, mode: Option<u32>) -> std::io::Result<()> {
+/// Makes `folder` and its missing parents `made`, nearest first, with the
+/// mode of the folder above them less the umask: that mode, which they are
+/// then set to, or none when nothing was missing. An error, and nothing
+/// made, when that mode cannot be read. On Windows the folders take their
+/// parent's permissions.
+fn make(folder: &Path, made: &[&Path]) -> std::io::Result<Option<u32>> {
+    let Some(top) = made.last() else {
+        return Ok(None);
+    };
+    let Some(mode) = top.parent().and_then(mode_of) else {
+        return Err(std::io::ErrorKind::NotFound.into());
+    };
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode.unwrap_or(0o777));
-    #[cfg(not(unix))]
-    let _ = mode;
-    builder.create(folder)
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode);
+    builder.create(folder).map(|()| Some(mode))
 }
 
 /// Sets the folders `made` to `mode` exactly, as `wp_mkdir_p()` chmods them.

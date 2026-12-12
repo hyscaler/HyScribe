@@ -134,7 +134,7 @@ fn reads_writes_and_clears_its_file() -> std::io::Result<()> {
     assert_eq!(mode & 0o777, 0o600);
     assert!(!folder.path().join(NEW).exists());
     record.count(fault(8, Kind::Memory, "the_content"));
-    // A file an interrupted write left, wider than 0600, is narrowed.
+    // A file an interrupted write left, wider than 0600, is made new.
     fs::write(folder.path().join(NEW), "left")?;
     #[cfg(unix)]
     fs::set_permissions(folder.path().join(NEW), fs::Permissions::from_mode(0o644))?;
@@ -143,6 +143,20 @@ fn reads_writes_and_clears_its_file() -> std::io::Result<()> {
     let mode = fs::metadata(folder.path().join(FILE))?.permissions().mode();
     #[cfg(unix)]
     assert_eq!(mode & 0o777, 0o600);
+    // So is a link to another file, whose target is untouched.
+    #[cfg(unix)]
+    {
+        let target = folder.path().join("target");
+        fs::write(&target, "theirs")?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o644))?;
+        std::os::unix::fs::symlink(&target, folder.path().join(NEW))?;
+        write(folder.path(), &record)?;
+        let written = fs::symlink_metadata(folder.path().join(FILE))?;
+        assert!(written.file_type().is_file());
+        assert_eq!(written.permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&target)?, b"theirs");
+        assert_eq!(fs::metadata(&target)?.permissions().mode() & 0o777, 0o644);
+    }
     assert_eq!(read(folder.path()), Some(record));
     clear(folder.path())?;
     assert!(!folder.path().join(FILE).exists());

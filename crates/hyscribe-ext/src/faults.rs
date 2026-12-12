@@ -176,18 +176,20 @@ pub fn read(folder: &Path) -> Option<Record> {
     Record::parse(&bytes)
 }
 
-/// Writes `record` whole: a file with mode `0600` in the same folder,
+/// Writes `record` whole: a new file with mode `0600` in the same folder,
 /// flushed and renamed over the old one, so a crash leaves one or the
 /// other. The caller holds the extension's lock.
 pub fn write(folder: &Path, record: &Record) -> std::io::Result<()> {
     let new = folder.join(NEW);
+    // Made new: whatever an interrupted write left, a link in particular,
+    // is removed, never written through. If it cannot go, making it fails.
+    let _ = fs::remove_file(&new);
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
     let written = options.open(&new).and_then(|mut file| {
-        let private = crate::installed::owner_only(&file);
-        let text = private.and_then(|()| file.write_all(record.text().as_bytes()));
+        let text = file.write_all(record.text().as_bytes());
         text.and_then(|()| file.sync_all())
     });
     written.and_then(|()| fs::rename(&new, folder.join(FILE)))

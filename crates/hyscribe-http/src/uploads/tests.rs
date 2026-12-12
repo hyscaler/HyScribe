@@ -153,24 +153,34 @@ fn folders_and_files_take_their_parent_s_mode() {
 
 /// New folders are made with the mode of the folder above them, so they
 /// are never wider than it before they are set to it, even with no umask;
-/// what cannot be read, made or set fails.
+/// nothing is made when that mode cannot be read, and what cannot be made
+/// or set fails.
 #[cfg(unix)]
 #[test]
 fn folders_are_made_no_wider_than_their_parent() {
     hyscribe_testkit::clear_umask();
     let dir = tempfile::tempdir().unwrap();
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
-    let made = dir.path().join("a/b");
-    make(&made, Some(0o750)).unwrap();
-    assert_eq!((mode(&dir.path().join("a")), mode(&made)), (0o750, 0o750));
-    let open = dir.path().join("c");
-    make(&open, None).unwrap();
-    assert_eq!(mode(&open), 0o777);
-    assert_eq!(mode_of(&made), Some(0o750));
+    let parent = dir.path().join("uploads");
+    std::fs::create_dir(&parent).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let year = parent.join("2026");
+    let month = year.join("11");
+    // Made, not yet set: the mode is the one they were made with.
+    assert_eq!(make(&month, &[&month, &year]).unwrap(), Some(0o750));
+    assert_eq!((mode(&year), mode(&month)), (0o750, 0o750));
+    assert_eq!(make(&month, &[]).unwrap(), None);
+    assert_eq!(mode_of(&year), Some(0o750));
     let missing = dir.path().join("missing");
     assert_eq!(mode_of(&missing), None);
-    std::fs::write(dir.path().join("file"), "").unwrap();
-    assert!(make(&dir.path().join("file/d"), Some(0o700)).is_err());
+    // A folder above whose mode cannot be read: nothing is made.
+    let relative = Path::new("hyscribe-uploads-test-relative");
+    assert!(make(relative, &[relative, Path::new("")]).is_err());
+    assert!(folder(relative, "/2026/11").is_none());
+    assert!(!relative.exists());
+    std::fs::write(parent.join("file"), "").unwrap();
+    let blocked = parent.join("file/d");
+    assert!(make(&blocked, &[&blocked, &parent.join("file")]).is_err());
     assert!(set_modes(&[missing.as_path()], Some(0o700)).is_err());
     assert!(set_modes(&[missing.as_path()], None).is_ok());
 }

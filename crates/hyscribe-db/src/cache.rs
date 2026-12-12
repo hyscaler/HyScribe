@@ -508,7 +508,9 @@ fn stamp_options() -> fs::OpenOptions {
 }
 
 /// The lock beside the stamp file that writers hold while they check and
-/// replace it; none if it cannot be taken, as on a read only folder.
+/// replace it; none if it cannot be taken, as on a read only folder. It is
+/// opened as it is, never removed and made new: a process holding the old
+/// file's lock would no longer keep out one locking the new file.
 fn writers_turn(path: &Path) -> Option<fs::File> {
     let dir = stamp_folder(path);
     let lock = path.with_extension("lock");
@@ -527,7 +529,11 @@ fn write_stamp(path: &Path, last: &Stamp) -> Stamp {
     let after = last.and_then(|(modified, _, _)| modified);
     let after = after.map(|time| time + Duration::from_nanos(1));
     let modified = after.map_or(SystemTime::now(), |after| after.max(SystemTime::now()));
-    let made = dir.and_then(|()| stamp_options().truncate(true).open(&temp));
+    // Made new: whatever an earlier process of the same id left, a link in
+    // particular, is removed, never written through. If it cannot go,
+    // making it fails.
+    let _ = fs::remove_file(&temp);
+    let made = dir.and_then(|()| stamp_options().create_new(true).open(&temp));
     let dated = made.and_then(|file| file.set_modified(modified));
     let version = dated.ok().and_then(|()| stamp_of(&temp));
     let renamed = fs::rename(&temp, path).ok();

@@ -117,19 +117,43 @@ fn writes_for_its_owner_alone_whatever_the_umask() {
     }
 }
 
-/// A `.new` file an interrupted write left, wider than 0600, is narrowed
-/// before anything is written to it.
+/// A `.new` file an interrupted write left, wider than 0600 or a link to
+/// another file, is removed and made new: the file written is a regular
+/// file of mode 0600 and the link's target is untouched.
 #[cfg(unix)]
 #[test]
-fn a_leftover_new_file_is_narrowed() {
+fn a_leftover_new_file_is_made_new() {
     let dir = tempfile::tempdir().unwrap();
+    let kind = |path: &Path| {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        (
+            metadata.file_type().is_file(),
+            metadata.permissions().mode() & 0o777,
+        )
+    };
     let path = dir.path().join(APPROVED);
     let new = dir.path().join(format!("{APPROVED}.new"));
     fs::write(&new, "left").unwrap();
     fs::set_permissions(&new, fs::Permissions::from_mode(0o644)).unwrap();
     replace(&path, b"yes\n").unwrap();
-    assert_eq!(mode(&path), 0o600);
+    assert_eq!(kind(&path), (true, 0o600));
     assert_eq!(fs::read(&path).unwrap(), b"yes\n");
+    let target = dir.path().join("target");
+    fs::write(&target, "theirs").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+    std::os::unix::fs::symlink(&target, &new).unwrap();
+    replace(&path, b"again\n").unwrap();
+    assert_eq!(kind(&path), (true, 0o600));
+    assert_eq!(fs::read(&path).unwrap(), b"again\n");
+    assert_eq!(
+        (fs::read(&target).unwrap(), kind(&target)),
+        (b"theirs".to_vec(), (true, 0o644))
+    );
+    // What cannot be removed is not written into.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&new).unwrap();
+    assert!(replace(&path, b"no\n").is_err());
+    assert!(!path.exists());
 }
 
 #[test]

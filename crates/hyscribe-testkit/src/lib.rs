@@ -16,7 +16,10 @@ pub mod unshuffle;
 pub mod writes;
 
 /// Clears the process's umask for the rest of the test binary, as `docker
-/// exec` leaves it, so a file gets only the mode its code asks for.
+/// exec` leaves it, so a file gets only the mode its code asks for. It is
+/// never put back: the umask is the whole process's, so the other tests of
+/// the binary also run without one, which code that sets its modes
+/// explicitly does not notice.
 #[cfg(unix)]
 pub fn clear_umask() {
     rustix::process::umask(rustix::fs::Mode::empty());

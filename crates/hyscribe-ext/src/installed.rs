@@ -218,13 +218,15 @@ fn gone(done: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-/// Writes `bytes` to `<path>.new`, mode 0600 even when an interrupted
-/// write left it with another, flushed, then renamed over `path`.
+/// Writes `bytes` to `<path>.new`, made new with mode 0600 (whatever an
+/// interrupted write left there, a link in particular, is removed first,
+/// never written through), flushed, then renamed over `path`.
 pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut new = path.as_os_str().to_owned();
     new.push(".new");
-    let mut options = OpenOptions::new();
-    let written = write_with(options.create(true).truncate(true), Path::new(&new), bytes);
+    // If it cannot go, making it new fails.
+    let _ = fs::remove_file(&new);
+    let written = write_with(OpenOptions::new().create_new(true), Path::new(&new), bytes);
     written
         .and_then(|file| file.sync_all())
         .and_then(|()| fs::rename(&new, path))
@@ -236,22 +238,7 @@ fn write_with(options: &mut OpenOptions, path: &Path, bytes: &[u8]) -> std::io::
     #[cfg(unix)]
     options.mode(0o600);
     let opened = options.write(true).open(path);
-    opened.and_then(|mut file| {
-        let private = owner_only(&file);
-        private.and_then(|()| file.write_all(bytes)).map(|()| file)
-    })
-}
-
-/// Sets an open file to mode 0600: one left by an interrupted write keeps
-/// its own mode when opened again. Windows keeps the folder's permissions.
-#[cfg(unix)]
-pub(crate) fn owner_only(file: &fs::File) -> std::io::Result<()> {
-    file.set_permissions(fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn owner_only(_: &fs::File) -> std::io::Result<()> {
-    Ok(())
+    opened.and_then(|mut file| file.write_all(bytes).map(|()| file))
 }
 
 /// Makes `folder` and any missing parent, mode 0700 whatever the umask,

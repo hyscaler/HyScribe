@@ -71,17 +71,23 @@ fn settings_of(config: &Config) -> (Vec<String>, Result<(), String>) {
 
 /// Runs `test` with a writer over `wordpress_saves` after `sql`.
 fn with_saves(sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
+    with_saves_in(Path::new("/nonexistent"), sql, test);
+}
+
+/// [`with_saves`] for an installation in `home`.
+fn with_saves_in(home: &Path, sql: &[&str], test: impl AsyncFnOnce(&Writer, &Settings)) {
     saves_with(
         &sql.iter()
             .map(std::string::ToString::to_string)
             .collect::<Vec<_>>(),
     );
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    // As `cron run` and the service, whose extension events need it.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
     let config = primary(&[]);
-    let settings = settings(&config, Path::new("/nonexistent")).1.unwrap();
+    let settings = settings(&config, home).1.unwrap();
     runtime.block_on(async {
         let writer = Writer::open(&config.database, Mode::Primary).await;
         test(&writer.unwrap().unwrap(), &settings).await;
@@ -209,5 +215,44 @@ fn the_task_runs_until_it_is_stopped() {
             out.starts_with("cron: wp_privacy_delete_old_export_files ran\n"),
             "{out}"
         );
+    });
+}
+
+/// A run fires the due events of an active, approved extension's hooks.
+#[test]
+fn a_run_fires_the_active_extensions_events() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("plugins/hyscribe-test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = include_bytes!("../../../hyscribe-ext/guest/hyscribe.ext.toml");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    std::fs::write(
+        folder.join("extension.wasm"),
+        crate::tests::guest::component(),
+    )
+    .unwrap();
+    let file = "hyscribe-test/hyscribe-test.php";
+    let found = hyscribe_ext::installed::find(&home.path().join("plugins"), file).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let active = [
+        "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+         WHERE option_name = 'active_plugins'",
+    ];
+    with_saves_in(home.path(), &active, async |writer, settings| {
+        let mut write = writer.begin().await.unwrap();
+        let none = hyscribe_phpser::Value::Array(Vec::new());
+        let at = (1_793_088_000, 1_793_088_000);
+        hyscribe_write::cron::wp_schedule_single_event(&mut write, at, "ext_event", &none)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let log = logged(writer, settings, PHP_LOCK + 61.0).await;
+        assert!(log.contains("cron: ext_event ran\n"), "{log}");
+        let mut write = writer.begin().await.unwrap();
+        let ran = write.option_value("ext_ran").await.unwrap();
+        assert_eq!(ran.as_deref(), Some(&b"none"[..]));
     });
 }

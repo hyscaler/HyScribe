@@ -49,7 +49,7 @@ pub use hyscribe_sqlcheck as sql;
 pub use limits::{BACKSTOP, CEILING, DEFAULT, Limits};
 pub use manifest::Manifest;
 pub use request::{Answer, Report, Request};
-pub use runtime::{Active, Runtime, Upgrade};
+pub use runtime::{Active, CronHooks, Runtime, Upgrade};
 pub use site::{
     Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall, CustomizeKind,
     DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post, Removal, Site,

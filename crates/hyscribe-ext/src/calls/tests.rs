@@ -475,3 +475,41 @@ fn calls_without_a_request_fail_at_the_site() {
     let localized = localize(state, "h".into(), "a".into(), "{");
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
 }
+
+/// `init` reads granted options from the site it loads on, each read kept;
+/// on no site it reads none, and an option it is not granted is refused.
+#[test]
+fn init_reads_granted_options_and_keeps_each_read() {
+    let mut store = granted_in_init();
+    let state = store.data_mut();
+    let denied = SdkError::Denied("option x is not in the manifest".into());
+    assert_eq!(get_option(state, "x"), Err(denied));
+    assert_eq!(get_option(state, "o"), Ok(None));
+    let site = crate::tests::TestSite::new();
+    site.update_option("o", Value::Int(7), None).unwrap();
+    let site: Arc<dyn Site> = site;
+    state.init_site = Some(site.clone());
+    assert_eq!(get_option(state, "o").map(|got| got.is_some()), Ok(true));
+    let read = vec![
+        ("o".to_string(), None),
+        ("o".to_string(), Some(Value::Int(7))),
+    ];
+    assert_eq!(state.init_reads, read);
+    state.init_reads.clear();
+    state.grants = Arc::new(crate::Grants {
+        options: ["o_fail".to_string()].into(),
+        ..crate::Grants::default()
+    });
+    let failed = SdkError::Failed("the database went away".into());
+    assert_eq!(get_option(state, "o_fail"), Err(failed));
+    assert_eq!(state.init_reads, Vec::new());
+    // Past init, from the request's site, while the request lasts.
+    state.phase = Phase::Live {
+        site,
+        shared: std::sync::Weak::new(),
+        me: 0,
+    };
+    let ended = SdkError::Failed("the request ended".into());
+    assert_eq!(get_option(state, "o_fail"), Err(ended));
+    assert_eq!(state.init_reads, Vec::new());
+}

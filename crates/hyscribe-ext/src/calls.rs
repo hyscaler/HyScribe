@@ -471,9 +471,21 @@ fn run_step(
     crossed(&args.into_iter().next().unwrap_or_default())
 }
 
-fn get_option(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
+/// `get_option( $name )`; in `init`, from the site the extension loads
+/// on, the read kept so a change to the option loads it again, or none
+/// where it loads on no site.
+fn get_option(state: &mut State, name: &str) -> Result<Option<Lifted>, SdkError> {
     state.grants.option_read(name).map_err(denied)?;
-    let value = state.site()?.get_option(name).map_err(failed)?;
+    let value = match &state.phase {
+        Phase::Live { .. } => state.site()?.get_option(name).map_err(failed)?,
+        Phase::Init => {
+            let site = state.init_site.as_ref();
+            let value = site.map(|site| site.get_option(name)).transpose();
+            let value = value.map_err(failed)?.flatten();
+            state.init_reads.push((name.to_string(), value.clone()));
+            value
+        }
+    };
     value.as_ref().map(crossed).transpose()
 }
 
@@ -2518,7 +2530,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             },
         }),
         interface!(linker, "options", 0, {
-            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(get_option(cx.data(), &name)),
+            func_wrap "get" => |mut cx: Cx<'_>, (name,): (String,)| answer(get_option(cx.data_mut(), &name)),
             func_wrap "update" => |cx: Cx<'_>, args| answer(set_option(cx.data(), args, false)),
             func_wrap "add" => |cx: Cx<'_>, args| answer(set_option(cx.data(), args, true)),
             func_wrap "delete" => |cx: Cx<'_>, (name,): (String,)| answer(delete_option(cx.data(), &name)),

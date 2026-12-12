@@ -293,8 +293,10 @@ async fn delete_one(write: &mut Write<'_>, ctx: &Context, (id, kind): (u64, Kind
         write.uncache_post(child);
         fired::post_action(write, "clean_post_cache", (child, &value), &[]);
     }
-    cron::wp_clear_scheduled_hook(write, "publish_future_post", id).await?;
-    Ok(())
+    let future = cron::args(Some(id));
+    cron::wp_clear_scheduled_hook(write, "publish_future_post", &future)
+        .await
+        .map(drop)
 }
 
 /// `wp_delete_post( $id, $force )`: whether the post was deleted, or

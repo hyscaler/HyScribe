@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! WP-Cron in the service (ADR 0017): a task running `wp-cron.php` once a
-//! minute in primary mode, and `hyscribe cron run` for the system's cron.
+//! minute in primary mode, and `hyscribe cron run` for the system's cron,
+//! each running the events of core's hooks and of the active extensions'.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use hyscribe_config::{Config, Mode};
 use hyscribe_db::Writer;
-use hyscribe_write::cron::{Ran, begun, microtime, wp_cron};
+use hyscribe_write::cron::{Extensions, Hook, Ran, begun, microtime, wp_cron};
 
 /// `WP_CRON_LOCK_TIMEOUT`: how often the task looks for due events.
 pub(crate) const EVERY: Duration = Duration::from_secs(60);
@@ -38,6 +40,11 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
     let settings = Settings {
         constants: config.constants,
         uploads: uploads.unwrap_or_else(|| home.join("uploads")),
+        extensions: Arc::new(hyscribe_ext::Runtime::new(
+            &home.join("plugins"),
+            &home.join("themes"),
+        )),
+        secret: hyscribe_http::secret_key(&config.salts),
     };
     (lines, off.map_or(Ok(settings), Err))
 }
@@ -61,6 +68,21 @@ pub(crate) struct Settings {
     constants: hyscribe_config::Constants,
     /// The uploads folder, which holds the personal data exports.
     uploads: PathBuf,
+    /// The installed extensions, whose hooks' events it runs.
+    extensions: Arc<hyscribe_ext::Runtime>,
+    /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
+    secret: Option<hyscribe_config::Secret>,
+}
+
+/// The extensions active as `writer` reads `active_plugins` now; none when
+/// it does not read, which the run then reports.
+async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::Cron> {
+    let mut write = writer.begin().await.ok()?;
+    let given = (settings.constants, settings.secret.clone());
+    let runtime = settings.extensions.clone();
+    hyscribe_http::cron_extensions(&mut write, runtime, given)
+        .await
+        .ok()
 }
 
 /// One run at the time `clock` gives, its log lines written to `out`;
@@ -69,10 +91,12 @@ async fn once(
     writer: &Writer,
     settings: &Settings,
     clock: &dyn Fn() -> f64,
-    failed: &mut Vec<hyscribe_write::cron::Job>,
+    failed: &mut Vec<Hook>,
     out: &mut dyn Write,
 ) {
-    let run = (settings.constants, settings.uploads.as_path());
+    let extensions = active(writer, settings).await;
+    let extensions = extensions.as_ref().map(|cron| cron as &dyn Extensions);
+    let run = (settings.constants, settings.uploads.as_path(), extensions);
     let ran = wp_cron(&|| begun(writer.begin()), run, clock, failed).await;
     let lines = match ran {
         Ok(Ran::Idle) => Vec::new(),
@@ -80,11 +104,11 @@ async fn once(
         Ok(Ran::Done { events, stolen }) => {
             let mut lines: Vec<String> = events
                 .into_iter()
-                .map(|(job, result)| match result {
-                    Ok(()) => format!("cron: {} ran", job.hook()),
+                .map(|(hook, result)| match result {
+                    Ok(()) => format!("cron: {} ran", hook.name()),
                     Err(err) => format!(
                         "cron: {} failed and waits for a restart; its events stay: {err:?}",
-                        job.hook()
+                        hook.name()
                     ),
                 })
                 .collect();
@@ -129,7 +153,8 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
         let _ = writeln!(out, "{line}");
     }
     let settings = settings?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    // An extension's event runs its callbacks on a thread of their own.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(crate::failed("cannot start the runtime".into()));

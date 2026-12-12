@@ -153,7 +153,9 @@ pub mod options {
     use crate::Value;
     use crate::sys::options as wit;
 
-    /// `get_option( $name )`: none when it does not exist.
+    /// `get_option( $name )`: none when it does not exist. Also served in
+    /// `init`, where the host loads the extension again once an option it
+    /// read there changes.
     pub fn get(name: &str) -> Result<Option<Value>, SdkError> {
         wit::get(name).map(|value| value.map(Value::__from_wit))
     }

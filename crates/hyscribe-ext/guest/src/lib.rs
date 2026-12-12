@@ -152,6 +152,7 @@ hyscribe_sdk::callbacks! {
         AjaxDie => ajax_die,
         Lookups => lookups_round,
         MetaCap => meta_cap,
+        Event => event,
     }
 }
 
@@ -278,6 +279,27 @@ fn link_two(args: Vec<Value>) -> Answer {
 fn seen(args: Vec<Value>) -> Answer {
     i18n::translate("seen");
     text(format!("seen:{}", first(&args)))
+}
+
+/// `ext_event`, which the cron fires: its argument, or `none`, kept in `ext_ran`.
+fn event(args: Vec<Value>) -> Answer {
+    let ran = args.into_iter().next().unwrap_or(Value::Text("none".into()));
+    options::set("ext_ran", &ran, None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The events activation schedules while `ext_hooks` is `cron`, as the PHP
+/// plugin does: a recurring one, a single one and its duplicate, and one
+/// cleared, then what clearing and `wp_next_scheduled()` answered.
+fn schedule_events() -> Result<(), SdkError> {
+    let one = [Value::Text("x".into())];
+    cron::schedule(4_102_444_800, Some("daily"), "ext_event", &one)?;
+    cron::schedule(4_102_444_900, None, "ext_event", &[])?;
+    cron::schedule(4_102_445_000, None, "ext_event", &[])?;
+    cron::schedule(4_102_448_400, None, "ext_event", &[Value::Int(2)])?;
+    let cleared = cron::unschedule("ext_event", &[Value::Int(2)])?;
+    let next = cron::next("ext_event", &one).map_or(String::new(), |at| at.to_string());
+    options::add("ext_locale", &Value::Text(format!("{cleared} {next}")), None).map(drop)
 }
 
 /// Fires `ext_chain` from inside a chain: run as another extension's step,
@@ -3039,7 +3061,7 @@ fn in_init() -> String {
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
-        &options::get("ext"),
+        &options::get("ext_secret"),
         &transients::get("ext_cache"),
         &transients::set("ext_cache", &one, 0),
         &transients::delete("ext_cache"),
@@ -3134,7 +3156,7 @@ fn in_init() -> String {
 const IN_INIT: &str = r#"Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
-Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Denied("option ext_secret is not in the manifest"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
@@ -3378,6 +3400,7 @@ impl Plugin for Guest {
             hooks::on_filter(hook, callback, priority, accepted).map_err(why)?;
         }
         hooks::on_action("ext_action", Cb::Seen, 10, 2).map_err(why)?;
+        hooks::on_action("ext_event", Cb::Event, 10, 1).map_err(why)?;
         for (callback, priority) in [(Cb::HeadZero, 0), (Cb::HeadOne, 1), (Cb::HeadTen, 10)] {
             hooks::on_action("wp_head", callback, priority, 0).map_err(why)?;
         }
@@ -3428,6 +3451,10 @@ impl Plugin for Guest {
             .map_err(why)?;
         let note = r#"{"supports":["title","editor","revisions"]}"#;
         content::register_post_type("ext_note", note).map_err(why)?;
+        // The post type an option names, as CPT UI registers its stored types.
+        if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
+            content::register_post_type(&stored, "{}").map_err(why)?;
+        }
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
@@ -3471,6 +3498,7 @@ impl Plugin for Guest {
                         options::add("ext_locale", &answered, None).map(drop).map_err(why)
                     }
                     Some("usermeta-write") => write_user_meta().map_err(why),
+                    Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),

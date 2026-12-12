@@ -3,8 +3,8 @@
 //! The SDK's interfaces built natively: the same functions and types the
 //! bindings give a component, answered by the test host's state on this
 //! thread (`crate::test`). Registrations are taken while it registers, as
-//! in `init`, and refused otherwise; every other call is refused while it
-//! registers, as the host refuses them in `init`.
+//! in `init`, and refused otherwise; every other call but `options::get`
+//! is refused while it registers, as the host refuses them in `init`.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -225,11 +225,13 @@ pub mod options {
     //! `options`.
 
     use super::types::{SdkError, Value as Wire};
-    use super::{live, value};
+    use super::{failing, live, value, with};
 
+    /// Also in `init`, as the host answers it there.
     pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
-        live("options.get", |state| {
-            state.options.get(name).map(crate::Value::__to_wit)
+        with(|state| {
+            failing(state, "options.get")?;
+            Ok(state.options.get(name).map(crate::Value::__to_wit))
         })
     }
 

@@ -65,7 +65,29 @@
  * - while `ext_hooks` is `saves` as it loads, each save action of posts,
  *   terms, users, comments, meta and options with its arguments, as a row of
  *   its own table (reference/save-hooks)
+ * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
+ *   events and keeps what clearing and `wp_next_scheduled()` answered in
+ *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
+ * - `init` registers the post type the option `ext_types` names, as CPT UI
+ *   registers the types it stores
  */
+
+add_action(
+	'ext_event',
+	function ( $ran = 'none' ) {
+		update_option( 'ext_ran', $ran );
+	}
+);
+
+add_action(
+	'init',
+	function () {
+		$stored = get_option( 'ext_types' );
+		if ( is_string( $stored ) ) {
+			register_post_type( $stored );
+		}
+	}
+);
 
 register_activation_hook(
 	__FILE__,
@@ -137,6 +159,14 @@ register_activation_hook(
 			}
 			get_role( 'editor' )->add_cap( 'ext_cap' );
 			get_role( 'editor' )->remove_cap( 'ext_cap' );
+		}
+		if ( 'cron' === get_option( 'ext_hooks' ) ) {
+			wp_schedule_event( 4102444800, 'daily', 'ext_event', array( 'x' ) );
+			wp_schedule_single_event( 4102444900, 'ext_event' );
+			wp_schedule_single_event( 4102445000, 'ext_event' );
+			wp_schedule_single_event( 4102448400, 'ext_event', array( 2 ) );
+			$cleared = wp_clear_scheduled_hook( 'ext_event', array( 2 ) );
+			add_option( 'ext_locale', $cleared . ' ' . wp_next_scheduled( 'ext_event', array( 'x' ) ) );
 		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();

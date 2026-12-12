@@ -118,6 +118,7 @@ return array(
 	'admin-plugins-activate-sorted'     => $plugins_case( array( 'wordfence/wordfence.php' ), null, 'activate' ),
 	'admin-plugins-activate-recent'     => $plugins_case( array(), $plugins_recent, 'activate' ),
 	'admin-plugins-activate-posts'      => $plugins_case( array(), null, 'activate', 'posts' ),
+	'admin-plugins-activate-cron'       => $plugins_case( array(), null, 'activate', 'cron' ),
 	'admin-plugins-activate-edits'      => $plugins_case( array(), null, 'activate', 'edits' ),
 	'admin-plugins-activate-user-options' => $plugins_case( array(), null, 'activate', 'user-options' ),
 	'admin-plugins-activate-dates'      => $plugins_case( array(), null, 'activate', 'dates' ),

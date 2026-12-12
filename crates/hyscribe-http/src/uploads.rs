@@ -422,50 +422,47 @@ fn folder(base: &Path, subdir: &str) -> Option<PathBuf> {
     }
 }
 
-/// The mode of the folder at `path`, none if it cannot be read.
-#[cfg(unix)]
+/// The mode of the folder at `path`, none if it cannot be read (or on
+/// Windows, which has no modes).
 fn mode_of(path: &Path) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt;
-    let metadata = std::fs::metadata(path).ok();
-    metadata.map(|metadata| metadata.permissions().mode() & 0o7777)
+    #[cfg(unix)]
+    let mode = |metadata: std::fs::Metadata| {
+        use std::os::unix::fs::PermissionsExt;
+        Some(metadata.permissions().mode() & 0o7777)
+    };
+    #[cfg(not(unix))]
+    let mode = |_: std::fs::Metadata| None;
+    std::fs::metadata(path).ok().and_then(mode)
 }
 
 /// Makes `folder` and its missing parents with `mode` less the umask
-/// (mkdir's own `0777` without one).
-#[cfg(unix)]
+/// (mkdir's own `0777` without one); on Windows they take their parent's
+/// permissions.
 fn make(folder: &Path, mode: Option<u32>) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
     let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(mode.unwrap_or(0o777));
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode.unwrap_or(0o777));
+    #[cfg(not(unix))]
+    let _ = mode;
     builder.create(folder)
 }
 
 /// Sets the folders `made` to `mode` exactly, as `wp_mkdir_p()` chmods them.
-#[cfg(unix)]
 fn set_modes(made: &[&Path], mode: Option<u32>) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     let set = |mode| {
+        use std::os::unix::fs::PermissionsExt;
         let to =
             |path: &&Path| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
         made.iter().try_for_each(to)
     };
+    #[cfg(not(unix))]
+    let set = |_: u32| {
+        let _ = made;
+        Ok(())
+    };
     mode.map_or(Ok(()), set)
-}
-
-/// Windows has no modes: the folders take their parent's permissions.
-#[cfg(not(unix))]
-fn mode_of(_: &Path) -> Option<u32> {
-    None
-}
-
-#[cfg(not(unix))]
-fn make(folder: &Path, _: Option<u32>) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)
-}
-
-#[cfg(not(unix))]
-fn set_modes(_: &[&Path], _: Option<u32>) -> std::io::Result<()> {
-    Ok(())
 }
 
 impl Uploads {

@@ -262,10 +262,11 @@ pub fn private_dir(folder: &Path) -> std::io::Result<()> {
     builder.recursive(true);
     #[cfg(unix)]
     builder.mode(0o700);
-    let made = builder.create(folder);
     #[cfg(unix)]
-    let made = made.and_then(|()| fs::set_permissions(folder, fs::Permissions::from_mode(0o700)));
-    made
+    let narrow = |()| fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+    #[cfg(not(unix))]
+    let narrow = |()| Ok(());
+    builder.create(folder).and_then(narrow)
 }
 
 /// What vouches for a package to install (ADR 0024).

@@ -628,6 +628,44 @@ fn each_stamp_is_dated_past_the_last() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The stamp's folder, the stamp and the writers' lock are the service's
+/// alone, whatever the umask.
+#[cfg(unix)]
+#[test]
+fn the_stamp_is_its_owner_s_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    hyscribe_testkit::clear_umask();
+    let dir = std::env::temp_dir().join(format!("hyscribe-modes-{}", std::process::id()));
+    let path = dir.join("cache").join("object-cache.stamp");
+    assert!(writers_turn(&path).is_some());
+    // A temporary file left by an earlier process of this id, wider than
+    // 0600 or a link to another file, is removed and made new.
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let target = dir.join("target");
+    std::fs::write(&target, "theirs").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::os::unix::fs::symlink(&target, &temp).unwrap();
+    assert!(write_stamp(&path, &None).is_some());
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert!(
+        std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_file()
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+    assert_eq!(mode(&target), 0o644);
+    std::fs::write(&temp, "left").unwrap();
+    std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(write_stamp(&path, &None).is_some());
+    assert_eq!(mode(&dir.join("cache")), 0o700);
+    assert_eq!(
+        (mode(&path), mode(&path.with_extension("lock"))),
+        (0o600, 0o600)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The decoded options leave with the answer they came from.
 mod decoded_options {
     use super::*;

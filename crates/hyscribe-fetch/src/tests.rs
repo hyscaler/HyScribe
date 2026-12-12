@@ -640,6 +640,8 @@ fn fetch_failed(kind: Kind, hop: u32) -> Result<String, Download> {
 
 #[tokio::test]
 async fn downloads_a_package_to_a_file() {
+    #[cfg(unix)]
+    hyscribe_testkit::clear_umask();
     let folder = tempfile::tempdir().unwrap();
     let to = folder.path().join(".download-a-0.1.0");
     std::fs::write(&to, b"left over").unwrap();
@@ -648,6 +650,12 @@ async fn downloads_a_package_to_a_file() {
     let saved = client.download(url, "HyScribe/0.1.0", (5, &to)).await;
     assert_eq!(saved.unwrap(), HELLO);
     assert_eq!(std::fs::read(&to).unwrap(), b"hello");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&to).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
     // A redirect on the same host is followed; to another one it stops.
     let moved = b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\n\r\n";
     let client = downloading(vec![moved, PACKAGE]).await;

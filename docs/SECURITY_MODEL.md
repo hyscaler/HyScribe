@@ -183,6 +183,7 @@ PHP WordPress has none: every guess at `wp-login.php` costs a bcrypt check at co
 ### Secrets and process
 
 - `.env` must be mode `0600`; the binary refuses to start otherwise
+- Every folder and file HyScribe writes in the installation gets its mode explicitly, whatever the umask (`docker exec` gives 0000): `plugins/`, `packages/`, `registry/`, `cache/`, each plugin's folder and files, the install lock, approvals, origins and kept signatures are `0700` folders and `0600` files, and `plugins/`, `packages/` and `registry/` are set back to `0700` when an install or a registry refresh finds them otherwise. Uploads follow PHP WordPress: a new folder takes the mode of the folder above it (`wp_mkdir_p()`), a file its folder's mode without execute bits (`_wp_handle_upload()`)
 - The binary refuses to run as root (or drops privileges after binding ports)
 - Windows is the exception to both (below)
 - Secrets redacted in logs and error pages; no stack traces to visitors
@@ -192,7 +193,7 @@ PHP WordPress has none: every guess at `wp-login.php` costs a bcrypt check at co
 
 Windows (ADR 0005's amendment of 2026-11-27) lacks what three of these protections stand on, and HyScribe keeps to safe Rust there too, so they are not matched; what replaces them is the operator's part, in docs/operators/install.md and security.md:
 
-- **File modes.** Windows has no modes, and access lists cannot be set or read without `unsafe` code or a new dependency. `.env`, session files, `logs/setup-secret`, the logs, `run/` and kept packages take the access list of the folder they are in, and the refusal of an `.env` others can read does not run; Site Health reports that it could not check. Kept inside the account's profile folder, which Windows opens only to that user, administrators and the system, the files are as private as `0600` makes them; elsewhere the operator restricts the folder with `icacls`
+- **File modes.** Windows has no modes, and access lists cannot be set or read without `unsafe` code or a new dependency. `.env`, session files, `logs/setup-secret`, the logs, `run/`, plugins, uploads and kept packages take the access list of the folder they are in, and the refusal of an `.env` others can read does not run; Site Health reports that it could not check. Kept inside the account's profile folder, which Windows opens only to that user, administrators and the system, the files are as private as `0600` makes them; elsewhere the operator restricts the folder with `icacls`
 - **Root.** An administrator (an elevated token) cannot be told without the token calls `unsafe` would need, so `effective_uid()` reports no root on Windows and nothing is refused: the documentation says to run HyScribe from an ordinary account
 - **Signals.** `service stop` writes one byte to the server's named pipe `\\.\pipe\hyscribe-<pid>`, made before the server takes its lock with the first instance flag (a name another process holds is refused) and closed to remote clients. The pipe's default access list grants write only to the server's own user, administrators and the system; anyone else may connect and read, which asks for nothing, and a client that connects and writes nothing is dropped after a second. Only the pid the lock holder wrote is asked, as on Unix
 - **Sockets.** A socket `DB_HOST` is refused: the database driver has no named pipes

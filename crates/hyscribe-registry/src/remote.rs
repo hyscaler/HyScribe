@@ -168,7 +168,7 @@ impl<'a> Remote<'a> {
         let path = format!("v1/packages/{id}/{name}");
         let url = self.url(&path);
         let to = packages.join(format!(".download-{id}-{}", version.version));
-        let created = std::fs::create_dir_all(packages);
+        let created = hyscribe_ext::installed::private_dir(packages);
         created.map_err(|e| format!("cannot write {}: {e}", packages.display()))?;
         let agent = user_agent();
         let downloaded = self

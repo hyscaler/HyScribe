@@ -111,6 +111,36 @@ fn unreadable_files_hold_no_session() {
     assert!(sessions.create(5, NOW + 60, &origin()).is_err());
 }
 
+/// A `.new` file an interrupted write left, wider than 0600 or a link to
+/// another file, is removed and made new: the file written is a regular
+/// file of mode 0600 and the link's target is untouched.
+#[cfg(unix)]
+#[test]
+fn a_leftover_new_file_is_made_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Sessions::new(dir.path());
+    let mode = |path: &std::path::Path| {
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        (
+            metadata.file_type().is_file(),
+            metadata.permissions().mode() & 0o777,
+        )
+    };
+    std::fs::write(dir.path().join("7.new"), b"left").unwrap();
+    let wide = std::fs::Permissions::from_mode(0o644);
+    std::fs::set_permissions(dir.path().join("7.new"), wide.clone()).unwrap();
+    sessions.create(7, NOW + 60, &origin()).unwrap();
+    assert_eq!(mode(&dir.path().join("7")), (true, 0o600));
+    let target = dir.path().join("target");
+    std::fs::write(&target, b"theirs").unwrap();
+    std::fs::set_permissions(&target, wide).unwrap();
+    std::os::unix::fs::symlink(&target, dir.path().join("8.new")).unwrap();
+    sessions.create(8, NOW + 60, &origin()).unwrap();
+    assert_eq!(mode(&dir.path().join("8")), (true, 0o600));
+    assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+    assert_eq!(mode(&target), (true, 0o644));
+}
+
 /// Bytes from 248 up are skipped, the rest fall on the characters by their
 /// remainder, and a short read is topped up from another.
 #[test]

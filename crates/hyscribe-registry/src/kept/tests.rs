@@ -239,7 +239,7 @@ fn keeps_what_was_fetched_unless_it_goes_back() {
         );
     }
     keep(&path, &verified(2, 3)).unwrap();
-    // A place that cannot be emptied, then a folder that cannot be written.
+    // A place that cannot be emptied, then a file that cannot be written.
     fs::create_dir_all(path.join("keys.json.2.minisig/x")).unwrap();
     let refused = keep(&path, &verified(2, 3)).unwrap_err();
     assert!(
@@ -247,9 +247,14 @@ fn keeps_what_was_fetched_unless_it_goes_back() {
         "{refused}"
     );
     fs::remove_dir_all(path.join("keys.json.2.minisig")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o555)).unwrap();
+    // An open folder is closed again, so a file is what cannot be written.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o777)).unwrap();
+    fs::create_dir(path.join("keys.json.new")).unwrap();
     let refused = keep(&path, &verified(2, 4)).unwrap_err();
-    writable(&path);
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
     assert!(
         refused.starts_with("registry/ cannot be written: "),
         "{refused}"

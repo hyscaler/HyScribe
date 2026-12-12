@@ -1373,6 +1373,7 @@ dependencies = [
  "hyscribe-phpser",
  "miniz_oxide",
  "ring",
+ "rustix",
  "rustls",
  "sqlx",
  "tokio",

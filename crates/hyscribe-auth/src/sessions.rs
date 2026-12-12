@@ -111,10 +111,14 @@ impl Sessions {
             };
         }
         let temporary = self.dir.join(format!("{user}.new"));
+        // Made new: whatever an interrupted write left, a link in
+        // particular, is removed, never written through. If it cannot go,
+        // making it fails.
+        let _ = std::fs::remove_file(&temporary);
         // Mode 0700 and 0600; on Windows the folder's permissions.
         let mut folder = DirBuilder::new();
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             folder.mode(0o700);

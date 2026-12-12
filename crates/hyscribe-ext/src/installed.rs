@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::hyx::{COMPONENT, Hyx};
@@ -218,25 +218,42 @@ fn gone(done: std::io::Result<()>) -> std::io::Result<()> {
     }
 }
 
-/// Writes `bytes` to a new file beside `path`, mode 0644, flushed, then
-/// renamed over it.
+/// Writes `bytes` to `<path>.new`, made new with mode 0600 (whatever an
+/// interrupted write left there, a link in particular, is removed first,
+/// never written through), flushed, then renamed over `path`.
 pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut new = path.as_os_str().to_owned();
     new.push(".new");
-    let mut options = OpenOptions::new();
-    let written = write_with(options.create(true).truncate(true), Path::new(&new), bytes);
+    // If it cannot go, making it new fails.
+    let _ = fs::remove_file(&new);
+    let written = write_with(OpenOptions::new().create_new(true), Path::new(&new), bytes);
     written
         .and_then(|file| file.sync_all())
         .and_then(|()| fs::rename(&new, path))
 }
 
-/// Opens `path` for writing with `options`, mode 0644 (on Windows the
-/// folder's permissions), and writes `bytes`.
+/// Opens `path` for writing with `options`, mode 0600 whatever the umask
+/// (on Windows the folder's permissions), and writes `bytes`.
 fn write_with(options: &mut OpenOptions, path: &Path, bytes: &[u8]) -> std::io::Result<fs::File> {
     #[cfg(unix)]
-    options.mode(0o644);
+    options.mode(0o600);
     let opened = options.write(true).open(path);
     opened.and_then(|mut file| file.write_all(bytes).map(|()| file))
+}
+
+/// Makes `folder` and any missing parent, mode 0700 whatever the umask,
+/// and sets `folder` itself to 0700 should it be there already; on Windows
+/// the folders take their parent's permissions.
+pub fn private_dir(folder: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    #[cfg(unix)]
+    let narrow = |()| fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+    #[cfg(not(unix))]
+    let narrow = |()| Ok(());
+    builder.create(folder).and_then(narrow)
 }
 
 /// What vouches for a package to install (ADR 0024).
@@ -272,11 +289,14 @@ pub fn install(
         }
     }
     let cannot = |e: std::io::Error| format!("cannot install into {}: {e}", plugins.display());
-    fs::create_dir_all(plugins).map_err(cannot)?;
+    private_dir(plugins).map_err(cannot)?;
     // Held until the package is swapped in, so the plugins checked against
     // are those it is installed beside: no two installs claim one folder or
     // own one table.
-    let _lock = OpenOptions::new()
+    let mut lock = OpenOptions::new();
+    #[cfg(unix)]
+    lock.mode(0o600);
+    let _lock = lock
         .create(true)
         .truncate(false)
         .write(true)
@@ -321,7 +341,7 @@ pub fn install(
         sha256: signature::sha256(bytes),
         revoked: None,
     };
-    let unpacked = fs::create_dir_all(packages)
+    let unpacked = private_dir(packages)
         .and_then(|()| replace(&kept, bytes))
         .and_then(|()| match vouch {
             Vouch::Signed(_, _, file) => replace(&signature, file),
@@ -343,13 +363,13 @@ fn unpack(plugins: &Path, staging: &Path, hyx: &Hyx, origin: &Origin) -> std::io
     let write = |(name, data): &(String, Vec<u8>)| {
         let path = staging.join(name);
         let parent = path.parent().unwrap_or(staging);
-        fs::create_dir_all(parent)
+        private_dir(parent)
             .and_then(|()| write_with(OpenOptions::new().create_new(true), &path, data).map(drop))
     };
     let keep = |kept: &&str| gone(fs::rename(folder.join(kept), staging.join(kept)));
     gone(fs::remove_dir_all(staging))
         .and_then(|()| gone(fs::remove_dir_all(&old)))
-        .and_then(|()| fs::create_dir_all(staging))
+        .and_then(|()| private_dir(staging))
         .and_then(|()| hyx.files.iter().try_for_each(write))
         .and_then(|()| origin::write(staging, origin))
         .and_then(|()| [faults::FILE, APPROVED, UPGRADED].iter().try_for_each(keep))

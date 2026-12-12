@@ -15,6 +15,16 @@ pub mod registry;
 pub mod unshuffle;
 pub mod writes;
 
+/// Clears the process's umask for the rest of the test binary, as `docker
+/// exec` leaves it, so a file gets only the mode its code asks for. It is
+/// never put back: the umask is the whole process's, so the other tests of
+/// the binary also run without one, which code that sets its modes
+/// explicitly does not notice.
+#[cfg(unix)]
+pub fn clear_umask() {
+    rustix::process::umask(rustix::fs::Mode::empty());
+}
+
 /// A column value from an `INSERT` statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SqlValue {
@@ -881,5 +891,18 @@ INSERT INTO `u` VALUES (3,'x');\n";
         assert_eq!(db.password.expose(), "reference-only");
         assert_eq!(db.prefix.as_str(), "wp_");
         assert!(NO_FIXTURE_DATABASE.contains("db.sh up"));
+    }
+
+    /// A file made after the umask is cleared keeps every bit it asks for.
+    #[cfg(unix)]
+    #[test]
+    fn a_cleared_umask_takes_no_bits_away() {
+        use std::os::unix::fs::PermissionsExt;
+        clear_umask();
+        let path = std::env::temp_dir().join(format!("hyscribe-umask-{}", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(mode, 0o666);
     }
 }

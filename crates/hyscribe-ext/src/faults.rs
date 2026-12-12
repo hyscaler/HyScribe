@@ -181,8 +181,11 @@ pub fn read(folder: &Path) -> Option<Record> {
 /// other. The caller holds the extension's lock.
 pub fn write(folder: &Path, record: &Record) -> std::io::Result<()> {
     let new = folder.join(NEW);
+    // Made new: whatever an interrupted write left, a link in particular,
+    // is removed, never written through. If it cannot go, making it fails.
+    let _ = fs::remove_file(&new);
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     options.mode(0o600);
     let written = options.open(&new).and_then(|mut file| {

@@ -690,6 +690,29 @@ fn opening_needs_a_writable_folder() {
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+/// `cache/`, `cache/pages/`, the folders in it and the entries are the
+/// service's alone, whatever the umask, and an open sets a `cache/` others
+/// could read back to `0700`.
+#[cfg(unix)]
+#[test]
+fn entries_are_their_owner_s_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    hyscribe_testkit::clear_umask();
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let cache_dir = dir.path().join("cache");
+    std::fs::create_dir(&cache_dir).unwrap();
+    std::fs::set_permissions(&cache_dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let cache = cache_in(&cache_dir, 600, 1 << 20);
+    let key = Key([7; 32]);
+    assert!(cache.store(key, 0, &entry()));
+    let root = cache_dir.join("pages");
+    let file = root.join(key.relative_path());
+    let folders = [&cache_dir, &root, &root.join("tmp"), &root.join("07")];
+    assert_eq!(folders.map(|path| mode(path)), [0o700; 4]);
+    assert_eq!(mode(&file), 0o600);
+}
+
 fn changes(options: &[&str], meta: &[(Table, &str)]) -> Changes {
     Changes {
         options: options.iter().map(|o| o.to_string()).collect(),

@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use hyscribe_ext::faults::seconds;
-use hyscribe_ext::installed::{read_at_most, replace};
+use hyscribe_ext::installed::{private_dir, read_at_most, replace};
 use hyscribe_ext::signature::{MAX_BYTES as MAX_SIGNATURE, PublicKey};
 
 use crate::index::{self, Index};
@@ -175,7 +175,7 @@ pub fn keep(folder: &Path, verified: &Verified<'_>) -> Result<(), String> {
     files.push(("index.json".into(), Some(verified.index.0)));
     files.push(("index.json.minisig".into(), Some(verified.index.1)));
     files.push(("state".into(), Some(state.as_bytes())));
-    let written = fs::create_dir_all(folder).and_then(|()| {
+    let written = private_dir(folder).and_then(|()| {
         files.iter().try_for_each(|(name, bytes)| match bytes {
             Some(bytes) => replace(&folder.join(name), bytes),
             None => match fs::remove_file(folder.join(name)) {

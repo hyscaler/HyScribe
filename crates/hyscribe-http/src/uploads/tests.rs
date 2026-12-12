@@ -122,6 +122,69 @@ fn folders_stay_inside_the_uploads() {
     assert!(folder(&dir.path().join("missing\0"), "").is_none());
 }
 
+/// As `wp_mkdir_p()` and `_wp_handle_upload()` set them, whatever the
+/// umask: new folders take the mode of the folder above them, files their
+/// folder's without execute bits.
+#[cfg(unix)]
+#[test]
+fn folders_and_files_take_their_parent_s_mode() {
+    hyscribe_testkit::clear_umask();
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(dir.path(), 0o2750);
+    let base = dir.path().join("uploads");
+    let made = folder(&base, "/2026/11").unwrap();
+    for path in [&base, &base.join("2026"), &made] {
+        assert_eq!(mode(path), 0o2750, "{path:?}");
+    }
+    place(&made, "a.txt", b"a", false).unwrap();
+    assert_eq!(mode(&made.join("a.txt")), 0o640);
+    set(&made, 0o755);
+    place(&made, "a.txt", b"b", true).unwrap();
+    assert_eq!(mode(&made.join("a.txt")), 0o644);
+    // A folder already there keeps its own mode.
+    set(&base, 0o700);
+    assert!(folder(&base, "/2026/12").is_some());
+    assert_eq!((mode(&base), mode(&base.join("2026/12"))), (0o700, 0o2750));
+}
+
+/// New folders are made with the mode of the folder above them, so they
+/// are never wider than it before they are set to it, even with no umask;
+/// nothing is made when that mode cannot be read, and what cannot be made
+/// or set fails.
+#[cfg(unix)]
+#[test]
+fn folders_are_made_no_wider_than_their_parent() {
+    hyscribe_testkit::clear_umask();
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    let parent = dir.path().join("uploads");
+    std::fs::create_dir(&parent).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let year = parent.join("2026");
+    let month = year.join("11");
+    // Made, not yet set: the mode is the one they were made with.
+    assert_eq!(make(&month, &[&month, &year]).unwrap(), Some(0o750));
+    assert_eq!((mode(&year), mode(&month)), (0o750, 0o750));
+    assert_eq!(make(&month, &[]).unwrap(), None);
+    assert_eq!(mode_of(&year), Some(0o750));
+    let missing = dir.path().join("missing");
+    assert_eq!(mode_of(&missing), None);
+    // A folder above whose mode cannot be read: nothing is made.
+    let relative = Path::new("hyscribe-uploads-test-relative");
+    assert!(make(relative, &[relative, Path::new("")]).is_err());
+    assert!(folder(relative, "/2026/11").is_none());
+    assert!(!relative.exists());
+    std::fs::write(parent.join("file"), "").unwrap();
+    let blocked = parent.join("file/d");
+    assert!(make(&blocked, &[&blocked, &parent.join("file")]).is_err());
+    assert!(set_modes(&[missing.as_path()], Some(0o700)).is_err());
+    assert!(set_modes(&[missing.as_path()], None).is_ok());
+}
+
 /// A site over the fixture with `options` changed.
 async fn site_with(options: &[(&str, &[u8])]) -> Site {
     let site = crate::tests::oracle_site().await;

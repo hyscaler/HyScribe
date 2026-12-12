@@ -29,6 +29,7 @@ use hyscribe_model::hooks::{self, Dispatch};
 use hyscribe_phpser::{Key, Value, lookup, stripslashes};
 use hyscribe_render::date::{Zone, format_unix};
 use hyscribe_write::caps::Caps as UserCaps;
+use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
@@ -547,6 +548,11 @@ fn meta(kind: ObjectKind) -> Meta {
 }
 
 /// An optional value as PHP's meta functions default it: `''`.
+/// `args` as the list PHP passes a cron function.
+fn listed(args: &[Value]) -> Value {
+    Value::Array((0..).map(Key::Int).zip(args.iter().cloned()).collect())
+}
+
 fn or_empty(value: Option<Value>) -> Value {
     value.unwrap_or(Value::String(Vec::new()))
 }
@@ -1062,17 +1068,51 @@ impl hyscribe_ext::Site for Live {
             .map(|posts| posts.into_iter().next().map(record))
     }
 
-    fn schedule(&self, _: i64, _: Option<&str>, _: &str, _: &[Value]) -> Result<(), String> {
-        Err(UNSERVED.into())
+    /// `wp_schedule_event()`, or `wp_schedule_single_event()` without a
+    /// recurrence: refused for a timestamp below 1 or a recurrence
+    /// `wp_get_schedules()` does not know, where PHP answers false.
+    fn schedule(
+        &self,
+        at: i64,
+        recurrence: Option<&str>,
+        hook: &str,
+        args: &[Value],
+    ) -> Result<(), String> {
+        if at <= 0 {
+            return Err(format!("{at} is not a timestamp"));
+        }
+        let schedules = cron::wp_get_schedules();
+        if let Some(recurrence) = recurrence.filter(|r| !schedules.iter().any(|(n, _)| n == r)) {
+            return Err(format!("{recurrence} is not a recurrence"));
+        }
+        let (recurrence, hook) = (recurrence.map(str::to_string), hook.to_string());
+        let (args, now) = (listed(args), crate::now());
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                match recurrence {
+                    Some(every) => cron::wp_schedule_event(write, at, &every, &hook, &args)
+                        .await
+                        .map(drop),
+                    None => cron::wp_schedule_single_event(write, (now, at), &hook, &args).await,
+                }
+            })
+        }))
     }
 
-    fn unschedule(&self, _: &str, _: &[Value]) -> Result<u32, String> {
-        Err(UNSERVED.into())
+    fn unschedule(&self, hook: &str, args: &[Value]) -> Result<u32, String> {
+        let (hook, args) = (hook.to_string(), listed(args));
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { cron::wp_clear_scheduled_hook(write, &hook, &args).await })
+        }))
     }
 
-    /// Not served yet: nothing is scheduled.
-    fn next_scheduled(&self, _: &str, _: &[Value]) -> Option<i64> {
-        None
+    /// `wp_next_scheduled()`: none where the `cron` option does not read.
+    fn next_scheduled(&self, hook: &str, args: &[Value]) -> Option<i64> {
+        let (hook, args) = (hook.to_string(), listed(args));
+        let next: Work<_, _> = Box::new(move |write| {
+            Box::pin(async move { cron::wp_next_scheduled(write, &hook, &args).await })
+        });
+        self.ask(next).ok().flatten()
     }
 
     /// `wp_mail()` through the site's transport, waiting for the relay as
@@ -1626,6 +1666,7 @@ async fn upgrading(
         shown: site.shown(),
     };
     let made = Acted::new(
+        &mut write,
         |live| {
             let (request, reports) = runtime.request(active, None, live);
             log(&reports, &mut std::io::stderr());
@@ -1633,7 +1674,7 @@ async fn upgrading(
         },
         posting,
     );
-    let mut acted = made?;
+    let mut acted = made.await?;
     let installed = &upgrade.installed;
     let (slug, previous) = (installed.manifest.id.clone(), upgrade.previous.clone());
     let run: Run = Box::new(move |request| {
@@ -1675,7 +1716,12 @@ pub async fn uninstall(
         secret: None,
         shown: Shown::default(),
     };
-    let made = Acted::new(|live| runtime.uninstalling(installed, live), posting);
+    let made = Acted::new(
+        &mut write,
+        |live| runtime.uninstalling(installed, live),
+        posting,
+    );
+    let made = made.await;
     let mut acted = made.map_err(|fault| format!("it does not load: {fault:?}"))?;
     let slug = installed.manifest.id.clone();
     let run: Run = Box::new(move |request| {
@@ -1691,6 +1737,82 @@ pub async fn uninstall(
         remove_role(&mut write, role).await.map_err(failed)?;
     }
     write.commit().await.map_err(failed)
+}
+
+/// The active extensions as the cron runs their events (ADR 0017): the
+/// hooks their grants name as actions, fired in the event's action with
+/// no user.
+pub struct Cron {
+    runtime: Arc<hyscribe_ext::Runtime>,
+    active: Vec<String>,
+    hooks: hyscribe_ext::CronHooks,
+    posting: Posting,
+}
+
+/// The extensions `active_plugins` names in `write`, as the cron runs them,
+/// with the configured `constants` and `SECRET_KEY`.
+pub async fn cron_extensions(
+    write: &mut Write<'_>,
+    runtime: Arc<hyscribe_ext::Runtime>,
+    (constants, secret): (Constants, Option<Secret>),
+) -> Result<Cron, DbError> {
+    let stored = write.option_value("active_plugins").await?;
+    let listed = hyscribe_admin::plugins::option_array(stored.as_deref()).unwrap_or_default();
+    let active = files(&listed);
+    let home = write.option_value("home").await?.unwrap_or_default();
+    let home = String::from_utf8_lossy(&home).into_owned();
+    let posting = Posting {
+        user: 0,
+        admin: format!("{home}/hs-admin/"),
+        home,
+        constants,
+        secret,
+        shown: Shown::default(),
+    };
+    Ok(Cron {
+        hooks: runtime.cron_hooks(&active),
+        runtime,
+        active,
+        posting,
+    })
+}
+
+impl cron::Extensions for Cron {
+    fn answers(&self, hook: &str) -> bool {
+        self.hooks.answers(hook)
+    }
+
+    /// The hook's callbacks, each bounded by its extension's limits; one
+    /// that faults is reported and the event counts as run, as a fatal
+    /// error in a PHP callback leaves it unscheduled.
+    fn fire<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        hook: &'a str,
+        args: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
+        Box::pin(async move {
+            let made = Acted::new(
+                write,
+                |live| {
+                    let (request, reports) = self.runtime.request(&self.active, None, live);
+                    log(&reports, &mut std::io::stderr());
+                    request.ok_or(())
+                },
+                self.posting.clone(),
+            );
+            if let Ok(mut acted) = made.await {
+                let hook = hook.to_string();
+                let run: Run = Box::new(move |request| {
+                    request.action(&hook, &args);
+                    None
+                });
+                acted.run(write, run).await;
+                log(&acted.reports(), &mut std::io::stderr());
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Whether PHP's `is_admin()` is true for a request to `path`: hs-admin's,
@@ -1732,13 +1854,15 @@ pub(crate) struct Acted {
 }
 
 impl Acted {
-    /// The request `make` gives over a site whose calls the action runs,
-    /// its posts written as `posting` says.
-    pub(crate) fn new<E>(
-        make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E>,
+    /// The request `make` gives over a site whose calls run in `write`,
+    /// as the options the extensions' `init` reads do, its posts written
+    /// as `posting` says.
+    pub(crate) async fn new<E: Send>(
+        write: &mut Write<'_>,
+        make: impl FnOnce(Arc<dyn hyscribe_ext::Site>) -> Result<Request, E> + Send,
         posting: Posting,
     ) -> Result<Acted, E> {
-        let (sender, jobs) = mpsc::channel(1);
+        let (sender, mut jobs) = mpsc::channel(1);
         let secret = posting.secret.clone();
         let live = Live(
             Through::Action(sender.clone()),
@@ -1751,7 +1875,21 @@ impl Acted {
             Arc::default(),
             secret,
         );
-        let request = make(Arc::new(live))?;
+        let done = Done(sender.clone());
+        let handle = Handle::current();
+        let made = tokio::task::block_in_place(|| {
+            std::thread::scope(|scope| {
+                let making = scope.spawn(move || {
+                    let _done = done;
+                    make(Arc::new(live))
+                });
+                while let Some(Sent::Job(job)) = jobs.blocking_recv() {
+                    handle.block_on(job(write));
+                }
+                making.join()
+            })
+        });
+        let request = made.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         Ok(Acted {
             request: Arc::new(request),
             sender,

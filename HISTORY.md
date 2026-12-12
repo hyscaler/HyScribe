@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-11: Extensions' cron and options in `init`
+
+- Extensions schedule, clear and read WP-Cron events over the `cron` option as PHP's functions do, and the service's cron runs the due events of hooks an active extension names as actions, each in an action of its own with no user, bounded by the extension's limits (ADR 0017 amendment); a faulting callback counts in the fault record and its event counts as run, as in PHP
+- An extension's `init` reads granted options, and the extension loads again once an option it read there changes, as PHP registers what an option holds on the next request (ADR 0022 amendment); where it loads on no site, as at install, the reads answer none
+- Actions that load extensions (activation, deactivation, upgrade, uninstall, cron) now run the database calls of their `init` in the action
+
 ## 2026-12-11: Plugin settings saved from hs-admin
 
 - `options.php` saves the settings group of an extension's settings page (SDK 0.4) as PHP saves a plugin's `register_setting()` group: its capability through `option_page_capability_{$group}`, its nonce, its registered options alone, each through `sanitize_option()` and then the extension's sanitize callback on `sanitize_option_{$option}`, the notice kept and shown on the page sent back. Checked against PHP through the plugin the test extension stands in for

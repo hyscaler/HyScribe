@@ -253,6 +253,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-11 (ADR 0017 and ADR 0022 amendments): extensions' cron and options in `init`. `cron::schedule`, `cron::unschedule` and `cron::next` write and read the `cron` option as PHP does, and the service's cron and `hyscribe cron run` fire the due events of the hooks the active extensions name as actions, each in an action with no user; matched against PHP through the test extension (`admin-plugins-activate-cron` and `cron-extension` write goldens). `options::get` is served in `init` under the same grants, and an extension whose `init` read an option loads again once it changes, so a port registers post types from what it stores. Left: `wp_doing_cron()` while the cron fires an extension's event, a theme's cron hooks
+
 Done 2026-12-09 (ADR 0024 amendment): installing plugins from hs-admin behind `EXTENSION_BROWSER_INSTALL`, for administrators only: Add Plugins lists and searches the kept registry index and takes an upload of a signed `.hyx`, verified by the command line's code; the install follows a confirmation with the password; matched against PHP (`reference/plugin-install/golden.sh`)
 
 Done 2026-12-05 (ADR 0026 amendment): the object cache keeps the autoloaded options without secret and role rows, read by name when asked, so a warm visitor page sends no query; the options map is decoded once per kept answer; admin views open the cron scheduling action only when an event is missing.

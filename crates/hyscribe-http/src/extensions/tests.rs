@@ -714,9 +714,6 @@ fn what_is_not_served_yet() {
     assert_eq!(live.update_post(&none, &own), unserved.clone().map(|()| 0));
     let removed = live.remove_post(1, &own, Removal::Trash);
     assert_eq!(removed, unserved.clone().map(|()| false));
-    assert_eq!(live.schedule(1, None, "h", &[]), unserved.clone());
-    assert_eq!(live.unschedule("h", &[]), unserved.clone().map(|()| 0));
-    assert_eq!(live.next_scheduled("h", &[]), None);
     let message = Message {
         to: Vec::new(),
         subject: String::new(),
@@ -820,10 +817,15 @@ async fn an_action_s_extensions_report_their_faults() {
     install(dir.path());
     let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
     let found = installed::find(dir.path(), FILE).unwrap();
-    let mut acted = Acted::new(|live| runtime.activating(&[], &found, live), posting()).unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let mut write = writer.begin().await.unwrap();
+    let made = Acted::new(
+        &mut write,
+        |live| runtime.activating(&[], &found, live),
+        posting(),
+    );
+    let mut acted = made.await.unwrap();
     update_option(&mut write, "ext_hooks", &text("trap"), None)
         .await
         .unwrap();
@@ -851,17 +853,75 @@ async fn a_panic_on_the_extensions_thread_is_the_action_s() {
     install(dir.path());
     let runtime = hyscribe_ext::Runtime::new(dir.path(), dir.path());
     let found = installed::find(dir.path(), FILE).unwrap();
-    let mut acted = Acted::new(|live| runtime.activating(&[], &found, live), posting()).unwrap();
-    assert_eq!(acted.reports(), Vec::new());
     let writer = Writer::open(&fixture_database(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let mut write = writer.begin().await.unwrap();
+    let made = Acted::new(
+        &mut write,
+        |live| runtime.activating(&[], &found, live),
+        posting(),
+    );
+    let mut acted = made.await.unwrap();
+    assert_eq!(acted.reports(), Vec::new());
     acted
         .run(
             &mut write,
             Box::new(|_| panic!("in the extensions' thread")),
         )
         .await;
+}
+
+/// A panic making the request is the action's too.
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "making the request")]
+async fn a_panic_making_the_request_is_the_action_s() {
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    let make =
+        |_: Arc<dyn hyscribe_ext::Site>| -> Result<Request, ()> { panic!("making the request") };
+    let _ = Acted::new(&mut write, make, posting()).await;
+}
+
+/// The cron's extensions stop at a failed read; an event of an extension
+/// that does not load runs nothing and counts as run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_of_an_extension_that_does_not_load_runs_nothing() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    hyscribe_testkit::writes::load_default_install(&saves())
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let found = installed::find(dir.path(), FILE).unwrap();
+    installed::approve(&found).unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let writer = Writer::open(&saves(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let given = || (hyscribe_config::Constants::default(), None);
+    for budget in 0..2 {
+        let mut write = writer.begin().await.unwrap();
+        write.fail_after(budget);
+        let failed = cron_extensions(&mut write, runtime.clone(), given()).await;
+        assert!(failed.is_err(), "{budget}");
+    }
+    let mut write = writer.begin().await.unwrap();
+    let active = listed(&[text(FILE)]);
+    update_option(&mut write, "active_plugins", &active, None)
+        .await
+        .unwrap();
+    // `init` refuses the post type this option names.
+    let stored = text("ext_item_named_too_long");
+    update_option(&mut write, "ext_types", &stored, None)
+        .await
+        .unwrap();
+    let cron = cron_extensions(&mut write, runtime, given()).await.unwrap();
+    assert!(cron.answers("ext_event"));
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(write.option_value("ext_ran").await.unwrap(), None);
 }
 
 /// `is_admin()` is true for hs-admin's requests and wp-admin's PHP files,
@@ -1608,4 +1668,133 @@ async fn a_post_type_the_writes_do_not_port_fails_its_writes() {
     let refused = Err(failed.0.clone().unwrap_err());
     assert!(refused.clone().unwrap_err().contains("query_var"));
     assert_eq!(failed.1, refused.map(|()| false));
+}
+
+/// `cron::schedule` refuses what PHP answers false for, and reads and
+/// clears what it scheduled; a read only site schedules nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn events_are_scheduled_as_the_cron_option_holds_them() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_writer, live) = scratch(Theme::new(false), None).await;
+    let one = [text("x")];
+    let answers = asked(&live, move |live| {
+        (
+            live.schedule(0, None, "ext_event", &[]),
+            live.schedule(1, Some("often"), "ext_event", &[]),
+            live.schedule(4_102_444_800, Some("weekly"), "ext_event", &one),
+            live.next_scheduled("ext_event", &one),
+            live.unschedule("ext_event", &one),
+            live.next_scheduled("ext_event", &one),
+        )
+    })
+    .await;
+    let refused = |why: &str| Err(why.to_string());
+    assert_eq!(answers.0, refused("0 is not a timestamp"));
+    assert_eq!(answers.1, refused("often is not a recurrence"));
+    assert_eq!(answers.2, Ok(()));
+    assert_eq!(answers.3, Some(4_102_444_800));
+    assert_eq!(answers.4, Ok(1));
+    assert_eq!(answers.5, None);
+    let read_only = Live(
+        Through::Own(None, reader().await, None, Handle::current()),
+        None,
+        Arc::default(),
+        Arc::default(),
+        Arc::default(),
+        None,
+        None,
+        Arc::default(),
+        None,
+    );
+    let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
+    assert_eq!(next.await.unwrap(), None);
+}
+
+/// The cron, with the test extension active, runs its events as PHP's
+/// `wp-cron.php` runs its plugin's: rescheduled or unscheduled, then its
+/// callbacks fired with each event's arguments; another plugin's hook stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cron_runs_an_extension_s_events_as_php() {
+    use hyscribe_write::cron::{Extensions, run, wp_get_ready_cron_jobs};
+    let _turn = crate::admin::saves::tests::turn().await;
+    let dir = tempfile::tempdir().unwrap();
+    install(dir.path());
+    let found = installed::find(dir.path(), FILE).unwrap();
+    installed::approve(&found).unwrap();
+    let writer = Writer::open(&fixture_database(), Mode::Primary).await;
+    let writer = writer.unwrap().unwrap();
+    let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
+    let now = crate::now();
+    let setup = async |conn: &mut hyscribe_db::Connection| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        let event = |every: &str, interval: i64| {
+            Value::Array(vec![
+                (Key::String(b"schedule".to_vec()), text(every)),
+                (Key::String(b"args".to_vec()), Value::Array(Vec::new())),
+                (Key::String(b"interval".to_vec()), Value::Int(interval)),
+            ])
+        };
+        let none = Key::String(b"40cd750bba9870f18aada2478b24840a".to_vec());
+        let once = Value::Array(vec![
+            (Key::String(b"schedule".to_vec()), Value::Bool(false)),
+            (Key::String(b"args".to_vec()), listed(&[text("x")])),
+        ]);
+        let x = Key::String(b"00955a71896ca71cce454153103cfd4d".to_vec());
+        let hooks = vec![
+            (
+                Key::String(b"ext_event".to_vec()),
+                Value::Array(vec![(none.clone(), event("hourly", 3_600)), (x, once)]),
+            ),
+            (
+                Key::String(b"oracle_plugin_hook".to_vec()),
+                Value::Array(vec![(none.clone(), event("hourly", 3_600))]),
+            ),
+            (
+                Key::String(b"wp_scheduled_delete".to_vec()),
+                Value::Array(vec![(none, event("daily", 86_400))]),
+            ),
+        ];
+        let crons = Value::Array(vec![
+            (Key::Int(now), Value::Array(hooks)),
+            (Key::String(b"version".to_vec()), Value::Int(2)),
+        ]);
+        update_option(&mut write, "cron", &crons, None)
+            .await
+            .unwrap();
+        let active = listed(&[text(FILE)]);
+        update_option(&mut write, "active_plugins", &active, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        Ok::<(), String>(())
+    };
+    let action = async |conn: &mut hyscribe_db::Connection, ()| {
+        let mut write = writer.begin_on(conn).await.unwrap();
+        let given = (hyscribe_config::Constants::default(), None);
+        let cron = cron_extensions(&mut write, runtime.clone(), given).await;
+        let cron = cron.unwrap();
+        assert!(cron.answers("ext_event"));
+        assert!(!cron.answers("oracle_plugin_hook"));
+        let ctx = Context {
+            user: 0,
+            can_publish: false,
+            home: b"http://127.0.0.1:8081".to_vec(),
+            upload_host: b"127.0.0.1:8081".to_vec(),
+            unfiltered_html: false,
+            constants: hyscribe_config::Constants::default(),
+            now,
+        };
+        let uploads = dir.path().join("uploads");
+        let due = wp_get_ready_cron_jobs(&mut write, now, Some(&cron)).await;
+        for event in due.unwrap() {
+            run(&mut write, (&ctx, &uploads), &event, Some(&cron))
+                .await
+                .unwrap();
+        }
+        write.commit().await.unwrap();
+        Ok(())
+    };
+    hyscribe_testkit::writes::check_writes(&fixture_database(), "cron-extension", setup, action)
+        .await
+        .unwrap();
 }

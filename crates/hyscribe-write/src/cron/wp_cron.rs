@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `wp-cron.php` as the service runs it (ADR 0017): the due events of the
-//! hooks HyScribe runs, behind the `doing_cron` transient PHP takes, so a
+//! hooks HyScribe and its active extensions run, behind the `doing_cron` transient PHP takes, so a
 //! PHP WordPress on the same database never runs the list at the same time.
 
 use std::future::Future;
@@ -12,7 +12,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::Value;
 
-use super::{Job, Result, run, wp_get_ready_cron_jobs};
+use super::{Extensions, Hook, Result, run, wp_get_ready_cron_jobs};
 use crate::options::{delete_transient, get_option, set_transient};
 use crate::posts::Context;
 
@@ -30,7 +30,7 @@ pub enum Ran {
     /// another process took the lock, which stops the run as in PHP.
     Done {
         /// Each event's hook and outcome, in order.
-        events: Vec<(Job, Result<()>)>,
+        events: Vec<(Hook, Result<()>)>,
         /// Whether the lock was taken from it.
         stolen: bool,
     },
@@ -101,20 +101,22 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
 }
 
 /// One run of `wp-cron.php` at the times `clock` gives, each step an
-/// action `begin` starts: the due events of HyScribe's hooks behind the
-/// lock. A job that fails keeps its event and joins `failed`, whose hooks
-/// are not run again; `uploads` holds the personal data exports.
+/// action `begin` starts: the due events of HyScribe's hooks and of those
+/// `extensions` answer, behind the lock. A job that fails keeps its event
+/// and joins `failed`, whose hooks are not run again; `uploads` holds the
+/// personal data exports.
 pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
-    (constants, uploads): (Constants, &Path),
+    (constants, uploads, extensions): (Constants, &Path, Option<&dyn Extensions>),
     clock: &dyn Fn() -> f64,
-    failed: &mut Vec<Job>,
+    failed: &mut Vec<Hook>,
 ) -> Result<Ran> {
     let gmt = clock();
-    let events = wp_get_ready_cron_jobs(&mut begin().await?, gmt.floor() as i64).await?;
+    let now = gmt.floor() as i64;
+    let events = wp_get_ready_cron_jobs(&mut begin().await?, now, extensions).await?;
     let events: Vec<_> = events
         .into_iter()
-        .filter(|event| !failed.contains(&event.job))
+        .filter(|event| !failed.contains(&event.hook))
         .collect();
     if events.is_empty() {
         return Ok(Ran::Idle);
@@ -126,19 +128,19 @@ pub async fn wp_cron<'a, 'w>(
     let mut done = Vec::new();
     for event in events {
         // An earlier event of the hook failed in this run.
-        if failed.contains(&event.job) {
+        if failed.contains(&event.hook) {
             continue;
         }
         let mut write = begin().await?;
         let ctx = context(&mut write, constants, clock().floor() as i64).await?;
-        let result = match run(&mut write, &ctx, uploads, &event).await {
+        let result = match run(&mut write, (&ctx, uploads), &event, extensions).await {
             Ok(()) => write.commit().await.map_err(Into::into),
             Err(err) => Err(err),
         };
         if result.is_err() {
-            failed.push(event.job);
+            failed.push(event.hook.clone());
         }
-        done.push((event.job, result));
+        done.push((event.hook, result));
         if cron_lock(&mut begin().await?).await? != ours {
             return Ok(Ran::Done {
                 events: done,

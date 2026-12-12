@@ -31,7 +31,7 @@ fn at(stamp: Key, events: &[(&str, Option<u64>)]) -> (Key, Value) {
 /// Whether [`add`] scheduled the event.
 fn added(crons: &mut Crons, times: (i64, i64), hook: &str, post: Option<u64>) -> bool {
     let before = crons.clone();
-    add(crons, times, hook, post);
+    add(crons, times, hook, &args(post));
     *crons != before
 }
 
@@ -104,12 +104,13 @@ fn removing_an_event_drops_what_it_leaves_empty() {
         events.push((key(&args), event(args)));
     }
     crons.push(both);
-    assert!(remove(
+    let removed = remove(
         &mut crons,
         None,
         "publish_future_post",
-        &key(&args(Some(7)))
-    ));
+        &key(&args(Some(7))),
+    );
+    assert_eq!(removed, 3);
     let expected = vec![
         at(Key::Int(1), &[("other", None)]),
         at(Key::Int(3), &[("publish_future_post", Some(8))]),
@@ -117,12 +118,13 @@ fn removing_an_event_drops_what_it_leaves_empty() {
         at(Key::Int(5), &[("publish_future_post", Some(8))]),
     ];
     assert_eq!(crons, expected);
-    assert!(!remove(
+    let removed = remove(
         &mut crons,
         None,
         "publish_future_post",
-        &key(&args(Some(7)))
-    ));
+        &key(&args(Some(7))),
+    );
+    assert_eq!(removed, 0);
 }
 
 #[test]
@@ -152,12 +154,13 @@ fn removing_leaves_other_hooks_with_the_same_arguments() {
         Key::Int(1),
         &[("publish_future_post", Some(7)), ("other", Some(7))],
     )];
-    assert!(remove(
+    let removed = remove(
         &mut crons,
         None,
         "publish_future_post",
-        &key(&args(Some(7)))
-    ));
+        &key(&args(Some(7))),
+    );
+    assert_eq!(removed, 1);
     assert_eq!(crons, [at(Key::Int(1), &[("other", Some(7))])]);
 }
 
@@ -166,7 +169,7 @@ fn recurring(job: Job, at: i64, every: (&'static str, i64)) -> Event {
     let (args, recurrence) = (args(None), Some((every.0.to_string(), every.1)));
     Event {
         at,
-        job,
+        hook: Hook::Core(job),
         args,
         recurrence,
     }
@@ -217,7 +220,7 @@ fn a_recurring_event_moves_to_its_next_step_after_now() {
 
 /// [`unschedule`] of `event`.
 fn unschedule_event(crons: &mut Crons, event: &Event) {
-    remove(crons, Some(event.at), event.job.hook(), &key(&event.args));
+    remove(crons, Some(event.at), event.hook.name(), &key(&event.args));
 }
 
 #[test]
@@ -262,7 +265,7 @@ fn unscheduling_takes_the_event_from_its_timestamp_only() {
         ..event(2)
     };
     let post = Event {
-        job: Job::PublishFuturePost,
+        hook: Hook::Core(Job::PublishFuturePost),
         ..post
     };
     unschedule_event(&mut two, &post);
@@ -344,13 +347,19 @@ async fn due_events_are_those_of_hooks_hyscribe_runs_in_php_s_order() {
     ];
     rolled_back(async |w| {
         _set_cron_array(w, crons).await.unwrap();
-        assert_eq!(wp_get_ready_cron_jobs(w, NOW).await.unwrap(), expected);
+        assert_eq!(
+            wp_get_ready_cron_jobs(w, NOW, None).await.unwrap(),
+            expected
+        );
         // A key that is not a timestamp ends the due ones.
         _set_cron_array(w, later).await.unwrap();
-        assert_eq!(wp_get_ready_cron_jobs(w, NOW).await.unwrap(), expected[..1]);
+        assert_eq!(
+            wp_get_ready_cron_jobs(w, NOW, None).await.unwrap(),
+            expected[..1]
+        );
         w.fail_after(0);
         assert!(matches!(
-            wp_get_ready_cron_jobs(w, NOW).await,
+            wp_get_ready_cron_jobs(w, NOW, None).await,
             Err(Error::Db(_))
         ));
     })
@@ -405,8 +414,8 @@ async fn the_loop_runs_hyscribe_s_hooks_and_leaves_the_rest_as_php_does() {
     };
     let action = async |conn: &mut Connection, ()| {
         act(writer, conn, &Context { now, ..cron() }, async |w, ctx| {
-            for event in wp_get_ready_cron_jobs(w, ctx.now).await? {
-                run(w, ctx, &no_uploads(), &event).await?;
+            for event in wp_get_ready_cron_jobs(w, ctx.now, None).await? {
+                run(w, (ctx, &no_uploads()), &event, None).await?;
             }
             Ok(())
         })
@@ -431,11 +440,11 @@ async fn running_an_event_stops_at_a_database_error() {
                 );
             }
             _set_cron_array(w, crons).await.unwrap();
-            wp_get_ready_cron_jobs(w, ctx.now).await.unwrap()
+            wp_get_ready_cron_jobs(w, ctx.now, None).await.unwrap()
         },
         async |w, due| {
             for event in &due {
-                run(w, &ctx, &no_uploads(), event).await?;
+                run(w, (&ctx, &no_uploads()), event, None).await?;
             }
             Ok(())
         },
@@ -521,6 +530,11 @@ async fn events_are_scheduled_found_and_unscheduled_by_name() {
             .await
             .unwrap();
         assert_eq!(wp_next_scheduled(w, "h", &none).await.unwrap(), None);
+        assert_eq!(wp_clear_scheduled_hook(w, "h", &none).await.unwrap(), 1);
+        // Clearing nothing writes nothing, as PHP adds no `cron` option.
+        crate::options::delete_option(w, "cron").await.unwrap();
+        assert_eq!(wp_clear_scheduled_hook(w, "h", &none).await.unwrap(), 0);
+        assert_eq!(w.option_value("cron").await.unwrap(), None);
         w.fail_after(0);
         for result in [
             wp_schedule_event(w, NOW, "daily", "h", &none).await,
@@ -632,4 +646,75 @@ fn an_admin_view_needs_no_action_once_its_events_are_scheduled() {
     }
     assert!(admin_events_scheduled(&stored(&[], false)));
     assert!(!admin_events_scheduled(b""));
+}
+
+/// Extensions answering the hooks that start with `ext_`, keeping what each
+/// event fired.
+#[derive(Default)]
+struct Answering(std::sync::Mutex<Vec<(String, Vec<Value>)>>);
+
+impl Extensions for Answering {
+    fn answers(&self, hook: &str) -> bool {
+        hook.starts_with("ext_")
+    }
+
+    fn fire<'a>(
+        &'a self,
+        _: &'a mut Write<'_>,
+        hook: &'a str,
+        args: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        let mut fired = self.0.lock().unwrap();
+        fired.push((hook.to_string(), args));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// An extension's due events are those of hooks it answers; running one
+/// unschedules it and fires its callbacks with the event's arguments, or
+/// with no extensions only unschedules it.
+#[tokio::test]
+async fn an_extension_s_due_events_fire_its_callbacks() {
+    let answering = Answering::default();
+    let ctx = cron();
+    rolled_back(async |w| {
+        let x = Value::Array(vec![(Key::Int(0), text("x"))]);
+        _set_cron_array(w, Vec::new()).await.unwrap();
+        wp_schedule_single_event(w, (NOW, NOW - 5), "ext_event", &x)
+            .await
+            .unwrap();
+        // A timestamp below 1 schedules nothing.
+        wp_schedule_single_event(w, (NOW, 0), "ext_event", &x)
+            .await
+            .unwrap();
+        wp_schedule_single_event(w, (NOW, NOW - 4), "plugin_hook", &args(None))
+            .await
+            .unwrap();
+        assert_eq!(wp_get_ready_cron_jobs(w, NOW, None).await.unwrap(), []);
+        let due = wp_get_ready_cron_jobs(w, NOW, Some(&answering)).await;
+        let expected = Event {
+            at: NOW - 5,
+            hook: Hook::Extension("ext_event".into()),
+            args: x.clone(),
+            recurrence: None,
+        };
+        assert_eq!(due.unwrap(), std::slice::from_ref(&expected));
+        run(w, (&ctx, &no_uploads()), &expected, None)
+            .await
+            .unwrap();
+        assert_eq!(wp_next_scheduled(w, "ext_event", &x).await.unwrap(), None);
+        assert!(answering.0.lock().unwrap().is_empty());
+        wp_schedule_single_event(w, (NOW, NOW - 5), "ext_event", &x)
+            .await
+            .unwrap();
+        run(w, (&ctx, &no_uploads()), &expected, Some(&answering))
+            .await
+            .unwrap();
+        assert_eq!(wp_next_scheduled(w, "ext_event", &x).await.unwrap(), None);
+    })
+    .await;
+    // A hook whose name is not text is left, as no extension names it.
+    assert_eq!(runs(&Key::String(vec![0xff]), Some(&answering)), None);
+    let fired = answering.0.into_inner().unwrap();
+    assert_eq!(fired, [("ext_event".to_string(), vec![text("x")])]);
 }

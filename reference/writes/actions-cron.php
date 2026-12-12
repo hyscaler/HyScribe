@@ -216,6 +216,32 @@ $cron_view = function () {
 	}
 };
 
+// The cron array of an extension's events: `ext_event` once with an
+// argument and hourly without, a plugin's hook HyScribe leaves, and
+// `wp_scheduled_delete`, all due now, the plugin the test extension stands
+// in for active.
+$cron_extension = function () {
+	$now   = time();
+	$crons = array();
+	foreach ( array(
+		'ext_event'           => 'hourly',
+		'oracle_plugin_hook'  => 'hourly',
+		'wp_scheduled_delete' => 'daily',
+	) as $hook => $schedule ) {
+		$crons[ $now ][ $hook ][ md5( serialize( array() ) ) ] = array(
+			'schedule' => $schedule,
+			'args'     => array(),
+			'interval' => wp_get_schedules()[ $schedule ]['interval'],
+		);
+	}
+	$crons[ $now ]['ext_event'][ md5( serialize( array( 'x' ) ) ) ] = array(
+		'schedule' => false,
+		'args'     => array( 'x' ),
+	);
+	_set_cron_array( $crons );
+	update_option( 'active_plugins', array( 'hyscribe-test/hyscribe-test.php' ) );
+};
+
 // A hook's callbacks, as cron runs them: with no user.
 $cron_run = function ( $hook, $args = array() ) {
 	wp_set_current_user( 0 );
@@ -312,6 +338,29 @@ return array(
 		},
 		'action'  => $cron_view,
 		'nothing' => true,
+	),
+	// wp-cron.php's loop over HyScribe's hooks and the active extension's
+	// `ext_event`, its plugin loaded as wp-settings.php loads it.
+	'cron-extension'          => array(
+		'setup'  => $cron_extension,
+		'action' => function () use ( $cron_hooks, $cron_run ) {
+			include_once __DIR__ . '/plugins/hyscribe-test.php';
+			$hooks = array_merge( $cron_hooks, array( 'ext_event' ) );
+			foreach ( wp_get_ready_cron_jobs() as $timestamp => $cronhooks ) {
+				foreach ( $cronhooks as $hook => $keys ) {
+					if ( ! in_array( $hook, $hooks, true ) ) {
+						continue;
+					}
+					foreach ( $keys as $v ) {
+						if ( $v['schedule'] ) {
+							wp_reschedule_event( $timestamp, $v['schedule'], $hook, $v['args'], true );
+						}
+						wp_unschedule_event( $timestamp, $hook, $v['args'], true );
+						$cron_run( $hook, $v['args'] );
+					}
+				}
+			}
+		},
 	),
 	// wp-cron.php's loop, which leaves the events of other hooks as they are.
 	'cron-loop'               => array(

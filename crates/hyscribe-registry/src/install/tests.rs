@@ -78,7 +78,7 @@ async fn installs_the_newest_version_that_fits() {
         .await
         .unwrap();
     assert!(done.starts_with(&format!(
-        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_title\n",
+        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_ran, ext_title, ext_types\n",
         hyscribe_testkit::minisign::Key(11).id()
     )), "{done}");
     assert!(done.ends_with("  Sensitive hooks: map_meta_cap, rest_pre_dispatch, rest_pre_insert_post, wp_insert_post_data\n  limits of 50 ms a call, 250 ms a request and 16 MiB\nIt runs once activated from the Plugins screen.\n"), "{done}");

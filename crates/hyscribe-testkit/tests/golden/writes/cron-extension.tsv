@@ -1,0 +1,8 @@
+# The rows PHP WordPress writes for the action cron-extension (reference/writes/golden.sh).
+# %now% and %unix% stand for times from 2026-12-10 18:47:05 to 2026-12-10 18:47:05 UTC.
+# %wp_options:1% is 134.
+wp_options	cron	~	option_value	a:2:{i:%unix%;a:3:{s:9:"ext_event";a:2:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}s:32:"00955a71896ca71cce454153103cfd4d";a:2:{s:8:"schedule";b:0;s:4:"args";a:1:{i:0;s:1:"x";}}}s:18:"oracle_plugin_hook";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}s:19:"wp_scheduled_delete";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}s:7:"version";i:2;}	a:4:{i:%unix%;a:1:{s:18:"oracle_plugin_hook";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}}i:%unix+3600%;a:1:{s:9:"ext_event";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:6:"hourly";s:4:"args";a:0:{}s:8:"interval";i:3600;}}}i:%unix+86400%;a:1:{s:19:"wp_scheduled_delete";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";a:0:{}s:8:"interval";i:86400;}}}s:7:"version";i:2;}
+wp_options	ext_ran	+	autoload	auto
+wp_options	ext_ran	+	option_id	%wp_options:1%
+wp_options	ext_ran	+	option_name	ext_ran
+wp_options	ext_ran	+	option_value	x

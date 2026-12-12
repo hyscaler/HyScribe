@@ -7,6 +7,7 @@
 //! HyScribe's own files under `/hs-admin/` (ADR 0008) have an `ETag` only.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -17,6 +18,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hyscribe_assets::{hyscribe_file, release_file, wp_admin, wp_includes};
+use hyscribe_db::DbError;
 use hyscribe_phpser::urldecode;
 use hyscribe_render::date::days_from_civil;
 use hyscribe_render::theme::theme_file;
@@ -66,11 +68,21 @@ impl Statics {
     /// database again while the others go on with the old one. A database
     /// that does not answer leaves it as it was.
     async fn folder(&self) -> Arc<str> {
+        self.folder_from(|| self.site.reloaded()).await
+    }
+
+    /// [`Self::folder`] with the way the site is read again given, so a
+    /// test can hold the read open.
+    async fn folder_from<F, R>(&self, reload: F) -> Arc<str>
+    where
+        F: FnOnce() -> R,
+        R: Future<Output = Result<Site, DbError>>,
+    {
         let read = || self.folder.lock().unwrap_or_else(PoisonError::into_inner);
         let stale = read().1.elapsed() >= self.ttl;
         if stale && !self.asking.swap(true, Ordering::AcqRel) {
             let _asking = Asking(&self.asking);
-            let fresh = self.site.reloaded().await;
+            let fresh = reload().await;
             let folder = fresh.map(|fresh| Arc::from(home_path(&fresh.option("siteurl"))));
             let mut kept = read();
             if let Ok(folder) = folder {

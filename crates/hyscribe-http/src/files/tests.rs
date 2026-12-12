@@ -295,12 +295,16 @@ async fn the_folder_is_read_again_when_it_is_stale() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_refresh_lets_the_next_one_run() {
     let statics = Statics::new(blog().await, Duration::ZERO);
-    // With the object cache on, a kept answer would finish the first poll.
-    statics.site.db.flush();
-    let refresh = statics.folder();
-    // Polled once, it has set the flag and waits on the database.
-    let polled = tokio::time::timeout(Duration::ZERO, refresh).await;
+    // A read that never answers: the first poll sets the flag and waits.
+    let held = std::sync::atomic::AtomicBool::new(false);
+    let refresh = statics.folder_from(|| {
+        let flag = statics.asking.load(std::sync::atomic::Ordering::Acquire);
+        held.store(flag, std::sync::atomic::Ordering::Release);
+        std::future::pending()
+    });
+    let polled = tokio::time::timeout(Duration::from_millis(50), refresh).await;
     assert!(polled.is_err());
+    assert!(held.load(std::sync::atomic::Ordering::Acquire));
     assert!(!statics.asking.load(std::sync::atomic::Ordering::Acquire));
     assert_eq!(&*statics.folder().await, "");
 }

@@ -101,7 +101,12 @@ fn documented_defaults_are_the_loaders() {
                     .and_then(|v| v.strip_suffix('`'))
                     .unwrap_or_else(|| panic!("{key}: default {literal} is not `value`"));
                 values.insert(key.clone(), value.to_string());
-                assert_eq!(from_map(&values).as_ref(), Ok(&base), "{key}={value}");
+                // The key itself is a constant extensions may read.
+                let read = from_map(&values).map(|config| hyscribe_config::Config {
+                    extension_constants: base.extension_constants.clone(),
+                    ..config
+                });
+                assert_eq!(read.as_ref(), Ok(&base), "{key}={value}");
             }
         }
     }

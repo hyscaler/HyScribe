@@ -947,7 +947,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 114);
+    assert_eq!(extension.hooks().len(), 116);
     assert_eq!(
         extension.hooks().get(76),
         Some(&Hook {
@@ -2781,3 +2781,72 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 mod admin;
 mod database;
 mod theme;
+
+/// The random values and the clock through the extension: the shapes PHP
+/// draws, the bounds refused, and `init` drawing its own seed.
+#[test]
+fn random_values_cross() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let over = r#"Err(SdkError::Invalid("at most 65536 at once"))"#;
+    let expected = [
+        "Ok(32)",
+        over,
+        r#"Ok((200, ""))"#,
+        "Ok((200, true))",
+        "Ok((200, true))",
+        over,
+        "Ok((Some(0), Some(3)))",
+        "Ok(4)",
+        r#"Ok((36, Some("4"), true))"#,
+        "(true, true)",
+        "(true, 0)",
+    ];
+    assert_eq!(round(&request, "ext_random"), expected.join(" "));
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
+/// The constants the manifest names, as configured, and one it does not.
+#[test]
+fn constants_cross_as_php_holds_them() -> Result<(), Fault> {
+    let mut host = Host::new()?;
+    let set = [
+        ("WC_REMOVE_ALL_DATA", "TRUE"),
+        ("EXT_LIMIT", "41"),
+        ("AUTH_KEY", "secret"),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value.to_string()));
+    host.constants = Arc::new(set.into_iter().collect());
+    let loaded = load_on(host, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    let expected = [
+        "Ok(Some(Bool(true)))",
+        "Ok(Some(Int(41)))",
+        "Ok(None)",
+        r#"Err(SdkError::Denied("constant AUTH_KEY is not in the manifest's [constants] read"))"#,
+    ];
+    assert_eq!(round(&request, "ext_constants"), expected.join(" "));
+    let types = request.0.extensions.list[0].post_types().iter();
+    assert!(!types.clone().any(|(name, _)| name == "ext_limited"));
+    Ok(())
+}
+
+/// A constant's text as `wp-config.php` would define it.
+#[test]
+fn constants_take_php_types() {
+    let cases = [
+        ("true", Value::Bool(true)),
+        ("FaLsE", Value::Bool(false)),
+        ("-7", Value::Int(-7)),
+        ("0", Value::Int(0)),
+        ("042", text("042")),
+        ("+7", text("+7")),
+        ("1.5", text("1.5")),
+        ("9223372036854775808", text("9223372036854775808")),
+        ("yes", text("yes")),
+    ];
+    for (given, value) in cases {
+        assert_eq!(crate::calls::constant_value(given.into()), value, "{given}");
+    }
+}

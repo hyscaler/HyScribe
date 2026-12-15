@@ -7,14 +7,17 @@
 //! environment means the site is not set up yet, and the binary starts in
 //! setup mode.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+mod constants;
 pub mod proxies;
 pub mod setup;
 pub mod wpconfig;
+
+pub use constants::{constant_name, secret_constant};
 
 /// The file name looked up next to the binary.
 pub const ENV_FILE: &str = ".env";
@@ -356,6 +359,10 @@ pub struct Config {
     pub page_cache: PageCache,
     /// The object cache of database reads (ADR 0026).
     pub object_cache: ObjectCache,
+    /// The keys named as constants are, secrets left out, by name: what an
+    /// extension reads of the constants its manifest's `[constants] read`
+    /// names, as `wp-config.php` would define them.
+    pub extension_constants: BTreeMap<String, String>,
 }
 
 /// The page cache's keys (ADR 0027).
@@ -715,6 +722,13 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         image_limits,
         page_cache,
         object_cache: object_cache(values)?,
+        extension_constants: values
+            .iter()
+            .filter(|(name, value)| {
+                constant_name(name) && !secret_constant(name) && !value.is_empty()
+            })
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
     })
 }
 

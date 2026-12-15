@@ -40,10 +40,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
     let settings = Settings {
         constants: config.constants,
         uploads: uploads.unwrap_or_else(|| home.join("uploads")),
-        extensions: Arc::new(hyscribe_ext::Runtime::new(
-            &home.join("plugins"),
-            &home.join("themes"),
-        )),
+        extensions: Arc::new(crate::extensions(config, home)),
         secret: hyscribe_http::secret_key(&config.salts),
     };
     (lines, off.map_or(Ok(settings), Err))

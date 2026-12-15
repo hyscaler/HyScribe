@@ -1736,3 +1736,79 @@ pub mod widgets {
         })
     }
 }
+
+pub mod random {
+    //! `random`: served while registering too. Bytes count up from
+    //! `State::drawn`, a draw is its lower bound, a password `x`s.
+
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::types::SdkError;
+    use super::{failing, with};
+
+    fn served<T>(
+        call: &str,
+        run: impl FnOnce(&mut crate::test::State) -> T,
+    ) -> Result<T, SdkError> {
+        with(|state| failing(state, call).map(|()| run(state)))
+    }
+
+    fn bounded(length: u32) -> Result<usize, SdkError> {
+        match length <= 65_536 {
+            true => Ok(length as usize),
+            false => Err(SdkError::Invalid("at most 65536 at once".into())),
+        }
+    }
+
+    pub fn random_bytes(length: u32) -> Result<Vec<u8>, SdkError> {
+        let length = bounded(length)?;
+        served("random.random-bytes", |state| {
+            let bytes = (0..length).map(|at| state.drawn.wrapping_add(at as u8));
+            let bytes: Vec<u8> = bytes.collect();
+            state.drawn = state.drawn.wrapping_add(length as u8);
+            bytes
+        })
+    }
+
+    pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
+        served("random.wp-rand", |_| min.min(max).saturating_abs())
+    }
+
+    pub fn wp_generate_password(length: u32, _: bool, _: bool) -> Result<String, SdkError> {
+        let length = bounded(length)?;
+        served("random.wp-generate-password", |_| "x".repeat(length))
+    }
+
+    pub fn wp_generate_uuid4() -> Result<String, SdkError> {
+        served("random.wp-generate-uuid4", |_| {
+            "00000000-0000-4000-8000-000000000000".into()
+        })
+    }
+
+    pub fn microtime() -> (i64, u32) {
+        with(|state| (state.now, 0))
+    }
+
+    pub fn hrtime() -> u64 {
+        with(|state| u64::try_from(state.now).unwrap_or_default() * 1_000_000_000)
+    }
+}
+
+pub mod constants {
+    //! `constants`: from `State::values`' `constant[<name>]`, served while
+    //! registering too.
+
+    use alloc::format;
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{failing, with};
+
+    pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
+        let key = format!("constant[{name}]");
+        with(|state| {
+            failing(state, "constants.get")?;
+            Ok(state.values.get(&key).map(crate::Value::__to_wit))
+        })
+    }
+}

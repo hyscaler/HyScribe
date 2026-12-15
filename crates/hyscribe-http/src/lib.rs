@@ -488,7 +488,11 @@ impl Site {
     /// The site whose plugins are installed in `plugins` and whose themes
     /// are installed in `themes`.
     pub fn with_extensions(self, plugins: &std::path::Path, themes: &std::path::Path) -> Site {
-        let runtime = hyscribe_ext::Runtime::new(plugins, themes);
+        self.with_runtime(hyscribe_ext::Runtime::new(plugins, themes))
+    }
+
+    /// The site whose extensions `runtime` runs.
+    pub fn with_runtime(self, runtime: hyscribe_ext::Runtime) -> Site {
         Site {
             extensions: Some(Arc::new(runtime)),
             ..self

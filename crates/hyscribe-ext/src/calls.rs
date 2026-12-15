@@ -22,6 +22,7 @@ use crate::extension::{
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State};
+use crate::random;
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
@@ -1241,6 +1242,25 @@ fn remove_post(state: &State, id: u64, removal: Removal) -> Result<bool, SdkErro
 fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, SdkError> {
     let value = state.site()?.current_time(&kind, gmt).map_err(failed)?;
     crossed(&value)
+}
+
+/// `constant( $name )` of a constant the manifest names, as configured.
+fn constant(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
+    state.grants.constant(name).map_err(denied)?;
+    let text = state.constants.get(name).cloned();
+    text.map(|text| crossed(&constant_value(text))).transpose()
+}
+
+/// A configured constant's text as PHP would hold it written in
+/// `wp-config.php`: `true` and `false` as booleans, an integer as a number.
+pub(crate) fn constant_value(text: String) -> Value {
+    let number = text.parse::<i64>().ok().filter(|n| n.to_string() == text);
+    match (text.to_ascii_lowercase().as_str(), number) {
+        ("true", _) => Value::Bool(true),
+        ("false", _) => Value::Bool(false),
+        (_, Some(n)) => Value::Int(n),
+        _ => Value::String(text.into_bytes()),
+    }
 }
 
 /// `$wpdb->prefix` and `$wpdb->get_charset_collate()` (SDK 0.7).
@@ -2837,6 +2857,19 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "random", 7, {
+            func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),
+            func_wrap "wp-rand" => |_: Cx<'_>, (min, max): (i64, i64)| answer(random::wp_rand(min, max)),
+            func_wrap "wp-generate-password" => |_: Cx<'_>, (length, special, extra): (u32, bool, bool)| {
+                answer(random::wp_generate_password(length, special, extra))
+            },
+            func_wrap "wp-generate-uuid4" => |_: Cx<'_>, (): ()| answer(random::wp_generate_uuid4()),
+            func_wrap "microtime" => |_: Cx<'_>, (): ()| Ok((random::microtime(std::time::SystemTime::now()),)),
+            func_wrap "hrtime" => |cx: Cx<'_>, (): ()| Ok((random::hrtime(cx.data().meter.wall()),)),
+        }),
+        interface!(linker, "constants", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(constant(cx.data(), &name)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

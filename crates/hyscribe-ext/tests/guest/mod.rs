@@ -298,7 +298,7 @@ pub fn grants() -> Grants {
              wp_get_attachment_image_attributes wp_nav_menu_args nav_menu_css_class \
              nav_menu_item_id nav_menu_item_title nav_menu_link_attributes \
              walker_nav_menu_start_el nav_menu_submenu_css_class wp_nav_menu_items wp_nav_menu \
-             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups \
+             plugin_action_links_hyscribe-test/hyscribe-test.php plugin_row_meta ext_lookups ext_random ext_constants \
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
@@ -320,7 +320,7 @@ pub fn grants() -> Grants {
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
-        post_types: names("ext_item ext_note ext_item_named_too_long ext_stored"),
+        post_types: names("ext_item ext_note ext_item_named_too_long ext_stored ext_limited"),
         taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
@@ -335,6 +335,7 @@ pub fn grants() -> Grants {
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),
+        constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,

@@ -163,6 +163,7 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities]\nfilesystem = ['../x']\n",
             "filesystem ../x is not a folder",
         ),
+        ("[constants]\nwrite = []\n", "[constants] has no key write"),
         (
             "[capabilities]\nhash_schemes = ['wpcf7_submission', 'nonce']\n",
             "nonce is WordPress's own scheme: [capabilities] hash_schemes names its own",
@@ -409,13 +410,18 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
-/// `[request] cookies` and `[options] read` are of SDK 0.8 or later.
+/// `[request] cookies`, `[options] read` and `[constants] read` are of SDK
+/// 0.8 or later.
 #[test]
 fn cookies_and_option_reads_need_sdk_0_8() {
     let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
     for (extra, what) in [
         ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
         ("[options]\nread = ['blogname']\n", "[options] read"),
+        (
+            "[constants]\nread = ['WC_REMOVE_ALL_DATA']\n",
+            "[constants] read",
+        ),
     ] {
         let old = sdk(&plugin(extra), "sdk = \"0.7\"");
         assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));
@@ -428,4 +434,25 @@ fn cookies_and_option_reads_need_sdk_0_8() {
         refused(&own),
         "wordpress_logged_in_x is WordPress's own cookie: no extension reads it"
     );
+    let secrets = [
+        (
+            "'WC_REMOVE_ALL_DATA', 'AUTH_KEY'",
+            "AUTH_KEY is a secret: no extension reads it",
+        ),
+        (
+            "'DB_PASSWORD'",
+            "DB_PASSWORD is a secret: no extension reads it",
+        ),
+        (
+            "'wc_lower'",
+            "[constants] read wc_lower is not a constant's name",
+        ),
+    ];
+    for (names, why) in secrets {
+        let named = sdk(
+            &plugin(&format!("[constants]\nread = [{names}]\n")),
+            "sdk = \"0.8\"",
+        );
+        assert_eq!(refused(&named), why);
+    }
 }

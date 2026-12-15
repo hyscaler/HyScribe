@@ -17,9 +17,9 @@ use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};
 use crate::{
-    SdkError, auth, blocks, clock, content, context, cron, dates, db, format, hooks, http, i18n,
-    meta, options, post_content, posts, reads, rest, roles, shortcodes, site, superglobals,
-    template, transients, urls, user_options, users, widgets,
+    SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, format, hooks,
+    http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes, site,
+    superglobals, template, transients, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -1893,4 +1893,53 @@ fn an_unheld_answer_is_an_error() {
     assert!(crate::wp::wp_referer_field().is_err());
     host.state(|state| state.fails.insert("dates"));
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
+}
+
+/// The random values and the clock, while registering too, and a failing call.
+#[test]
+fn random_values_come_from_the_host() {
+    let host = host();
+    host.state(|state| {
+        state.registering = true;
+        state.now = 7;
+    });
+    assert_eq!(random::random_bytes(3), Ok(vec![0, 1, 2]));
+    assert_eq!(random::random_bytes(2), Ok(vec![3, 4]));
+    fn over<T>() -> Result<T, SdkError> {
+        Err(SdkError::Invalid("at most 65536 at once".into()))
+    }
+    assert_eq!(random::random_bytes(65_537), over());
+    assert_eq!(
+        random::random_bytes(65_536).map(|bytes| bytes.len()),
+        Ok(65_536)
+    );
+    assert_eq!(random::wp_rand(-5, -3), Ok(5));
+    assert_eq!(
+        random::wp_generate_password(3, true, true),
+        Ok("xxx".into())
+    );
+    assert_eq!(random::wp_generate_password(65_537, false, false), over());
+    let uuid = random::wp_generate_uuid4();
+    assert_eq!(uuid, Ok("00000000-0000-4000-8000-000000000000".into()));
+    assert_eq!(random::microtime(), (7, 0));
+    assert_eq!(random::hrtime(), 7_000_000_000);
+    host.state(|state| state.fails.insert("random.wp-rand"));
+    assert_eq!(random::wp_rand(1, 2), Err(failed("random.wp-rand")));
+}
+
+/// A constant the host holds, one it does not, and a failing call.
+#[test]
+fn constants_come_from_the_host() {
+    let host = host();
+    host.state(|state| {
+        let key = "constant[WC_REMOVE_ALL_DATA]".into();
+        state.values.insert(key, Value::Bool(true))
+    });
+    assert_eq!(
+        constants::get("WC_REMOVE_ALL_DATA"),
+        Ok(Some(Value::Bool(true)))
+    );
+    assert_eq!(constants::get("EXT_UNSET"), Ok(None));
+    host.state(|state| state.fails.insert("constants.get"));
+    assert_eq!(constants::get("EXT_UNSET"), Err(failed("constants.get")));
 }

@@ -15,6 +15,8 @@ publish.workspace = true
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 blake2 = { version = "0.10.6", default-features = false }
 crc32fast = "1.4"
+hyscribe-auth.workspace = true
+hyscribe-config.workspace = true
 hyscribe-kses.workspace = true
 hyscribe-model.workspace = true
 hyscribe-phpser.workspace = true

@@ -108,6 +108,7 @@ fn defaults_are_safe() {
                 size_mib: 64,
                 ttl_seconds: 60,
             },
+            extension_constants: std::collections::BTreeMap::new(),
         }
     );
 }
@@ -958,4 +959,71 @@ fn the_registry_defaults_to_the_projects_and_can_be_turned_off() {
     assert_eq!(host.as_deref(), Some("https://v1/"));
     let kept = registry(&[("EXTENSION_REGISTRY", "https://a.test/v10/")]);
     assert_eq!(kept.as_deref(), Some("https://a.test/v10/"));
+}
+
+/// The keys named as constants are, secrets and empty values left out, are
+/// what extensions may read.
+#[test]
+fn extension_constants_leave_secrets_out() {
+    let config = from_map(&with(&[
+        ("WC_REMOVE_ALL_DATA", "true"),
+        ("WP_DEBUG", "1"),
+        ("_X", "y"),
+        ("EMPTY", ""),
+        ("lower_case", "x"),
+        ("AUTH_KEY", "k"),
+        ("SMTP_HOST", "mail.test"),
+        ("WC_API_TOKEN", "t"),
+    ]))
+    .unwrap();
+    let names: Vec<&str> = config
+        .extension_constants
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(names, ["WC_REMOVE_ALL_DATA", "WP_DEBUG", "_X"]);
+    assert_eq!(config.extension_constants["WC_REMOVE_ALL_DATA"], "true");
+}
+
+/// A constant's name, and the names no extension reads.
+#[test]
+fn constant_names_and_secrets() {
+    for name in ["A", "_", "WC_REMOVE_ALL_DATA", "X9_", &"A".repeat(255)] {
+        assert!(constant_name(name), "{name}");
+    }
+    for name in ["", "9A", "a", "A-B", "A B", "Ä", &"A".repeat(256)] {
+        assert!(!constant_name(name), "{name}");
+    }
+    let secrets = [
+        "AUTH_KEY",
+        "NONCE_SALT",
+        "SECRET_KEY",
+        "SECRET_SALT",
+        "DB_PASSWORD",
+        "DB_NAME",
+        "SMTP_USER",
+        "HYSCRIBE_HOME",
+        "MY_PASSWORD_X",
+        "WC_PASSWD",
+        "X_SECRET_Y",
+        "API_TOKEN",
+        "PRIVATE_X",
+        "AWS_CREDENTIALS",
+        "STRIPE_KEY",
+        "EXTENSION_TRUSTED_KEYS",
+        "MY_SALT",
+    ];
+    for name in secrets {
+        assert!(secret_constant(name), "{name}");
+    }
+    for name in [
+        "WC_REMOVE_ALL_DATA",
+        "WP_DEBUG",
+        "KEYS_X",
+        "SALTY",
+        "XDB_",
+        "EMPTY_TRASH_DAYS",
+    ] {
+        assert!(!secret_constant(name), "{name}");
+    }
 }

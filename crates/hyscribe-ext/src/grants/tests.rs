@@ -38,6 +38,7 @@ fn grants() -> Grants {
             personal: true,
         },
         cookies: set(&[]),
+        constants: set(&["WC_REMOVE_ALL_DATA"]),
         read_options: set(&["blog_public"]),
         plugin_file: None,
     }
@@ -450,6 +451,7 @@ fn lists_what_it_asks_for() {
             "Capabilities it gives roles",
             "Sends requests to",
             "Reads of the request",
+            "Constants it reads",
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
@@ -468,26 +470,27 @@ fn lists_what_it_asks_for() {
         listed[18].1,
         ["the client's address, user agent and referer"]
     );
+    assert_eq!(listed[19].1, ["WC_REMOVE_ALL_DATA"]);
     assert_eq!(
-        listed[19].1,
+        listed[20].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[20].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[21].1, ["wpcf7_submission"]);
-    assert_eq!(listed[22].1, ["cf7_log"]);
+    assert_eq!(listed[21].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[22].1, ["wpcf7_submission"]);
+    assert_eq!(listed[23].1, ["cf7_log"]);
     assert_eq!(
-        listed[23].1,
+        listed[24].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[24].1, ["shared_log"]);
+    assert_eq!(listed[25].1, ["shared_log"]);
     assert_eq!(
-        listed[25].1,
+        listed[26].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(Grants::default().listed(), []);
@@ -602,5 +605,16 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
     assert_eq!(
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
+    );
+}
+
+/// A constant is read only where the manifest names it.
+#[test]
+fn constants_are_read_as_granted() {
+    let grants = grants();
+    assert_eq!(grants.constant("WC_REMOVE_ALL_DATA"), Ok(()));
+    assert_eq!(
+        grants.constant("WP_DEBUG"),
+        Err("constant WP_DEBUG is not in the manifest's [constants] read".into())
     );
 }

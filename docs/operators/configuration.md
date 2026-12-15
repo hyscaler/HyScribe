@@ -108,6 +108,8 @@ The wizard copies these from `wp-config.php` when they are literal values there.
 | `DISABLE_WP_CRON` | `false` | `true` stops the service's once a minute run of WordPress's scheduled core jobs (publishing scheduled posts, emptying the trash, deleting expired transients and old auto-drafts and exports, failing stale privacy requests). Run `./hyscribe cron run` from the system's cron instead. Same values as above |
 | `ALTERNATE_WP_CRON` | `false` | Accepted and ignored, with a line in the log: HyScribe makes no loopback request to replace. Same values |
 
+A plugin's own constants, such as `WC_REMOVE_ALL_DATA=true`, go in `.env` or the environment under their names, as `define()` would set them in `wp-config.php`. An extension reads one only when its manifest lists it under `[constants] read` ([../EXTENSIONS.md](../EXTENSIONS.md)): `true` and `false` arrive as booleans, an integer as a number, anything else as text. A name that holds a secret is never given to an extension: the keys and salts, any name with `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `PRIVATE` or `CREDENTIAL` in it or ending in `_KEY`, `_KEYS` or `_SALT`, and any name starting with `DB_`, `SMTP_` or `HYSCRIBE_`; a manifest listing one is refused.
+
 ### Login limits
 
 HyScribe's own; PHP WordPress has none. Details in [security.md](security.md).

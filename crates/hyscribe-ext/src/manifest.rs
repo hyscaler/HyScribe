@@ -81,7 +81,7 @@ pub struct Manifest {
     pub plugin_uri: String,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
-    /// `[request]`, `[users]` and `[database]`.
+    /// `[request]`, `[users]`, `[database]` and `[constants]`.
     pub grants: Grants,
     /// `[limits]`.
     pub limits: Limits,
@@ -114,6 +114,7 @@ impl Manifest {
         let mut users = taken("users");
         let mut database = taken("database");
         let mut options = taken("options");
+        let mut constants = taken("constants");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -164,6 +165,7 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
+                constants: constants.names("read"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -204,6 +206,7 @@ impl Manifest {
             users,
             database,
             options,
+            constants,
         ] {
             keys.done()?;
         }
@@ -259,6 +262,9 @@ impl Manifest {
         }
         if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[options] read needs SDK {BASICS} or later"));
+        }
+        if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[constants] read needs SDK {BASICS} or later"));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());

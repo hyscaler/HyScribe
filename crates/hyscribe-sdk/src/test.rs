@@ -184,6 +184,8 @@ pub struct State {
     pub post_writes: Vec<String>,
     /// `time()`.
     pub now: i64,
+    /// The byte `random::random_bytes` draws next.
+    pub drawn: u8,
     /// `gmt_offset`, in seconds, which `current_time()` adds unless in GMT.
     pub gmt_offset: i64,
     /// What `current_time( $type, $gmt )` answers for a format, by format

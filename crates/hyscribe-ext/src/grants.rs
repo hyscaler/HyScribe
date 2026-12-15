@@ -78,6 +78,8 @@ pub struct Grants {
     /// `[request] cookies`: the cookies it reads, a name or a prefix ending
     /// in `*`, never WordPress's own (SDK 0.8).
     pub cookies: BTreeSet<String>,
+    /// `[constants] read`: the constants it reads, never a secret.
+    pub constants: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -348,6 +350,10 @@ impl Grants {
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
+                "Constants it reads",
+                self.constants.iter().cloned().collect(),
+            ),
+            (
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
             ),
@@ -399,6 +405,19 @@ impl Grants {
             return Err(format!(
                 "{cookie} is WordPress's own cookie: no extension reads it"
             ));
+        }
+        let constants = self.constants.iter();
+        if let Some(name) = constants
+            .clone()
+            .find(|name| !hyscribe_config::constant_name(name))
+        {
+            return Err(format!("[constants] read {name} is not a constant's name"));
+        }
+        if let Some(name) = constants
+            .clone()
+            .find(|name| hyscribe_config::secret_constant(name))
+        {
+            return Err(format!("{name} is a secret: no extension reads it"));
         }
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
@@ -655,6 +674,13 @@ impl Grants {
         })?;
         allow(self.hash_schemes.contains(name), || {
             format!("hash scheme {name} is not in the manifest")
+        })
+    }
+
+    /// `constant( $name )`: a constant the manifest names.
+    pub(crate) fn constant(&self, name: &str) -> Result<(), String> {
+        allow(self.constants.contains(name), || {
+            format!("constant {name} is not in the manifest's [constants] read")
         })
     }
 

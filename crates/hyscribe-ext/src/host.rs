@@ -3,7 +3,7 @@
 //! The engine, the SDK's host functions, the epoch ticker and the state
 //! each store carries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
@@ -40,6 +40,9 @@ pub struct Host {
     pub(crate) engine: Engine,
     pub(crate) linker: Linker<State>,
     pub(crate) clock: Arc<dyn Clock>,
+    /// The constants configured for extensions, each read where its
+    /// manifest names it.
+    pub(crate) constants: Arc<BTreeMap<String, String>>,
     pub(crate) stop: Arc<AtomicBool>,
     ticker: Option<JoinHandle<()>>,
 }
@@ -68,6 +71,7 @@ impl Host {
                 engine,
                 linker,
                 clock: clock::machine(),
+                constants: Arc::default(),
                 stop,
                 ticker: Some(ticker),
             }
@@ -161,6 +165,8 @@ pub(crate) struct State {
     stalled: bool,
     /// The site `init` reads options from, if any.
     pub(crate) init_site: Option<Arc<dyn Site>>,
+    /// The constants configured for extensions.
+    pub(crate) constants: Arc<BTreeMap<String, String>>,
     /// The options `init` read and what each was.
     pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
 }
@@ -195,6 +201,7 @@ impl State {
             queried: false,
             stalled: false,
             init_site: None,
+            constants: Arc::default(),
             init_reads: Vec::new(),
         };
         let mut store = Store::new(engine, state);

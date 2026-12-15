@@ -2354,15 +2354,20 @@ async fn the_extension_s_links_and_reads_are_php_s() {
 /// The post IDs a page lists, by its post template's classes, or a feed's,
 /// by its items' GUIDs, as `reference/main-query/golden.sh` reads them.
 fn listed(url: &str, page: &str) -> String {
-    let (mark, end) = match url.contains("feed=") {
-        true => ("<guid isPermaLink=\"false\">http://127.0.0.1:8081/?p=", '<'),
-        false => ("wp-block-post post-", ' '),
+    let ids: Vec<&str> = match url.contains("feed=") {
+        true => page
+            .split("<guid isPermaLink=\"false\">")
+            .skip(1)
+            .filter_map(|rest| rest.split('<').next()?.rsplit_once("?p="))
+            .map(|(_, id)| id)
+            .collect(),
+        false => page
+            .split("wp-block-post post-")
+            .skip(1)
+            .filter_map(|rest| rest.split(' ').next())
+            .collect(),
     };
-    let ids = page
-        .split(mark)
-        .skip(1)
-        .filter_map(|rest| rest.split(end).next());
-    ids.collect::<Vec<_>>().join(",")
+    ids.join(",")
 }
 
 /// The test extension changes the main query through typed calls as the

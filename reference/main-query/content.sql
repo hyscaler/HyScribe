@@ -53,6 +53,6 @@ INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALU
   (851, 1, 0), (852, 1, 0), (853, 1, 0), (854, 1, 0), (855, 1, 0), (856, 1, 0), (857, 1, 0), (858, 1, 0),
   (852, 861, 0), (855, 861, 0);
 INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES
-  (851, 851, 'ext_note_a', 'x'), (852, 853, 'ext_note_a', 'x'), (853, 852, 'ext_note_a', 'x'),
-  (854, 858, 'ext_note_a', 'y');
+  (851, 851, '_ext', 'x'), (852, 853, '_ext', 'x'), (853, 852, '_ext', 'x'),
+  (854, 858, '_ext', 'y');
 UPDATE wp_term_taxonomy SET count = 9 WHERE term_taxonomy_id = 1;

@@ -3564,7 +3564,7 @@ fn catalog_query(_: Vec<Value>) -> Answer {
             let terms = r#"[{"taxonomy":"category","field":"slug","terms":["uncategorized"]},
                 {"taxonomy":"post_tag","terms":[860],"operator":"NOT IN"}]"#;
             set("tax_query", Value::Json(terms.into()))?;
-            set("meta_query", Value::Json(r#"[{"key":"ext_note_a","value":"x"}]"#.into()))?;
+            set("meta_query", Value::Json(r#"[{"key":"_ext","value":"x"}]"#.into()))?;
             set("post__in", Value::Json("[851,852,853,858]".into()))?;
         }
         "per-page" => {

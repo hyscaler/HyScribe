@@ -2393,7 +2393,7 @@ add_action(
 					'meta_query',
 					array(
 						array(
-							'key'   => 'ext_note_a',
+							'key'   => '_ext',
 							'value' => 'x',
 						),
 					)

@@ -59,6 +59,7 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `PAGE_CACHE` | `off` | On when unset in primary mode, off when unset in shadow mode, where PHP WordPress writes. Keeps visitors' pages in `cache/pages/` and serves them again without the database (ADR 0027). Logged in users, commenters, searches, previews and anything but a plain page, posts feed or sitemap are always rendered. Every write HyScribe makes empties it; run `hyscribe cache flush` after changing the database by other means |
 | `PAGE_CACHE_TTL` | `600` | Seconds a cached page is served, from 1 to 86400; the bound on how long a write made outside HyScribe stays unseen |
 | `PAGE_CACHE_MAX_SIZE` | `256M` | The most the cached pages take on disk, in bytes or with a K, M or G suffix; past it the least recently used are removed |
+| `CDN_CACHE_TTL` | not set | Seconds a CDN or another shared cache in front may keep a page, from 1 to 31536000. Set, exactly the answers the page cache would keep (a visitor's plain page, posts feed or sitemap, a 200 that sets no cookie, to a request with no login, post password, settings or commenter cookie) carry `Cache-Control: public, max-age=0, s-maxage=N` and `CDN-Cache-Control: max-age=N`, with `PAGE_CACHE` on or off; every other answer is left as it is. HyScribe never purges the CDN, so N is how long a change can take to show there. Unset, no answer tells a shared cache it may keep it. See [replicas.md](replicas.md) |
 
 ### Site
 
@@ -94,6 +95,8 @@ HyScribe keeps the answers of database reads in memory and forgets them when it 
 | `OBJECT_CACHE_SIZE` | `64` | The most memory it holds, in MiB, from 1 to 65536 |
 | `OBJECT_CACHE_TTL` | `60` | How long an answer is used, in seconds, from 1 to 86400: the longest a write made outside HyScribe can go unseen |
 
+Several HyScribe services on one database, each with its own `hyscribe/` folder (replicas of a container), do not hear of each other's writes: a write through one replica leaves the others' object caches as they were until `OBJECT_CACHE_TTL` passes. Run every replica with `OBJECT_CACHE=off`, or accept that bound ([replicas.md](replicas.md)).
+
 ### WordPress constants
 
 The wizard copies these from `wp-config.php` when they are literal values there. A missing key takes the safer value, which for `DISALLOW_UNFILTERED_HTML` differs from a default WordPress install.
@@ -105,7 +108,7 @@ The wizard copies these from `wp-config.php` when they are literal values there.
 | `MULTISITE` | `false` | `true` stops the start: multisite networks are not supported |
 | `EMPTY_TRASH_DAYS` | `30` | Days posts and comments stay in the trash. `0` deletes them at once, and hs-admin and the REST API then offer only permanent deletes, as WordPress does |
 | `MEDIA_TRASH` | `false` | Whether media files go to the trash before they are deleted, as `wp-config.php`'s constant of the same name. hs-admin's Media screens, the edit screens and the General settings answer 501 while it is `true` |
-| `DISABLE_WP_CRON` | `false` | `true` stops the service's once a minute run of WordPress's scheduled core jobs (publishing scheduled posts, emptying the trash, deleting expired transients and old auto-drafts and exports, failing stale privacy requests). Run `./hyscribe cron run` from the system's cron instead. Same values as above |
+| `DISABLE_WP_CRON` | `false` | `true` stops the service's once a minute run of WordPress's scheduled core jobs (publishing scheduled posts, emptying the trash, deleting expired transients and old auto-drafts and exports, failing stale privacy requests). Run `./hyscribe cron run` from the system's cron or another scheduler instead ([replicas.md](replicas.md)). Same values as above |
 | `ALTERNATE_WP_CRON` | `false` | Accepted and ignored, with a line in the log: HyScribe makes no loopback request to replace. Same values |
 
 A plugin's own constants, such as `WC_REMOVE_ALL_DATA=true`, go in `.env` or the environment under their names, as `define()` would set them in `wp-config.php`. An extension reads one only when its manifest lists it under `[constants] read` ([../EXTENSIONS.md](../EXTENSIONS.md)): `true` and `false` arrive as booleans, an integer as a number, anything else as text. A name that holds a secret is never given to an extension: the keys and salts, any name with `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `PRIVATE` or `CREDENTIAL` in it or ending in `_KEY`, `_KEYS` or `_SALT`, and any name starting with `DB_`, `SMTP_` or `HYSCRIBE_`; a manifest listing one is refused.

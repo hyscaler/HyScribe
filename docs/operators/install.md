@@ -2,7 +2,7 @@
 
 HyScribe is one binary in a `tar.gz` (a `.zip` on Windows). There is no web server, PHP or extension to install. It needs a MySQL or MariaDB server, normally the one your WordPress site already uses.
 
-HyScribe is not yet production ready: it is an early release that has had no external security audit, and some screens and routes still answer `501 Not Implemented` ([not-supported.md](not-supported.md)). Install it on a copy of your site first, and keep backups of the database and uploads.
+Some screens and routes still answer `501 Not Implemented` ([not-supported.md](not-supported.md)), and HyScribe has had no external security audit yet. Back up the database and uploads before you install it on a site.
 
 ## Requirements
 

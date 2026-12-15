@@ -102,6 +102,7 @@ fn defaults_are_safe() {
                 on: false,
                 ttl: 600,
                 max_size: 256 << 20,
+                cdn_ttl: None,
             },
             object_cache: ObjectCache {
                 on: None,
@@ -124,11 +125,13 @@ fn reads_the_page_cache_keys() {
         ("PAGE_CACHE", "off"),
         ("PAGE_CACHE_TTL", "86400"),
         ("PAGE_CACHE_MAX_SIZE", "1G"),
+        ("CDN_CACHE_TTL", "31536000"),
     ];
     let expected = PageCache {
         on: false,
         ttl: 86_400,
         max_size: 1 << 30,
+        cdn_ttl: Some(31_536_000),
     };
     assert_eq!(cache(&set), Ok(expected));
     assert!(cache(&[("PAGE_CACHE", "yes")]).unwrap().on);
@@ -141,6 +144,13 @@ fn reads_the_page_cache_keys() {
         refused("PAGE_CACHE_TTL", "86401"),
         "PAGE_CACHE_TTL is invalid: must be a whole number from 1 to 86400"
     );
+    for wrong in ["0", "31536001", "-1", "10m"] {
+        assert_eq!(
+            refused("CDN_CACHE_TTL", wrong),
+            "CDN_CACHE_TTL is invalid: must be a whole number from 1 to 31536000"
+        );
+    }
+    assert_eq!(cache(&[("CDN_CACHE_TTL", "1")]).unwrap().cdn_ttl, Some(1));
     assert!(
         refused("PAGE_CACHE_MAX_SIZE", "0")
             .starts_with("PAGE_CACHE_MAX_SIZE is invalid: must be a size")

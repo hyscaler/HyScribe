@@ -2,7 +2,7 @@
 
 HyScribe serves an existing WordPress database from one Rust binary, with no PHP. These pages are for site owners and hosting operators who know WordPress; no Rust is needed. The release archive ships them in `hyscribe/docs/`.
 
-HyScribe is not finished. Read [not-supported.md](not-supported.md) before moving a live site.
+Read [not-supported.md](not-supported.md) before moving a live site.
 
 ## Pages
 
@@ -13,6 +13,7 @@ HyScribe is not finished. Read [not-supported.md](not-supported.md) before movin
 - [maintenance.md](maintenance.md): backups and upgrades
 - [security.md](security.md): defaults, outbound fetches, uploads, login limits and sessions
 - [not-supported.md](not-supported.md): everything that answers 501, and the other gaps
+- [replicas.md](replicas.md): a CDN in front, several replicas, cron from a scheduler and the database connections
 - [docker.md](docker.md): the container image and a Compose file for trying HyScribe on Linux, macOS or Windows
 
 ## In one minute

@@ -524,6 +524,7 @@ async fn a_failed_read_is_the_database_error_page() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     let cookie = format!(

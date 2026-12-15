@@ -239,6 +239,89 @@ async fn the_tagline_joins_the_home_title() {
     );
 }
 
+/// A TCP forwarder to the fixture database that can be put to sleep, as a
+/// managed database that scales to zero or restarts: asleep, it closes the
+/// connections it carried and every new one as it comes.
+struct Forwarder {
+    port: u16,
+    awake: Arc<std::sync::atomic::AtomicBool>,
+    open: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+
+impl Forwarder {
+    async fn to(database: &Database) -> Forwarder {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let awake = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let open = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let target = (database.host.clone(), database.port);
+        let (listening, carrying) = (Arc::clone(&awake), Arc::clone(&open));
+        tokio::spawn(async move {
+            loop {
+                let (mut client, _) = listener.accept().await.unwrap();
+                if !listening.load(std::sync::atomic::Ordering::SeqCst) {
+                    continue;
+                }
+                let target = target.clone();
+                carrying.lock().unwrap().push(tokio::spawn(async move {
+                    let mut server = tokio::net::TcpStream::connect(target).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                }));
+            }
+        });
+        Forwarder { port, awake, open }
+    }
+
+    fn sleep(&self) {
+        self.awake.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.open
+            .lock()
+            .unwrap()
+            .drain(..)
+            .for_each(|task| task.abort());
+    }
+
+    fn wake(&self) {
+        self.awake.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A database that goes away under a running site answers its pages with
+/// the database error page, within the pool's wait, and never stops the
+/// site: the first request once it is back reconnects and is served.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sleeping_database_answers_an_error_page_then_recovers() {
+    let fixture = fixture_config();
+    let forwarder = Forwarder::to(&fixture).await;
+    let config = Database {
+        port: forwarder.port,
+        ..fixture
+    };
+    let db = Db::connect(&config).await.unwrap();
+    let home = Some("http://127.0.0.1:8081".to_string());
+    let site = Arc::new(Site::load(db.clone(), home.clone(), home).await.unwrap());
+    let app = live(Arc::clone(&site));
+    let awake = answer(app.clone(), "GET", "/?p=1").await;
+    assert_eq!(awake.status, StatusCode::OK);
+    forwarder.sleep();
+    // Nothing kept in memory answers for the database.
+    db.flush();
+    let started = std::time::Instant::now();
+    let asleep = answer(app.clone(), "GET", "/?p=1").await;
+    assert_eq!(asleep.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        asleep
+            .body
+            .contains("<p>Error establishing a database connection</p>"),
+        "{}",
+        asleep.body
+    );
+    assert!(started.elapsed() < Duration::from_secs(15));
+    forwarder.wake();
+    let back = answer(app, "GET", "/?p=1").await;
+    assert_eq!((back.status, back.body), (awake.status, awake.body));
+}
+
 #[tokio::test]
 async fn database_errors_show_no_details() {
     let mut config = fixture_config();
@@ -288,6 +371,7 @@ async fn database_errors_show_no_details() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
@@ -1150,6 +1234,7 @@ async fn the_front_page_links_to_home() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     // Search results list the front page with a link to it.
@@ -1349,6 +1434,7 @@ async fn failed_reads_answer_defaults() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     // The site's global styles, read on each reload.

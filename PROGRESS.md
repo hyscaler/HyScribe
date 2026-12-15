@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
 ## Current phase
 
@@ -32,6 +32,8 @@ Last updated: 2026-12-12
 **WordPress 7.2 parity, core block renders, part two (2026-12-12).** The image block's lightbox (`block_core_image_render_lightbox()`: its `core/image` interactivity directives and state, the `image/view` module, the dialog overlay printed in the footer, the `lightbox` setting from theme.json at the top and per block, and the block's own attribute; a gallery sets the lightbox's group labels and navigation) matches 55 oracle cases. The gallery leaves out its gap and flex styles for a theme supporting `disable-layout-styles`, as the layout support does (152 cases each way). The cover block's embedded video background resolves its URL through the oEmbed fetch of the embed block (allowed hosts, outbound requests, the safe client), and with outbound off or a failed fetch keeps the saved content (43 cases). The gallery's `dynamicContent` images (the attachments of the post, newest or by title, linked, ratioed and captioned, rendered through the image block), the `randomOrder` shuffle and the breakpoints a theme sets in `viewport` follow 7.2 too (190 cases over the Theme Test Data, the order of a shuffled gallery aside, `reference/gallery/golden.sh` with `DYNAMIC=1`). The cover's embedded figure is found in linear time and a block's fetched embeds are kept in memory for an hour, 256 at most, with nothing written to the database.
 
 **Explicit file modes (2026-12-11).** Every folder and file HyScribe writes in the installation gets its mode explicitly, whatever the umask: `0700` and `0600` for its own folders and files, and PHP WordPress's modes for uploads.
+
+**A CDN in front and replicas (2026-12-14).** `CDN_CACHE_TTL` tells a shared cache in front it may keep exactly the answers the page cache keeps, never a logged in user's, a commenter's or any answer that sets a cookie; [docs/operators/replicas.md](docs/operators/replicas.md) covers several replicas on one database, `hyscribe cron run` from a scheduler and the database connections.
 
 **Known limits.** plugins that need their own arbitrary SQL beyond those grants, signed macOS archives and an external security audit.
 

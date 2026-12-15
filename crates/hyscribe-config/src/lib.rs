@@ -375,6 +375,9 @@ pub struct PageCache {
     pub ttl: u32,
     /// `PAGE_CACHE_MAX_SIZE`: bytes the entries may take, default 256 MB.
     pub max_size: u64,
+    /// `CDN_CACHE_TTL`: seconds a shared cache in front may keep the
+    /// answers this cache would keep; unset, none is told it may.
+    pub cdn_ttl: Option<u32>,
 }
 
 /// `OBJECT_CACHE`, `OBJECT_CACHE_SIZE` and `OBJECT_CACHE_TTL` (ADR 0026).
@@ -686,6 +689,9 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         on: boolean(get("PAGE_CACHE"), "PAGE_CACHE", mode == Mode::Primary)?,
         ttl: limit("PAGE_CACHE_TTL", 600, 86_400)?,
         max_size: bytes("PAGE_CACHE_MAX_SIZE", 256 << 20)?,
+        cdn_ttl: get("CDN_CACHE_TTL")
+            .map(|ttl| number(Some(ttl), "CDN_CACHE_TTL", 0, 31_536_000))
+            .transpose()?,
     };
 
     let salts = SALT_KEYS

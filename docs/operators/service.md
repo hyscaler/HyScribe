@@ -61,6 +61,7 @@ On macOS the supervisor is launchd; HyScribe ships no launchd job yet. On Window
 - The entry may be `ip`, `ip:port`, `[ipv6]` or `[ipv6]:port`. An entry that names no address, such as `unknown`, refuses that request's login guesses and logs `login refused: the proxy's last X-Forwarded-For entry ... names no address`; fix the proxy's format if you see it
 - Terminate HTTPS at the proxy. HyScribe treats the site as HTTPS when its `siteurl` (or `WP_SITEURL`) starts with `https:`, and then marks login cookies secure
 - HyScribe serves `/wp-content/uploads/` itself, from `UPLOADS_DIR` or `hyscribe/uploads/`. A proxy may serve that folder directly instead, if it keeps HyScribe's headers: `nosniff`, and files other than images, audio, video, PDF and text sent as downloads (see [security.md](security.md))
+- A CDN in front may keep visitors' pages when `CDN_CACHE_TTL` is set; see [replicas.md](replicas.md) for what it is told and how to keep logged in users past it
 - `/wp-login.php` and `/wp-admin/...` answer `307` redirects to `/hs-login` and `/hs-admin/...`, keeping the query, so old links and bookmarks work
 
 ## Logs

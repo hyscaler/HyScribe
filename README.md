@@ -24,9 +24,6 @@ Point the `hyscribe` binary at an existing WordPress database and `wp-content` f
 
 PHP2Shell (October 2026) showed that every WordPress site can be compromised through the PHP runtime itself, with no plugin at fault. HyScribe keeps WordPress's data, URLs and ecosystem, and replaces the runtime with memory-safe Rust and sandboxed plugins. See [docs/VISION.md](docs/VISION.md).
 
-> [!WARNING]
-> **Not production ready.** HyScribe supports only a standard WordPress database with no plugins: the core tables as WordPress itself creates them, with no plugin installed and no tables or data a plugin added. A site that uses plugins is not supported. It is an early release in active development: it has had no external security audit, parts of hs-admin and the REST API still answer `501 Not Implemented`, and behaviour may change between releases. Try it on a copy of a site, not on a live one, and keep backups. See [PROGRESS.md](PROGRESS.md) for where it stands.
-
 <p align="center">
   <img src=".github/readme/dashboard.png" alt="The hs-admin dashboard of a HyScribe site, with the welcome banner and the familiar WordPress widgets" width="820">
 </p>
@@ -207,10 +204,10 @@ What works of the extension runtime today: plugins, written with the HyScribe SD
 ## FAQ
 
 <details>
-<summary><b>Is it ready for my live site?</b></summary>
+<summary><b>What does it support today?</b></summary>
 <br>
 
-No. HyScribe supports only a standard WordPress database with no plugins: no plugin installed, and no tables or data a plugin added. The latest release, v0.2.6, has no external security audit, and parts of the admin and the REST API still answer `501 Not Implemented`. Run it on a copy of a site and keep backups.
+A WordPress 7.0, 7.1 or 7.2 site on MariaDB or MySQL. PHP plugins do not run: a plugin needs a port to the extension runtime ([Will my plugins work?](#faq)). What still answers `501 Not Implemented` is listed in [docs/operators/not-supported.md](docs/operators/not-supported.md). HyScribe has had no external security audit yet. Back up the database and uploads before you switch a site over.
 
 </details>
 

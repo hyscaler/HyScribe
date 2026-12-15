@@ -1,6 +1,6 @@
 # Roadmap
 
-This page is the status of HyScribe: the releases, what works today by area and the known limits. It records what is built. Every release is not production ready and supports only a standard WordPress database with no plugins: no plugin installed, and no tables or data a plugin added.
+This page is the status of HyScribe: the releases, what works today by area and the known limits. It records what is built. PHP plugins do not run: a site's plugins need ports to the extension runtime.
 
 Security is the first priority ([ADR 0006](adr/0006-security-first.md)), and every change ships with full test coverage and no surviving mutants ([ADR 0007](adr/0007-full-test-coverage.md)). The live checklist is [PROGRESS.md](../PROGRESS.md), the dated decisions are in [HISTORY.md](../HISTORY.md), and the acceptance runs are in [ACCEPTANCE.md](ACCEPTANCE.md).
 

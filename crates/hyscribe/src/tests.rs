@@ -964,6 +964,40 @@ fn cron_run_runs_the_due_events_once() {
     assert_eq!(invalid.err, "error: DB_USER is not set\n");
 }
 
+/// `hyscribe cron run` from a scheduler, beside a service or another run
+/// holding the `doing_cron` lock, waits for it: it runs nothing, leaves the
+/// lock and exits 0; a lock its holder left over a minute ago is taken.
+#[test]
+fn cron_run_waits_for_a_held_lock() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let lock = |age: u32| {
+        format!(
+            "UPDATE wp_options SET option_value = CONCAT(UNIX_TIMESTAMP() - {age}, \
+             '.0000000000000000000000') WHERE option_name = '_transient_doing_cron'"
+        )
+    };
+    let cron = || {
+        let mut env = site_env(home);
+        env.insert("DB_NAME".into(), "wordpress_saves".into());
+        env.insert("MODE".into(), "primary".into());
+        run_as(&["cron", "run"], env, home, USER, child_server())
+    };
+    saves_with(&[lock(0)]);
+    let held = cron();
+    assert_eq!(held.code, 0, "{}", held.err);
+    assert_eq!(held.out, "cron: another process holds the lock; waiting\n");
+    saves_with(&[lock(61)]);
+    let taken = cron();
+    assert_eq!(taken.code, 0, "{}", taken.err);
+    assert_eq!(
+        taken.out,
+        "cron: wp_privacy_delete_old_export_files ran\n\
+         cron: wp_privacy_personal_data_cleanup_requests ran\n"
+    );
+}
+
 /// `hyscribe cache flush` replaces the stamp file the service checks.
 #[test]
 fn cache_flush_tells_the_service() {

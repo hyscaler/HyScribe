@@ -128,3 +128,31 @@ fn the_flags_are_the_conditional_tags_that_hold() {
         ["is_archive", "is_main_query", "is_tag"]
     );
 }
+
+#[test]
+fn an_archive_holds_the_tags_of_its_kind() {
+    use hyscribe_render::site::{Archive, Taxonomy};
+    let kinds = |term: Option<Archive>, date: Option<Archive>| {
+        crate::archive_kinds(term.as_ref(), date.as_ref())
+    };
+    assert_eq!(
+        kinds(Some(Archive::Term(Taxonomy::Category, None)), None),
+        ["is_category"]
+    );
+    assert_eq!(
+        kinds(Some(Archive::Term(Taxonomy::Tag, None)), None),
+        ["is_tag"]
+    );
+    assert_eq!(
+        kinds(Some(Archive::Term(Taxonomy::Format, None)), None),
+        ["is_tax"]
+    );
+    assert_eq!(
+        kinds(Some(Archive::Author(1, None)), Some(Archive::Year)),
+        ["is_author", "is_year"]
+    );
+    assert_eq!(kinds(None, Some(Archive::Month)), ["is_month"]);
+    assert_eq!(kinds(None, Some(Archive::Day)), ["is_day"]);
+    assert_eq!(kinds(None, Some(Archive::Date)), Vec::<&str>::new());
+    assert_eq!(kinds(None, None), Vec::<&str>::new());
+}

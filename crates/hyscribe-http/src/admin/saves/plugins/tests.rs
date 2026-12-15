@@ -2406,6 +2406,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         let page = page_of(response).await;
         assert_eq!(listed(row[1], &page), row[3], "{what}");
         let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+        let php = crate::tests::as_hyscribe(php);
         assert!(
             page == php,
             "{what}: {}",
@@ -3325,6 +3326,7 @@ async fn the_extension_s_account_holds_its_grants() {
     // scoped tables (`options`, `postmeta`, `usermeta`, `users`) not at all.
     let mut whole = vec!["wp_comments SELECT of 12 columns".to_string()];
     whole.extend(own.map(|privilege| format!("wp_ext_log {privilege}")));
+    whole.extend(own.map(|privilege| format!("wp_ext_lookup {privilege}")));
     whole.push("wp_posts SELECT of 22 columns".to_string());
 
     assert_eq!(location(&act(&site, "activate").await), done("activate"));

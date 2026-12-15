@@ -6,7 +6,7 @@
 -- two of them under the tag `hidden`, whose term_taxonomy_id is not its
 -- term_id, and the test extension's lookup table as WooCommerce's product
 -- meta lookup keeps prices, sales and ratings, a row for each post with
--- ties in price and rating, and a note in the meta of four of them.
+-- ties in price and rating, and a note in the meta of five of them.
 DROP TABLE IF EXISTS wp_ext_lookup;
 CREATE TABLE wp_ext_lookup (
   product_id bigint(20) NOT NULL,
@@ -54,5 +54,5 @@ INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALU
   (852, 861, 0), (855, 861, 0);
 INSERT INTO wp_postmeta (meta_id, post_id, meta_key, meta_value) VALUES
   (851, 851, '_ext', 'x'), (852, 853, '_ext', 'x'), (853, 852, '_ext', 'x'),
-  (854, 858, '_ext', 'y');
+  (854, 858, '_ext', 'y'), (855, 854, '_ext', 'x');
 UPDATE wp_term_taxonomy SET count = 9 WHERE term_taxonomy_id = 1;

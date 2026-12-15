@@ -87,14 +87,10 @@ impl MainQuery {
         self.set.insert(name.to_owned(), value);
     }
 
-    /// How many vars `set` set.
-    pub(crate) fn set_count(&self) -> usize {
-        self.set.len()
-    }
-
-    /// Whether `set` set `name`.
-    pub(crate) fn was_set(&self, name: &str) -> bool {
-        self.set.contains_key(name)
+    /// Whether `set` may set `name`: one it set already, or a new one
+    /// while fewer than `most` are set.
+    pub(crate) fn room_for(&self, name: &str, most: usize) -> bool {
+        self.set.len() < most || self.set.contains_key(name)
     }
 
     /// Whether the conditional tag `flag` holds.

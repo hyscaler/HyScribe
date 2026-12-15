@@ -39,7 +39,9 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
             "Denied",
             "taxonomy ext_none is not in the manifest's [taxonomies] read",
         ),
-        "Ok(()) Ok(Int(3))".to_owned(),
+        "Ok(()) Ok(Int(3)) Ok(()) Ok(())".to_owned(),
+        invalid("a var's name is 1 to 64 bytes and its value at most 64 KiB"),
+        "Ok(())".to_owned(),
         refused("Denied", "answered on posts_join or posts_clauses only"),
     ];
     let posts_where = [
@@ -70,9 +72,15 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         "Ok(Int(3)) Ok(Text(\"\"))".to_owned(),
     ];
     assert_eq!(ran, expected);
+    let big = Value::String(vec![b'a'; 64 << 10]);
     assert_eq!(
         changed.vars,
-        BTreeMap::from([("posts_per_page".to_owned(), Value::Int(3))])
+        BTreeMap::from([
+            ("ext_big".to_owned(), big),
+            ("posts_per_page".to_owned(), Value::Int(3)),
+            ("s".to_owned(), Value::String(b"x".to_vec())),
+            ("v".repeat(64), Value::Int(1)),
+        ])
     );
     let clauses = changed.clauses.unwrap();
     assert_eq!(clauses.joins().len(), 1);
@@ -133,4 +141,32 @@ fn the_hooks_fire_for_a_main_query_only() -> Result<(), Fault> {
     };
     assert_eq!(request.reports(), [report]);
     Ok(())
+}
+
+/// At most `MAX_VARS` vars are set, and one set already may be set again;
+/// the hooks' arguments are the vars with those set and the empty clauses.
+#[test]
+fn the_query_holds_its_vars_and_its_hooks_arguments() {
+    use crate::main_query::MainQuery;
+    let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
+    let mut query = MainQuery::new(vars, BTreeSet::new());
+    assert!(query.room_for("a", 1));
+    query.set("a", Value::Int(1));
+    query.set("paged", Value::Int(3));
+    assert!(query.room_for("a", 2) && query.room_for("paged", 2));
+    assert!(!query.room_for("b", 2) && query.room_for("b", 3));
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    assert_eq!(
+        query.argument(),
+        Value::Array(vec![
+            (key("a"), Value::Int(1)),
+            (key("paged"), Value::Int(3))
+        ])
+    );
+    let clauses = MainQuery::clause_texts();
+    let names = [
+        "where", "groupby", "join", "orderby", "distinct", "fields", "limits",
+    ];
+    let empty = names.map(|name| (key(name), Value::String(Vec::new())));
+    assert_eq!(clauses, Value::Array(empty.to_vec()));
 }

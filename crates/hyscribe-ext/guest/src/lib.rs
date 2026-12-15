@@ -3537,6 +3537,10 @@ fn catalog_query(_: Vec<Value>) -> Answer {
             &main_query::set("tax_query", &hidden),
             &main_query::set("posts_per_page", &Value::Int(3)),
             &main_query::get("posts_per_page"),
+            &main_query::set(&"v".repeat(64), &Value::Int(1)),
+            &main_query::set("ext_big", &Value::Text("a".repeat(64 << 10))),
+            &main_query::set("ext_bigger", &Value::Text("a".repeat((64 << 10) + 1))),
+            &main_query::set("s", &Value::Text("x".into())),
             &lookup_join(true),
         ]);
     }
@@ -3565,7 +3569,8 @@ fn catalog_query(_: Vec<Value>) -> Answer {
                 {"taxonomy":"post_tag","terms":[860],"operator":"NOT IN"}]"#;
             set("tax_query", Value::Json(terms.into()))?;
             set("meta_query", Value::Json(r#"[{"key":"_ext","value":"x"}]"#.into()))?;
-            set("post__in", Value::Json("[851,852,853,858]".into()))?;
+            set("post__in", Value::Json("[851,853,858]".into()))?;
+            set("order", Value::Text("ASC".into()))?;
         }
         "per-page" => {
             set("posts_per_page", Value::Int(3))?;

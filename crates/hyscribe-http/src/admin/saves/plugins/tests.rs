@@ -2420,6 +2420,19 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         seen += 1;
     }
     assert_eq!(seen, 17);
+    // A var `WP_Query` reads that the site does not serve is refused.
+    let mut write = writer.begin().await.unwrap();
+    let probe = Value::String(b"probe".to_vec());
+    update_option(&mut write, "ext_catalog", &probe, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(live(&site, "/", "").await.status(), 200);
+    let mut write = writer.begin().await.unwrap();
+    let ran = hyscribe_write::options::get_option(&mut write, "ext_ran").await;
+    let ran = String::from_utf8(ran.unwrap().to_php_string()).unwrap();
+    let refused = "Err(SdkError::Invalid(\"s is not served on the main query\"))";
+    assert!(ran.contains(refused), "{ran}");
     let dropped = "DROP TABLE wp_ext_lookup".to_string();
     hyscribe_testkit::writes::run_sql(&config, dropped)
         .await

@@ -2398,7 +2398,8 @@ add_action(
 						),
 					)
 				);
-				$query->set( 'post__in', array( 851, 852, 853, 858 ) );
+				$query->set( 'post__in', array( 851, 853, 858 ) );
+				$query->set( 'order', 'ASC' );
 				break;
 			case 'per-page':
 				$query->set( 'posts_per_page', 3 );

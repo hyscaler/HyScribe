@@ -83,7 +83,7 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
     }
     let site = state.site()?.clone();
     on(state, &[PRE_GET_POSTS], |main, _| {
-        if main.set_count() >= MAX_VARS && !main.was_set(name) {
+        if !main.room_for(name, MAX_VARS) {
             return Err(SdkError::Invalid("at most 64 vars are set".into()));
         }
         site.main_query_var(name, &value)

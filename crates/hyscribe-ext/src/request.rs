@@ -22,7 +22,7 @@ use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Rule, Setting, Site, TemplateFile,
+    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Setting, Site, TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -299,11 +299,11 @@ impl Request {
         routes.collect()
     }
 
-    /// The rewrite rules of the request's extensions, but a disabled
-    /// one's, in load order, then in the order added.
-    pub fn rules(&self) -> Vec<Rule> {
+    /// The rules, post types and taxonomies of the request's extensions,
+    /// but a disabled one's, in load order, then in the order registered.
+    pub fn rewritten(&self) -> Vec<crate::Rewritten> {
         let running = self.0.extensions.list.iter().filter(|e| !e.disabled());
-        running.flat_map(|e| e.rules().iter().cloned()).collect()
+        running.flat_map(|e| e.rewritten()).collect()
     }
 
     /// The post types the request's extensions registered, with their

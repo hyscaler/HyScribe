@@ -152,7 +152,7 @@ impl Classic {
             |taxonomy| matches!(&request.archive, Some(Archive::Term(t, _)) if *t == taxonomy);
         let date = Dates::of(request);
         // A post, term or taxonomy named is not ported.
-        let naming = ["is_single", "is_page", "is_category", "is_tag", "is_tax"].contains(&name)
+        let naming = ["is_single", "is_page", "is_category", "is_tag"].contains(&name)
             && !args.iter().all(Value::is_empty);
         let answer = match name {
             "is_home" => request.home,
@@ -164,7 +164,20 @@ impl Classic {
             "is_archive" => request.archive.is_some(),
             "is_category" => term(Taxonomy::Category),
             "is_tag" => term(Taxonomy::Tag),
-            "is_tax" => term(Taxonomy::Format),
+            // A term named is not ported.
+            "is_tax" if args.get(1).is_some_and(|term| !term.is_empty()) => return Err(Unserved),
+            "is_tax" => match &request.archive {
+                Some(Archive::Custom(taxonomy, ..)) => named(args.first(), taxonomy.as_bytes()),
+                Some(Archive::Term(Taxonomy::Format, _)) if args.iter().all(Value::is_empty) => {
+                    true
+                }
+                Some(Archive::Term(Taxonomy::Format, _)) => return Err(Unserved),
+                _ => false,
+            },
+            "is_post_type_archive" => match &request.archive {
+                Some(Archive::PostType(kind, _)) => named(args.first(), kind.as_bytes()),
+                _ => false,
+            },
             "is_date" => request.date,
             "is_year" => date.year,
             "is_month" => date.month,
@@ -351,6 +364,14 @@ fn queried_object(request: &Request) -> Result<Value, Unserved> {
             field("term_id", id(term.id)),
             field("taxonomy", Value::String(taxonomy.name().into())),
         ],
+        (Some(Archive::Custom(taxonomy, _, term)), _) => vec![
+            field("term_id", id(term.id)),
+            field("taxonomy", Value::String(taxonomy.clone().into_bytes())),
+        ],
+        // The post type object, by its name.
+        (Some(Archive::PostType(kind, _)), _) => {
+            vec![field("name", Value::String(kind.clone().into_bytes()))]
+        }
         (Some(Archive::Author(_, Some(user))), _) => vec![field("ID", id(user.id))],
         _ => return Ok(Value::Null),
     };

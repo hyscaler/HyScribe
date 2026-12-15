@@ -49,7 +49,19 @@ pub fn archive_title(
             user.as_ref()
                 .map_or_else(Vec::new, |user| ent2ncr(&user.display_name)),
         ),
+        // post_type_archive_title() of the type's `labels->name`.
+        Archive::PostType(_, label) => (b"Archives:", label.clone()),
+        Archive::Custom(_, singular, term) => {
+            let prefix = [&singular[..], b":"].concat();
+            let title = name(&Some(term.clone()));
+            return prefixed(&prefix, title, show_prefix);
+        }
     };
+    prefixed(prefix, title, show_prefix)
+}
+
+/// `get_the_archive_title()`'s prefix before the title in a `span`.
+fn prefixed(prefix: &[u8], title: Vec<u8>, show_prefix: bool) -> Vec<u8> {
     if show_prefix && !prefix.is_empty() {
         [prefix, b" <span>", &title, b"</span>"].concat()
     } else {

@@ -69,7 +69,9 @@
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
  * - `init` registers the post type the option `ext_types` names, as CPT UI
- *   registers the types it stores
+ *   registers the types it stores; while the option `ext_catalog` is set,
+ *   it registers a shop's post types and taxonomies, as WooCommerce does, and
+ *   `ext_ctx=types` prints their conditional tags and links
  */
 
 add_action(
@@ -86,8 +88,69 @@ add_action(
 		if ( is_string( $stored ) ) {
 			register_post_type( $stored );
 		}
+		if ( get_option( 'ext_catalog' ) ) {
+			hyscribe_test_catalog();
+		}
 	}
 );
+
+// A shop's types: taxonomies first, as WooCommerce registers them.
+function hyscribe_test_catalog() {
+	register_taxonomy(
+		'ext_product_cat',
+		array( 'ext_product' ),
+		array(
+			'hierarchical' => true,
+			'labels'       => array(
+				'name'          => 'Product categories',
+				'singular_name' => 'Category',
+			),
+			'rewrite'      => array(
+				'slug'         => 'ext-product-category',
+				'with_front'   => false,
+				'hierarchical' => true,
+			),
+		)
+	);
+	register_taxonomy(
+		'ext_product_tag',
+		array( 'ext_product' ),
+		array(
+			'labels'  => array(
+				'name'          => 'Product tags',
+				'singular_name' => 'Tag',
+			),
+			'rewrite' => array(
+				'slug'       => 'ext-product-tag',
+				'with_front' => false,
+			),
+		)
+	);
+	register_post_type(
+		'ext_product',
+		array(
+			'public'      => true,
+			'labels'      => array(
+				'name'          => 'Products',
+				'singular_name' => 'Product',
+			),
+			'has_archive' => 'ext-shop',
+			'rewrite'     => array(
+				'slug'       => 'ext-product',
+				'with_front' => false,
+				'feeds'      => true,
+			),
+			'supports'    => array( 'title', 'editor', 'excerpt', 'thumbnail', 'comments' ),
+		)
+	);
+	register_post_type(
+		'ext_gadget',
+		array(
+			'public'      => true,
+			'has_archive' => true,
+		)
+	);
+}
 
 register_activation_hook(
 	__FILE__,
@@ -1477,6 +1540,10 @@ add_action(
 			exit;
 		}
 		header( 'Content-Type: text/plain; charset=UTF-8' );
+		if ( 'types' === $ctx ) {
+			echo hyscribe_test_types();
+			exit;
+		}
 		$lines = array( "REQUEST_URI=$uri", 'get_locale=' . get_locale() );
 		foreach ( array( 'is_front_page', 'is_home', 'is_singular', 'is_single', 'is_page', 'is_archive', 'is_category', 'is_search', 'is_404', 'is_feed', 'is_embed', 'in_the_loop' ) as $tag ) {
 			$lines[] = $tag . '=' . var_export( $tag(), true );
@@ -1488,6 +1555,46 @@ add_action(
 	},
 	1
 );
+
+// The conditional tags and links of the shop's types, a line each.
+function hyscribe_test_types() {
+	$tags = array(
+		array( 'is_singular', array() ),
+		array( 'is_singular', array( 'ext_product' ) ),
+		array( 'is_singular', array( 'post' ) ),
+		array( 'is_single', array() ),
+		array( 'is_page', array() ),
+		array( 'is_archive', array() ),
+		array( 'is_home', array() ),
+		array( 'is_404', array() ),
+		array( 'is_feed', array() ),
+		array( 'is_post_type_archive', array() ),
+		array( 'is_post_type_archive', array( 'ext_product' ) ),
+		array( 'is_post_type_archive', array( 'ext_gadget' ) ),
+		array( 'is_tax', array() ),
+		array( 'is_tax', array( 'ext_product_cat' ) ),
+		array( 'is_tax', array( 'ext_product_tag' ) ),
+		array( 'is_category', array() ),
+	);
+	$lines = array();
+	foreach ( $tags as $tag ) {
+		$lines[] = $tag[0] . '(' . implode( ',', $tag[1] ) . ')=' . var_export( call_user_func_array( $tag[0], $tag[1] ), true );
+	}
+	$lines[] = 'get_queried_object_id=' . get_queried_object_id();
+	$link    = function ( $link ) {
+		return is_string( $link ) ? $link : 'false';
+	};
+	foreach ( array( 951, 952, 953, 960, 1 ) as $id ) {
+		$lines[] = "get_permalink($id)=" . $link( get_permalink( $id ) );
+	}
+	foreach ( array( array( 951, 'ext_product_cat' ), array( 952, 'ext_product_cat' ), array( 953, 'ext_product_tag' ) ) as $term ) {
+		$lines[] = "get_term_link($term[0],$term[1])=" . $link( get_term_link( $term[0], $term[1] ) );
+	}
+	foreach ( array( 'ext_product', 'ext_gadget', 'ext_none' ) as $type ) {
+		$lines[] = "get_post_type_archive_link($type)=" . $link( get_post_type_archive_link( $type ) );
+	}
+	return implode( "\n", $lines ) . "\n";
+}
 
 // After redirect_canonical(): ext_late.
 add_action(

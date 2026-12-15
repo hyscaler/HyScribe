@@ -246,6 +246,16 @@ pub trait Site {
         None
     }
 
+    /// The post types the active extensions registered, in order.
+    fn post_types(&self) -> &[crate::types::PostType] {
+        &[]
+    }
+
+    /// The taxonomies the active extensions registered, in order.
+    fn taxonomies(&self) -> &[crate::types::Taxonomy] {
+        &[]
+    }
+
     /// Where embeds may fetch from: nowhere, as sites without a
     /// client fetch nothing.
     fn embed_hosts(&self) -> &EmbedHosts {
@@ -439,6 +449,12 @@ pub enum Archive {
     /// An author's (`is_author()`): `get_queried_object_id()`, which
     /// `(int) get_query_var( 'author' )` gives, and that user, if any.
     Author(i64, Option<User>),
+    /// An extension's post type's (`is_post_type_archive()`): its name and
+    /// `labels->name`.
+    PostType(String, Vec<u8>),
+    /// A term of an extension's taxonomy (`is_tax()`): the taxonomy, its
+    /// `labels->singular_name`, and the term.
+    Custom(String, Vec<u8>, Term),
 }
 
 impl Archive {
@@ -446,6 +462,16 @@ impl Archive {
     pub fn term(&self) -> Option<(Taxonomy, &Term)> {
         match self {
             Archive::Term(taxonomy, Some(term)) => Some((*taxonomy, term)),
+            _ => None,
+        }
+    }
+
+    /// The queried term of a term archive, core's or an extension's, with
+    /// its taxonomy's name.
+    pub fn queried_term(&self) -> Option<(&str, &Term)> {
+        match self {
+            Archive::Term(taxonomy, Some(term)) => Some((taxonomy.name(), term)),
+            Archive::Custom(taxonomy, _, term) => Some((taxonomy, term)),
             _ => None,
         }
     }

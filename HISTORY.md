@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-15: Extensions' post types and taxonomies served on the front end
+
+- The rewrite rules generator takes an extension's rules, post types and taxonomies in the order registered: post type archive rules among the top rules, then the permastructs after core's taxonomies', as `WP_Post_Type::add_rewrite_rules()` and `WP_Taxonomy::add_rewrite_rules()` add them; their query vars are public query vars
+- Their posts, archives and term archives are routed by a module of their own before core's singular and list routing, and render through the same pages: the archive kinds are new variants of the render crate's `Archive`, so titles, body classes, feed links and the conditional tags follow them
+- Links come from the render crate's `Site::post_types()` and `Site::taxonomies()`, which the live site answers from the registrations; under plain permalinks an extension's post links read through the site, as its plain link is its query var
+- Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
+
 ## 2026-12-12: Folders and lock files stay in place
 
 - Upload folders are made only inside `uploads/`: each one is made and opened from the folder above it without following a link, so a parent reference, a link or a file in place of a folder is refused, and only the folders made there are given their parent's mode

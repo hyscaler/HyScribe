@@ -1631,7 +1631,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     assert_eq!(request.reports(), Vec::new());
     assert_eq!(request.activate(0), Err(Fault::Disabled));
     assert!(request.routes().is_empty() && request.shortcode_tags().is_empty());
-    assert!(request.rules().is_empty() && request.query_vars().is_empty());
+    assert!(request.rewritten().is_empty() && request.query_vars().is_empty());
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
@@ -1663,13 +1663,25 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
 fn answers_front_end_requests() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
-    assert_eq!(extension.rules().len(), 6);
+    let rewritten = extension.rewritten();
+    // Its post types and taxonomy come first, as its `init` registers them first.
+    let names: Vec<&str> = rewritten
+        .iter()
+        .filter_map(|each| match each {
+            Rewritten::PostType(name, _) => Some(name.as_str()),
+            Rewritten::Taxonomy(taxonomy) => Some(taxonomy.name.as_str()),
+            Rewritten::Rule(_) => None,
+        })
+        .collect();
+    assert_eq!(names, ["ext_item", "ext_note", "ext_kind"]);
+    let rules = rewritten.get(3..).unwrap_or_default();
+    assert_eq!(rules.len(), 6);
     let bottom = Rule {
         regex: "([^/]+)-ext$".into(),
         query: "index.php?ext_map=$matches[1]".into(),
         top: false,
     };
-    assert_eq!(extension.rules().get(5), Some(&bottom));
+    assert_eq!(rules.get(5), Some(&Rewritten::Rule(bottom)));
     let added = [
         "ext_map",
         "ext_n",
@@ -1682,7 +1694,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     assert_eq!(extension.query_vars(), added);
     let site = TestSite::new();
     let request = loaded.request(&site);
-    assert_eq!(request.rules(), extension.rules());
+    assert_eq!(request.rewritten(), rewritten);
     assert_eq!(request.query_vars(), added);
     // The post types are the extension's, for the random content requests
     // that look at the ones registered.

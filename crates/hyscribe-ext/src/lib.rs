@@ -38,8 +38,8 @@ mod tables;
 mod value;
 
 pub use extension::{
-    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Route, Rule, Setting,
-    Taxonomy, TemplateFile,
+    AdminPage, Block, Extension, Extensions, Hook, MetaKey, Package, Rewritten, Route, Rule,
+    Setting, Taxonomy, TemplateFile,
 };
 pub use grants::Grants;
 pub use hierarchy::locate;

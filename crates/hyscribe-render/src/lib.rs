@@ -82,6 +82,7 @@ pub mod term_template;
 pub mod text_diff;
 pub mod theme;
 mod title;
+pub mod types;
 mod variations;
 mod widgets;
 pub mod xml;

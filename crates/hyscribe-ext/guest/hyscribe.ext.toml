@@ -18,9 +18,9 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types"]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog"]
 hash_schemes = ["ext_scheme"]
-post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_product", "ext_gadget"]
 mail = true
 filesystem = ["uploads/ext"]
 
@@ -67,7 +67,7 @@ read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]
 read = ["category", "post_tag"]
-write = ["ext_kind", "ext_kind_named_far_too_long_for_wp"]
+write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag"]
 
 [rest]
 namespaces = ["ext/v1"]

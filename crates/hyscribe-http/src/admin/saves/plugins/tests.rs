@@ -3382,3 +3382,98 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
     let page = page_of(response).await;
     assert!(page.contains("akismet.php\",\"isInstalled\":true"));
 }
+
+/// The test extension's post types and taxonomies are served as PHP serves
+/// the plugin's, under three permalink structures (`reference/catalog/golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_post_types_are_served_as_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    use sha2::{Digest, Sha256};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let content = include_str!("../../../../../../reference/catalog/content.sql");
+    crate::tests::private_views::execute(&config, content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/catalog.tsv");
+    let mut failures = Vec::new();
+    for (state, structure) in [
+        ("plain", ""),
+        ("pretty", "/%postname%/"),
+        ("front", "/blog/%postname%/"),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let structure = Value::String(structure.into());
+        update_option(&mut write, "permalink_structure", &structure, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let rows = golden
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        let mut hashed = 0;
+        for row in rows.filter(|row| row[0] == state) {
+            let response = live(&site, row[1], "").await;
+            let header = |name: &str| {
+                let value = response.headers().get(name);
+                value
+                    .map_or("", |value| value.to_str().unwrap())
+                    .to_string()
+            };
+            let mut ours = vec![
+                response.status().as_str().to_string(),
+                header("content-type"),
+                header("location"),
+                header("x-redirect-by"),
+            ];
+            // Core's canonical redirects lack the type `WP::send_headers()` sends.
+            if row[5] == "WordPress" {
+                ours[1] = row[3].to_string();
+            }
+            let what = format!("{state} {}", row[1]);
+            if ours != row[2..6] {
+                failures.push(format!("{what}: {ours:?}"));
+            }
+            let page = page_of(response).await;
+            if let Some(hash) = row[6].strip_prefix("sha256:") {
+                hashed += 1;
+                let ours = crate::tests::as_wordpress(page);
+                let digest: String = Sha256::digest(ours.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                if digest != hash {
+                    // PHP's page, when recorded here, shows where ours differs.
+                    let kept = format!("../../target/pages/catalog/{state}-{hashed}.html");
+                    let php = std::fs::read_to_string(kept).unwrap_or_default();
+                    let at = crate::tests::first_difference(&php, &ours);
+                    failures.push(format!("{what}: {at}"));
+                }
+            } else {
+                let php = String::from_utf8(hyscribe_testkit::unhex(row[6])).unwrap();
+                if page != php {
+                    let at = crate::tests::first_difference(&php, &page);
+                    failures.push(format!("{what}: {at}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

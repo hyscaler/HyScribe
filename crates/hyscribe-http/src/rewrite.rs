@@ -8,23 +8,35 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{Site, lossy, page_exists};
 use hyscribe_db::DbError;
-use hyscribe_ext::Rule;
+use hyscribe_ext::Rewritten;
 use hyscribe_phpser::{Pattern, Value, parse_str, urldecode, urlencode};
 use hyscribe_render::permalinks::Permalinks;
 pub(crate) use hyscribe_render::rewrite_rules::{
-    AddedRule, Settings, page_by_path, page_by_path_of, page_path, rules, verbose_page_rules,
+    AddedRule, Registered, Settings, page_by_path, page_by_path_of, page_path, rules,
+    verbose_page_rules,
 };
+use hyscribe_render::types::{PostType, Taxonomy};
 
 const INDEX: &str = "index.php";
 
-/// An extension's rules as the rules' generator takes them.
-pub(crate) fn added(rules: &[Rule]) -> Vec<AddedRule> {
-    rules
+/// What the extensions registered as the rules' generator takes it.
+pub(crate) fn registered(rewritten: &[Rewritten]) -> Vec<Registered> {
+    rewritten
         .iter()
-        .map(|rule| AddedRule {
-            regex: rule.regex.clone(),
-            query: rule.query.clone(),
-            top: rule.top,
+        .map(|each| match each {
+            Rewritten::Rule(rule) => Registered::Rule(AddedRule {
+                regex: rule.regex.clone(),
+                query: rule.query.clone(),
+                top: rule.top,
+            }),
+            Rewritten::PostType(name, args) => {
+                Registered::PostType(PostType::registered(name, args))
+            }
+            Rewritten::Taxonomy(taxonomy) => Registered::Taxonomy(Taxonomy::registered(
+                &taxonomy.name,
+                &taxonomy.object_types,
+                &taxonomy.args,
+            )),
         })
         .collect()
 }
@@ -38,6 +50,9 @@ pub(crate) struct Rewriter {
     /// The random content base's own rule, which a page or post holding
     /// the base takes the request from.
     random: Option<RandomBase>,
+    /// The extensions' post types and taxonomies, in the order registered.
+    pub(crate) post_types: Vec<PostType>,
+    pub(crate) taxonomies: Vec<Taxonomy>,
 }
 
 /// The rule of the random base (`random/?$`), which `random_rewrite_rules()`
@@ -61,7 +76,36 @@ impl Rewriter {
             slug: slug.to_string(),
             share: hyscribe_render::rewrite_rules::shares_base(settings.structure),
         });
+        for registered in settings.registered {
+            match registered {
+                Registered::PostType(kind) => rewriter.post_types.push(kind.clone()),
+                Registered::Taxonomy(taxonomy) => rewriter.taxonomies.push(taxonomy.clone()),
+                Registered::Rule(_) => {}
+            }
+        }
         rewriter
+    }
+
+    /// An extension's post type a visitor may query, by name.
+    pub(crate) fn viewable(&self, name: &str) -> Option<&PostType> {
+        let mut types = self.post_types.iter();
+        types.find(|kind| kind.name == name && kind.viewable())
+    }
+
+    /// An extension's taxonomy, by name.
+    pub(crate) fn taxonomy(&self, name: &str) -> Option<&Taxonomy> {
+        self.taxonomies
+            .iter()
+            .find(|taxonomy| taxonomy.name == name)
+    }
+
+    /// The query vars the extensions' post types and taxonomies add:
+    /// `WP::add_query_var()` of a viewable type's and a queryable
+    /// taxonomy's.
+    pub(crate) fn type_query_vars(&self) -> impl Iterator<Item = &String> {
+        let types = self.post_types.iter().filter(|kind| kind.viewable());
+        let types = types.filter_map(|kind| kind.query_var.as_ref());
+        types.chain(self.taxonomies.iter().filter_map(|t| t.query_var.as_ref()))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -88,9 +132,7 @@ impl Compiled {
         ]
         .map(String::from)
         .into();
-        for rule in settings.added {
-            key.extend([rule.regex.clone(), rule.query.clone(), rule.top.to_string()]);
-        }
+        key.extend(settings.registered.iter().map(|each| format!("{each:?}")));
         for (name, slug) in settings.random_types {
             key.extend([name.clone(), slug.clone()]);
         }
@@ -119,7 +161,7 @@ fn compile(rules: Vec<(String, String)>, verbose: bool) -> Rewriter {
             .map(|(pattern, regex, query)| (regex, pattern, query))
             .collect(),
         verbose,
-        random: None,
+        ..Rewriter::default()
     }
 }
 
@@ -447,7 +489,7 @@ mod tests {
                 tag_base: setup[2],
                 page_on_front: setup[3],
                 home_path: "",
-                added: &[],
+                registered: &[],
                 random_base: Some("random"),
                 random_types: &[],
             };
@@ -554,10 +596,12 @@ mod tests {
     /// of core's keeping core's query.
     #[test]
     fn an_extension_s_rules_go_where_php_puts_a_plugin_s() {
-        let rule = |regex: &str, query: &str, top| AddedRule {
-            regex: regex.into(),
-            query: query.into(),
-            top,
+        let rule = |regex: &str, query: &str, top| {
+            Registered::Rule(AddedRule {
+                regex: regex.into(),
+                query: query.into(),
+                top,
+            })
         };
         let added = [
             rule(
@@ -571,9 +615,9 @@ mod tests {
             rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
             rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
         ];
-        let settings = |added| Settings {
+        let settings = |registered| Settings {
             structure: "/%postname%/",
-            added,
+            registered,
             random_base: Some("random"),
             random_types: &[],
             ..Settings::default()
@@ -605,6 +649,78 @@ mod tests {
         assert_eq!(made.len(), 99);
     }
 
+    /// A shop's post types and taxonomies make PHP's rules under two
+    /// structures (`reference/catalog/golden.sh`).
+    #[test]
+    fn an_extension_s_types_rules_are_php_s() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let product = ["ext_product".to_string()];
+        let taxonomy =
+            |name, args| Registered::Taxonomy(Taxonomy::registered(name, &product, &json(args)));
+        let kind = |name, args| Registered::PostType(PostType::registered(name, &json(args)));
+        let types = [
+            (
+                "ext_product",
+                r#"{"public":true,"has_archive":"ext-shop","rewrite":{"slug":"ext-product","with_front":false,"feeds":true}}"#,
+            ),
+            ("ext_gadget", r#"{"public":true,"has_archive":true}"#),
+        ];
+        let random = crate::random::rule_types(
+            types
+                .iter()
+                .map(|(name, args)| (name.to_string(), json(args)))
+                .collect(),
+        );
+        let rule = |regex: &str, query: &str, top| {
+            Registered::Rule(AddedRule {
+                regex: regex.into(),
+                query: query.into(),
+                top,
+            })
+        };
+        let registered = [
+            taxonomy(
+                "ext_product_cat",
+                r#"{"hierarchical":true,"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
+            ),
+            taxonomy(
+                "ext_product_tag",
+                r#"{"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
+            ),
+            kind(types[0].0, types[0].1),
+            kind(types[1].0, types[1].1),
+            rule(
+                "ext-([a-z]+?)([0-9]+)?\\.xml$",
+                "index.php?ext_map=$matches[1]&ext_n=$matches[2]",
+                true,
+            ),
+            rule("ext\\.css$", "index.php?ext_style=1", true),
+            rule("ext-late/?$", "index.php?ext_late=1", true),
+            rule("ext-early$", "index.php?ext_early=1", true),
+            rule("wp-sitemap\\.xml$", "index.php?ext_map=core", true),
+            rule("([^/]+)-ext$", "index.php?ext_map=$matches[1]", false),
+        ];
+        let golden = include_str!("../tests/golden/catalog-rules.tsv");
+        let mut setups = 0;
+        for setup in golden.split("setup\t").skip(1) {
+            let (structure, expected) = setup.split_once('\n').unwrap();
+            let settings = Settings {
+                structure,
+                registered: &registered,
+                random_base: Some("random"),
+                random_types: &random,
+                ..Settings::default()
+            };
+            let ours: String = rules(&settings)
+                .iter()
+                .map(|(regex, query)| format!("{regex}\t{query}\n"))
+                .collect();
+            assert_eq!(ours, expected, "{structure}");
+            setups += 1;
+        }
+        assert_eq!(setups, 2);
+    }
+
     /// Every setup of `reference/rewrite/golden.sh`.
     #[test]
     fn rules_match_php() {
@@ -619,7 +735,7 @@ mod tests {
                 tag_base: fields[2],
                 page_on_front: fields[3],
                 home_path: "",
-                added: &[],
+                registered: &[],
                 random_base: Some("random"),
                 random_types: &[],
             };

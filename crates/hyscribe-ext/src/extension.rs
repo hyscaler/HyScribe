@@ -148,6 +148,27 @@ pub struct Rule {
     pub top: bool,
 }
 
+/// What the rewrite rules are made of, in the order `init` registered it:
+/// a post type's archive rules go among the rules added before and after it,
+/// and the types' and taxonomies' permastructs follow in their order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rewritten {
+    /// `add_rewrite_rule()`.
+    Rule(Rule),
+    /// `register_post_type()`: its name and arguments.
+    PostType(String, Value),
+    /// `register_taxonomy()`.
+    Taxonomy(Taxonomy),
+}
+
+/// Which list the next of [`Rewritten`] comes from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Registered {
+    Rule,
+    PostType,
+    Taxonomy,
+}
+
 /// `register_block_type()` from the package's `block.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -238,6 +259,8 @@ pub(crate) struct Registrations {
     pub(crate) blocks: Vec<Block>,
     pub(crate) templates: Vec<TemplateFile>,
     pub(crate) rules: Vec<Rule>,
+    /// The order rules, post types and taxonomies were registered in.
+    pub(crate) order: Vec<Registered>,
     pub(crate) query_vars: Vec<String>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
@@ -509,9 +532,19 @@ impl Extension {
         &self.registered.routes
     }
 
-    /// Its rewrite rules, in the order added.
-    pub fn rules(&self) -> &[Rule] {
-        &self.registered.rules
+    /// Its rules, post types and taxonomies, in the order registered.
+    pub fn rewritten(&self) -> Vec<Rewritten> {
+        let registered = &self.registered;
+        let (mut rules, mut types) = (registered.rules.iter(), registered.post_types.iter());
+        let mut taxonomies = registered.taxonomies.iter();
+        let each = registered.order.iter().filter_map(|kind| match kind {
+            Registered::Rule => rules.next().cloned().map(Rewritten::Rule),
+            Registered::PostType => types
+                .next()
+                .map(|(name, args)| Rewritten::PostType(name.clone(), args.clone())),
+            Registered::Taxonomy => taxonomies.next().cloned().map(Rewritten::Taxonomy),
+        });
+        each.collect()
     }
 
     /// The query vars it added.

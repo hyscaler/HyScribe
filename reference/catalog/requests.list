@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The requests golden.sh records, `state<TAB>path`: plain permalinks,
+# /%postname%/ and /blog/%postname%/. `ext_ctx=types` answers with the
+# conditional tags and links of the shop's types; the rest are the pages,
+# feeds and redirects of its products, archives and terms.
+plain	/?ext_ctx=types
+plain	/?ext_product=blue-shirt&ext_ctx=types
+plain	/?post_type=ext_product&ext_ctx=types
+plain	/?ext_product_cat=shirts&ext_ctx=types
+plain	/?ext_product_tag=blue&ext_ctx=types
+plain	/?taxonomy=ext_product_cat&term=clothing&ext_ctx=types
+plain	/?post_type=ext_gadget&ext_ctx=types
+plain	/?ext_product=blue-shirt
+plain	/?ext_product=draft-mug
+plain	/?ext_product=nope
+plain	/?post_type=ext_product&p=951
+plain	/?p=951
+plain	/?post_type=ext_product
+plain	/?post_type=ext_product&paged=2
+plain	/?post_type=ext_product&paged=3
+plain	/?post_type=ext_product&feed=rss2
+plain	/?ext_product_cat=clothing
+plain	/?ext_product_cat=clothing&paged=2
+plain	/?ext_product_cat=shirts
+plain	/?ext_product_cat=nope
+plain	/?ext_product_tag=blue
+plain	/?ext_product_tag=blue&feed=rss2
+plain	/?taxonomy=ext_product_cat&term=shirts
+plain	/?post_type=ext_gadget
+plain	/?ext_gadget=phone
+plain	/?page_id=958
+pretty	/?ext_ctx=types
+pretty	/ext-product/blue-shirt/?ext_ctx=types
+pretty	/ext-shop/?ext_ctx=types
+pretty	/ext-product-category/clothing/shirts/?ext_ctx=types
+pretty	/ext-product-tag/blue/?ext_ctx=types
+pretty	/ext_gadget/?ext_ctx=types
+pretty	/ext-product/blue-shirt/
+pretty	/ext-product/nope/
+pretty	/ext-product/draft-mug/
+pretty	/ext-product/blue-shirt/feed/
+pretty	/ext-shop/
+pretty	/ext-shop/page/2/
+pretty	/ext-shop/page/3/
+pretty	/ext-shop/feed/
+pretty	/ext-product-category/clothing/
+pretty	/ext-product-category/clothing/page/2/
+pretty	/ext-product-category/clothing/shirts/
+pretty	/ext-product-category/shirts/
+pretty	/ext-product-category/nope/
+pretty	/ext-product-tag/blue/
+pretty	/ext-product-tag/blue/feed/
+pretty	/ext_gadget/
+pretty	/ext_gadget/phone/
+pretty	/?ext_product=blue-shirt
+pretty	/?post_type=ext_product
+pretty	/?post_type=ext_product&p=951
+pretty	/?p=951
+pretty	/?ext_product_cat=shirts
+pretty	/?ext_product_tag=blue
+pretty	/?page_id=958
+front	/blog/ext_gadget/?ext_ctx=types
+front	/ext-shop/?ext_ctx=types
+front	/blog/ext_gadget/
+front	/blog/ext_gadget/phone/
+front	/ext-product/blue-shirt/
+front	/ext-shop/

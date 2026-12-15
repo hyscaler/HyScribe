@@ -1968,6 +1968,58 @@ fn front(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `ext_ctx=types`: the conditional tags and links of the shop's types,
+/// as the plugin prints them.
+fn types() -> Result<String, SdkError> {
+    let tags: [(&str, &[&str]); 16] = [
+        ("is_singular", &[]),
+        ("is_singular", &["ext_product"]),
+        ("is_singular", &["post"]),
+        ("is_single", &[]),
+        ("is_page", &[]),
+        ("is_archive", &[]),
+        ("is_home", &[]),
+        ("is_404", &[]),
+        ("is_feed", &[]),
+        ("is_post_type_archive", &[]),
+        ("is_post_type_archive", &["ext_product"]),
+        ("is_post_type_archive", &["ext_gadget"]),
+        ("is_tax", &[]),
+        ("is_tax", &["ext_product_cat"]),
+        ("is_tax", &["ext_product_tag"]),
+        ("is_category", &[]),
+    ];
+    let mut lines = Vec::new();
+    for (name, args) in tags {
+        let values: Vec<Value> = args.iter().map(|arg| Value::from(*arg)).collect();
+        let is = context::is(name, &values)?;
+        lines.push(format!("{name}({})={is}", args.join(",")));
+    }
+    let id = context::get_queried_object_id()?;
+    lines.push(format!("get_queried_object_id={id}"));
+    let link = |value: Value| match value {
+        Value::Text(link) => link,
+        _ => "false".into(),
+    };
+    for id in [951, 952, 953, 960, 1] {
+        let found = context::get("get_permalink", &[Value::Int(id)])?;
+        lines.push(format!("get_permalink({id})={}", link(found)));
+    }
+    for (id, taxonomy) in [
+        (951, "ext_product_cat"),
+        (952, "ext_product_cat"),
+        (953, "ext_product_tag"),
+    ] {
+        let found = context::get("get_term_link", &[Value::Int(id), Value::from(taxonomy)])?;
+        lines.push(format!("get_term_link({id},{taxonomy})={}", link(found)));
+    }
+    for kind in ["ext_product", "ext_gadget", "ext_none"] {
+        let found = context::get("get_post_type_archive_link", &[Value::from(kind)])?;
+        lines.push(format!("get_post_type_archive_link({kind})={}", link(found)));
+    }
+    Ok(format!("{}\n", lines.join("\n")))
+}
+
 /// `ext_ctx` on `template_redirect`: `maint` a visitor's maintenance page,
 /// `map` a sitemap, anything else the request's context, a line each.
 fn request_context(ctx: &str) -> Result<(), SdkError> {
@@ -1979,6 +2031,10 @@ fn request_context(ctx: &str) -> Result<(), SdkError> {
         let html = [("Content-Type", "text/html; charset=UTF-8")];
         let body = format!("<h1>Under maintenance</h1><p>{}</p>\n", format::esc_html(&uri));
         return rewrite::respond(503, &html, body.as_bytes());
+    }
+    if ctx == "types" {
+        let plain = [("Content-Type", "text/plain; charset=UTF-8")];
+        return rewrite::respond(200, &plain, types()?.as_bytes());
     }
     let locale = context::get_locale()?;
     if ctx == "map" {
@@ -2494,6 +2550,27 @@ fn front_routes() -> Result<(), SdkError> {
         rewrite::add_query_var(name)?;
     }
     Ok(())
+}
+
+/// A shop's post types and taxonomies, taxonomies first, as WooCommerce
+/// registers its own.
+fn shop() -> Result<(), SdkError> {
+    let product = ["ext_product".to_string()];
+    content::register_taxonomy(
+        "ext_product_cat",
+        &product,
+        r#"{"hierarchical":true,"labels":{"name":"Product categories","singular_name":"Category"},"rewrite":{"slug":"ext-product-category","with_front":false,"hierarchical":true}}"#,
+    )?;
+    content::register_taxonomy(
+        "ext_product_tag",
+        &product,
+        r#"{"labels":{"name":"Product tags","singular_name":"Tag"},"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
+    )?;
+    content::register_post_type(
+        "ext_product",
+        r#"{"public":true,"labels":{"name":"Products","singular_name":"Product"},"has_archive":"ext-shop","rewrite":{"slug":"ext-product","with_front":false,"feeds":true},"supports":["title","editor","excerpt","thumbnail","comments"]}"#,
+    )?;
+    content::register_post_type("ext_gadget", r#"{"public":true,"has_archive":true}"#)
 }
 
 /// Its callbacks on `parse_request` and `template_redirect`, which a
@@ -3542,15 +3619,24 @@ impl Plugin for Guest {
         // Its own capabilities, as Contact Form 7 maps its own (SDK 0.8).
         auth::map_meta_cap("ext_edit", &["edit_posts"]).map_err(why)?;
         auth::map_meta_cap("ext_manage", &["manage_options"]).map_err(why)?;
-        content::register_post_type("ext_item", &json::object(&[("public", "true")]))
-            .map_err(why)?;
-        let note = r#"{"supports":["title","editor","revisions"]}"#;
-        content::register_post_type("ext_note", note).map_err(why)?;
+        // A shop's types in place of its own, as the plugin it stands in for
+        // registers them.
+        let catalog = matches!(options::get("ext_catalog"), Ok(Some(_)));
+        if !catalog {
+            content::register_post_type("ext_item", &json::object(&[("public", "true")]))
+                .map_err(why)?;
+            let note = r#"{"supports":["title","editor","revisions"]}"#;
+            content::register_post_type("ext_note", note).map_err(why)?;
+        }
         // The post type an option names, as CPT UI registers its stored types.
         if let Ok(Some(Value::Text(stored))) = options::get("ext_types") {
             content::register_post_type(&stored, "{}").map_err(why)?;
         }
-        content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
+        if catalog {
+            shop().map_err(why)?;
+        } else {
+            content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
+        }
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;

@@ -18,7 +18,8 @@ use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
 
 use crate::extension::{
-    Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
+    Block, Field, Hook, MetaKey, Registered, Registrations, Route, Rule, Section, Taxonomy,
+    TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
 use crate::host::{Chain, Lifecycle, Phase, State};
@@ -827,7 +828,9 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
     state.grants.post_type(&name).map_err(denied)?;
     named(&name, "Post type", 20)?;
     let args = json(&args)?;
-    state.registering()?.post_types.push((name, args));
+    let registered = state.registering()?;
+    registered.post_types.push((name, args));
+    registered.order.push(Registered::PostType);
     Ok(())
 }
 
@@ -841,11 +844,13 @@ fn register_taxonomy(
     }
     named(&name, "Taxonomy", 32)?;
     let args = json(&args)?;
-    state.registering()?.taxonomies.push(Taxonomy {
+    let registered = state.registering()?;
+    registered.taxonomies.push(Taxonomy {
         name,
         object_types,
         args,
     });
+    registered.order.push(Registered::Taxonomy);
     Ok(())
 }
 
@@ -1579,6 +1584,7 @@ fn add_rule(
         return invalid("an extension adds at most 64 rules");
     }
     registered.rules.push(Rule { regex, query, top });
+    registered.order.push(Registered::Rule);
     Ok(())
 }
 

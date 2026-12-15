@@ -1404,21 +1404,23 @@ fn granted(
     state: &mut State,
     made: impl FnOnce() -> Result<Prepared, SdkError>,
 ) -> Result<(CheckedStatement, Arc<dyn Site>), SdkError> {
-    let prefix = table_prefix(state)?;
-    let site = state.site().cloned()?;
-    let readers = readers(state, &site)?;
-    let scopes = state.grants.scopes(readers);
-    let tables = &state.grants.database;
-    let policy = Policy {
-        prefix: &prefix,
-        own: &tables.own,
-        read: &tables.read,
-        write: &tables.write,
-        personal: tables.personal,
-        scopes: &scopes,
-    };
-    let checked = made().and_then(|statement| check(policy, &statement).map_err(refused))?;
-    Ok((checked, site))
+    let site =
+        table_prefix(state).and_then(|prefix| state.site().cloned().map(|site| (prefix, site)));
+    site.and_then(|(prefix, site)| {
+        let readers = readers(state, &site)?;
+        let scopes = state.grants.scopes(readers);
+        let tables = &state.grants.database;
+        let policy = Policy {
+            prefix: &prefix,
+            own: &tables.own,
+            read: &tables.read,
+            write: &tables.write,
+            personal: tables.personal,
+            scopes: &scopes,
+        };
+        let checked = made().and_then(|statement| check(policy, &statement).map_err(refused));
+        checked.map(|checked| (checked, site))
+    })
 }
 
 /// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the

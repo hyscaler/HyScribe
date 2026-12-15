@@ -295,9 +295,9 @@ pub(crate) async fn change(
     }
     if get("orderby").is_some() || get("order").is_some() {
         let by = get("orderby").cloned().unwrap_or(Value::Null);
-        if let Some(order) = super::query::order(Some(&by), get("order"), query) {
-            query.order = order;
-        }
+        // An order the `query` call does not serve was refused when set.
+        let order = super::query::order(Some(&by), get("order"), query);
+        query.order = order.unwrap_or(std::mem::take(&mut query.order));
     }
     if changed.refused {
         query.include = Some(Vec::new());

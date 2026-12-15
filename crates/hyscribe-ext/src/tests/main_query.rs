@@ -42,6 +42,7 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         "Ok(()) Ok(Int(3)) Ok(()) Ok(())".to_owned(),
         invalid("a var's name is 1 to 64 bytes and its value at most 64 KiB"),
         "Ok(())".to_owned(),
+        invalid("a value that does not decode"),
         refused("Denied", "answered on posts_join or posts_clauses only"),
     ];
     let posts_where = [
@@ -49,6 +50,7 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         invalid("a column is a posts column or alias.column"),
         invalid("an unknown comparison"),
         invalid("IN takes a list"),
+        invalid("a value that does not decode"),
         refused("Denied", "answered on pre_get_posts only"),
     ];
     let posts_join = [
@@ -63,9 +65,11 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
         "Ok(())".to_owned(),
         invalid("an order sorts by 1 to 16 columns"),
         invalid("the join reads no such column"),
+        invalid("a column is a posts column or alias.column"),
     ];
     let expected = [
         pre_get_posts.join(" "),
+        "60 Ok(())".to_owned(),
         posts_where.join(" "),
         posts_join.join(" "),
         posts_orderby.join(" "),
@@ -73,15 +77,15 @@ fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
     ];
     assert_eq!(ran, expected);
     let big = Value::String(vec![b'a'; 64 << 10]);
-    assert_eq!(
-        changed.vars,
-        BTreeMap::from([
-            ("ext_big".to_owned(), big),
-            ("posts_per_page".to_owned(), Value::Int(3)),
-            ("s".to_owned(), Value::String(b"x".to_vec())),
-            ("v".repeat(64), Value::Int(1)),
-        ])
-    );
+    let mut vars = BTreeMap::from([
+        ("ext_big".to_owned(), big),
+        ("posts_per_page".to_owned(), Value::Int(3)),
+        ("s".to_owned(), Value::String(b"x".to_vec())),
+        ("v".repeat(64), Value::Int(1)),
+    ]);
+    vars.extend((0..60).map(|i| (format!("ext_{i}"), Value::Int(1))));
+    vars.insert("ext_0".to_owned(), Value::Int(2));
+    assert_eq!(changed.vars, vars);
     let clauses = changed.clauses.unwrap();
     assert_eq!(clauses.joins().len(), 1);
     assert_eq!(clauses.joins()[0].0, JoinKind::Left);

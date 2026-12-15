@@ -2431,8 +2431,19 @@ async fn the_extension_s_main_query_changes_are_php_s() {
     let mut write = writer.begin().await.unwrap();
     let ran = hyscribe_write::options::get_option(&mut write, "ext_ran").await;
     let ran = String::from_utf8(ran.unwrap().to_php_string()).unwrap();
+    drop(write);
     let refused = "Err(SdkError::Invalid(\"s is not served on the main query\"))";
     assert!(ran.contains(refused), "{ran}");
+    // A failed read of the terms a `tax_query` names fails the page.
+    let mut write = writer.begin().await.unwrap();
+    let terms = Value::String(b"terms".to_vec());
+    update_option(&mut write, "ext_catalog", &terms, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    raw_sql(&config, "RENAME TABLE wp_terms TO wp_terms_gone").await;
+    assert_eq!(live(&site, "/", "").await.status(), 500);
+    raw_sql(&config, "RENAME TABLE wp_terms_gone TO wp_terms").await;
     let dropped = "DROP TABLE wp_ext_lookup".to_string();
     hyscribe_testkit::writes::run_sql(&config, dropped)
         .await

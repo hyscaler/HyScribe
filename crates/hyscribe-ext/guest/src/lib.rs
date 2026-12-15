@@ -3525,7 +3525,7 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         let long = "v".repeat(65);
         let secret = Value::Json(r#"[{"key":"_secret","value":"1"}]"#.into());
         let hidden = Value::Json(r#"[{"taxonomy":"ext_none","terms":[1]}]"#.into());
-        return ran(&[
+        let first = ran(&[
             &main_query::get("paged"),
             &main_query::get("posts_per_page"),
             &main_query::is("is_home"),
@@ -3541,8 +3541,14 @@ fn catalog_query(_: Vec<Value>) -> Answer {
             &main_query::set("ext_big", &Value::Text("a".repeat(64 << 10))),
             &main_query::set("ext_bigger", &Value::Text("a".repeat((64 << 10) + 1))),
             &main_query::set("s", &Value::Text("x".into())),
+            &main_query::set("ext_json", &Value::Json("{".into())),
             &lookup_join(true),
         ]);
+        // At most 64 vars are set; one set already may be set again.
+        let set = |i: usize| main_query::set(&format!("ext_{i}"), &Value::Int(1)).is_ok();
+        let kept = (0..64).filter(|&i| set(i)).count();
+        ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
+        return first;
     }
     if !main_query::is("is_main_query").map_err(why)? {
         return Ok(Value::Null);
@@ -3594,6 +3600,7 @@ fn catalog_where(args: Vec<Value>) -> Answer {
                 &main_query::add_where("post_password", "=", &Value::Int(1)),
                 &main_query::add_where("ID", "REGEXP", &Value::Int(1)),
                 &main_query::add_where("ID", "IN", &Value::Int(1)),
+                &main_query::add_where("ID", "=", &Value::Json("{".into())),
                 &main_query::set("paged", &Value::Int(1)),
             ])?;
         }
@@ -3636,6 +3643,7 @@ fn catalog_order(args: Vec<Value>) -> Answer {
             &main_query::set_orderby(&[("lookup.min_price", false), ("ID", true)]),
             &main_query::set_orderby(&[]),
             &main_query::set_orderby(&[("lookup.nothing", true)]),
+            &main_query::set_orderby(&[("ID", true), ("bad name", true)]),
         ])?;
     }
     Ok(value)
@@ -3753,6 +3761,12 @@ impl Plugin for Guest {
         ] {
             hooks::on_filter(hook, callback, 10, 2).map_err(why)?;
         }
+        // The main query is a page view's: in `init` every call fails.
+        let _ = main_query::get("paged");
+        let _ = main_query::set("paged", &Value::Int(1));
+        let _ = lookup_join(true);
+        let _ = main_query::add_where("ID", "=", &Value::Int(1));
+        let _ = main_query::set_orderby(&[("ID", true)]);
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;

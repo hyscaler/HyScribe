@@ -403,7 +403,7 @@ fn the_page_context_answers_its_values() {
     );
     let is =
         |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
-    for name in ["is_single", "is_page", "is_category", "is_tag", "is_tax"] {
+    for name in ["is_single", "is_page", "is_category", "is_tag"] {
         assert_eq!(is(&single, name, &[text("about")]), Err(Unserved), "{name}");
         assert_eq!(
             is(&single, name, &[text("")]),
@@ -412,6 +412,8 @@ fn the_page_context_answers_its_values() {
         );
     }
     assert_eq!(is(&single, "is_singular", &[text("page")]), Ok(true));
+    // Away from a term archive, `is_tax()` of any taxonomy is false.
+    assert_eq!(is(&single, "is_tax", &[text("about")]), Ok(false));
     let paged = |not_found| Request {
         paged: 2,
         not_found,

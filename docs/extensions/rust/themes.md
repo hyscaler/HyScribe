@@ -1,6 +1,6 @@
 # Writing a HyScribe theme in Rust
 
-This guide takes you from an empty folder to a theme running on a HyScribe site. It builds two small themes that you can read in full in the appendices: `hyscribe-hello-classic`, a classic theme whose templates are written in Rust, and `hyscribe-hello-block`, a block theme made of files. A child of the classic one, `hyscribe-hello-classic-child`, shows how a child theme works. Every command and every output below comes from a real run of these themes over the default install fixture, on HyScribe 0.2.5 (SDK 0.8).
+This guide takes you from an empty folder to a theme running on a HyScribe site. It builds two small themes that you can read in full in the appendices: `hyscribe-hello-classic`, a classic theme whose templates are written in Rust, and `hyscribe-hello-block`, a block theme made of files. A child of the classic one, `hyscribe-hello-classic-child`, shows how a child theme works. Every command and every output below comes from a real run of these themes over the default install fixture, on HyScribe 0.2.5 (SDK 0.9).
 
 You should know how a WordPress theme is laid out and have read a little Rust. For the extension model, the manifest and the whole SDK, see [EXTENSIONS.md](../../EXTENSIONS.md). The index of extension guides, by language, is [docs/extensions/README.md](../README.md). To write a plugin instead, see the [plugin guide](plugins.md).
 
@@ -98,7 +98,7 @@ The manifest of the classic theme is short:
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -110,7 +110,7 @@ actions = ["after_setup_theme", "widgets_init", "wp_enqueue_scripts", "wp_head"]
 ```
 
 - `kind = "theme"` and `id`, the stylesheet slug, which is also the folder name and the value of the `stylesheet` option. A theme has no `replaces`
-- `sdk` is 0.3 or later for a theme; this guide uses 0.8. The component's imports must be of that SDK version
+- `sdk` is 0.3 or later for a theme; this guide uses 0.9. The component's imports must be of that SDK version
 - `[capabilities] options` lists the options the theme may read and write. A theme's own theme mods need no grant, but any other option does
 - `[hooks]` lists every action and filter the theme adds. A hook that is not listed is refused when the component loads: the log says `Refused("SdkError::Denied(\"wp_head is not in the manifest\")")` and the site falls back to the default theme
 - The manifest is read strictly: a key it does not know refuses the package. Other tables (`[meta]`, `[rest]`, `[http]`, `[database]`, `[limits]` and the rest) are the same as a plugin's, see [EXTENSIONS.md](../../EXTENSIONS.md#manifest)
@@ -529,7 +529,7 @@ hyscribe-hello-classic = { path = "../hyscribe-hello-classic", default-features 
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -836,7 +836,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -1583,7 +1583,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

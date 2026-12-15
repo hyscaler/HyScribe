@@ -12,7 +12,7 @@ The host links no WASI. A component may import only `hyscribe:sdk` interfaces, a
 - TinyGo's `wasm-unknown` target produces a plain core module that imports nothing at all but what the program declares itself, here the SDK's functions. There is no WASI to virtualize, because nothing in the module asks for it
 - The core module is lifted to a component with `wasm-tools component embed` and `wasm-tools component new`, against the SDK's WIT. That tool needs the module to export `cabi_realloc`, which the `wasip2` target provides and `wasm-unknown` does not, so the plugin exports its own (12 lines, in the appendix)
 
-The result was checked three ways: `wasm-tools component wit extension.wasm` lists only `hyscribe:sdk/...` imports and the one export `hyscribe:sdk/guest@0.8.0`, `grep -ci wasi` over it prints `0`, and the host loaded it unchanged. `wac` and `wasi-virt` were not needed and are not used.
+The result was checked three ways: `wasm-tools component wit extension.wasm` lists only `hyscribe:sdk/...` imports and the one export `hyscribe:sdk/guest@0.9.0`, `grep -ci wasi` over it prints `0`, and the host loaded it unchanged. `wac` and `wasi-virt` were not needed and are not used.
 
 The price is the standard library: on `wasm-unknown` there is no `os`, no files, no `time` clock, no network and no goroutines, and `print` writes nowhere. A plugin has no use for them, because everything it may do is an SDK call and the host checks it against the manifest. Pure packages such as `strings`, `strconv`, `sort`, `unicode` and `encoding/json` work.
 
@@ -145,7 +145,7 @@ func main() {}
 kind = "plugin"
 id = "hyscribe-hello-go"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 replaces = "hyscribe-hello-go/hyscribe-hello-go.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -456,18 +456,18 @@ $ unzip -l out/hyscribe-hello-go-0.1.0.hyx
     34780  LICENSE
       128  public/css/hello.css
 $ wasm-tools component wit extension.wasm
-  import hyscribe:sdk/types@0.8.0;
-  import hyscribe:sdk/hooks@0.8.0;
-  import hyscribe:sdk/options@0.8.0;
-  import hyscribe:sdk/rest@0.8.0;
-  import hyscribe:sdk/shortcodes@0.8.0;
-  import hyscribe:sdk/assets@0.8.0;
-  import hyscribe:sdk/auth@0.8.0;
-  import hyscribe:sdk/admin@0.8.0;
-  import hyscribe:sdk/clock@0.8.0;
-  import hyscribe:sdk/context@0.8.0;
-  import hyscribe:sdk/db@0.8.0;
-  export hyscribe:sdk/guest@0.8.0;
+  import hyscribe:sdk/types@0.9.0;
+  import hyscribe:sdk/hooks@0.9.0;
+  import hyscribe:sdk/options@0.9.0;
+  import hyscribe:sdk/rest@0.9.0;
+  import hyscribe:sdk/shortcodes@0.9.0;
+  import hyscribe:sdk/assets@0.9.0;
+  import hyscribe:sdk/auth@0.9.0;
+  import hyscribe:sdk/admin@0.9.0;
+  import hyscribe:sdk/clock@0.9.0;
+  import hyscribe:sdk/context@0.9.0;
+  import hyscribe:sdk/db@0.9.0;
+  export hyscribe:sdk/guest@0.9.0;
 ```
 
 The package differs from the Rust one only in `extension.wasm`. `-opt=z`, TinyGo's default, gave the smallest component (212,745 bytes of core module, against 222,011 for `-opt=s` and 260,672 for `-opt=2`).
@@ -554,7 +554,7 @@ These would make Go, and every other language, easier:
 
 ## Themes in Go
 
-A classic theme is built the same way, from the same module, with the `theme` world of the SDK: the component exports `hyscribe:sdk/guest@0.8.0` and `hyscribe:sdk/theme-guest@0.8.0`, the latter with one function, `render(file)`, that returns the bytes of the template file the host picked. The example, `hyscribe-hello-classic-go`, is in the appendix, builds with `./build.sh theme out`, and was activated and rendered by a HyScribe built from this repository.
+A classic theme is built the same way, from the same module, with the `theme` world of the SDK: the component exports `hyscribe:sdk/guest@0.9.0` and `hyscribe:sdk/theme-guest@0.9.0`, the latter with one function, `render(file)`, that returns the bytes of the template file the host picked. The example, `hyscribe-hello-classic-go`, is in the appendix, builds with `./build.sh theme out`, and was activated and rendered by a HyScribe built from this repository.
 
 What a classic theme needs, in Go:
 
@@ -1532,7 +1532,7 @@ func TestTruncate(t *testing.T) {
 kind = "plugin"
 id = "hyscribe-hello-go"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 replaces = "hyscribe-hello-go/hyscribe-hello-go.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -1825,7 +1825,7 @@ func single() (string, error) {
 kind = "theme"
 id = "hyscribe-hello-classic-go"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

@@ -75,7 +75,7 @@ fn package() -> Vec<u8> {
 /// `bytes`' signature by key `seed`, for the test extension at `version`.
 fn signed(bytes: &[u8], seed: u8, version: &str) -> String {
     let claim = format!(
-        "hyscribe-package id=hyscribe-test version={version} sdk=0.8 sha256={} signed={}",
+        "hyscribe-package id=hyscribe-test version={version} sdk=0.9 sha256={} signed={}",
         sha256(bytes),
         now() - 60
     );
@@ -123,7 +123,7 @@ fn registry() -> (Served, hyscribe_fetch::Client) {
     let name = "v1/packages/hyscribe-test/hyscribe-test-0.1.0.hyx";
     served.put(&format!("{name}.minisig"), signed(&bytes, 11, "0.1.0"));
     let document = format!(
-        r#"{{"id":"hyscribe-test","versions":[{{"version":"0.1.0","sdk":"0.8","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}]}}"#,
+        r#"{{"id":"hyscribe-test","versions":[{{"version":"0.1.0","sdk":"0.9","requires_hyscribe":"0.1.0","replaces":"hyscribe-test/hyscribe-test.php","replaces_versions":">=0.1","size":{},"sha256":"{sha}","released":{now},"page":"extensions/hyscribe-test/","revoked":null}}]}}"#,
         bytes.len()
     );
     served.put(name, bytes);
@@ -848,7 +848,7 @@ async fn attacks_install_nothing() {
     let other = signed(&bytes, 7, "0.2.0");
     let (_, page) = upload("hyscribe-test.hyx", &bytes, Some(&other)).await;
     assert!(
-        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.8"),
+        page.contains("its signature is for hyscribe-test 0.2.0 of SDK 0.9"),
         "{page}"
     );
     assert!(test.files().is_empty());

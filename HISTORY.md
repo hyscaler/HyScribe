@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-15: Capability assignment decided, SDK 0.9's grant items
+
+- ADR 0032 accepted: the site's owner approves or refuses each grant item of a plugin on install, activation and update, changes them later from a screen of each plugin, and chooses which roles hold a plugin's own capabilities, written to `{prefix}user_roles` as `WP_Roles` writes them. Plain hooks are one item and sensitive hooks one each; a package of an SDK before 0.9 has every item optional but its limits; the administrator's password is asked on every approval and role grant, never on a refusal
+- SDK 0.9 (`hyscribe:sdk@0.9.0`) adds no call: its manifest may name under `[extension] requires` the grant items it does not run without, each an item the manifest asks for, else the package is refused. `hyscribe_ext::items` names every item of a manifest, the mandatory ones (`requires`, and `limits` when it asks for more than the defaults) and the grants that run once a set of items is approved
+
 ## 2026-12-12: Folders and lock files stay in place
 
 - Upload folders are made only inside `uploads/`: each one is made and opened from the folder above it without following a link, so a parent reference, a link or a file in place of a folder is refused, and only the folders made there are given their parent's mode

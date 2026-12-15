@@ -66,7 +66,7 @@ fn activation_makes_the_own_table() -> Result<(), Fault> {
     let request = loaded.request(&site);
     assert_eq!(request.activate(0), Ok(()));
     assert_eq!(request.deactivate(0), Ok(()));
-    let delta = format!("delta {{\"ext_log\"}} {LOG_TABLE}");
+    let delta = format!("delta {{\"ext_log\", \"ext_lookup\"}} {LOG_TABLE}");
     assert_eq!(site.logged(), [delta]);
     site.set_option("ext_fail", "1");
     assert_eq!(
@@ -90,7 +90,7 @@ fn upgrade_and_uninstall() -> Result<(), Fault> {
     site.set_option("ext_hooks", "table");
     assert_eq!(request.upgrade(0, ""), Ok(()));
     assert_eq!(request.uninstall(0), Ok(()));
-    let delta = format!("delta {{\"ext_log\"}} {LOG_TABLE}");
+    let delta = format!("delta {{\"ext_log\", \"ext_lookup\"}} {LOG_TABLE}");
     let emptied = "truncate ext_log".to_string();
     assert_eq!(site.logged(), [delta, emptied, "drop ext_log".into()]);
     site.set_option("ext_hooks", "refuse");

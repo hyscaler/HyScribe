@@ -227,10 +227,10 @@ impl Write<'_> {
     /// The posts `query` selects as the action sees them, its sticky posts
     /// first, as [`crate::Db::posts`] selects them.
     pub async fn query_posts(&mut self, query: &PostQuery) -> Result<Vec<Post>, DbError> {
-        let found = self.selected(posts_sql(query)).await?;
+        let found = self.selected(posts_sql(query, None)).await?;
         let (posts, missing, rest) = sticky(query, found);
         let stickies = match missing {
-            Some(missing) => self.selected(posts_sql(&missing)).await?,
+            Some(missing) => self.selected(posts_sql(&missing, None)).await?,
             None => Vec::new(),
         };
         Ok(posts.into_iter().chain(stickies).chain(rest).collect())
@@ -239,7 +239,7 @@ impl Write<'_> {
     /// `found_posts` of `query` as the action sees it, as
     /// [`crate::Db::count_posts`] counts it.
     pub async fn count_query_posts(&mut self, query: &PostQuery) -> Result<u64, DbError> {
-        self.count(count_sql(query).query(&self.writer.prefix))
+        self.count(count_sql(query, None).query(&self.writer.prefix))
             .await
     }
 

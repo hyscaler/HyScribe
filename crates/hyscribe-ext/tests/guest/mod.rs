@@ -274,6 +274,10 @@ impl Site for Quiet {
     fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
         Ok(Value::Bool(false))
     }
+
+    fn main_query_var(&self, _: &str, _: &Value) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -302,7 +306,7 @@ pub fn grants() -> Grants {
              comment_form_default_fields comment_form_defaults \
              comment_form_fields comment_form_field_comment comment_form_field_author comment_form_field_ext \
              comment_form_logged_in comment_form_submit_button comment_form_submit_field comment_id_fields \
-             cancel_comment_reply_link",
+             cancel_comment_reply_link posts_where posts_join posts_orderby posts_clauses",
         ),
         actions: names(
             "ext_action ext_event parse_request template_redirect wp_head save_post_ext_item wp_enqueue_scripts \
@@ -311,12 +315,13 @@ pub fn grants() -> Grants {
              wp_ajax_ext_nonce wp_ajax_ext_die wp_ajax_heartbeat load-toplevel_page_hyscribe-test-top \
              comment_form_before comment_form_top comment_form_before_fields comment_form_after_fields \
              comment_form_after comment_form_must_log_in_after comment_form_comments_closed comment_form \
-             comment_form_logged_in_after",
+             comment_form_logged_in_after pre_get_posts",
         ),
         sensitive: names("map_meta_cap rest_pre_dispatch rest_pre_insert_post wp_insert_post_data"),
         shortcodes: names("ext ext_gone"),
         options: names(
-            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types",
+            "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types \
+             ext_catalog",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
@@ -341,7 +346,7 @@ pub fn grants() -> Grants {
         user_meta: names("ext_title ext_note_*"),
         hash_schemes: names("ext_scheme"),
         database: hyscribe_ext::Tables {
-            own: names("ext_log"),
+            own: names("ext_log ext_lookup"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
             ..hyscribe_ext::Tables::default()

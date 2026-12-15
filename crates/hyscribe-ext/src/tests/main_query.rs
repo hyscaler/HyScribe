@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The `main-query` interface (SDK 0.8, ADR 0029) over the test extension:
+//! `pre_get_posts` and the clause filters fire in `WP_Query`'s order, and
+//! each call is served on its own hooks, its grants and the checker first.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use hyscribe_sqlcheck::clauses::{Compare, JoinKind, Operand, Ref, Scalar};
+
+use super::*;
+
+/// What the probe's callbacks recorded, one hook a part.
+fn ran(site: &TestSite) -> Vec<String> {
+    let kept = site.option("ext_ran").map(|ran| ran.to_php_string());
+    let kept = String::from_utf8_lossy(&kept.unwrap_or_default()).into_owned();
+    kept.split_terminator('|').map(str::to_owned).collect()
+}
+
+#[test]
+fn the_main_query_s_hooks_change_it_through_typed_calls() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_catalog", "probe");
+    let request = loaded.request(&site);
+    let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
+    let flags = BTreeSet::from(["is_home".to_owned(), "is_main_query".to_owned()]);
+    let changed = request.main_query(vars, flags);
+    let ran = ran(&site);
+    let refused = |kind: &str, why: &str| format!("Err(SdkError::{kind}(\"{why}\"))");
+    let invalid = |why: &str| refused("Invalid", why);
+    let pre_get_posts = [
+        "Ok(Int(2)) Ok(Text(\"\")) Ok(true) Ok(false)".to_owned(),
+        invalid("is_nothing is not a conditional tag served"),
+        invalid("not served"),
+        invalid("a var's name is 1 to 64 bytes and its value at most 64 KiB"),
+        refused("Denied", "meta key _secret is not in the manifest"),
+        refused(
+            "Denied",
+            "taxonomy ext_none is not in the manifest's [taxonomies] read",
+        ),
+        "Ok(()) Ok(Int(3))".to_owned(),
+        refused("Denied", "answered on posts_join or posts_clauses only"),
+    ];
+    let posts_where = [
+        "Ok(()) Ok(())".to_owned(),
+        invalid("a column is a posts column or alias.column"),
+        invalid("an unknown comparison"),
+        invalid("IN takes a list"),
+        refused("Denied", "answered on pre_get_posts only"),
+    ];
+    let posts_join = [
+        "Ok(())".to_owned(),
+        invalid("the alias names another join"),
+        invalid("ext_lookup has no column nothing"),
+        invalid("a table, alias or column name breaks the name rule"),
+        refused("Denied", "wp_ext_none is not a table [database] grants"),
+        refused("Denied", "comment_author_email needs [database] personal"),
+    ];
+    let posts_orderby = [
+        "Ok(())".to_owned(),
+        invalid("an order sorts by 1 to 16 columns"),
+        invalid("the join reads no such column"),
+    ];
+    let expected = [
+        pre_get_posts.join(" "),
+        posts_where.join(" "),
+        posts_join.join(" "),
+        posts_orderby.join(" "),
+        "Ok(Int(3)) Ok(Text(\"\"))".to_owned(),
+    ];
+    assert_eq!(ran, expected);
+    assert_eq!(
+        changed.vars,
+        BTreeMap::from([("posts_per_page".to_owned(), Value::Int(3))])
+    );
+    let clauses = changed.clauses.unwrap();
+    assert_eq!(clauses.joins().len(), 1);
+    assert_eq!(clauses.joins()[0].0, JoinKind::Left);
+    assert_eq!(
+        clauses.joins()[0].1.sql(),
+        "SELECT `product_id` AS `hs_k`, `product_id` AS `hs_c0`, `min_price` AS `hs_c1`, \
+         `max_price` AS `hs_c2`, `total_sales` AS `hs_c3`, `average_rating` AS `hs_c4`, \
+         `rating_count` AS `hs_c5` FROM `wp_ext_lookup`"
+    );
+    let listed = Operand::List(vec![Scalar::Int(1), Scalar::Int(2)]);
+    assert_eq!(
+        clauses.conditions(),
+        [
+            (
+                Ref::Joined(0, 1),
+                Compare::GreaterOrEqual,
+                Operand::One(Scalar::Float(1.5))
+            ),
+            (Ref::Post("ID"), Compare::In, listed)
+        ]
+    );
+    assert_eq!(
+        clauses.order(),
+        Some(&[(Ref::Joined(0, 1), false), (Ref::Post("ID"), true)][..])
+    );
+    assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// Nothing fires without a callback on one of the hooks; one fired outside
+/// a main query finds none.
+#[test]
+fn the_hooks_fire_for_a_main_query_only() -> Result<(), Fault> {
+    let loaded = load(&[], Limits::default())?;
+    let site = TestSite::new();
+    let changed = loaded
+        .request(&site)
+        .main_query(BTreeMap::new(), BTreeSet::new());
+    assert!(changed.vars.is_empty() && changed.clauses.is_none());
+    let loaded = load(&["ext"], Limits::default())?;
+    site.set_option("ext_catalog", "probe");
+    let request = loaded.request(&site);
+    request.action("pre_get_posts", &[]);
+    let ran = ran(&site);
+    let none = "Err(SdkError::Failed(\"no main query is running\"))";
+    assert!(ran[0].starts_with(&format!("{none} {none}")), "{ran:?}");
+    let changed = request.main_query(BTreeMap::new(), BTreeSet::new());
+    assert!(changed.clauses.is_some());
+    site.set_option("ext_catalog", "dangling");
+    let changed = request.main_query(BTreeMap::new(), BTreeSet::new());
+    assert!(changed.refused && changed.clauses.is_none());
+    let report = Report {
+        extension: "ext".into(),
+        hook: "posts_clauses".into(),
+        callback: None,
+        fault: Fault::Guest("its clauses: no join of its own has the alias".into()),
+    };
+    assert_eq!(request.reports(), [report]);
+    Ok(())
+}

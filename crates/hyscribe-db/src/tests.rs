@@ -32,6 +32,11 @@ const EVERYONE: UserFilter<'static> = UserFilter {
 /// The newest comments first.
 const NEWEST: &[(&str, bool)] = &[("comment_date_gmt", true), ("comment_ID", true)];
 
+/// The main query's statement without extension clauses.
+fn posts_sql(query: &PostQuery) -> Sql {
+    super::posts_sql(query, None)
+}
+
 pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }
@@ -598,6 +603,9 @@ async fn every_query() -> Vec<DbError> {
         })
         .await
         .unwrap_err(),
+        db.main_posts(&PostQuery::default(), Some(&commented("missing_", true)))
+            .await
+            .unwrap_err(),
         db.last_comment_modified().await.unwrap_err(),
         db.comment_counts(1, 0).await.unwrap_err(),
         db.list_comments(&PENDING, NEWEST, 1, 0).await.unwrap_err(),
@@ -2733,4 +2741,143 @@ fn texts_are_not_named_as_their_columns() {
             .any(|field| field.ends_with(&format!(" AS {column}")));
         assert!(!named, "{column} in {sql}");
     }
+}
+
+/// Clauses over the comments table, checked for an extension reading it:
+/// each post's comments joined, the posts without one or with one, newest
+/// comment first then by title, as `LEFT` or `INNER`.
+fn commented(prefix: &str, inner: bool) -> hyscribe_sqlcheck::clauses::Clauses {
+    use hyscribe_sqlcheck::clauses::{Column, Compare, Condition, Join, Operand, Spec};
+    let read = std::collections::BTreeSet::from(["comments".to_owned()]);
+    let none = std::collections::BTreeSet::new();
+    let policy = hyscribe_sqlcheck::Policy {
+        prefix,
+        own: &none,
+        read: &read,
+        write: &none,
+        personal: false,
+        scopes: &hyscribe_sqlcheck::Scopes::default(),
+    };
+    let kind = if inner {
+        JoinKind::Inner
+    } else {
+        JoinKind::Left
+    };
+    let columns = ["comment_ID".to_owned()];
+    let join = Join::new(("comments", "c", "comment_post_ID"), &columns, kind).unwrap();
+    let derived = hyscribe_sqlcheck::check(policy, &join.derived(prefix).unwrap()).unwrap();
+    let mut spec = Spec::default();
+    spec.join(0, join, derived).unwrap();
+    if !inner {
+        let none = Condition {
+            column: Column::Joined("c".into(), "comment_ID".into()),
+            compare: Compare::IsNull,
+            operand: Operand::Nothing,
+        };
+        spec.condition(0, none).unwrap();
+    }
+    let order = vec![
+        (Column::Joined("c".into(), "comment_ID".into()), false),
+        (Column::Post("post_title"), true),
+    ];
+    spec.order(0, order).unwrap();
+    spec.clauses().unwrap()
+}
+
+/// Clauses of `conditions` on posts columns alone, ordered by ID, newest
+/// first.
+fn on_posts(
+    conditions: &[(&str, &str, hyscribe_phpser::Value)],
+) -> hyscribe_sqlcheck::clauses::Clauses {
+    use hyscribe_sqlcheck::clauses::{Column, Compare, Condition, Operand, Spec};
+    let mut spec = Spec::default();
+    for (column, compare, value) in conditions {
+        let compare = Compare::parse(compare).unwrap();
+        spec.condition(
+            0,
+            Condition {
+                column: Column::parse(column, "wp_").unwrap(),
+                compare,
+                operand: Operand::parse(compare, value).unwrap(),
+            },
+        )
+        .unwrap();
+    }
+    spec.order(0, vec![(Column::Post("ID"), false)]).unwrap();
+    spec.clauses().unwrap()
+}
+
+#[tokio::test]
+async fn main_posts_take_an_extension_s_clauses() {
+    use hyscribe_phpser::{Float, Key, Value};
+    let db = fixture().await;
+    let query = PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        limit: 10,
+        ..PostQuery::default()
+    };
+    let ids = async |clauses: &hyscribe_sqlcheck::clauses::Clauses| {
+        let posts = db.main_posts(&query, Some(clauses)).await.unwrap();
+        let found = db.count_main_posts(&query, Some(clauses)).await.unwrap();
+        let ids: Vec<u64> = posts.iter().map(|post| post.id).collect();
+        assert_eq!(found, ids.len() as u64);
+        ids
+    };
+    // Only the post has a comment; the page has none.
+    assert_eq!(ids(&commented("wp_", true)).await, [1]);
+    assert_eq!(ids(&commented("wp_", false)).await, [2]);
+    let text = |t: &str| Value::String(t.as_bytes().to_vec());
+    let list = Value::Array(vec![
+        (Key::Int(0), Value::Int(1)),
+        (Key::Int(1), Value::Int(3)),
+    ]);
+    let cases: [(&str, &str, Value, &[u64]); 12] = [
+        ("ID", "=", Value::Int(2), &[2]),
+        ("ID", "!=", Value::Int(2), &[1]),
+        ("ID", "<", Value::Int(2), &[1]),
+        ("ID", "<=", Value::Int(2), &[2, 1]),
+        ("ID", ">", Value::Float(Float::from_f64(1.5)), &[2]),
+        ("ID", ">=", Value::Bool(true), &[2, 1]),
+        ("ID", "IN", list.clone(), &[1]),
+        ("ID", "NOT IN", list, &[2]),
+        ("wp_posts.post_title", "LIKE", text("%world%"), &[1]),
+        ("post_title", "NOT LIKE", text("%world%"), &[2]),
+        ("post_type", "IS NOT NULL", Value::Null, &[2, 1]),
+        ("post_type", "IS NULL", Value::Null, &[]),
+    ];
+    for (column, compare, value, found) in cases {
+        let clauses = on_posts(&[(column, compare, value)]);
+        assert_eq!(ids(&clauses).await, found, "{column} {compare}");
+    }
+    // Without an order of their own, core's.
+    let mut spec = hyscribe_sqlcheck::clauses::Spec::default();
+    let compare = hyscribe_sqlcheck::clauses::Compare::Equal;
+    let condition = hyscribe_sqlcheck::clauses::Condition {
+        column: hyscribe_sqlcheck::clauses::Column::Post("post_type"),
+        compare,
+        operand: hyscribe_sqlcheck::clauses::Operand::parse(compare, &text("page")).unwrap(),
+    };
+    spec.condition(0, condition).unwrap();
+    assert_eq!(ids(&spec.clauses().unwrap()).await, [2]);
+    assert_eq!(ids(&on_posts(&[])).await, [2, 1]);
+}
+
+/// A `tax_query` by `term_taxonomy_id` reads the relationships alone.
+#[tokio::test]
+async fn term_taxonomy_ids_filter_posts() {
+    let db = fixture().await;
+    let by = |ids: Vec<u64>, exclude| PostQuery {
+        post_types: vec!["post".into(), "page".into()],
+        term_taxonomy_ids: vec![(ids, exclude)],
+        limit: 10,
+        ..PostQuery::default()
+    };
+    let ids = async |query: PostQuery| {
+        let posts = db.posts(&query).await.unwrap();
+        posts.iter().map(|post| post.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(by(vec![1], false)).await, [1]);
+    assert_eq!(ids(by(vec![1], true)).await, [2]);
+    assert_eq!(ids(by(Vec::new(), false)).await, Vec::<u64>::new());
+    assert_eq!(ids(by(Vec::new(), true)).await.len(), 2);
 }

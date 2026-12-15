@@ -303,7 +303,7 @@ fn default_statuses(post_types: &[String], asker: &Asker) -> Option<Vec<StatusFi
 
 /// The order: `none`, `false` or an empty list, which leave the database's,
 /// are not served, nor, with a meta query, a key outside core's.
-fn order(
+pub(super) fn order(
     by: Option<&Value>,
     order: Option<&Value>,
     query: &PostQuery,
@@ -335,7 +335,7 @@ fn order(
 /// `meta_query` as `WP_Meta_Query` reads it, `None` inside for no clause:
 /// first order clauses only, served as far as [`clause`] serves them; two
 /// negative clauses on one key with `AND`, which share a join, are not.
-fn meta_query(asked: &Value) -> Option<Option<MetaQuery>> {
+pub(super) fn meta_query(asked: &Value) -> Option<Option<MetaQuery>> {
     let Value::Array(entries) = asked else {
         return Some(None);
     };

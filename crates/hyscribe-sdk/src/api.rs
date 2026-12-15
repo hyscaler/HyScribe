@@ -1559,6 +1559,61 @@ pub mod widgets {
     }
 }
 
+/// The main query as `pre_get_posts` and the clause filters see it (SDK
+/// 0.8, ADR 0029): `WP_Query`'s methods on it, and typed clauses in place
+/// of `posts_join`'s, `posts_where`'s and `posts_orderby`'s SQL text.
+pub mod main_query {
+    use alloc::string::String;
+
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::main_query as wit;
+
+    /// `$query->get( $name )`: '' for a var not set.
+    pub fn get(name: &str) -> Result<Value, SdkError> {
+        wit::get(name).map(Value::__from_wit)
+    }
+
+    /// `$query->set( $name, $value )`, on `pre_get_posts`.
+    pub fn set(name: &str, value: &Value) -> Result<(), SdkError> {
+        wit::set(name, &value.__to_wit())
+    }
+
+    /// `$query->is_home()` and the others, by name: `is("is_search")`.
+    pub fn is(name: &str) -> Result<bool, SdkError> {
+        wit::is(name)
+    }
+
+    /// `JOIN` (`LEFT JOIN` when `left`) of `table`, without the prefix,
+    /// whose column `on` holds post IDs, as `alias` reading `columns`, on
+    /// `posts_join` or `posts_clauses`.
+    pub fn add_join(
+        table: &str,
+        alias: &str,
+        on: &str,
+        columns: &[&str],
+        left: bool,
+    ) -> Result<(), SdkError> {
+        let columns: alloc::vec::Vec<String> = columns.iter().map(|c| String::from(*c)).collect();
+        wit::add_join(table, alias, on, &columns, left)
+    }
+
+    /// `AND {column} {compare} {value}`, on `posts_where` or `posts_clauses`.
+    pub fn add_where(column: &str, compare: &str, value: &Value) -> Result<(), SdkError> {
+        wit::add_where(column, compare, &value.__to_wit())
+    }
+
+    /// `ORDER BY` in place of core's, on `posts_orderby` or
+    /// `posts_clauses`: each column ascending when its flag is set.
+    pub fn set_orderby(columns: &[(&str, bool)]) -> Result<(), SdkError> {
+        let columns: alloc::vec::Vec<(String, bool)> = columns
+            .iter()
+            .map(|(column, ascending)| (String::from(*column), *ascending))
+            .collect();
+        wit::set_orderby(&columns)
+    }
+}
+
 /// `$wpdb` (SDK 0.7, ADR 0025): the extension's own tables, named under
 /// the manifest's `[database] own` without the prefix, and the tables it
 /// reads or writes, by `$wpdb`'s names.

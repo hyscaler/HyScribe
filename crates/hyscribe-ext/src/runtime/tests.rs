@@ -488,7 +488,7 @@ fn earlier_sdks_never_upgrade() {
     let earlier = manifest.replace("sdk = \"0.8\"", "sdk = \"0.6\"");
     let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
-        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",
+        "\n[database]\nown = [\"ext_log\", \"ext_lookup\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",
         "\n",
     );
     std::fs::write(folder.join(manifest::FILE), earlier).unwrap();

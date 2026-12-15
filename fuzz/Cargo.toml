@@ -507,6 +507,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ext_sql_clauses"
+path = "fuzz_targets/ext_sql_clauses.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ext_sql_prepare"
 path = "fuzz_targets/ext_sql_prepare.rs"
 test = false

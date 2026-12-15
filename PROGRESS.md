@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-12
+Last updated: 2026-12-15
 
 ## Current phase
 
@@ -278,6 +278,8 @@ The releases and what works today: [docs/ROADMAP.md](docs/ROADMAP.md).
 Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 caught, 21 unviable, none missed. `hyscribe-service` and `hyscribe` after the service commands: 90 mutants, none missed.
 
 ## Recently done
+
+Done 2026-12-15 (ADR 0029, proposed): extensions change the main query of list pages and feeds through `pre_get_posts`, `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses` and the typed calls of the `main-query` interface: query vars (`posts_per_page`, `orderby`, `order`, `meta_query`, `tax_query`, `post__in`), joins to granted tables as derived tables ADR 0025's checker passes, conditions with bound values and a replaced order, never SQL text. WooCommerce's orders by price, popularity and rating, its price filter and a hidden tag by `term_taxonomy_id` match PHP 7.2's pages and feeds (`reference/main-query/golden.sh`); the clause model has the fuzz target `ext_sql_clauses`.
 
 Done 2026-12-11 (WordPress 7.2): the REST API's changes in existing routes (comment reactions and `reaction_summary`, the status list, the trash and front page action links, attachments' edit root, the privacy policy page setting, revisions' meta, CORS methods) and the REST route data exported from the 7.2 oracle. The `reference/rest` lists are re-recorded on a 7.2 default install.
 Done 2026-12-11: the `dbDelta()` port of extensions' own tables follows WordPress 7.2's comparison of integer types (`INTEGER` read as `INT`, a bare integer type equal to the display width MariaDB and MySQL before 8.0.17 store), matching PHP 7.2 on 23 calls over MariaDB and MySQL 8.4 (`reference/db/delta-golden.sh`, with a new case of bare, aliased and changed integer columns).

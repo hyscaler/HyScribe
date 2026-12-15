@@ -2351,6 +2351,75 @@ async fn the_extension_s_links_and_reads_are_php_s() {
     assert_eq!(replayed_reads(&config, golden, false, &[]).await.0, 10);
 }
 
+/// The post IDs a page lists, by its post template's classes, or a feed's,
+/// by its items' GUIDs, as `reference/main-query/golden.sh` reads them.
+fn listed(url: &str, page: &str) -> String {
+    let (mark, end) = match url.contains("feed=") {
+        true => ("<guid isPermaLink=\"false\">http://127.0.0.1:8081/?p=", '<'),
+        false => ("wp-block-post post-", ' '),
+    };
+    let ids = page
+        .split(mark)
+        .skip(1)
+        .filter_map(|rest| rest.split(end).next());
+    ids.collect::<Vec<_>>().join(",")
+}
+
+/// The test extension changes the main query through typed calls as the
+/// plugin it stands in for changes it in PHP, its SQL included
+/// (`reference/main-query/golden.sh`): the posts listed and the pages.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_main_query_changes_are_php_s() {
+    use crate::admin::tests::{SAVES, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let content = include_str!("../../../../../../reference/main-query/content.sql");
+    let config = crate::extensions::tests::content_reads(content).await;
+    let open = async || {
+        Writer::open(&config, hyscribe_config::Mode::Primary)
+            .await
+            .unwrap()
+    };
+    let writer = open().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", open().await, dir.path()).await;
+    let nonce = session_nonce(&site, &cookies, &format!("activate-plugin_{FILE}")).await;
+    let uri = format!(
+        "/hs-admin/plugins?action=activate&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+    );
+    assert_eq!(live(&site, &uri, &cookies).await.status(), 302);
+    let golden = include_str!("../../../../tests/golden/main-query.tsv");
+    let mut seen = 0;
+    for row in golden
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+    {
+        let state = if row[0] == "-" { "" } else { row[0] };
+        let mut write = writer.begin().await.unwrap();
+        let value = Value::String(state.as_bytes().to_vec());
+        update_option(&mut write, "ext_catalog", &value, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let response = live(&site, row[1], "").await;
+        let what = format!("{} {}", row[0], row[1]);
+        assert_eq!(response.status().as_str(), row[2], "{what}");
+        let page = page_of(response).await;
+        assert_eq!(listed(row[1], &page), row[3], "{what}");
+        let php = String::from_utf8(hyscribe_testkit::unhex(row[4])).unwrap();
+        assert!(
+            page == php,
+            "{what}: {}",
+            crate::tests::first_difference(&php, &page)
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 17);
+    let dropped = "DROP TABLE wp_ext_lookup".to_string();
+    hyscribe_testkit::writes::run_sql(&config, dropped)
+        .await
+        .unwrap();
+}
+
 /// The test extension reads posts' content as the plugin it stands in for
 /// renders it in PHP (`reference/content-reads/golden.sh`).
 #[tokio::test(flavor = "multi_thread")]
@@ -2914,7 +2983,10 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     assert!(location(&act("activate").await).contains("error=true"));
     // An own table whose name ends as another installation's core table's.
     let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
-    let shop = manifest.replace("own = [\"ext_log\"]", "own = [\"shop_links\"]");
+    let shop = manifest.replace(
+        "own = [\"ext_log\", \"ext_lookup\"]",
+        "own = [\"shop_links\"]",
+    );
     std::fs::write(folder.join("hyscribe.ext.toml"), shop).unwrap();
     raw_sql(
         &config,

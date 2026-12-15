@@ -3252,7 +3252,7 @@ async fn list(
     site: &Site,
     query: &HashMap<String, String>,
     feed: bool,
-    (post_query, terms): (PostQuery, Resolved),
+    (mut post_query, terms): (PostQuery, Resolved),
     posts_page: Option<u64>,
 ) -> Result<(Page, Option<Post>), DbError> {
     let term_archive = terms.archive;
@@ -3267,6 +3267,20 @@ async fn list(
         return Ok((error_404(site, feed), None));
     }
     let dated = date.archive && !blog;
+    let paging = Paging::of(query);
+    let flags = extensions::main_query::Flags {
+        feed,
+        search: search.is_some(),
+        paged: paging.is_paged(),
+        front: site.posts_on_front(),
+        date: dated,
+        archive: term_archive.is_some(),
+        kinds: archive_kinds(
+            term_archive.as_ref(),
+            dated.then_some(date.kind.as_ref()).flatten(),
+        ),
+    };
+    let clauses = extensions::main_query::change(site, query, &flags, &mut post_query).await?;
     let posts_page = async {
         match posts_page {
             Some(id) => site.db.post(id).await,
@@ -3274,13 +3288,12 @@ async fn list(
         }
     };
     let (posts, found, posts_page) = tokio::join!(
-        site.db.posts(&post_query),
-        site.db.count_posts(&post_query),
+        site.db.main_posts(&post_query, clauses.as_ref()),
+        site.db.count_main_posts(&post_query, clauses.as_ref()),
         posts_page
     );
     let (posts, found, posts_page) = posts
         .and_then(|posts| found.and_then(|found| posts_page.map(|page| (posts, found, page))))?;
-    let paging = Paging::of(query);
     let term = match &term_archive {
         Some(Archive::Term(_, term)) => term.as_ref(),
         _ => None,
@@ -3378,6 +3391,27 @@ async fn list(
         hidden: false,
     };
     Ok((page, posts_page))
+}
+
+/// The conditional tags of an archive's own kind: `is_category`, `is_tag`,
+/// `is_tax` or `is_author`, and of a date archive's `is_year`, `is_month`
+/// or `is_day`.
+fn archive_kinds(term_archive: Option<&Archive>, date: Option<&Archive>) -> Vec<&'static str> {
+    let kind = |archive: &Archive| match archive {
+        Archive::Term(Taxonomy::Category, _) => Some("is_category"),
+        Archive::Term(Taxonomy::Tag, _) => Some("is_tag"),
+        Archive::Term(Taxonomy::Format, _) => Some("is_tax"),
+        Archive::Author(..) => Some("is_author"),
+        Archive::Year => Some("is_year"),
+        Archive::Month => Some("is_month"),
+        Archive::Day => Some("is_day"),
+        Archive::Date => None,
+    };
+    term_archive
+        .into_iter()
+        .chain(date)
+        .filter_map(kind)
+        .collect()
 }
 
 /// The templates the template loader tries for a list page, in its order:

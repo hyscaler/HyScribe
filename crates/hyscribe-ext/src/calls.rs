@@ -12,7 +12,9 @@ use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
-use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
+use hyscribe_sqlcheck::{
+    Bounds, CheckedStatement, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
@@ -1396,6 +1398,29 @@ fn readers(state: &mut State, site: &Arc<dyn Site>) -> Result<Shown, SdkError> {
     Ok(readers)
 }
 
+/// The statement `made` makes, checked against the `[database]` grant
+/// (ADR 0025), and the site to run it on.
+fn granted(
+    state: &mut State,
+    made: impl FnOnce() -> Result<Prepared, SdkError>,
+) -> Result<(CheckedStatement, Arc<dyn Site>), SdkError> {
+    let prefix = table_prefix(state)?;
+    let site = state.site().cloned()?;
+    let readers = readers(state, &site)?;
+    let scopes = state.grants.scopes(readers);
+    let tables = &state.grants.database;
+    let policy = Policy {
+        prefix: &prefix,
+        own: &tables.own,
+        read: &tables.read,
+        write: &tables.write,
+        personal: tables.personal,
+        scopes: &scopes,
+    };
+    let checked = made().and_then(|statement| check(policy, &statement).map_err(refused))?;
+    Ok((checked, site))
+}
+
 /// `$wpdb->query()` (SDK 0.7, ADR 0025): the statement checked against the
 /// `[database]` grant and run within what is left of the call's time, that
 /// time counted as the call's; one cut at its limit, or one that takes the
@@ -1404,25 +1429,7 @@ fn query_db(
     state: &mut State,
     pieces: Vec<Fragment>,
 ) -> wasmtime::Result<Result<Answered, SdkError>> {
-    let site =
-        table_prefix(state).and_then(|prefix| state.site().cloned().map(|site| (prefix, site)));
-    let ready = site.and_then(|(prefix, site)| {
-        let readers = readers(state, &site)?;
-        let scopes = state.grants.scopes(readers);
-        let tables = &state.grants.database;
-        let policy = Policy {
-            prefix: &prefix,
-            own: &tables.own,
-            read: &tables.read,
-            write: &tables.write,
-            personal: tables.personal,
-            scopes: &scopes,
-        };
-        let checked =
-            statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        checked.map(|checked| (checked, site))
-    });
-    let (checked, site) = match ready {
+    let (checked, site) = match granted(state, || statement(pieces)) {
         Ok(ready) => ready,
         Err(why) => return Ok(Err(why)),
     };
@@ -2834,6 +2841,20 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             func_wrap "thumbnail-id" => |cx: Cx<'_>, (post,): (u64,)| answer(thumbnail_id(cx.data(), post)),
             func_wrap "image" => |cx: Cx<'_>, (id, size, attr): (u64, Lifted, String)| answer(attachment_image(cx.data(), id, size, &attr)),
         }),
+        interface!(linker, "main-query", 7, {
+            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(main_query::get(cx.data(), &name)),
+            func_wrap "set" => |cx: Cx<'_>, (name, value): (String, Lifted)| answer(main_query::set(cx.data(), &name, value)),
+            func_wrap "is" => |cx: Cx<'_>, (name,): (String,)| answer(main_query::is(cx.data(), &name)),
+            func_wrap "add-join" => |mut cx: Cx<'_>, (table, alias, on, columns, left): (String, String, String, Vec<String>, bool)| {
+                answer(main_query::add_join(cx.data_mut(), (&table, &alias, &on), &columns, left))
+            },
+            func_wrap "add-where" => |mut cx: Cx<'_>, (column, compare, value): (String, String, Lifted)| {
+                answer(main_query::add_where(cx.data_mut(), &column, &compare, value))
+            },
+            func_wrap "set-orderby" => |mut cx: Cx<'_>, (columns,): (Vec<(String, bool)>,)| {
+                answer(main_query::set_orderby(cx.data_mut(), columns))
+            },
+        }),
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
@@ -2849,6 +2870,8 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     ];
     defined.into_iter().collect()
 }
+
+mod main_query;
 
 #[cfg(test)]
 mod tests;

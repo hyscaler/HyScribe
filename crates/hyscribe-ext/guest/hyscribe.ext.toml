@@ -18,7 +18,7 @@ author_uri = "https://hyscribe.com/"
 plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 
 [capabilities]
-options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types"]
+options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog"]
 hash_schemes = ["ext_scheme"]
 post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored"]
 mail = true
@@ -33,7 +33,7 @@ actions = [
   "load-toplevel_page_hyscribe-test-top",
   "comment_form_before", "comment_form_top", "comment_form_before_fields", "comment_form_after_fields",
   "comment_form_after", "comment_form_must_log_in_after", "comment_form_comments_closed", "comment_form",
-  "comment_form_logged_in_after",
+  "comment_form_logged_in_after", "pre_get_posts",
 ]
 filters = [
   "the_content", "ext_trap", "ext_loop", "ext_grow", "ext_late", "ext_order",
@@ -53,7 +53,8 @@ filters = [
   "comment_form_default_fields", "comment_form_defaults", "comment_form_fields",
   "comment_form_field_comment", "comment_form_field_author", "comment_form_field_ext",
   "comment_form_logged_in", "comment_form_submit_button", "comment_form_submit_field",
-  "comment_id_fields", "cancel_comment_reply_link",
+  "comment_id_fields", "cancel_comment_reply_link", "posts_where", "posts_join", "posts_orderby",
+  "posts_clauses",
 ]
 shortcodes = ["ext", "ext_gone"]
 sensitive = ["map_meta_cap", "rest_pre_dispatch", "rest_pre_insert_post", "wp_insert_post_data"]
@@ -93,6 +94,6 @@ logins = true
 meta = ["ext_title", "ext_note_*"]
 
 [database]
-own = ["ext_log"]
+own = ["ext_log", "ext_lookup"]
 read = ["posts", "comments", "options", "usermeta", "users"]
 write = ["ext_fields", "postmeta"]

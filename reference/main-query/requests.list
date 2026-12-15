@@ -1,0 +1,19 @@
+# The requests of reference/main-query/golden.sh: the state of `ext_catalog`
+# and the URL asked for in it.
+-	/
+price	/
+price	/?feed=rss2
+price-desc	/
+popularity	/
+popularity	/?cat=1
+rating	/
+rating	/?s=Item
+filter	/
+hide	/
+hide	/?paged=2
+per-page	/
+per-page	/?paged=2
+per-page	/?paged=3
+per-page	/?feed=rss2
+terms	/
+dangling	/

@@ -758,6 +758,28 @@ impl Site for TestSite {
         })
     }
 
+    /// Each uploads call kept in the log.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
+        let bytes = String::from_utf8_lossy(bytes);
+        held(&self.log).push(format!("place {target} {bytes}"));
+        Ok(true)
+    }
+
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String> {
+        held(&self.log).push(format!("insert {file} {attachment:?}"));
+        Ok(7)
+    }
+
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
+        held(&self.log).push(format!("generate {id} {file}"));
+        Ok(Value::Int(1))
+    }
+
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
+        held(&self.log).push(format!("protect {folder} {htaccess}"));
+        Ok(())
+    }
+
     /// The URL's length, or a failure for one ending in `fail`.
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {
         fails(url)?;
@@ -2849,4 +2871,35 @@ fn constants_take_php_types() {
     for (given, value) in cases {
         assert_eq!(crate::calls::constant_value(given.into()), value, "{given}");
     }
+}
+
+/// An activation places its package's picture, its attachment and its
+/// folders through the site, each path one its manifest grants.
+#[test]
+fn an_activation_places_uploads_through_the_site() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).map_err(|e| Fault::Refused(e.to_string()))?;
+    let written = std::fs::write(public.join("placeholder.png"), b"PNG");
+    written.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "uploads");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    let log = held(&site.log).clone();
+    let calls = ["place ", "insert ", "generate ", "protect "];
+    let uploads = |line: &&String| calls.iter().any(|call| line.starts_with(call));
+    let placed: Vec<&String> = log.iter().filter(uploads).collect();
+    assert_eq!(placed.len(), 5, "{log:?}");
+    assert_eq!(placed[0], "place ext-placeholder.png PNG");
+    assert!(
+        placed[1].starts_with("insert ext-placeholder.png "),
+        "{log:?}"
+    );
+    assert_eq!(placed[2], "generate 7 ext-placeholder.png");
+    assert_eq!(placed[3], "protect ext_uploads deny from all");
+    assert_eq!(placed[4], "protect ext-logs Options -Indexes");
+    assert_eq!(site.option("ext_locale"), Some(Value::Int(7)));
+    Ok(())
 }

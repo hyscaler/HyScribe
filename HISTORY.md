@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-15: Random values, constants and uploads for extensions
+
+- Extensions draw random bytes, `wp_rand()`, `wp_generate_password()` and `wp_generate_uuid4()` from the host's random source, which HyScribe's own keys use, and read the machine clock (`microtime()`) and a monotonic timer, also in `init`, so a component never makes up its own randomness or time; the password alphabets, `wp_rand()` ranges and UUID form are checked against PHP
+- An extension reads the `wp-config.php` constants its manifest names under `[constants] read`, from `.env` or the environment, typed as PHP holds them; a manifest naming a key, salt, password, token or database setting is refused
+- An extension places files in the uploads folder under `[uploads]`: a file of its package copied in, its attachment with the site's image sizes, and folders of its own with `index.html` and `.htaccess`, as WooCommerce's installer makes them, through the uploads folder's checked writes; the rows and sizes are checked against PHP
+- A file in an uploads folder whose `.htaccess` is `deny from all` is no longer served
+
 ## 2026-12-14: Uploads written into the folder that was checked
 
 - On Unix, an upload is written into the folder that was checked: the folder is kept open once it is made and checked, and the listing that numbers the file's name, the temporary file, its mode and its final name all work in that open folder, never by path again

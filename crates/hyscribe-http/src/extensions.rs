@@ -37,7 +37,7 @@ use hyscribe_write::options::{
     update_option, update_user_option,
 };
 use hyscribe_write::posts::{
-    Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
+    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_post_data,
     wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
 };
 use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
@@ -45,6 +45,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::Site;
+use crate::uploads::attach::save;
 
 mod attachments;
 mod dates;
@@ -266,6 +267,8 @@ pub(crate) struct Posting {
     pub(crate) secret: Option<Secret>,
     /// Which users the site shows its visitors.
     pub(crate) shown: Shown,
+    /// The uploads folder, where its files are placed.
+    pub(crate) uploads: Option<Arc<crate::Uploads>>,
 }
 
 impl Posting {
@@ -1488,6 +1491,73 @@ impl hyscribe_ext::Site for Live {
     ) -> Result<Value, hyscribe_ext::Unread> {
         self.2.attachment(call)
     }
+
+    /// Served where `insert_post` is, with an uploads folder.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
+        self.uploads()?.copy_new(target, bytes).map_err(failed)
+    }
+
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String> {
+        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
+        self.uploads()?;
+        let mut args = PostArgs::default();
+        given(attachment, &mut args);
+        let entries = attachment.as_array().unwrap_or_default();
+        let field = |key| lookup(entries, key).map(|value| stripslashes(&value.to_php_string()));
+        args.guid = field("guid").unwrap_or_default();
+        let mime = field("post_mime_type").unwrap_or_default();
+        args.mime_type = String::from_utf8_lossy(&mime).into_owned();
+        let file = file.to_string();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move {
+                let ctx = posting.context(write).await?;
+                wp_insert_attachment(write, &ctx, args, &file).await
+            })
+        }))
+    }
+
+    /// Of an attachment whose `_wp_attached_file` is `file`, the metadata
+    /// saved in the action, its sizes written as the uploads write them.
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
+        let uploads = self.uploads()?;
+        let attached: Work<_, DbError> = Box::new(move |write| {
+            Box::pin(async move { write.meta_value(Meta::Post, id, "_wp_attached_file").await })
+        });
+        if self.ask(attached)?.as_deref() != Some(file.as_bytes()) {
+            return Err(format!("{id} is not an attachment of {file}"));
+        }
+        let handled = uploads.read_upload(file).map_err(failed)?;
+        let option = |name: &str| {
+            let value = self.get_option(name).ok().flatten();
+            value.map(|value| value.to_php_string()).unwrap_or_default()
+        };
+        let generated = uploads
+            .generate_with(&option, &handled, id)
+            .map_err(failed)?;
+        let meta = generated.meta.clone();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { save(write, id, &generated).await })
+        }))?;
+        Ok(meta)
+    }
+
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
+        self.uploads()?
+            .protect(folder, htaccess.as_bytes())
+            .map_err(failed)
+    }
+}
+
+impl Live {
+    /// The uploads folder of an action's extensions: `failed` elsewhere,
+    /// as `insert_post` is, and without one.
+    fn uploads(&self) -> Result<Arc<crate::Uploads>, String> {
+        let posting = self.6.as_ref().ok_or(UNSERVED.to_string())?;
+        posting
+            .uploads
+            .clone()
+            .ok_or("the site has no uploads folder".to_string())
+    }
 }
 
 /// Makes the extension `id`'s database account for what `tables` grants,
@@ -1671,6 +1741,7 @@ async fn upgrading(
         constants: site.constants,
         secret: site.secret_key(),
         shown: site.shown(),
+        uploads: site.uploads.clone(),
     };
     let made = Acted::new(
         &mut write,
@@ -1722,6 +1793,7 @@ pub async fn uninstall(
         constants,
         secret: None,
         shown: Shown::default(),
+        uploads: None,
     };
     let made = Acted::new(
         &mut write,
@@ -1775,6 +1847,7 @@ pub async fn cron_extensions(
         constants,
         secret,
         shown: Shown::default(),
+        uploads: None,
     };
     Ok(Cron {
         hooks: runtime.cron_hooks(&active),

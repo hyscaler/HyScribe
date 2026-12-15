@@ -28,7 +28,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, cron, dates, db, format,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, constants, content, context, uploads, cron, dates, db, format,
     hooks, http, i18n, json, meta, options, post_content, posts, random, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
     urls, user_options, widgets,
 };
@@ -2542,6 +2542,29 @@ fn random_round(_: Vec<Value>) -> Answer {
     ])
 }
 
+/// A placeholder image copied from the package with its attachment, and
+/// two folders kept from the web, as WooCommerce's installer makes them.
+fn place_uploads() -> Result<(), SdkError> {
+    let file = "ext-placeholder.png";
+    uploads::copy_file("assets/placeholder.png", file)?;
+    let url = match urls::wp_upload_dir(None)? {
+        Value::Json(json) => json.split("\"url\":\"").nth(1).unwrap_or_default().split('"').next().unwrap_or_default().replace("\\/", "/"),
+        _ => String::new(),
+    };
+    let attachment = json::object(&[
+        ("guid", &json::string(&format!("{url}/{file}"))),
+        ("post_mime_type", &json::string("image/png")),
+        ("post_title", &json::string("ext-placeholder")),
+        ("post_content", &json::string("")),
+        ("post_status", &json::string("inherit")),
+    ]);
+    let id = uploads::insert_attachment(&attachment, file)?;
+    options::set("ext_locale", &Value::Int(id as i64), None)?;
+    uploads::generate_attachment_metadata(id, file)?;
+    uploads::protect_folder("ext_uploads", "deny from all")?;
+    uploads::protect_folder("ext-logs", "Options -Indexes")
+}
+
 /// The constants the manifest names, set and not, and one it does not name.
 fn constants_round(_: Vec<Value>) -> Answer {
     rounds(&[
@@ -3649,6 +3672,7 @@ impl Plugin for Guest {
                     Some("usermeta-write") => write_user_meta().map_err(why),
                     Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
+                    Some("uploads") => place_uploads().map_err(why),
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // A statement first holds what `dbDelta()` would wait on.

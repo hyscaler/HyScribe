@@ -618,3 +618,42 @@ fn constants_are_read_as_granted() {
         Err("constant WP_DEBUG is not in the manifest's [constants] read".into())
     );
 }
+
+/// A file it places is one `[uploads] files` names or one right inside one
+/// of its folders, never a hidden name or a path leading out.
+#[test]
+fn uploads_are_placed_as_granted() {
+    let grants = Grants {
+        upload_files: set(&["a.png", "x/b.png"]),
+        upload_folders: set(&["logs"]),
+        ..Grants::default()
+    };
+    for path in ["a.png", "x/b.png", "logs/c.log"] {
+        assert_eq!(grants.upload(path), Ok(()), "{path}");
+    }
+    for path in [
+        "b.png",
+        "logs",
+        "logs/",
+        "logs/d/c.log",
+        "logs/.htaccess",
+        "logsx/c.log",
+        "x/c.png",
+    ] {
+        let why = format!("{path} is not a file the manifest's [uploads] grants");
+        assert_eq!(grants.upload(path), Err(why), "{path}");
+    }
+    assert_eq!(grants.upload_folder("logs"), Ok(()));
+    let why = "x is not a folder the manifest's [uploads] grants".to_string();
+    assert_eq!(grants.upload_folder("x"), Err(why));
+    let listed = grants.listed();
+    let files = vec!["a.png".to_string(), "x/b.png".into()];
+    assert_eq!(listed[0], ("Files it places in the uploads folder", files));
+    assert_eq!(
+        listed[1],
+        (
+            "Its folders in the uploads folder",
+            vec!["logs".to_string()]
+        )
+    );
+}

@@ -549,6 +549,19 @@ pub trait Site: Send + Sync {
     /// A read of an attachment, or a post's thumbnail, as a visitor sees
     /// it, answered as PHP answers it.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
+    /// `bytes`, a file of the extension's package, written as `target`
+    /// within the uploads folder where no file is there: whether it was.
+    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;
+    /// `wp_insert_attachment( $attachment, $file )` of `file` within the
+    /// uploads folder, the fields checked: the attachment's ID.
+    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String>;
+    /// `wp_generate_attachment_metadata()` of the attachment `id` of `file`,
+    /// saved by `wp_update_attachment_metadata()`: the metadata.
+    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String>;
+    /// `wp_mkdir_p()` of `folder` within the uploads folder, then its
+    /// `index.html`, empty, and its `.htaccess` of `htaccess`, each where
+    /// missing.
+    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String>;
 }
 
 /// A call of the `attachments` interface, its arguments checked.

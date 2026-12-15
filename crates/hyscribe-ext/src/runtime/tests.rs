@@ -489,7 +489,8 @@ fn earlier_sdks_never_upgrade() {
     let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
     let constants =
         "[constants]\nread = [\"WC_REMOVE_ALL_DATA\", \"EXT_LIMIT\", \"EXT_UNSET\"]\n\n";
-    let earlier = earlier.replace(constants, "");
+    let uploads = "[uploads]\nfiles = [\"ext-placeholder.png\"]\nfolders = [\"ext_uploads\", \"ext-logs\"]\n\n";
+    let earlier = earlier.replace(constants, "").replace(uploads, "");
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
         "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",
         "\n",

@@ -274,6 +274,18 @@ impl Site for Quiet {
     fn attachment(&self, _: &hyscribe_ext::AttachmentCall) -> Result<Value, Unread> {
         Ok(Value::Bool(false))
     }
+    fn place_upload(&self, _: &str, _: &[u8]) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn insert_attachment(&self, _: &Value, _: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+    fn attachment_metadata(&self, _: u64, _: &str) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn protect_folder(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn names(names: &str) -> std::collections::BTreeSet<String> {
@@ -336,6 +348,8 @@ pub fn grants() -> Grants {
         client: true,
         cookies: names("ext_pref ext_c_*"),
         constants: names("WC_REMOVE_ALL_DATA EXT_LIMIT EXT_UNSET"),
+        upload_files: names("ext-placeholder.png"),
+        upload_folders: names("ext_uploads ext-logs"),
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,

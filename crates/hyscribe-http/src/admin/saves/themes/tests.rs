@@ -518,6 +518,7 @@ async fn installed_themes_that_cannot_run_are_refused() {
         hyscribe_config::Constants::default(),
         false,
         Some(runtime),
+        None,
     );
     let handler = crate::admin::saves::handler("themes", b"activate").unwrap();
     let _ = check_writes(

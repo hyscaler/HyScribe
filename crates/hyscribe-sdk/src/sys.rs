@@ -1812,3 +1812,39 @@ pub mod constants {
         })
     }
 }
+
+pub mod uploads {
+    //! `uploads`: each call kept in `State::uploads`.
+
+    use alloc::format;
+
+    use super::live;
+    use super::types::{SdkError, Value as Wire};
+
+    pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
+        let call = format!("copy {source} {target}");
+        live("uploads.copy-file", |state| state.uploads.push(call)).map(|()| true)
+    }
+
+    /// The attachment's ID is its call's place in `State::uploads`.
+    pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
+        let call = format!("insert {file} {attachment}");
+        live("uploads.insert-attachment", |state| {
+            state.uploads.push(call);
+            state.uploads.len() as u64
+        })
+    }
+
+    pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Wire, SdkError> {
+        let call = format!("generate {id} {file}");
+        live("uploads.generate-attachment-metadata", |state| {
+            state.uploads.push(call);
+            crate::Value::Int(id as i64).__to_wit()
+        })
+    }
+
+    pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
+        let call = format!("protect {folder} {htaccess}");
+        live("uploads.protect-folder", |state| state.uploads.push(call))
+    }
+}

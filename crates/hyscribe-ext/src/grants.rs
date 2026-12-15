@@ -80,6 +80,12 @@ pub struct Grants {
     pub cookies: BTreeSet<String>,
     /// `[constants] read`: the constants it reads, never a secret.
     pub constants: BTreeSet<String>,
+    /// `[uploads] files`: files it places in the uploads folder, as paths
+    /// within it.
+    pub upload_files: BTreeSet<String>,
+    /// `[uploads] folders`: folders of its own in the uploads folder, which
+    /// it makes, keeps from the web and places files in.
+    pub upload_folders: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -354,6 +360,14 @@ impl Grants {
                 self.constants.iter().cloned().collect(),
             ),
             (
+                "Files it places in the uploads folder",
+                self.upload_files.iter().cloned().collect(),
+            ),
+            (
+                "Its folders in the uploads folder",
+                self.upload_folders.iter().cloned().collect(),
+            ),
+            (
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
             ),
@@ -418,6 +432,12 @@ impl Grants {
             .find(|name| hyscribe_config::secret_constant(name))
         {
             return Err(format!("{name} is a secret: no extension reads it"));
+        }
+        let mut uploads = self.upload_files.iter().chain(&self.upload_folders);
+        if let Some(path) = uploads.find(|path| !uploaded(path)) {
+            return Err(format!(
+                "[uploads] {path} is not a path within the uploads folder"
+            ));
         }
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
@@ -684,6 +704,28 @@ impl Grants {
         })
     }
 
+    /// A file `path` within the uploads folder it places: one `[uploads]
+    /// files` names, or a file right inside one of its `folders`.
+    pub(crate) fn upload(&self, path: &str) -> Result<(), String> {
+        let inside = |folder: &String| {
+            let name = path
+                .strip_prefix(folder.as_str())
+                .and_then(|rest| rest.strip_prefix('/'));
+            name.is_some_and(|name| !name.contains('/'))
+        };
+        let granted = self.upload_files.contains(path) || self.upload_folders.iter().any(inside);
+        allow(granted && uploaded(path), || {
+            format!("{path} is not a file the manifest's [uploads] grants")
+        })
+    }
+
+    /// A folder of its own, `[uploads] folders`.
+    pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
+        allow(self.upload_folders.contains(folder), || {
+            format!("{folder} is not a folder the manifest's [uploads] grants")
+        })
+    }
+
     /// `wp_mail()` with `attachments`, each a path under a granted folder.
     pub(crate) fn mail(&self, attachments: &[String]) -> Result<(), String> {
         allow(self.mail, || "mail is not in the manifest".into())?;
@@ -714,6 +756,12 @@ fn core_cookie(name: &str) -> bool {
 pub(crate) fn relative(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
+}
+
+/// A path within the uploads folder an extension may name: relative, no
+/// hidden step, so `.htaccess` stays the host's.
+fn uploaded(path: &str) -> bool {
+    relative(path) && path.split('/').all(|step| !step.starts_with('.'))
 }
 
 fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {

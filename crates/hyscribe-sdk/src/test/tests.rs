@@ -19,7 +19,7 @@ use crate::theme::{self, TemplateFile};
 use crate::{
     SdkError, auth, blocks, clock, constants, content, context, cron, dates, db, format, hooks,
     http, i18n, meta, options, post_content, posts, random, reads, rest, roles, shortcodes, site,
-    superglobals, template, transients, urls, user_options, users, widgets,
+    superglobals, template, transients, uploads, urls, user_options, users, widgets,
 };
 
 crate::callbacks! {
@@ -1942,4 +1942,28 @@ fn constants_come_from_the_host() {
     assert_eq!(constants::get("EXT_UNSET"), Ok(None));
     host.state(|state| state.fails.insert("constants.get"));
     assert_eq!(constants::get("EXT_UNSET"), Err(failed("constants.get")));
+}
+
+/// The uploads calls reach the host with their arguments, in a request.
+#[test]
+fn uploads_are_placed_by_the_host() {
+    let host = host();
+    assert_eq!(uploads::copy_file("a.png", "b.png"), Ok(true));
+    assert_eq!(uploads::insert_attachment("{}", "b.png"), Ok(2));
+    assert_eq!(
+        uploads::generate_attachment_metadata(2, "b.png"),
+        Ok(Value::Int(2))
+    );
+    assert_eq!(uploads::protect_folder("logs", "deny from all"), Ok(()));
+    let calls = host.state(|state| state.uploads.clone());
+    let expected = [
+        "copy a.png b.png",
+        "insert b.png {}",
+        "generate 2 b.png",
+        "protect logs deny from all",
+    ];
+    assert_eq!(calls, expected);
+    host.state(|state| state.fails.insert("uploads.protect-folder"));
+    let failed = uploads::protect_folder("logs", "deny from all");
+    assert_eq!(failed, Err(super::failed("uploads.protect-folder")));
 }

@@ -394,6 +394,7 @@ impl Prepared {
         );
         store.data_mut().init_site = site.cloned();
         store.data_mut().constants = self.constants.clone();
+        store.data_mut().folder = self.folder.clone();
         begin(&mut store, bounded(self.limits.call()));
         let answer = self
             .pre
@@ -565,6 +566,7 @@ impl Extension {
         );
         store.data_mut().answers = (self.limits.db_rows(), self.limits.db_bytes());
         store.data_mut().constants = self.constants.clone();
+        store.data_mut().folder = self.folder.clone();
         begin(&mut store, budget);
         let instance = self.pre.instantiate(&mut store);
         (store, instance)

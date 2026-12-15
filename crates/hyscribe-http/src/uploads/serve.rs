@@ -7,12 +7,14 @@
 //! link leading out) is not found. Images, audio, video, PDFs and plain
 //! text are shown in the browser with their type; any other file, HTML and
 //! SVG among them, is sent as a download, so nothing uploaded runs as the
-//! site's own page.
+//! site's own page. A file in a folder whose `.htaccess` is `deny from
+//! all`, as WooCommerce keeps its downloads and logs, is forbidden, as
+//! Apache forbids it.
 
 use std::time::UNIX_EPOCH;
 
-use axum::http::{HeaderMap, HeaderValue, header};
-use axum::response::Response;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use hyscribe_image::upload::wp_check_filetype;
 use hyscribe_phpser::urldecode;
 
@@ -31,6 +33,16 @@ fn shown(name: &str) -> Option<&'static str> {
     (shown || kind == "application/pdf" || kind == "text/plain").then_some(kind)
 }
 
+/// Whether a folder of `path` below `dir` has a `.htaccess` of `deny from
+/// all`, the one `.htaccess` HyScribe reads.
+fn denied(dir: &std::path::Path, path: &str) -> bool {
+    let mut folders = path.match_indices('/').map(|(at, _)| &path[..at]);
+    folders.any(|folder| {
+        let htaccess = super::read_plain(&dir.join(folder).join(".htaccess"), 64);
+        htaccess.is_some_and(|(bytes, _)| bytes.trim_ascii().eq_ignore_ascii_case(b"deny from all"))
+    })
+}
+
 /// The upload at the URL path `path`, answering `headers`' preconditions
 /// at `now`; `None` for a path outside the uploads or a file not there.
 pub(crate) fn serve(site: &Site, path: &str, headers: &HeaderMap, now: u64) -> Option<Response> {
@@ -45,6 +57,9 @@ pub(crate) fn serve(site: &Site, path: &str, headers: &HeaderMap, now: u64) -> O
     let dir = uploads.dir.canonicalize().ok()?;
     let file = dir.join(&decoded).canonicalize().ok();
     let file = file.filter(|file| file.starts_with(&dir))?;
+    if denied(&dir, &decoded) {
+        return Some(StatusCode::FORBIDDEN.into_response());
+    }
     let (bytes, meta) = super::read_plain(&file, u64::MAX)?;
     let since = meta
         .modified()

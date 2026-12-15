@@ -115,6 +115,7 @@ impl Manifest {
         let mut database = taken("database");
         let mut options = taken("options");
         let mut constants = taken("constants");
+        let mut uploads = taken("uploads");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -166,6 +167,8 @@ impl Manifest {
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
                 constants: constants.names("read"),
+                upload_files: uploads.names("files"),
+                upload_folders: uploads.names("folders"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -207,6 +210,7 @@ impl Manifest {
             database,
             options,
             constants,
+            uploads,
         ] {
             keys.done()?;
         }
@@ -265,6 +269,10 @@ impl Manifest {
         }
         if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[constants] read needs SDK {BASICS} or later"));
+        }
+        let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
+        if uploads > 0 && !since(&self.sdk, BASICS) {
+            return Err(format!("[uploads] needs SDK {BASICS} or later"));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());

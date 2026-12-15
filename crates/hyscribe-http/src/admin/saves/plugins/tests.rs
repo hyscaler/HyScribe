@@ -5,6 +5,7 @@
 //! manifest installed in a folder of the test's own.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hyscribe_db::{Connection, Writer};
 use hyscribe_ext::installed::APPROVED;
@@ -54,6 +55,24 @@ async fn case(
     (active, recently, hooks): (&[&str], Option<Value>, Option<&str>),
     (action, done): (&'static [u8], &str),
     dir: Option<&Path>,
+) {
+    in_uploads(
+        writer,
+        golden,
+        (active, recently, hooks),
+        (action, done),
+        (dir, None),
+    )
+    .await;
+}
+
+/// [`case`] on a site whose extensions place files in `uploads`.
+async fn in_uploads(
+    writer: &Writer,
+    golden: &str,
+    (active, recently, hooks): (&[&str], Option<Value>, Option<&str>),
+    (action, done): (&'static [u8], &str),
+    (dir, uploads): (Option<&Path>, Option<Arc<crate::Uploads>>),
 ) {
     let setup = async |conn: &mut Connection| {
         let mut write = writer.begin_on(conn).await.unwrap();
@@ -113,6 +132,7 @@ async fn case(
             Default::default(),
             false,
             dir.map(|dir| Runtime::new(dir, dir)),
+            uploads.clone(),
         );
         let answer = acted(writer, conn, (handler, &site), &asked).await;
         let to = format!("{SITE}/hs-admin/plugins?{done}=true&plugin_status=all&paged=1&s=");
@@ -345,6 +365,53 @@ async fn an_activation_adds_roles_as_php() {
     case(&writer, "activate-roles", roles, activate, Some(dir.path())).await;
 }
 
+/// An activation placing a picture of its package in the uploads folder,
+/// its attachment with its sizes, and two folders kept from the web, as
+/// WooCommerce's installer does, writes PHP's rows and files.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_places_uploads_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, folder) = plugins();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).unwrap();
+    let picture = include_bytes!("../../../../../hyscribe-image/tests/corpus/large.png");
+    std::fs::write(public.join("placeholder.png"), picture).unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let limits = hyscribe_config::ImageLimits::default();
+    let uploads = Arc::new(crate::Uploads::new(base.path().into(), 1 << 20, limits));
+    let state = (&[][..], None, Some("uploads"));
+    let activate = (b"activate".as_slice(), "activate");
+    let at = (Some(dir.path()), Some(uploads));
+    in_uploads(&writer, "activate-uploads", state, activate, at).await;
+    let mut names: Vec<String> = std::fs::read_dir(base.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let sizes = ["1024x745", "150x150", "300x218", "768x559"];
+    let mut expected: Vec<String> = sizes
+        .map(|size| format!("ext-placeholder-{size}.png"))
+        .into();
+    expected.extend(["ext-logs", "ext-placeholder.png", "ext_uploads"].map(String::from));
+    expected.sort();
+    assert_eq!(names, expected);
+    assert_eq!(
+        std::fs::read(base.path().join("ext-placeholder.png")).unwrap(),
+        picture
+    );
+    for (folder, htaccess) in [
+        ("ext_uploads", "deny from all"),
+        ("ext-logs", "Options -Indexes"),
+    ] {
+        let read = |name: &str| std::fs::read(base.path().join(folder).join(name)).unwrap();
+        assert_eq!(
+            (read("index.html"), read(".htaccess")),
+            (Vec::new(), htaccess.into())
+        );
+    }
+}
+
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
 async fn answer(
     (writer, conn): (&Writer, &mut Connection),
@@ -358,6 +425,7 @@ async fn answer(
         Default::default(),
         false,
         dir.map(|dir| Runtime::new(&dir, &dir)),
+        None,
     );
     acted(
         writer,
@@ -3151,6 +3219,7 @@ async fn an_activation_shows_to_the_next_read() {
         Default::default(),
         false,
         Some(Runtime::new(dir.path(), dir.path())),
+        None,
     );
     let seen = async || {
         let items = saves.db.posts_of_type("ext_item").await.unwrap().len();

@@ -161,3 +161,37 @@ async fn a_fifo_is_not_served() {
     });
     assert_eq!(served, Some(true));
 }
+
+/// A file in a folder kept from the web with `deny from all`, at any depth
+/// below it, is forbidden; `Options -Indexes` keeps nothing from the web.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_folder_is_forbidden() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("private/deep")).unwrap();
+    std::fs::create_dir_all(dir.path().join("listed")).unwrap();
+    std::fs::write(dir.path().join("private/.htaccess"), b" Deny From All\n").unwrap();
+    std::fs::write(dir.path().join("listed/.htaccess"), b"Options -Indexes").unwrap();
+    for name in [
+        "private/a.png",
+        "private/deep/b.png",
+        "listed/c.png",
+        "d.png",
+    ] {
+        std::fs::write(dir.path().join(name), b"PNG").unwrap();
+    }
+    let site = serving(dir.path()).await;
+    let status = async |path: &str| get(&site, path, None).await.status();
+    let forbidden = StatusCode::FORBIDDEN;
+    assert_eq!(status("/wp-content/uploads/private/a.png").await, forbidden);
+    assert_eq!(
+        status("/wp-content/uploads/private/deep/b.png").await,
+        forbidden
+    );
+    assert_eq!(
+        status("/wp-content/uploads/listed/c.png").await,
+        StatusCode::OK
+    );
+    assert_eq!(status("/wp-content/uploads/d.png").await, StatusCode::OK);
+    let missing = status("/wp-content/uploads/private/none.png").await;
+    assert_eq!(missing, StatusCode::NOT_FOUND);
+}

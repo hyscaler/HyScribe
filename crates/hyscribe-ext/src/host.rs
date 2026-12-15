@@ -4,6 +4,7 @@
 //! each store carries.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
@@ -167,6 +168,8 @@ pub(crate) struct State {
     pub(crate) init_site: Option<Arc<dyn Site>>,
     /// The constants configured for extensions.
     pub(crate) constants: Arc<BTreeMap<String, String>>,
+    /// The extension's installed folder, its package's files.
+    pub(crate) folder: PathBuf,
     /// The options `init` read and what each was.
     pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
 }
@@ -202,6 +205,7 @@ impl State {
             stalled: false,
             init_site: None,
             constants: Arc::default(),
+            folder: PathBuf::new(),
             init_reads: Vec::new(),
         };
         let mut store = Store::new(engine, state);

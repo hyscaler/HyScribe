@@ -64,6 +64,10 @@ read = ["users_can_register"]
 [constants]
 read = ["WC_REMOVE_ALL_DATA", "EXT_LIMIT", "EXT_UNSET"]
 
+[uploads]
+files = ["ext-placeholder.png"]
+folders = ["ext_uploads", "ext-logs"]
+
 [meta]
 keys = ["_ext", "_ext_*"]
 read = ["_ext", "_thumbnail_id"]

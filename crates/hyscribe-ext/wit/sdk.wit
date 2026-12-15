@@ -679,6 +679,7 @@ world plugin {
     import widgets;
     import random;
     import constants;
+    import uploads;
     export guest;
 }
 
@@ -915,4 +916,32 @@ interface constants {
     /// not defined; `denied` for a name the manifest does not list. Served
     /// in `init` too.
     get: func(name: string) -> result<option<value>, sdk-error>;
+}
+
+/// Files placed in the uploads folder (`[uploads]`), as an activation
+/// places them: a file of the package copied in, its attachment, and a
+/// folder of the extension's own kept from the web. Served in the Plugins
+/// screen's actions and in `upgrade`, as the user acting; `failed`
+/// elsewhere. Each path is within the uploads folder, one the manifest
+/// grants, never through a link.
+interface uploads {
+    use types.{value, sdk-error};
+
+    /// `copy( <package>/public/<source>, <uploads>/<target> )` where no
+    /// file is at the target yet: whether it was written. The source is a
+    /// plain file of the package's `public/` folder, at most 16 MiB.
+    copy-file: func(source: string, target: string) -> result<bool, sdk-error>;
+    /// `wp_insert_attachment( $attachment, <uploads>/<file> )` of a file
+    /// there, `$attachment` as JSON with `guid`, `post_mime_type`,
+    /// `post_title`, `post_content`, `post_excerpt` and `post_status`:
+    /// its ID.
+    insert-attachment: func(attachment: string, file: string) -> result<u64, sdk-error>;
+    /// `wp_update_attachment_metadata( $id, wp_generate_attachment_metadata(
+    /// $id, <uploads>/<file> ) )` of an attachment of that file, its sub
+    /// sizes written beside it: the metadata.
+    generate-attachment-metadata: func(id: u64, file: string) -> result<value, sdk-error>;
+    /// `wp_mkdir_p( <uploads>/<folder> )`, then its `index.html`, empty,
+    /// and its `.htaccess` of `htaccess` (`deny from all` or `Options
+    /// -Indexes`), each where missing.
+    protect-folder: func(folder: string, htaccess: string) -> result<_, sdk-error>;
 }

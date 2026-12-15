@@ -179,6 +179,8 @@ pub struct State {
     /// Each `wp_insert_post()`'s `$postarr`, as JSON; a post's ID is its
     /// place here, from 1.
     pub inserted: Vec<String>,
+    /// Each call of the `uploads` interface, with its arguments.
+    pub uploads: Vec<String>,
     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
     /// `wp_delete_post()`, with its arguments.
     pub post_writes: Vec<String>,

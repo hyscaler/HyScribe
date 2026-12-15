@@ -410,8 +410,8 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
-/// `[request] cookies`, `[options] read` and `[constants] read` are of SDK
-/// 0.8 or later.
+/// `[request] cookies`, `[options] read`, `[constants] read` and `[uploads]`
+/// are of SDK 0.8 or later.
 #[test]
 fn cookies_and_option_reads_need_sdk_0_8() {
     let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
@@ -422,6 +422,8 @@ fn cookies_and_option_reads_need_sdk_0_8() {
             "[constants]\nread = ['WC_REMOVE_ALL_DATA']\n",
             "[constants] read",
         ),
+        ("[uploads]\nfiles = ['a.png']\n", "[uploads]"),
+        ("[uploads]\nfolders = ['logs']\n", "[uploads]"),
     ] {
         let old = sdk(&plugin(extra), "sdk = \"0.7\"");
         assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));
@@ -448,6 +450,16 @@ fn cookies_and_option_reads_need_sdk_0_8() {
             "[constants] read wc_lower is not a constant's name",
         ),
     ];
+    let outside = ["'../a.png'", "'.htaccess'", "'logs/.x'", "'/a'"];
+    for path in outside {
+        let named = sdk(
+            &plugin(&format!("[uploads]\nfiles = [{path}]\n")),
+            "sdk = \"0.8\"",
+        );
+        let path = path.trim_matches('\'');
+        let why = format!("[uploads] {path} is not a path within the uploads folder");
+        assert_eq!(refused(&named), why);
+    }
     for (names, why) in secrets {
         let named = sdk(
             &plugin(&format!("[constants]\nread = [{names}]\n")),

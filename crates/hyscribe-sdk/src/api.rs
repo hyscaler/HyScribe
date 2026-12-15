@@ -1605,6 +1605,37 @@ pub mod random {
     }
 }
 
+/// Files placed in the uploads folder, as `[uploads]` grants them.
+pub mod uploads {
+    use super::SdkError;
+    use crate::Value;
+    use crate::sys::uploads as wit;
+
+    /// `copy( <package>/public/<source>, <uploads>/<target> )` where no file
+    /// is at the target yet: whether it was written.
+    pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
+        wit::copy_file(source, target)
+    }
+
+    /// `wp_insert_attachment( $attachment, <uploads>/<file> )`, `$attachment`
+    /// as JSON: its ID.
+    pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
+        wit::insert_attachment(attachment, file)
+    }
+
+    /// `wp_update_attachment_metadata( $id, wp_generate_attachment_metadata(
+    /// $id, <uploads>/<file> ) )`: the metadata.
+    pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Value, SdkError> {
+        wit::generate_attachment_metadata(id, file).map(Value::__from_wit)
+    }
+
+    /// `wp_mkdir_p( <uploads>/<folder> )` with its `index.html` and its
+    /// `.htaccess` of `htaccess`, `deny from all` or `Options -Indexes`.
+    pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
+        wit::protect_folder(folder, htaccess)
+    }
+}
+
 /// The `wp-config.php` constants the manifest's `[constants] read` names.
 pub mod constants {
     use super::SdkError;

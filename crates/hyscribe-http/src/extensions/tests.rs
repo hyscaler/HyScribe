@@ -808,6 +808,7 @@ fn posting() -> Posting {
         constants: hyscribe_config::Constants::default(),
         secret: None,
         shown: Shown::default(),
+        uploads: None,
     }
 }
 

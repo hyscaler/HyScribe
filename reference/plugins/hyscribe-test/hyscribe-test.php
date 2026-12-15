@@ -70,6 +70,14 @@
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores
+ * - while `ext_hooks` is `shop`, activation adds its role holding core
+ *   capabilities, gives its own capability to the administrator, creates
+ *   two pages as a store plugin creates its own, and writes terms, term meta
+ *   and an `ext_item` post's terms of its hierarchical taxonomy `ext_cat`,
+ *   keeping what they answered in `ext_locale`
+ * - while `ext_hooks` is `indexes`, activation adds two indexes to
+ *   `wp_comments` with `ALTER TABLE` when `SHOW INDEX` finds none, as a
+ *   store plugin adds its own
  */
 
 add_action(
@@ -172,6 +180,12 @@ register_activation_hook(
 			$cleared = wp_clear_scheduled_hook( 'ext_event', array( 2 ) );
 			add_option( 'ext_locale', $cleared . ' ' . wp_next_scheduled( 'ext_event', array( 'x' ) ) );
 		}
+		if ( 'shop' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_open_shop();
+		}
+		if ( 'indexes' === get_option( 'ext_hooks' ) ) {
+			hyscribe_test_index_comments();
+		}
 		if ( in_array( get_option( 'ext_hooks' ), array( 'table', 'rows' ), true ) ) {
 			hyscribe_test_log_table();
 		}
@@ -180,6 +194,97 @@ register_activation_hook(
 		}
 	}
 );
+
+// The `shop` state's writes, as the extension makes them: a role with the
+// core capabilities a store's manager holds, pages as a store plugin
+// creates them, and terms of its own taxonomy.
+function hyscribe_test_open_shop() {
+	// The post type and taxonomy the extension registers in its `init`.
+	register_post_type( 'ext_item', array( 'public' => true ) );
+	register_taxonomy( 'ext_cat', 'ext_item', array( 'hierarchical' => true ) );
+	$caps = array();
+	foreach ( array(
+		'level_9', 'level_8', 'level_7', 'level_6', 'level_5', 'level_4', 'level_3', 'level_2', 'level_1',
+		'level_0', 'read', 'read_private_pages', 'read_private_posts', 'edit_posts', 'edit_pages',
+		'edit_published_posts', 'edit_published_pages', 'edit_private_pages', 'edit_private_posts',
+		'edit_others_posts', 'edit_others_pages', 'publish_posts', 'publish_pages', 'delete_posts',
+		'delete_pages', 'delete_private_pages', 'delete_private_posts', 'delete_published_pages',
+		'delete_published_posts', 'delete_others_posts', 'delete_others_pages', 'manage_categories',
+		'manage_links', 'moderate_comments', 'upload_files', 'export', 'import', 'list_users',
+		'edit_theme_options',
+	) as $cap ) {
+		$caps[ $cap ] = true;
+	}
+	add_role( 'ext_shop', 'Shop manager', $caps );
+	get_role( 'ext_shop' )->add_cap( 'ext_manage' );
+	get_role( 'administrator' )->add_cap( 'ext_manage' );
+	$page = function ( $slug, $title, $content ) {
+		return wp_insert_post(
+			array(
+				'post_status'    => 'publish',
+				'post_type'      => 'page',
+				'post_author'    => 1,
+				'post_name'      => $slug,
+				'post_title'     => $title,
+				'post_content'   => $content,
+				'post_parent'    => 0,
+				'comment_status' => 'closed',
+			)
+		);
+	};
+	$shop     = $page( 'shop', 'Shop', '' );
+	$cart     = $page( 'cart', 'Cart', '<!-- wp:shortcode -->[ext]<!-- /wp:shortcode -->' );
+	$clothing = wp_insert_term( 'Clothing', 'ext_cat' );
+	$shirts   = wp_insert_term(
+		'Shirts',
+		'ext_cat',
+		array(
+			'parent'      => $clothing['term_id'],
+			'description' => 'Tops \\o/',
+		)
+	);
+	$renamed  = wp_update_term(
+		$shirts['term_id'],
+		'ext_cat',
+		array(
+			'name' => 'T-shirts',
+			'slug' => 't-shirts',
+		)
+	);
+	$old      = wp_insert_term( 'Old', 'ext_cat' );
+	$again    = wp_insert_term( 'Clothing', 'ext_cat' );
+	add_term_meta( $clothing['term_id'], '_ext_order', '1' );
+	$deleted = wp_delete_term( $old['term_id'], 'ext_cat' );
+	$item    = wp_insert_post(
+		array(
+			'post_type'   => 'ext_item',
+			'post_status' => 'publish',
+			'post_title'  => 'Shirt',
+			'tax_input'   => array( 'ext_cat' => array( $shirts['term_id'] ) ),
+		)
+	);
+	$set     = wp_set_object_terms( $item, array( $clothing['term_id'] ), 'ext_cat', true );
+	$kept    = function ( $written ) {
+		return is_wp_error( $written ) ? $written->get_error_code() : $written['term_id'];
+	};
+	$set     = 'Ok([' . implode( ', ', array_map( 'intval', $set ) ) . '])';
+	$deleted = $deleted ? 'true' : 'false';
+	add_option( 'ext_locale', "$shop $cart {$kept( $renamed )} {$kept( $again )} $deleted $set" );
+}
+
+// The `indexes` state's indexes on `wp_comments`, each added once.
+function hyscribe_test_index_comments() {
+	global $wpdb;
+	$indexes = array(
+		'ext_idx_comment_type'  => 'comment_type',
+		'ext_idx_approved_type' => 'comment_approved, comment_type, comment_post_ID',
+	);
+	foreach ( $indexes as $name => $columns ) {
+		if ( ! $wpdb->get_var( $wpdb->prepare( "SHOW INDEX FROM {$wpdb->comments} WHERE key_name = %s", $name ) ) ) {
+			$wpdb->query( "ALTER TABLE {$wpdb->comments} ADD INDEX $name ($columns)" );
+		}
+	}
+}
 
 // The posts activation writes and edits in the `edits` state, as the
 // extension writes them: revisions, slugs, the trash and deletes.

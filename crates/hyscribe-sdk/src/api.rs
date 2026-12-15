@@ -1559,6 +1559,79 @@ pub mod widgets {
     }
 }
 
+/// `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()` and
+/// `wp_set_object_terms()` of the taxonomies the plugin registered and its
+/// manifest's `[taxonomies] write` grants, where a post insert is served.
+/// Each answers PHP's `WP_Error` as its code and the ID of the term it
+/// names (`term_exists`), else 0.
+pub mod terms {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::terms as wit;
+
+    /// PHP's `WP_Error`: its code, and the ID of the term it names, else 0.
+    pub type TermError = (String, u64);
+
+    /// `wp_insert_term( $term, $taxonomy, $args )`, the term slashed and
+    /// `args` JSON of `slug`, `description` and `parent`: its `term_id` and
+    /// `term_taxonomy_id`.
+    pub fn insert(
+        taxonomy: &str,
+        term: &str,
+        args: &str,
+    ) -> Result<Result<(u64, u64), TermError>, SdkError> {
+        wit::insert(taxonomy, term, args)
+    }
+
+    /// `wp_update_term( $term_id, $taxonomy, $args )`, `args` JSON of
+    /// `name`, `slug`, `description` and `parent`, slashed.
+    pub fn update(
+        taxonomy: &str,
+        term_id: u64,
+        args: &str,
+    ) -> Result<Result<(u64, u64), TermError>, SdkError> {
+        wit::update(taxonomy, term_id, args)
+    }
+
+    /// `wp_delete_term( $term_id, $taxonomy )`: false for no such term.
+    pub fn delete(taxonomy: &str, term_id: u64) -> Result<bool, SdkError> {
+        wit::delete(taxonomy, term_id)
+    }
+
+    /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )` of a
+    /// post of a type the plugin registered, `terms` JSON of an ID, a text
+    /// or a list of them: the term taxonomy IDs.
+    pub fn set_object_terms(
+        object_id: u64,
+        terms: &str,
+        taxonomy: &str,
+        append: bool,
+    ) -> Result<Result<Vec<u64>, TermError>, SdkError> {
+        wit::set_object_terms(object_id, terms, taxonomy, append)
+    }
+}
+
+/// The indexes the manifest's `[database] core_indexes` declares on
+/// WordPress's tables: added in `activate` or `upgrade` as a plugin's
+/// `ALTER TABLE ... ADD INDEX`, dropped in `uninstall`.
+pub mod core_indexes {
+    use super::SdkError;
+    use crate::sys::core_indexes as wit;
+
+    /// Adds the declared index `name` on `table` (no prefix): false when an
+    /// index of that name is there.
+    pub fn add(table: &str, name: &str) -> Result<bool, SdkError> {
+        wit::add(table, name)
+    }
+
+    /// Drops the declared index, in `uninstall`: false when there is none.
+    pub fn drop(table: &str, name: &str) -> Result<bool, SdkError> {
+        wit::drop(table, name)
+    }
+}
+
 /// `$wpdb` (SDK 0.7, ADR 0025): the extension's own tables, named under
 /// the manifest's `[database] own` without the prefix, and the tables it
 /// reads or writes, by `$wpdb`'s names.

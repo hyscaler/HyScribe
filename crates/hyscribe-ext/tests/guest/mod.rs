@@ -211,7 +211,7 @@ impl Site for Quiet {
     fn settings_fields(&self, _: &str) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
     }
-    fn insert_post(&self, _: &Value, _: &Value) -> Result<u64, String> {
+    fn insert_post(&self, _: &Value, _: &hyscribe_ext::NewPost) -> Result<u64, String> {
         Ok(0)
     }
     fn date(&self, _: &DateCall) -> Result<Value, String> {
@@ -252,6 +252,12 @@ impl Site for Quiet {
         Err(String::new())
     }
     fn truncate_table(&self, _: &str) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn write_terms(&self, _: &hyscribe_ext::TermCall) -> Result<hyscribe_ext::Termed, String> {
+        Err(String::new())
+    }
+    fn core_index(&self, _: &hyscribe_ext::CoreIndex, _: bool) -> Result<bool, String> {
         Err(String::new())
     }
     fn statement(
@@ -321,17 +327,22 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names("ext_item ext_note ext_item_named_too_long ext_stored"),
-        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp"),
+        core_posts: names("page"),
+        taxonomies: names("ext_kind ext_kind_named_far_too_long_for_wp ext_cat"),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),
         mail: true,
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
-        roles: names("ext_manager ext_fail"),
+        roles: names("ext_manager ext_fail ext_shop"),
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
+        core_capabilities: hyscribe_ext::ROLE_CEILING
+            .iter()
+            .map(|cap| cap.to_string())
+            .collect(),
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),
@@ -344,6 +355,12 @@ pub fn grants() -> Grants {
             own: names("ext_log"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
+            core_indexes: [
+                "comments.ext_idx_comment_type (comment_type)",
+                "comments.ext_idx_approved_type (comment_approved, comment_type, comment_post_ID)",
+            ]
+            .map(String::from)
+            .into(),
             ..hyscribe_ext::Tables::default()
         },
         plugin_file: Some("hyscribe-test/hyscribe-test.php".into()),

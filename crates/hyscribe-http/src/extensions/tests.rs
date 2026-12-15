@@ -242,9 +242,10 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
-        let public = json(r#"{"public":true}"#);
+        let public = NewPost::Own(json(r#"{"public":true}"#), Vec::new());
+        let queried = NewPost::Own(json(r#"{"query_var":"x"}"#), Vec::new());
         let posts = [
-            online.insert_post(&draft, &json(r#"{"query_var":"x"}"#)),
+            online.insert_post(&draft, &queried),
             online.insert_post(&json(r#"{"post_status":"private"}"#), &public),
             online.insert_post(&draft, &public),
         ];
@@ -258,10 +259,11 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         set("permalink_structure", "");
         let own = OwnType {
             name: "ext_item".into(),
-            args: public.clone(),
+            args: json(r#"{"public":true}"#),
             taxonomies: vec!["ext_kind".into()],
         };
         let id = *posts[2].as_ref().unwrap();
+        let terms = term_writes(&online, id);
         let change = json(&format!(r#"{{"ID":{id},"post_title":"C"}}"#));
         let edits = [
             online.update_post(&change, &own).map(|_| true),
@@ -312,9 +314,32 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
         ]);
         set("WPLANG", "");
-        ((posts, pretty, times), (edits, options, dates))
+        ((posts, pretty, times), (edits, options, dates), terms)
     });
-    let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();
+    let ((posts, pretty, times), (edits, options, dates), terms) = answers.await.unwrap();
+    let error = |code: &str| Ok(Termed::Error(code.into(), 0));
+    let [shoes, boots] = [&terms[0], &terms[1]].map(|ids| match ids {
+        Ok(Termed::Ids(term_id, _)) => *term_id,
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(
+        terms[2..],
+        [
+            error("empty_term_name"),
+            error("missing_parent"),
+            error("invalid_term_name"),
+            Ok(Termed::Error("term_exists".into(), shoes)),
+            error("duplicate_term_slug"),
+            error("invalid_term"),
+            Ok(Termed::Deleted(true)),
+            Ok(Termed::Deleted(false)),
+        ]
+    );
+    assert!(
+        matches!(&terms[10], Ok(Termed::Set(set)) if set.len() == 2),
+        "{terms:?}"
+    );
+    assert!(boots > shoes);
     let refused = Err("Refused(\"invalid_post\")".to_string());
     assert_eq!(
         edits,
@@ -350,6 +375,56 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
     let year = format_unix("Y", now, Zone::Utc).into_bytes();
     assert_eq!(times[3], Ok(Value::String(year)));
     assert_eq!(times[4], Err(READ_ONLY.into()));
+}
+
+/// The term writes of an extension's own hierarchical taxonomy over its
+/// post `post`, each of PHP's errors among them.
+fn term_writes(live: &Live, post: u64) -> Vec<Result<Termed, String>> {
+    let own = OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical: true,
+        object_types: vec!["ext_item".into()],
+    };
+    let args = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+    let insert = |name: &str, given: &str| TermCall::Insert(own.clone(), name.into(), args(given));
+    let shoes = live.write_terms(&insert("Shoes", "{}"));
+    let boots = live.write_terms(&insert("Boots", r#"{"description":"Tall"}"#));
+    let id = |ids: &Result<Termed, String>| match ids {
+        Ok(Termed::Ids(term_id, _)) => *term_id,
+        _ => 0,
+    };
+    let (shoes_id, boots_id) = (id(&shoes), id(&boots));
+    let calls = [
+        insert("", "{}"),
+        insert("A", r#"{"parent":999999}"#),
+        insert("<p></p>", "{}"),
+        insert("Shoes", "{}"),
+        TermCall::Update(own.clone(), boots_id, args(r#"{"slug":"shoes"}"#)),
+        TermCall::Update(own.clone(), 999_999, args(r#"{"name":"B"}"#)),
+        TermCall::Delete(own.clone(), shoes_id),
+        TermCall::Delete(own.clone(), 999_999),
+        TermCall::SetObject(
+            own,
+            post,
+            vec![Value::Int(boots_id.cast_signed()), text("Sandals")],
+            false,
+        ),
+    ];
+    let mut written = vec![shoes, boots];
+    written.extend(calls.iter().map(|call| live.write_terms(call)));
+    written
+}
+
+/// What a term write answers: PHP's `WP_Error` codes, or a failure for
+/// what is not ported.
+#[test]
+fn term_writes_answer_php_s_errors() {
+    let answer = |written: Result<(), TermError>| termed(written, |()| Termed::Deleted(true));
+    assert!(matches!(answer(Ok(())), Ok(Termed::Deleted(true))));
+    let slug = answer(Err(TermError::DuplicateSlug(b"a".to_vec())));
+    assert!(matches!(slug, Ok(Termed::Error(code, 0)) if code == "duplicate_term_slug"));
+    let unported = answer(Err(TermError::Unported("splitting")));
+    assert!(matches!(unported, Err(TermError::Unported("splitting"))));
 }
 
 /// Transients, meta and roles are read and written as WordPress's
@@ -705,7 +780,18 @@ fn what_is_not_served_yet() {
     assert_eq!(live.post(1), gone.map(|()| None));
     assert_eq!(live.post(0), unserved.clone().map(|()| None));
     let none = Value::Null;
-    assert_eq!(live.insert_post(&none, &none), unserved.clone().map(|()| 0));
+    let page = hyscribe_ext::NewPost::Page;
+    assert_eq!(live.insert_post(&none, &page), unserved.clone().map(|()| 0));
+    let own = hyscribe_ext::OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical: true,
+        object_types: Vec::new(),
+    };
+    let delete = hyscribe_ext::TermCall::Delete(own, 1);
+    let unwritten = unserved
+        .clone()
+        .map(|()| hyscribe_ext::Termed::Deleted(false));
+    assert_eq!(live.write_terms(&delete), unwritten);
     let own = OwnType {
         name: "ext_item".into(),
         args: Value::Null,

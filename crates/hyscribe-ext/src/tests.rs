@@ -341,7 +341,7 @@ impl Site for TestSite {
             99 => Err(FAIL.into()),
             1 => Ok(Some(post(1, "post"))),
             3 => Ok(Some(post(3, "secret"))),
-            70 | 71 => Ok(Some(post(id, "ext_item"))),
+            7 | 70 | 71 => Ok(Some(post(id, "ext_item"))),
             72 => Ok(Some(post(72, "ext_item_named_too_long"))),
             41..=44 => Ok(Some(post(id, "post"))),
             _ => Ok(None),
@@ -389,8 +389,10 @@ impl Site for TestSite {
         7
     }
 
+    /// Only `edit_posts`, and nothing while the option `ext_hooks` is
+    /// `visitor`.
     fn user_can(&self, capability: &str, _: &[Value]) -> bool {
-        capability == "edit_posts"
+        capability == "edit_posts" && self.option("ext_hooks") != Some(text("visitor"))
     }
 
     fn create_nonce(&self, action: &str) -> String {
@@ -585,12 +587,24 @@ impl Site for TestSite {
         Ok(format!("<fields {group}>").into_bytes())
     }
 
-    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String> {
+    fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String> {
         let title = postarr.get_str("post_title").map(Value::to_php_string);
         fails(&String::from_utf8_lossy(&title.unwrap_or_default()))?;
-        let json = |value| String::from_utf8(hyscribe_phpser::json_encode(value).unwrap());
-        let (postarr, registered) = (json(postarr).unwrap(), json(registered).unwrap());
-        self.note(format!("insert {postarr} as {registered}"));
+        let json = |value| String::from_utf8(hyscribe_phpser::json_encode(value).unwrap()).unwrap();
+        let postarr = json(postarr);
+        match new {
+            NewPost::Own(registered, terms) => {
+                let terms = terms
+                    .iter()
+                    .map(|(own, terms)| format!("{} {}", own.name, json(terms)));
+                let terms: Vec<String> = terms.collect();
+                self.note(format!(
+                    "insert {postarr} as {} {terms:?}",
+                    json(registered)
+                ));
+            }
+            NewPost::Page => self.note(format!("insert page {postarr}")),
+        }
         Ok(7)
     }
 
@@ -683,6 +697,36 @@ impl Site for TestSite {
     fn truncate_table(&self, name: &str) -> Result<(), String> {
         self.note(format!("truncate {name}"));
         Ok(())
+    }
+
+    /// Keeps the call in the log; a term `fail` fails, a term `taken`
+    /// answers `term_exists`, and each call answers what it would.
+    fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
+        self.note(format!("{call:?}"));
+        match call {
+            TermCall::Insert(_, term, _) if term == b"taken" => {
+                Ok(Termed::Error("term_exists".into(), 5))
+            }
+            TermCall::Insert(_, term, _) => {
+                fails(&String::from_utf8_lossy(term)).map(|()| Termed::Ids(5, 6))
+            }
+            TermCall::Update(_, id, _) if *id == 9 => Ok(Termed::Deleted(true)),
+            TermCall::Update(..) => Ok(Termed::Ids(5, 6)),
+            TermCall::Delete(_, id) if *id == 9 => Ok(Termed::Set(Vec::new())),
+            TermCall::Delete(_, id) if *id == 8 => Ok(Termed::Error("invalid_term".into(), 0)),
+            TermCall::Delete(_, id) => Ok(Termed::Deleted(*id == 5)),
+            TermCall::SetObject(_, _, terms, _) if terms.is_empty() => Ok(Termed::Ids(5, 6)),
+            TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),
+        }
+    }
+
+    /// Keeps the call in the log.
+    fn core_index(&self, index: &crate::CoreIndex, add: bool) -> Result<bool, String> {
+        self.note(format!(
+            "index {add} {} {} {:?}",
+            index.table, index.name, index.columns
+        ));
+        Ok(true)
     }
 
     /// Keeps the statement and its bounds in the log; answers two rows, or
@@ -977,11 +1021,21 @@ fn registers_in_init_only() -> Result<(), Fault> {
     );
     assert_eq!(
         extension.taxonomies(),
-        [Taxonomy {
-            name: "ext_kind".into(),
-            object_types: vec!["ext_item".into()],
-            args: Value::Array(Vec::new()),
-        }]
+        [
+            Taxonomy {
+                name: "ext_kind".into(),
+                object_types: vec!["ext_item".into()],
+                args: Value::Array(Vec::new()),
+            },
+            Taxonomy {
+                name: "ext_cat".into(),
+                object_types: vec!["ext_item".into()],
+                args: Value::Array(vec![(
+                    Key::String("hierarchical".into()),
+                    Value::Bool(true)
+                )]),
+            }
+        ]
     );
     let single = Value::Array(vec![(Key::String("single".into()), Value::Bool(true))]);
     assert_eq!(
@@ -2251,9 +2305,9 @@ fn posts_are_inserted_of_types_registered_and_granted() -> Result<(), Fault> {
     ];
     assert_eq!(round(&request, "ext_posts"), expected.join(" "));
     let logged = site.logged();
-    let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true}"#;
+    let inserted = r#"insert {"post_type":"ext_item","post_title":"A","meta_input":{"_ext":"v"}} as {"public":true} []"#;
     assert!(logged.contains(&inserted.to_string()));
-    let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind"]"#;
+    let updated = r#"update {"ID":70,"post_type":"ext_item","post_title":"B","meta_input":{"_ext":"w"}} of ext_item ["ext_kind", "ext_cat"]"#;
     assert!(logged.contains(&updated.to_string()), "{logged:?}");
     assert!(logged.contains(&"user option ext global false".to_string()));
     for removed in ["Trash 70", "Untrash 70", "Delete(true) 70"] {
@@ -2280,7 +2334,7 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
     let expected = [
         r#"Ok(true) Ok(false) Ok(Some([("read", true), ("ext_cap", true)]))"#.to_string(),
         no_role("ext_other"),
-        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#.to_string(),
+        not_own("manage_options", "ext_manager"),
         r#"Ok(true) Ok(Some([("manage_options", true), ("ext_cap", false)]))"#.to_string(),
         not_own("manage_options", "administrator"),
         r#"Ok(true) Ok(Some([("manage_options", true)]))"#.to_string(),

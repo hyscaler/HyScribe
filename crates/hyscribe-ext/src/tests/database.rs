@@ -449,3 +449,165 @@ fn helpers_read_the_columns_of_granted_tables() -> Result<(), Fault> {
     assert_eq!(statements(&site), Vec::<String>::new());
     Ok(())
 }
+
+/// What the `ext_db` filter's shop round answers.
+fn shop_round(request: &Request) -> String {
+    let answered = request.filter("ext_db", text("shop"), &[]);
+    String::from_utf8_lossy(&answered.to_php_string()).into_owned()
+}
+
+/// Term writes of its own taxonomy, `tax_input` of a new post and what
+/// their grants refuse; pages and core indexes outside the lifecycle fail.
+#[test]
+fn term_writes_pages_and_indexes_outside_the_lifecycle() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let failed = |why: &str| format!("Err(SdkError::Failed({why:?}))");
+    let gone = failed("the database went away");
+    let registered = invalid("a post type the extension registered");
+    let expected = [
+        r#"Ok(Err(("term_exists", 5)))"#.to_string(),
+        gone.clone(),
+        invalid("parent is of another type"),
+        invalid("name is not served"),
+        invalid("slug is of another type"),
+        invalid("the arguments are an object"),
+        denied("taxonomy category is not in the manifest"),
+        invalid("a taxonomy the extension registered"),
+        "Ok(Ok((5, 6)))".into(),
+        failed("Deleted(true) does not answer the call"),
+        "Ok(true)".into(),
+        "Ok(false)".into(),
+        failed("invalid_term"),
+        failed("Set([]) does not answer the call"),
+        "Ok(Ok([6]))".into(),
+        "Ok(Ok([6]))".into(),
+        failed("Ids(5, 6) does not answer the call"),
+        invalid("a term is an ID or a text"),
+        denied("post type post is not in the manifest"),
+        registered.clone(),
+        gone,
+        registered,
+        denied("taxonomy post_tag is not in the manifest"),
+        invalid("not JSON"),
+        "Ok(7)".into(),
+        "Ok(7)".into(),
+        invalid("a term of tax_input is an ID or a text"),
+        invalid("a term is an ID or a text"),
+        invalid("a term is an ID or a text"),
+        invalid("tax_input is an object"),
+        denied("taxonomy category is not in the manifest"),
+        invalid("post_author is not served"),
+        failed("a page is inserted in activate and upgrade only"),
+        failed("an index is added in activate and upgrade only"),
+        failed("an index is dropped in uninstall only"),
+    ];
+    assert_eq!(shop_round(&request), expected.join(" "));
+    let logged = site.logged();
+    let own = r#"OwnTaxonomy { name: "ext_cat", hierarchical: true, object_types: ["ext_item"] }"#;
+    let calls = [
+        format!(r#"Insert({own}, [116, 97, 107, 101, 110], Array([]))"#),
+        format!("Update({own}, 9, Array([]))"),
+        format!("SetObject({own}, 70, [Int(5), String([83, 104, 111, 101, 115])], false)"),
+        format!("SetObject({own}, 70, [Int(5)], true)"),
+        format!("SetObject({own}, 70, [], false)"),
+    ];
+    for call in calls {
+        assert!(logged.contains(&call), "{call} {logged:?}");
+    }
+    let kept = r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}} as {"public":true} ["ext_cat [5,\"Shoes\"]"]"#;
+    assert!(logged.contains(&kept.to_string()), "{logged:?}");
+    // A user who may not assign its terms inserts the post without them.
+    site.set_option("ext_hooks", "visitor");
+    shop_round(&request);
+    let skipped =
+        r#"insert {"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}} as {"public":true} []"#;
+    assert!(site.logged().contains(&skipped.to_string()));
+    Ok(())
+}
+
+/// Activation adds its role with the WordPress capabilities the manifest
+/// declares, creates pages and writes its terms; in the `indexes` state it
+/// adds the declared core indexes, which upgrade adds again and uninstall
+/// drops.
+#[test]
+fn activation_opens_a_shop_and_indexes_comments() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "shop");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(
+        site.option("ext_locale"),
+        Some(text("7 7 5 5 true Ok([6])"))
+    );
+    let logged = site.logged();
+    assert!(logged.iter().any(|call| call.starts_with(r#"insert page {"post_status":"publish","post_type":"page","post_author":1,"post_name":"shop""#)), "{logged:?}");
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "indexes");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(request.upgrade(0, "0.0.1"), Ok(()));
+    assert_eq!(request.uninstall(0), Ok(()));
+    let type_index = r#"comments ext_idx_comment_type ["comment_type"]"#;
+    let approved =
+        r#"comments ext_idx_approved_type ["comment_approved", "comment_type", "comment_post_ID"]"#;
+    let logged: Vec<String> = site
+        .logged()
+        .into_iter()
+        .filter(|call| call.starts_with("index"))
+        .collect();
+    let index = |add: bool, which: &str| format!("index {add} {which}");
+    assert_eq!(
+        logged,
+        [
+            index(true, type_index),
+            index(true, approved),
+            index(true, type_index),
+            index(true, approved),
+            index(false, type_index),
+            index(false, approved),
+        ]
+    );
+    let refused = r#"Err(SdkError::Failed("a page is inserted in activate and upgrade only")) Err(SdkError::Failed("an index is added in activate and upgrade only"))"#;
+    assert_eq!(site.option("ext_locale"), Some(text(refused)));
+    Ok(())
+}
+
+/// What a page and a core index refuse in the lifecycle: a page neither a
+/// draft nor published, an author that is no user's ID, keys and meta not
+/// served, an index not declared, a drop outside `uninstall`, and an index
+/// changed after a statement.
+#[test]
+fn what_pages_and_indexes_refuse_in_activation() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "index-refusals");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let failed = |why: &str| format!("Err(SdkError::Failed({why:?}))");
+    let refused = [
+        invalid("a page is a draft or published"),
+        invalid("post_author is a user's ID"),
+        invalid("post_author is a user's ID"),
+        failed("the database went away"),
+        invalid("tax_input is not served"),
+        denied("meta key _other is not in the manifest"),
+        denied(
+            "index comment_post_id on comments is not in the manifest's [database] core_indexes",
+        ),
+        failed("an index is dropped in uninstall only"),
+    ];
+    let kept = format!(
+        "[{}] Ok(7) {}",
+        refused.join(", "),
+        invalid("an index changes before the extension's first statement")
+    );
+    assert_eq!(site.option("ext_locale"), Some(text(&kept)));
+    Ok(())
+}

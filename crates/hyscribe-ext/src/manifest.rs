@@ -161,6 +161,8 @@ impl Manifest {
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
+                core_capabilities: roles.names("core_capabilities"),
+                core_posts: capabilities.names("core_posts"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
@@ -174,6 +176,7 @@ impl Manifest {
                     read: database.names("read"),
                     write: database.names("write"),
                     personal: database.flag("personal"),
+                    core_indexes: database.declarations("core_indexes"),
                 },
                 plugin_file: None,
             },
@@ -373,6 +376,20 @@ impl Keys {
             Some(_) => {
                 self.wrong(key, "true or false");
                 false
+            }
+        }
+    }
+
+    /// A list of printable ASCII texts, spaces allowed, which the grant
+    /// reads further (`[database] core_indexes`).
+    fn declarations(&mut self, key: &str) -> BTreeSet<String> {
+        let printable = |text: &String| text.bytes().all(|b| (b' '..=b'~').contains(&b));
+        match self.take(key) {
+            None => BTreeSet::new(),
+            Some(Item::List(texts)) if texts.iter().all(printable) => texts.into_iter().collect(),
+            Some(_) => {
+                self.wrong(key, "a list of printable texts");
+                BTreeSet::new()
             }
         }
     }

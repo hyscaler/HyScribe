@@ -513,3 +513,61 @@ fn init_reads_granted_options_and_keeps_each_read() {
     assert_eq!(get_option(state, "o_fail"), Err(ended));
     assert_eq!(state.init_reads, Vec::new());
 }
+
+/// A taxonomy's term writes are served over the extension's own post
+/// types, counted as core counts them and without a default term; its
+/// `assign_terms` capability is `edit_posts` unless it names its own.
+#[test]
+fn taxonomies_whose_term_writes_are_ported() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let taxonomy = |args: Vec<(&str, Value)>| Taxonomy {
+        name: "ext_cat".into(),
+        object_types: vec!["ext_item".into()],
+        args: Value::Array(
+            args.into_iter()
+                .map(|(k, v)| (Key::String(k.into()), v))
+                .collect(),
+        ),
+    };
+    let own = |hierarchical| OwnTaxonomy {
+        name: "ext_cat".into(),
+        hierarchical,
+        object_types: vec!["ext_item".into()],
+    };
+    let types = ["ext_item"];
+    assert_eq!(
+        ported(&taxonomy(vec![]), &types),
+        Ok((own(false), "edit_posts".into()))
+    );
+    let caps = Value::Array(vec![(
+        Key::String(b"assign_terms".to_vec()),
+        text("ext_assign"),
+    )]);
+    let given = taxonomy(vec![
+        ("hierarchical", Value::Bool(true)),
+        ("default_term", text("")),
+        ("update_count_callback", text("_update_post_term_count")),
+        ("capabilities", caps),
+    ]);
+    assert_eq!(ported(&given, &types), Ok((own(true), "ext_assign".into())));
+    let empty = taxonomy(vec![("update_count_callback", text(""))]);
+    assert_eq!(
+        ported(&empty, &types),
+        Ok((own(false), "edit_posts".into()))
+    );
+    let unported = |what: &str| Err(SdkError::Failed(format!("{what} is not ported")));
+    let defaulted = taxonomy(vec![("default_term", text("Uncategorized"))]);
+    assert_eq!(
+        ported(&defaulted, &types),
+        unported("a taxonomy with a default term")
+    );
+    let counted = taxonomy(vec![("update_count_callback", text("_shop_term_recount"))]);
+    assert_eq!(
+        ported(&counted, &types),
+        unported("a count callback of its own")
+    );
+    assert_eq!(
+        ported(&taxonomy(vec![]), &["ext_note"]),
+        unported("a taxonomy of post types the extension did not register")
+    );
+}

@@ -172,6 +172,14 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities] hash_schemes must be a list of names without spaces",
         ),
         (
+            "[database]\ncore_indexes = ['comments.é (comment_type)']\n",
+            "[database] core_indexes must be a list of printable texts",
+        ),
+        (
+            "[database]\ncore_indexes = ['comments.x comment_type']\n",
+            "[database] core_indexes \"comments.x comment_type\" is not table.name (column, ...)",
+        ),
+        (
             "[capabilities]\ndb_tables = []\n",
             "[capabilities] has no key db_tables",
         ),

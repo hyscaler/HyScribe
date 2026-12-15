@@ -28,9 +28,9 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format,
-    hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
-    urls, user_options, widgets,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, core_indexes, cron, dates, db,
+    format, hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes,
+    superglobals, terms, transients, urls, user_options, widgets,
 };
 
 hyscribe_sdk::callbacks! {
@@ -343,6 +343,7 @@ fn log_table() -> Result<Vec<String>, SdkError> {
 /// the table they drop and empty.
 fn db_round(args: Vec<Value>) -> Answer {
     let name = match args.first() {
+        Some(Value::Text(name)) if name == "shop" => return shop_round(),
         Some(Value::Text(name)) => name.clone(),
         _ => LOG.into(),
     };
@@ -459,6 +460,120 @@ fn log_rows() -> Result<(), String> {
         true => Ok(()),
         false => Err(wpdb.last_error),
     }
+}
+
+/// The WordPress capabilities its shop role holds, as a store plugin gives
+/// its manager: the editor's but `unfiltered_html`, and a few more.
+const SHOP_CAPS: [&str; 39] = [
+    "level_9", "level_8", "level_7", "level_6", "level_5", "level_4", "level_3", "level_2", "level_1",
+    "level_0", "read", "read_private_pages", "read_private_posts", "edit_posts", "edit_pages",
+    "edit_published_posts", "edit_published_pages", "edit_private_pages", "edit_private_posts",
+    "edit_others_posts", "edit_others_pages", "publish_posts", "publish_pages", "delete_posts",
+    "delete_pages", "delete_private_pages", "delete_private_posts", "delete_published_pages",
+    "delete_published_posts", "delete_others_posts", "delete_others_pages", "manage_categories",
+    "manage_links", "moderate_comments", "upload_files", "export", "import", "list_users",
+    "edit_theme_options",
+];
+
+/// A page as a store plugin creates its own on activation.
+fn shop_page(slug: &str, title: &str, content: &str) -> Result<u64, SdkError> {
+    posts::insert(&format!(
+        r#"{{"post_status":"publish","post_type":"page","post_author":1,"post_name":"{slug}","post_title":"{title}","post_content":"{content}","post_parent":0,"comment_status":"closed"}}"#
+    ))
+}
+
+/// What a term write answered, as the PHP plugin keeps it: the term's ID,
+/// or the error's code.
+fn term_kept(written: Result<(u64, u64), terms::TermError>) -> String {
+    match written {
+        Ok((term_id, _)) => term_id.to_string(),
+        Err((code, _)) => code,
+    }
+}
+
+/// The role, pages and terms activation writes while `ext_hooks` is
+/// `shop`, as the PHP plugin writes them, keeping the IDs in `ext_locale`.
+fn open_shop() -> Result<(), SdkError> {
+    let caps: Vec<(&str, bool)> = SHOP_CAPS.iter().map(|cap| (*cap, true)).collect();
+    roles::add("ext_shop", "Shop manager", &caps)?;
+    roles::add_cap("ext_shop", "ext_manage", true)?;
+    roles::add_cap("administrator", "ext_manage", true)?;
+    let shop = shop_page("shop", "Shop", "")?;
+    let cart = shop_page("cart", "Cart", "<!-- wp:shortcode -->[ext]<!-- /wp:shortcode -->")?;
+    let (clothing, _) = terms::insert("ext_cat", "Clothing", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let shirts = format!(r#"{{"parent":{clothing},"description":"Tops \\o/"}}"#);
+    let (shirts, _) = terms::insert("ext_cat", "Shirts", &shirts)?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let renamed = terms::update("ext_cat", shirts, r#"{"name":"T-shirts","slug":"t-shirts"}"#)?;
+    let (old, _) = terms::insert("ext_cat", "Old", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let again = terms::insert("ext_cat", "Clothing", "{}")?;
+    meta::add(ObjectKind::Term, clothing, "_ext_order", &Value::Text("1".into()), false)?;
+    let deleted = terms::delete("ext_cat", old)?;
+    let item = posts::insert(&format!(
+        r#"{{"post_type":"ext_item","post_status":"publish","post_title":"Shirt","tax_input":{{"ext_cat":[{shirts}]}}}}"#
+    ))?;
+    let set = terms::set_object_terms(item, &format!("[{clothing}]"), "ext_cat", true)?;
+    let kept = format!(
+        "{shop} {cart} {} {} {deleted} {set:?}",
+        term_kept(renamed),
+        term_kept(again)
+    );
+    options::add("ext_locale", &Value::Text(kept), None).map(drop)
+}
+
+/// The indexes on WordPress's comments table activation adds while
+/// `ext_hooks` is `indexes`, and uninstall drops.
+const SHOP_INDEXES: [&str; 2] = ["ext_idx_comment_type", "ext_idx_approved_type"];
+
+fn index_comments(add: bool) -> Result<(), SdkError> {
+    for name in SHOP_INDEXES {
+        match add {
+            true => core_indexes::add("comments", name)?,
+            false => core_indexes::drop("comments", name)?,
+        };
+    }
+    Ok(())
+}
+
+/// The term writes, pages and core indexes outside an action and the
+/// lifecycle, and what their grants refuse.
+fn shop_round() -> Answer {
+    rounds(&[
+        &terms::insert("ext_cat", "taken", "{}"),
+        &terms::insert("ext_cat", "fail", r#"{"parent":2}"#),
+        &terms::insert("ext_cat", "A", r#"{"parent":"2"}"#),
+        &terms::insert("ext_cat", "A", r#"{"name":"B"}"#),
+        &terms::insert("ext_cat", "A", r#"{"slug":1}"#),
+        &terms::insert("ext_cat", "A", "1"),
+        &terms::insert("category", "A", "{}"),
+        &terms::insert("ext_kind_named_far_too_long_for_wp", "A", "{}"),
+        &terms::update("ext_cat", 5, r#"{"name":"B","description":"C"}"#),
+        &terms::update("ext_cat", 9, "{}"),
+        &terms::delete("ext_cat", 5),
+        &terms::delete("ext_cat", 6),
+        &terms::delete("ext_cat", 8),
+        &terms::delete("ext_cat", 9),
+        &terms::set_object_terms(70, r#"[5,"Shoes",-1]"#, "ext_cat", false),
+        &terms::set_object_terms(70, "5", "ext_cat", true),
+        &terms::set_object_terms(70, "[]", "ext_cat", false),
+        &terms::set_object_terms(70, "[true]", "ext_cat", false),
+        &terms::set_object_terms(1, "5", "ext_cat", false),
+        &terms::set_object_terms(5, "5", "ext_cat", false),
+        &terms::set_object_terms(99, "5", "ext_cat", false),
+        &terms::set_object_terms(72, "5", "ext_cat", false),
+        &terms::set_object_terms(70, "5", "post_tag", false),
+        &terms::set_object_terms(70, "{", "ext_cat", false),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":-1}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":[true]}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":null}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":"x"}"#),
+        &posts::insert(r#"{"post_type":"ext_item","tax_input":{"category":[1]}}"#),
+        &posts::insert(r#"{"post_type":"ext_item","post_author":1}"#),
+        &posts::insert(r#"{"post_type":"page"}"#),
+        &core_indexes::add("comments", "ext_idx_comment_type"),
+        &core_indexes::drop("comments", "ext_idx_comment_type"),
+    ])
 }
 
 fn switched() -> Option<String> {
@@ -3551,6 +3666,9 @@ impl Plugin for Guest {
             content::register_post_type(&stored, "{}").map_err(why)?;
         }
         content::register_taxonomy("ext_kind", &["ext_item".into()], "{}").map_err(why)?;
+        // A store's own categories, which its term writes reach.
+        let hierarchical = r#"{"hierarchical":true}"#;
+        content::register_taxonomy("ext_cat", &["ext_item".into()], hierarchical).map_err(why)?;
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;
@@ -3595,6 +3713,28 @@ impl Plugin for Guest {
                     Some("usermeta-write") => write_user_meta().map_err(why),
                     Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
+                    Some("shop") => open_shop().map_err(why),
+                    Some("indexes") => index_comments(true).map_err(why),
+                    // The lifecycle's refusals: a page that is not a draft or
+                    // published, an index the manifest does not declare, and
+                    // one changed after a statement.
+                    Some("index-refusals") => {
+                        let refused = [
+                            posts::insert(r#"{"post_type":"page","post_status":"private"}"#),
+                            posts::insert(r#"{"post_type":"page","post_author":-1}"#),
+                            posts::insert(r#"{"post_type":"page","post_author":"1"}"#),
+                            posts::insert(r#"{"post_type":"page","post_title":"fail"}"#),
+                            posts::insert(r#"{"post_type":"page","tax_input":{}}"#),
+                            posts::insert(r#"{"post_type":"page","meta_input":{"_other":1}}"#),
+                            core_indexes::add("comments", "comment_post_id").map(u64::from),
+                            core_indexes::drop("comments", "ext_idx_comment_type").map(u64::from),
+                        ];
+                        let page = posts::insert(r#"{"post_type":"page","post_status":"draft","post_author":2,"meta_input":{"_ext":"a"}}"#);
+                        db::Db::default().query("SELECT 1");
+                        let late = core_indexes::add("comments", "ext_idx_comment_type");
+                        let kept = format!("{refused:?} {page:?} {late:?}");
+                        options::add("ext_locale", &Value::Text(kept), None).map(drop).map_err(why)
+                    }
                     Some("table") => log_table().map(drop).map_err(why),
                     Some("rows") => log_table().map_err(why).and_then(|_| log_rows()),
                     // A statement first holds what `dbDelta()` would wait on.
@@ -3628,6 +3768,10 @@ impl Plugin for Guest {
             Some("table") => log_table()
                 .and_then(|_| db::truncate(LOG))
                 .map_err(why),
+            // Its pages and indexes again, as a store plugin's update does.
+            Some("indexes") => index_comments(true)
+                .and_then(|()| shop_page("shop", "Shop", "").map(drop))
+                .map_err(why),
             Some("refuse") => Err("refused".into()),
             _ => Ok(()),
         }
@@ -3637,6 +3781,12 @@ impl Plugin for Guest {
     fn uninstall() -> Result<(), String> {
         match switched().as_deref() {
             Some("table") => db::drop(LOG).map_err(why),
+            Some("indexes") => {
+                let page = posts::insert(r#"{"post_type":"page"}"#);
+                let added = core_indexes::add("comments", "ext_idx_comment_type");
+                options::add("ext_locale", &Value::Text(format!("{page:?} {added:?}")), None).map_err(why)?;
+                index_comments(false).map_err(why)
+            }
             Some("refuse") => Err("refused".into()),
             Some("invalid") => db::delta("SELECT 1").map(drop).map_err(why),
             _ => Ok(()),

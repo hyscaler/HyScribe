@@ -56,6 +56,56 @@ pub struct OwnType {
     pub taxonomies: Vec<String>,
 }
 
+/// A taxonomy the calling extension registered, as its term writes read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnTaxonomy {
+    /// `$taxonomy`.
+    pub name: String,
+    /// Its `hierarchical` argument.
+    pub hierarchical: bool,
+    /// `$object_type`: post types the extension registered.
+    pub object_types: Vec<String>,
+}
+
+/// The new post a `posts.insert` writes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NewPost {
+    /// Of a type the extension registered, with `$args`, and the terms of
+    /// its own taxonomies `tax_input` gives that the user may assign.
+    Own(Value, Vec<(OwnTaxonomy, Value)>),
+    /// A page, under `[capabilities] core_posts`.
+    Page,
+}
+
+/// A `terms` call, its taxonomy the extension's and its arguments checked:
+/// texts slashed, as PHP takes them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TermCall {
+    /// `wp_insert_term( $term, $taxonomy, $args )`, `args` of `slug`,
+    /// `description` and `parent`.
+    Insert(OwnTaxonomy, Vec<u8>, Value),
+    /// `wp_update_term( $term_id, $taxonomy, $args )`.
+    Update(OwnTaxonomy, u64, Value),
+    /// `wp_delete_term( $term_id, $taxonomy )`.
+    Delete(OwnTaxonomy, u64),
+    /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )`,
+    /// each term an ID or a text.
+    SetObject(OwnTaxonomy, u64, Vec<Value>, bool),
+}
+
+/// What a term write answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Termed {
+    /// A term's `term_id` and `term_taxonomy_id`.
+    Ids(u64, u64),
+    /// Whether a delete deleted.
+    Deleted(bool),
+    /// The term taxonomy IDs an object has of those given.
+    Set(Vec<u64>),
+    /// PHP's `WP_Error`: its code, and the ID of the term it names.
+    Error(String, u64),
+}
+
 /// What becomes of a post of an [`OwnType`] beside an update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removal {
@@ -495,10 +545,9 @@ pub trait Site: Send + Sync {
     /// `settings_fields( $group )` on the admin page the request serves
     /// (SDK 0.4): its nonce is the current user's.
     fn settings_fields(&self, group: &str) -> Result<Vec<u8>, String>;
-    /// `wp_insert_post( $postarr )` of a new post of a type the extension
-    /// registered with `registered` as its arguments, its keys, values and
-    /// grants checked: the post's ID.
-    fn insert_post(&self, postarr: &Value, registered: &Value) -> Result<u64, String>;
+    /// `wp_insert_post( $postarr )` of `new`, its keys, values and grants
+    /// checked: the post's ID.
+    fn insert_post(&self, postarr: &Value, new: &NewPost) -> Result<u64, String>;
     /// `wp_update_post( $postarr )` of a post of `own`, its keys, values and
     /// grants checked: the post's ID.
     fn update_post(&self, postarr: &Value, own: &OwnType) -> Result<u64, String>;
@@ -527,6 +576,11 @@ pub trait Site: Send + Sync {
     fn drop_table(&self, name: &str) -> Result<(), String>;
     /// `TRUNCATE TABLE` of the own table `name`.
     fn truncate_table(&self, name: &str) -> Result<(), String>;
+    /// A term write of the extension's own taxonomy, in an action.
+    fn write_terms(&self, call: &TermCall) -> Result<Termed, String>;
+    /// `ALTER TABLE ... ADD INDEX` of a declared index when `add`, else
+    /// `DROP INDEX`, on a connection of its own: whether it changed.
+    fn core_index(&self, index: &crate::CoreIndex, add: bool) -> Result<bool, String>;
     /// The extension `slug`'s statement, checked against its grants, within
     /// `bounds` (ADR 0025): in an action on the action's connection, else on
     /// the extension's own database account where it has one, or a `SELECT`

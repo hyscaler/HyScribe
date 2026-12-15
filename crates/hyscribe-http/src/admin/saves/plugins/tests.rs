@@ -345,6 +345,18 @@ async fn an_activation_adds_roles_as_php() {
     case(&writer, "activate-roles", roles, activate, Some(dir.path())).await;
 }
 
+/// An activation adding its role with WordPress capabilities, creating
+/// pages and writing terms of its own taxonomy (SDK 0.8) writes PHP's rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activation_opens_a_shop_as_php() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let (dir, _folder) = plugins();
+    let shop = (&[][..], None, Some("shop"));
+    let activate = (b"activate".as_slice(), "activate");
+    case(&writer, "activate-shop", shop, activate, Some(dir.path())).await;
+}
+
 /// The answer of `action` on `get` on a site whose plugins are in `dir`.
 async fn answer(
     (writer, conn): (&Writer, &mut Connection),
@@ -2926,6 +2938,78 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     raw_sql(
         &config,
         "DROP TABLE wp_ext_log; DROP TABLE wp_shop_options; DROP TABLE wp_shop_posts",
+    )
+    .await;
+}
+
+/// `SHOW CREATE TABLE wp_comments` as PHP leaves it at `step` of the core
+/// index golden, over the fixture's engine.
+fn php_comments(step: &str) -> String {
+    let golden = [
+        include_str!("../../../../../hyscribe-db/tests/golden/core-index.tsv"),
+        include_str!("../../../../../hyscribe-db/tests/golden/core-index-mysql.tsv"),
+    ][usize::from(hyscribe_testkit::mysql())];
+    let row = golden
+        .lines()
+        .find(|line| line.starts_with(&format!("{step}\t")));
+    String::from_utf8(hyscribe_testkit::unhex(
+        row.unwrap().split('\t').nth(1).unwrap(),
+    ))
+    .unwrap()
+}
+
+/// While `ext_hooks` is `indexes`, activation adds the indexes the manifest
+/// declares on `wp_comments` as the plugin it stands in for adds them with
+/// `ALTER TABLE`, outside the action; activating again changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn core_indexes_are_php_s() {
+    use crate::admin::tests::{SAVES, location, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'indexes')",
+    )
+    .await;
+    let writer = Writer::open(&config, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, _plugins) = served("wordpress_saves", writer, dir.path()).await;
+    let act = async |action: &str| {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        live(&site, &uri, &cookies).await
+    };
+    let done =
+        |action| format!("{SITE}/hs-admin/plugins?{action}=true&plugin_status=all&paged=1&s=");
+    let comments = async || rows_of(&config, "SHOW CREATE TABLE wp_comments").await[0][1].clone();
+    assert_eq!(
+        comments().await.as_deref(),
+        Some(php_comments("before").as_str())
+    );
+    assert_eq!(location(&act("activate").await), done("activate"));
+    assert_eq!(
+        comments().await.as_deref(),
+        Some(php_comments("added").as_str())
+    );
+    assert_eq!(location(&act("deactivate").await), done("deactivate"));
+    assert_eq!(location(&act("activate").await), done("activate"));
+    assert_eq!(
+        comments().await.as_deref(),
+        Some(php_comments("again").as_str())
+    );
+    raw_sql(
+        &config,
+        "ALTER TABLE wp_comments DROP INDEX ext_idx_comment_type, DROP INDEX ext_idx_approved_type",
     )
     .await;
 }

@@ -1736,3 +1736,69 @@ pub mod widgets {
         })
     }
 }
+
+pub mod terms {
+    //! `terms`: each call kept in `terms`, answering its place there.
+
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// A term's IDs, or PHP's `WP_Error`.
+    type Written = Result<(u64, u64), (String, u64)>;
+
+    fn kept(done: String) -> Result<u64, SdkError> {
+        live("terms", |state| {
+            state.terms.push(done);
+            state.terms.len() as u64
+        })
+    }
+
+    pub fn insert(taxonomy: &str, term: &str, args: &str) -> Result<Written, SdkError> {
+        kept(format!("insert {taxonomy} {term} {args}")).map(|id| Ok((id, id)))
+    }
+
+    pub fn update(taxonomy: &str, id: u64, args: &str) -> Result<Written, SdkError> {
+        kept(format!("update {taxonomy} {id} {args}")).map(|_| Ok((id, id)))
+    }
+
+    pub fn delete(taxonomy: &str, id: u64) -> Result<bool, SdkError> {
+        kept(format!("delete {taxonomy} {id}")).map(|_| true)
+    }
+
+    pub fn set_object_terms(
+        object: u64,
+        terms: &str,
+        taxonomy: &str,
+        append: bool,
+    ) -> Result<Result<Vec<u64>, (String, u64)>, SdkError> {
+        let done = format!("set {object} {terms} {taxonomy} {append}");
+        kept(done).map(|place| Ok(alloc::vec![place]))
+    }
+}
+
+pub mod core_indexes {
+    //! `core-indexes`: each change kept in `core_indexes`.
+
+    use alloc::format;
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn add(table: &str, name: &str) -> Result<bool, SdkError> {
+        live("core-indexes", |state| {
+            state.core_indexes.push(format!("add {table}.{name}"));
+            true
+        })
+    }
+
+    pub fn drop(table: &str, name: &str) -> Result<bool, SdkError> {
+        live("core-indexes", |state| {
+            state.core_indexes.push(format!("drop {table}.{name}"));
+            true
+        })
+    }
+}

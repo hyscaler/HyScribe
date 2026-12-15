@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-15: Extensions' roles, pages, terms and indexes on core tables
+
+- An extension's own roles may hold WordPress capabilities its manifest declares under `[roles] core_capabilities`, approved on the Plugins screen, never more than an editor's without `unfiltered_html`, plus `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import` and `export` (ADR 0022 amendment)
+- An extension creates pages when it activates or upgrades, under `[capabilities] core_posts`, written as core writes them
+- An extension writes the terms of taxonomies it registers: `wp_insert_term()`, `wp_update_term()`, `wp_delete_term()`, `wp_set_object_terms()` and `tax_input` on a new post of its own type, through a new `terms` interface
+- ADR 0003 amended: an extension may add indexes it declares under `[database] core_indexes` to WordPress's tables, approved before activation, added in `activate` or `upgrade` and dropped in `uninstall`, never a column or any other change; the `core-indexes` interface serves it, checked against PHP's `ALTER TABLE` on MariaDB and MySQL
+
 ## 2026-12-14: Uploads written into the folder that was checked
 
 - On Unix, an upload is written into the folder that was checked: the folder is kept open once it is made and checked, and the listing that numbers the file's name, the temporary file, its mode and its final name all work in that open folder, never by path again

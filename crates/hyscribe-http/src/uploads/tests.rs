@@ -955,3 +955,44 @@ fn windows_names_stay_files() {
         Some(Path::new("u/2026/11/a.jpg").to_path_buf())
     );
 }
+
+/// An extension's copy is a file of a folder within the uploads, placed
+/// once; what it reads back is a file, never a folder.
+#[test]
+fn an_extension_s_copies_stay_within_the_uploads() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let outside = uploads.copy_new("../a.png", b"a").unwrap_err();
+    assert_eq!(
+        outside.to_string(),
+        "the folder is not one in the uploads folder"
+    );
+    let hidden = uploads.copy_new("logs/.a", b"a").unwrap_err();
+    assert_eq!(hidden.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(uploads.copy_new("logs/a.png", b"a").unwrap());
+    assert!(!uploads.copy_new("logs/a.png", b"b").unwrap());
+    let folder = uploads.read_upload("logs").map(|_| ()).unwrap_err();
+    assert_eq!(folder.to_string(), "logs is not a file");
+    let outside = uploads.read_upload("../a.png").map(|_| ()).unwrap_err();
+    assert_eq!(
+        outside.to_string(),
+        "the folder is not one in the uploads folder"
+    );
+    let gone = uploads.read_upload("logs/b.png").map(|_| ()).unwrap_err();
+    assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
+    let outside = uploads.protect("../logs", b"deny from all").unwrap_err();
+    assert_eq!(
+        outside.to_string(),
+        "the folder is not one in the uploads folder"
+    );
+    #[cfg(unix)]
+    {
+        let logs = dir.path().join("logs");
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let refused = uploads.copy_new("logs/b.png", b"b").unwrap_err();
+        let unprotected = uploads.protect("logs", b"deny from all").unwrap_err();
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(unprotected.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}

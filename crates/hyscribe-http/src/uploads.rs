@@ -871,13 +871,14 @@ impl Uploads {
         use std::io::Read as _;
         let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
         let opened = folder.open(name)?;
-        if !opened.metadata()?.is_file() {
+        // A folder, or what cannot be told one, is not read.
+        if !opened.metadata().is_ok_and(|meta| meta.is_file()) {
             return Err(std::io::Error::other(format!("{file} is not a file")));
         }
         let mut bytes = Vec::new();
-        opened.take(self.limits.bytes).read_to_end(&mut bytes)?;
+        let read = opened.take(self.limits.bytes).read_to_end(&mut bytes);
         let mime = hyscribe_image::upload::wp_check_filetype(name, false);
-        Ok(Handled {
+        read.map(|_| Handled {
             file: file.to_string(),
             url: Vec::new(),
             mime: mime.map(|(_, kind)| kind.to_string()).unwrap_or_default(),

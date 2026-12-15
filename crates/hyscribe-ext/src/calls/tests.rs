@@ -526,7 +526,11 @@ fn uploads_are_checked_before_the_site() {
     };
     let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
     let clock = crate::clock::machine();
-    let store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let package = tempfile::tempdir().unwrap();
+    std::fs::create_dir(package.path().join("public")).unwrap();
+    std::fs::write(package.path().join("public/x.png"), b"x").unwrap();
+    store.data_mut().folder = package.path().into();
     let state = store.data();
     fn none<T>() -> Result<T, SdkError> {
         Err(SdkError::Failed(IN_REQUEST.into()))
@@ -536,6 +540,10 @@ fn uploads_are_checked_before_the_site() {
         Err(SdkError::Denied(why))
     }
     assert_eq!(copy_file(state, "x.png", "b.png"), denied("b.png"));
+    let missing = Err(SdkError::Invalid(
+        "y.png is not a file of the package".into(),
+    ));
+    assert_eq!(copy_file(state, "y.png", "a.png"), missing);
     assert_eq!(copy_file(state, "x.png", "a.png"), none());
     assert_eq!(copy_file(state, "x.png", "logs/c.png"), none());
     assert_eq!(

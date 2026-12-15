@@ -1262,9 +1262,8 @@ const ATTACHMENT: [&str; 6] = [
 /// uploads folder, where no file is there yet: whether it was written.
 fn copy_file(state: &State, source: &str, target: &str) -> Result<bool, SdkError> {
     state.grants.upload(target).map_err(denied)?;
-    let site = state.site()?;
     let bytes = package_file(&state.folder.join("public"), source)?;
-    site.place_upload(target, &bytes).map_err(failed)
+    state.site()?.place_upload(target, &bytes).map_err(failed)
 }
 
 /// The plain file `source` within the package's `public` folder, no link

@@ -74,10 +74,14 @@ pub fn wp_generate_uuid4() -> io::Result<String> {
 }
 
 fn uuid4_from(mut source: impl FnMut(&mut [u8]) -> io::Result<()>) -> io::Result<String> {
-    let mut draw = |max| drawn_between(&mut source, 0, max);
-    let [a, b, c] = [draw(0xffff)?, draw(0xffff)?, draw(0xffff)?];
-    let (d, e) = (draw(0x0fff)? | 0x4000, draw(0x3fff)? | 0x8000);
-    let [f, g, h] = [draw(0xffff)?, draw(0xffff)?, draw(0xffff)?];
+    let mut drawn = [
+        0xffff, 0xffff, 0xffff, 0x0fff, 0x3fff, 0xffff, 0xffff, 0xffff,
+    ];
+    for max in &mut drawn {
+        *max = drawn_between(&mut source, 0, *max)?;
+    }
+    let [a, b, c, d, e, f, g, h] = drawn;
+    let (d, e) = (d | 0x4000, e | 0x8000);
     Ok(format!(
         "{a:04x}{b:04x}-{c:04x}-{d:04x}-{e:04x}-{f:04x}{g:04x}{h:04x}"
     ))

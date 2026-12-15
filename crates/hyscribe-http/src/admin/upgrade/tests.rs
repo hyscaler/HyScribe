@@ -52,6 +52,9 @@ async fn site_over(db: &Database, writer: bool) -> Arc<Site> {
     Arc::new(site.with_writer(writer))
 }
 
+/// hs-admin's mark over the WordPress logo `install.css` draws.
+const LOGO: &str = "<style>#logo{background-image:url(http://127.0.0.1:8081/hs-admin/images/hyscribe-mark.svg);}</style>\n";
+
 /// PHP's page of the upgrade screen under hs-admin's look: its names and
 /// links, and the version the assets print.
 fn php_page(body: &str) -> String {
@@ -59,7 +62,8 @@ fn php_page(body: &str) -> String {
     let page = body
         .replace("WordPress", "HyScribe")
         .replace("admin-color-modern", "admin-color-hyscribe")
-        .replace("?ver=7.2", &format!("?ver={version}"));
+        .replace("?ver=7.2", &format!("?ver={version}"))
+        .replacen("</head>", &format!("{LOGO}</head>"), 1);
     hs_admin_page(&hs(&page))
 }
 

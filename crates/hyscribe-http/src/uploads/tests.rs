@@ -77,19 +77,88 @@ fn forms_give_post_and_files() {
 #[test]
 fn files_are_placed_whole_and_only_in_their_folder() {
     let dir = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
     for bad in ["", ".hidden", "..", "a/b", "a\\b", "a\0b"] {
         assert!(!stays(bad), "{bad:?}");
-        let refused = place(dir.path(), bad, b"x", false).unwrap_err();
+        let refused = place(&folder, bad, b"x", false).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
     }
-    place(dir.path(), "a.jpg", b"one", false).unwrap();
-    let taken = place(dir.path(), "a.jpg", b"two", false).unwrap_err();
+    place(&folder, "a.jpg", b"one", false).unwrap();
+    let taken = place(&folder, "a.jpg", b"two", false).unwrap_err();
     assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
-    place(dir.path(), "a.jpg", b"three", true).unwrap();
+    place(&folder, "a.jpg", b"three", true).unwrap();
     assert_eq!(std::fs::read(dir.path().join("a.jpg")).unwrap(), b"three");
     // No temporary file is left behind.
-    assert_eq!(names(dir.path()).unwrap(), ["a.jpg"]);
-    assert!(names(&dir.path().join("missing")).is_err());
+    assert_eq!(folder.names().unwrap(), ["a.jpg"]);
+}
+
+/// Placed by path, as on Windows, a file is made only under a name not
+/// taken, then linked to a name not taken or renamed over one, and its
+/// temporary name removed.
+#[test]
+fn files_placed_by_path_are_placed_whole() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ByPath(dir.path().to_path_buf());
+    let mut file = folder.create("one").unwrap();
+    file.write_all(b"one").unwrap();
+    folder.give_mode(&file).unwrap();
+    let taken = folder.create("one").unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    folder.put("one", "a.jpg", false).unwrap();
+    let taken = folder.put("one", "a.jpg", false).unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    std::fs::write(dir.path().join("two"), b"two").unwrap();
+    folder.put("two", "a.jpg", true).unwrap();
+    assert_eq!(std::fs::read(dir.path().join("a.jpg")).unwrap(), b"two");
+    folder.remove("one", &file);
+    assert_eq!(folder.names().unwrap(), ["a.jpg"]);
+    assert!(ByPath(dir.path().join("missing")).names().is_err());
+}
+
+/// A temporary file is made only under a name nothing has: never over a
+/// file there, nor through a link to one elsewhere.
+#[cfg(unix)]
+#[test]
+fn a_temporary_file_is_never_made_over_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
+    std::fs::write(dir.path().join("there"), b"kept").unwrap();
+    std::fs::write(outside.path().join("target"), b"kept").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("target"), dir.path().join("link")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("new"), dir.path().join("dangling")).unwrap();
+    for name in ["there", "link", "dangling"] {
+        let refused = folder.create(name).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists, "{name}");
+    }
+    assert_eq!(std::fs::read(dir.path().join("there")).unwrap(), b"kept");
+    assert_eq!(
+        std::fs::read(outside.path().join("target")).unwrap(),
+        b"kept"
+    );
+    assert!(!outside.path().join("new").exists());
+}
+
+/// A folder that cannot be read cannot be listed.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_folder_is_not_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+    let listed = folder.names();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(listed.is_err());
+}
+
+/// Whether `folder` is the folder at `path`.
+#[cfg(unix)]
+fn is(folder: &Folder, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let open = std::fs::File::from(folder.0.try_clone().unwrap());
+    let (open, there) = (open.metadata().unwrap(), std::fs::metadata(path).unwrap());
+    (open.dev(), open.ino()) == (there.dev(), there.ino())
 }
 
 #[test]
@@ -111,8 +180,8 @@ fn image_sizes_come_from_the_files_in_the_uploads() {
 fn folders_stay_inside_the_uploads() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("uploads");
-    assert!(folder(&base, "/2026/11").is_some_and(|f| f.ends_with("2026/11")));
-    assert!(folder(&base, "").is_some());
+    assert!(folder(&base, "/2026/11").is_some_and(|f| is(&f, &base.join("2026/11"))));
+    assert!(folder(&base, "").is_some_and(|f| is(&f, &base)));
     let outside = dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, base.join("2025")).unwrap();
@@ -148,33 +217,75 @@ fn no_folder_is_made_outside_the_uploads() {
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     assert!(!dir.path().join("made").exists() && !dir.path().join("gone").exists());
     // What PHP accepts stays: repeated slashes and dots.
-    assert!(folder(&base, "//2026/./11/").is_some_and(|f| f.ends_with("2026/11")));
+    assert!(folder(&base, "//2026/./11/").is_some_and(|f| is(&f, &base.join("2026/11"))));
 }
 
-/// What a test does to the uploads before `folder()` makes a folder.
+/// What a test does to the uploads at a point of `folder()` or of a write.
 #[cfg(unix)]
 type Hook = Box<dyn Fn(&Path)>;
 
 #[cfg(unix)]
+type Slot = std::thread::LocalKey<std::cell::RefCell<Option<Hook>>>;
+
+#[cfg(unix)]
 thread_local! {
     static BEFORE_MAKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_WRITING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static AFTER_PLACING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs the hook a test set, if any, before `folder()` makes the folder at `path`.
+/// Runs the hook a test set in `slot`, if any, with `path`.
 #[cfg(unix)]
-pub(super) fn before_making(path: &Path) {
-    BEFORE_MAKING.with_borrow(|hook| {
+fn run(slot: &'static Slot, path: &Path) {
+    slot.with_borrow(|hook| {
         if let Some(hook) = hook {
             hook(path);
         }
     });
 }
 
+/// Runs the hook a test set, if any, before `folder()` makes the folder at `path`.
+#[cfg(unix)]
+pub(super) fn before_making(path: &Path) {
+    run(&BEFORE_MAKING, path);
+}
+
+/// Runs the hook a test set, if any, once `folder()` gave the folder at
+/// `path` and before an upload is written into it.
+#[cfg(unix)]
+pub(super) fn before_writing(path: &Path) {
+    run(&BEFORE_WRITING, path);
+}
+
+/// Runs the hook a test set, if any, once `place()` put its file in place,
+/// with the temporary name it wrote under.
+#[cfg(unix)]
+pub(super) fn after_placing(temporary: &Path) {
+    run(&AFTER_PLACING, temporary);
+}
+
+/// `read` on a thread of its own, `None` when it takes over five seconds.
+#[cfg(unix)]
+pub(super) fn within_seconds<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sent, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sent.send(read()));
+    got.recv_timeout(std::time::Duration::from_secs(5)).ok()
+}
+
+/// Moves the folder `path` to `moved` and puts a link to `outside` in its place.
+#[cfg(unix)]
+fn swap(path: &Path, moved: &Path, outside: &Path) {
+    std::fs::rename(path, moved).unwrap();
+    std::os::unix::fs::symlink(outside, path).unwrap();
+}
+
 /// `folder(base, "/2026/11")` with `base/2026` there, after `base/2026` is
 /// moved to `base/moved` and a link to `outside` put in its place just
 /// before `base/2026/11` is made.
 #[cfg(unix)]
-fn swapped_to(base: &Path, outside: &Path) -> Option<PathBuf> {
+fn swapped_to(base: &Path, outside: &Path) -> Option<Folder> {
     std::fs::create_dir_all(base.join("2026")).unwrap();
     let (base_, outside_) = (base.to_path_buf(), outside.to_path_buf());
     let swap = move |path: &Path| {
@@ -234,6 +345,141 @@ fn folders_made_by_path_are_checked_first() {
     assert!(made == base.join("2026/11") && made.is_dir());
 }
 
+/// An upload is written into the folder that was checked, also when a link
+/// to another folder takes that folder's place before the write.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_written_into_the_folder_that_was_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, outside) = (dir.path().join("uploads"), dir.path().join("outside"));
+    std::fs::create_dir(&outside).unwrap();
+    let uploads = uploads(&base);
+    let site = site_with(&[]).await;
+    let (moved, outside_) = (base.join("2026/checked"), outside.clone());
+    let hook = move |path: &Path| swap(path, &moved, &outside_);
+    BEFORE_WRITING.set(Some(Box::new(hook)));
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("a.jpg", corpus("small.jpg")), time, false);
+    BEFORE_WRITING.set(None);
+    assert_eq!(handled.unwrap().file, "2026/11/a.jpg");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    let written = std::fs::read(base.join("2026/checked/a.jpg")).unwrap();
+    assert_eq!(written, corpus("small.jpg"));
+}
+
+/// The temporary name is removed only while it still names the file
+/// written: a file another writer put there since is kept, after a link
+/// as after a rename.
+#[cfg(unix)]
+#[test]
+fn only_its_own_temporary_file_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
+    let base = dir.path().to_path_buf();
+    let other = move |temporary: &Path| {
+        std::fs::write(base.join("other"), b"other").unwrap();
+        std::fs::rename(base.join("other"), base.join(temporary)).unwrap();
+    };
+    AFTER_PLACING.set(Some(Box::new(other)));
+    let placed = [("a.jpg", false), ("b.jpg", true)]
+        .map(|(name, replace)| place(&folder, name, b"x", replace));
+    AFTER_PLACING.set(None);
+    assert!(placed.iter().all(Result::is_ok));
+    let kept = folder
+        .names()
+        .unwrap()
+        .into_iter()
+        .filter(|name| name.starts_with('.'));
+    let kept: Vec<Vec<u8>> = kept
+        .map(|name| std::fs::read(dir.path().join(name)).unwrap())
+        .collect();
+    assert_eq!(kept, [b"other", b"other"]);
+}
+
+/// An upload is discarded only from its own folder: once a link to another
+/// folder takes that folder's place, nothing is deleted.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_discarded_only_from_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("a.jpg", corpus("small.jpg")), time, false);
+    let handled = handled.unwrap();
+    std::fs::write(outside.path().join("a.jpg"), b"kept").unwrap();
+    let moved = dir.path().join("2026/checked");
+    swap(&dir.path().join("2026/11"), &moved, outside.path());
+    uploads.discard(&handled);
+    assert!(outside.path().join("a.jpg").is_file() && moved.join("a.jpg").is_file());
+}
+
+/// A FIFO in the uploads is no image: its size is not waited for.
+#[cfg(unix)]
+#[test]
+fn a_fifo_has_no_image_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("pipe.jpg"))
+        .status();
+    assert!(made.unwrap().success());
+    let uploads = uploads(dir.path());
+    assert_eq!(
+        within_seconds(move || uploads.image_size("pipe.jpg")),
+        Some(None)
+    );
+}
+
+/// An image's sizes are written only into the uploads: once a link to
+/// another folder takes the place of the upload's folder, none is written.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_size_is_written_through_a_link_put_in_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false);
+    let handled = handled.unwrap();
+    let moved = dir.path().join("2026/checked");
+    swap(&dir.path().join("2026/11"), &moved, outside.path());
+    assert!(uploads.generate(&site, &handled, 5).is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 1);
+}
+
+/// The uploads folder may itself be a link, as may a folder above it: the
+/// upload and its sizes are written where the link leads.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_uploads_folder_may_be_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = dir.path().join("uploads");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    for (base, written) in [
+        (link.clone(), real.clone()),
+        (link.join("site"), real.join("site")),
+    ] {
+        let uploads = uploads(&base);
+        let handled = uploads.handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false);
+        let handled = handled.unwrap();
+        assert_eq!(handled.file, "2026/11/photo.jpg");
+        uploads.generate(&site, &handled, 5).unwrap();
+        for name in ["photo.jpg", "photo-150x150.jpg", "photo-300x225.jpg"] {
+            assert!(
+                written.join("2026/11").join(name).is_file(),
+                "{base:?} {name}"
+            );
+        }
+    }
+}
+
 /// As `wp_mkdir_p()` and `_wp_handle_upload()` set them, whatever the
 /// umask: new folders take the mode of the folder above them, files their
 /// folder's without execute bits.
@@ -249,14 +495,15 @@ fn folders_and_files_take_their_parent_s_mode() {
     set(dir.path(), 0o2750);
     let base = dir.path().join("uploads");
     let made = folder(&base, "/2026/11").unwrap();
-    for path in [&base, &base.join("2026"), &made] {
+    let path = base.join("2026/11");
+    for path in [&base, &base.join("2026"), &path] {
         assert_eq!(mode(path), 0o2750, "{path:?}");
     }
     place(&made, "a.txt", b"a", false).unwrap();
-    assert_eq!(mode(&made.join("a.txt")), 0o640);
-    set(&made, 0o755);
+    assert_eq!(mode(&path.join("a.txt")), 0o640);
+    set(&path, 0o755);
     place(&made, "a.txt", b"b", true).unwrap();
-    assert_eq!(mode(&made.join("a.txt")), 0o644);
+    assert_eq!(mode(&path.join("a.txt")), 0o644);
     // A folder already there keeps its own mode.
     set(&base, 0o700);
     assert!(folder(&base, "/2026/12").is_some());
@@ -275,7 +522,8 @@ fn folders_take_every_bit_of_their_parent_s_mode() {
     let parent = dir.path().join("uploads");
     std::fs::create_dir(&parent).unwrap();
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o4750)).unwrap();
-    let made = folder(&parent, "/2026/11").unwrap();
+    assert!(folder(&parent, "/2026/11").is_some());
+    let made = parent.join("2026/11");
     assert_eq!((mode(&parent.join("2026")), mode(&made)), (0o4750, 0o4750));
     let relative = Path::new("hyscribe-uploads-test-relative");
     assert!(folder(relative, "/2026/11").is_none());
@@ -478,6 +726,11 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
     let locked = std::fs::Permissions::from_mode(0o500);
     std::fs::set_permissions(dir.path().join("2026/11"), locked).unwrap();
     assert!(uploads.generate(&site, &handled, 5).is_err());
+    // Without folders by month, beside the upload in the uploads folder.
+    let flat = site_with(&[("uploads_use_yearmonth_folders", b"")]).await;
+    let handled = uploads.handle(&flat, sent("flat.jpg", corpus("photo.jpg")), time, false);
+    uploads.generate(&flat, &handled.unwrap(), 6).unwrap();
+    assert!(dir.path().join("flat-150x150.jpg").is_file());
 }
 
 /// The superglobals hold a POST's form only, as PHP's `$_POST` does, no

@@ -463,6 +463,22 @@ fn unsupported_db_versions_are_refused() {
     }
 }
 
+/// WordPress 7.0's own `db_version` is the oldest the first run accepts.
+#[test]
+fn the_oldest_supported_db_version_is_accepted() {
+    let _one = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let install = Install::new(Some(&wp_config_for("wordpress_saves", true, "")));
+    saves_with(&[
+        "UPDATE wp_options SET option_value = '61833' WHERE option_name = 'db_version'".into(),
+    ]);
+    let ran = wizard(&install.home, DEFAULTS);
+    assert_eq!(ran.result, Ok(install.written()));
+    assert!(ran.out.contains("db_version 61833\n"), "{}", ran.out);
+    saves_with(&[]);
+}
+
 #[test]
 fn myisam_tables_refuse_primary_mode() {
     let _one = SAVES

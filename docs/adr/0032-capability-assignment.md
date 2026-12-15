@@ -1,6 +1,6 @@
 # 0032: Capability assignment for extensions
 
-- Status: Proposed (draft)
+- Status: Accepted (2026-12-15)
 - Date: 2026-12-15
 
 ## Context
@@ -21,13 +21,14 @@ The owner decided capability assignment by the site's owner, in three parts: app
 
 ### The unit of decision: one grant item
 
-A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
+A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, the plain hooks as a whole, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
 
-- `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `hooks.actions:init`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
+- `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
 - `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `database.personal`
+- `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
 - `limits` for the `[limits]` table as one item
 
-Plain hooks (`hooks.actions`, `hooks.filters`, `hooks.shortcodes`) are items like the rest, so a shortcode or a filter on `the_content` may be refused. The screens group them under one heading with a control for the whole group, since a port may hold dozens.
+Plain hooks are one item (owner, 2026-12-15): a port's actions, filters and shortcodes work together, refusing one of them (an `init` action, say) usually leaves the port doing nothing, and a port may hold dozens. Sensitive hooks stay one item each, as each changes who is logged in, what they may do or what is filtered.
 
 ### Mandatory items
 
@@ -36,6 +37,7 @@ An item is mandatory when refusing it refuses the plugin: the screens show it ch
 - **`limits`** is always mandatory when the manifest has a `[limits]` table: ADR 0022 lets an extension never run with less than it was built to expect without saying so, and a limit cut back would turn into timeouts that disable the extension
 - **`[extension] requires`**, a new manifest key (SDK 0.9): an array of item names the author declares the port cannot work without, for example the option that holds its settings or the own table its data lives in. Every name must be an item of the same manifest, else the package is refused at install. The registry's review checks that `requires` is no longer than the port needs
 - Nothing else is mandatory. A plugin with every optional item refused still activates and loads, and does what its mandatory items let it do
+- A package built for an SDK before 0.9 has no `requires`, and every item of it but `limits` is optional (owner, 2026-12-15): ports already meet `denied` and `failed` wherever a host call fails, as with `HTTP_OUTBOUND` off
 
 ### How a refused item behaves at each call site
 
@@ -48,9 +50,9 @@ Each item, refused:
 
 | Item | Refused |
 | --- | --- |
-| `hooks.actions`, `hooks.filters` | the callback is dropped; the hook runs without it. A cron event of a refused hook is not fired and `cron::schedule` of it answers `false`, as `wp_schedule_event()` answers when a `pre_schedule_event` filter refuses it |
-| `hooks.shortcodes` | dropped; `[tag]` prints as text, as PHP prints an unregistered shortcode |
-| `hooks.sensitive` | dropped, as a plain hook; firing it from the extension answers `denied` |
+| `hooks` | every plain callback is dropped; each hook runs without it. A cron event of a refused hook is not fired and `cron::schedule` of it answers `false`, as `wp_schedule_event()` answers when a `pre_schedule_event` filter refuses it |
+| `hooks` (shortcodes) | dropped; `[tag]` prints as text, as PHP prints an unregistered shortcode |
+| `hooks.sensitive:<hook>` | dropped, as a plain hook; firing it from the extension answers `denied` |
 | `capabilities.options`, `options.read` | `get_option()` answers the default, `update_option()`, `add_option()` and `delete_option()` answer `false`; `register_setting()` of it is dropped, so a save through `options.php` ignores the field as PHP ignores an unregistered one |
 | `capabilities.post_types`, `taxonomies.write` | the registration is dropped: the posts and terms stay in the database, hidden as PHP hides them when the plugin is inactive; a query naming the type reads nothing |
 | `taxonomies.read`, `meta.read`, `users.meta` | reads answer as for a key or taxonomy with no value |
@@ -110,7 +112,7 @@ The runtime loads an extension with its effective grants: the installed manifest
 The operator at the server's command line is trusted as today; no password is asked.
 
 - `hyscribe plugin grants <id>` lists each item, its state (approved, refused, pending), whether it is mandatory, and its description as the screen words it
-- `hyscribe plugin grants <id> --approve <item>... --refuse <item>...` records decisions; `--approve-all` and `--refuse-optional` decide every pending item at once (`--refuse-optional` approves the mandatory ones). Refusing a mandatory item is refused with the reason. A group of the form `hooks.actions:*` names every item of a list
+- `hyscribe plugin grants <id> --approve <item>... --refuse <item>...` records decisions; `--approve-all` and `--refuse-optional` decide every pending item at once (`--refuse-optional` approves the mandatory ones). Refusing a mandatory item is refused with the reason. `hooks` names the plain hooks, and a group of the form `http.hosts:*` names every item of a list
 - `hyscribe plugin activate <id> [--approve ...] [--refuse ...] [--approve-all]` and `hyscribe plugin deactivate <id>` run the Plugins screen's activation and deactivation, writing `active_plugins` and `recently_activated` row for row as the screen does (write oracle `admin-plugins-*`). Activation with a pending item and no flag that decides it is refused, listing what is pending
 - `hyscribe plugin install` and `update` print each item; `update` also prints what is new and which of the new items are mandatory. `--allow-new-grants` as above
 - `hyscribe plugin roles <id>` lists the plugin's own capabilities against the roles; `hyscribe plugin roles <id> --give <role>:<capability>... --take <role>:<capability>...` writes them as the roles screen does
@@ -143,13 +145,13 @@ What may be assigned is the plugin's own primitive capabilities, those a role mu
 ### Threat model
 
 - **A plugin approving its own grants.** `grants.txt` and `roles.txt` live in the plugin's folder, which no extension can write: a component reads no files, the package format refuses the names, and install keeps them through the swap as it keeps `faults.txt`. An extension's `options` grant cannot name a HyScribe file, and no option holds a decision
-- **A plugin's admin page posting the forms.** An extension's admin page prints its own markup and scripts in hs-admin's origin, as a PHP plugin's page does, so its script can read the screens' nonces and post them with the administrator's cookies. Nonces alone therefore do not protect an increase. Every save that approves an item, gives a role a capability, or refuses or takes away anything on a sensitive item (a refused `authenticate` hook can switch off a second factor) asks for the administrator's password, checked as browser install checks it (ADR 0024's 2026-12-09 amendment): within the login limits of ADR 0018, a wrong password counting as a failed login. A save that only refuses or takes away non sensitive items needs the nonce alone, as reducing a plugin's reach is what a hijacked session can do least harm with
+- **A plugin's admin page posting the forms.** An extension's admin page prints its own markup and scripts in hs-admin's origin, as a PHP plugin's page does, so its script can read the screens' nonces and post them with the administrator's cookies. Nonces alone therefore do not protect an increase. Every save that approves an item (a sensitive hook included) or gives a role a capability asks for the administrator's password, checked as browser install checks it (ADR 0024's 2026-12-09 amendment): within the login limits of ADR 0018, a wrong password counting as a failed login. Refusing an item or taking a capability from a role never asks for it (owner, 2026-12-15), as reducing a plugin's reach is what a hijacked session can do least harm with
 - **A stale form.** The form posts the SHA-256 of the manifest it showed; a save against another (an update installed in between) is refused and the screen shown again, so no decision applies to an item the administrator did not see
 - **CSRF.** POST only; a nonce of each screen and plugin (`plugin-permissions_<file>`, `plugin-roles_<file>`) checked with `check_admin_referer()`'s rules; the screens send hs-admin's `frame-ancestors 'self'`; the login cookies are hs-admin's as today
 - **Who may open the screens.** Permissions: `activate_plugins`, the capability that already approves grants at activation; Roles: `activate_plugins` and `promote_users`, as both change what users may do. Both are core primitive capabilities. An extension cannot map them (its `map_meta_cap` answers only for its own capabilities), cannot be given them by a role (its `[roles] capabilities` names no core capability but `read` and `view_site_health_checks`), and `user_has_cap` is a sensitive hook the owner sees apart
 - **Escalation through roles.** The roles screen gives only the plugin's own primitive capabilities, so no choice there raises a user above what core grants; what a capability opens is the plugin's pages and routes, which the screen names. Giving one to `subscriber` is the owner's choice and is shown with a warning, as the screen lists everyone who can then reach a page
 - **Escalation through updates.** New items are pending, and pending is refused, so an update never gains reach by itself; a raised limit stops the plugin until approved
-- **A refusal as an attack.** Refusing a security plugin's sensitive hooks weakens the site; it is password checked as above and logged
+- **A refusal as an attack.** Refusing a security plugin's sensitive hooks (a refused `authenticate` hook can switch off a second factor) weakens the site. It needs the nonce and `activate_plugins` but no password, as the owner decided; it is logged, and the Plugins screen's row says the item is refused
 - **The database.** With `DB_EXTENSION_USERS` off by default, the SQL checker is the only wall and it enforces the effective `[database]` grants; with accounts on, they are made from the same effective grants, so a refused table is refused twice
 - **Audit.** Every decision is logged with the user, the plugin, the item and the outcome, and kept in `grants.txt` and `roles.txt` with its time and user
 
@@ -206,14 +208,3 @@ Every part with tests in the same change, 100% lines and regions, no surviving m
 - The command line gains `plugin grants`, `activate`, `deactivate` and `roles`
 - docs/EXTENSIONS.md (the manifest's `requires`, the refusal table), docs/SECURITY_MODEL.md (per item approval, the password check), docs/ADMIN.md (the two screens) and docs/CLI change with the implementation
 
-## Questions for the owner
-
-1. Plain hooks: refusable item by item as drafted, or approved as one group, since refusing an `init` action usually leaves a port doing nothing?
-2. Packages built before SDK 0.9 have no `requires`: treat every item as optional (recommended, as ports already handle `denied` where a host call fails), or as all mandatory, keeping today's all or nothing for them?
-3. Defaults for pending items: the drafted mix (risky kinds unchecked), all checked, or all unchecked?
-4. The password check: on every approval and sensitive change as drafted, or on sensitive items only?
-5. Gating the roles screen: `activate_plugins` and `promote_users` as drafted, or `activate_plugins` alone?
-6. Recording the owner's role choices in `roles.txt` and refusing the plugin's `add_cap` against them, or leaving the roles entirely to the plugin after each save, as PHP role editors do?
-7. REST routes: their permission callbacks are the port's code, so the roles screen can only assign the capabilities the port checks. Is that enough, or should HyScribe offer a restriction of its own per route (a role must also hold a capability), which PHP would not keep after a switch back?
-8. Themes: keep whole approval at activation as drafted, or give them the same screen?
-9. `hyscribe plugin activate` and `deactivate` on the command line: wanted, or should activation stay on the Plugins screen only?

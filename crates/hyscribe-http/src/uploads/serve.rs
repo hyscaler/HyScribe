@@ -43,11 +43,9 @@ pub(crate) fn serve(site: &Site, path: &str, headers: &HeaderMap, now: u64) -> O
         return None;
     }
     let dir = uploads.dir.canonicalize().ok()?;
-    let file = dir.join(&decoded).canonicalize().ok()?;
-    let meta = std::fs::metadata(&file)
-        .ok()
-        .filter(|_| file.starts_with(&dir))?;
-    let bytes = std::fs::read(&file).ok().filter(|_| meta.is_file())?;
+    let file = dir.join(&decoded).canonicalize().ok();
+    let file = file.filter(|file| file.starts_with(&dir))?;
+    let (bytes, meta) = super::read_plain(&file, u64::MAX)?;
     let since = meta
         .modified()
         .ok()

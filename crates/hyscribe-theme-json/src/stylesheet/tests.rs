@@ -198,6 +198,16 @@ fn background_urls_stay_in_their_string() {
     assert_eq!(background_image(None, Some(&json("[1]"))), None);
 }
 
+/// The style engine takes a background image only from a non-empty string
+/// `url`.
+#[test]
+fn background_urls_must_be_non_empty_strings() {
+    for url in [r#""""#, "5", "true", r#"["a.png"]"#, "null"] {
+        let image = json(&format!(r#"{{"url": {url}}}"#));
+        assert_eq!(background_image(Some(&image), None), None, "{url}");
+    }
+}
+
 #[test]
 fn matches_wp_theme_json() {
     check("stylesheet", |a| {

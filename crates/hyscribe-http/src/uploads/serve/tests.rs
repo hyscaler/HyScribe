@@ -145,3 +145,19 @@ async fn uploads_are_served_never_run() {
     let path = "/wp-content/uploads/2026/11/notes.txt";
     assert_eq!(get(&bare, path, None).await.status(), StatusCode::NOT_FOUND);
 }
+
+/// A FIFO in the uploads is not found, and not waited on.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fifo_is_not_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("pipe.txt"))
+        .status();
+    assert!(made.unwrap().success());
+    let site = serving(dir.path()).await;
+    let served = crate::uploads::tests::within_seconds(move || {
+        serve(&site, "/wp-content/uploads/pipe.txt", &HeaderMap::new(), 0).is_none()
+    });
+    assert_eq!(served, Some(true));
+}

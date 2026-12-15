@@ -86,6 +86,13 @@ pub(crate) fn login_style(admin_url: &dyn Fn(&str) -> String) -> String {
     )
 }
 
+/// The install screens' mark in place of the WordPress logo `install.css`
+/// draws behind `#logo`, as on `/hs-login`.
+pub fn install_style(admin_url: &dyn Fn(&str) -> String) -> String {
+    let url = mark_url(admin_url, MARK);
+    format!("<style>#logo{{background-image:url({url});}}</style>\n")
+}
+
 /// The admin bar's HyScribe item: the small mark as its icon's `:before`, as
 /// the bar's stylesheet takes icons' own background images away, hidden on
 /// the narrowest screens as the WordPress logo it replaces is.
@@ -252,5 +259,13 @@ mod tests {
         let style = welcome_style(&|path| format!("/hs-admin/{path}"));
         assert!(style.contains("url(/hs-admin/images/hyscribe-mark.svg) no-repeat"));
         assert!(style.contains("background-color:#131b26"));
+    }
+
+    #[test]
+    fn the_install_screens_show_the_brand_mark() {
+        assert_eq!(
+            super::install_style(&|path| format!("/hs-admin/{path}")),
+            "<style>#logo{background-image:url(/hs-admin/images/hyscribe-mark.svg);}</style>\n"
+        );
     }
 }

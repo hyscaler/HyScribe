@@ -1315,7 +1315,7 @@ fn insert_attachment(state: &State, attachment: &str, file: &str) -> Result<u64,
 
 /// `wp_generate_attachment_metadata()` of attachment `id` of a file the
 /// manifest grants, saved: the metadata.
-fn attachment_metadata(state: &State, id: u64, file: &str) -> Result<Lifted, SdkError> {
+fn generate_metadata(state: &State, id: u64, file: &str) -> Result<Lifted, SdkError> {
     state.grants.upload(file).map_err(denied)?;
     let meta = state
         .site()?
@@ -2970,7 +2970,7 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
                 answer(insert_attachment(cx.data(), &attachment, &file))
             },
             func_wrap "generate-attachment-metadata" => |cx: Cx<'_>, (id, file): (u64, String)| {
-                answer(attachment_metadata(cx.data(), id, &file))
+                answer(generate_metadata(cx.data(), id, &file))
             },
             func_wrap "protect-folder" => |cx: Cx<'_>, (folder, htaccess): (String, String)| {
                 answer(protect_folder(cx.data(), &folder, &htaccess))

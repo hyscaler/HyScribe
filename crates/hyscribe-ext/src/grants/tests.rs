@@ -39,6 +39,8 @@ fn grants() -> Grants {
         },
         cookies: set(&[]),
         constants: set(&["WC_REMOVE_ALL_DATA"]),
+        upload_files: set(&[]),
+        upload_folders: set(&[]),
         read_options: set(&["blog_public"]),
         plugin_file: None,
     }

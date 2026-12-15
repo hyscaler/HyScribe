@@ -1955,7 +1955,7 @@ fn uploads_are_placed_by_the_host() {
         Ok(Value::Int(2))
     );
     assert_eq!(uploads::protect_folder("logs", "deny from all"), Ok(()));
-    let calls = host.state(|state| state.uploads.clone());
+    let calls = host.state(|state| state.placed.clone());
     let expected = [
         "copy a.png b.png",
         "insert b.png {}",
@@ -1964,6 +1964,6 @@ fn uploads_are_placed_by_the_host() {
     ];
     assert_eq!(calls, expected);
     host.state(|state| state.fails.insert("uploads.protect-folder"));
-    let failed = uploads::protect_folder("logs", "deny from all");
-    assert_eq!(failed, Err(super::failed("uploads.protect-folder")));
+    let refused = uploads::protect_folder("logs", "deny from all");
+    assert_eq!(refused, Err(failed("uploads.protect-folder")));
 }

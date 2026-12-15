@@ -528,11 +528,13 @@ fn uploads_are_checked_before_the_site() {
     let clock = crate::clock::machine();
     let store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
     let state = store.data();
-    let none = || Err(SdkError::Failed(IN_REQUEST.into()));
-    let denied = |path: &str| {
+    fn none<T>() -> Result<T, SdkError> {
+        Err(SdkError::Failed(IN_REQUEST.into()))
+    }
+    fn denied<T>(path: &str) -> Result<T, SdkError> {
         let why = format!("{path} is not a file the manifest's [uploads] grants");
         Err(SdkError::Denied(why))
-    };
+    }
     assert_eq!(copy_file(state, "x.png", "b.png"), denied("b.png"));
     assert_eq!(copy_file(state, "x.png", "a.png"), none());
     assert_eq!(copy_file(state, "x.png", "logs/c.png"), none());
@@ -541,7 +543,9 @@ fn uploads_are_checked_before_the_site() {
         denied("logs/d/c.png")
     );
     assert_eq!(insert_attachment(state, "{}", "b.png"), denied("b.png"));
-    let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
+    fn invalid<T>(why: &str) -> Result<T, SdkError> {
+        Err(SdkError::Invalid(why.into()))
+    }
     assert_eq!(insert_attachment(state, "{", "a.png"), invalid("not JSON"));
     assert_eq!(
         insert_attachment(state, "1", "a.png"),
@@ -557,8 +561,8 @@ fn uploads_are_checked_before_the_site() {
     assert_eq!(insert_attachment(state, nested, "a.png"), not_text);
     let fields = r#"{"guid":"g","post_mime_type":"image/png","post_title":"t","post_content":"","post_excerpt":"","post_status":"inherit"}"#;
     assert_eq!(insert_attachment(state, fields, "a.png"), none());
-    assert_eq!(attachment_metadata(state, 1, "b.png"), denied("b.png"));
-    assert_eq!(attachment_metadata(state, 1, "a.png"), none());
+    assert_eq!(generate_metadata(state, 1, "b.png"), denied("b.png"));
+    assert_eq!(generate_metadata(state, 1, "a.png"), none());
     let folder = Err(SdkError::Denied(
         "x is not a folder the manifest's [uploads] grants".into(),
     ));

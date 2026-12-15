@@ -111,6 +111,8 @@ fn files_placed_by_path_are_placed_whole() {
     std::fs::write(dir.path().join("two"), b"two").unwrap();
     folder.put("two", "a.jpg", true).unwrap();
     assert_eq!(std::fs::read(dir.path().join("a.jpg")).unwrap(), b"two");
+    let read = std::io::read_to_string(folder.open("a.jpg").unwrap()).unwrap();
+    assert_eq!(read, "two");
     folder.remove("one", &file);
     assert_eq!(folder.names().unwrap(), ["a.jpg"]);
     assert!(ByPath(dir.path().join("missing")).names().is_err());

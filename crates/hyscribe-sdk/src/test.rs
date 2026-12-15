@@ -180,7 +180,7 @@ pub struct State {
     /// place here, from 1.
     pub inserted: Vec<String>,
     /// Each call of the `uploads` interface, with its arguments.
-    pub uploads: Vec<String>,
+    pub placed: Vec<String>,
     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
     /// `wp_delete_post()`, with its arguments.
     pub post_writes: Vec<String>,

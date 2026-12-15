@@ -36,9 +36,12 @@ fn shown(name: &str) -> Option<&'static str> {
 /// Whether a folder of `path` below `dir` has a `.htaccess` of `deny from
 /// all`, the one `.htaccess` HyScribe reads.
 fn denied(dir: &std::path::Path, path: &str) -> bool {
-    let mut folders = path.match_indices('/').map(|(at, _)| &path[..at]);
-    folders.any(|folder| {
-        let htaccess = super::read_plain(&dir.join(folder).join(".htaccess"), 64);
+    let mut folder = dir.to_path_buf();
+    let mut steps = path.split('/');
+    steps.next_back();
+    steps.any(|step| {
+        folder.push(step);
+        let htaccess = super::read_plain(&folder.join(".htaccess"), 64);
         htaccess.is_some_and(|(bytes, _)| bytes.trim_ascii().eq_ignore_ascii_case(b"deny from all"))
     })
 }

@@ -1814,7 +1814,7 @@ pub mod constants {
 }
 
 pub mod uploads {
-    //! `uploads`: each call kept in `State::uploads`.
+    //! `uploads`: each call kept in `State::placed`.
 
     use alloc::format;
 
@@ -1823,28 +1823,28 @@ pub mod uploads {
 
     pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
         let call = format!("copy {source} {target}");
-        live("uploads.copy-file", |state| state.uploads.push(call)).map(|()| true)
+        live("uploads.copy-file", |state| state.placed.push(call)).map(|()| true)
     }
 
-    /// The attachment's ID is its call's place in `State::uploads`.
+    /// The attachment's ID is its call's place in `State::placed`.
     pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
         let call = format!("insert {file} {attachment}");
         live("uploads.insert-attachment", |state| {
-            state.uploads.push(call);
-            state.uploads.len() as u64
+            state.placed.push(call);
+            state.placed.len() as u64
         })
     }
 
     pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Wire, SdkError> {
         let call = format!("generate {id} {file}");
         live("uploads.generate-attachment-metadata", |state| {
-            state.uploads.push(call);
+            state.placed.push(call);
             crate::Value::Int(id as i64).__to_wit()
         })
     }
 
     pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
         let call = format!("protect {folder} {htaccess}");
-        live("uploads.protect-folder", |state| state.uploads.push(call))
+        live("uploads.protect-folder", |state| state.placed.push(call))
     }
 }

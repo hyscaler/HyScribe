@@ -2900,6 +2900,9 @@ fn an_activation_places_uploads_through_the_site() -> Result<(), Fault> {
     assert_eq!(placed[2], "generate 7 ext-placeholder.png");
     assert_eq!(placed[3], "protect ext_uploads deny from all");
     assert_eq!(placed[4], "protect ext-logs Options -Indexes");
-    assert_eq!(site.option("ext_locale"), Some(Value::Int(7)));
+    assert_eq!(
+        site.option("ext_locale"),
+        Some(Value::String(b"placed".to_vec()))
+    );
     Ok(())
 }

@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
 -- Content reference/main-query/golden.sh adds and deletes after: eight
--- published posts in Uncategorized with their own dates and menu orders,
+-- published posts in Uncategorized with their own dates and menu orders
+-- (block content, as the editor saves it),
 -- two of them under the tag `hidden`, whose term_taxonomy_id is not its
 -- term_id, and the test extension's lookup table as WooCommerce's product
 -- meta lookup keeps prices, sales and ratings, a row for each post with
@@ -32,21 +33,21 @@ INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, 
 INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status,
   comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt,
   post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
-  (851, 1, '2026-11-05 10:00:00', '2026-11-05 10:00:00', 'Item A words', 'Item A', '', 'publish', 'closed', 'closed', '', 'item-a', '', '',
+  (851, 1, '2026-11-05 10:00:00', '2026-11-05 10:00:00', '<!-- wp:paragraph -->\n<p>Item A words</p>\n<!-- /wp:paragraph -->', 'Item A', '', 'publish', 'closed', 'closed', '', 'item-a', '', '',
    '2026-11-05 10:00:00', '2026-11-05 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=851', 3, 'post', '', 0),
-  (852, 1, '2026-11-06 10:00:00', '2026-11-06 10:00:00', 'Item B words', 'Item B', '', 'publish', 'closed', 'closed', '', 'item-b', '', '',
+  (852, 1, '2026-11-06 10:00:00', '2026-11-06 10:00:00', '<!-- wp:paragraph -->\n<p>Item B words</p>\n<!-- /wp:paragraph -->', 'Item B', '', 'publish', 'closed', 'closed', '', 'item-b', '', '',
    '2026-11-06 10:00:00', '2026-11-06 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=852', 1, 'post', '', 0),
-  (853, 1, '2026-11-07 10:00:00', '2026-11-07 10:00:00', 'Item C words', 'Item C', '', 'publish', 'closed', 'closed', '', 'item-c', '', '',
+  (853, 1, '2026-11-07 10:00:00', '2026-11-07 10:00:00', '<!-- wp:paragraph -->\n<p>Item C words</p>\n<!-- /wp:paragraph -->', 'Item C', '', 'publish', 'closed', 'closed', '', 'item-c', '', '',
    '2026-11-07 10:00:00', '2026-11-07 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=853', 2, 'post', '', 0),
-  (854, 1, '2026-11-08 10:00:00', '2026-11-08 10:00:00', 'Item D words', 'Item D', '', 'publish', 'closed', 'closed', '', 'item-d', '', '',
+  (854, 1, '2026-11-08 10:00:00', '2026-11-08 10:00:00', '<!-- wp:paragraph -->\n<p>Item D words</p>\n<!-- /wp:paragraph -->', 'Item D', '', 'publish', 'closed', 'closed', '', 'item-d', '', '',
    '2026-11-08 10:00:00', '2026-11-08 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=854', 1, 'post', '', 0),
-  (855, 1, '2026-11-09 10:00:00', '2026-11-09 10:00:00', 'Item E words', 'Item E', '', 'publish', 'closed', 'closed', '', 'item-e', '', '',
+  (855, 1, '2026-11-09 10:00:00', '2026-11-09 10:00:00', '<!-- wp:paragraph -->\n<p>Item E words</p>\n<!-- /wp:paragraph -->', 'Item E', '', 'publish', 'closed', 'closed', '', 'item-e', '', '',
    '2026-11-09 10:00:00', '2026-11-09 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=855', 0, 'post', '', 0),
-  (856, 1, '2026-11-10 10:00:00', '2026-11-10 10:00:00', 'Item F words', 'Item F', '', 'publish', 'closed', 'closed', '', 'item-f', '', '',
+  (856, 1, '2026-11-10 10:00:00', '2026-11-10 10:00:00', '<!-- wp:paragraph -->\n<p>Item F words</p>\n<!-- /wp:paragraph -->', 'Item F', '', 'publish', 'closed', 'closed', '', 'item-f', '', '',
    '2026-11-10 10:00:00', '2026-11-10 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=856', 2, 'post', '', 0),
-  (857, 1, '2026-11-11 10:00:00', '2026-11-11 10:00:00', 'Item G words', 'Item G', '', 'publish', 'closed', 'closed', '', 'item-g', '', '',
+  (857, 1, '2026-11-11 10:00:00', '2026-11-11 10:00:00', '<!-- wp:paragraph -->\n<p>Item G words</p>\n<!-- /wp:paragraph -->', 'Item G', '', 'publish', 'closed', 'closed', '', 'item-g', '', '',
    '2026-11-11 10:00:00', '2026-11-11 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=857', 0, 'post', '', 0),
-  (858, 1, '2026-11-12 10:00:00', '2026-11-12 10:00:00', 'Item H words', 'Item H', '', 'publish', 'closed', 'closed', '', 'item-h', '', '',
+  (858, 1, '2026-11-12 10:00:00', '2026-11-12 10:00:00', '<!-- wp:paragraph -->\n<p>Item H words</p>\n<!-- /wp:paragraph -->', 'Item H', '', 'publish', 'closed', 'closed', '', 'item-h', '', '',
    '2026-11-12 10:00:00', '2026-11-12 10:00:00', '', 0, 'http://127.0.0.1:8081/?p=858', 5, 'post', '', 0);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES
   (851, 1, 0), (852, 1, 0), (853, 1, 0), (854, 1, 0), (855, 1, 0), (856, 1, 0), (857, 1, 0), (858, 1, 0),

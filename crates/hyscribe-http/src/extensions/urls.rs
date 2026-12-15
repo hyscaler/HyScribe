@@ -7,7 +7,7 @@
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, php_trim, urlencode};
 use hyscribe_render::attachment::upload_baseurl;
-use hyscribe_render::date::format_unix;
+use hyscribe_render::date::{format_unix, site_zone};
 use hyscribe_render::link::rest_url;
 
 use super::UNSERVED;
@@ -232,7 +232,16 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
 /// the default folder only, no folder made and its `upload_dir` filter not fired.
 fn upload_dir(site: &Site, time: &Value) -> Result<Value, &'static str> {
     let uploads = site.uploads.as_ref().ok_or(UNSERVED)?;
-    let option = |name: &str| site.raw_option(name).to_vec();
+    upload_dir_in(uploads, &|name| site.raw_option(name).to_vec(), time)
+}
+
+/// `wp_upload_dir( $time )` of `uploads` with the options `option` reads,
+/// as an action answers it without a site.
+pub(super) fn upload_dir_in(
+    uploads: &crate::Uploads,
+    option: &dyn Fn(&str) -> Vec<u8>,
+    time: &Value,
+) -> Result<Value, &'static str> {
     let path = option("upload_path");
     let path = php_trim(&path);
     let default = is_empty_string(path) || path == b"wp-content/uploads";
@@ -243,7 +252,10 @@ fn upload_dir(site: &Site, time: &Value) -> Result<Value, &'static str> {
         true => Vec::new(),
         false => {
             let time = match time.is_empty() {
-                true => format_unix("Y-m-d H:i:s", crate::now(), site.zone()).into_bytes(),
+                true => {
+                    let zone = site_zone(&option("timezone_string"), &option("gmt_offset"));
+                    format_unix("Y-m-d H:i:s", crate::now(), zone).into_bytes()
+                }
                 false => time.to_php_string(),
             };
             let part = |range: std::ops::Range<usize>| {

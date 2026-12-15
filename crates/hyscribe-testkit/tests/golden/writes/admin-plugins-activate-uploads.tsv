@@ -1,5 +1,5 @@
 # The rows PHP WordPress writes for the action admin-plugins-activate-uploads (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-15 00:55:28 to 2026-12-15 00:55:28 UTC.
+# %now% and %unix% stand for times from 2026-12-15 04:25:11 to 2026-12-15 04:25:12 UTC.
 # %wp_posts:1% is 4.
 # %wp_postmeta:1% is 3.
 # %wp_postmeta:2% is 4.
@@ -15,7 +15,7 @@ wp_options	ext_active	+	option_value	1
 wp_options	ext_locale	+	autoload	auto
 wp_options	ext_locale	+	option_id	%wp_options:3%
 wp_options	ext_locale	+	option_name	ext_locale
-wp_options	ext_locale	+	option_value	4
+wp_options	ext_locale	+	option_value	placed
 wp_options	recently_activated	+	autoload	off
 wp_options	recently_activated	+	option_id	%wp_options:4%
 wp_options	recently_activated	+	option_name	recently_activated

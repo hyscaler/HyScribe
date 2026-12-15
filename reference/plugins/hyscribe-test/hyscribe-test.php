@@ -68,6 +68,9 @@
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
+ * - while `ext_hooks` is `uploads`, activation copies `assets/placeholder.png`
+ *   into the uploads folder with its attachment, marks `ext_locale`, and
+ *   keeps two folders from the web, as WooCommerce's installer does
  * - `init` registers the post type the option `ext_types` names, as CPT UI
  *   registers the types it stores
  */
@@ -182,7 +185,7 @@ register_activation_hook(
 				'post_status'    => 'inherit',
 			);
 			$attach_id  = wp_insert_attachment( $attachment, $filename );
-			update_option( 'ext_locale', $attach_id );
+			update_option( 'ext_locale', $attach_id > 0 ? 'placed' : 'failed' );
 			require_once ABSPATH . 'wp-admin/includes/image.php';
 			wp_update_attachment_metadata( $attach_id, wp_generate_attachment_metadata( $attach_id, $filename ) );
 			$folders = array(

@@ -1247,6 +1247,12 @@ impl hyscribe_ext::Site for Live {
                     current_user(&site, user, shown)
                 }))
             }
+            Get(name, args) if name == "wp_upload_dir" && self.2.site().is_none() => {
+                let uploads = self.uploads()?;
+                let time = args.first().cloned().unwrap_or_default();
+                let dir = self.read_options(|option| urls::upload_dir_in(&uploads, option, &time));
+                dir?.map_err(String::from)
+            }
             Get(name, args) if name == "wp_rand" => {
                 let bound = |at: usize, default| match args.get(at) {
                     None | Some(Value::Null) => Ok(default),
@@ -1527,13 +1533,8 @@ impl hyscribe_ext::Site for Live {
             return Err(format!("{id} is not an attachment of {file}"));
         }
         let handled = uploads.read_upload(file).map_err(failed)?;
-        let option = |name: &str| {
-            let value = self.get_option(name).ok().flatten();
-            value.map(|value| value.to_php_string()).unwrap_or_default()
-        };
-        let generated = uploads
-            .generate_with(&option, &handled, id)
-            .map_err(failed)?;
+        let sized = self.read_options(|option| crate::uploads::sized(option))?;
+        let generated = uploads.generate_with(sized, &handled, id).map_err(failed)?;
         let meta = generated.meta.clone();
         self.ask(Box::new(move |write| {
             Box::pin(async move { save(write, id, &generated).await })
@@ -1557,6 +1558,36 @@ impl Live {
             .uploads
             .clone()
             .ok_or("the site has no uploads folder".to_string())
+    }
+
+    /// The option `name` as PHP reads it as a string, empty when not set;
+    /// `siteurl` is the one `admin_url()` is under, as `WP_SITEURL` sets it.
+    fn option_bytes(&self, name: &str) -> Result<Vec<u8>, String> {
+        let admin = self.6.as_ref().map(|posting| posting.admin.as_str());
+        let site_url = admin.and_then(|admin| admin.strip_suffix("/hs-admin/"));
+        if name == "siteurl"
+            && let Some(url) = site_url
+        {
+            return Ok(url.as_bytes().to_vec());
+        }
+        let value = hyscribe_ext::Site::get_option(self, name)?;
+        Ok(value.map(|value| value.to_php_string()).unwrap_or_default())
+    }
+
+    /// `with` over the options it reads, failed when one of the reads fails.
+    fn read_options<T>(
+        &self,
+        with: impl FnOnce(&dyn Fn(&str) -> Vec<u8>) -> T,
+    ) -> Result<T, String> {
+        let fault = std::cell::RefCell::new(None);
+        let option = |name: &str| {
+            self.option_bytes(name).unwrap_or_else(|why| {
+                fault.borrow_mut().get_or_insert(why);
+                Vec::new()
+            })
+        };
+        let answer = with(&option);
+        fault.into_inner().map_or(Ok(answer), Err)
     }
 }
 

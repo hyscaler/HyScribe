@@ -971,7 +971,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     assert_eq!(extension.slug(), "ext");
     assert_eq!(extension.hooks().len(), 116);
     assert_eq!(
-        extension.hooks().get(76),
+        extension.hooks().get(78),
         Some(&Hook {
             hook: "ext_action".into(),
             action: true,

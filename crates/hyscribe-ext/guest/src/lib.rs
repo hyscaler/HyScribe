@@ -2559,7 +2559,8 @@ fn place_uploads() -> Result<(), SdkError> {
         ("post_status", &json::string("inherit")),
     ]);
     let id = uploads::insert_attachment(&attachment, file)?;
-    options::set("ext_locale", &Value::Int(id as i64), None)?;
+    let placed = if id > 0 { "placed" } else { "failed" };
+    options::set("ext_locale", &Value::Text(placed.into()), None)?;
     uploads::generate_attachment_metadata(id, file)?;
     uploads::protect_folder("ext_uploads", "deny from all")?;
     uploads::protect_folder("ext-logs", "Options -Indexes")

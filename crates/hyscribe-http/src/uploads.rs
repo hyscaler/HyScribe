@@ -18,7 +18,9 @@ use axum::body::Bytes;
 use hyscribe_image::codec::Limits;
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
-use hyscribe_image::subsizes::{Generated, Upload, wp_generate_attachment_metadata};
+use hyscribe_image::subsizes::{
+    Generated, SubSize, Upload, wp_generate_attachment_metadata, wp_get_registered_image_subsizes,
+};
 use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
 use hyscribe_phpser::{Value, is_empty_string};
 
@@ -802,18 +804,17 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> std::io::Result<Generated> {
-        self.generate_with(&|name| site.raw_option(name).to_vec(), handled, id)
+        self.generate_with(sized(&|name| site.raw_option(name).to_vec()), handled, id)
     }
 
-    /// [`Uploads::generate`] with the site's options as `option` reads them.
+    /// [`Uploads::generate`] with the registered `sizes` and the uploads
+    /// URL's `host`, as [`sized`] reads them.
     pub(crate) fn generate_with(
         &self,
-        option: &dyn Fn(&str) -> Vec<u8>,
+        (sizes, host): (Vec<SubSize>, Vec<u8>),
         handled: &Handled,
         id: u64,
     ) -> std::io::Result<Generated> {
-        let sizes = hyscribe_image::subsizes::wp_get_registered_image_subsizes(option);
-        let host = hyscribe_render::link::host(&option("siteurl"));
         let (bytes, file, mime) = (
             handled.bytes.clone(),
             handled.file.clone(),
@@ -898,6 +899,13 @@ impl Uploads {
     pub(crate) fn added(&self, id: u64) {
         self.hooks.add_attachment(id);
     }
+}
+
+/// The registered image sizes and the uploads URL's host, from the options
+/// `option` reads.
+pub(crate) fn sized(option: &dyn Fn(&str) -> Vec<u8>) -> (Vec<SubSize>, Vec<u8>) {
+    let sizes = wp_get_registered_image_subsizes(option);
+    (sizes, hyscribe_render::link::host(&option("siteurl")))
 }
 
 #[cfg(test)]

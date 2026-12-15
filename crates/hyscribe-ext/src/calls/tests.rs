@@ -476,6 +476,47 @@ fn calls_without_a_request_fail_at_the_site() {
     assert_eq!(localized, Err(SdkError::Invalid("not JSON".into())));
 }
 
+/// Pages, term writes and core indexes check their grants and arguments
+/// before they ask the site, and with none to ask fail there.
+#[test]
+fn page_term_and_index_calls_check_before_the_site() {
+    let engine = wasmtime::Engine::default();
+    let mut grants = crate::Grants::default();
+    let declared = "comments.ext_a (comment_type)".to_string();
+    grants.database.core_indexes = [declared].into();
+    let (ungranted, slug) = (Arc::new(crate::Grants::default()), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    let store = State::store(&engine, (&ungranted, &slug), Phase::Init, 1 << 20, &clock);
+    let page = r#"{"post_type":"page"}"#;
+    let refused = insert_post(store.data(), page);
+    assert_eq!(
+        refused,
+        Err(SdkError::Denied(
+            "post type page is not in the manifest's [capabilities] core_posts".into()
+        ))
+    );
+    grants.core_posts = ["page".to_string()].into();
+    let grants = Arc::new(grants);
+    let mut store = State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock);
+    let state = store.data_mut();
+    state.lifecycle = Some(Lifecycle::Activate);
+    let none = || SdkError::Failed(IN_REQUEST.into());
+    let not_json = || SdkError::Invalid("not JSON".into());
+    assert_eq!(insert_post(state, page).unwrap_err(), none());
+    assert_eq!(update_post(state, "{").unwrap_err(), not_json());
+    let index = || ("comments".to_string(), "ext_a".to_string());
+    assert_eq!(core_index(state, index(), true).unwrap_err(), none());
+    let term = ("t".to_string(), "A".to_string(), "{".to_string());
+    assert_eq!(insert_term(state, term).unwrap_err(), not_json());
+    assert_eq!(
+        update_term(state, ("t".into(), 1, "{".into())).unwrap_err(),
+        not_json()
+    );
+    assert_eq!(delete_term(state, ("t".into(), 1)).unwrap_err(), none());
+    let set = (1, "1".to_string(), "t".to_string(), false);
+    assert_eq!(set_object_terms(state, set).unwrap_err(), none());
+}
+
 /// `init` reads granted options from the site it loads on, each read kept;
 /// on no site it reads none, and an option it is not granted is refused.
 #[test]

@@ -264,12 +264,19 @@ function hyscribe_test_open_shop() {
 		)
 	);
 	$set     = wp_set_object_terms( $item, array( $clothing['term_id'] ), 'ext_cat', true );
-	$kept    = function ( $written ) {
-		return is_wp_error( $written ) ? $written->get_error_code() : $written['term_id'];
+	// What each call answered, by the IDs it answered rather than their values.
+	$same    = function ( $a, $b ) {
+		return (int) $a === (int) $b ? 'true' : 'false';
 	};
-	$set     = 'Ok([' . implode( ', ', array_map( 'intval', $set ) ) . '])';
+	$kept    = function ( $written, $term ) use ( $same ) {
+		return is_wp_error( $written )
+			? $written->get_error_code() . ' ' . $same( $written->get_error_data(), $term )
+			: $same( $written['term_id'], $term );
+	};
+	$set     = array( (int) $clothing['term_taxonomy_id'] ) === array_map( 'intval', $set ) ? 'true' : 'false';
 	$deleted = $deleted ? 'true' : 'false';
-	add_option( 'ext_locale', "$shop $cart {$kept( $renamed )} {$kept( $again )} $deleted $set" );
+	$cart   -= $shop;
+	add_option( 'ext_locale', "$cart {$kept( $renamed, $shirts['term_id'] )} {$kept( $again, $clothing['term_id'] )} $deleted $set" );
 }
 
 // The `indexes` state's indexes on `wp_comments`, each added once.

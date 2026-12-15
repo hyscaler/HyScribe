@@ -1025,6 +1025,26 @@ pub(crate) async fn ddl<T>(
     done.map_err(db_error)
 }
 
+/// The `ALTER TABLE` adding the index `name` with `columns` where it is not
+/// `found`, or dropping it with none where it is; none otherwise.
+fn index_change(
+    (table, name): (&str, &str),
+    columns: Option<&[String]>,
+    found: bool,
+) -> Option<String> {
+    match columns {
+        Some(columns) if !found => {
+            let columns: Vec<String> = columns.iter().map(|c| format!("`{c}`")).collect();
+            Some(format!(
+                "ALTER TABLE `{table}` ADD INDEX `{name}` ({})",
+                columns.join(", ")
+            ))
+        }
+        None if found => Some(format!("ALTER TABLE `{table}` DROP INDEX `{name}`")),
+        _ => None,
+    }
+}
+
 /// An index's name, or with `upper` a column's, as a declaration writes
 /// it: 1 to 64 lower case letters, digits and `_`.
 fn index_name(name: &str, upper: bool) -> bool {
@@ -1124,23 +1144,17 @@ impl Writer {
             .bind(&table)
             .bind(name)
             .fetch_optional(&mut *conn)
-            .await?
-            .is_some();
-            let change = match columns {
-                Some(columns) if !found => {
-                    let columns: Vec<String> = columns.iter().map(|c| format!("`{c}`")).collect();
-                    format!(
-                        "ALTER TABLE `{table}` ADD INDEX `{name}` ({})",
-                        columns.join(", ")
-                    )
+            .await;
+            let change = found.map(|found| index_change((&table, name), columns, found.is_some()));
+            match change {
+                Ok(Some(change)) => {
+                    let changed = sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+                        .execute(conn)
+                        .await;
+                    changed.map(|_| true)
                 }
-                None if found => format!("ALTER TABLE `{table}` DROP INDEX `{name}`"),
-                _ => return Ok(false),
-            };
-            let changed = sqlx::raw_sql(sqlx::AssertSqlSafe(change))
-                .execute(conn)
-                .await;
-            changed.map(|_| true)
+                unchanged => unchanged.map(|_| false),
+            }
         })
         .await
     }

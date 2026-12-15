@@ -487,10 +487,9 @@ fn earlier_sdks_never_upgrade() {
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let earlier = manifest.replace("sdk = \"0.8\"", "sdk = \"0.6\"");
     let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
-    let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
-        "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",
-        "\n",
-    );
+    let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "");
+    // `[database]` is the manifest's last table.
+    let earlier = earlier.split("\n[database]\n").next().unwrap();
     std::fs::write(folder.join(manifest::FILE), earlier).unwrap();
     approve(&runtime);
     assert!(runtime.upgrades(&files(&[FILE])).0.is_empty());

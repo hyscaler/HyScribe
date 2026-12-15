@@ -229,10 +229,12 @@ impl Tables {
 
     /// The declared index `name` on the WordPress table `table`.
     pub(crate) fn core_index(&self, table: &str, name: &str) -> Result<CoreIndex, String> {
-        let indexes = self.core_indexes()?;
-        let found = indexes
-            .into_iter()
-            .find(|index| index.table == table && index.name == name);
+        // The declarations were read when the manifest loaded.
+        let mut indexes = self
+            .core_indexes
+            .iter()
+            .flat_map(|declared| CoreIndex::read(declared));
+        let found = indexes.find(|index| index.table == table && index.name == name);
         found.ok_or(format!(
             "index {name} on {table} is not in the manifest's [database] core_indexes"
         ))

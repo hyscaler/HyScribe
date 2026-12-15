@@ -482,17 +482,18 @@ fn shop_page(slug: &str, title: &str, content: &str) -> Result<u64, SdkError> {
     ))
 }
 
-/// What a term write answered, as the PHP plugin keeps it: the term's ID,
-/// or the error's code.
-fn term_kept(written: Result<(u64, u64), terms::TermError>) -> String {
+/// What a term write answered, as the PHP plugin keeps it: whether its term
+/// is `term`, or the error's code and whether the term it names is.
+fn term_kept(written: Result<(u64, u64), terms::TermError>, term: u64) -> String {
     match written {
-        Ok((term_id, _)) => term_id.to_string(),
-        Err((code, _)) => code,
+        Ok((term_id, _)) => (term_id == term).to_string(),
+        Err((code, existing)) => format!("{code} {}", existing == term),
     }
 }
 
 /// The role, pages and terms activation writes while `ext_hooks` is
-/// `shop`, as the PHP plugin writes them, keeping the IDs in `ext_locale`.
+/// `shop`, as the PHP plugin writes them, keeping in `ext_locale` what
+/// each call answered, by the IDs it answered rather than their values.
 fn open_shop() -> Result<(), SdkError> {
     let caps: Vec<(&str, bool)> = SHOP_CAPS.iter().map(|cap| (*cap, true)).collect();
     roles::add("ext_shop", "Shop manager", &caps)?;
@@ -500,7 +501,7 @@ fn open_shop() -> Result<(), SdkError> {
     roles::add_cap("administrator", "ext_manage", true)?;
     let shop = shop_page("shop", "Shop", "")?;
     let cart = shop_page("cart", "Cart", "<!-- wp:shortcode -->[ext]<!-- /wp:shortcode -->")?;
-    let (clothing, _) = terms::insert("ext_cat", "Clothing", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
+    let (clothing, clothing_tt) = terms::insert("ext_cat", "Clothing", "{}")?.map_err(|(code, _)| SdkError::Failed(code))?;
     let shirts = format!(r#"{{"parent":{clothing},"description":"Tops \\o/"}}"#);
     let (shirts, _) = terms::insert("ext_cat", "Shirts", &shirts)?.map_err(|(code, _)| SdkError::Failed(code))?;
     let renamed = terms::update("ext_cat", shirts, r#"{"name":"T-shirts","slug":"t-shirts"}"#)?;
@@ -513,9 +514,11 @@ fn open_shop() -> Result<(), SdkError> {
     ))?;
     let set = terms::set_object_terms(item, &format!("[{clothing}]"), "ext_cat", true)?;
     let kept = format!(
-        "{shop} {cart} {} {} {deleted} {set:?}",
-        term_kept(renamed),
-        term_kept(again)
+        "{} {} {} {deleted} {}",
+        cart - shop,
+        term_kept(renamed, shirts),
+        term_kept(again, clothing),
+        set == Ok(vec![clothing_tt])
     );
     options::add("ext_locale", &Value::Text(kept), None).map(drop)
 }

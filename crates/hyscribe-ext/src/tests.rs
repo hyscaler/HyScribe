@@ -700,7 +700,8 @@ impl Site for TestSite {
     }
 
     /// Keeps the call in the log; a term `fail` fails, a term `taken`
-    /// answers `term_exists`, and each call answers what it would.
+    /// answers `term_exists`, appending to post 70 answers
+    /// `invalid_taxonomy`, and each call answers what it would.
     fn write_terms(&self, call: &TermCall) -> Result<Termed, String> {
         self.note(format!("{call:?}"));
         match call {
@@ -716,6 +717,7 @@ impl Site for TestSite {
             TermCall::Delete(_, id) if *id == 8 => Ok(Termed::Error("invalid_term".into(), 0)),
             TermCall::Delete(_, id) => Ok(Termed::Deleted(*id == 5)),
             TermCall::SetObject(_, _, terms, _) if terms.is_empty() => Ok(Termed::Ids(5, 6)),
+            TermCall::SetObject(_, 70, _, true) => Ok(Termed::Error("invalid_taxonomy".into(), 0)),
             TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),
         }
     }

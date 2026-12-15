@@ -172,14 +172,6 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities] hash_schemes must be a list of names without spaces",
         ),
         (
-            "[database]\ncore_indexes = ['comments.é (comment_type)']\n",
-            "[database] core_indexes must be a list of printable texts",
-        ),
-        (
-            "[database]\ncore_indexes = ['comments.x comment_type']\n",
-            "[database] core_indexes \"comments.x comment_type\" is not table.name (column, ...)",
-        ),
-        (
             "[capabilities]\ndb_tables = []\n",
             "[capabilities] has no key db_tables",
         ),
@@ -409,6 +401,14 @@ fn database_tables_from_sdk_0_7() {
             "[database] personal must be true or false",
         ),
         ("[database]\ntables = []\n", "[database] has no key tables"),
+        (
+            "[database]\ncore_indexes = ['comments.é (comment_type)']\n",
+            "[database] core_indexes must be a list of printable texts",
+        ),
+        (
+            "[database]\ncore_indexes = ['comments.x comment_type']\n",
+            "[database] core_indexes \"comments.x comment_type\" is not table.name (column, ...)",
+        ),
     ];
     for (extra, why) in more {
         let text = sdk(&plugin(extra));

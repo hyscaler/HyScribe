@@ -323,7 +323,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         other => panic!("{other:?}"),
     });
     assert_eq!(
-        terms[2..],
+        terms[2..10],
         [
             error("empty_term_name"),
             error("missing_parent"),

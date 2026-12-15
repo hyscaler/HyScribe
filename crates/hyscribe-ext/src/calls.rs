@@ -1305,7 +1305,6 @@ const PAGE_STATUSES: [&[u8]; 2] = [b"draft", b"publish"];
 /// `upgrade` only, a draft or published, with its `post_author`, as a
 /// plugin creates its own pages.
 fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let (site, shared, me) = state.live()?;
     let postarr = json(postarr)?;
     let post_type = match lookup(postarr.as_array().unwrap_or_default(), "post_type") {
         None => "post".into(),
@@ -1313,6 +1312,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         Some(_) => return Err(SdkError::Invalid("post_type is a string".into())),
     };
     if post_type != "page" {
+        let (site, shared, me) = state.live()?;
         let postarr = self::postarr(postarr, &["tax_input"])?;
         let entries = postarr.as_array().unwrap_or_default();
         let own = own_type(state, (&shared, me), &post_type)?;
@@ -1340,6 +1340,7 @@ fn insert_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
         return Err(SdkError::Invalid("post_author is a user's ID".into()));
     }
     meta_input(state, entries)?;
+    let site = state.site()?;
     site.insert_post(&postarr, &NewPost::Page).map_err(failed)
 }
 
@@ -1375,7 +1376,7 @@ type TermAnswer<T> = Result<T, (String, u64)>;
 fn write_terms(
     state: &State,
     taxonomy: &str,
-    call: impl FnOnce(OwnTaxonomy) -> TermCall,
+    call: Box<dyn FnOnce(OwnTaxonomy) -> TermCall + '_>,
 ) -> Result<Termed, SdkError> {
     let (site, shared, me) = state.live()?;
     let (own, _) = own_taxonomy(state, (&shared, me), taxonomy)?;
@@ -1410,7 +1411,7 @@ fn insert_term(
     (taxonomy, term, args): (String, String, String),
 ) -> Result<TermAnswer<(u64, u64)>, SdkError> {
     let args = term_args(&args, &["slug", "description", "parent"])?;
-    let call = |own| TermCall::Insert(own, term.into_bytes(), args);
+    let call = Box::new(|own| TermCall::Insert(own, term.into_bytes(), args));
     termed(write_terms(state, &taxonomy, call)?, ids)
 }
 
@@ -1421,14 +1422,18 @@ fn update_term(
 ) -> Result<TermAnswer<(u64, u64)>, SdkError> {
     let args = term_args(&args, &["name", "slug", "description", "parent"])?;
     termed(
-        write_terms(state, &taxonomy, |own| TermCall::Update(own, id, args))?,
+        write_terms(
+            state,
+            &taxonomy,
+            Box::new(|own| TermCall::Update(own, id, args)),
+        )?,
         ids,
     )
 }
 
 /// `wp_delete_term( $term_id, $taxonomy )`.
 fn delete_term(state: &State, (taxonomy, id): (String, u64)) -> Result<bool, SdkError> {
-    let deleted = write_terms(state, &taxonomy, |own| TermCall::Delete(own, id))?;
+    let deleted = write_terms(state, &taxonomy, Box::new(|own| TermCall::Delete(own, id)))?;
     let deleted = termed(deleted, |termed| match termed {
         Termed::Deleted(deleted) => Some(deleted),
         _ => None,
@@ -1457,7 +1462,7 @@ fn set_object_terms(
         "a post of a type the extension registered".into(),
     ))?;
     own_type(state, (&shared, me), &post.post_type)?;
-    let call = |own| TermCall::SetObject(own, object, given, append);
+    let call = Box::new(move |own| TermCall::SetObject(own, object, given, append));
     termed(
         write_terms(state, &taxonomy, call)?,
         |termed| match termed {
@@ -1494,8 +1499,8 @@ fn core_index(state: &State, (table, name): (String, String), add: bool) -> Resu
 /// `wp_update_post( $postarr )` of a post of a type the extension registered
 /// and its manifest grants, never of another type: 0 for no such post.
 fn update_post(state: &State, postarr: &str) -> Result<u64, SdkError> {
-    let (site, shared, me) = state.live()?;
     let postarr = self::postarr(json(postarr)?, &["ID"])?;
+    let (site, shared, me) = state.live()?;
     let entries = postarr.as_array().unwrap_or_default();
     let id = match lookup(entries, "ID") {
         Some(&Value::Int(id)) if id > 0 => id.cast_unsigned(),

@@ -35,6 +35,23 @@ async fn database_errors_end_every_step() {
         },
     )
     .await;
+    // And the terms of its taxonomies an insert sets.
+    crate::tests::fails_at_each_step(
+        async |_| (),
+        async |w, ()| {
+            let mut given = item("publish", b"A");
+            let kind = crate::terms::Registered {
+                name: "ext_kind".into(),
+                hierarchical: false,
+                object_types: vec!["ext_item".into()],
+            };
+            given.registered_terms = vec![(kind, Value::String(b"Red".to_vec()))];
+            let prepared = wp_insert_post_data(w, &admin(), given, &post_type).await?;
+            wp_insert_registered_post(w, &admin(), prepared, &[]).await?;
+            Ok(())
+        },
+    )
+    .await;
 }
 
 /// A type that supports revisions.
@@ -382,4 +399,35 @@ async fn registered_posts_are_deleted_without_a_trash() {
         Ok((trashed, w.post(id).await?.is_none()))
     });
     assert_eq!(gone.await.unwrap(), (true, true));
+}
+
+/// `tax_input` of an extension's flat taxonomies, as a text of names and as
+/// a list with a name, gives the new post those terms, each made where new.
+#[tokio::test]
+async fn registered_terms_come_from_texts_and_lists() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let post_type = PostType::registered("ext_item", &args("{}")).unwrap();
+    let flat = |name: &str| crate::terms::Registered {
+        name: name.into(),
+        hierarchical: false,
+        object_types: vec!["ext_item".into()],
+    };
+    // An ID of no term of the taxonomy is skipped, as PHP skips it.
+    let green = Value::Array(vec![
+        (Key::Int(0), Value::String(b"Green".to_vec())),
+        (Key::Int(1), Value::Int(1)),
+    ]);
+    let counted = rolled_back(async |w, ctx| {
+        let mut given = item("publish", b"A");
+        given.registered_terms = vec![
+            (flat("ext_kind"), Value::String(b"Red, Blue".to_vec())),
+            (flat("ext_tag"), green),
+        ];
+        let prepared = wp_insert_post_data(w, ctx, given, &post_type).await?;
+        let (id, _) = wp_insert_registered_post(w, ctx, prepared, &[]).await?;
+        let kinds = w.object_terms(id, "ext_kind").await?.len();
+        Ok((kinds, w.object_terms(id, "ext_tag").await?.len()))
+    })
+    .await;
+    assert_eq!(counted.unwrap(), (2, 1));
 }

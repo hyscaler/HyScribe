@@ -467,7 +467,6 @@ fn term_writes_pages_and_indexes_outside_the_lifecycle() -> Result<(), Fault> {
     let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
     let failed = |why: &str| format!("Err(SdkError::Failed({why:?}))");
     let gone = failed("the database went away");
-    let registered = invalid("a post type the extension registered");
     let expected = [
         r#"Ok(Err(("term_exists", 5)))"#.to_string(),
         gone.clone(),
@@ -484,13 +483,13 @@ fn term_writes_pages_and_indexes_outside_the_lifecycle() -> Result<(), Fault> {
         failed("invalid_term"),
         failed("Set([]) does not answer the call"),
         "Ok(Ok([6]))".into(),
-        "Ok(Ok([6]))".into(),
+        r#"Ok(Err(("invalid_taxonomy", 0)))"#.into(),
         failed("Ids(5, 6) does not answer the call"),
         invalid("a term is an ID or a text"),
         denied("post type post is not in the manifest"),
-        registered.clone(),
+        invalid("a post of a type the extension registered"),
         gone,
-        registered,
+        invalid("a post type the extension registered"),
         denied("taxonomy post_tag is not in the manifest"),
         invalid("not JSON"),
         "Ok(7)".into(),
@@ -542,7 +541,7 @@ fn activation_opens_a_shop_and_indexes_comments() -> Result<(), Fault> {
     assert_eq!(request.activate(0), Ok(()));
     assert_eq!(
         site.option("ext_locale"),
-        Some(text("7 7 5 5 true Ok([6])"))
+        Some(text("0 true true true true"))
     );
     let logged = site.logged();
     assert!(logged.iter().any(|call| call.starts_with(r#"insert page {"post_status":"publish","post_type":"page","post_author":1,"post_name":"shop""#)), "{logged:?}");

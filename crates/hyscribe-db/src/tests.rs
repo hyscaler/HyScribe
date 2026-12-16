@@ -119,7 +119,11 @@ async fn export_reads() {
     let authors = db.export_authors(&ids).await.unwrap();
     assert_eq!(authors.len(), ids.len());
     assert!(authors.iter().all(|author| *author == 1));
-    assert_eq!(db.export_authors(&[]).await.unwrap(), []);
+    assert_eq!(
+        db.export_authors(&[]).await.unwrap(),
+        [1],
+        "no ids asks for the authors of every post, as PHP does"
+    );
     let terms = db.export_terms(&[]).await.unwrap();
     assert_eq!(terms.len(), 1, "{terms:?}");
     let (taxonomy, term) = &terms[0];
@@ -127,6 +131,11 @@ async fn export_reads() {
     assert_eq!(term.slug, b"uncategorized");
     assert_eq!(db.export_terms(&["category"]).await.unwrap(), terms);
     assert_eq!(db.export_terms(&["nope"]).await.unwrap(), []);
+    let of_post = db.export_post_terms(1, &["category", "post_tag"]).await.unwrap();
+    assert_eq!(of_post, terms);
+    assert_eq!(db.export_post_terms(1, &["post_tag"]).await.unwrap(), []);
+    assert_eq!(db.export_post_terms(1, &[]).await.unwrap(), []);
+    assert_eq!(db.export_post_terms(2, &["category"]).await.unwrap(), []);
     assert_eq!(db.term_meta(category).await.unwrap(), []);
     assert!(db
         .export_comment_meta(1)
@@ -669,11 +678,11 @@ async fn every_query() -> Vec<DbError> {
         db.post_terms(1, "category").await.unwrap_err(),
         db.posts_meta(&[1]).await.unwrap_err(),
         db.objects_terms(&[1]).await.unwrap_err(),
-        db.export_ids(&["post".into()], None, None, None, None, None)
+        db.export_ids(&["post"], None, None, None, None, None)
             .await
             .unwrap_err(),
         db.export_ids(
-            &["post".into(), "page".into()],
+            &["post", "page"],
             Some("publish"),
             Some(1),
             Some("2026-01-01"),
@@ -687,6 +696,8 @@ async fn every_query() -> Vec<DbError> {
         db.export_authors(&[1]).await.unwrap_err(),
         db.export_terms(&[]).await.unwrap_err(),
         db.export_terms(&["category"]).await.unwrap_err(),
+        db.export_post_terms(1, &["category"]).await.unwrap_err(),
+        db.export_authors(&[]).await.unwrap_err(),
         db.term_meta(1).await.unwrap_err(),
         db.export_comment_meta(1).await.unwrap_err(),
         db.export_comments(1).await.unwrap_err(),

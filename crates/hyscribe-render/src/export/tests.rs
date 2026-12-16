@@ -3,7 +3,7 @@
 //! The export file's bytes, element by element, against the template of
 //! `export_wp()`.
 
-use super::{cdata, wxr, Author, Comment, Export, Meta, Post, PostTerm, Site, Term};
+use super::{cdata, wxr, wxr_end, wxr_item, wxr_start, Author, Comment, Export, Meta, Post, PostTerm, Site, Term};
 
 /// A post whose GMT date is the zero date, as a draft's is, gets an empty
 /// `<pubDate>`: `get_post_time()` answers false and `echo` prints nothing,
@@ -27,6 +27,7 @@ fn zero_date_leaves_pub_date_empty() {
     let file = String::from_utf8(wxr(&export)).unwrap();
     let item = file.split("<item>").nth(1).unwrap();
     assert!(item.contains("<pubDate></pubDate>"), "{item}");
+    assert_eq!(super::pub_date(""), "", "an empty date is refused too");
     assert!(
         item.contains("<wp:post_date_gmt><![CDATA[0000-00-00 00:00:00]]></wp:post_date_gmt>"),
         "{item}"
@@ -62,9 +63,10 @@ fn empty_site() {
         "<!--    existing user on the site or to create a new user. -->\n",
         "<!-- 7. WordPress will then import each of the posts, pages, comments, categories, etc. -->\n",
         "<!--    contained in this file into your site. -->\n",
+        "\n",
         "\t<!-- generator=\"HyScribe/",
         env!("CARGO_PKG_VERSION"),
-        "\" -->\n",
+        "\" created=\"2026-12-16 10:11\" -->\n",
         "<rss version=\"2.0\"\n",
         "\txmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\"\n",
         "\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n",
@@ -82,14 +84,20 @@ fn empty_site() {
         "\t<wp:wxr_version>1.2</wp:wxr_version>\n",
         "\t<wp:base_site_url></wp:base_site_url>\n",
         "\t<wp:base_blog_url></wp:base_blog_url>\n",
+        "\n",
         "\t\n",
         "\t\t\t\t\n",
-        "\t\n",
+        "\t<generator>",
+        env!("CARGO_PKG_REPOSITORY"),
+        "?v=",
+        env!("CARGO_PKG_VERSION"),
+        "</generator>\n",
+        "\n",
         "\t</channel>\n",
         "</rss>\n",
         "\t",
     );
-    assert_eq!(wxr(&export), expected.as_bytes());
+    assert_eq!(String::from_utf8(wxr(&export)).unwrap(), expected);
 }
 
 /// The channel's text, `get_bloginfo_rss()`: tags stripped.
@@ -397,6 +405,7 @@ fn post_items() {
         posts: vec![Post {
             id: 6,
             post_type: b"attachment".to_vec(),
+            menu_order: -2,
             attachment_url: b"http://s.test/f.png".to_vec(),
             date: super::ZERO_DATE.into(),
             date_gmt: super::ZERO_DATE.into(),
@@ -407,8 +416,42 @@ fn post_items() {
     let file = String::from_utf8(wxr(&attachment)).unwrap();
     assert!(file.contains("\t\t<wp:attachment_url><![CDATA[http://s.test/f.png]]></wp:attachment_url>\n"));
     assert!(
-        file.contains("\t\t<pubDate>0000-00-00 00:00:00</pubDate>\n"),
-        "`mysql2date()` passes the zero date through unformatted"
+        file.contains("\t\t<pubDate></pubDate>\n"),
+        "`get_post_time()` refuses the zero date, so nothing is echoed"
     );
     assert!(file.contains("<wp:is_sticky>0</wp:is_sticky>"));
+    assert!(
+        file.contains("<wp:menu_order>-2</wp:menu_order>"),
+        "`(int) $post->menu_order` keeps its sign"
+    );
+}
+
+/// A caller adding the items a batch at a time makes the file `wxr()` does.
+#[test]
+fn file_in_parts() {
+    let export = Export {
+        site: Site {
+            charset: b"UTF-8".to_vec(),
+            now: "2026-12-16 10:11:12".into(),
+            ..Default::default()
+        },
+        posts: vec![
+            Post {
+                id: 1,
+                ..Default::default()
+            },
+            Post {
+                id: 2,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let mut parts = wxr_start(&export);
+    for post in &export.posts {
+        wxr_item(&mut parts, post);
+    }
+    parts.extend_from_slice(wxr_end());
+    assert_eq!(parts, wxr(&export));
+    assert!(parts.ends_with(b"</channel>\n</rss>\n\t"));
 }

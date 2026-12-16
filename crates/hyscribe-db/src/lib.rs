@@ -237,8 +237,11 @@ fn rows_of(rows: &[Record], column: &str) -> Result<Vec<u64>, DbError> {
         .collect()
 }
 
+/// A meta row's key and value.
+pub type MetaPair = (Vec<u8>, Vec<u8>);
+
 /// The `meta_key` and `meta_value` of every row.
-fn meta_of(rows: &[Record]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, DbError> {
+fn meta_of(rows: &[Record]) -> Result<Vec<MetaPair>, DbError> {
     rows.iter()
         .map(|row| {
             let mut c = Columns::new(row);
@@ -916,10 +919,16 @@ impl Db {
 
     /// `wxr_authors_list()`'s read: the `post_author`s of the posts of
     /// `ids` that are no auto draft, by id, repeats kept for the export
-    /// to drop from its own first-occurrence order.
+    /// to drop from its own first-occurrence order. Without `ids` PHP
+    /// asks for every post that is no auto draft, so this answers the
+    /// authors of all of them, by author.
     pub async fn export_authors(&self, ids: &[u64]) -> Result<Vec<u64>, DbError> {
         if ids.is_empty() {
-            return Ok(Vec::new());
+            let sql = Sql::new(
+                "SELECT DISTINCT post_author FROM {prefix}posts \
+                 WHERE post_status <> 'auto-draft' ORDER BY post_author",
+            );
+            return rows_of(&sql.all(self).await?, "post_author");
         }
         let mut sql = Sql::new(
             "SELECT post_author FROM {prefix}posts WHERE post_status <> 'auto-draft' AND ID IN (",
@@ -930,31 +939,87 @@ impl Db {
     }
 
     /// `export_wp()`'s terms: every term of `taxonomies`, or of every
-    /// taxonomy with `taxonomies` empty, by name as `WP_Term_Query`
-    /// orders them, each with its taxonomy.
+    /// taxonomy with `taxonomies` empty, as `WP_Term_Query` orders them,
+    /// each with its taxonomy. The ids come from the statement PHP sends,
+    /// as the order of terms of one name is the server's.
     pub async fn export_terms(&self, taxonomies: &[&str]) -> Result<Vec<(String, Term)>, DbError> {
-        let mut sql = Sql::new(concat!("SELECT tt.taxonomy, ", terms_from!()));
+        let mut sql = Sql::new(
+            "SELECT t.term_id FROM {prefix}terms AS t \
+             INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id",
+        );
         if !taxonomies.is_empty() {
             sql.push(" WHERE tt.taxonomy IN (");
             list(
                 &mut sql,
-                taxonomies.iter().map(|ty| Bind::Bytes(ty.as_bytes().to_vec())),
+                taxonomies.iter().map(|ty| Bind::Text((*ty).to_string())),
             );
         }
         sql.push(" ORDER BY t.name ASC");
-        let rows = sql.all(self).await?;
-        rows.iter()
-            .map(|row| {
+        let ids: Vec<u64> = sql.all(self).await?.iter().map(term_id).collect::<Result<_, _>>()?;
+        self.terms_in_order(&ids, taxonomies).await
+    }
+
+    /// `wxr_post_taxonomy()`'s read, `wp_get_object_terms( $post_id,
+    /// $taxonomies )`: the post's terms of `taxonomies`, by name, each
+    /// with its taxonomy.
+    pub async fn export_post_terms(
+        &self,
+        post_id: u64,
+        taxonomies: &[&str],
+    ) -> Result<Vec<(String, Term)>, DbError> {
+        if taxonomies.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = Sql::new(
+            "SELECT DISTINCT t.term_id FROM {prefix}terms AS t \
+             INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id \
+             INNER JOIN {prefix}term_relationships AS tr ON tr.term_taxonomy_id = tt.term_taxonomy_id \
+             WHERE tt.taxonomy IN (",
+        );
+        list(
+            &mut sql,
+            taxonomies.iter().map(|ty| Bind::Text((*ty).to_string())),
+        );
+        sql.push(" AND tr.object_id IN (?) ORDER BY t.name ASC");
+        sql.bind(Bind::Int(post_id));
+        let ids: Vec<u64> = sql.all(self).await?.iter().map(term_id).collect::<Result<_, _>>()?;
+        self.terms_in_order(&ids, taxonomies).await
+    }
+
+    /// The terms of `ids` with their taxonomies, in the order of `ids`;
+    /// `taxonomies` empty for any, a term of two taxonomies answered once.
+    async fn terms_in_order(
+        &self,
+        ids: &[u64],
+        taxonomies: &[&str],
+    ) -> Result<Vec<(String, Term)>, DbError> {
+        let mut found: std::collections::HashMap<u64, (String, Term)> =
+            std::collections::HashMap::new();
+        for batch in ids.chunks(500) {
+            let mut sql = Sql::new(concat!("SELECT tt.taxonomy, ", terms_from!(), "WHERE "));
+            if !taxonomies.is_empty() {
+                sql.push("tt.taxonomy IN (");
+                list(
+                    &mut sql,
+                    taxonomies.iter().map(|ty| Bind::Text((*ty).to_string())),
+                );
+                sql.push(" AND ");
+            }
+            sql.push("t.term_id IN (");
+            list(&mut sql, batch.iter().map(|id| Bind::Int(*id)));
+            for row in sql.all(self).await?.iter() {
                 let mut c = Columns::new(row);
                 let taxonomy = c.text("taxonomy");
-                let found = c.finish(taxonomy);
-                found.and_then(|taxonomy| term(row).map(|term| (taxonomy, term)))
-            })
-            .collect()
+                let taxonomy = c.finish(taxonomy)?;
+                let term = term(row)?;
+                found.entry(term.id).or_insert((taxonomy, term));
+            }
+        }
+        Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
     }
 
     /// `export_wp()`'s meta of a term, in the order stored.
-    pub async fn term_meta(&self, term_id: u64) -> Result<Vec<(Vec<u8>, Vec<u8>)>, DbError> {
+    pub async fn term_meta(&self, term_id: u64) -> Result<Vec<MetaPair>, DbError> {
         let rows = Sql::new(
             "SELECT meta_key, meta_value FROM {prefix}termmeta WHERE term_id = ? ORDER BY meta_id",
         )
@@ -968,7 +1033,7 @@ impl Db {
     pub async fn export_comment_meta(
         &self,
         comment_id: u64,
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, DbError> {
+    ) -> Result<Vec<MetaPair>, DbError> {
         let rows = Sql::new(
             "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? ORDER BY meta_id",
         )

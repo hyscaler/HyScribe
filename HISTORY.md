@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The site serves an active plugin's public files
+
+- `/wp-content/plugins/<id>/<file>` now answers from the installed package's `public/` folder, with the same path rules, types and `Last-Modified` and `ETag` conditional answers as an installed theme's files; both share one function from the package's folder onward
+- The plugin must be approved and active, its `replaces` file named by `active_plugins`, as the runtime decides what is active: an installed but unapproved or inactive package puts nothing on the site's origin, and a port renamed from its upstream is served under its own id, not the replaced file's folder. A faulted plugin's files are still served, as PHP's web server serves a plugin's files whatever its state
+- Never served: a path leaving `public/` (`..`, an encoded dot or slash, a hidden name, a link leading out), PHP source, and any file of the package beside `public/` (`hyscribe.ext.toml`, `extension.wasm`, `approved.ext.toml`, `faults.txt`, `origin.txt`)
+- The limit removed from the plugin guides of `docs/extensions/`
+
 ## 2026-12-16: Posts of X are embedded again
 
 - `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)

@@ -426,7 +426,7 @@ enqueue() {
 },
 ```
 
-The page printed the `<link>` tag for `/wp-content/plugins/hyscribe-hello-javascript/css/hello.css?ver=0.1.0` and the inline `<style>`. As for Rust, the host did not serve a plugin's `public/` file yet (404), so the inline style is what shows.
+The page printed the `<link>` tag for `/wp-content/plugins/hyscribe-hello-javascript/css/hello.css?ver=0.1.0` and the inline `<style>` with the rule.
 
 ## 13. Testing
 

@@ -1446,7 +1446,11 @@ async fn page(
         let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
         let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
-            .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now));
+            .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now))
+            .or_else(|| {
+                let active = site.options.get("active_plugins").map(Vec::as_slice);
+                files::installed_plugin_file(&site, active, inner.path(), &headers, now)
+            });
         if let Some(response) = file {
             return response;
         }

@@ -1845,6 +1845,200 @@ fn plugin_delete() {
     assert!(!folder.exists() && !kept.exists());
 }
 
+/// The test theme's package: `guest/build.sh theme` built its component.
+fn theme_package(manifest: &str) -> Vec<u8> {
+    hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest.as_bytes(), true),
+        ("extension.wasm", guest::theme(), true),
+    ])
+}
+
+const THEME: &str = include_str!("../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+
+/// `hyscribe theme install` takes the same signature rules as the plugin's,
+/// installs into `themes/` with its kept package under `packages/themes/`,
+/// refuses a plugin package by naming the other command, refuses a built in
+/// id, and never activates: the last line points at the Themes screen.
+#[test]
+fn theme_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let file = home.join("hyscribe-theme-0.1.0.hyx");
+    std::fs::write(&file, theme_package(THEME)).unwrap();
+    let path = file.to_str().unwrap();
+    let install = |args: &[&str]| run_with(args, &[], home);
+    let refused = install(&["theme", "install", path]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.err.contains("installs only with --unsigned"),
+        "{}",
+        refused.err
+    );
+    let done = install(&["theme", "install", "--unsigned", path]);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(
+        done.out
+            .starts_with("Installed theme hyscribe-theme 0.1.0 into themes/hyscribe-theme/, unsigned ("),
+        "{}",
+        done.out
+    );
+    assert!(
+        done.out.ends_with(". Activate it from the Themes screen.\n"),
+        "{}",
+        done.out
+    );
+    let folder = home.join("themes/hyscribe-theme");
+    assert!(folder.is_dir() && folder.join("extension.wasm").is_file());
+    assert!(
+        home.join("packages/themes/hyscribe-theme-0.1.0.hyx")
+            .is_file()
+    );
+    // A plugin package is the other command's, each way.
+    let plugin = home.join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(
+        &plugin,
+        hyscribe_testkit::hyx::zip(&[
+            ("hyscribe.ext.toml", include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml"), true),
+            ("extension.wasm", guest::component(), true),
+        ]),
+    )
+    .unwrap();
+    let plugin = plugin.to_str().unwrap();
+    let wrong = install(&["theme", "install", "--unsigned", plugin]);
+    assert!(
+        wrong.err.contains("a plugin package: install it with hyscribe plugin install"),
+        "{}",
+        wrong.err
+    );
+    let wrong = install(&["plugin", "install", "--unsigned", path]);
+    assert!(
+        wrong.err.contains("a theme package: install it with hyscribe theme install"),
+        "{}",
+        wrong.err
+    );
+    // A theme built into the binary keeps its id, and a component that does
+    // not load leaves nothing.
+    let taken = theme_package(&THEME.replace("id = \"hyscribe-theme\"", "id = \"ipsum\""));
+    let taken_file = home.join("ipsum.hyx");
+    std::fs::write(&taken_file, taken).unwrap();
+    let taken = install(&[
+        "theme",
+        "install",
+        "--unsigned",
+        taken_file.to_str().unwrap(),
+    ]);
+    assert!(
+        taken.err.contains("ipsum is a theme built into the binary"),
+        "{}",
+        taken.err
+    );
+    assert!(!home.join("themes/ipsum").exists());
+    let broken = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", THEME.as_bytes(), true),
+        ("extension.wasm", b"\0asm", true),
+    ]);
+    let broken_file = home.join("broken.hyx");
+    std::fs::write(&broken_file, broken).unwrap();
+    let broken = install(&[
+        "theme",
+        "install",
+        "--unsigned",
+        broken_file.to_str().unwrap(),
+    ]);
+    assert!(
+        broken.err.contains("the component does not load"),
+        "{}",
+        broken.err
+    );
+    assert_eq!(broken.code, 1);
+    let root = run_as(
+        &["theme", "install", "--unsigned", path],
+        site_env(home),
+        home,
+        0,
+        child_server(),
+    );
+    assert!(root.err.contains("refusing to run as root"), "{}", root.err);
+}
+
+/// `hyscribe theme delete` reads the options `stylesheet` and `template`
+/// and refuses the active theme and its parent, deleting nothing; it never
+/// writes the database, and a plugin's kept package of the same id is not
+/// its own.
+#[test]
+fn theme_delete() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let theme = |stylesheet: &str, template: &str| {
+        let set = |name: &str, value: &str| {
+            format!("UPDATE wp_options SET option_value = '{value}' WHERE option_name = '{name}'")
+        };
+        saves_with(&[set("stylesheet", stylesheet), set("template", template)]);
+    };
+    theme("twentytwentyfive", "twentytwentyfive");
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let file = home.join("hyscribe-theme-0.1.0.hyx");
+    std::fs::write(&file, theme_package(THEME)).unwrap();
+    let done = run_with(
+        &["theme", "install", "--unsigned", file.to_str().unwrap()],
+        &[],
+        home,
+    );
+    assert_eq!(done.code, 0, "{}", done.err);
+    // A plugin of the same id keeps its own kept package.
+    let plugin_package = home.join("packages/hyscribe-theme-0.1.0.hyx");
+    std::fs::write(&plugin_package, "theirs").unwrap();
+    let delete = |id: &str, extra: &[(&str, &str)]| {
+        let mut env = site_env(home);
+        env.insert("DB_NAME".into(), "wordpress_saves".into());
+        env.insert("MODE".into(), "primary".into());
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        run_as(&["theme", "delete", id], env, home, USER, child_server())
+    };
+    let folder = home.join("themes/hyscribe-theme");
+    let refused = |id: &str, extra: &[(&str, &str)], message: &str| {
+        let output = delete(id, extra);
+        assert_eq!(output.code, 1, "{message}");
+        assert!(output.err.contains(message), "{}", output.err);
+        assert!(folder.is_dir(), "{message} deleted the folder");
+    };
+    let root = run_as(
+        &["theme", "delete", "hyscribe-theme"],
+        site_env(home),
+        home,
+        0,
+        child_server(),
+    );
+    assert!(root.err.contains("refusing to run as root"), "{}", root.err);
+    refused("../x", &[], "is not a theme id");
+    refused("other", &[], "other is not installed");
+    let none = run_with(&["theme", "delete", "hyscribe-theme"], &[], home);
+    assert_eq!(none.err, "error: no configuration: run ./hyscribe setup\n");
+    refused(
+        "hyscribe-theme",
+        &[("DB_PORT", "1")],
+        "cannot read stylesheet and template",
+    );
+    theme("hyscribe-theme", "twentytwentyfive");
+    refused("hyscribe-theme", &[], "is the active theme or its parent");
+    theme("child", "hyscribe-theme");
+    refused("hyscribe-theme", &[], "is the active theme or its parent");
+    theme("twentytwentyfive", "twentytwentyfive");
+    let done = delete("hyscribe-theme", &[]);
+    assert_eq!((done.code, done.err.as_str()), (0, ""));
+    assert_eq!(
+        done.out,
+        "Deleted themes/hyscribe-theme/ and 1 kept package(s).\n"
+    );
+    assert!(!folder.exists());
+    assert!(
+        !home
+            .join("packages/themes/hyscribe-theme-0.1.0.hyx")
+            .exists()
+    );
+    assert_eq!(std::fs::read(&plugin_package).unwrap(), b"theirs");
+}
+
 /// A renamed port, its id not the folder of the plugin file it stands in
 /// for, is active while `active_plugins` names that file: `plugin delete`
 /// neither runs its `uninstall` nor removes it, nor after an update to

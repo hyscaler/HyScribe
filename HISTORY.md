@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: Theme packages install and delete from the command line
+
+- `hyscribe theme install <file>` and `hyscribe theme delete <id>` are the theme side of the plugin commands of ADR 0024: the same signature rules (`<file>.minisig` against the registry's key list or `EXTENSION_TRUSTED_KEYS`, `--unsigned` without one, the claim's id, version and SDK as the manifest's), the same staging folder and swap, the same kept packages, now under `packages/themes/` so a plugin and a theme of one id each keep their own, and the same approval and fault record across an update. Install and delete share one code path with the plugins'
+- Each command refuses the other's package by name, an id that belongs to a theme built into the binary (`hyscribe_render::theme::slugs()`, handed in so the extension host need not know them), and a package whose component does not load, leaving everything as it was. Delete reads `stylesheet` and `template` like `plugin delete` reads `active_plugins`, refuses the active theme and its parent, and deletes nothing when the database cannot be read. Neither command writes to the database, and installing never activates: its last line says to activate on the Themes screen
+
 ## 2026-12-16: A disabled theme falls back like a refused one
 
 - A theme that is active but whose folder is gone, or that is not approved, now says so in the log: one line names the theme and the reason, said once while the reason stays the same and not on every request

@@ -25,9 +25,15 @@ pub const APPROVED: &str = "approved.ext.toml";
 /// plugins and swaps its own in; no slug, so never a plugin.
 pub const LOCK: &str = ".install.lock";
 
-/// Why a theme's package is refused: themes are not installed from a
-/// package yet.
-pub const THEME_PACKAGE: &str = "a theme package: themes cannot be installed yet";
+/// Why a theme's package is refused by `hyscribe plugin install`.
+pub const THEME_PACKAGE: &str = "a theme package: install it with hyscribe theme install";
+
+/// Why a plugin's package is refused by `hyscribe theme install`.
+pub const PLUGIN_PACKAGE: &str = "a plugin package: install it with hyscribe plugin install";
+
+/// The folder of `packages/` a theme's kept packages sit in, so that a
+/// plugin and a theme of the same id each keep their own.
+pub const THEME_PACKAGES: &str = "themes";
 
 /// The version whose `upgrade` export ran last (SDK 0.7, ADR 0025), beside
 /// the manifest; a package cannot hold a file of this name.
@@ -272,14 +278,85 @@ pub fn install(
     bytes: &[u8],
     vouch: Vouch<'_>,
 ) -> Result<Manifest, String> {
+    install_at(
+        (plugins, packages),
+        bytes,
+        vouch,
+        Kind::Plugin,
+        THEME_PACKAGE,
+        &|manifest, plugins| {
+            // Held until the package is swapped in, so the plugins checked
+            // against are those it is installed beside: no two installs
+            // claim one folder or own one table.
+            let others = list(plugins)
+                .into_iter()
+                .filter(|other| other.manifest.id != manifest.id);
+            for other in others {
+                if let Some(why) = claimed(manifest, &other.manifest) {
+                    return Err(why);
+                }
+                let tables = &manifest.grants.database;
+                if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
+                    return Err(format!(
+                        "{name} is already {}'s own table",
+                        other.manifest.id
+                    ));
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+/// `hyscribe theme install`: the same checks, the same swap and the same kept
+/// package as `install`, for a theme package: it goes into `themes/<id>/` and
+/// its kept package into `packages/themes/`, so that a plugin and a theme of
+/// one id each have their own, and it never takes the id of a theme `built_in`
+/// that the binary holds.
+pub fn install_theme(
+    (themes, packages): (&Path, &Path),
+    bytes: &[u8],
+    vouch: Vouch<'_>,
+    built_in: &[&str],
+) -> Result<Manifest, String> {
+    let packages = packages.join(THEME_PACKAGES);
+    install_at(
+        (themes, &packages),
+        bytes,
+        vouch,
+        Kind::Theme,
+        PLUGIN_PACKAGE,
+        &|manifest, _| {
+            if built_in.contains(&manifest.id.as_str()) {
+                return Err(format!(
+                    "{} is a theme built into the binary: a theme package does not take its id",
+                    manifest.id
+                ));
+            }
+            Ok(())
+        },
+    )
+}
+
+/// The install of one kind of package, shared by [`install`] and [`install_theme`]:
+/// the signature and the manifest, `beside` for what the new one may not
+/// stand next to, then one load of the component and the swap.
+fn install_at(
+    (folder, packages): (&Path, &Path),
+    bytes: &[u8],
+    vouch: Vouch<'_>,
+    want: Kind,
+    wrong_kind: &'static str,
+    beside: &dyn Fn(&Manifest, &Path) -> Result<(), String>,
+) -> Result<Manifest, String> {
     let claim = match vouch {
         Vouch::Signed(_, key, file) => Some(signature::vouch(bytes, key, file)?),
         Vouch::Unsigned => None,
     };
     let hyx = Hyx::read(bytes)?;
     let manifest = &hyx.manifest;
-    if manifest.kind != Kind::Plugin {
-        return Err(THEME_PACKAGE.into());
+    if manifest.kind != want {
+        return Err(wrong_kind.into());
     }
     if let Some(claim) = claim {
         let signed = (&claim.id, &claim.version, &claim.sdk);
@@ -288,11 +365,10 @@ pub fn install(
             return Err(format!("its signature is for {id} {version} of SDK {sdk}"));
         }
     }
-    let cannot = |e: std::io::Error| format!("cannot install into {}: {e}", plugins.display());
-    private_dir(plugins).map_err(cannot)?;
-    // Held until the package is swapped in, so the plugins checked against
-    // are those it is installed beside: no two installs claim one folder or
-    // own one table.
+    let cannot = |e: std::io::Error| format!("cannot install into {}: {e}", folder.display());
+    private_dir(folder).map_err(cannot)?;
+    // Held until the package is swapped in, so what is checked against is
+    // what it is installed beside, and no two installs replace one folder.
     let mut lock = OpenOptions::new();
     #[cfg(unix)]
     {
@@ -303,26 +379,12 @@ pub fn install(
         .create(true)
         .truncate(false)
         .write(true)
-        .open(plugins.join(LOCK))
+        .open(folder.join(LOCK))
         .and_then(|file| file.lock().map(|()| file))
         .map_err(cannot)?;
-    let others = list(plugins)
-        .into_iter()
-        .filter(|other| other.manifest.id != manifest.id);
-    for other in others {
-        if let Some(why) = claimed(manifest, &other.manifest) {
-            return Err(why);
-        }
-        let tables = &manifest.grants.database;
-        if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
-            return Err(format!(
-                "{name} is already {}'s own table",
-                other.manifest.id
-            ));
-        }
-    }
+    beside(manifest, folder)?;
     let id = manifest.id.as_str();
-    let staging = plugins.join(format!(".{id}.new"));
+    let staging = folder.join(format!(".{id}.new"));
     let package = Package {
         kind: manifest.kind,
         sdk: &manifest.sdk,
@@ -350,7 +412,7 @@ pub fn install(
             Vouch::Signed(_, _, file) => replace(&signature, file),
             Vouch::Unsigned => gone(fs::remove_file(&signature)),
         })
-        .and_then(|()| unpack(plugins, &staging, &hyx, &origin));
+        .and_then(|()| unpack(folder, &staging, &hyx, &origin));
     unpacked.map_err(|e| {
         let _ = fs::remove_dir_all(&staging);
         cannot(e)
@@ -436,6 +498,49 @@ pub fn delete(
             "{id} is active: deactivate it from the Plugins screen first; nothing was changed"
         ));
     }
+    erase(plugins, id, owned)
+}
+
+/// `hyscribe theme delete`: removes `themes/<id>/` and the theme's kept
+/// packages under `packages/themes/`, unless `active` (asked only of an
+/// installed theme) answers the options `stylesheet` and `template`, which
+/// name the active theme and its parent. A theme is never active in the
+/// sense a plugin is, so there is no uninstall to run and nothing of the
+/// database is written; the rest is [`erase`], the plugin's own removal.
+pub fn delete_theme(
+    (themes, packages): (&Path, &Path),
+    id: &str,
+    active: &dyn Fn() -> Result<(String, String), String>,
+) -> Result<Vec<String>, String> {
+    if !manifest::slug(id) {
+        return Err(format!(
+            "{id:?} is not a theme id: lowercase letters, digits, - and _ only"
+        ));
+    }
+    let folder = themes.join(id);
+    let aside = themes.join(format!(".{id}.deleting"));
+    let owned = owned_packages(&packages.join(THEME_PACKAGES), id);
+    let present = |path: &Path| fs::symlink_metadata(path).is_ok();
+    if !(present(&folder) || present(&aside) || !owned.is_empty()) {
+        return Err(format!("{id} is not installed"));
+    }
+    let (stylesheet, template) = active()?;
+    if id == stylesheet || id == template {
+        return Err(format!(
+            "{id} is the active theme or its parent: switch to another theme on the Themes screen first; nothing was changed"
+        ));
+    }
+    erase(themes, id, owned)
+}
+
+/// The removal `delete` and [`delete_theme`] share once the id is settled:
+/// the folder renamed aside and taken out, [`remove_tree`] for what is not a
+/// folder, then each kept package and the signature beside it; a failure is
+/// reported once the rest is done, and running the command again finishes
+/// the removal. It answers the file names of the packages removed.
+fn erase(folder: &Path, id: &str, owned: Vec<PathBuf>) -> Result<Vec<String>, String> {
+    let folder = folder.join(id);
+    let aside = folder.with_file_name(format!(".{id}.deleting"));
     let mut errors = Vec::new();
     let mut note = |path: &Path, done: std::io::Result<()>| {
         if let Err(e) = done {

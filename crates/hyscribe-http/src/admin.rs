@@ -1841,6 +1841,13 @@ fn screen(
                 _ => reading(admin, &request)?,
             }
         }
+        // The Policy Guide tab is PHP's own file, `privacy-policy-guide.php`.
+        "/hs-admin/options-privacy"
+            if lookup(&query_pairs(query), "tab").and_then(Value::as_bytes)
+                == Some(b"policyguide") =>
+        {
+            settings_more::privacy_policy_guide(admin, &request)
+        }
         "/hs-admin/options-discussion"
         | "/hs-admin/options-media"
         | "/hs-admin/options-permalink"

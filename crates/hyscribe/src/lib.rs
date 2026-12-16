@@ -890,6 +890,10 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             let (line, check) = updates::service(&config, site_paths.home(), outbound);
             lines.extend(line);
             lines.extend(private_proxies_warning(&config));
+            // Only primary mode signs login cookies.
+            if config.mode == Mode::Primary {
+                lines.extend(hyscribe_http::missing_salts_warning(&site.missing_salts()));
+            }
             for line in lines {
                 let _ = writeln!(out, "{line}");
             }

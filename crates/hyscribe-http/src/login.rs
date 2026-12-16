@@ -982,11 +982,15 @@ fn logged_in(
     redirect_to: &[u8],
 ) -> Option<(Vec<String>, String)> {
     let site = reads.site;
-    let (Some(user), Some(sessions), Some(salts)) = (
-        reads.found(id),
-        site.sessions.as_ref(),
-        salts(reads, secure),
-    ) else {
+    let (Some(user), Some(sessions)) = (reads.found(id), site.sessions.as_ref()) else {
+        return None;
+    };
+    let Some(salts) = salts(reads, secure) else {
+        // Keys and salts the installation never got: name them to the log
+        // once, not on every try, beside the bare refusal.
+        if let Some(line) = site.missing_salts_once(|name| reads.reads.option(name)) {
+            eprintln!("{line}");
+        }
         return None;
     };
     let user = signon_writes(reads, user).ok()?;

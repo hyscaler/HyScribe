@@ -424,8 +424,7 @@ async fn database_errors_show_no_details() {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let page = Outcome::Page(Box::new(not_found(&site, false)));
-        let asked = Uri::from_static("/");
-        assert!(sitemaps::serve(&site, &query, &asked, page).await.is_err());
+        assert!(sitemaps::serve(&site, &query, page).await.is_err());
     }
     // So does the search for a post's old address.
     assert!(old_slug(&site, &HashMap::new(), None, "x").await.is_err());
@@ -2913,51 +2912,53 @@ async fn the_users_sitemap_orders_by_login() {
     );
 }
 
-/// `/sitemap.xml` is not answered: PHP sends it with a 301 to the sitemap
-/// index's own URL, the pretty file under pretty permalinks and the plain
-/// query under plain ones, while `/wp-sitemap.xml` stays the index. A
-/// sitemap the request's own query asks for is served as asked, and query
-/// args of another name go with the redirect's target not at all.
+/// `/sitemap.xml` as PHP answers it: its rewrite rule asks for the index,
+/// which `redirect_canonical()` sends to the index's own file with the rest
+/// of the query. Under plain permalinks there are no rules, so the path is
+/// the front page's and only gains its slash. The users provider has no
+/// subtypes.
 #[tokio::test]
-async fn sitemap_xml_redirects_to_the_index() {
-    let plain = oracle_site().await;
-    for path in ["/sitemap.xml", "/sitemap.xml?x=1"] {
-        let reply = request(&plain, "GET", path).await;
-        assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY, "{path}");
-        assert_eq!(
-            reply.headers[header::LOCATION],
-            "http://127.0.0.1:8081/?sitemap=index",
-            "{path}"
-        );
-        assert_eq!(reply.headers["x-redirect-by"], "WordPress", "{path}");
+async fn sitemap_addresses_answer_as_in_php() {
+    let allow = |site| {
+        let site: Site = Arc::into_inner(site).unwrap();
+        Arc::new(site.with_author_archives(true))
+    };
+    let plain = allow(oracle_site().await);
+    let pretty = allow(pretty_site("/%postname%/", None).await);
+    for (site, path, status, location) in [
+        (&plain, "/sitemap.xml", 301, "/sitemap.xml/"),
+        (&plain, "/sitemap.xml?x=1", 301, "/sitemap.xml/?x=1"),
+        (&plain, "/foo/sitemap.xml", 301, "/foo/sitemap.xml/"),
+        (&plain, "/wp-sitemap.xml", 301, "/wp-sitemap.xml/"),
+        (
+            &plain,
+            "/sitemap.xml?sitemap=posts&sitemap-subtype=post&paged=1",
+            200,
+            "",
+        ),
+        (&plain, "/?sitemap=users&sitemap-subtype=x&paged=1", 404, ""),
+        (&pretty, "/sitemap.xml", 301, "/wp-sitemap.xml"),
+        (&pretty, "/sitemap.xml/", 301, "/wp-sitemap.xml"),
+        (&pretty, "/sitemap.xml?x=1", 301, "/wp-sitemap.xml?x=1"),
+        (
+            &pretty,
+            "/sitemap.xml?sitemap=posts&sitemap-subtype=post&paged=1",
+            301,
+            "/wp-sitemap-posts-post-1.xml",
+        ),
+        (&pretty, "/foo/sitemap.xml", 404, ""),
+        (&pretty, "/wp-sitemap.xml", 200, ""),
+        (&pretty, "/?sitemap=users", 301, "/wp-sitemap-users-1.xml"),
+        (&pretty, "/wp-sitemap-users-2.xml", 404, ""),
+        (&pretty, "/wp-sitemap-users-x-1.xml", 404, ""),
+    ] {
+        let reply = request(site, "GET", path).await;
+        assert_eq!(reply.status.as_u16(), status, "{path}");
+        let sent = reply.headers.get(header::LOCATION);
+        let sent = sent.map_or("", |url| url.to_str().unwrap());
+        let home = if location.is_empty() { "" } else { &site.home };
+        assert_eq!(sent, format!("{home}{location}"), "{path}");
     }
-    // The pretty file's path under plain permalinks keeps PHP's own
-    // trailing-slash redirect, as the plain golden records.
-    let file = request(&plain, "GET", "/wp-sitemap.xml").await;
-    assert_eq!(file.status, StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(
-        file.headers[header::LOCATION],
-        "http://127.0.0.1:8081/wp-sitemap.xml/"
-    );
-    // The query's own ask wins over the path.
-    let posts = request(
-        &plain,
-        "GET",
-        "/sitemap.xml?sitemap=posts&sitemap-subtype=post&paged=1",
-    )
-    .await;
-    assert_eq!(posts.status, StatusCode::OK);
-    assert!(posts.body.contains("<urlset"), "{}", posts.body);
-    let pretty = pretty_site("/%postname%/", None).await;
-    let reply = request(&pretty, "GET", "/sitemap.xml").await;
-    assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(
-        reply.headers[header::LOCATION],
-        "http://default-install.test/wp-sitemap.xml"
-    );
-    // Where the redirect sends, the index is answered.
-    let index = request(&pretty, "GET", "/wp-sitemap.xml").await;
-    assert!(index.body.contains("<sitemapindex"), "{}", index.body);
 }
 
 /// The users provider's `has_published_posts` types: the core's public

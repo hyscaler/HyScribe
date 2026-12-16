@@ -54,8 +54,7 @@ pub(super) async fn unique(
         let used = write.post_name_used(&slug, post_type, id).await?;
         // Only a number can read as a date, which is the one case that
         // reads the post's own name and the structure in.
-        let number =
-            kind == Kind::Post && !slug.is_empty() && slug.iter().all(u8::is_ascii_digit);
+        let number = kind == Kind::Post && !slug.is_empty() && slug.iter().all(u8::is_ascii_digit);
         let date = number
             && conflicts_with_date_archive(
                 &slug,

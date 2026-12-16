@@ -155,15 +155,22 @@ fn the_guide_is_php_s() {
         "<h3 class=\"section-title\">Introduction</h3>",
         "<h3 class=\"section-title\">Policies</h3>",
     ] {
-        let at = page.find(heading).unwrap_or_else(|| panic!("missing {heading}"));
+        let at = page
+            .find(heading)
+            .unwrap_or_else(|| panic!("missing {heading}"));
         assert!(at > last, "{heading} is out of order");
         last = at;
     }
     // The Introduction accordion holds the guide text, the Policies one the
     // core's section, hidden until clicked.
-    assert_eq!(page.matches("privacy-settings-accordion-heading").count(), 2);
+    assert_eq!(
+        page.matches("privacy-settings-accordion-heading").count(),
+        2
+    );
     assert_eq!(page.matches("privacy-settings-accordion-panel").count(), 2);
-    assert!(page.contains("aria-controls=\"privacy-settings-accordion-block-privacy-policy-guide\""));
+    assert!(
+        page.contains("aria-controls=\"privacy-settings-accordion-block-privacy-policy-guide\"")
+    );
     assert!(page.contains("<div class=\"privacy-settings-accordion wp-privacy-policy-guide\">"));
     assert_eq!(page.matches("privacy-text-copy-content").count(), 1);
     assert!(page.contains("<span class=\"title\">WordPress</span>"));
@@ -176,7 +183,9 @@ fn the_guide_is_php_s() {
     assert!(page.contains("<p><strong class=\"privacy-policy-tutorial\">Suggested text: </strong>Our website address is: http://127.0.0.1:8081.</p>"));
     assert!(page.contains("detection service.</p>\t\t\t\t</div>"));
     assert!(page.contains("<div class=\"wp-suggested-text\"><h2 class=\"wp-block-heading\">Who we are</h2><p class=\"privacy-policy-tutorial\">In this section you should note your site URL"));
-    assert!(page.contains("<h2 class=\"wp-block-heading\">Embedded content from other websites</h2>"));
+    assert!(
+        page.contains("<h2 class=\"wp-block-heading\">Embedded content from other websites</h2>")
+    );
 }
 
 /// The tab refuses a user who may not manage the privacy options, as the

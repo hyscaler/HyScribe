@@ -1901,11 +1901,7 @@ async fn outcome(
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
     };
-    let outcome = robots(
-        site,
-        query,
-        sitemaps::serve(site, query, original, outcome).await?,
-    );
+    let outcome = robots(site, query, sitemaps::serve(site, query, outcome).await?);
     let sent = match &outcome {
         Outcome::Redirect(_) | Outcome::Xml(_) => false,
         Outcome::Feed(_, feed) => feed.redirect.is_none(),
@@ -2606,12 +2602,10 @@ async fn route(
         return Ok(Outcome::Page(Box::new(not_found(site, false))));
     }
     // A sitemap ask is redirected by `redirect_canonical()`'s own sitemap
-    // block, which runs before its trailing slash, so the slash's front
-    // page rule is skipped for it, and for the plain `/sitemap.xml` path,
-    // which `sitemaps::serve` sends to the index's own URL instead.
-    if let Some(location) = canonical_path(site, path, raw_query).filter(|_| {
-        quiet(query, raw_query).is_none() && !sitemaps::asked(query) && !sitemaps::endpoint(path)
-    }) {
+    // block, which runs before its trailing slash.
+    if let Some(location) = canonical_path(site, path, raw_query)
+        .filter(|_| quiet(query, raw_query).is_none() && !sitemaps::asked(query))
+    {
         return Ok(Outcome::Redirect(location));
     }
     // `WP::query_vars`, which `handle_404()` reads, before the page on the

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: The users sitemap, where author archives are on
+
+- With `AUTHOR_ARCHIVES=on` the sitemap index lists the users sitemap and `/wp-sitemap-users-1.xml` answers, with the authors of published posts in PHP's order; with it off, the default, the sitemap stays out, as its addresses give away login names
+- `/sitemap.xml` answers 301 to `/wp-sitemap.xml` under pretty permalinks, as PHP does, and no longer the index itself
+
 ## 2026-12-17: A site without its keys and salts says so
 
 - Logging in on a site whose keys and salts are missing answered a bare 500 with nothing in the log; the service now prints one line at its start naming the keys and salts that `wp_salt()` can find in neither `.env` nor the site's options, and saying that nobody can log in until they are set in `.env`

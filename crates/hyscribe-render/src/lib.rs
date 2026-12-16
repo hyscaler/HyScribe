@@ -28,6 +28,7 @@ mod dimensions;
 pub mod duotone;
 mod elements;
 mod embed;
+pub use embed::embeds_own_site;
 mod excerpt;
 pub use excerpt::{the_excerpt, wp_trim_words};
 pub use navigation::{

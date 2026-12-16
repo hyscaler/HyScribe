@@ -64,12 +64,13 @@ fn defaults_are_safe() {
             author_archives: false,
             http_outbound: false,
             trusted_proxies: crate::proxies::default_list(),
+            trusted_private: false,
             request_time_limit: 30,
             rss_allowed_hosts: Vec::new(),
             extension_trusted_keys: Vec::new(),
             extension_registry: Some(DEFAULT_REGISTRY.to_string()),
             extension_update_check: false,
-            extension_users: ExtensionUsers::Auto,
+            extension_users: ExtensionUsers::Off,
             embed_allowed: EmbedAllowed {
                 providers: true,
                 hosts: Vec::new(),
@@ -110,6 +111,7 @@ fn defaults_are_safe() {
                 ttl_seconds: 60,
             },
             extension_constants: std::collections::BTreeMap::new(),
+            storage: crate::storage::Storage::Local,
         }
     );
 }
@@ -406,6 +408,8 @@ fn reads_every_key() {
     assert_eq!(config.extension_users, ExtensionUsers::On);
     let off = from_map(&with(&[("DB_EXTENSION_USERS", "off")])).unwrap();
     assert_eq!(off.extension_users, ExtensionUsers::Off);
+    let auto = from_map(&with(&[("DB_EXTENSION_USERS", "auto")])).unwrap();
+    assert_eq!(auto.extension_users, ExtensionUsers::Auto);
     assert_eq!(config.extension_trusted_keys, ["RWQa", "RWQb"]);
     let registry = config.extension_registry.as_deref();
     assert_eq!(registry, Some("https://mirror.example/hyscribe/"));
@@ -449,6 +453,10 @@ fn reads_every_key() {
     assert_eq!(config.login_limits, limits);
     assert_eq!(config.request_time_limit, 5);
     assert_eq!(config.trusted_proxies.len(), 2);
+    assert!(!config.trusted_private);
+    let private = from_map(&with(&[("TRUSTED_PROXIES", " Private , 192.0.2.1")])).unwrap();
+    assert!(private.trusted_private);
+    assert_eq!(private.trusted_proxies.len(), 8);
     assert_eq!(config.upload_max_size, 512 << 10);
     let on = from_map(&with(&[
         ("REST_PUBLIC_USERS", "on"),
@@ -764,7 +772,7 @@ fn rejects_bad_values() {
         (
             "TRUSTED_PROXIES",
             "10.0.0.0/33",
-            "must be at most 256 IP addresses or ranges such as 10.0.0.0/8, separated by commas",
+            "must be at most 256 IP addresses or ranges such as 10.0.0.0/8, or private, separated by commas",
         ),
     ];
     let plain = "none is only for a relay on this machine (localhost, 127.0.0.1 or ::1)";
@@ -861,6 +869,82 @@ fn environment_overrides_file() {
         .unwrap();
     assert_eq!(config.database.name, "from_file");
     assert_eq!(config.server.port, 9100);
+}
+
+/// A platform's environment: `DATABASE_URL` and `PORT` alone configure a site.
+#[test]
+fn the_environment_s_database_url_and_port_configure_a_site() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = map(&[
+        (
+            "DATABASE_URL",
+            "mysql://wp:p%40ss@db.example:3307/blog?ssl-mode=REQUIRED",
+        ),
+        ("PORT", "8000"),
+        ("BIND_HOST", "::"),
+    ]);
+    let config = load(dir.path(), &env).unwrap().unwrap();
+    assert_eq!(config.database.host, "db.example");
+    assert_eq!(config.database.port, 3307);
+    assert_eq!(config.database.name, "blog");
+    assert_eq!(config.database.user, "wp");
+    assert_eq!(config.database.password.expose(), "p@ss");
+    assert_eq!(config.database.ssl_mode, SslMode::Required);
+    assert_eq!(config.server.port, 8000);
+    assert_eq!(config.server.bind_host, "::".parse::<IpAddr>().unwrap());
+    assert!(!format!("{config:?}").contains("p@ss"));
+    // The listener's keys are read the same from the environment.
+    assert_eq!(
+        server(&load_values(dir.path(), &env).unwrap().unwrap())
+            .unwrap()
+            .port,
+        8000
+    );
+}
+
+#[test]
+fn an_explicit_key_wins_over_the_database_url_in_env_and_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = map(&[
+        ("DATABASE_URL", "mysql://urluser:pw@urlhost/urldb"),
+        ("DB_HOST", "explicit"),
+    ]);
+    write_env(
+        dir.path(),
+        "DB_NAME=from_file
+",
+        0o600,
+    );
+    let config = load(dir.path(), &env).unwrap().unwrap();
+    assert_eq!(config.database.host, "explicit");
+    assert_eq!(config.database.name, "from_file");
+    assert_eq!(config.database.user, "urluser");
+}
+
+#[test]
+fn an_empty_database_url_is_not_set_and_a_bad_one_is_not_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(load(dir.path(), &map(&[("DATABASE_URL", "")])), Ok(None));
+    let err = load(
+        dir.path(),
+        &map(&[("DATABASE_URL", "ftp://u:hunter2@db/x")]),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "DATABASE_URL is invalid: the scheme must be mysql or mariadb"
+    );
+    // A url in `.env` is no alias: only the process environment's counts.
+    write_env(
+        dir.path(),
+        "DATABASE_URL=mysql://u@db/x
+",
+        0o600,
+    );
+    assert_eq!(
+        load(dir.path(), &HashMap::new()).unwrap_err().to_string(),
+        "DB_NAME is not set"
+    );
 }
 
 #[cfg(unix)]
@@ -1036,4 +1120,16 @@ fn constant_names_and_secrets() {
     ] {
         assert!(!secret_constant(name), "{name}");
     }
+}
+
+#[test]
+fn a_storage_key_that_is_refused_stops_the_whole_configuration() {
+    assert_eq!(
+        from_map(&with(&[("STORAGE", "ftp")]))
+            .err()
+            .unwrap()
+            .to_string(),
+        "STORAGE is invalid: must be local, s3 or azure"
+    );
+    assert!(from_map(&with(&[])).unwrap().storage.bucket().is_none());
 }

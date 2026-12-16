@@ -3,9 +3,9 @@
 //! HyScribe configuration (ADR 0005).
 //!
 //! Settings come from `.env` in the installation's folder (the binary's, or `HYSCRIBE_HOME`), and real environment
-//! variables always win over it. No `.env` and no `DB_NAME` in the
-//! environment means the site is not set up yet, and the binary starts in
-//! setup mode.
+//! variables always win over it. No `.env` and neither `DB_NAME` nor
+//! `DATABASE_URL` in the environment means the site is not set up yet, and
+//! the binary starts in setup mode.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -13,8 +13,11 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 mod constants;
+mod database_url;
+pub mod new_site;
 pub mod proxies;
 pub mod setup;
+pub mod storage;
 pub mod wpconfig;
 
 pub use constants::{constant_name, secret_constant};
@@ -106,7 +109,7 @@ pub enum ExtensionUsers {
     Auto,
     /// Always: the service does not start where the main account may not.
     On,
-    /// Never.
+    /// Never; the default.
     Off,
 }
 
@@ -316,6 +319,9 @@ pub struct Config {
     /// `TRUSTED_PROXIES`: the peers `X-Forwarded-For` is read from behind a
     /// proxy; loopback by default.
     pub trusted_proxies: Vec<proxies::Cidr>,
+    /// `TRUSTED_PROXIES` names `private`: every loopback and private peer
+    /// is believed (ADR 0031).
+    pub trusted_private: bool,
     /// `REQUEST_TIME_LIMIT`, in seconds: a request still running past it
     /// answers 503 and rolls back its write. Default 30.
     pub request_time_limit: u32,
@@ -337,7 +343,7 @@ pub struct Config {
     /// key list and index every 12 hours, with `HTTP_OUTBOUND=on` and
     /// a registry (ADR 0024). Default off.
     pub extension_update_check: bool,
-    /// `DB_EXTENSION_USERS`: `auto` (default), `on` or `off`.
+    /// `DB_EXTENSION_USERS`: `off` (default), `auto` or `on`.
     pub extension_users: ExtensionUsers,
     /// The capability constants.
     pub constants: Constants,
@@ -363,6 +369,8 @@ pub struct Config {
     /// extension reads of the constants its manifest's `[constants] read`
     /// names, as `wp-config.php` would define them.
     pub extension_constants: BTreeMap<String, String>,
+    /// Where uploads are kept (ADR 0029).
+    pub storage: storage::Storage,
 }
 
 /// The page cache's keys (ADR 0027).
@@ -499,7 +507,20 @@ impl std::error::Error for ConfigError {}
 ///
 /// Returns `Ok(None)` when the site has not been set up yet.
 pub fn load(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Config>, ConfigError> {
+    load_values(dir, env)?
+        .map(|values| from_map(&values))
+        .transpose()
+}
+
+/// The keys and values [`load`] builds the configuration from: `.env`, the
+/// environment over it, and the `DB_*` keys the environment's `DATABASE_URL`
+/// gives where nothing sets them. `None` when the site is not set up yet.
+pub fn load_values(
+    dir: &Path,
+    env: &HashMap<String, String>,
+) -> Result<Option<HashMap<String, String>>, ConfigError> {
     let path = dir.join(ENV_FILE);
+    let url = env.get("DATABASE_URL").filter(|url| !url.is_empty());
     let mut values = HashMap::new();
     if path.exists() {
         check_permissions(&path)?;
@@ -511,11 +532,14 @@ pub fn load(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Config>,
             let (key, value) = item.map_err(read_error)?;
             values.insert(key, value);
         }
-    } else if !env.contains_key("DB_NAME") {
+    } else if !env.contains_key("DB_NAME") && url.is_none() {
         return Ok(None);
     }
     values.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
-    from_map(&values).map(Some)
+    if let Some(url) = url {
+        database_url::apply(&mut values, url)?;
+    }
+    Ok(Some(values))
 }
 
 /// Builds a configuration from key and value pairs.
@@ -602,9 +626,9 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
     )?;
 
     let extension_users = match get("DB_EXTENSION_USERS") {
-        None | Some("auto") => ExtensionUsers::Auto,
+        Some("auto") => ExtensionUsers::Auto,
         Some("on") => ExtensionUsers::On,
-        Some("off") => ExtensionUsers::Off,
+        None | Some("off") => ExtensionUsers::Off,
         Some(_) => return Err(invalid("DB_EXTENSION_USERS", "must be auto, on or off")),
     };
 
@@ -650,7 +674,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         Some(list) => proxies::parse_list(list).ok_or_else(|| {
             invalid(
                 "TRUSTED_PROXIES",
-                "must be at most 256 IP addresses or ranges such as 10.0.0.0/8, separated by commas",
+                "must be at most 256 IP addresses or ranges such as 10.0.0.0/8, or private, separated by commas",
             )
         })?,
     };
@@ -712,6 +736,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         author_archives,
         http_outbound,
         trusted_proxies,
+        trusted_private: get("TRUSTED_PROXIES").is_some_and(proxies::names_private),
         request_time_limit,
         rss_allowed_hosts,
         embed_allowed,
@@ -735,6 +760,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
             })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect(),
+        storage: storage::storage(values)?,
     })
 }
 

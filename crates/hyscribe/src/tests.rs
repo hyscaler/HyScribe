@@ -6,13 +6,13 @@ use std::os::unix::fs::PermissionsExt;
 /// Any unprivileged user id.
 const USER: u32 = 1000;
 
-struct Output {
-    code: u8,
-    out: String,
-    err: String,
+pub(crate) struct Output {
+    pub(crate) code: u8,
+    pub(crate) out: String,
+    pub(crate) err: String,
 }
 
-fn run_with(args: &[&str], env: &[(&str, &str)], home: &std::path::Path) -> Output {
+pub(crate) fn run_with(args: &[&str], env: &[(&str, &str)], home: &std::path::Path) -> Output {
     let env = env
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -26,7 +26,7 @@ fn run_with(args: &[&str], env: &[(&str, &str)], home: &std::path::Path) -> Outp
     )
 }
 
-fn run_as(
+pub(crate) fn run_as(
     args: &[&str],
     env: HashMap<String, String>,
     home: &std::path::Path,
@@ -130,6 +130,20 @@ fn config_check_describes_without_secrets() {
          Keys and salts: 1 of 8 set\n"
     );
     assert!(!output.out.contains("hunter2") && !output.out.contains("k3y"));
+    let private = [
+        ("BEHIND_PROXY", "true"),
+        ("TRUSTED_PROXIES", "private"),
+        ("BIND_HOST", "0.0.0.0"),
+    ];
+    let env: Vec<_> = env.into_iter().chain(private).collect();
+    let output = run_with(&["config", "check"], &env, home.path());
+    assert_eq!(output.code, 0);
+    assert!(output.out.contains("Listen: 0.0.0.0:8080 behind a proxy\n"));
+    assert!(output.out.ends_with(
+        "Keys and salts: 1 of 8 set\nwarning: TRUSTED_PROXIES=private believes \
+         X-Forwarded-For from every loopback and private peer: the HTTP port must be \
+         reachable only through the platform's proxy.\n"
+    ));
 }
 
 #[test]
@@ -149,6 +163,38 @@ fn the_proxies_are_trusted_only_behind_a_proxy() {
     let list = super::trusted_proxies(&behind).unwrap();
     assert_eq!(list, behind.trusted_proxies);
     assert_eq!(list.len(), 1);
+    assert_eq!(super::private_proxies_warning(&behind), None);
+    let private = [("TRUSTED_PROXIES", "private")];
+    assert_eq!(super::private_proxies_warning(&values(&private)), None);
+    let warning = "warning: TRUSTED_PROXIES=private believes X-Forwarded-For from every \
+                   loopback and private peer: the HTTP port must be reachable only through \
+                   the platform's proxy.";
+    for bind in [
+        "127.0.0.1",
+        "0.0.0.0",
+        "::",
+        "10.1.2.3",
+        "fd00::1",
+        "::ffff:192.168.0.1",
+    ] {
+        let config = values(&[
+            ("BEHIND_PROXY", "true"),
+            ("TRUSTED_PROXIES", "private"),
+            ("BIND_HOST", bind),
+        ]);
+        let found = super::private_proxies_warning(&config);
+        assert_eq!(found.as_deref(), Some(warning), "{bind}");
+    }
+    for bind in ["203.0.113.5", "2001:db8::5", "169.254.0.1"] {
+        let config = values(&[
+            ("BEHIND_PROXY", "true"),
+            ("TRUSTED_PROXIES", "10.0.0.0/8,private"),
+            ("BIND_HOST", bind),
+        ]);
+        let public = format!("{warning} BIND_HOST {bind} is not a loopback or private address.");
+        let found = super::private_proxies_warning(&config);
+        assert_eq!(found, Some(public), "{bind}");
+    }
 }
 
 #[test]
@@ -173,6 +219,28 @@ fn config_check_reads_dir_option() {
     );
     assert!(output.out.contains("Mode: primary\n"));
     assert!(output.out.contains("Uploads: /srv/uploads\n"));
+}
+
+#[test]
+fn config_check_says_where_a_bucket_keeps_the_uploads() {
+    let home = tempfile::tempdir().unwrap();
+    let site = tempfile::tempdir().unwrap();
+    let path = site.path().join(".env");
+    std::fs::write(
+        &path,
+        "DB_NAME=blog\nDB_USER=wp\nSTORAGE=s3\nSTORAGE_BUCKET=media-bucket\nSTORAGE_REGION=us-east-1\nSTORAGE_ACCESS_KEY_ID=id\nSTORAGE_SECRET_ACCESS_KEY=hush\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let dir = site.path().to_str().unwrap();
+    let output = run_with(&["config", "check", "--dir", dir], &[], home.path());
+    assert_eq!(output.code, 0, "{}", output.err);
+    assert!(
+        output
+            .out
+            .contains("Uploads: in s3 bucket media-bucket/uploads, proxy mode\n")
+    );
+    assert!(!output.out.contains("hush"));
 }
 
 /// `HYSCRIBE_HOME` moves the installation out of the binary's folder, as
@@ -1018,6 +1086,37 @@ fn cache_flush_tells_the_service() {
     assert!(home.join("cache").join("object-cache.stamp").exists());
     let root = run_as(&["cache", "flush"], site_env(home), home, 0, child_server());
     assert!(root.err.starts_with("error: refusing to run as root"));
+}
+
+/// `hyscribe storage check` reads the configuration, refuses root, and for
+/// a local site has nothing to try.
+#[test]
+fn storage_check_reads_the_configuration() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let none = run_with(&["storage", "check"], &[], home);
+    assert_eq!(none.err, "error: no configuration: run ./hyscribe setup\n");
+    let local = run_as(
+        &["storage", "check"],
+        site_env(home),
+        home,
+        USER,
+        child_server(),
+    );
+    assert_eq!(local.code, 0, "{}", local.err);
+    assert!(local.out.starts_with("STORAGE is local"));
+    let root = run_as(
+        &["storage", "check"],
+        site_env(home),
+        home,
+        0,
+        child_server(),
+    );
+    assert!(root.err.starts_with("error: refusing to run as root"));
+    let mut broken = site_env(home);
+    broken.insert("STORAGE".into(), "s3".into());
+    let refused = run_as(&["storage", "check"], broken, home, USER, child_server());
+    assert_eq!(refused.err, "error: STORAGE_BUCKET is not set\n");
 }
 
 #[test]
@@ -2313,10 +2412,12 @@ fn db_extension_users_decides_the_accounts() {
         let accounts = accounts.map(|accounts| accounts.is_some());
         (accounts, String::from_utf8(out).unwrap())
     };
+    let auto = ("DB_EXTENSION_USERS", "auto");
     let root = [
         ("DB_USER", "root"),
         ("DB_PASSWORD", "reference-only"),
         ("MODE", "primary"),
+        auto,
     ];
     let guarded = "the checker alone guards extensions' statements\n";
     let may_not =
@@ -2326,10 +2427,13 @@ fn db_extension_users_decides_the_accounts() {
         assert_eq!(on, (Ok(true), "extension database accounts: on\n".into()));
         let off = made(&[root[0], root[1], root[2], ("DB_EXTENSION_USERS", "off")]).await;
         assert_eq!(off, (Ok(false), String::new()));
-        let auto = made(&[("MODE", "primary")]).await;
+        // Without the key, the default, a main account that may makes none.
+        let default = made(&root[..3]).await;
+        assert_eq!(default, (Ok(false), String::new()));
+        let fallback = made(&[("MODE", "primary"), auto]).await;
         let line = format!("extension database accounts: off, as {may_not}; {guarded}");
-        assert_eq!(auto, (Ok(false), line));
-        let shadow = made(&[]).await;
+        assert_eq!(fallback, (Ok(false), line));
+        let shadow = made(&[auto]).await;
         let line =
             format!("extension database accounts: off, as shadow mode makes none; {guarded}");
         assert_eq!(shadow, (Ok(false), line));
@@ -2367,6 +2471,84 @@ fn db_extension_users_decides_the_accounts() {
             "{}",
             checked.1
         );
+    });
+}
+
+/// With `DB_EXTENSION_USERS` off, the start log names the accounts an
+/// earlier `auto` left, as far as the main account can list them.
+#[test]
+fn off_names_the_accounts_left_behind() {
+    let _saves = SAVES.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let installed = run_with(
+        &["plugin", "install", "--unsigned", file.to_str().unwrap()],
+        &[],
+        home,
+    );
+    assert_eq!(installed.code, 0);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let logged = async |pairs: &[(&str, &str)]| {
+        let mut values: HashMap<String, String> = fixture_db()
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        values.extend(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let config = hyscribe_config::from_map(&values).unwrap();
+        let writer = hyscribe_db::Writer::open(&config.database, config.mode).await;
+        let mut out = Vec::new();
+        left_accounts(&config, writer.unwrap().as_ref(), home, &mut out).await;
+        String::from_utf8(out).unwrap()
+    };
+    let root = [
+        ("DB_USER", "root"),
+        ("DB_PASSWORD", "reference-only"),
+        ("MODE", "primary"),
+    ];
+    runtime.block_on(async {
+        assert_eq!(logged(&root).await, "");
+        let database = hyscribe_config::Database {
+            user: "root".into(),
+            password: hyscribe_config::Secret::new("reference-only"),
+            ..hyscribe_testkit::fixture_database()
+        };
+        let writer = hyscribe_db::Writer::open(&database, Mode::Primary).await;
+        let accounts = writer.unwrap().unwrap().accounts(&database).await.unwrap();
+        let posts = ["posts".to_string()];
+        let read = hyscribe_db::Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: false,
+        };
+        accounts.grant("hyscribe-test", Ok("first-pw".into()), read).await.unwrap();
+        let name = accounts.name("hyscribe-test");
+        let how = "drop each with DROP USER, or `hyscribe plugin delete <id>` for its extension";
+        let line = format!("extension database accounts: off, 1 made earlier remain ({name}); {how}\n");
+        assert_eq!(logged(&root).await, line);
+        let explicit = [root[0], root[1], root[2], ("DB_EXTENSION_USERS", "off")];
+        assert_eq!(logged(&explicit).await, line);
+        // Only `off` speaks of them, and shadow mode has no writer to ask.
+        assert_eq!(logged(&[root[0], root[1], root[2], ("DB_EXTENSION_USERS", "auto")]).await, "");
+        assert_eq!(logged(&[]).await, "");
+        accounts.remove("hyscribe-test").await.unwrap();
+        assert_eq!(logged(&root).await, "");
+        // A main account that cannot read the server's users cannot count.
+        let unknown = logged(&[("MODE", "primary")]).await;
+        let line = format!(
+            "extension database accounts: off, 1 installed extension(s) may have accounts made earlier, which wordpress cannot list; {how}\n"
+        );
+        assert_eq!(unknown, line);
     });
 }
 
@@ -2622,4 +2804,18 @@ fn upgrade_brings_the_database_to_7_2() {
     let root = run_as(&["upgrade"], site_env(home), home, 0, child_server());
     assert!(root.err.starts_with("error: refusing to run as root"));
     load("7.1.3-upgraded-7.2");
+}
+
+#[test]
+fn the_probe_is_named_by_the_clock() {
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let named = unix_now();
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!((before..=after).contains(&named));
 }

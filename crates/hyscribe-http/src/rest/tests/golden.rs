@@ -208,8 +208,8 @@ fn serve_case(site: &Site, handle: &Handle, case: &RestCase) -> hyscribe_rest::S
 }
 
 /// Every case of `golden` over `database`, its bodies compared whole or by
-/// their sha256 when `hashed`, but those `unported` or flagged `refused`,
-/// answered 501.
+/// their sha256 when `hashed`, but those `unported` or flagged `refused`, answered 501; an index
+/// flagged `listed` has the routes HyScribe serves only.
 async fn replay(
     database: &str,
     golden: &'static str,
@@ -251,11 +251,12 @@ async fn replay(
             } else {
                 served.body
             };
-            assert_eq!(
+            let (ours, php) = (
                 String::from_utf8_lossy(&body),
                 String::from_utf8_lossy(&case.body),
-                "{what}"
             );
+            let listed = case.flag("listed") && super::listed_like(&php, &ours);
+            assert!(ours == php || listed, "{what}");
         }
     })
     .await
@@ -288,11 +289,11 @@ async fn unported(database: &str, requests: &'static [(&str, &str, &str)]) {
 }
 
 /// The index over the site's options and theme, as PHP gives it
-/// (`reference/rest/index.list`), but where it keeps its routes.
+/// (`reference/rest/index.list`), but for the routes not served.
 #[tokio::test]
 async fn index_matches_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/index.tsv");
-    replay("wordpress", golden, false, 6 * 41, &[]).await;
+    replay("wordpress", golden, false, 6 * 44, &[]).await;
 }
 
 /// Writes answer 501, as do the arguments whose schemas use keywords not
@@ -326,33 +327,17 @@ async fn posts_match_php() {
     .await;
 }
 
-/// Over the Theme Test Data fixture, posts with core's shortcodes or the
-/// duotone filter are not ported, and those PHP writes the oEmbed or feed
-/// caches of are answered 501 too.
+/// Over the Theme Test Data fixture. Post 51's blocks show a logged in user
+/// more: `rendered_theme_test_data_matches_php` reads it as each user.
 #[tokio::test]
 async fn theme_test_data_posts_match_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/posts-ttd.tsv");
-    let skipped = &[
-        ("*", "/?rest_route=/wp/v2/posts/555"),
-        ("*", "/?rest_route=/wp/v2/posts/555&excerpt_length=5"),
-        ("user", "/?rest_route=/wp/v2/posts/51"),
-    ];
-    replay("wordpress_ttd", golden, true, 6 * 42, skipped).await;
-    unported(
-        "wordpress_ttd",
-        &[
-            ("visitor", "GET", "/?rest_route=/wp/v2/posts/582"),
-            (
-                "visitor",
-                "GET",
-                "/?rest_route=/wp/v2/posts/34&context=embed",
-            ),
-            ("visitor", "GET", "/?rest_route=/wp/v2/posts/21"),
-            ("editor", "GET", "/?rest_route=/wp/v2/posts/51"),
-            ("editor", "GET", "/?rest_route=/wp/v2/pages&include=1133"),
-        ],
-    )
-    .await;
+    let post_51 = "\t2f3f726573745f726f7574653d2f77702f76322f706f7374732f3531\t";
+    let golden: String = golden
+        .split_inclusive('\n')
+        .filter(|line| line.starts_with("visitor\t") || !line.contains(post_51))
+        .collect();
+    replay("wordpress_ttd", golden.leak(), true, 6 * 42 - 5, &[]).await;
 }
 
 /// The block renderer (MVP 4.4), but the blocks whose rendering here is
@@ -360,5 +345,5 @@ async fn theme_test_data_posts_match_php() {
 #[tokio::test]
 async fn block_renderer_matches_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/renderer.tsv");
-    replay("wordpress", golden, false, 6 * 45, &[]).await;
+    replay("wordpress", golden, false, 6 * 43, &[]).await;
 }

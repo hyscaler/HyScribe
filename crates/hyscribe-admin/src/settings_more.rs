@@ -182,6 +182,25 @@ pub fn discussion(site: &dyn SettingsSite, request: &Request) -> Answer {
     )
 }
 
+/// The read only status of the bucket the uploads are kept in, nothing for
+/// the uploads folder.
+fn storage_status(site: &dyn SettingsSite) -> String {
+    let Some(note) = site.storage() else {
+        return String::new();
+    };
+    let delivery = match &note.public_url {
+        Some(url) => format!(
+            "Visitors fetch them from <code>{}</code>.",
+            esc_html(url.as_bytes())
+        ),
+        None => "HyScribe serves them.".to_string(),
+    };
+    format!(
+        "<h2 id=\"wp-settings-section-storage\" class=\"title\">Storage</h2>\n<table class=\"form-table\" role=\"presentation\">\n<tr>\n<th scope=\"row\">Uploads are kept in</th>\n<td><code>{}</code>\n<p class=\"description\">{delivery} This is set in <code>.env</code> and cannot be changed here.</p></td>\n</tr>\n</table>\n",
+        esc_html(note.location.as_bytes())
+    )
+}
+
 /// `options-media.php`.
 pub fn media(site: &dyn SettingsSite, request: &Request) -> Answer {
     let upload_path = option(site, "upload_path");
@@ -216,6 +235,7 @@ pub fn media(site: &dyn SettingsSite, request: &Request) -> Answer {
     for name in ["thumbnail_crop", "uploads_use_yearmonth_folders"] {
         values.push((name, checks(site, name, "1").into()));
     }
+    values.push(("storage", storage_status(site)));
     let content = fill(MEDIA, &values);
     let uploading = if editable {
         "<p>Uploading Files allows you to choose the folder and path for storing your uploaded files.</p>"

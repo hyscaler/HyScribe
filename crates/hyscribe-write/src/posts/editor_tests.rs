@@ -18,7 +18,7 @@ async fn view(
 ) -> std::result::Result<(u64, u64), String> {
     let writer = writer().await;
     let mut write = writer.begin_on(conn).await.map_err(|e| format!("{e:?}"))?;
-    let id = block_editor_view(&mut write, ctx, edited, THEME)
+    let id = block_editor_view(&mut write, ctx, edited, Some(THEME))
         .await
         .map_err(|e| format!("{e:?}"))?;
     write.commit().await.map_err(|e| format!("{e:?}"))?;
@@ -291,7 +291,7 @@ async fn a_page_takes_no_default_format() {
 #[tokio::test]
 async fn database_errors_end_editor_views() {
     let new = async |w: &mut Write<'_>, ()| {
-        block_editor_view(w, &admin(), Edited::New("post"), THEME)
+        block_editor_view(w, &admin(), Edited::New("post"), Some(THEME))
             .await
             .map(drop)
     };
@@ -306,9 +306,26 @@ async fn database_errors_end_editor_views() {
             .unwrap();
     };
     let edit = async |w: &mut Write<'_>, ()| {
-        block_editor_view(w, &admin(), Edited::Existing(1), THEME)
+        block_editor_view(w, &admin(), Edited::Existing(1), Some(THEME))
             .await
             .map(drop)
     };
     crate::tests::fails_at_each_step(seen, edit).await;
+}
+
+/// A view for a site served with a theme that is not its own writes the
+/// post's auto-draft and lock, and no global styles post or theme mods.
+#[tokio::test]
+async fn a_view_without_a_theme_writes_no_styles_or_mods() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let (id, styles) = block_editor_view(&mut write, &admin(), Edited::New("page"), None)
+        .await
+        .unwrap();
+    assert_ne!(id, 0);
+    assert_eq!(styles, 0);
+    for name in ["theme_mods_ipsum", "theme_mods_labblock"] {
+        assert_eq!(write.option_value(name).await.unwrap(), None);
+    }
 }

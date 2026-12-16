@@ -144,8 +144,20 @@ fn taxonomies(post_type: &str) -> &'static [&'static str] {
 }
 
 /// `get_post_class( $class, $post )`, joined by spaces, for `request` or
-/// the admin (`None`); only `post` has post formats among core types.
+/// the admin (`None`), where every post asks for its password.
 pub fn post_class(site: &dyn Site, request: Option<&Request>, class: &str, post: &Post) -> Vec<u8> {
+    post_class_asking(site, request, class, post, !post.password.is_empty())
+}
+
+/// [`post_class`] where the post asks for its password if
+/// `password_required`; only `post` has post formats among core types.
+pub(crate) fn post_class_asking(
+    site: &dyn Site,
+    request: Option<&Request>,
+    class: &str,
+    post: &Post,
+    password_required: bool,
+) -> Vec<u8> {
     let id = post.id;
     let mut classes: Vec<Vec<u8>> = class
         .split_whitespace()
@@ -160,10 +172,10 @@ pub fn post_class(site: &dyn Site, request: Option<&Request>, class: &str, post:
     if post.post_type == "post" {
         classes.push([b"format-", &post_format(site, id)[..]].concat());
     }
-    // A visitor never has the password cookie.
-    let password_required = !post.password.is_empty();
     if password_required {
         classes.push(b"post-password-required".to_vec());
+    } else if !post.password.is_empty() {
+        classes.push(b"post-password-protected".to_vec());
     }
     let thumbnail = site
         .post_meta(id, "_thumbnail_id")

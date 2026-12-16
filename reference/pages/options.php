@@ -14,7 +14,7 @@
 // _fallback=1; names starting with _ are no options.
 add_filter(
 	'pre_http_request',
-	fn( $pre, $args, $url ) => 'pages.test' === wp_parse_url( $url, PHP_URL_HOST ) ? $pre : new WP_Error( 'http_request_failed', 'Offline.' ),
+	fn( $pre, $args, $url ) => 'pages.test' === wp_parse_url( $url, PHP_URL_HOST ) ? $pre : new WP_Error( 'http_request_failed', 'A valid URL was not provided.' ),
 	10,
 	3
 );

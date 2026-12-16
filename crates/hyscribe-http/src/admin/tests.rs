@@ -38,6 +38,8 @@ pub(crate) fn salted(site: Site) -> Site {
     let names = [
         "AUTH_KEY",
         "AUTH_SALT",
+        "SECURE_AUTH_KEY",
+        "SECURE_AUTH_SALT",
         "LOGGED_IN_KEY",
         "LOGGED_IN_SALT",
         "NONCE_KEY",
@@ -1009,6 +1011,32 @@ fn only_served_preloads(php: &str, page: &str) {
     }
 }
 
+/// `page` without what hs-admin adds to PHP's boot screens (ADR 0008): the
+/// wording of the title the boot module sets, ending in HyScribe, and on
+/// Connectors the style that hides the logos. Each is there once.
+fn without_boot_look(page: &str, connectors: bool) -> String {
+    let slug = if connectors {
+        "options-connectors"
+    } else {
+        "font-library"
+    };
+    let open = format!("<script id=\"{slug}-wp-admin-prerequisites-js-before\">");
+    assert_eq!(page.matches(&open).count(), 1);
+    let (head, rest) = page.split_once(&open).unwrap();
+    let (script, tail) = rest.split_once("</script>\n").unwrap();
+    assert!(script.contains("\\u2014 HyScribe"));
+    let page = format!("{head}{tail}");
+    let style = "<style>.connectors-page ";
+    assert_eq!(page.matches(style).count(), usize::from(connectors));
+    match page.split_once(style) {
+        Some((head, rest)) => {
+            let (_, tail) = rest.split_once("</style>\n").unwrap();
+            format!("{head}{tail}")
+        }
+        None => page,
+    }
+}
+
 /// The About screens, the Font Library and Connectors as the administrator
 /// gets them over HTTP, and the refusals and the redirect of `freedoms.php`.
 #[tokio::test(flavor = "multi_thread")]
@@ -1036,6 +1064,20 @@ async fn the_about_and_boot_screens_are_php_s() {
             "akismet.php\",\"isInstalled\":true",
             "akismet.php\",\"isInstalled\":false",
         );
+        let boot = matches!(f[1], "font-library.php" | "options-connectors.php");
+        let (php, page) = if boot {
+            (
+                php,
+                without_boot_look(&page, f[1] == "options-connectors.php"),
+            )
+        } else {
+            let php = hyscribe_testkit::about_copy(&php, f[1].starts_with("about.php"));
+            let php = match f[1] {
+                "privacy.php" => hyscribe_testkit::privacy_copy(&php, &page),
+                _ => php,
+            };
+            (php, page)
+        };
         let php = with_values(&php, &page);
         if f[1] == "options-connectors.php" {
             only_served_preloads(&php, &page);

@@ -212,7 +212,7 @@ pub(crate) async fn pretty(
         lossy(&remove_query_arg(&strip, raw.as_bytes()))
     };
     let home_path = crate::home_path(&site.home);
-    let origin = site.home.strip_suffix(home_path).unwrap_or(&site.home);
+    let origin = site.origin();
     let location = match target {
         Some(target) => {
             let args = rawurlencode_deep(parse_str(query.as_bytes()));

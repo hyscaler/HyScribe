@@ -230,7 +230,9 @@ fn the_test_extension_s_routes_answer_as_php() {
                 String::from_utf8_lossy(&served.body),
                 String::from_utf8_lossy(&case.body),
             );
-            assert_eq!(ours, php, "{what}");
+            // A namespace index lists the routes served only.
+            let listed = super::listed_like(&case.body, &served.body);
+            assert!(ours == php || listed, "{what}");
         }
         assert_eq!(ours, php, "{what}");
     }
@@ -721,4 +723,37 @@ fn options_give_the_url_parameters() {
     let site = with(id, false);
     let described = asked(&site, ("visitor", "OPTIONS"), "/?rest_route=/i/v1/5", "");
     assert_eq!(allow(&described), Some("GET"));
+}
+
+/// The root index lists an extension's namespaces and routes after core's,
+/// once each: a namespace or route core has is not listed twice.
+#[test]
+fn the_index_lists_the_extension_s_routes() {
+    static GUEST: std::sync::OnceLock<Guest> = std::sync::OnceLock::new();
+    let guest = GUEST.get_or_init(|| {
+        let own = route(("one/v1", "/one/v1/x"), &["GET"], (OPEN, ECHO), "{}");
+        let core = route(("wp/v2", "/wp/v2/mine"), &["GET"], (OPEN, ECHO), "{}");
+        let again = route(("wp/v2", "/wp/v2/mine"), &["POST"], (OPEN, ECHO), "{}");
+        Guest(vec![own, core, again], test_extension)
+    });
+    let site = with(guest, false);
+    let index = asked(&site, ("visitor", "GET"), "/?rest_route=/", "");
+    let data = hyscribe_phpser::json_decode(&index.body).unwrap();
+    let names = |field: &str| -> Vec<String> {
+        let list = data.get_str(field).and_then(Value::as_array).unwrap();
+        let key = |(key, value): &(Key, Value)| match field {
+            "routes" => String::from_utf8_lossy(&key.to_php_string()).into_owned(),
+            _ => String::from_utf8_lossy(&value.to_php_string()).into_owned(),
+        };
+        list.iter().map(key).collect()
+    };
+    let namespaces = names("namespaces");
+    assert_eq!(namespaces.len(), 6);
+    assert_eq!(namespaces.last().map(String::as_str), Some("one/v1"));
+    let routes = names("routes");
+    for expected in ["/one/v1", "/one/v1/x", "/wp/v2/mine"] {
+        assert_eq!(routes.iter().filter(|r| *r == expected).count(), 1);
+    }
+    let at = |wanted: &str| routes.iter().position(|r| r == wanted);
+    assert!(at("/one/v1/x") < at("/wp/v2/mine"));
 }

@@ -1171,6 +1171,12 @@ impl SettingsSite for Admin<'_> {
     fn defined(&self, name: &str) -> bool {
         self.site.defined.contains(&name)
     }
+    fn storage(&self) -> Option<hyscribe_admin::settings::StorageNote> {
+        self.site
+            .uploads
+            .as_ref()
+            .and_then(|uploads| uploads.note())
+    }
 }
 
 impl TermsSite for Admin<'_> {
@@ -1413,6 +1419,36 @@ fn listed(
 }
 
 impl crate::Site {
+    /// Whether the site's own theme is one HyScribe does not have, neither
+    /// built in nor installed, so that [`Site::reloaded`] serves the site
+    /// with the default theme.
+    pub(crate) fn theme_fallback(&self) -> bool {
+        let stylesheet = self.option("stylesheet");
+        if stylesheet == self.theme.slug() {
+            return false;
+        }
+        let installed = self
+            .extensions
+            .as_deref()
+            .map(|runtime| hyscribe_ext::installed::themes(runtime.themes()));
+        let has = |installed: Vec<hyscribe_ext::installed::Installed>| {
+            installed
+                .iter()
+                .any(|installed| installed.manifest.id == stylesheet)
+        };
+        !installed.is_some_and(has)
+    }
+
+    /// The stylesheet the block editor's preloads name: the site's own, or
+    /// the theme the site is served with where it has none here.
+    pub(crate) fn editor_stylesheet(&self) -> String {
+        if self.theme_fallback() {
+            self.theme.slug().to_string()
+        } else {
+            self.option("stylesheet")
+        }
+    }
+
     /// The themes installed in the themes folder, with what the Themes
     /// screen reads of each: its `style.css` headers and its screenshot.
     pub(crate) fn installed_themes(&self) -> Vec<hyscribe_admin::appearance::InstalledTheme> {
@@ -1688,7 +1724,7 @@ fn rest_preloads<'a>(
 fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> Option<Answer> {
     let (id, styles, lock) = admin.edited.as_ref()?;
     let post = admin.full_post(*id)?;
-    let stylesheet = admin.site.option("stylesheet");
+    let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
     let paths =
         hyscribe_admin::editor::page::preload_paths(&post, *styles, edit_theme, &stylesheet);
@@ -1916,6 +1952,13 @@ fn screen(
             }
         }
         "/hs-admin/site-editor" if !admin.can("edit_theme_options") => Answer::from_page(None),
+        "/hs-admin/site-editor" if admin.site.theme_fallback() => {
+            return Some(died(
+                admin,
+                StatusCode::NOT_IMPLEMENTED,
+                SITE_EDITOR_FALLBACK,
+            ));
+        }
         "/hs-admin/site-editor" => hyscribe_admin::site_editor::site_editor(query, request_uri)
             .or_else(|| site_editor_page(admin, query, &request))?,
         "/hs-admin/profile" => profile(admin, &edit_args(query)?, &request)?,
@@ -2054,6 +2097,11 @@ fn served(admin: &Admin, answer: Answer) -> Response {
         }
     }
 }
+
+/// What the Site Editor says on a site whose theme is not installed here:
+/// its saves would go to the theme the site is shown with, not to the
+/// site's own.
+const SITE_EDITOR_FALLBACK: &str = "The Site Editor is not available while the site's theme is not installed here. The site is shown with the Ipsum theme, and the editor's saves would go to Ipsum instead of your theme. Install the theme or activate another one under Appearance > Themes.";
 
 /// The title of `wp_die()`'s page on an admin screen.
 const DIED: &str = "HyScribe &rsaquo; Error";
@@ -2316,6 +2364,16 @@ fn ajax_answer(
                     let json =
                         saves::destroy_sessions(sessions, &asked, reads.session_token(), name);
                     return ajax_text(StatusCode::OK, JSON, json);
+                }
+                Ok(()) if action == b"search-install-plugins" => {
+                    let host = asking.headers.get(header::HOST);
+                    let host = host.map_or(&b""[..], HeaderValue::as_bytes);
+                    let scheme = if is_ssl(site) { "https://" } else { "http://" };
+                    let origin = format!("{scheme}{}", String::from_utf8_lossy(host));
+                    // Add Plugins is beside `admin-ajax`, as PHP's `network_admin_url()`.
+                    let path = asking.request_uri.rsplit_once("admin-ajax");
+                    let base = path.map_or("", |(base, _)| base);
+                    return install::live_search(&admin, &asked, (&origin, base));
                 }
                 Ok(())
                     if hyscribe_admin::actions::action("admin-ajax", &asked)

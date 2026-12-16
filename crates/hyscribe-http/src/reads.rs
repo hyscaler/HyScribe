@@ -46,6 +46,8 @@ pub(crate) struct Reads<'a> {
     viewer: Option<std::sync::Arc<crate::viewer::Viewer>>,
     /// `is_admin_bar_showing()` on the page.
     toolbar: bool,
+    /// `is_admin()`.
+    admin: bool,
 }
 
 impl<'a> Reads<'a> {
@@ -66,12 +68,18 @@ impl<'a> Reads<'a> {
             primed: RefCell::default(),
             viewer: None,
             toolbar: false,
+            admin: false,
         }
     }
 
     /// Reads as `viewer`, for capability checks.
     pub(crate) fn read_as(&mut self, viewer: Option<std::sync::Arc<crate::viewer::Viewer>>) {
         self.viewer = viewer;
+    }
+
+    /// Renders for a screen of the admin.
+    pub(crate) fn in_admin(&mut self) {
+        self.admin = true;
     }
 
     /// Shows the toolbar on the page.
@@ -180,6 +188,14 @@ struct Primed {
 }
 
 impl Reads<'_> {
+    /// `current_user_can( $cap, $id )`, false for a visitor.
+    fn viewer_can(&self, cap: &str, id: u64) -> bool {
+        let can = |viewer: &crate::viewer::Viewer| {
+            viewer.can_now(self.site, self.handle.clone(), cap, id)
+        };
+        self.viewer.as_deref().is_some_and(can)
+    }
+
     /// Drops the memo of a transient just written.
     fn forget_transient(&self, name: &str) {
         let mut options = self.options.borrow_mut();
@@ -287,6 +303,10 @@ impl RenderSite for Reads<'_> {
         self.memo(&self.posts, id, || self.wait(self.site.db.post(id)))
     }
 
+    fn is_admin(&self) -> bool {
+        self.admin
+    }
+
     fn viewer(&self) -> hyscribe_model::Viewer {
         let seen = |viewer: &crate::viewer::Viewer| viewer.seen.clone();
         let seen = self.viewer.as_deref().map(seen).unwrap_or_default();
@@ -330,15 +350,15 @@ impl RenderSite for Reads<'_> {
     }
 
     fn can_read_post(&self, id: u64) -> bool {
-        let can = |viewer: &crate::viewer::Viewer| {
-            viewer.can_now(self.site, self.handle.clone(), "read_post", id)
-        };
-        self.viewer.as_deref().is_some_and(can)
+        self.viewer_can("read_post", id)
+    }
+
+    fn can_edit_post(&self, id: u64) -> bool {
+        self.viewer_can("edit_post", id)
     }
 
     fn edit_post_link(&self, id: u64) -> Option<Vec<u8>> {
-        let viewer = self.viewer.as_deref()?;
-        if !viewer.can_now(self.site, self.handle.clone(), "edit_post", id) {
+        if !self.viewer_can("edit_post", id) {
             return None;
         }
         let screen = hyscribe_admin::menu::link(&format!("post.php?post={id}&amp;action=edit"));
@@ -347,8 +367,7 @@ impl RenderSite for Reads<'_> {
     }
 
     fn edit_comment_link(&self, id: u64) -> Option<Vec<u8>> {
-        let viewer = self.viewer.as_deref()?;
-        if !viewer.can_now(self.site, self.handle.clone(), "edit_comment", id) {
+        if !self.viewer_can("edit_comment", id) {
             return None;
         }
         let screen =

@@ -51,8 +51,23 @@ pub(crate) struct Context<'a> {
     /// How many embeds this render has fetched, which `embed::MAX_FETCHES`
     /// caps; every copy of the context counts in the same place.
     pub(crate) oembeds: std::rc::Rc<std::cell::Cell<u32>>,
+    /// Which posts' passwords are asked for.
+    pub(crate) passwords: Passwords,
     /// The terms query block's context and the term template's.
     pub(crate) terms: TermContext,
+}
+
+/// Which posts ask for their password: a page asks for each's, and the REST
+/// API's `check_password_required()` filter lets some go without.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Passwords {
+    /// Every post's.
+    #[default]
+    Asked,
+    /// None of those the user may edit.
+    Editable,
+    /// Nor this one's, which the request gave.
+    Given(u64),
 }
 
 /// The block context of a terms query block's descendants.
@@ -237,6 +252,16 @@ impl Block<'_> {
 }
 
 impl Context<'_> {
+    /// `post_password_required( $post )`: no password cookie is read.
+    pub(crate) fn password_required(&self, post: &Post) -> bool {
+        !post.password.is_empty()
+            && match self.passwords {
+                Passwords::Asked => true,
+                Passwords::Given(id) if id == post.id => false,
+                _ => !self.site.can_edit_post(post.id),
+            }
+    }
+
     /// The post in the `postId` context: outside a query block, the main
     /// query's own post object, which a preview changes.
     pub(crate) fn post(&self) -> Option<Post> {
@@ -819,7 +844,10 @@ pub(crate) use legacy_comments::{Style, Thread, legacy_cpage};
 fn comments_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let post = context.post();
     // post_password_required() for a visitor without the cookie
-    if post.as_ref().is_some_and(|post| !post.password.is_empty()) {
+    if post
+        .as_ref()
+        .is_some_and(|post| context.password_required(post))
+    {
         return Vec::new();
     }
     // Without a post the count is the integer 0, which PHP's `'0' ===`
@@ -1355,11 +1383,12 @@ fn post_title(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     )
 }
 
-/// The post, if public or the user may read it, and without a password:
-/// an attachment is as public as its parent (`get_post_status()`).
-pub(crate) fn public(site: &dyn Site, post: Option<Post>) -> Option<Post> {
+/// The post, if public or the user may read it, and no password is asked
+/// for: an attachment is as public as its parent (`get_post_status()`).
+pub(crate) fn public(context: &Context<'_>, post: Option<Post>) -> Option<Post> {
+    let site = context.site;
     post.filter(|post| {
-        post.password.is_empty()
+        !context.password_required(post)
             && (crate::attachment::post_status(site, post) == "publish"
                 || site.can_read_post(post.id))
     })
@@ -1372,7 +1401,7 @@ pub(crate) fn post_data(
     post: Option<Post>,
     field: &[u8],
 ) -> Option<Vec<u8>> {
-    let post = public(context.site, post)?;
+    let post = public(context, post)?;
     let zone = context.zone();
     let iso = |stored: &str| esc_attr(date::format("c", stored, zone).as_bytes()).into_bytes();
     match field {
@@ -1552,7 +1581,7 @@ fn comments_pagination(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     // post_password_required() for the global post
     if context
         .global_post()
-        .is_some_and(|post| !post.password.is_empty())
+        .is_some_and(|post| context.password_required(&post))
     {
         return Vec::new();
     }
@@ -1794,7 +1823,10 @@ fn site_tagline(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
 /// `render_block_core_footnotes()`: the post's `footnotes` meta, a JSON
 /// list of notes, each with a link back to its reference.
 fn footnotes(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
-    let Some(post) = context.post().filter(|post| post.password.is_empty()) else {
+    let Some(post) = context
+        .post()
+        .filter(|post| !context.password_required(post))
+    else {
         return Vec::new();
     };
     let meta = context

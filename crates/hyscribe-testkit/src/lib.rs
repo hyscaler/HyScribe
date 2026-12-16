@@ -265,6 +265,58 @@ pub fn hs_admin_page(page: &str) -> String {
     hyscribe_version(&page, env!("CARGO_PKG_VERSION"))
 }
 
+/// The PHP oracle's `page` as hs-admin shows an About tab (`main` for the
+/// About tab itself). The oracle's look
+/// plugin names HyScribe wherever core says WordPress, release copy included;
+/// the tabs keep WordPress's name for what is WordPress's own, so the
+/// renaming is undone inside the tab. On `about` the screen also states
+/// which WordPress it serves, shows no release badge, and makes no claim of
+/// speed.
+pub fn about_copy(page: &str, main: bool) -> String {
+    let start = "<div class=\"wrap about__container\">";
+    let end = "<div class=\"clear\"></div></div><!-- wpbody-content -->";
+    let (head, rest) = page.split_once(start).unwrap_or((page, ""));
+    let (body, tail) = rest.split_once(end).unwrap_or((rest, ""));
+    let mut body = body.replace("HyScribe", "WordPress");
+    if main {
+        let section = "\t\t<div class=\"about__section\">\n\t\t\t<div class=\"column is-left-padding-zero is-right-padding-zero\">\n\t\t\t\t";
+        let note = format!(
+            "{section}<p class=\"is-subheading\">HyScribe serves WordPress 7.2. The release notes below are WordPress&#8217;s own.</p>\n\t\t\t</div>\n\t\t</div>\n\n"
+        );
+        body = body.replacen(
+            &format!("{section}<h2>"),
+            &format!("{note}{section}<h2>"),
+            1,
+        );
+        let badge = "\t\t\t<div class=\"column about__image is-vertically-aligned-top is-left-padding-zero\">";
+        let (before, after) = body.split_once(badge).unwrap_or((&body, ""));
+        let (_, after) = after.split_once("</div>\n").unwrap_or_default();
+        body = format!("{before}{after}");
+        body = body.replacen("The admin feels faster in WordPress 7.2. ", "", 1);
+    }
+    format!("{head}{start}{body}{end}{tail}")
+}
+
+/// The PHP oracle's Privacy tab with the header line and the paragraphs of
+/// `ours`: core's say what WordPress.org may collect, which this server does
+/// not send. The wrapper, the headings, the tabs, the picture and the page
+/// around them stay PHP's.
+pub fn privacy_copy(php: &str, ours: &str) -> String {
+    let header = "<div class=\"about__header-text\">\n";
+    let column = "<div class=\"column is-vertically-aligned-center\">";
+    let close = "\t\t</div>\n\t</div>\n\n</div>";
+    let between = |page: &str, start: &str, end: &str| {
+        let (before, rest) = page.split_once(start).unwrap_or((page, ""));
+        let (text, after) = rest.split_once(end).unwrap_or((rest, ""));
+        (before.to_string(), text.to_string(), after.to_string())
+    };
+    let (_, line, rest) = between(ours, header, "\t\t</div>\n");
+    let (_, text, _) = between(&rest, column, close);
+    let (before, _, rest) = between(php, header, "\t\t</div>\n");
+    let (middle, _, after) = between(&rest, column, close);
+    format!("{before}{header}{line}\t\t</div>\n{middle}{column}{text}{close}{after}")
+}
+
 /// `page` without its links to the screens hs-admin answers 501 for and
 /// leaves out: the Customizer, and a classic theme's site editor
 /// (Design or Patterns), in the Appearance menu, its commands, the Themes
@@ -561,6 +613,37 @@ pub fn unhex(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+/// Add Plugins' `page` as PHP prints it without the foot of each card (its
+/// ratings, dates and counts), which the registry's index does not hold.
+pub fn plugin_cards_cut(page: &str) -> String {
+    let mut out = String::new();
+    let mut rest = page;
+    while let Some((before, after)) =
+        rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">")
+    {
+        out.push_str(before);
+        rest = after
+            .split_once("\n\t\t\t</div>\n")
+            .map_or("", |(_, tail)| tail);
+    }
+    out + rest
+}
+
+/// The JSON of Add Plugins' live search split into what surrounds its HTML
+/// and the HTML, which the JSON escapes; all of it and no HTML for an error.
+pub fn live_search(json: &str) -> (String, String) {
+    let Some((head, tail)) = json.split_once("\"items\":\"") else {
+        return (json.to_string(), String::new());
+    };
+    let escaped = tail.strip_suffix("\"}}").unwrap_or(tail);
+    let items = hyscribe_phpser::json_decode(format!("\"{escaped}\"").as_bytes());
+    let items = items.and_then(|v| {
+        v.as_bytes()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    });
+    (head.to_string(), items.unwrap_or_default())
+}
+
 /// A request `reference/rest/golden.sh` recorded and PHP's answer.
 pub struct RestCase {
     /// `visitor` or the role of the user who asked.
@@ -643,6 +726,76 @@ pub const NO_FIXTURE_DATABASE: &str = "no fixture database: run reference/defaul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The About tab as the oracle's look prints it, in the markup that
+    /// matters, and how the tabs show it.
+    #[test]
+    fn about_pages_keep_wordpress_s_copy() {
+        let section = "\t\t<div class=\"about__section\">\n\t\t\t<div class=\"column is-left-padding-zero is-right-padding-zero\">\n\t\t\t\t";
+        let page = format!(
+            "<title>About \u{2014} HyScribe</title><div class=\"wrap about__container\">\n{section}<h2>Welcome to HyScribe 7.2</h2>\n\t\t\t<div class=\"column about__image is-vertically-aligned-top is-left-padding-zero\">\n<img />\n\t\t\t</div>\n<p>The admin feels faster in HyScribe 7.2. Scripts</p><div class=\"clear\"></div></div><!-- wpbody-content --><p>HyScribe</p>"
+        );
+        let tab = about_copy(&page, false);
+        assert_eq!(
+            tab,
+            page.replace("Welcome to HyScribe", "Welcome to WordPress")
+                .replace("in HyScribe 7.2", "in WordPress 7.2")
+        );
+        let main = about_copy(&page, true);
+        let note = format!(
+            "{section}<p class=\"is-subheading\">HyScribe serves WordPress 7.2. The release notes below are WordPress&#8217;s own.</p>\n\t\t\t</div>\n\t\t</div>\n\n"
+        );
+        assert_eq!(
+            main,
+            format!(
+                "<title>About \u{2014} HyScribe</title><div class=\"wrap about__container\">\n{note}{section}<h2>Welcome to WordPress 7.2</h2>\n<p>Scripts</p><div class=\"clear\"></div></div><!-- wpbody-content --><p>HyScribe</p>"
+            )
+        );
+    }
+
+    #[test]
+    fn plugin_cards_lose_their_foot() {
+        let foot = "\t\t\t\t\t\t<div class=\"plugin-card-bottom\">rated\n\t\t\t</div>\n";
+        assert_eq!(
+            plugin_cards_cut(&format!("one {foot}two {foot}end")),
+            "one two end"
+        );
+        assert_eq!(plugin_cards_cut("no card"), "no card");
+    }
+
+    #[test]
+    fn a_live_search_is_split_at_its_list() {
+        let split = |head: &str, html: &str| (head.to_string(), html.to_string());
+        assert_eq!(
+            live_search(
+                r#"{"success":true,"data":{"count":1,"items":"<b class=\"x\">\u00e9<\/b>"}}"#
+            ),
+            split(
+                r#"{"success":true,"data":{"count":1,"#,
+                "<b class=\"x\">\u{e9}</b>"
+            )
+        );
+        assert_eq!(
+            live_search("{\"success\":false}"),
+            split("{\"success\":false}", "")
+        );
+    }
+
+    #[test]
+    fn the_privacy_tab_differs_in_its_text_only() {
+        let page = |name: &str, line: &str, text: &str| {
+            format!(
+                "{name}<div class=\"about__header-text\">\n{line}\t\t</div>\n{name} tabs<div class=\"column is-vertically-aligned-center\">{text}\t\t</div>\n\t</div>\n\n</div>{name} end"
+            )
+        };
+        assert_eq!(
+            privacy_copy(
+                &page("php", "its line", "its text"),
+                &page("ours", "our line", "our text")
+            ),
+            page("php", "our line", "our text")
+        );
+    }
 
     #[test]
     fn php_pages_under_hs_admin_urls() {

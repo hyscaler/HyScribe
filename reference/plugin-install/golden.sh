@@ -13,12 +13,15 @@
 # registry to use. The update_plugins transient PHP kept while recording
 # names the image's two plugins, which Add Plugins prints. A request
 # is a GET of a path, or `POST <path> <fields>` sent as a form with curl's
-# -F arguments; the upload that installs is a zipped plugin made here.
+# -F arguments; the upload that installs is a zipped plugin made here. The
+# live search of Add Plugins is the `search-install-plugins` Ajax request to
+# admin-ajax.php, with the nonce of the `updates` action.
 # Nonces are masked as %nonce:action%, and the Quick Draft's auto-draft ID
 # as %auto-draft%; requests name the host as 127.0.0.1:8081, the home of
-# HYSCRIBE_PHP_HOME=http://127.0.0.1:8081 on another port. An install writes the plugin's files,
-# which are deleted after; start from a fresh db.sh up and php.sh up, and
-# take both down after.
+# HYSCRIBE_PHP_HOME=http://127.0.0.1:8081 on another port. An install writes
+# the plugin's files, which are deleted after, so the Ajax requests come
+# before the upload; start from a fresh db.sh up and php.sh up, and take both
+# down after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"

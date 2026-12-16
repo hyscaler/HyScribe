@@ -1,0 +1,11 @@
+{
+  "name": "hyscribe/s3-uploads-oracle",
+  "description": "Human Made's S3 Uploads and the AWS SDK for PHP, for the PHP oracle only",
+  "license": "AGPL-3.0-or-later",
+  "config": {
+    "allow-plugins": false
+  },
+  "require": {
+    "humanmade/s3-uploads": "3.0.11"
+  }
+}

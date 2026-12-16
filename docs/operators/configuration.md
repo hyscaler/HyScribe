@@ -9,7 +9,7 @@ HyScribe reads its settings from `.env` in the `hyscribe/` folder, next to the b
 - With `PAGE_CACHE` on, `cache/` and `cache/pages/` belong to the service alone: HyScribe creates them with mode 0700, and a folder it cannot set to 0700 (one owned by another user, made ahead of time or mounted) stops the start with `cannot open the page cache in cache/pages`. Let HyScribe create the folder, or give it to the user the service runs as
 - Real environment variables override `.env`, key by key, so a container or a supervisor can inject a setting
 - `HYSCRIBE_HOME`, from the environment only, names another folder as the installation's, where `.env`, `logs/` and the rest live instead of the binary's folder: an absolute path to an existing folder, or the start stops with an error. The container image sets it to `/hyscribe` ([docker.md](docker.md))
-- No `.env` and no `DB_NAME` in the environment means the site is not set up: the binary starts the setup wizard instead of the site
+- No `.env`, and neither `DB_NAME` nor `DATABASE_URL` in the environment, means the site is not set up: the binary starts the setup wizard instead of the site
 - A key set to an empty value counts as not set
 - Every yes or no key (`BEHIND_PROXY`, `REST_PUBLIC_USERS`, `AUTHOR_ARCHIVES`, `HTTP_OUTBOUND`, `EXTENSION_UPDATE_CHECK`, `EXTENSION_BROWSER_INSTALL` and the WordPress constants below) takes `true`, `yes`, `on` or `1`, and `false`, `no`, `off` or `0`, in any case
 - A value that cannot be used (a port of 0, `MODE=read`, `BEHIND_PROXY=maybe`) stops the start with an error naming the key. Secret values are never printed
@@ -32,6 +32,7 @@ The default is what HyScribe uses when the key is missing or empty. A test in `c
 
 | Key | Default | What it does |
 | --- | --- | --- |
+| `DATABASE_URL` | not set | For platforms that inject the database as one URL, `mysql://user:password@host:port/database` (the scheme may also be `mariadb`), optionally with `?ssl-mode=required` (`preferred`, `required`, `verify-ca` or `verify-identity`, in any case, with `_` or `-`). It fills `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DB_SSL_MODE`, but only the ones nothing else sets: an explicit `DB_*` key, in the environment or in `.env`, wins over it. The user and the password are percent decoded (`%40` is `@`). It is read from the process environment only, never from `.env`, and is never printed or logged: an error names `DATABASE_URL` and says what is wrong, never the value. Other query parameters are ignored. An unknown scheme stops the start |
 | `DB_HOST` | `localhost` | Database server, as `DB_HOST` in `wp-config.php`. A Unix socket is written `localhost:/run/mysqld/mysqld.sock`; only `localhost` takes a socket, as for PHP's `mysqli` |
 | `DB_PORT` | `3306` | Database port, 1 to 65535. Not used with a socket |
 | `DB_NAME` | required | Database name |
@@ -41,7 +42,7 @@ The default is what HyScribe uses when the key is missing or empty. A test in `c
 | `DB_CHARSET` | `utf8mb4` | Connection character set. The wizard turns `utf8` from `wp-config.php` into `utf8mb4`, as WordPress does |
 | `DB_READ_USER` | not set | Optional user granted only `SELECT`. When set, every read and all of shadow mode use it, so a fault in a read cannot write. Without it, reads use `DB_USER` on a read only session |
 | `DB_READ_PASSWORD` | not set | Its password. Setting it without `DB_READ_USER` stops the start |
-| `DB_EXTENSION_USERS` | `auto` | A database account for each active extension with a `[database]` grant, granted its tables alone, which runs its statements outside actions, so the server refuses a table or column the SQL checker should have refused (ADR 0025). `auto` makes them where `DB_USER` holds `CREATE USER` and may grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the database (`WITH GRANT OPTION`) and a probe account it makes can log in (on MySQL 8, whose `caching_sha2_password` sends a new account's password over TLS only, that needs the server to offer TLS, below), else the start log says the checker alone guards; `on` stops the start without them, shadow mode included; `off` never makes them. The accounts are named `hsx_` and 20 hex digits, at `DB_USER`'s host; their passwords are random, held in memory only and new at every start and activation; deactivation and `hyscribe plugin delete` drop them |
+| `DB_EXTENSION_USERS` | `off` | An opt-in: a database account for each active extension with a `[database]` grant, granted its tables alone, which runs its statements outside actions, so the server refuses a table or column the SQL checker should have refused (ADR 0025). `auto` makes them where `DB_USER` holds `CREATE USER` and may grant `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the database (`WITH GRANT OPTION`) and a probe account it makes can log in (on MySQL 8, whose `caching_sha2_password` sends a new account's password over TLS only, that needs the server to offer TLS, below), else the start log says the checker alone guards; `on` stops the start without them, shadow mode included; `off`, the default, makes none, and the SQL checker with the manifest's grants is then the limit of an extension's statements. The accounts are named `hsx_` and 20 hex digits, at `DB_USER`'s host; their passwords are random, held in memory only and new at every start and activation; deactivation and `hyscribe plugin delete` drop them. Accounts an earlier `auto` made stay when it is `off`: the start log names how many remain, and `hyscribe plugin delete` or `DROP USER` removes each |
 | `DB_SSL_MODE` | `preferred` | TLS to the database, as MySQL's client names the modes: `preferred` encrypts when the server offers TLS and connects plainly otherwise, `required` refuses a plain connection, `verify-ca` also checks the server's certificate against `DB_SSL_CA` (or the public authorities without it), `verify-identity` also checks it was issued for `DB_HOST`. Only the two verify modes stop a man in the middle |
 | `DB_SSL_CA` | not set | A PEM file of the authorities the server's certificate is checked against. Alone it means `verify-ca`; with `preferred` or `required` it stops the start, as it would check nothing |
 
@@ -51,10 +52,10 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `BIND_HOST` | `127.0.0.1` | IP address to listen on. The default keeps the site private until a proxy is in front. A host name is refused |
-| `PORT` | `8080` | Port to listen on, 1 to 65535. Ports below 1024 need `CAP_NET_BIND_SERVICE`, and HyScribe refuses to run as root |
+| `BIND_HOST` | `127.0.0.1` | IP address to listen on. The default keeps the site private until a proxy is in front. `0.0.0.0` listens on every IPv4 address; `::` listens on every IPv6 address and takes IPv4 connections too, wherever the system allows it, which a platform whose health probe reaches the site over IPv6 needs. A host name is refused |
+| `PORT` | `8080` | Port to listen on, 1 to 65535, from the environment or `.env` (a platform that injects `PORT` needs nothing else). Ports below 1024 need `CAP_NET_BIND_SERVICE`, and HyScribe refuses to run as root |
 | `BEHIND_PROXY` | `false` | `true` when a reverse proxy is in front: the last `X-Forwarded-For` address then names the client for login limits, comment flood checks, mail limits, the registration cap and a comment's stored address, when the connection comes from a peer in `TRUSTED_PROXIES` |
-| `TRUSTED_PROXIES` | `127.0.0.1,::1` | With `BEHIND_PROXY` on, the peers `X-Forwarded-For` is believed from: up to 256 comma separated IP addresses or CIDR ranges, such as `10.0.0.0/8` or `fd00::/8`. A connection from any other peer counts as its own address, whatever header it sends, so a client that reaches the port directly cannot name its address. An invalid entry stops the start |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1` | With `BEHIND_PROXY` on, the peers `X-Forwarded-For` is believed from: up to 256 comma separated IP addresses or CIDR ranges, such as `10.0.0.0/8` or `fd00::/8`, or `private`. A connection from any other peer counts as its own address, whatever header it sends, so a client that reaches the port directly cannot name its address. `private` stands for every loopback and private peer, for a platform whose proxy has no fixed address: `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` and `fc00::/7`, also in their IPv4-mapped IPv6 form, but not link-local addresses (ADR 0031). Anything on that network then names its own client, so the port must be reachable only through the proxy; the start log warns of it. An invalid entry stops the start |
 | `REQUEST_TIME_LIMIT` | `30` | Seconds a request may run, from 1 to 86400. A request still running past it answers 503 and its unfinished write rolls back, so a write is never left half done. Cron and the mail queue run outside requests and are not cut by it |
 | `PAGE_CACHE` | `off` | On when unset in primary mode, off when unset in shadow mode, where PHP WordPress writes. Keeps visitors' pages in `cache/pages/` and serves them again without the database (ADR 0027). Logged in users, commenters, searches, previews and anything but a plain page, posts feed or sitemap are always rendered. Every write HyScribe makes empties it; run `hyscribe cache flush` after changing the database by other means |
 | `PAGE_CACHE_TTL` | `600` | Seconds a cached page is served, from 1 to 86400; the bound on how long a write made outside HyScribe stays unseen |
@@ -76,7 +77,7 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `EXTENSION_TRUSTED_KEYS` | not set | minisign public keys trusted for extension packages you build yourself, comma separated: `hyscribe plugin install <file>` takes a package whose signature `<file>.minisig` one of them made. A key that does not read refuses the install. These keys never stand in for the hosted registry. The packages of the [HyScribe-Extensions releases](https://github.com/hyscaler/HyScribe-Extensions/releases/tag/v0.2.4) are signed with the project key `RWTrXjIsLtVR3IjvT4CDGQdkw7q3rJP8pnyHMwEDjJUhWQgsuqjLY5v3` (key id `DC51D52E2C325EEB`); add it here to install them |
 | `EXTENSION_REGISTRY` | `https://registry.hyscribe.org/` | The hosted registry's base URL, `https:` only (an `http:` URL stops the start): a mirror or a registry of your own. `hyscribe plugin install <name>` and `hyscribe plugin update` fetch from it whatever `HTTP_OUTBOUND` says; what they install is still checked against the root keys compiled into the binary, so a mirror can withhold files but forge none. Not set, it is the project's registry, `https://registry.hyscribe.org/`; `off` turns the registry off, and the commands say so. Give the base URL: a trailing `v1/` is dropped |
 | `EXTENSION_UPDATE_CHECK` | `off` | `on` makes the service fetch the registry's key list and index at its start and every 12 hours, verify them against the root keys compiled into the binary, keep them in `registry/` and stop any installed extension the registry has revoked. It installs nothing: the Plugins screen shows the updates, and `hyscribe plugin update <id>` installs them. Nothing about the site is sent. Needs `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY`; without either the start log says the check is off |
-| `EXTENSION_BROWSER_INSTALL` | `off` | `on` lets administrators, and no other role, install extension plugins from hs-admin: Add Plugin lists and searches the registry's plugins in the kept index and installs one by name (also needs `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY`; when no index is kept yet, opening Add Plugins fetches it, as `hyscribe plugin update --check` does, so `EXTENSION_UPDATE_CHECK` is not needed for the list, only to keep it fresh), and Upload Plugin takes a `.hyx` package with its `.minisig` signature. A package installs only when it verifies as `hyscribe plugin install` verifies it, against the registry's key list kept in `registry/` or a key in `EXTENSION_TRUSTED_KEYS`, never unsigned; the screen shows what it asks for, and it installs once the administrator confirms with their password. It never installs over a plugin already there, so updates and deletions stay on the server, and an installed plugin runs only once activated from the Plugins screen. `off`: files never change from the browser. Read at start only, never settable from the browser |
+| `EXTENSION_BROWSER_INSTALL` | `off` | `on` lets administrators, and no other role, install extension plugins from hs-admin: Add Plugin lists and searches the registry's plugins in the kept index (the search box lists as you type) and installs one by name (also needs `HTTP_OUTBOUND=on` and `EXTENSION_REGISTRY`; when no index is kept yet, opening Add Plugins fetches it, as `hyscribe plugin update --check` does, so `EXTENSION_UPDATE_CHECK` is not needed for the list, only to keep it fresh), and Upload Plugin takes a `.hyx` package with its `.minisig` signature. A package installs only when it verifies as `hyscribe plugin install` verifies it, against the registry's key list kept in `registry/` or a key in `EXTENSION_TRUSTED_KEYS`, never unsigned; the screen shows what it asks for, and it installs once the administrator confirms with their password. It never installs over a plugin already there, so updates and deletions stay on the server, and an installed plugin runs only once activated from the Plugins screen. `off`: files never change from the browser. Read at start only, never settable from the browser |
 | `RSS_ALLOWED_HOSTS` | not set | The hosts the RSS block may fetch feeds from, comma separated host names (no scheme, port or path), matched exactly. Empty: every RSS block shows WordPress's error for a feed it cannot reach. Fetching also needs `HTTP_OUTBOUND=on` |
 | `UPLOAD_MAX_SIZE` | `64M` | The largest upload, in place of PHP's `upload_max_filesize` and `post_max_size`: whole bytes, or a number with `K`, `M` or `G` (either case), at least one byte. hs-admin shows it where WordPress shows its upload limit |
 | `IMAGE_MAX_BYTES` | `64M` | The largest image whose sizes are made, as a size like `UPLOAD_MAX_SIZE`. A larger image is kept with no sizes |
@@ -113,6 +114,27 @@ The wizard copies these from `wp-config.php` when they are literal values there.
 
 A plugin's own constants, such as `WC_REMOVE_ALL_DATA=true`, go in `.env` or the environment under their names, as `define()` would set them in `wp-config.php`. An extension reads one only when its manifest lists it under `[constants] read` ([../EXTENSIONS.md](../EXTENSIONS.md)): `true` and `false` arrive as booleans, an integer as a number, anything else as text. A name that holds a secret is never given to an extension: the keys and salts, any name with `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `PRIVATE` or `CREDENTIAL` in it or ending in `_KEY`, `_KEYS` or `_SALT`, and any name starting with `DB_`, `SMTP_` or `HYSCRIBE_`; a manifest listing one is refused.
 
+### Storage
+
+Where uploads are kept ([storage.md](storage.md)). The defaults keep them in the uploads folder.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `STORAGE` | `local` | `local`, `s3` or `azure` |
+| `STORAGE_BUCKET` | not set | The bucket, for Azure the container. Required with `s3` or `azure` |
+| `STORAGE_PREFIX` | `uploads` | The key prefix of uploads |
+| `STORAGE_REGION` | not set | The region. Required with `s3`, not used with `azure` |
+| `STORAGE_ENDPOINT` | not set | The store's address. Empty for AWS and Azure |
+| `STORAGE_PATH_STYLE` | `no` | Address the bucket in the path. Turned on by `STORAGE_ENDPOINT` unless set, except with `STORAGE=azure` |
+| `STORAGE_CREDENTIALS` | `keys` | `keys`, or `instance` for the host's role |
+| `STORAGE_ACCESS_KEY_ID` | not set | The access key id, for Azure the storage account's name |
+| `STORAGE_SECRET_ACCESS_KEY` | not set | The secret, for Azure the account key |
+| `STORAGE_SESSION_TOKEN` | not set | The token of temporary keys, for Azure a shared access signature |
+| `STORAGE_PUBLIC_URL` | not set | Where visitors fetch uploads from. Empty: HyScribe serves them |
+| `STORAGE_ACL` | `none` | A canned ACL put with each object |
+| `STORAGE_CACHE_CONTROL` | `public, max-age=31536000, immutable` | The `Cache-Control` put with each object |
+| `STORAGE_ALLOW_PRIVATE_ENDPOINT` | `no` | Allow plain `http://` to `localhost` or a private address |
+
 ### Login limits
 
 HyScribe's own; PHP WordPress has none. Details in [security.md](security.md).
@@ -138,6 +160,25 @@ HyScribe sends mail to an SMTP relay you name, never through a local `sendmail` 
 | `MAIL_FROM` | not set | The sender address of every message, one plain address such as `wordpress@example.com`. Unset uses WordPress's default sender, `wordpress@` and the site's host without `www.`. A plugin or a message's `From` header changes only the name shown |
 
 Limits (HyScribe's own; PHP WordPress has none): at most 3 password reset mails per account and 10 per client address in an hour, refused past that as a failed send; at most 60 messages a minute in all, the rest waiting in a queue of 1,000 that refuses only when full. A password reset waits up to 30 seconds for its mail; other messages are sent in the background. Each message is logged on one line with its kind, the recipient's domain, the outcome, the relay's reply code and the time taken, never its subject, body or full address.
+
+### New site from the environment
+
+`hyscribe install` creates a new site with no browser, from these keys and `WP_HOME` (the site's address, above), for a deploy command that runs before traffic. The keys are read as the others are, from the environment and `.env`. The password is required, since a made one would have to be printed into a log, and is never printed.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `INSTALL_SITE_TITLE` | not set | The site's title. Empty is allowed, as in WordPress's install screen |
+| `INSTALL_ADMIN_USER` | not set | The first administrator's login. Required by `hyscribe install`; checked as WordPress's install screen checks it |
+| `INSTALL_ADMIN_EMAIL` | not set | Its email address, also the site's. Required by `hyscribe install` |
+| `INSTALL_ADMIN_PASSWORD` | not set | Its password. Required by `hyscribe install`; put it in the platform's secrets, never in a file that is committed |
+| `INSTALL_SITE_PUBLIC` | `true` | `false` asks search engines not to index the site (`blog_public`). Same values as the other yes or no keys |
+
+```
+./hyscribe install                 create the site; an existing install is an error
+./hyscribe install --if-missing    do nothing, and exit 0, when the database already holds an install
+```
+
+The command writes the tables and rows the setup wizard writes, which are the ones PHP's `wp_install()` leaves, and nothing else: no `.env` and no files. It needs `MODE=primary` and a database with no table of the `DB_PREFIX`. With `--if-missing`, a database that has the prefix's `options` table is left alone and the command exits 0, so it can run on every deploy; a database with some of the prefix's tables but no `options` table is an error, never skipped. A failed install drops the tables it made. It prints a line saying what it did, never a password. The command makes no keys or salts: when any of the eight of the section below is not set, it stops with an error naming the missing keys, never their values, before it touches the database. Set the same eight in the environment of every instance, so replicas agree and none is generated into a deploy log.
 
 ### Keys and salts
 

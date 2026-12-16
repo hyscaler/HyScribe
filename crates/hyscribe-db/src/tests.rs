@@ -523,6 +523,12 @@ async fn every_query() -> Vec<DbError> {
         db.guess_post("x", &["post"], (Some(1), Some(1), Some(1)))
             .await
             .unwrap_err(),
+        db.old_slug_post("x", "post", (None, None, None))
+            .await
+            .unwrap_err(),
+        db.old_date_post("x", "post", (Some(1), None, None))
+            .await
+            .unwrap_err(),
         db.date_counts(Period::Month).await.unwrap_err(),
         db.date_counts(Period::Day).await.unwrap_err(),
         db.date_counts(Period::Week(0)).await.unwrap_err(),

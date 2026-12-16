@@ -10,6 +10,7 @@ Read [not-supported.md](not-supported.md) before moving a live site.
 - [configuration.md](configuration.md): every `.env` key with its default
 - [service.md](service.md): the service commands, starting at boot, reverse proxies and logs
 - [switching.md](switching.md): moving a site over in shadow mode, then primary mode, and switching back to PHP WordPress
+- [storage.md](storage.md): keeping uploads in an S3 compatible bucket or Azure Blob Storage, and moving a site there
 - [maintenance.md](maintenance.md): backups and upgrades
 - [security.md](security.md): defaults, outbound fetches, uploads, login limits and sessions
 - [not-supported.md](not-supported.md): everything that answers 501, and the other gaps

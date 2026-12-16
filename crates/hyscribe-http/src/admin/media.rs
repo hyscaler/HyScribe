@@ -9,7 +9,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use hyscribe_admin::actions::Asked;
 use hyscribe_admin::assets::Urls;
-use hyscribe_admin::media::{attachments_query, human_readable_duration, icon_name, size_format};
+use hyscribe_admin::media::{attachments_query, human_readable_duration, size_format};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::PageSite;
 use hyscribe_admin::posts::PostsSite;
@@ -17,7 +17,8 @@ use hyscribe_auth::caps::CapabilityData;
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Maybe, Value, absint, json_encode, maybe_unserialize, wp_basename};
 use hyscribe_render::attachment::{
-    attachment_link, attachment_url, image_constrain_size_for_editor, image_downsize, metadata,
+    attachment_link, attachment_url, icon_name, image_constrain_size_for_editor, image_downsize,
+    metadata,
 };
 use hyscribe_render::date::{Zone, format, stored_unix};
 use hyscribe_render::formatting::html_entity_decode;

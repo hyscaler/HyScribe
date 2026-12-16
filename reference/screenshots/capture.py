@@ -2,7 +2,10 @@
 #
 # Photographs the screens of screens.list on one server, in the pinned
 # Playwright image (golden.sh runs it):
-#   capture.py <side: php|hyscribe> <base url> <screens.list> <out folder>
+#   capture.py <side: php|hyscribe> <base url> <screens.list> <out folder> [names file] [suffix]
+# A names file (one picture name per line) restricts the run to those
+# screens, and the suffix is appended to every picture's and .res's name, so a
+# retake adds <name><suffix>.png beside the first (golden.sh pairs them).
 # For each line it writes <out>/<name>.png (the whole page, 1280 pixels wide,
 # UTC, en-US, animations off) and <out>/<name>.res, one line per request
 # (status, method, path and query, the admin prefix as wp-admin's and no .php). A role logs in once, as
@@ -14,6 +17,8 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 side, base, listing, out = sys.argv[1:5]
+keep = {line.strip() for line in open(sys.argv[5]) if line.strip()} if len(sys.argv) > 5 and sys.argv[5] else None
+suffix = sys.argv[6] if len(sys.argv) > 6 else ""
 PASSWORD = "reference-only-password"
 USERS = {"administrator": "admin", "editor": "editor", "subscriber": "subscriber"}
 FIXED_TIME = "2026-11-19T10:00:00Z"
@@ -97,6 +102,9 @@ with sync_playwright() as p:
         if line.startswith("#") or not line.strip():
             continue
         role, path, mask = line.rstrip("\n").split("\t")
+        name = name_of(role, path)
+        if keep is not None and name not in keep:
+            continue
         if role not in contexts:
             contexts[role] = visitor(browser) if role == "visitor" else log_in(browser, role)
         context = contexts[role]
@@ -110,7 +118,6 @@ with sync_playwright() as p:
         requests = []
         page.on("response", lambda r: requests.append(f"{r.status}\t{r.request.method} {normal(r.url)}")
                 if urlsplit(r.url).netloc == urlsplit(base).netloc else None)
-        name = name_of(role, path)
         page.goto(base + target(path), wait_until="load")
         try:
             page.wait_for_load_state("networkidle", timeout=8000)
@@ -124,9 +131,9 @@ with sync_playwright() as p:
             # at a time, so a picture taken early shows a different stage.
             page.wait_for_timeout(6000)
         masks = [] if mask == "-" else [page.locator(s) for s in mask.split(",")]
-        page.screenshot(path=f"{out}/{name}.png", full_page=True, animations="disabled",
+        page.screenshot(path=f"{out}/{name}{suffix}.png", full_page=True, animations="disabled",
                         caret="hide", mask=masks, mask_color="#ff00ff")
-        with open(f"{out}/{name}.res", "w") as handle:
+        with open(f"{out}/{name}{suffix}.res", "w") as handle:
             handle.write(f"final\t{normal(page.url)}\n")
             for r in sorted(set(requests)):
                 handle.write(r + "\n")

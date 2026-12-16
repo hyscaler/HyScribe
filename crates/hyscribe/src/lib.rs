@@ -63,6 +63,16 @@ enum Command {
         #[command(subcommand)]
         command: CronCommand,
     },
+    /// Create a new site in an empty database from `.env` and the
+    /// environment, with no browser: the site's title, the first
+    /// administrator and the address, as the setup wizard installs one.
+    /// Meant as a platform's deploy command, run before traffic.
+    Install {
+        /// Do nothing, and exit 0, when the database already holds a
+        /// WordPress install.
+        #[arg(long)]
+        if_missing: bool,
+    },
     /// Upgrade the database from WordPress 7.0 or 7.1's version to 7.2's, as
     /// hs-admin's Database Update Required screen does. Afterwards PHP
     /// WordPress must be 7.2 or later to serve the site.
@@ -71,6 +81,11 @@ enum Command {
     Cache {
         #[command(subcommand)]
         command: CacheCommand,
+    },
+    /// Where uploads are kept (ADR 0029).
+    Storage {
+        #[command(subcommand)]
+        command: StorageCommand,
     },
 }
 
@@ -167,6 +182,43 @@ enum CacheCommand {
     /// Empty the running service's object cache, after the database was
     /// changed without HyScribe (WP-CLI, SQL): it does so on its next read.
     Flush,
+}
+
+#[derive(Debug, Subcommand)]
+enum StorageCommand {
+    /// Try the credentials and the bucket: put, read, list and delete a
+    /// probe object, and ask the public URL for it. Prints no secret.
+    Check,
+    /// Put the files of the uploads folder the bucket lacks, or holds at
+    /// another size, so a run that stopped goes on where it did.
+    Push {
+        /// Say what would be put and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Read each file back from the bucket and delete the local file
+        /// once the bytes match.
+        #[arg(long)]
+        delete_local: bool,
+        /// Files worked on at once.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Write the files of the bucket the uploads folder lacks.
+    Pull {
+        /// Say what would be written and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Files worked on at once.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
+    /// Read both sides and report the files in one only, or at another
+    /// size, or with other bytes; exits 1 on any difference.
+    Verify {
+        /// Files worked on at once.
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -332,10 +384,19 @@ pub fn run(ctx: Context<'_>) -> u8 {
             .and_then(|()| configured(&home, &env))
             .and_then(|config| cron::run(&config, &home, &mut *term.out))
             .map(Reply::text),
+        Command::Install { if_missing } => refuse_root(euid)
+            .and_then(|()| install_site::run(&home, &env, if_missing, setup::now()))
+            .map(Reply::text),
         Command::Upgrade => refuse_root(euid)
             .and_then(|()| configured(&home, &env))
             .and_then(|config| upgrade::run(&config))
             .map(Reply::text),
+        Command::Storage { command } => refuse_root(euid)
+            .and_then(|()| configured(&home, &env))
+            .and_then(|config| {
+                let dir = uploads_dir(&config, &home);
+                storage::run(&config, &dir, &command, unix_now())
+            }),
         Command::Cache {
             command: CacheCommand::Flush,
         } => refuse_root(euid)
@@ -357,6 +418,12 @@ pub fn run(ctx: Context<'_>) -> u8 {
             1
         }
     }
+}
+
+/// Seconds since the epoch, which names a storage check's probe object.
+fn unix_now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
 }
 
 /// The installation's folder: `HYSCRIBE_HOME` when it is set, as the
@@ -501,6 +568,12 @@ fn settle_accounts(home: &Path, env: &HashMap<String, String>) {
 /// (ADR 0025); one that cannot be dropped stays unused, as its password went
 /// with the service that made it.
 fn drop_account(config: &hyscribe_config::Config, id: &str) -> Result<(), String> {
+    // Accounts an earlier `auto` made go with their extension, whatever the setting now.
+    let mut config = config.clone();
+    if config.extension_users == hyscribe_config::ExtensionUsers::Off {
+        config.extension_users = hyscribe_config::ExtensionUsers::Auto;
+    }
+    let config = &config;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -648,6 +721,24 @@ fn trusted_proxies(config: &Config) -> Option<Vec<hyscribe_config::proxies::Cidr
     }
 }
 
+/// The start log's warning where `TRUSTED_PROXIES=private` is in effect
+/// (ADR 0031), naming a `BIND_HOST` outside its ranges.
+fn private_proxies_warning(config: &Config) -> Option<String> {
+    if !(config.server.behind_proxy && config.trusted_private) {
+        return None;
+    }
+    let bind = config.server.bind_host;
+    let public = if bind.is_unspecified() || hyscribe_config::proxies::is_private(bind) {
+        String::new()
+    } else {
+        format!(" BIND_HOST {bind} is not a loopback or private address.")
+    };
+    Some(format!(
+        "warning: TRUSTED_PROXIES=private believes X-Forwarded-For from every loopback and \
+         private peer: the HTTP port must be reachable only through the platform's proxy.{public}"
+    ))
+}
+
 /// What installing plugins from hs-admin reads with
 /// `EXTENSION_BROWSER_INSTALL=on`, the plugins of the installation `home`.
 fn browser_install(
@@ -728,12 +819,17 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 },
             };
             object_cache(&config, home, true);
-            let browser = browser_install(&config, home)?;
+            // Both are read from the configuration, so one error covers them.
+            let (browser, uploads) = browser_install(&config, home).and_then(|browser| {
+                let uploads = storage::uploads(&config, uploads_dir(&config, home));
+                uploads.map(|uploads| (browser, uploads))
+            })?;
             let db = hyscribe_db::Db::connect(&config.database)
                 .await
                 .map_err(|err| format!("cannot connect to the database: {err}"))?;
             let writer = open_writer(&config.database, config.mode, out).await?;
             let accounts = extension_accounts(&config, writer.as_ref(), out).await?;
+            left_accounts(&config, writer.as_ref(), home, out).await;
             let site =
                 hyscribe_http::Site::load(db, config.home_url.clone(), config.site_url.clone())
                     .await
@@ -747,11 +843,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                         config.request_time_limit,
                     )))
                     .with_login_limits(config.login_limits)
-                    .with_uploads(hyscribe_http::Uploads::new(
-                        uploads_dir(&config, home),
-                        config.upload_max_size,
-                        config.image_limits,
-                    ))
+                    .with_uploads(uploads)
                     .with_install(install(&config, &site.server.0))
                     .with_runtime(extensions(&config, home))
                     .with_registry(&home.join("registry"), signed::roots())
@@ -770,6 +862,9 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             let site = site
                 .with_page_cache_in(&home.join("cache"), config.page_cache)
                 .map_err(failed("cannot open the page cache in cache/pages".into()))?;
+            // Cached pages hold the address uploads were fetched from.
+            let marker = home.join("cache").join("uploads-address");
+            storage::purge_if_moved(&config, &marker, site.page_cache().as_deref());
             // Logging in needs primary mode.
             let site = match config.mode {
                 Mode::Primary => site.with_sessions(Sessions::new(sessions_dir)),
@@ -777,9 +872,8 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             };
             let site = std::sync::Arc::new(site);
             let address = std::net::SocketAddr::new(config.server.bind_host, config.server.port);
-            let listener = tokio::net::TcpListener::bind(address)
-                .await
-                .map_err(failed(format!("cannot listen on {address}")))?;
+            let listener =
+                listen::bind(address).map_err(failed(format!("cannot listen on {address}")))?;
             // Log lines are best effort: a lost log must not stop the server.
             let _ = writeln!(
                 out,
@@ -789,10 +883,12 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 mode_name(config.mode),
             );
             let _ = writeln!(out, "{fetching}");
+            let _ = writeln!(out, "uploads {}", storage::summary(&config));
             let _ = writeln!(out, "{mailing}");
             let (mut lines, cron) = cron::service(&config, site_paths.home());
             let (line, check) = updates::service(&config, site_paths.home(), outbound);
             lines.extend(line);
+            lines.extend(private_proxies_warning(&config));
             for line in lines {
                 let _ = writeln!(out, "{line}");
             }
@@ -894,6 +990,44 @@ async fn extension_accounts<W: Write + ?Sized>(
                 "extension database accounts: off, as {why}; the checker alone guards extensions' statements"
             );
             Ok(None)
+        }
+    }
+}
+
+/// With `DB_EXTENSION_USERS` off, one line naming the accounts an earlier
+/// `auto` left on the server, which the host neither uses nor drops, and how
+/// to drop them.
+async fn left_accounts<W: Write + ?Sized>(
+    config: &hyscribe_config::Config,
+    writer: Option<&hyscribe_db::Writer>,
+    home: &Path,
+    out: &mut W,
+) {
+    let Some(writer) = writer else { return };
+    if config.extension_users != hyscribe_config::ExtensionUsers::Off {
+        return;
+    }
+    let ids: Vec<String> = hyscribe_ext::installed::list(&home.join("plugins"))
+        .into_iter()
+        .map(|found| found.manifest.id)
+        .collect();
+    let how = "drop each with DROP USER, or `hyscribe plugin delete <id>` for its extension";
+    match writer.left_accounts(&config.database, &ids).await {
+        Ok(found) if !found.is_empty() => {
+            let _ = writeln!(
+                out,
+                "extension database accounts: off, {} made earlier remain ({}); {how}",
+                found.len(),
+                found.join(", ")
+            );
+        }
+        Ok(_) => {}
+        Err(maybe) => {
+            let _ = writeln!(
+                out,
+                "extension database accounts: off, {maybe} installed extension(s) may have accounts made earlier, which {} cannot list; {how}",
+                config.database.user
+            );
         }
     }
 }
@@ -1073,7 +1207,7 @@ fn describe(config: &Config) -> String {
          Listen: {bind}:{http_port}{proxy}\n\
          Mode: {mode}\n\
          Uploads: {uploads}\n\
-         Keys and salts: {salts} of 8 set\n",
+         Keys and salts: {salts} of 8 set\n{warning}",
         user = db.user,
         address = db.address(),
         name = db.name,
@@ -1086,18 +1220,25 @@ fn describe(config: &Config) -> String {
         } else {
             ""
         },
-        uploads = config
-            .uploads_dir
-            .as_ref()
-            .map_or("hyscribe/uploads".into(), |p| p.display().to_string()),
+        uploads = match config.storage {
+            hyscribe_config::storage::Storage::Local => config
+                .uploads_dir
+                .as_ref()
+                .map_or("hyscribe/uploads".into(), |p| p.display().to_string()),
+            _ => storage::summary(config),
+        },
         salts = config.salts.len(),
+        warning = private_proxies_warning(config).map_or(String::new(), |w| w + "\n"),
     )
 }
 
 mod cron;
+mod install_site;
+mod listen;
 mod registry;
 mod setup;
 mod signed;
+mod storage;
 mod updates;
 mod upgrade;
 

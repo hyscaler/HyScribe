@@ -741,3 +741,89 @@ async fn a_posted_comment_shows_to_the_next_read() {
     let (was, now) = hyscribe_testkit::cache::through(&site.db, comments, posting).await;
     assert_eq!(now, was + 1);
 }
+
+/// With `TRUSTED_PROXIES=private` (ADR 0031) a loopback or private peer,
+/// mapped or not, names the client with the last entry it appended; any
+/// other peer, a link-local one or one just past a range's edge, is its
+/// own address whatever it sends.
+#[tokio::test(flavor = "multi_thread")]
+async fn private_peers_name_the_client_and_others_name_themselves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _) = logged_in("wordpress", dir.path()).await;
+    let site = Arc::try_unwrap(site)
+        .ok()
+        .unwrap()
+        .with_proxy(crate::tests::trusted("private"));
+    let asked = |lines: &[&[u8]], peer: &str| {
+        let mut headers = HeaderMap::new();
+        for line in lines {
+            headers.append("x-forwarded-for", HeaderValue::from_bytes(line).unwrap());
+        }
+        let peer = Some(peer.parse().unwrap());
+        Asked {
+            post: true,
+            headers,
+            body: axum::body::Bytes::new(),
+            peer,
+        }
+    };
+    let trusted = [
+        "127.0.0.1",
+        "::1",
+        "10.0.0.1",
+        "172.16.0.1",
+        "172.31.255.254",
+        "192.168.1.1",
+        "100.64.0.0",
+        "100.127.255.255",
+        "fc00::1",
+        "fd12:3456::1",
+        "::ffff:10.1.2.3",
+        "::ffff:100.64.0.1",
+    ];
+    for peer in trusted {
+        let found = remote_addr(&site, &asked(&[b"198.51.100.7"], peer));
+        assert_eq!(found, b"198.51.100.7", "{peer}");
+    }
+    let untrusted = [
+        "203.0.113.50",
+        "2001:db8::50",
+        "100.63.255.255",
+        "100.128.0.0",
+        "172.32.0.1",
+        "169.254.1.1",
+        "fe80::1",
+        "::ffff:203.0.113.50",
+        "::7f00:1",
+    ];
+    for peer in untrusted {
+        let forged = asked(&[b"10.0.0.9", b"127.0.0.1, 198.51.100.7"], peer);
+        let found = String::from_utf8(remote_addr(&site, &forged)).unwrap();
+        assert_eq!(
+            found.parse::<IpAddr>().unwrap(),
+            peer.parse::<IpAddr>().unwrap()
+        );
+    }
+    let peer = "10.0.0.1";
+    let chains: [(&[&str], &str); 10] = [
+        // A client's own entry on the left never names it past the proxy's.
+        (&["10.0.0.9, 203.0.113.7"], "203.0.113.7"),
+        (&["203.0.113.7, 10.0.0.9"], "10.0.0.9"),
+        (&["198.51.100.1", "203.0.113.7"], "203.0.113.7"),
+        (&["[fd00::9]:443, [2001:db8::7]:8443"], "2001:db8::7"),
+        (&["::ffff:203.0.113.7"], "::ffff:203.0.113.7"),
+        (&["203.0.113.7:1234"], "203.0.113.7"),
+        (&["203.0.113.7, unknown"], ""),
+        (&["203.0.113.7", ""], ""),
+        (&["[fd00::9"], ""),
+        (&["203.0.113.7,"], ""),
+    ];
+    for (lines, client) in chains {
+        let lines: Vec<&[u8]> = lines.iter().map(|line| line.as_bytes()).collect();
+        let found = remote_addr(&site, &asked(&lines, peer));
+        assert_eq!(found, client.as_bytes(), "{lines:?}");
+    }
+    let not_text = asked(&[&b"203.0.113.7"[..], b"\xff"], peer);
+    assert_eq!(remote_addr(&site, &not_text), b"");
+    assert_eq!(remote_addr(&site, &asked(&[], peer)), b"10.0.0.1");
+}

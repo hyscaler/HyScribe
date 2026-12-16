@@ -265,7 +265,7 @@ pub(super) fn upload_dir_in(
             [&b"/"[..], part(0..4), b"/", part(5..7)].concat()
         }
     };
-    let basedir = uploads.dir().to_string_lossy().into_owned().into_bytes();
+    let basedir = uploads.basedir();
     let baseurl = upload_baseurl(&option);
     let entries = [
         ("path", [&basedir[..], &subdir].concat()),

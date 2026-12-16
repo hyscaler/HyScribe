@@ -704,3 +704,45 @@ async fn every_statement_of_an_install_can_fail() {
         [] as [std::option::Option<std::string::String>; 0]
     );
 }
+
+#[test]
+fn the_options_table_marks_an_install() {
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert!(has_options(&names(&["wp_posts", "wp_options"]), "wp_"));
+    assert!(has_options(&names(&["WP_Options"]), "wp_"));
+    assert!(!has_options(&names(&["wp_posts", "other_options"]), "wp_"));
+    assert!(!has_options(&[], "wp_"));
+}
+
+/// An empty database is not an install, a partial one is not either, and one
+/// the install made is; a database that cannot be reached is an error.
+#[tokio::test]
+async fn an_install_is_told_from_an_empty_database() {
+    let _one = SAVES.lock().await;
+    let case = &cases()[0];
+    let config = config(case.prefix);
+    let mut conn = emptied(&config).await;
+    assert!(!Plan::installed(&config).await.unwrap());
+    sqlx::raw_sql("CREATE TABLE wp_posts (id INT)")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert!(!Plan::installed(&config).await.unwrap());
+    emptied(&config).await;
+    Plan::new(&answers(case), NOW)
+        .unwrap()
+        .install(&config)
+        .await
+        .unwrap();
+    assert!(Plan::installed(&config).await.unwrap());
+    emptied(&config).await;
+    let unreachable = Database {
+        port: 1,
+        ..config.clone()
+    };
+    assert!(Plan::installed(&unreachable).await.is_err());
+    let db = Installer::open(&config).await.unwrap();
+    db.fail_after(Some(0));
+    let err = Plan::installed_on(&db, &config).await.unwrap_err();
+    assert!(err.to_string().contains("budget is spent"), "{err}");
+}

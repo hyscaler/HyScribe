@@ -22,6 +22,27 @@ fn recorded_preloads(page: &str) -> Value {
     json_decode(json.as_bytes()).unwrap()
 }
 
+/// `page` without what hs-admin adds to PHP's boot screen (ADR 0008): the
+/// wording of the title the module sets, which ends in HyScribe, and on
+/// Connectors the style that leaves providers named in plain text. Each is
+/// there once, and only where it belongs.
+fn without_look(page: &str, screen: Boot) -> String {
+    let handle = format!("{}-wp-admin-prerequisites", screen.slug());
+    let json = look::script_translations(look::BOOT).unwrap();
+    assert!(json.contains("\\u2014 HyScribe"));
+    let call = locale_data_call(&json);
+    let title = format!(
+        "<script id=\"{handle}-js-before\">\n{call}\n//# sourceURL={handle}-js-before\n</script>\n"
+    );
+    assert_eq!(page.matches(&title).count(), 1);
+    let style = look::CONNECTORS_STYLE;
+    assert_eq!(
+        page.matches(style).count(),
+        usize::from(screen == Boot::Connectors)
+    );
+    page.replace(&title, "").replace(style, "")
+}
+
 /// The Font Library and Connectors as the administrator sees them.
 #[test]
 fn the_boot_screens_are_php_s() {
@@ -42,6 +63,7 @@ fn the_boot_screens_are_php_s() {
             &request(&canonical, &path, &BROWSER),
         )
         .unwrap();
+        let ours = without_look(&ours, boot);
         let php = hs_admin_page(&php);
         assert!(ours == php, "{file}{}", first_difference(&php, &ours));
     }

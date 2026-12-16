@@ -277,7 +277,8 @@ async fn untrusted_cookies_are_visitors() {
 }
 
 /// The render reads as the request's user: an administrator may read
-/// another's private post, a subscriber may not, a visitor never.
+/// another's private post and gets the link to edit it, a subscriber may
+/// not, a visitor never.
 #[tokio::test(flavor = "multi_thread")]
 async fn renders_read_as_the_user() {
     use hyscribe_render::site::Site as _;
@@ -297,10 +298,78 @@ async fn renders_read_as_the_user() {
         let can = tokio::task::spawn_blocking(move || {
             let mut reads = crate::reads::Reads::new(&site, Handle::current());
             reads.read_as(viewer);
-            reads.can_read_post(904)
+            (reads.can_read_post(904), reads.edit_post_link(904))
         });
-        assert_eq!(can.await.unwrap(), readable, "{login}");
+        let edit = b"http://127.0.0.1:8081/hs-admin/post?post=904&amp;action=edit".to_vec();
+        let link = readable.then_some(edit);
+        assert_eq!(can.await.unwrap(), (readable, link), "{login}");
     }
+}
+
+/// The editor's preloads render for a screen of the admin, where a video is
+/// 640 pixels wide at most, and as its user, whom the login block offers to
+/// log out; the post's own page keeps the width and offers a visitor to log
+/// in.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_s_preloads_render_in_the_admin() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let film = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, \
+                post_title, post_excerpt, post_status, post_name, to_ping, pinged, \
+                post_content_filtered) VALUES (962, 1, '2026-11-06 10:00:00', \
+                '2026-11-06 10:00:00', \
+                '[video src=\"http://127.0.0.1:8081/a.mp4\" width=\"800\" height=\"400\"]<!-- wp:loginout /-->', \
+                'Film', '', 'publish', 'film', '', '', '')";
+    execute(&db, film).await;
+    let site = site(&db, dir.path(), "").await;
+    let page = view(&site, "/?p=962", "", crate::now()).await;
+    assert!(page.body.contains("width=\"800\""), "{}", page.body);
+    assert!(page.body.contains(">Log in</a>"), "{}", page.body);
+    let memo = tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, Handle::current(), crate::now());
+        reads.act_as(1, Vec::new());
+        let paths = [("GET", "/wp/v2/posts/962?context=edit".to_string())];
+        crate::rest::preloads(&reads, (1, "127.0.0.1:8081"), &paths)
+    });
+    let memo = hyscribe_phpser::json_encode(&memo.await.unwrap().unwrap()).unwrap();
+    let memo = String::from_utf8(memo).unwrap();
+    assert!(memo.contains("width=\\\"640\\\""), "{memo}");
+    assert!(memo.contains(">Log out<"), "{memo}");
+}
+
+/// A site whose theme is not here is served with the default one, and the
+/// editor's preloads give it as the active theme.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_editor_s_preloads_name_the_theme_served() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let missing = "stylesheet=labblock-child&template=labblock";
+    let site = site(&db, dir.path(), missing).await;
+    let memo = tokio::task::spawn_blocking(move || {
+        let mut reads = crate::login::LoginReads::new(&site, Handle::current(), crate::now());
+        reads.act_as(1, Vec::new());
+        let paths = [
+            "/wp/v2/themes?context=edit&status=active",
+            "/wp/v2/settings",
+        ];
+        let paths = paths.map(|path| ("GET", path.to_string()));
+        crate::rest::preloads(&reads, (1, "127.0.0.1:8081"), &paths)
+    });
+    let memo = hyscribe_phpser::json_encode(&memo.await.unwrap().unwrap()).unwrap();
+    let memo = String::from_utf8(memo).unwrap();
+    for name in ["stylesheet", "template"] {
+        let named = format!("\"{name}\":\"twentytwentyfive\"");
+        assert!(memo.contains(&named), "{name}: {memo}");
+    }
+    assert!(!memo.contains("labblock"), "{memo}");
+    // The other options stay the site's own.
+    assert!(!memo.contains("\"title\":\"twentytwentyfive\""), "{memo}");
+    assert!(
+        memo.contains("\"title\":\"HyScribe Default Install\""),
+        "{memo}"
+    );
 }
 
 /// A `pagename` finds pages only: an attachment at the path, even one

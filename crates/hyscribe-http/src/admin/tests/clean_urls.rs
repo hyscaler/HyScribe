@@ -115,3 +115,24 @@ async fn screens_print_no_php_links() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Media Settings say where a bucket keeps the uploads, and say nothing
+/// of the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn media_settings_name_the_bucket() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "127.0.0.1:8081";
+    let (site, cookies) = logged_in("wordpress", dir.path()).await;
+    let page = |response: Response| async {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        String::from_utf8(body.unwrap().to_vec()).unwrap()
+    };
+    let folder = page(get(&site, "/hs-admin/options-media", host, &cookies).await).await;
+    assert!(!folder.contains("wp-settings-section-storage"));
+    let memory = Arc::new(hyscribe_storage::memory::Memory::new());
+    let uploads = crate::uploads::tests::in_bucket(&memory, None);
+    let site = Arc::new(Arc::try_unwrap(site).ok().unwrap().with_uploads(uploads));
+    let bucket = page(get(&site, "/hs-admin/options-media", host, &cookies).await).await;
+    assert!(bucket.contains("<code>s3://test-bucket/site/uploads</code>"));
+    assert!(bucket.contains("HyScribe serves them."));
+}

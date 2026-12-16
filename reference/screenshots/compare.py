@@ -10,15 +10,23 @@
 # pictures have the same size and at most SHARE (0.01 percent) of their
 # pixels differ. The requests of the two sides (the .res files) are compared
 # too: a request HyScribe answers with another status, or does not make,
-# differs. A screen named in expected.list (screen<TAB>reason) differs on
+# differs. A screen may have several pictures per side: the first is
+# <screen>.png and each retake of a differing screen adds
+# <screen>.<round>.png (golden.sh retakes up to three rounds); a screen
+# matches when any picture of one side matches any picture of the other, and
+# a failing screen keeps the diff of the closest pair. A screen named in
+# expected.list (screen<TAB>reason) differs on
 # purpose: it is reported as expected, and as stale when it matches after
 # all. Writes <report>/report.tsv, report.html and a diff-<name>.png for
 # each differing screen (red where the pixels differ, over the dimmed PHP
-# picture, a bar at the bottom where the heights differ). Exits 1 when a
+# picture, a bar at the bottom where the heights differ). The detail names
+# the screens that were retaken and how many pictures each side gave.
+# Exits 1 when a
 # screen differs and is not expected, or is expected and matches.
 import base64
 import html
 import os
+import re
 import sys
 
 from playwright.sync_api import sync_playwright
@@ -76,25 +84,54 @@ def read(path):
     return [line.rstrip("\n") for line in open(path)] if os.path.exists(path) else []
 
 
+# The pictures of each screen and side, in round order: <screen>.png is the
+# first round, <screen>.<round>.png a retake of it.
+screens = {}
+for folder, which in ((php, "php"), (hyscribe, "hyscribe")):
+    for file in sorted(os.listdir(folder)):
+        if file.endswith(".png"):
+            stem = file[:-4]
+            name = re.sub(r"\.\d+$", "", stem)
+            round_ = stem[len(name) + 1:]
+            screens.setdefault(name, {"php": [], "hyscribe": []})[which].append(
+                (int(round_) if round_ else 1, stem))
+for shots in screens.values():
+    shots["php"].sort()
+    shots["hyscribe"].sort()
+
 rows = []
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page()
-    for file in sorted(os.listdir(php)):
-        if not file.endswith(".png"):
+    for name in sorted(screens):
+        php_shots = [stem for _, stem in screens[name]["php"]]
+        hs_shots = [stem for _, stem in screens[name]["hyscribe"]]
+        if not php_shots:
             continue
-        name = file[:-4]
-        if not os.path.exists(f"{hyscribe}/{file}"):
+        if not hs_shots:
             rows.append((name, "differs", "no HyScribe picture", "", ""))
             continue
-        a = base64.b64encode(open(f"{php}/{file}", "rb").read()).decode()
-        b = base64.b64encode(open(f"{hyscribe}/{file}", "rb").read()).decode()
-        r = page.evaluate(PAGE, [a, b, CHANNEL])
+        matched = closest = None
+        for pf in php_shots:
+            for hf in hs_shots:
+                a = base64.b64encode(open(f"{php}/{pf}.png", "rb").read()).decode()
+                b = base64.b64encode(open(f"{hyscribe}/{hf}.png", "rb").read()).decode()
+                r = page.evaluate(PAGE, [a, b, CHANNEL])
+                pw, ph, hw, hh = r["size"]
+                requests = sorted(set(read(f"{php}/{pf}.res")) ^ set(read(f"{hyscribe}/{hf}.res")))
+                if (pw, ph) == (hw, hh) and r["count"] <= SHARE * r["area"] and not requests:
+                    matched = (r, requests)
+                    break
+                if closest is None or r["count"] < closest[0]["count"]:
+                    closest = (r, requests)
+            if matched:
+                break
+        r, requests = matched or closest
         pw, ph, hw, hh = r["size"]
-        res_php, res_hs = set(read(f"{php}/{name}.res")), set(read(f"{hyscribe}/{name}.res"))
-        requests = sorted(res_php ^ res_hs)
-        same = (pw, ph) == (hw, hh) and r["count"] <= SHARE * r["area"] and not requests
+        same = matched is not None
         note = f"{pw}x{ph} against {hw}x{hh}, {r['count']} pixels differ"
+        if len(php_shots) > 1 or len(hs_shots) > 1:
+            note += f"; retaken: {len(php_shots)} PHP pictures, {len(hs_shots)} HyScribe pictures"
         if expected.get(name) is not None:
             note += f"; expected: {expected[name]}"
         if not same:

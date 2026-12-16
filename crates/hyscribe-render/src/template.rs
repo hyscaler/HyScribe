@@ -24,6 +24,8 @@ use crate::interactivity::process_directives;
 use crate::layout::{LayoutBlock, render_layout, restore_group_inner_container};
 use crate::media::{Filter, Loading};
 use crate::registry::block_type;
+use crate::shortcode::shortcode_unautop;
+use crate::shortcodes::Tags;
 use crate::site::{Request, Site};
 use crate::site_templates::template_part;
 use crate::supports::get_block_wrapper_attributes;
@@ -66,8 +68,11 @@ pub fn render_template(
         return (Vec::new(), assets);
     }
     let mut renderer = Renderer::new(theme, site, request);
-    // `get_the_block_template_html()` autoembeds before `do_blocks()`.
-    let embedded = renderer.autoembed(template);
+    // `get_the_block_template_html()` runs the embeds and the shortcodes
+    // before `do_blocks()`.
+    let embedded = renderer.embeds(template);
+    let embedded = shortcode_unautop(&embedded, &Tags::now().all());
+    let embedded = renderer.do_shortcode(&embedded);
     let rendered = renderer.render(&embedded);
     // `wp_enqueue_scripts` and `wp_footer` after the template rendered.
     renderer.assets.rules.extend(renderer.duotone.rules());
@@ -254,6 +259,8 @@ pub(crate) struct Renderer<'a> {
     pub(crate) audio_instances: std::cell::Cell<u64>,
     /// `wp_video_shortcode()`'s `static $instance`.
     pub(crate) video_instances: u64,
+    /// `wp_playlist_shortcode()`'s `static $instance`.
+    pub(crate) playlist_instances: u64,
     /// `wp_unique_prefixed_id()`'s counters, by prefix.
     pub(crate) prefixed_ids: HashMap<Vec<u8>, u64>,
     /// The shortcodes being run inside one another.
@@ -291,6 +298,7 @@ impl<'a> Renderer<'a> {
                 terms: Default::default(),
                 loading: Loading::in_the_loop(request.singular || request.feed),
                 oembeds: Default::default(),
+                passwords: Default::default(),
             },
             assets: Assets::default(),
             open_parts: Vec::new(),
@@ -325,6 +333,7 @@ impl<'a> Renderer<'a> {
             attachment: None,
             audio_instances: std::cell::Cell::new(0),
             video_instances: 0,
+            playlist_instances: 0,
             prefixed_ids: HashMap::new(),
             shortcode_depth: 0,
             autop_restored: false,
@@ -840,9 +849,7 @@ impl Renderer<'_> {
     }
 
     /// `render_block_core_block()`: a published synced pattern's blocks,
-    /// once in a chain of patterns. Not ported yet: its embeds, which wait
-    /// on outbound fetches, and pattern overrides, which need block
-    /// bindings.
+    /// once in a chain of patterns.
     fn synced_pattern(&mut self, block: &Block) -> Vec<u8> {
         let parsed = block.attrs.as_deref().unwrap_or_default();
         let id = prepared("core/block", parsed)
@@ -866,7 +873,7 @@ impl Renderer<'_> {
         // normalizing of older formats never reaches.
         let content = prepared("core/block", parsed).get_str("content").cloned();
         let outer = std::mem::replace(&mut self.pattern_overrides, content);
-        let embedded = self.autoembed(&pattern.content);
+        let embedded = self.embeds(&pattern.content);
         let html = self.render(&embedded);
         self.pattern_overrides = outer;
         self.open_refs.pop();

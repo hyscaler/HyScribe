@@ -160,7 +160,13 @@ array_push(
 	"<object data=\"$pdf\" type=\"application/pdf\" data-wp-bind--data-x=\"state.x\" data-wp-bind--data-wp-bind--data=\"state.y\" data-wp-bind--aria-label=\"state.a\" data-wp-bind--onclick=\"state.o\"></object>",
 	"<object data=\"$pdf\" type=\"application/pdf\" data-wp-bind--data---u=\"state.u\" data-wp-bind--width---u=\"state.w\" data-wp-bind--=\"state.e\" DATA-WP-BIND--TYPE=\"state.t\"></object>",
 	'<a href="/x" download data-wp-bind--href="state.h" data-wp-bind--download="state.d">x</a>',
-	'<p data-wp-bind--style="state.s" data-wp-bind--hidden="state.h">x</p>'
+	'<p data-wp-bind--style="state.s" data-wp-bind--hidden="state.h">x</p>',
+	// A textarea is allowed in a post; what it holds is text.
+	'<textarea>x</textarea>',
+	'<textarea onfocus="a()" name="n">x<script>1</script></textarea>',
+	'<textarea>x',
+	"<textarea></textarea\x00 ><script>1</script>",
+	"<textarea>\x00\x06>(</details\x06><</\x06></textarea>\x00>(</details\x06><</\x06><(,templ</details\x06>=<"
 );
 
 $fragments = array( '<', '>', '</', '<!--', '-->', '--->', '<!', 'a', 'p', 'div', 'script', 'object', ' ', '=', '"', "'", '\\"', "\n", 'href', 'style', 'title', 'javascript:', 'color:red', '&', '&amp;', 'data-x', '/', 'b', '<!-- wp:paragraph ', '<!-- /wp:paragraph -->', '{"a":"<b>"}', '/-->', 'onerror', 'x', "\x00", '\\0', 'é' );

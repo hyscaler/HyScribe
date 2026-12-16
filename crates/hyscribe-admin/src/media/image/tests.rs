@@ -149,14 +149,9 @@ fn square_sizes_make_a_srcset() {
     assert!(html.contains(" srcset=\"http://x.test/wp-content/uploads/2026/a-150x150.jpg 150w, http://x.test/wp-content/uploads/2026/a-300x300.jpg 300w, http://x.test/wp-content/uploads/2026/a.jpg 600w\" sizes=\"auto, (max-width: 60px) 100vw, 60px\" />"), "{html}");
 }
 
-/// The icon of the file's type, by extension, then by MIME type.
+/// The address and the icon of attachments without a file.
 #[test]
 fn files_show_their_type_s_icon() {
-    assert_eq!(icon_name(b"2026/a.MP3", "audio/mpeg"), "audio");
-    assert_eq!(icon_name(b"2026/a.pdf", "application/pdf"), "document");
-    assert_eq!(icon_name(b"2026/notes", "text/plain"), "text");
-    assert_eq!(icon_name(b"2026/mp3", ""), "default");
-    assert_eq!(icon_name(b"2026/a.jpg", "image/jpeg"), "default");
     // An attachment without a file is at its GUID.
     let site = Role("m4ttd:administrator");
     let bare = Post {

@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Records whole pages and redirects under pretty permalinks, and under
-# plain ones with a page on the front or for posts, as
+# Records pages and redirects under pretty permalinks, and under plain
+# ones with a page on the front or for posts, as
 # crates/hyscribe-http/tests/golden/pretty-pages.tsv:
-#   structure|category base|tag base|page on front|page for posts<TAB>hex(path and query)<TAB>status<TAB>location<TAB>hex(body)
+#   structure|category base|tag base|page on front|page for posts<TAB>hex(path and query)<TAB>status<TAB>location<TAB>body
+# where body is the page's SHA-256 without its RSD link (empty where PHP
+# sent no body), or, on the rows whose path has embed=true, whose pages
+# hold random draws the Rust test masks, the whole page as hex. The whole
+# pages are kept as hex in target/pages/pretty-pages.tsv, which is not
+# committed, for reading the differences of a hashed row
+# (crates/hyscribe-http/src/tests.rs::kept_pages).
 # reference/rewrite/permalinks.php is installed as a must-use plugin for the
 # run and removed after; it sets the permalink options by filter. Page views
 # write to the database, so start from a fresh db.sh up, then
@@ -16,6 +22,7 @@ NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 BASE="${HYSCRIBE_PHP_URL:-http://127.0.0.1:8081}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/crates/hyscribe-http/tests/golden/pretty-pages.tsv"
+RAW="$ROOT/target/pages/pretty-pages.tsv"
 MU=/var/www/html/wp-content/mu-plugins
 TMP=$(mktemp)
 HEADERS=$(mktemp)
@@ -50,7 +57,9 @@ POSTS_PATHS=(/sample-page/page/2/ '/?page_id=2&paged=2' '/?page_id=2&page=2' '/?
 DRAFT_PATHS=('/?pagename=privacy-policy' '/?page_id=3' /privacy-policy/ '/?pagename=privacy-policy&year=2025' '/?pagename=privacy-policy&s=zzz')
 SETUPS=('/%year%/%monthnum%/%day%/%postname%/|||' '/%postname%/|||' '/archives/%post_id%|||' '/index.php/%postname%/|||' '/%category%/%postname%/|||'
   '/%postname%/|topics|labels|2' '|||2' '/%postname%/|||0|2' '||||2' '/%postname%/|||0|3')
+mkdir -p "$(dirname "$RAW")"
 : > "$OUT"
+: > "$RAW"
 for setup in "${SETUPS[@]}"; do
   paths=("${PATHS[@]}")
   case $setup in
@@ -61,7 +70,16 @@ for setup in "${SETUPS[@]}"; do
     curl -s -D "$HEADERS" -o "$TMP" -H "X-HyScribe-Permalinks: $setup" "$BASE$path" > /dev/null
     status=$(head -n 1 "$HEADERS" | cut -d ' ' -f 2)
     location=$(grep -i '^location:' "$HEADERS" | cut -d ' ' -f 2 | tr -d '\r' || true)
-    printf '%s\t%s\t%s\t%s\t%s\n' "$setup" "$(printf '%s' "$path" | xxd -p | tr -d '\n')" "$status" "$location" "$(xxd -p "$TMP" | tr -d '\n')" >> "$OUT"
+    key=$(printf '%s' "$path" | xxd -p | tr -d '\n')
+    body=$(xxd -p "$TMP" | tr -d '\n')
+    printf '%s\t%s\t%s\t%s\t%s\n' "$setup" "$key" "$status" "$location" "$body" >> "$RAW"
+    # An embed page holds random draws the test masks, so its row keeps the
+    # whole page; every other page is hashed.
+    case $path in
+      *embed=true*) ;;
+      *) body=$(python3 -I "$ROOT/reference/rewrite/page-hash.py" "$TMP") ;;
+    esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$setup" "$key" "$status" "$location" "$body" >> "$OUT"
   done
 done
 wc -l "$OUT"

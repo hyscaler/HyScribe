@@ -18,6 +18,9 @@ use crate::site::Site;
 use crate::template::replace;
 use hyscribe_model::Post;
 
+mod icon;
+pub use icon::icon_name;
+
 /// The `$size` of `image_downsize()` and `wp_get_attachment_image()`.
 #[derive(Clone, Copy, Debug)]
 pub enum Size<'a> {

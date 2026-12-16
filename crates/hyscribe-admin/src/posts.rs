@@ -362,7 +362,8 @@ pub fn lock_holder(site: &dyn PostsSite, post: &Post) -> Option<User> {
     };
     let user = site.userdata(u64::try_from(user).unwrap_or_default())?;
     let now = site.clock().1;
-    (time != 0 && time > now - 150 && user.id != site.user_id()).then_some(user)
+    let window = hyscribe_model::hooks::apply_filters("wp_check_post_lock_window", 150_i64, &[]);
+    (time != 0 && time > now - window && user.id != site.user_id()).then_some(user)
 }
 
 /// `get_preview_post_link( $post, $args )` of a post linked at `permalink`,

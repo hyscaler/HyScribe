@@ -123,10 +123,12 @@ fn download(response: &mut Response, kind: Option<&str>) {
 
 /// `decoded` from the uploads folder.
 fn folder(local: &Local, decoded: &str, headers: &HeaderMap, now: u64) -> Option<Response> {
-    let object = local.object(decoded)?;
+    // Apache checks access before it looks for the file, so a file that is
+    // not there is forbidden too, and no body is read for a denied one.
     if denied(local.dir(), decoded) {
         return Some(StatusCode::FORBIDDEN.into_response());
     }
+    let object = local.object(decoded)?;
     let modified = object.modified;
     let etag = format!("\"{:x}-{:x}\"", object.bytes.len(), modified);
     let name = decoded.rsplit('/').next().unwrap_or_default();

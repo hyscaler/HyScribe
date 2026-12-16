@@ -551,6 +551,44 @@ async fn a_denied_folder_is_forbidden() {
         StatusCode::OK
     );
     assert_eq!(status("/wp-content/uploads/d.png").await, StatusCode::OK);
+    // Apache checks access before it looks for the file.
     let missing = status("/wp-content/uploads/private/none.png").await;
-    assert_eq!(missing, StatusCode::NOT_FOUND);
+    assert_eq!(missing, forbidden);
+    let nowhere = status("/wp-content/uploads/nowhere/none.png").await;
+    assert_eq!(nowhere, StatusCode::NOT_FOUND);
+}
+
+/// The body of a denied file is never sent, whatever the method or range.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_file_is_never_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("private")).unwrap();
+    std::fs::write(dir.path().join("private/.htaccess"), b"deny from all\n").unwrap();
+    std::fs::write(dir.path().join("private/key.png"), b"SECRETBYTES").unwrap();
+    let site = serving(dir.path()).await;
+    for method in ["GET", "HEAD"] {
+        for range in [None, Some("bytes=0-3"), Some("bytes=5-")] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri("/wp-content/uploads/private/key.png");
+            if let Some(range) = range {
+                request = request.header(header::RANGE, range);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let response = crate::router(Arc::clone(&site))
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "{method} {range:?}"
+            );
+            assert!(response.headers().get(header::CONTENT_RANGE).is_none());
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(!String::from_utf8_lossy(&body).contains("SECRET"));
+        }
+    }
 }

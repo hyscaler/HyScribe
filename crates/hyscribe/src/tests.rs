@@ -441,6 +441,9 @@ fn service_lifecycle() {
     let page = http_get(site_port(home), "/?p=1");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(page.contains("Hello world!"), "{page}");
+    // Its theme is built in, so the log says nothing of it.
+    let lines = std::fs::read_to_string(&log).unwrap();
+    assert!(!lines.contains("not installed"), "{lines}");
     let status = service(&["status"], home);
     assert_eq!(status.code, 0);
     assert!(

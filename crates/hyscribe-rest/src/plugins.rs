@@ -262,6 +262,29 @@ pub(crate) fn namespace_routes(context: &Context, namespace: &[u8]) -> Option<Ve
     (!described.is_empty()).then_some(described)
 }
 
+/// The descriptions of every route the extensions register, namespace
+/// indexes included, in the order registered.
+pub(crate) fn all_routes(context: &Context) -> Vec<(Key, Value)> {
+    let routes = registered(context);
+    let described = entries(&routes).into_iter().map(|entry| {
+        let key = Key::String(entry.route().into_bytes());
+        (key, describe(context, &entry))
+    });
+    described.collect()
+}
+
+/// The namespaces the extensions register, in the order registered.
+pub(crate) fn namespaces(context: &Context) -> Vec<String> {
+    let routes = registered(context);
+    let namespaces = entries(&routes)
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Index(namespace) => Some(namespace.to_string()),
+            Entry::Route(_) => None,
+        });
+    namespaces.collect()
+}
+
 /// The keywords `get_data_for_route()` shows of an argument's schema.
 const KEYWORDS: [&str; 25] = [
     "title",

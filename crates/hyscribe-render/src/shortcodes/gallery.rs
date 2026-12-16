@@ -77,7 +77,7 @@ impl Renderer<'_> {
         let atts = self.shortcode_atts("gallery", &pairs, &attr);
         let id = att(&atts, "id").to_int();
         let attachments = if !att(&atts, "include").is_empty() {
-            self.gallery_attachments(&atts, None, att(&atts, "include"))
+            self.attached("image", &atts, None, att(&atts, "include"))
         } else {
             // The children of the post, who must be readable.
             let Ok(parent) = u64::try_from(id) else {
@@ -86,7 +86,7 @@ impl Renderer<'_> {
             if parent != 0 && !self.parent_readable(parent) {
                 return Vec::new();
             }
-            self.gallery_attachments(&atts, Some(parent), att(&atts, "exclude"))
+            self.attached("image", &atts, Some(parent), att(&atts, "exclude"))
         };
         if attachments.is_empty() {
             return Vec::new();
@@ -209,10 +209,12 @@ impl Renderer<'_> {
         output
     }
 
-    /// The images `get_posts()` finds for a gallery: those `list` names, or
-    /// the children of `parent` but those it names.
-    fn gallery_attachments(
+    /// The attachments of type `mime` `get_posts()` finds for a gallery or
+    /// a playlist: those `list` names, or the children of `parent` but those
+    /// it names.
+    pub(super) fn attached(
         &self,
+        mime: &str,
         atts: &[(String, Value)],
         parent: Option<u64>,
         list: &Value,
@@ -226,7 +228,7 @@ impl Renderer<'_> {
                 author: None,
                 post_type: None,
             }],
-            mime_types: vec!["image/%".into()],
+            mime_types: vec![format!("{mime}/%")],
             ..PostQuery::default()
         };
         match parent {
@@ -254,17 +256,16 @@ impl Renderer<'_> {
         site.query(&query)
     }
 
-    /// Whether a visitor may see the attachments of post `parent`: it is
-    /// publicly viewable and needs no password.
+    /// Whether the viewer may see the attachments of post `parent`: they
+    /// can read it, and no password is asked for.
     fn parent_readable(&self, parent: u64) -> bool {
         let site = self.context.site;
         let Some(parent) = site.post(parent) else {
             return false;
         };
         let status = crate::attachment::post_status(site, &parent);
-        status == "publish"
-            && !PRIVATE_TYPES.contains(&parent.post_type.as_str())
-            && parent.password.is_empty()
+        let public = status == "publish" && !PRIVATE_TYPES.contains(&parent.post_type.as_str());
+        (public || site.can_read_post(parent.id)) && !self.context.password_required(&parent)
     }
 
     /// A gallery in a feed: each image or link on a line of its own.

@@ -274,6 +274,13 @@ pub trait Hooks: std::fmt::Debug {
         apply_filters("post_gallery", Vec::new(), &args)
     }
 
+    /// `post_playlist`: markup that replaces the playlist's own, empty for
+    /// none; its attributes and the playlist's number.
+    fn post_playlist(&self, attr: &[(Key, Value)], instance: u64) -> Vec<u8> {
+        let args: [&dyn std::any::Any; 2] = [&Value::Array(attr.to_vec()), &instance];
+        apply_filters("post_playlist", Vec::new(), &args)
+    }
+
     /// `use_default_gallery_style`.
     fn use_default_gallery_style(&self, default: bool) -> bool {
         apply_filters("use_default_gallery_style", default, &[])

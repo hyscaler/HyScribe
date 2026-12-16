@@ -496,8 +496,8 @@ fn sites_without_user_data_have_no_users() {
         DefaultInstall.comments(1),
         [] as [hyscribe_model::Comment; 0]
     );
-    // Nor anyone who may read what is not public.
-    assert!(!DefaultInstall.can_read_post(1));
+    // Nor anyone who may read what is not public or edit a post.
+    assert!(!DefaultInstall.can_read_post(1) && !DefaultInstall.can_edit_post(1));
 }
 
 /// Every case of `reference/details/golden.sh`: images of a details block

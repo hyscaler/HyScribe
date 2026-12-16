@@ -146,6 +146,326 @@ async fn uploads_are_served_never_run() {
     assert_eq!(get(&bare, path, None).await.status(), StatusCode::NOT_FOUND);
 }
 
+use hyscribe_storage::memory::{Call, Memory};
+
+/// The bucket tests share the reading permits, so they take turns.
+static TURNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A site serving a bucket of `store`, its files public at `public`.
+async fn bucketed(store: &Arc<Memory>, public: Option<&str>) -> Arc<Site> {
+    bucketed_with(store, public, (None, None)).await
+}
+
+/// [`bucketed`] with the personal data exports kept in `exports`.
+async fn bucketed_with(
+    store: &Arc<Memory>,
+    public: Option<&str>,
+    (exports, raw): (Option<&std::path::Path>, Option<&str>),
+) -> Arc<Site> {
+    let mut values: std::collections::HashMap<String, String> = [
+        ("STORAGE", "s3"),
+        ("STORAGE_BUCKET", "test-bucket"),
+        ("STORAGE_REGION", "us-east-1"),
+        ("STORAGE_ACCESS_KEY_ID", "id"),
+        ("STORAGE_SECRET_ACCESS_KEY", "secret"),
+        ("STORAGE_PREFIX", "site/uploads"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    if let Some(public) = public {
+        values.insert("STORAGE_PUBLIC_URL".into(), public.into());
+    }
+    let hyscribe_config::storage::Storage::S3(mut config) =
+        hyscribe_config::storage::storage(&values).unwrap()
+    else {
+        unreachable!()
+    };
+    // An address as the configuration would not give it.
+    config.public_url = raw.map(str::to_string).or(config.public_url);
+    let site = Arc::into_inner(crate::tests::oracle_site().await).unwrap();
+    let objects = Arc::clone(store) as Arc<dyn hyscribe_storage::Objects>;
+    let uploads = Uploads::bucket(objects, &config, 1 << 20, ImageLimits::default());
+    let uploads = match exports {
+        Some(dir) => uploads.with_exports_in(dir.to_path_buf()),
+        None => uploads,
+    };
+    Arc::new(site.with_uploads(uploads))
+}
+
+async fn ask(site: &Arc<Site>, path: &str, headers: &[(&str, &str)]) -> axum::response::Response {
+    let mut request = Request::builder().uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(Body::empty()).unwrap();
+    crate::router(Arc::clone(site))
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+async fn text(response: axum::response::Response) -> Vec<u8> {
+    axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_with_a_public_url_moves_every_upload_there() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    let site = bucketed(&store, Some("https://cdn.example.com/media")).await;
+    let moved = ask(&site, "/wp-content/uploads/2026/11/a%20b+c.jpg", &[]).await;
+    assert_eq!(moved.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        moved.headers()[header::LOCATION],
+        "https://cdn.example.com/media/site/uploads/2026/11/a%20b%2Bc.jpg"
+    );
+    // The object is not asked for: the public URL decides.
+    assert!(store.calls().is_empty());
+    for missing in [
+        "/wp-content/uploads/2026/11/.hidden.jpg",
+        "/wp-content/uploads/2026//x.jpg",
+    ] {
+        assert_eq!(
+            ask(&site, missing, &[]).await.status(),
+            StatusCode::NOT_FOUND,
+            "{missing}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_is_streamed_with_ranges_and_conditions() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert("site/uploads/2026/11/ten.mp3", b"0123456789");
+    store.insert("site/uploads/2026/11/page.html", b"<b>");
+    store.insert("site/uploads/2026/11/empty.txt", b"");
+    let site = bucketed(&store, None).await;
+    let path = "/wp-content/uploads/2026/11/ten.mp3";
+    let whole = ask(&site, path, &[]).await;
+    assert_eq!(whole.status(), StatusCode::OK);
+    let headers = whole.headers().clone();
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/mpeg");
+    assert_eq!(headers[header::CONTENT_LENGTH], "10");
+    assert_eq!(headers[header::ACCEPT_RANGES], "bytes");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(!headers.contains_key(header::CONTENT_DISPOSITION));
+    let etag = headers[header::ETAG].to_str().unwrap().to_string();
+    assert_eq!(text(whole).await, b"0123456789");
+    let part = ask(&site, path, &[("range", "bytes=2-5")]).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+    assert_eq!(part.headers()[header::CONTENT_LENGTH], "4");
+    assert_eq!(text(part).await, b"2345");
+    let last = ask(&site, path, &[("range", "bytes=-3")]).await;
+    assert_eq!(text(last).await, b"789");
+    let past = ask(&site, path, &[("range", "bytes=10-")]).await;
+    assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(past.headers()[header::CONTENT_RANGE], "bytes */10");
+    // `If-Range` gives the part for this object's tag, the whole for another.
+    let same = ask(&site, path, &[("range", "bytes=0-1"), ("if-range", &etag)]).await;
+    assert_eq!(same.status(), StatusCode::PARTIAL_CONTENT);
+    let other = ask(
+        &site,
+        path,
+        &[("range", "bytes=0-1"), ("if-range", "\"other\"")],
+    )
+    .await;
+    assert_eq!(other.status(), StatusCode::OK);
+    assert_eq!(text(other).await, b"0123456789");
+    // Conditions are answered before anything is read.
+    let calls = store.calls().len();
+    let again = ask(&site, path, &[("if-none-match", &etag)]).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    assert!(!again.headers().contains_key(header::CONTENT_TYPE));
+    assert_eq!(store.calls().len(), calls + 1);
+    let failed = ask(&site, path, &[("if-match", "\"other\"")]).await;
+    assert_eq!(failed.status(), StatusCode::PRECONDITION_FAILED);
+    // What a browser must not run is sent as a download.
+    let page = ask(&site, "/wp-content/uploads/2026/11/page.html", &[]).await;
+    assert_eq!(page.headers()[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(text(page).await, b"<b>");
+    // An empty object has no bytes to range.
+    let empty = ask(&site, "/wp-content/uploads/2026/11/empty.txt", &[]).await;
+    assert_eq!(empty.status(), StatusCode::OK);
+    assert_eq!(empty.headers()[header::CONTENT_LENGTH], "0");
+    assert!(text(empty).await.is_empty());
+    let none = ask(
+        &site,
+        "/wp-content/uploads/2026/11/empty.txt",
+        &[("range", "bytes=0-")],
+    )
+    .await;
+    assert_eq!(none.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    let gone = ask(&site, "/wp-content/uploads/2026/11/gone.jpg", &[]).await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_object_is_read_in_chunks() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    let big: Vec<u8> = (0..(CHUNK * 2 + 1000)).map(|n| (n % 251) as u8).collect();
+    store.insert("site/uploads/big.mp4", &big);
+    let site = bucketed(&store, None).await;
+    let whole = ask(&site, "/wp-content/uploads/big.mp4", &[]).await;
+    assert_eq!(
+        whole.headers()[header::CONTENT_LENGTH],
+        big.len().to_string().as_str()
+    );
+    assert!(text(whole).await == big);
+    let gets = store
+        .calls()
+        .iter()
+        .filter(|(call, _)| *call == Call::Get)
+        .count();
+    assert_eq!(gets, 3);
+    // A part that crosses a chunk is joined.
+    let from = CHUNK - 3;
+    let range = format!("bytes={from}-{}", CHUNK + 2);
+    let part = ask(&site, "/wp-content/uploads/big.mp4", &[("range", &range)]).await;
+    assert_eq!(text(part).await, big[from as usize..=(CHUNK + 2) as usize]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_that_fails_says_to_come_back_or_stops_the_body() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert("site/uploads/a.mp3", b"0123456789");
+    let site = bucketed(&store, None).await;
+    store.fail_when(|call, _| call == Call::Head);
+    let down = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    assert_eq!(down.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(down.headers()[header::RETRY_AFTER], "30");
+    store.recover();
+    store.fail_when(|call, _| call == Call::Get);
+    let cut = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    assert_eq!(cut.status(), StatusCode::OK);
+    assert!(
+        axum::body::to_bytes(cut.into_body(), usize::MAX)
+            .await
+            .is_err()
+    );
+}
+
+/// Every place is free again: other tests that read from a bucket may hold one for a moment.
+async fn settled() {
+    for _ in 0..500 {
+        if READS.available_permits() == READERS {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(READS.available_permits(), READERS);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn too_many_readers_are_told_to_come_back() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert("site/uploads/a.mp3", b"0123456789");
+    let site = bucketed(&store, None).await;
+    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    let busy = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(busy.headers()[header::RETRY_AFTER], "1");
+    drop(held);
+    assert_eq!(
+        ask(&site, "/wp-content/uploads/a.mp3", &[]).await.status(),
+        StatusCode::OK
+    );
+    // A body nobody reads holds no place: idle clients cannot starve others.
+    let mut idle = Vec::new();
+    for _ in 0..READERS + 4 {
+        idle.push(ask(&site, "/wp-content/uploads/a.mp3", &[]).await);
+    }
+    assert!(idle.iter().all(|r| r.status() == StatusCode::OK));
+    settled().await;
+    let more = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    assert_eq!(more.status(), StatusCode::OK);
+    // Their chunks are still read, one at a time, when they are taken.
+    for response in idle {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        assert_eq!(body.unwrap(), "0123456789");
+    }
+    settled().await;
+    // No turn comes while every place is taken, and a body then ends in an error.
+    let slow = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    assert!(
+        axum::body::to_bytes(slow.into_body(), usize::MAX)
+            .await
+            .is_err()
+    );
+    drop(held);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_stops_reading_is_cut_off() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert("site/uploads/a.mp3", b"0123456789");
+    let site = bucketed(&store, None).await;
+    let Place::Bucket(remote) = site.uploads.as_ref().unwrap().place() else {
+        unreachable!()
+    };
+    let stalled = std::time::Instant::now().checked_sub(IDLE + std::time::Duration::from_secs(1));
+    let stream = Streamed {
+        remote: Arc::clone(remote),
+        file: "a.mp3".into(),
+        next: 0,
+        last: 9,
+        left: 10,
+        pending: None,
+        taken: stalled.unwrap(),
+    };
+    let body = axum::body::to_bytes(Body::new(stream), usize::MAX).await;
+    assert!(body.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn personal_data_exports_are_served_from_this_machine_in_both_modes() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert(
+        "site/uploads/wp-personal-data-exports/x.zip",
+        b"from the bucket",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("wp-personal-data-exports");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("x.zip"), b"local").unwrap();
+    let path = "/wp-content/uploads/wp-personal-data-exports/x.zip";
+    for public in [None, Some("https://cdn.example.com/up")] {
+        let site = bucketed_with(&store, public, (Some(dir.path()), None)).await;
+        let got = ask(&site, path, &[]).await;
+        assert_eq!(got.status(), StatusCode::OK, "{public:?}");
+        assert!(got.headers().get(header::LOCATION).is_none());
+        assert_eq!(text(got).await, b"local");
+        // A name that is not there is not looked for in the bucket.
+        let none = ask(&site, &path.replace("x.zip", "y.zip"), &[]).await;
+        assert_eq!(none.status(), StatusCode::NOT_FOUND);
+        // No folder of its own: nothing is sent to the bucket's public URL.
+        let site = bucketed_with(&store, public, (None, None)).await;
+        let none = ask(&site, path, &[]).await;
+        assert_eq!(none.status(), StatusCode::NOT_FOUND);
+        assert!(none.headers().get(header::LOCATION).is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_address_that_is_no_header_is_not_a_redirect() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    let site = bucketed_with(&store, None, (None, Some("https://cdn.example.com/\u{7f}"))).await;
+    let got = ask(&site, "/wp-content/uploads/a.jpg", &[]).await;
+    assert_eq!(got.status(), StatusCode::NOT_FOUND);
+}
+
 /// A FIFO in the uploads is not found, and not waited on.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
@@ -156,8 +476,47 @@ async fn a_fifo_is_not_served() {
         .status();
     assert!(made.unwrap().success());
     let site = serving(dir.path()).await;
-    let served = crate::uploads::tests::within_seconds(move || {
-        serve(&site, "/wp-content/uploads/pipe.txt", &HeaderMap::new(), 0).is_none()
-    });
-    assert_eq!(served, Some(true));
+    let secs = std::time::Duration::from_secs(5);
+    let headers = HeaderMap::new();
+    let asked = serve(&site, "/wp-content/uploads/pipe.txt", &headers, 0);
+    let served = tokio::time::timeout(secs, asked).await;
+    assert!(served.unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_range_of_one_byte_is_streamed() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert("site/uploads/2026/11/ten.mp3", b"0123456789");
+    let site = bucketed(&store, None).await;
+    let one = ask(
+        &site,
+        "/wp-content/uploads/2026/11/ten.mp3",
+        &[("range", "bytes=3-3")],
+    )
+    .await;
+    assert_eq!(one.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(text(one).await, b"3");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_body_comes_in_chunks_of_the_chunk_size_and_knows_its_length() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    let big: Vec<u8> = (0..(CHUNK * 2 + 10)).map(|n| (n % 251) as u8).collect();
+    store.insert("site/uploads/big.mp4", &big);
+    let site = bucketed(&store, None).await;
+    let whole = ask(&site, "/wp-content/uploads/big.mp4", &[]).await;
+    assert_eq!(
+        hyper::body::Body::size_hint(whole.body()).exact(),
+        Some(big.len() as u64)
+    );
+    let mut body = whole.into_body();
+    let mut sizes = Vec::new();
+    while let Some(frame) =
+        std::future::poll_fn(|cx| hyper::body::Body::poll_frame(Pin::new(&mut body), cx)).await
+    {
+        sizes.push(frame.unwrap().into_data().unwrap().len() as u64);
+    }
+    assert_eq!(sizes, [CHUNK, CHUNK, 10]);
 }

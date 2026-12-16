@@ -82,6 +82,7 @@ The compatibility report lists each such difference for the site being scanned.
 | Area | Requirement |
 | --- | --- |
 | Uploads | Existing sites: the original `wp-content/uploads` stays in place. New sites: `hyscribe/uploads`. Always served at `/wp-content/uploads/`, with `YYYY/MM/` folders (or flat when `uploads_use_yearmonth_folders` is off), `upload_path` / `upload_url_path` respected |
+| Uploads in a bucket | With `STORAGE=s3` or `azure` (ADR 0029) the database is what PHP WordPress writes with Human Made's S3 Uploads plugin: `_wp_attached_file` and `_wp_attachment_metadata` keep the path relative to the uploads folder, the object key is the prefix and that path, and the URLs made are the bucket URL and the path. A site on `s3` can be switched back to PHP WordPress with that plugin and the same bucket, which the switch-back suite's bucket mode checks; one on `azure` after `storage pull`, as the plugin does not read Azure |
 | Image sizes | Intermediate sizes named `name-WxH.ext`, `-scaled` big image handling, sizes from `thumbnail_size_*`, `medium_size_*` and registered sizes |
 | Attachment meta | `_wp_attached_file` and `_wp_attachment_metadata` written in the WordPress structure |
 | Theme and plugin assets | Served at their WordPress URLs (`/wp-content/themes/<slug>/`, `/wp-content/plugins/<slug>/`) from `hyscribe/themes` and `hyscribe/plugins`, with the original relative paths |

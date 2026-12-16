@@ -496,16 +496,71 @@ impl Db {
             &mut sql,
             post_types.iter().map(|t| Bind::Text((*t).to_string())),
         );
-        date_parts(
-            &mut sql,
-            [
-                (DatePart::Year, year),
-                (DatePart::Month, month),
-                (DatePart::Day, day),
-            ],
-        );
+        date_parts(&mut sql, (year, month, day), "post_date");
         sql.push(" LIMIT 1");
         self.select(sql).await.map(|posts| posts.into_iter().next())
+    }
+
+    /// `_find_post_by_old_slug()`: the ID of the post of `post_type` that
+    /// once had the slug `name`, on the date parts given, 0 when none did.
+    /// Its status is not looked at, as PHP's query does not.
+    pub async fn old_slug_post(
+        &self,
+        name: &str,
+        post_type: &str,
+        parts: Dated,
+    ) -> Result<u64, DbError> {
+        let mut sql = Sql::new("SELECT post_id AS found FROM {prefix}postmeta, {prefix}posts ");
+        sql.push("WHERE ID = post_id AND post_type = ? AND meta_key = '_wp_old_slug' ");
+        sql.push("AND meta_value = ?");
+        sql.bind(Bind::Text(post_type.to_string()));
+        sql.bind(Bind::Text(name.to_string()));
+        date_parts(&mut sql, parts, "post_date");
+        sql.push(" ORDER BY post_id, meta_id LIMIT 1");
+        self.found(sql).await
+    }
+
+    /// `_find_post_by_old_date()`: the ID of the post of `post_type` named
+    /// `name` whose `_wp_old_date` is on the date parts given, else the one
+    /// that once had the slug `name` and that date; 0 when none, and with
+    /// no date part given.
+    pub async fn old_date_post(
+        &self,
+        name: &str,
+        post_type: &str,
+        parts: Dated,
+    ) -> Result<u64, DbError> {
+        if parts == (None, None, None) {
+            return Ok(0);
+        }
+        let mut sql = Sql::new("SELECT post_id AS found FROM {prefix}postmeta AS pm_date, ");
+        sql.push("{prefix}posts WHERE ID = post_id AND post_type = ? ");
+        sql.push("AND meta_key = '_wp_old_date' AND post_name = ?");
+        sql.bind(Bind::Text(post_type.to_string()));
+        sql.bind(Bind::Text(name.to_string()));
+        date_parts(&mut sql, parts, "pm_date.meta_value");
+        sql.push(" ORDER BY post_id, pm_date.meta_id LIMIT 1");
+        let id = self.found(sql).await?;
+        if id != 0 {
+            return Ok(id);
+        }
+        // An old slug that matches the old date.
+        let mut sql = Sql::new("SELECT ID AS found FROM {prefix}posts, ");
+        sql.push("{prefix}postmeta AS pm_slug, {prefix}postmeta AS pm_date ");
+        sql.push("WHERE ID = pm_slug.post_id AND ID = pm_date.post_id AND post_type = ? ");
+        sql.push("AND pm_slug.meta_key = '_wp_old_slug' AND pm_slug.meta_value = ? ");
+        sql.push("AND pm_date.meta_key = '_wp_old_date'");
+        sql.bind(Bind::Text(post_type.to_string()));
+        sql.bind(Bind::Text(name.to_string()));
+        date_parts(&mut sql, parts, "pm_date.meta_value");
+        sql.push(" ORDER BY ID, pm_slug.meta_id, pm_date.meta_id LIMIT 1");
+        self.found(sql).await
+    }
+
+    /// The `found` column of the first row `sql` selects, 0 for none.
+    async fn found(&self, sql: Sql) -> Result<u64, DbError> {
+        let row = self.optional(sql).await?;
+        row.map_or(Ok(0), |row| integer(&row, "found").map_err(db_error))
     }
 
     /// Published posts matching `query`, as the main query of a list page
@@ -2220,14 +2275,7 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
     if !query.search.is_empty() && !query.logged_in {
         sql.push(" AND post_password = ''");
     }
-    date_parts(
-        sql,
-        [
-            (DatePart::Year, query.year),
-            (DatePart::Month, query.month),
-            (DatePart::Day, query.day),
-        ],
-    );
+    date_parts(sql, (query.year, query.month, query.day), "post_date");
     for condition in &query.time {
         sql.push(" AND ");
         let value = match condition {
@@ -2260,12 +2308,19 @@ fn post_criteria(sql: &mut Sql, query: &PostQuery) {
     }
 }
 
-/// ` AND` each date part given equals its value.
-fn date_parts(sql: &mut Sql, parts: [(DatePart, Option<u64>); 3]) {
-    for (part, value) in parts {
+/// The year, month and day a query is narrowed to.
+pub type Dated = (Option<u64>, Option<u64>, Option<u64>);
+
+/// ` AND` each of `parts` given equals its value in the date `column`.
+fn date_parts(sql: &mut Sql, (year, month, day): Dated, column: &'static str) {
+    for (part, value) in [
+        (DatePart::Year, year),
+        (DatePart::Month, month),
+        (DatePart::Day, day),
+    ] {
         if let Some(value) = value {
             sql.push(" AND ");
-            Engine::date_part(sql, part, "post_date");
+            Engine::date_part(sql, part, column);
             sql.push(" = ?");
             sql.bind(Bind::Int(value));
         }

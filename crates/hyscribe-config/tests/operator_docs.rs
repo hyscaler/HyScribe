@@ -23,9 +23,14 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(root.join(path)).unwrap()
 }
 
-/// The keys the loader reads: the upper case string literals of its source.
+/// The keys the loader reads: the upper case string literals of its source,
+/// and of the modules that read the aliases and the new site's answers.
 fn loader_keys() -> BTreeSet<String> {
-    let source = read("crates/hyscribe-config/src/lib.rs");
+    let sources = ["lib.rs", "database_url.rs", "new_site.rs", "storage.rs"];
+    let source: String = sources
+        .iter()
+        .map(|file| read(&format!("crates/hyscribe-config/src/{file}")))
+        .collect();
     source
         .split('"')
         .skip(1)

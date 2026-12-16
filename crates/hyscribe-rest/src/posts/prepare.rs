@@ -8,7 +8,7 @@ use hyscribe_phpser::{Key, Value, add_query_arg, hash_equals, php_trim};
 use hyscribe_render::date::{format_unix, site_zone, stored_unix};
 use hyscribe_render::permalinks::permalink;
 use hyscribe_render::post::{admin_title, post_class};
-use hyscribe_render::rest::Rendering;
+use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
 
 use super::{Kind, is_sticky, meta, revisions};
@@ -375,9 +375,12 @@ fn prepared(
     // `post_password_required()`: with the `edit` context's filter, or the
     // password given, the content shows.
     let given = params.get("password").map(Value::to_php_string);
-    let unlocked = post.password.is_empty()
-        || edit
-        || given.is_some_and(|given| hash_equals(&post.password, &given));
+    let checked = given.is_some_and(|given| hash_equals(&post.password, &given));
+    let lifted = !post.password.is_empty() && (edit || checked);
+    if lifted {
+        rendering.ask(Passwords::Given(post.id));
+    }
+    let unlocked = post.password.is_empty() || lifted;
     let open = Post {
         password: Vec::new(),
         ..post.clone()
@@ -385,7 +388,7 @@ fn prepared(
     let protected = Value::Bool(!post.password.is_empty());
     let from_content = php_trim(&post.excerpt).is_empty();
     let renders = has("content.rendered") || has("excerpt") && from_content;
-    if unlocked && renders && writes_or_unported(&post.content, context.user != 0) {
+    if unlocked && renders && embeds_own(context, post.id, &post.content) {
         return Err(RestError::not_ported());
     }
     // `the_content` renders the content, then the excerpt's filters; in
@@ -394,6 +397,11 @@ fn prepared(
     let rendered = (unlocked && has("content.rendered")).then(|| rendering.the_content(&open));
     let length = params.get("excerpt_length").map_or(55, Value::to_int);
     let excerpt = (unlocked && has("excerpt")).then(|| rendering.the_excerpt(&open, length));
+    if lifted {
+        // The filter is taken off, also where the `edit` context had added it
+        // for every post.
+        rendering.ask(Passwords::Asked);
+    }
     let hooked = edit && has("content.raw") && !text(post.content.clone()).is_empty();
     // Its block hooks serialize the raw content's blocks again, each
     // template part named after the theme, as the content renders them.
@@ -580,70 +588,10 @@ pub(crate) fn sync_status(context: &Context, id: u64) -> Option<Vec<u8>> {
     status.filter(|status| matches!(status.as_slice(), b"partial" | b"unsynced"))
 }
 
-/// Whether `the_content` of `content` does what is not ported: core's
-/// shortcodes, the duotone filters and, for a user `logged_in`, the
-/// comment and login blocks that show them more, or what PHP writes on, an RSS block's feed cache and
-/// `WP_Embed::autoembed()`'s oEmbed cache of a URL alone on its line or in
-/// its paragraph.
-pub(crate) fn writes_or_unported(content: &[u8], logged_in: bool) -> bool {
-    const SHORTCODES: [&[u8]; 7] = [
-        b"embed",
-        b"wp_caption",
-        b"caption",
-        b"gallery",
-        b"playlist",
-        b"audio",
-        b"video",
-    ];
-    let word = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
-    let shortcode = content.iter().enumerate().any(|(at, &b)| {
-        let rest = content.get(at + 1..).unwrap_or_default();
-        b == b'['
-            && SHORTCODES.iter().any(|tag| {
-                rest.strip_prefix(*tag)
-                    .is_some_and(|after| after.first().is_none_or(|b| !word(b)))
-            })
-    });
-    let url = |text: &[u8]| {
-        let lower = text.to_ascii_lowercase();
-        let rest = lower
-            .strip_prefix(b"http://")
-            .or_else(|| lower.strip_prefix(b"https://"));
-        rest.is_some_and(|rest| {
-            !rest.is_empty()
-                && !rest
-                    .iter()
-                    .any(|b| b.is_ascii_whitespace() || matches!(b, b'<' | b'>' | b'"'))
-        })
-    };
-    let alone = content
-        .split(|&b| b == b'\n')
-        .any(|line| url(php_trim(line)));
-    let paragraph = content.windows(2).enumerate().any(|(at, pair)| {
-        if !pair.eq_ignore_ascii_case(b"<p") {
-            return false;
-        }
-        let rest = content.get(at + 2..).unwrap_or_default();
-        let open = rest.iter().position(|&b| b == b'>');
-        let attributes = rest.get(..open.unwrap_or(0)).unwrap_or_default();
-        let inner = rest
-            .get(open.map_or(rest.len(), |open| open + 1)..)
-            .unwrap_or_default();
-        let close = inner
-            .windows(4)
-            .position(|w| w.eq_ignore_ascii_case(b"</p>"));
-        open.is_some()
-            && (attributes.is_empty() || attributes.first() == Some(&b' '))
-            && close.is_some_and(|close| url(php_trim(inner.get(..close).unwrap_or_default())))
-    });
-    let has = |text: &[u8]| content.windows(text.len()).any(|w| w == text);
-    let personal = logged_in
-        && (has(b"<!-- wp:comment")
-            || has(b"<!-- wp:post-comments-form")
-            || has(b"<!-- wp:loginout"));
-    let rss = has(b"<!-- wp:rss");
-    let duotone = has(b"\"duotone\"");
-    rss || duotone || personal || shortcode || alone || paragraph
+/// Whether the rendered `content` of the post `id` would show a page of
+/// this site embedded, which is not ported.
+pub(crate) fn embeds_own(context: &Context, id: u64, content: &[u8]) -> bool {
+    hyscribe_render::embeds_own_site(context.site.reads(), id, content)
 }
 
 /// `prepare_links()`.

@@ -15,7 +15,7 @@ pub(crate) mod write;
 use hyscribe_model::{FormatFilter, OrderBy, Post, PostQuery, StatusFilter, TermFilter};
 use hyscribe_phpser::{Value, decode, hash_equals};
 use hyscribe_render::formatting::sanitize_title_for_query;
-use hyscribe_render::rest::Rendering;
+use hyscribe_render::rest::{Passwords, Rendering};
 use hyscribe_render::site::Request;
 use hyscribe_render::{order_by, search_count, search_terms, sticky_posts};
 
@@ -383,12 +383,22 @@ pub(crate) fn link(context: &Context, post: &Post) -> Vec<u8> {
     hyscribe_render::permalinks::permalink(context.site.reads(), post)
 }
 
+/// The rendering of a read: in the `edit` context no post the user may edit
+/// asks for its password.
+fn rendering<'a>(context: &'a Context, params: &Params, request: &'a Request) -> Rendering<'a> {
+    let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), request);
+    if params.context() == b"edit" {
+        rendering.ask(Passwords::Editable);
+    }
+    rendering
+}
+
 /// `get_item()`.
 fn item(context: &Context, params: &Params, kind: Kind) -> Result<Response, RestError> {
     // The permission check found the post.
     let post = get_post(context, params, kind).unwrap_or_default();
     let request = render_request(context);
-    let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
+    let mut rendering = rendering(context, params, &request);
     let mut response = prepare::post(context, params, kind, &post, &mut rendering)?;
     if crate::types::viewable(kind.name()) {
         let link = link(context, &post);
@@ -677,7 +687,7 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
         }
     });
     let request = render_request(context);
-    let mut rendering = Rendering::new(context.site.theme(), reads, &request);
+    let mut rendering = rendering(context, params, &request);
     let mut prepared = |post| prepare::post(context, params, kind, post, &mut rendering);
     let data: Result<Vec<Value>, RestError> =
         shown.map(|post| Ok(prepared(post)?.into_data())).collect();
@@ -698,6 +708,7 @@ fn items(context: &Context, params: &Params, kind: Kind) -> Result<Response, Res
 pub(crate) fn render_request(context: &Context) -> Request {
     Request {
         uri: context.uri.to_vec(),
+        now: context.now,
         ..Request::default()
     }
 }

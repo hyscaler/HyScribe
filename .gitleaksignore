@@ -161,3 +161,6 @@ c342b68ad97cf75a3266563058a96799853d790a:crates/hyscribe-admin/tests/golden/lost
 c342b68ad97cf75a3266563058a96799853d790a:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:21
 c342b68ad97cf75a3266563058a96799853d790a:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:41
 c342b68ad97cf75a3266563058a96799853d790a:crates/hyscribe-admin/tests/golden/lost-password.tsv:generic-api-key:42
+# Reviewed 2026-12-16: Shared Key signatures the Azure tests expect, of a made-up account and a made-up key; a signature gives no key.
+9c12e6953c3e4911f58e3a787e46ebb32580eac3:crates/hyscribe-storage/src/azure/tests.rs:generic-api-key:73
+9c12e6953c3e4911f58e3a787e46ebb32580eac3:crates/hyscribe-storage/src/azure/tests.rs:generic-api-key:100

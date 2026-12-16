@@ -143,7 +143,7 @@ for who in "${WHO[@]}"; do
       pairs=()
       if [ -n "$fields" ]; then
         while IFS= read -r pair; do
-          pairs+=("${pair%%=*}=$(php -r 'echo urldecode( $argv[1] );' "${pair#*=}")")
+          pairs+=("${pair%%=*}=$(php -r 'echo urldecode( $argv[1] );' -- "${pair#*=}")")
         done < <(tr '&' '\n' <<< "$fields")
       fi
       crafted "$part" "${file#*:}" "$path" "$TMP/crafted" ${pairs[@]+"${pairs[@]}"}
@@ -151,11 +151,12 @@ for who in "${WHO[@]}"; do
     else
       part=async-upload
       [[ ",$flags," == *,restfile,* ]] && part=file
-      args+=(-F "$part=@$path;filename=$sent")
+      # A file of - is not sent: a request that carries fields only.
+      [ "$src" = - ] || args+=(-F "$part=@$path;filename=$sent")
       if [ -n "$fields" ]; then
         while IFS= read -r pair; do
           key=$(printf '%b' "${pair%%=*}"); value=${pair#*=}
-          value=$(php -r 'echo urldecode( $argv[1] );' "$value")
+          value=$(php -r 'echo urldecode( $argv[1] );' -- "$value")
           args+=(--form-string "$key=$value")
         done < <(tr '&' '\n' <<< "$fields")
       fi

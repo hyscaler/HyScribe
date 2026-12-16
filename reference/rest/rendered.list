@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The REST API's rendered content of what `the_content` makes of shortcodes,
+# embeds, feeds, login and comment blocks and duotone, which
+# reference/rest/golden.sh records as rendered.tsv over the default install as
+# rendered.sql leaves it, with outbound requests refused by rendered.php: each
+# post read alone, for editing and in lists, its autosaves and revisions, its
+# saves as the block editor sends them, the pattern's and the media's, and the
+# trash, as every identity; the database is put back after each, as PHP writes
+# the oEmbed cache of a URL it could not fetch. On the Theme Test Data
+# (HYSCRIBE_PHP_DB=wordpress_ttd), as hashes in rendered-ttd.tsv, the posts
+# and the page with such content, alone and in lists, but post 1031, whose
+# gallery is in a random order.
+GET	/?rest_route=/wp/v2/posts/9801	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9801&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9802	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9802&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9803	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9803&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9804	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9804&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9805	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9805&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9806	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9806&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9807	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9807&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9808	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9808&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9809	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9809&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9811	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9811&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9813	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9813&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9815	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9815&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9813&password=secret	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9816	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9816&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9817	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9817&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9817&password=secret	restore,caches,default
+GET	/?rest_route=/wp/v2/posts&per_page=100&context=edit&status=any&orderby=title&order=asc	restore,caches,default
+GET	/?rest_route=/wp/v2/posts/9804&context=embed	restore,caches,default
+GET	/?rest_route=/wp/v2/pages/9812	restore,caches,default
+GET	/?rest_route=/wp/v2/pages/9812&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/blocks/9810	restore,caches,default
+GET	/?rest_route=/wp/v2/blocks/9810&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/media/9823	restore,caches,default
+GET	/?rest_route=/wp/v2/media/9825&context=edit	restore,caches,default
+GET	/?rest_route=/wp/v2/posts&per_page=100	restore,caches,default
+GET	/?rest_route=/wp/v2/posts&per_page=100&context=edit&status=any	restore,caches,default
+GET	/?rest_route=/wp/v2/pages	restore,caches,default
+GET	/?rest_route=/wp/v2/media&per_page=100&_fields=id,description,caption	restore,caches,default
+GET	/?rest_route=/wp/v2/posts&per_page=100&_fields=id,excerpt	restore,caches,default
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[gallery ids=\"9821,9822\"]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[gallery]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"<!-- wp:shortcode -->\n[gallery ids=\"9821,9822\"]\n<!-- /wp:shortcode -->"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[caption id=\"attachment_9821\" align=\"alignnone\" width=\"300\"]<img src=\"http://default-install.test/wp-content/uploads/2026/03/one.jpg\" width=\"300\" height=\"200\" /> Words[/caption]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[audio src=\"http://127.0.0.1:8081/a.mp3\"]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[video src=\"http://127.0.0.1:8081/a.mp4\"]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[playlist ids=\"9823\"]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"[embed]https://www.youtube.com/watch?v=dQw4w9WgXcQ[/embed]"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"Before\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n\nAfter"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"<!-- wp:embed {\"url\":\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\",\"type\":\"video\",\"providerNameSlug\":\"youtube\",\"responsive\":true} -->\n<figure class=\"wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube\"><div class=\"wp-block-embed__wrapper\">\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n</div></figure>\n<!-- /wp:embed -->"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"<!-- wp:rss {\"feedURL\":\"https://wordpress.org/news/feed/\"} /-->"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"<!-- wp:shortcode -->\n[labshort]\n<!-- /wp:shortcode -->"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"<!-- wp:loginout /-->"}
+POST	/index.php?rest_route=/wp/v2/posts&_locale=user	json,restore,default	{"title":"Draft","status":"draft","date":"2026-05-06T07:08:09","content":"<!-- wp:image {\"id\":9821,\"style\":{\"color\":{\"duotone\":[\"#000097\",\"#ff4747\"]}}} -->\n<figure class=\"wp-block-image\"><img src=\"http://default-install.test/wp-content/uploads/2026/03/one.jpg\" alt=\"\" class=\"wp-image-9821\"/></figure>\n<!-- /wp:image -->\n\n<!-- wp:image {\"id\":9822,\"style\":{\"color\":{\"duotone\":\"var:preset|duotone|duotone-1\"}}} -->\n<figure class=\"wp-block-image\"><img src=\"http://default-install.test/wp-content/uploads/2026/03/two.jpg\" alt=\"\" class=\"wp-image-9822\"/></figure>\n<!-- /wp:image -->"}
+POST	/index.php?rest_route=/wp/v2/posts/9804&_locale=user	json,restore,put,default	{"id":9804,"title":"Embeds again"}
+POST	/index.php?rest_route=/wp/v2/posts/9804&_locale=user	json,restore,put,default	{"id":9804,"content":"https://www.youtube.com/watch?v=dQw4w9WgXcQ\n\n[gallery ids=\"9821\"]"}
+POST	/index.php?rest_route=/wp/v2/posts/9807&_locale=user	json,restore,put,default	{"id":9807,"content":"<!-- wp:loginout {\"displayLoginAsForm\":true} /-->\n\n<!-- wp:loginout /-->\n\n<!-- wp:comments -->\n<div class=\"wp-block-comments\"><!-- wp:comments-title /--><!-- wp:comment-template --><!-- wp:comment-author-name /--><!-- wp:comment-date {\"format\":\"Y\"} /--><!-- wp:comment-content /--><!-- wp:comment-reply-link /--><!-- wp:comment-edit-link /--><!-- /wp:comment-template --><!-- wp:post-comments-form /--></div>\n<!-- /wp:comments -->"}
+POST	/index.php?rest_route=/wp/v2/posts/9804/autosaves&_locale=user	json,restore,default	{"id":9804,"title":"Embeds","content":"https://www.youtube.com/watch?v=dQw4w9WgXcQ\n\n[gallery ids=\"9821\"]"}
+POST	/index.php?rest_route=/wp/v2/blocks/9810&_locale=user	json,restore,put,default	{"id":9810,"content":"[gallery ids=\"9822\"]\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+POST	/index.php?rest_route=/wp/v2/media/9823&_locale=user	json,restore,put,default	{"description":"[gallery ids=\"9822\"]\n\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ"}
+POST	/index.php?rest_route=/wp/v2/posts/9801&_locale=user	override,restore,default
+POST	/index.php?rest_route=/wp/v2/posts/9804&_locale=user	override,restore,default
+POST	/index.php?rest_route=/wp/v2/posts/9807&_locale=user	override,restore,default
+DELETE	/?rest_route=/wp/v2/posts/9804&force=1	restore,default
+GET	/?rest_route=/wp/v2/block-renderer/core/rss&context=edit&attributes[feedURL]=https://feeds.example.test/feed/	restore,default
+GET	/?rest_route=/wp/v2/block-renderer/core/loginout&context=edit	restore,default
+GET	/?rest_route=/wp/v2/block-renderer/core/loginout&context=edit&attributes[displayLoginAsForm]=1	restore,default
+GET	/?rest_route=/wp/v2/posts/21	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/21&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/34	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/34&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/51	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/51&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/555	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/555&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/568	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/568&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/582	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/582&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/587	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/587&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1161	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1161&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1152&_fields=id,content,excerpt	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1152&context=edit&_fields=id,content,excerpt	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1163	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1163&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1177	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1177&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1179	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1179&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1781	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1781&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1782	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts/1782&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/pages/1133	restore,caches,ttd
+GET	/?rest_route=/wp/v2/pages/1133&context=edit	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts&per_page=100&exclude=1031	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts&per_page=100&exclude=1031&context=edit&status=any	restore,caches,ttd
+GET	/?rest_route=/wp/v2/pages&per_page=100	restore,caches,ttd
+GET	/?rest_route=/wp/v2/posts&_embed&exclude=1031	restore,caches,ttd

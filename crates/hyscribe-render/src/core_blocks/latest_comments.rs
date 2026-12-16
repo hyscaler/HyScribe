@@ -129,12 +129,12 @@ fn author_markup(context: &Context<'_>, comment: &Comment) -> Vec<u8> {
     .concat()
 }
 
-/// `post_password_required()` for the comment's post, with no cookie.
+/// `post_password_required()` for the comment's post.
 fn protected(context: &Context<'_>, comment: &Comment) -> bool {
     context
         .site
         .post(comment.post_id)
-        .is_some_and(|post| !post.password.is_empty())
+        .is_some_and(|post| context.password_required(&post))
 }
 
 /// `get_comment_excerpt()`: the first 20 words of the comment's text

@@ -77,7 +77,13 @@ pub(super) enum Got {
     Failed,
     /// Fetches are off, so nothing was asked.
     Off,
+    /// A redirect left the allowed hosts.
+    Away,
 }
+
+/// WordPress's endpoint for posts of X, and the host it redirects to since
+/// the service moved.
+const MOVED: (&[u8], &[u8]) = (b"publish.twitter.com", b"publish.x.com");
 
 /// The decoded answer of a provider: an object's properties.
 type Data = Vec<(Vec<u8>, Value)>;
@@ -108,16 +114,16 @@ pub(super) fn wp_oembed_get(site: &dyn Site, url: &[u8], args: Size) -> Got {
     let provider = match get_provider(site, url) {
         Some(provider) if listed || allowed.providers => provider,
         _ if listed => match discover(site, url) {
-            Some(Some(provider)) => provider,
-            Some(None) => return Got::Failed,
-            None => return Got::Off,
+            Ok(Some(provider)) => provider,
+            Ok(None) => return Got::Failed,
+            Err(none) => return none,
         },
         _ => return Got::Off,
     };
     let data = match fetch(site, &provider, url, args) {
-        Some(Some(data)) => data,
-        Some(None) => return Got::Failed,
-        None => return Got::Off,
+        Ok(Some(data)) => data,
+        Ok(None) => return Got::Failed,
+        Err(none) => return none,
     };
     let html = data2html(site, &data, url);
     match site.hooks().oembed_result(html, url, args) {
@@ -148,33 +154,38 @@ fn provider_hosts() -> impl Iterator<Item = Vec<u8>> {
         .map(|host| host.to_ascii_lowercase())
 }
 
-/// The hosts an embed's redirects may lead to: the listed hosts,
-/// and the providers' when those are allowed.
-fn redirect_hosts(site: &dyn Site) -> Vec<Vec<u8>> {
+/// The hosts the redirects of a fetch of `url` may lead to: the listed
+/// hosts, the providers' when those are allowed, and the one the
+/// provider's own endpoint moved to ([`MOVED`]).
+fn redirect_hosts(site: &dyn Site, url: &[u8]) -> Vec<Vec<u8>> {
     let allowed = site.embed_hosts();
     let providers = allowed.providers.then(provider_hosts).into_iter().flatten();
-    allowed.hosts.iter().cloned().chain(providers).collect()
+    let (from, to) = MOVED;
+    let moved = (url_host(url).as_deref() == Some(from)).then(|| to.to_vec());
+    let listed = allowed.hosts.iter().cloned();
+    listed.chain(providers).chain(moved).collect()
 }
 
-/// `wp_safe_remote_get()` with WordPress's defaults and `limit`: `None`
-/// while fetches are off or a redirect left the allowed hosts, the body
-/// (empty after an error) otherwise.
-fn remote_get(site: &dyn Site, url: &[u8], limit: Option<usize>) -> Option<Response> {
+/// `wp_safe_remote_get()` with WordPress's defaults and `limit`: the body
+/// (empty after an error), or [`Got::Off`] while fetches are off and
+/// [`Got::Away`] after a redirect that left the allowed hosts.
+fn remote_get(site: &dyn Site, url: &[u8], limit: Option<usize>) -> Result<Response, Got> {
     let get = Get {
         limit,
-        redirects: Redirects::Hosts(redirect_hosts(site)),
+        redirects: Redirects::Hosts(redirect_hosts(site, url)),
         ..Get::new(site)
     };
-    match site.remote_get(url, &get)? {
-        Err(message) if message == NOT_ALLOWED => None,
-        answer => Some(answer.unwrap_or_default()),
+    match site.remote_get(url, &get) {
+        None => Err(Got::Off),
+        Some(Err(message)) if message == NOT_ALLOWED => Err(Got::Away),
+        Some(answer) => Ok(answer.unwrap_or_default()),
     }
 }
 
 /// `WP_oEmbed::discover()`: the page's oEmbed endpoint, JSON first.
-fn discover(site: &dyn Site, url: &[u8]) -> Option<Option<Vec<u8>>> {
+fn discover(site: &dyn Site, url: &[u8]) -> Result<Option<Vec<u8>>, Got> {
     let html = remote_get(site, url, Some(153_600))?.body;
-    Some(discovered(&html))
+    Ok(discovered(&html))
 }
 
 /// The oEmbed endpoint a page's head links, JSON first.
@@ -324,7 +335,7 @@ fn htmlspecialchars_decode(text: &[u8]) -> Vec<u8> {
 
 /// `WP_oEmbed::fetch()`: the provider's answer, JSON first and XML when it
 /// answers 501 to JSON.
-fn fetch(site: &dyn Site, provider: &[u8], url: &[u8], args: Size) -> Option<Option<Data>> {
+fn fetch(site: &dyn Site, provider: &[u8], url: &[u8], args: Size) -> Result<Option<Data>, Got> {
     let width = args.width.to_string();
     let height = args.height.to_string();
     let encoded = urlencode(url);
@@ -345,14 +356,14 @@ fn fetch(site: &dyn Site, provider: &[u8], url: &[u8], args: Size) -> Option<Opt
             continue;
         }
         if response.body.is_empty() {
-            return Some(None);
+            return Ok(None);
         }
-        return Some(match format {
+        return Ok(match format {
             "json" => parse_json(&response.body),
             _ => parse_xml(&response.body),
         });
     }
-    Some(None)
+    Ok(None)
 }
 
 /// `_parse_json()`: an object's properties.

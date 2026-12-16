@@ -2,15 +2,16 @@
 
 //! `do_shortcode()` over core's shortcodes: `[caption]` and `[wp_caption]`
 //! (`img_caption_shortcode()`), `[gallery]` (`gallery_shortcode()`),
-//! `[audio]` and `[video]`. A block theme has `html5` support for captions
-//! and galleries, so only their HTML5 markup is made. `[playlist]` and
-//! `[embed]` (`WP_Embed::run_shortcode()`) are not ported: they stay as
-//! written, as a shortcode without a callback does. A shortcode inside an
-//! HTML attribute stays as written too. The tags extensions add are
-//! registered after core's, and their callbacks answer them.
+//! `[audio]`, `[video]` and `[playlist]`. A block theme has `html5` support
+//! for captions and galleries, so only their HTML5 markup is made. `[embed]`
+//! runs before the blocks, on its own (`WP_Embed::run_shortcode()`), and
+//! gives nothing afterwards, as its callback is `__return_false()` then. A
+//! shortcode inside an HTML attribute stays as written. The tags extensions
+//! add are registered after core's, and their callbacks answer them.
 
 mod gallery;
 mod media;
+mod playlist;
 
 pub(crate) use gallery::wp_parse_id_list;
 
@@ -89,11 +90,22 @@ fn extension_shortcode(
 impl Renderer<'_> {
     /// `do_shortcode( $content )`.
     pub(crate) fn do_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
+        self.run_shortcodes(content, None)
+    }
+
+    /// `WP_Embed::run_shortcode( $content )`: `[embed]` alone.
+    pub(crate) fn run_embed_shortcode(&mut self, content: &[u8]) -> Vec<u8> {
+        self.run_shortcodes(content, Some(b"embed"))
+    }
+
+    /// `do_shortcode( $content )` with every tag registered, or with `only`
+    /// one, which then is the embeds' own.
+    fn run_shortcodes(&mut self, content: &[u8], only: Option<&[u8]>) -> Vec<u8> {
         if self.shortcode_depth >= MAX_DEPTH {
             return content.to_vec();
         }
         let registered = Tags::now();
-        let all = registered.all();
+        let all = only.map_or_else(|| registered.all(), |tag| vec![tag]);
         let tags = tags_in(&all, content);
         if tags.is_empty() {
             return content.to_vec();
@@ -103,14 +115,15 @@ impl Renderer<'_> {
         let content = escape_brackets_in_elements(content);
         self.shortcode_depth += 1;
         let content = replace_shortcodes(&content, &tags, &mut |shortcode| {
-            self.do_shortcode_tag(shortcode, &registered)
+            self.do_shortcode_tag(shortcode, &registered, only.is_some())
         });
         self.shortcode_depth -= 1;
         unescape_invalid_shortcodes(&content)
     }
 
-    /// `do_shortcode_tag( $m )`.
-    fn do_shortcode_tag(&mut self, m: &Shortcode<'_>, registered: &Tags) -> Vec<u8> {
+    /// `do_shortcode_tag( $m )`, with `embeds` while
+    /// `WP_Embed::run_shortcode()` runs.
+    fn do_shortcode_tag(&mut self, m: &Shortcode<'_>, registered: &Tags, embeds: bool) -> Vec<u8> {
         if m.escaped() {
             return m.unwrapped().to_vec();
         }
@@ -119,13 +132,14 @@ impl Renderer<'_> {
         if let Some(output) = hooks.pre_do_shortcode_tag(m.tag, &attr, m) {
             return output;
         }
-        let output = if registered.extension(m.tag) {
+        let output = if embeds {
+            Some(self.embed_shortcode(&attr, m.content))
+        } else if registered.extension(m.tag) {
             extension_shortcode(m, &attr, self.global())
         } else {
-            self.shortcode_output(m.tag, &attr, m.content)
+            Some(self.shortcode_output(m.tag, &attr, m.content))
         };
-        // A tag with no callback (`[playlist]` and `[embed]`), or an
-        // extension's that did not answer.
+        // An extension's tag that did not answer.
         let Some(output) = output else {
             return m.whole.to_vec();
         };
@@ -135,21 +149,22 @@ impl Renderer<'_> {
         hooks.do_shortcode_tag(output, m.tag, &attr, m)
     }
 
-    /// What the callback of shortcode `tag` returns, `None` for a tag
-    /// without one.
+    /// What the callback of core's shortcode `tag` returns: nothing for
+    /// `[embed]`, whose callback is `__return_false()`.
     fn shortcode_output(
         &mut self,
         tag: &[u8],
         attr: &[(Key, Value)],
         content: Option<&[u8]>,
-    ) -> Option<Vec<u8>> {
-        Some(match tag {
+    ) -> Vec<u8> {
+        match tag {
             b"wp_caption" | b"caption" => self.img_caption_shortcode(attr, content),
             b"gallery" => self.gallery_shortcode(attr.to_vec()),
+            b"playlist" => self.wp_playlist_shortcode(attr.to_vec()),
             b"audio" => self.wp_audio_shortcode(attr, content),
             b"video" => self.wp_video_shortcode(attr, content),
-            _ => return None,
-        })
+            _ => Vec::new(),
+        }
     }
 
     /// `shortcode_atts( $pairs, $attr, $shortcode )`, filtered.

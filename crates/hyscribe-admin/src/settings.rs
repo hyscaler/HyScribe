@@ -26,6 +26,19 @@ pub use writing::writing;
 pub trait SettingsSite: UsersSite {
     /// Whether `wp-config.php` defines the constant `name`.
     fn defined(&self, name: &str) -> bool;
+
+    /// Where the uploads are kept when that is a bucket (ADR 0029), for the
+    /// read only status of Media Settings.
+    fn storage(&self) -> Option<StorageNote>;
+}
+
+/// A bucket the uploads are kept in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageNote {
+    /// The bucket and prefix, as `s3://bucket/uploads`.
+    pub location: String,
+    /// The URL visitors fetch uploads from, none where HyScribe serves them.
+    pub public_url: Option<String>,
 }
 
 const SIDEBAR: &str = "<p><strong>For more information:</strong></p><p><a href=\"https://wordpress.org/documentation/article/settings-%s-screen/\">Documentation on %S Settings</a></p><p><a href=\"https://wordpress.org/support/forums/\">Support forums</a></p>";

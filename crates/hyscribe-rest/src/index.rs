@@ -2,19 +2,22 @@
 
 //! `WP_REST_Server::get_index()`, the route `/`: the site's settings, the
 //! image settings for users who may upload, and its logo, icon and theme.
-//! Its `namespaces` and `routes` would list routes HyScribe does not port,
-//! so a request whose `_fields` keeps either, or that gives none, is
-//! answered 501 (ADR 0013). The namespace indexes, `get_namespace_index()`,
-//! describe their routes from the exported descriptions.
+//! Its `namespaces` and `routes` list the routes the router serves
+//! (`routes::served`) and those an extension registers, so a client that
+//! discovers the API from it finds only routes that work. The namespace
+//! indexes, `get_namespace_index()`, describe their routes the same way
+//! from the exported descriptions.
+
+use std::sync::OnceLock;
 
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::image_downsize;
 
 use crate::fields::{filter_fields, is_field_included, links_wanted};
 use crate::request::{Arg, Params, Sanitize};
-use crate::response::{Response, RestError, object, text};
+use crate::response::{Response, RestError, list, object, text};
 use crate::schema::parse_list;
-use crate::{Context, Endpoint, describe, routes, unserialized};
+use crate::{Context, Endpoint, describe, descriptions, placed, routes, unserialized};
 
 /// The endpoints of the route `regex`, if `/` or a namespace's index.
 pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
@@ -51,14 +54,10 @@ pub(crate) fn namespace_index(context: &Context, params: &Params) -> Result<Resp
     };
     let help = params.get("context") == Some(&text("help"));
     let core = routes::namespace_routes(namespace).map(|regexes| {
-        let routes = regexes.into_iter().map(|regex| {
-            let mut description = describe(context, regex);
-            if let (false, Value::Array(entries)) = (help, &mut description) {
-                entries.retain(|(key, _)| *key != Key::String(b"schema".to_vec()));
-            }
-            (Key::String(regex.as_bytes().to_vec()), description)
-        });
-        routes.collect()
+        let routes = regexes.into_iter().filter(|regex| routes::served(regex));
+        routes
+            .map(|regex| (regex_key(regex), shown(describe(context, regex), help)))
+            .collect()
     });
     // An extension's namespace (ADR 0022), whose routes have no schema.
     let routes = core.or_else(|| crate::plugins::namespace_routes(context, namespace));
@@ -73,6 +72,59 @@ pub(crate) fn namespace_index(context: &Context, params: &Params) -> Result<Resp
     let mut response = Response::new(data, 200);
     response.add_link("up", context.rest_url("/"));
     Ok(response)
+}
+
+fn regex_key(regex: &str) -> Key {
+    Key::String(regex.as_bytes().to_vec())
+}
+
+/// A route's description as the context shows it: its schema in `help`
+/// only.
+fn shown(mut description: Value, help: bool) -> Value {
+    if let (false, Value::Array(entries)) = (help, &mut description) {
+        entries.retain(|(key, _)| *key != Key::String(b"schema".to_vec()));
+    }
+    description
+}
+
+/// The served core routes' descriptions in the order registered, with
+/// `%rest_url%` before their links, built once for each context.
+fn core_routes(help: bool) -> &'static [(Key, Value)] {
+    static VIEW: OnceLock<Vec<(Key, Value)>> = OnceLock::new();
+    static HELP: OnceLock<Vec<(Key, Value)>> = OnceLock::new();
+    let cell = if help { &HELP } else { &VIEW };
+    cell.get_or_init(|| {
+        let served = routes::regexes().filter(|regex| routes::served(regex));
+        let described = |regex: &str| {
+            let description = descriptions().get_str(regex).cloned().unwrap_or_default();
+            (regex_key(regex), shown(description, help))
+        };
+        served.map(described).collect()
+    })
+}
+
+/// The `namespaces` and the `routes` of the index: the core ones, then
+/// those an extension registers that core does not.
+fn namespaces_and_routes(context: &Context, help: bool) -> (Value, Value) {
+    let mut namespaces: Vec<Value> = routes::namespaces().map(text).collect();
+    let url = |path: &str| context.rest_url(path);
+    let core = placed(
+        Value::Array(core_routes(help).to_vec()),
+        b"%rest_url%",
+        &url,
+    );
+    let mut routes = core.as_array().map(<[_]>::to_vec).unwrap_or_default();
+    for (key, description) in crate::plugins::all_routes(context) {
+        if !routes.iter().any(|(known, _)| *known == key) {
+            routes.push((key, description));
+        }
+    }
+    for namespace in crate::plugins::namespaces(context) {
+        if !namespaces.contains(&text(namespace.as_str())) {
+            namespaces.push(text(namespace.as_str()));
+        }
+    }
+    (list(namespaces), Value::Array(routes))
 }
 
 /// `get_option( $name )`: `false` when not stored.
@@ -101,15 +153,12 @@ pub(crate) fn client_side_media(context: &Context) -> bool {
 
 /// `get_index()`.
 fn index(context: &Context, params: &Params) -> Result<Response, RestError> {
-    // What PHP gives that is not ported: the routes, and on HTTPS the
-    // application passwords `rest_add_application_passwords_to_index()` adds.
-    let mut unported = vec![("namespaces", Value::Null), ("routes", Value::Null)];
-    if is_ssl(context) {
-        unported.push(("authentication", Value::Null));
-    }
-    if !filter_fields(object_of(unported), params).is_empty() {
-        return Err(RestError::not_ported());
-    }
+    // The routes are described only when `_fields` keeps them.
+    let kept = filter_fields(
+        object_of(vec![("namespaces", Value::Null), ("routes", Value::Null)]),
+        params,
+    );
+    let help = params.get("context") == Some(&text("help"));
     let int = |name| Value::Int(option(context, name).to_int());
     let mut data = vec![
         ("name", option(context, "blogname")),
@@ -123,6 +172,20 @@ fn index(context: &Context, params: &Params) -> Result<Response, RestError> {
         ("show_on_front", option(context, "show_on_front")),
         ("authentication", Value::Array(Vec::new())),
     ];
+    // `authentication` stays empty: the application passwords
+    // `rest_add_application_passwords_to_index()` adds need the
+    // authorization screen, which is not served.
+    let present = |name: &str| {
+        let entries = kept.as_array().unwrap_or_default();
+        entries
+            .iter()
+            .any(|(key, _)| key.to_php_string() == name.as_bytes())
+    };
+    if present("routes") || present("namespaces") {
+        let (namespaces, routes) = namespaces_and_routes(context, help);
+        data.insert(9, ("namespaces", namespaces));
+        data.push(("routes", routes));
+    }
     if client_side_media(context) && context.can("upload_files") {
         let sizes = crate::media::registered_sizes(context)
             .into_iter()
@@ -151,13 +214,14 @@ fn index(context: &Context, params: &Params) -> Result<Response, RestError> {
         .iter()
         .map(|(_, field)| field.to_php_string())
         .collect();
-    // Without `_fields` PHP adds `_links`, which is answered 501 above.
+    // Without `_fields` every field is kept, `_links` too.
+    let all = fields.is_empty();
     if params.has("_embed") {
         fields.push(b"_embedded".to_vec());
     }
     let stylesheet = context.option("stylesheet").unwrap_or_default();
     let stylesheet = String::from_utf8_lossy(&stylesheet);
-    let links = links_wanted(&fields);
+    let links = all || links_wanted(&fields);
     if links {
         response.add_link("help", "https://developer.wordpress.org/rest-api/".into());
         let themes = ["switch_themes", "manage_network_themes"];

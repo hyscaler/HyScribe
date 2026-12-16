@@ -6,6 +6,21 @@ x30on	plugin-install.php?tab=search&type=term&s=nothing	administrator
 x30on	plugin-install.php?tab=search&type=tag&s=forms	administrator
 x30on	plugin-install.php?tab=featured	administrator
 x30none	plugin-install.php	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=forms type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=FORMS type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=hyscribe type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=nothing type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s= type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=forms type=tag	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=forms type=author	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=forms	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=a\b type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=%68yscribe type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=it's type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=forms type=term	editor
+x30on	POST admin-ajax.php action=search-install-plugins pagenow=plugin-install tab=search s=forms type=term	administrator
+x30on	POST admin-ajax.php action=search-install-plugins _ajax_nonce=0123456789 pagenow=plugin-install tab=search s=forms type=term	administrator
+x30none	POST admin-ajax.php action=search-install-plugins _ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search s=forms type=term	administrator
 x30on	plugin-install.php	editor
 x30on	plugins.php	administrator
 x30on	index.php	administrator

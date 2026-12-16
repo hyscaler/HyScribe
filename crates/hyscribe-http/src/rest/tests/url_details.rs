@@ -386,3 +386,63 @@ fn failures_read_as_wordpress_words_them() {
             .all(|m| m.starts_with(b"cURL error") || m.starts_with(b"Too"))
     );
 }
+
+/// A visitor's read of a post fetches its embeds and feeds and caches them
+/// as a page view does, once; with fetches off nothing is asked or written,
+/// and without a writer (shadow mode) nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rest_read_fetches_and_caches_as_a_page_does() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let rows = async || -> (i64, i64) {
+        let db = saves();
+        let options = sqlx::mysql::MySqlConnectOptions::new()
+            .host(&db.host)
+            .port(db.port)
+            .database(&db.name)
+            .username(&db.user)
+            .password(db.password.expose());
+        let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+        let sql = "SELECT (SELECT COUNT(*) FROM wp_postmeta WHERE meta_key LIKE '\\_oembed%'), \
+                   (SELECT COUNT(*) FROM wp_options WHERE option_name LIKE '\\_site\\_transient\\_%feed\\_%')";
+        sqlx::query_as(sql).fetch_one(&mut conn).await.unwrap()
+    };
+    for (writes, fetches) in [(true, true), (false, true), (true, false)] {
+        fresh().await;
+        run(
+            "UPDATE wp_posts SET post_content = 'http://pages.test:8080/oembed/rich.html\n\n\
+             <!-- wp:rss {\"feedURL\":\"http://pages.test:8080/feed/news.xml\"} /-->' WHERE ID = 1",
+        )
+        .await;
+        let before = rows().await;
+        let pages = Arc::new(Pages::default());
+        let site = previews(dir.path(), Arc::clone(&pages), writes).await;
+        let hosts = ["pages.test".to_string()];
+        let mut site = Arc::into_inner(site)
+            .unwrap()
+            .with_feed_hosts(&hosts)
+            .with_embed_hosts(false, &hosts);
+        if !fetches {
+            site = site.with_fetch(None);
+        }
+        let site = Arc::new(site);
+        let read = async || {
+            let request = axum::http::Request::builder().uri("/?rest_route=/wp/v2/posts/1");
+            let response = send(&site, request, "").await;
+            assert_eq!(response.status(), StatusCode::OK);
+            body(response).await
+        };
+        let first = read().await;
+        assert_eq!(first.contains("wp-block-rss__item"), fetches, "{first}");
+        assert_eq!(first.contains("<p>http:"), !fetches, "{first}");
+        let dialed = pages.dialed.load(Ordering::SeqCst);
+        assert_eq!(dialed > 0, fetches);
+        let after = rows().await;
+        let wrote = (after.0 - before.0, after.1 - before.1);
+        assert_eq!(wrote, if writes && fetches { (2, 4) } else { (0, 0) });
+        read().await;
+        let again = pages.dialed.load(Ordering::SeqCst) - dialed;
+        assert_eq!(again > 0, fetches && !writes);
+    }
+    fresh().await;
+}

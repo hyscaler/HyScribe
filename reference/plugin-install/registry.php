@@ -7,7 +7,8 @@
 // Registry, lists the kept registry index's plugins (ids, versions and SDKs
 // alone) through plugins_api; the help, the sentences and the upload form
 // are HyScribe's, and its install button links to update.php without the
-// install-now class, so updates.js leaves it a link. In the x30none variant
+// install-now class, so updates.js leaves it a link. The index holds no
+// icons, so each card shows HyScribe's mark, which the admin serves. In the x30none variant
 // the registry cannot be used. Nothing is written.
 
 // The kept index of the tests: id, version, SDK.
@@ -68,7 +69,7 @@ add_filter(
 				'version'           => $version,
 				'author'            => '',
 				'short_description' => "Version $version, for HyScribe SDK $sdk.",
-				'icons'             => array( 'default' => '' ),
+				'icons'             => array( 'default' => admin_url( 'images/hyscribe-mark.svg' ) ),
 				'rating'            => 0,
 				'num_ratings'       => 0,
 				'active_installs'   => 0,

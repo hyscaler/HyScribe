@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The login/out block, `render_block_core_loginout()`, as a visitor sees
-//! it: logged out, so `wp_loginout()`'s link or `wp_login_form()`. Both
-//! point at `wp-login.php`, which HyScribe redirects to `/hs-login`.
+//! The login/out block, `render_block_core_loginout()`: `wp_loginout()`'s
+//! link to log in or out, or `wp_login_form()` for a visitor. All point at
+//! `wp-login.php`, which HyScribe redirects to `/hs-login`.
 
 use hyscribe_kses::esc_url;
 use hyscribe_phpser::{add_query_arg, urlencode};
@@ -10,12 +10,30 @@ use hyscribe_phpser::{add_query_arg, urlencode};
 use super::{Block, Context};
 use crate::permalinks::home_path;
 
-/// `render_block_core_loginout()` for a visitor.
+/// `render_block_core_loginout()`.
 pub(super) fn loginout(context: &Context<'_>, block: &Block<'_>) -> Vec<u8> {
     let set = |name| block.attribute(name).is_some_and(|v| !v.is_empty());
     let current = current_url(context);
     let login = context.site_url(b"/wp-login.php");
-    let (class, contents) = if set("displayLoginAsForm") {
+    let user = context.site.logged_in(context.post_id.unwrap_or_default());
+    let (class, contents) = if let Some(user) = user {
+        // wp_logout_url(), as wp_nonce_url() and esc_url() escape it.
+        let redirect = urlencode(&current);
+        let redirect = match set("redirectToCurrent") {
+            true => [b"&redirect_to=", &redirect[..]].concat(),
+            false => Vec::new(),
+        };
+        let nonce = format!("&_wpnonce={}", user.logout_nonce);
+        let url = [
+            &user.login,
+            &b"?action=logout"[..],
+            &redirect,
+            nonce.as_bytes(),
+        ]
+        .concat();
+        let href = String::from_utf8_lossy(&esc_url(&url)).into_owned();
+        ("logged-in", format!("<a href=\"{href}\">Log out</a>"))
+    } else if set("displayLoginAsForm") {
         ("logged-out has-login-form", login_form(&login, &current))
     } else {
         let redirect = if set("redirectToCurrent") {

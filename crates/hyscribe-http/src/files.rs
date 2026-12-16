@@ -109,9 +109,11 @@ impl Statics {
         // The screens' `.php` names are redirected by the page's route.
         let inner = under_folder(&folder, path).filter(|inner| !inner.ends_with(".php"))?;
         let now = now() as u64;
-        crate::uploads::serve::serve(&self.site, inner, headers, now)
-            .or_else(|| static_file(inner, headers, now))
-            .or_else(|| installed_theme_file(&self.site, inner, headers, now))
+        match crate::uploads::serve::serve(&self.site, inner, headers, now).await {
+            Some(upload) => Some(upload),
+            None => static_file(inner, headers, now)
+                .or_else(|| installed_theme_file(&self.site, inner, headers, now)),
+        }
     }
 }
 

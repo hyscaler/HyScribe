@@ -3,11 +3,13 @@
 //! The embedded themes' and `wp-includes` files, with the
 //! `Last-Modified` they have in the pinned release, an `ETag` from their
 //! SHA-256, and conditional requests answered as Apache answers them; and
-//! the files of an installed theme's package, from its `public/`.
+//! the files of an installed theme's or an active plugin's package, from
+//! its `public/`.
 //! HyScribe's own files under `/hs-admin/` (ADR 0008) have an `ETag` only.
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -27,6 +29,7 @@ use crate::uploads::stays;
 use crate::{Site, home_path, now, under_folder};
 
 const THEMES: &str = "wp-content/themes/";
+const PLUGINS: &str = "wp-content/plugins/";
 
 /// How long the site's folder, as the database gave it last, answers where
 /// the static files are, before the next request asks again.
@@ -94,8 +97,8 @@ impl Statics {
     }
 
     /// The file a request asks for, if it is a GET or HEAD for one: an
-    /// upload, an embedded file or an installed theme's, as the page's
-    /// route would send it.
+    /// upload, an embedded file, an installed theme's or an active
+    /// plugin's, as the page's route would send it.
     async fn answer(&self, method: &Method, path: &str, headers: &HeaderMap) -> Option<Response> {
         let candidate = ["/wp-includes/", "/wp-content/", "/hs-admin/"]
             .iter()
@@ -109,11 +112,17 @@ impl Statics {
         // The screens' `.php` names are redirected by the page's route.
         let inner = under_folder(&folder, path).filter(|inner| !inner.ends_with(".php"))?;
         let now = now() as u64;
-        match crate::uploads::serve::serve(&self.site, inner, headers, now).await {
-            Some(upload) => Some(upload),
-            None => static_file(inner, headers, now)
-                .or_else(|| installed_theme_file(&self.site, inner, headers, now)),
+        if let Some(upload) = crate::uploads::serve::serve(&self.site, inner, headers, now).await {
+            return Some(upload);
         }
+        let file = static_file(inner, headers, now)
+            .or_else(|| installed_theme_file(&self.site, inner, headers, now));
+        if file.is_some() || !inner.trim_start_matches('/').starts_with(PLUGINS) {
+            return file;
+        }
+        // Asked anew: the site here is the one the service started with.
+        let active = self.site.db.option("active_plugins").await.ok().flatten();
+        installed_plugin_file(&self.site, active.as_deref(), inner, headers, now)
     }
 }
 
@@ -153,10 +162,7 @@ const TYPES: [(&str, &str); 16] = [
 ];
 
 /// `/wp-content/themes/<slug>/<file>` of a theme installed as a package,
-/// from its `public/`, as the web server serves a theme's static files,
-/// with `Last-Modified` and an `ETag` from its size and time: a path that
-/// is not a plain file inside `public/` (`..`, a hidden name, a link
-/// leading out) and PHP source are not found.
+/// from its `public/`.
 pub(crate) fn installed_theme_file(
     site: &Site,
     path: &str,
@@ -169,6 +175,46 @@ pub(crate) fn installed_theme_file(
         .unwrap_or(path)
         .strip_prefix(THEMES)?;
     let (slug, file) = path.split_once('/')?;
+    if !stays(slug) {
+        return None;
+    }
+    package_file(&themes.join(slug), file, headers, now)
+}
+
+/// `/wp-content/plugins/<id>/<file>` of a plugin installed as a package,
+/// from its `public/`, while it is approved and `active`, the stored
+/// `active_plugins`, names the file it replaces. A renamed plugin is served
+/// under its own id, and a disabled one still, as the web server sends a
+/// plugin's files whatever its state.
+pub(crate) fn installed_plugin_file(
+    site: &Site,
+    active: Option<&[u8]>,
+    path: &str,
+    headers: &HeaderMap,
+    now: u64,
+) -> Option<Response> {
+    let plugins = site.extensions.as_ref()?.plugins();
+    let path = path
+        .strip_prefix('/')
+        .unwrap_or(path)
+        .strip_prefix(PLUGINS)?;
+    let (id, file) = path.split_once('/')?;
+    let listed = hyscribe_admin::plugins::option_array(active).unwrap_or_default();
+    let installed = hyscribe_ext::installed::list(plugins)
+        .into_iter()
+        .find(|installed| installed.manifest.id == id && installed.approved)?;
+    let replaces = installed.manifest.replaces?;
+    if !crate::extensions::files(&listed).contains(&replaces) {
+        return None;
+    }
+    package_file(&installed.folder, file, headers, now)
+}
+
+/// `file` of the `public/` of an installed `package`, as the web server
+/// sends static files, with `Last-Modified` and an `ETag` from its size and
+/// time. A path that is not a plain file inside `public/` (`..`, a hidden
+/// name, a link leading out) and PHP source are not found.
+fn package_file(package: &Path, file: &str, headers: &HeaderMap, now: u64) -> Option<Response> {
     // Apache decodes the path, a `+` staying a `+`.
     let decoded = String::from_utf8(urldecode(file.replace('+', "%2B").as_bytes())).ok()?;
     let name = decoded.rsplit('/').next().unwrap_or_default();
@@ -177,10 +223,10 @@ pub(crate) fn installed_theme_file(
         .map_or("", |(_, e)| e)
         .to_ascii_lowercase();
     let php = extension.starts_with("php") || extension == "phtml" || extension == "phar";
-    if php || !stays(slug) || !decoded.split('/').all(stays) {
+    if php || !decoded.split('/').all(stays) {
         return None;
     }
-    let public = themes.join(slug).join("public").canonicalize().ok()?;
+    let public = package.join("public").canonicalize().ok()?;
     let file = public.join(&decoded).canonicalize().ok()?;
     let meta = std::fs::metadata(&file)
         .ok()

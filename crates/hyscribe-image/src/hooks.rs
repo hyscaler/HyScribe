@@ -87,6 +87,13 @@ pub trait Hooks: Sync {
         let args: [&dyn std::any::Any; 2] = [&attachment, &context.to_string()];
         apply_filters("wp_generate_attachment_metadata", meta, &args)
     }
+
+    /// `wp_edited_image_metadata`: the metadata of the image an edit made,
+    /// its attachment and the attachment it was made from.
+    fn wp_edited_image_metadata(&self, meta: Value, attachment: u64, original: u64) -> Value {
+        let args: [&dyn std::any::Any; 2] = [&attachment, &original];
+        apply_filters("wp_edited_image_metadata", meta, &args)
+    }
 }
 
 /// Nothing attached.

@@ -16,6 +16,7 @@ fn returns_each_value_unchanged_with_nothing_attached() {
         NoHooks.wp_generate_attachment_metadata(meta.clone(), 1, "create"),
         meta
     );
+    assert_eq!(NoHooks.wp_edited_image_metadata(meta.clone(), 2, 1), meta);
     assert_eq!(
         NoHooks.intermediate_image_sizes_advanced(Vec::new(), &meta, 1),
         [] as [SubSize; 0]
@@ -37,6 +38,7 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
         ("jpeg_quality", Value::Int(80)),
         ("image_make_intermediate_size", text("b.jpg")),
         ("wp_generate_attachment_metadata", Value::Int(5)),
+        ("wp_edited_image_metadata", Value::Int(6)),
     ];
     let (got, fired) = recorded(&answers, || {
         (
@@ -44,9 +46,13 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
             NoHooks.jpeg_quality(56, "image_resize"),
             NoHooks.image_make_intermediate_size("a.jpg".into()),
             NoHooks.wp_generate_attachment_metadata(Value::Int(4), 7, "create"),
+            NoHooks.wp_edited_image_metadata(Value::Int(4), 8, 7),
         )
     });
-    assert_eq!(got, (70, 80, "b.jpg".to_string(), Value::Int(5)));
+    assert_eq!(
+        got,
+        (70, 80, "b.jpg".to_string(), Value::Int(5), Value::Int(6))
+    );
     let size = Value::Array(vec![
         (Key::String(b"width".to_vec()), Value::Int(1)),
         (Key::String(b"height".to_vec()), Value::Int(2)),
@@ -64,6 +70,11 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
             "wp_generate_attachment_metadata",
             Value::Int(4),
             vec![Value::Int(7), text("create")],
+        ),
+        fire(
+            "wp_edited_image_metadata",
+            Value::Int(4),
+            vec![Value::Int(8), Value::Int(7)],
         ),
     ];
     assert_eq!(fired, expected);

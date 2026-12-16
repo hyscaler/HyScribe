@@ -218,3 +218,40 @@ fn keeps_the_size_each_operation_leaves() {
         ])
     );
 }
+
+#[test]
+fn flips_keep_their_place_among_the_other_modifiers() {
+    let flip = |horizontal, vertical| Modifier::Flip {
+        horizontal,
+        vertical,
+    };
+    // A flip changes no side, so the crop after a turn still reads the turned size.
+    assert_eq!(
+        resolve(
+            &[
+                flip(true, false),
+                Modifier::Rotate { angle: 90.0 },
+                flip(false, true),
+                crop(0.0, 0.0, 50.0, 50.0),
+            ],
+            (100, 200),
+        ),
+        Ok(vec![
+            Operation::Flip {
+                horizontal: true,
+                vertical: false,
+            },
+            Operation::Rotate { quarters: 1 },
+            Operation::Flip {
+                horizontal: false,
+                vertical: true,
+            },
+            Operation::Crop {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 50,
+            },
+        ])
+    );
+}

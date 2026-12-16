@@ -59,7 +59,7 @@ fn made(name: &str) -> Option<Vec<u8>> {
 }
 
 /// A file of the corpus, or one `golden.sh` makes.
-fn source(name: &str) -> Vec<u8> {
+pub(super) fn source(name: &str) -> Vec<u8> {
     let corpus = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../hyscribe-image/tests/corpus/"
@@ -68,7 +68,7 @@ fn source(name: &str) -> Vec<u8> {
 }
 
 /// The type curl gives a form's file by its name.
-fn curl_type(name: &str) -> &'static str {
+pub(super) fn curl_type(name: &str) -> &'static str {
     let ext = name
         .rsplit_once('.')
         .map_or("", |(_, ext)| ext)
@@ -84,7 +84,7 @@ fn curl_type(name: &str) -> &'static str {
 }
 
 /// A multipart form of `fields` with the file `name` of `kind` as `part`.
-fn multipart(
+pub(super) fn multipart(
     (part, kind): (&str, &str),
     name: &[u8],
     bytes: &[u8],
@@ -109,7 +109,7 @@ fn multipart(
 /// and `media-form` nonces; and the nonces a response may carry: those two
 /// and the next tick's, which a response embeds once that tick begins
 /// while the ones sent still verify.
-async fn logged_in(site: &Arc<Site>, login: &str, user: u64) -> Login {
+pub(super) async fn logged_in(site: &Arc<Site>, login: &str, user: u64) -> Login {
     let request = axum::http::Request::builder()
         .method("POST")
         .uri("/hs-login")
@@ -232,7 +232,7 @@ fn hs_paths(php: &str) -> String {
 }
 
 /// The files under `dir`, by their path within it, sorted.
-fn files(dir: &Path) -> Vec<String> {
+pub(super) fn files(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -252,7 +252,7 @@ fn files(dir: &Path) -> Vec<String> {
 
 /// `wordpress_saves` as the golden was recorded over: [`fresh`], and
 /// `reference/upload-routes/state.sql`.
-async fn reset() {
+pub(super) async fn reset() {
     fresh().await;
     run(include_str!(
         "../../../../../reference/upload-routes/state.sql"
@@ -261,7 +261,7 @@ async fn reset() {
 }
 
 /// A logged in user's cookies, nonces, and the nonces a response may carry.
-type Login = (String, (String, String), Vec<String>);
+pub(super) type Login = (String, (String, String), Vec<String>);
 
 /// The request a line of `cases.list` makes, by `login` or a visitor.
 fn request(line: &str, login: Option<&Login>) -> axum::http::Request<Body> {
@@ -370,7 +370,7 @@ fn cases() -> Vec<&'static str> {
 }
 
 /// The users of the golden logged in, by who they are.
-async fn logins(site: &Arc<Site>) -> Vec<(&'static str, Login)> {
+pub(super) async fn logins(site: &Arc<Site>) -> Vec<(&'static str, Login)> {
     let mut logins = Vec::new();
     for (who, login, id) in WHO.iter().skip(1) {
         logins.push((*who, logged_in(site, login, *id).await));
@@ -379,7 +379,7 @@ async fn logins(site: &Arc<Site>) -> Vec<(&'static str, Login)> {
 }
 
 /// Empties the uploads folder.
-fn emptied(uploads: &Path) {
+pub(super) fn emptied(uploads: &Path) {
     for entry in std::fs::read_dir(uploads).unwrap() {
         std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
     }
@@ -520,10 +520,28 @@ async fn upload_plans_are_never_acted() {
     fresh().await;
     let dir = tempfile::tempdir().unwrap();
     let site = saves_site(dir.path()).await;
-    let upload = planned(&site, "POST", "/?rest_route=/wp/v2/media", "{}").await;
+    let mut upload = planned(&site, "POST", "/?rest_route=/wp/v2/media", "{}").await;
     let ctx = crate::rest::writes::context(&site, &upload.plan, now());
     let writer = site.writer.as_ref().unwrap();
     let outbox = crate::mail::Outbox::new(std::sync::Arc::clone(&site.mailer));
+    let outcome = crate::rest::writes::act(writer.begin().await, &upload.plan, &ctx, &outbox).await;
+    assert!(matches!(outcome, Err(hyscribe_write::Error::Unported(_))));
+    // Nor is an edit's, whose file is written first.
+    let edit = hyscribe_rest::Edit {
+        id: 1,
+        modifiers: Vec::new(),
+        title: None,
+        caption: None,
+        description: None,
+        alt_text: None,
+        post: None,
+        file: String::new(),
+        original: Default::default(),
+        alt: Vec::new(),
+        meta: hyscribe_phpser::Value::Null,
+        root: 0,
+    };
+    upload.plan.write = hyscribe_rest::Write::Edit(Box::new(edit));
     let outcome = crate::rest::writes::act(writer.begin().await, &upload.plan, &ctx, &outbox).await;
     assert!(matches!(outcome, Err(hyscribe_write::Error::Unported(_))));
 }
@@ -573,7 +591,7 @@ impl crate::uploads::UploadHooks for Locks {
 }
 
 /// `sql` run on `wordpress_saves`.
-async fn run(sql: &str) {
+pub(super) async fn run(sql: &str) {
     let db = super::writes::saves();
     let ran = hyscribe_testkit::writes::run_sql(&db, sql.to_string());
     ran.await.unwrap();

@@ -49,45 +49,6 @@ fn crops_within_the_image() {
 }
 
 #[test]
-fn crops_exact_rectangles_only() {
-    let image = grey(3, 3, &[1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    assert_eq!(image.crop_exact(1, 1, 2, 2), Ok(grey(2, 2, &[5, 6, 8, 9])));
-    assert_eq!(image.crop_exact(0, 0, 3, 3), Ok(image.clone()));
-    // Past an edge, or without pixels, is refused where crop() clamps.
-    assert_eq!(image.crop_exact(2, 0, 5, 1), Err(Error::OutOfBounds));
-    assert_eq!(image.crop_exact(4, 4, 1, 1), Err(Error::OutOfBounds));
-    assert_eq!(image.crop_exact(0, 0, 0, 2), Err(Error::OutOfBounds));
-    assert_eq!(image.crop_exact(0, 0, 2, 0), Err(Error::OutOfBounds));
-    // A rectangle ending on the last pixel is still wholly within.
-    assert_eq!(image.crop_exact(1, 1, 2, 2), Ok(grey(2, 2, &[5, 6, 8, 9])));
-}
-
-#[test]
-fn turns_only_quarter_angles() {
-    let image = grey(3, 2, &[1, 2, 3, 4, 5, 6]);
-    // A positive angle turns clockwise, as the route's does.
-    assert_eq!(image.rotate_cw(0.0), Ok(image.clone()));
-    assert_eq!(image.rotate_cw(360.0), Ok(image.clone()));
-    assert_eq!(image.rotate_cw(-360.0), Ok(image.clone()));
-    assert_eq!(image.rotate_cw(90.0), Ok(image.rotate(1)));
-    assert_eq!(image.rotate_cw(450.0), Ok(image.rotate(1)));
-    assert_eq!(image.rotate_cw(180.0), Ok(image.rotate(2)));
-    assert_eq!(image.rotate_cw(270.0), Ok(image.rotate(3)));
-    assert_eq!(image.rotate_cw(-90.0), Ok(image.rotate(3)));
-    // Any other angle, or no angle at all, is refused.
-    for angle in [
-        45.0,
-        90.5,
-        -45.0,
-        f64::NAN,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-    ] {
-        assert_eq!(image.rotate_cw(angle), Err(Error::OutOfBounds), "{angle}");
-    }
-}
-
-#[test]
 fn samples_the_pixel_under_each_centre() {
     let image = grey(4, 1, &[10, 20, 30, 40]);
     assert_eq!(image.sample(2, 1), grey(2, 1, &[20, 40]));

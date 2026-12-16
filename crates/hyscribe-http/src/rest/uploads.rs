@@ -11,7 +11,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::Response;
 use hyscribe_phpser::is_empty_string;
-use hyscribe_rest::{Outcome, Pending, Request, Upload};
+use hyscribe_rest::{Edit, Outcome, Pending, Request, Upload};
 use hyscribe_write::Error;
 use tokio::runtime::Handle;
 
@@ -133,6 +133,56 @@ pub(super) fn answer(
         Ok(Err(Refused::Failed(err))) => return crate::html(crate::database_error(site, &err)),
         Ok(Err(_)) | Err(None) => Err(Error::Unported("an upload")),
     };
+    attached(site, writer, request, pending, outcome, asker)
+}
+
+/// The answer to the edit `pending` plans, `edit` its fields, refused
+/// without a writer: the image edited and written, then the attachment
+/// made of it.
+pub(super) fn edit_answer(
+    site: &Site,
+    request: &Request,
+    (pending, edit): (Pending, &Edit),
+    asker: Asker,
+) -> Response {
+    let Some(writer) = &site.writer else {
+        return sent(read_only());
+    };
+    let Some(uploads) = &site.uploads else {
+        return sent(hyscribe_rest::Served::not_ported());
+    };
+    let now = asker.2;
+    let who = Who {
+        unfiltered_html: pending.plan.unfiltered_html,
+        unfiltered_upload: false,
+    };
+    let time = upload_time(site, None, now);
+    let ctx = context(site, &pending.plan, now);
+    let done = uploads.edited(site, edit, (&time, who));
+    let done =
+        done.and_then(|prepared| uploads.completed_edit(site, writer, &ctx, (&prepared, edit)));
+    let outcome = match done {
+        Ok(id) => Ok(Outcome::Written(id)),
+        Err(Refused::Error(code, message, status)) => {
+            Ok(Outcome::Failed(code, message.into(), status))
+        }
+        Err(Refused::Invalid(last_error)) => Ok(Outcome::InvalidText(last_error)),
+        Err(Refused::Failed(err)) => return crate::html(crate::database_error(site, &err)),
+        Err(_) => Err(Error::Unported("an image edit")),
+    };
+    attached(site, writer, request, pending, outcome, asker)
+}
+
+/// The answer to a write that came to `outcome`, its new attachment named
+/// in `X-WP-Upload-Attachment-ID` so a client can resume its sizes.
+fn attached(
+    site: &Site,
+    writer: &hyscribe_db::Writer,
+    request: &Request,
+    pending: Pending,
+    outcome: Result<Outcome, Error>,
+    asker: Asker,
+) -> Response {
     let id = match &outcome {
         Ok(Outcome::Written(id)) => Some(*id),
         _ => None,

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod codec;
+pub mod edit;
 pub mod editor;
 pub mod fileinfo;
 pub mod getid3;

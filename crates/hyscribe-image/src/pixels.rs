@@ -195,25 +195,6 @@ impl Pixels {
         }
     }
 
-    /// `cropImage( $width, $height, $x, $y )` for the rectangle as it
-    /// is: `crop()`'s pixels, an error for a rectangle without pixels or
-    /// outside the image, which `crop()` only keeps within its edges.
-    pub fn crop_exact(&self, x: u32, y: u32, width: u32, height: u32) -> Result<Pixels, Error> {
-        let within = |from: u32, span: u32, size: u32| {
-            span >= 1 && u64::from(from) + u64::from(span) <= u64::from(size)
-        };
-        if !within(x, width, self.width) || !within(y, height, self.height) {
-            return Err(Error::OutOfBounds);
-        }
-        Ok(self.crop(x, y, width, height))
-    }
-
-    /// The image turned clockwise by `angle` degrees: `rotate()` for an
-    /// angle of `quarter_turns` degrees, any other an error.
-    pub fn rotate_cw(&self, angle: f64) -> Result<Pixels, Error> {
-        Ok(self.rotate(quarter_turns(angle)?))
-    }
-
     /// `flipImage()`: upside down.
     pub fn flip(&self) -> Pixels {
         self.moved(self.width, self.height, |x, y| (x, self.height - 1 - y))

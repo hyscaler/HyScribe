@@ -447,7 +447,7 @@ pub(crate) fn fields(
 
 /// `wp_get_edit_root_attachment_id()` (7.2): the attachment the chain of
 /// edits ending at `id` started from, or 0.
-fn edit_root(context: &Context, id: u64) -> u64 {
+pub(crate) fn edit_root(context: &Context, id: u64) -> u64 {
     let stored = context.site.post_meta(id, "_wp_attachment_edit_root_id");
     let root = stored.map_or(0, |stored| Value::String(stored).to_int());
     // A record of the attachment as its own root is broken, not a chain.

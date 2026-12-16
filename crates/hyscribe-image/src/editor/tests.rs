@@ -108,34 +108,14 @@ fn samples_first_only_below_a_ninth_of_the_area() {
 }
 
 #[test]
-fn applies_the_route_crop_and_turn() {
+fn trims_without_resizing() {
     let png = corpus("rgb.png");
     let mut editor = Editor::load(&png, "rgb.png", &Limits::default(), &NoHooks).unwrap();
     // 1 2 3 4
     // 5 6 7 8
-    let image = Pixels {
-        width: 4,
-        height: 2,
-        channels: 1,
-        data: (1..=8).collect(),
-    };
-    editor.image = image.clone();
-    // The route's crop: cropImage() alone, no destination size.
-    assert_eq!(editor.crop_exact(1, 0, 3, 2), Ok(()));
+    editor.image = grey(4, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    editor.trim(1, 0, 3, 2);
     assert_eq!(editor.image, grey(3, 2, &[2, 3, 4, 6, 7, 8]));
-    // Outside the image, or without pixels, is refused and the image
-    // stays as it was.
-    assert_eq!(editor.crop_exact(2, 0, 3, 2), Err(Error::OutOfBounds));
-    assert_eq!(editor.crop_exact(0, 0, 3, 0), Err(Error::OutOfBounds));
-    assert_eq!(editor.image, grey(3, 2, &[2, 3, 4, 6, 7, 8]));
-    // A positive angle turns clockwise, as the route means it.
-    assert_eq!(editor.rotate_cw(90.0), Ok(()));
-    assert_eq!(editor.size(), (2, 3));
-    assert_eq!(editor.image, grey(2, 3, &[6, 2, 7, 3, 8, 4]));
-    assert_eq!(editor.rotate_cw(45.0), Err(Error::OutOfBounds));
-    // An angle of none turns nothing and changes no side.
-    assert_eq!(editor.rotate_cw(0.0), Ok(()));
-    assert_eq!(editor.size(), (2, 3));
 }
 
 /// A grey image, every pixel another.

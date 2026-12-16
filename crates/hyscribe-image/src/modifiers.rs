@@ -3,15 +3,22 @@
 //! The edit route's modifiers (ADR 0015): the list of rotates and crops
 //! that `POST /wp/v2/media/<id>/edit` gets, with the image's size, gives
 //! the operations in pixels, in the order `edit_media_item()` applies
-//! them. Flip asks for no pixels and stays the route's own.
+//! them.
 
 use crate::codec::Error;
 use crate::pixels::quarter_turns;
 
-/// One modifier of the route's `modifiers` parameter, the kinds whose
-/// arguments are an angle and percentages of the image's size.
+/// One modifier of the route's `modifiers` parameter: a flip, or an angle
+/// or percentages of the image's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Modifier {
+    /// `type: flip`, each direction as the request gives it.
+    Flip {
+        /// `args.flip.horizontal`.
+        horizontal: bool,
+        /// `args.flip.vertical`.
+        vertical: bool,
+    },
     /// `type: rotate`, degrees clockwise.
     Rotate {
         /// `args.angle`.
@@ -34,6 +41,14 @@ pub enum Modifier {
 /// A modifier answered in pixels, what the editor is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
+    /// `flip( $vertical, $horizontal )`: the route hands the editor its
+    /// `vertical` flag as the one that turns the image upside down.
+    Flip {
+        /// Left to right.
+        horizontal: bool,
+        /// Upside down.
+        vertical: bool,
+    },
     /// `rotate()`: clockwise quarter turns, none of 0.
     Rotate {
         /// The quarters, 1, 2 or 3.
@@ -95,6 +110,13 @@ pub fn resolve(modifiers: &[Modifier], size: (u32, u32)) -> Result<Vec<Operation
     let mut operations = Vec::new();
     for modifier in modifiers {
         match *modifier {
+            Modifier::Flip {
+                horizontal,
+                vertical,
+            } => operations.push(Operation::Flip {
+                horizontal,
+                vertical,
+            }),
             Modifier::Rotate { angle } => {
                 let quarters = quarter_turns(angle)?;
                 if quarters != 0 {

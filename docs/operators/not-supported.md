@@ -85,7 +85,7 @@ Every other action answers 501 once its permission and nonce checks pass, for ex
 
 Ported writes: posts and pages (with the block editor's saves and autosaves), templates and template parts, global styles, navigation menus, synced patterns, categories and tags, settings, comments and users. Reads are ported for most core routes. These answer 501:
 
-- **Routes:** fonts, plugins, block and pattern directories, application passwords, site health, abilities, icons, media post processing and editing, template and global styles revisions, widget types' encode and render
+- **Routes:** fonts, plugins, block and pattern directories, application passwords, site health, abilities, icons, media post processing, template and global styles revisions, widget types' encode and render
 - **Batch requests:** a batch with any request HyScribe does not port, or one to the sidebars or widgets while they would be stored
 - **oEmbed:** the proxy for any URL but this site's own posts (it would fetch), and an answer PHP cached; the provider for a pretty permalink URL other than `?p=`, `?page_id=` or `?attachment_id=`, for an attachment, or for a post with a featured image
 - **Sidebars and widgets:** while `retrieve_widgets()` would store the sidebars' widgets, as on a fresh install whose widgets came from a classic theme (PHP stores them on the first read; open the Widgets screen in PHP WordPress once), the edit context of any widget but the block widget, and every write

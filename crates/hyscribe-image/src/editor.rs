@@ -31,7 +31,7 @@ pub struct Saved {
 
 /// An image being edited.
 pub struct Editor<'a> {
-    image: Pixels,
+    pub(crate) image: Pixels,
     kept: Kept,
     /// The file's path within the uploads folder.
     file: String,
@@ -123,19 +123,9 @@ impl<'a> Editor<'a> {
 
     /// `crop( $src_x, $src_y, $src_w, $src_h )` as the edit route calls
     /// it, with no destination size: `cropImage()` alone, none of
-    /// `crop()`'s resize, and an error for a rectangle outside the image.
-    pub fn crop_exact(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<(), Error> {
-        self.image = self.image.crop_exact(x, y, width, height)?;
-        Ok(())
-    }
-
-    /// `rotate()` as the edit route calls it: it gives the editor the
-    /// angle's opposite and the Imagick editor turns that into a
-    /// clockwise `360 - $angle`, so a positive angle turns the image
-    /// clockwise. Only quarter turns turn; any other angle is an error.
-    pub fn rotate_cw(&mut self, angle: f64) -> Result<(), Error> {
-        self.image = self.image.rotate_cw(angle)?;
-        Ok(())
+    /// `crop()`'s resize, the rectangle kept within the image.
+    pub fn trim(&mut self, x: u32, y: u32, width: u32, height: u32) {
+        self.image = self.image.crop(x, y, width, height);
     }
 
     /// `crop( $src_x, $src_y, $src_w, $src_h, $dst_w, $dst_h )`.
@@ -204,10 +194,20 @@ impl<'a> Editor<'a> {
         format!("{dir}{stem}{suffix}.{}", ext.to_lowercase())
     }
 
+    /// The image as its type's file, at the editor's quality.
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        codec::encode(&self.image, self.mime, self.quality, &self.kept)
+    }
+
+    /// The image's MIME type.
+    pub fn mime(&self) -> &'static str {
+        self.mime
+    }
+
     /// `save( $filename )`, or `_save()` at the generated name.
     pub fn save(&self, path: Option<String>) -> Result<Saved, Error> {
         let path = path.unwrap_or_else(|| self.generate_filename(None));
-        let bytes = codec::encode(&self.image, self.mime, self.quality, &self.kept)?;
+        let bytes = self.encode()?;
         let file = self.hooks.image_make_intermediate_size(path.clone());
         let file = file.rsplit('/').next().unwrap_or_default().to_string();
         let (width, height) = self.size();

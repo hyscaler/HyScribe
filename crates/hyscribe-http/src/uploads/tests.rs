@@ -1542,3 +1542,55 @@ fn a_folder_names_itself_as_the_base_directory() {
         dir.path().to_string_lossy().as_bytes().to_vec()
     );
 }
+
+/// An edit of an image kept in a real store reads it from there and writes
+/// the edited one beside it, numbered past an earlier edit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_bucket_keeps_edited_images() {
+    hyscribe_storage::minio::with_minio(|| {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(edited_in_bucket())
+        });
+    });
+}
+
+async fn edited_in_bucket() {
+    let name = format!(
+        "edit-{}-{}",
+        std::process::id(),
+        std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()
+    );
+    let client = Arc::new(hyscribe_storage::minio::bucket(&name));
+    let mut config = bucket_config(None);
+    config.name = name;
+    let uploads = Uploads::bucket(client, &config, 1 << 20, ImageLimits::default());
+    let site = Arc::new(site_with(&[]).await.with_uploads(uploads));
+    let uploads = site.uploads.clone().unwrap();
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
+        .unwrap();
+    let edit = hyscribe_rest::Edit {
+        id: 5,
+        modifiers: vec![hyscribe_rest::Modifier::Rotate { angle: 90.0 }],
+        title: None,
+        caption: None,
+        description: None,
+        alt_text: None,
+        post: None,
+        file: handled.file.clone(),
+        original: Default::default(),
+        alt: Vec::new(),
+        meta: Value::Null,
+        root: 0,
+    };
+    let first = uploads.edited(&site, &edit, time).unwrap();
+    assert_eq!(first.handled.file, "2026/11/photo-edited.jpg");
+    let second = uploads.edited(&site, &edit, time).unwrap();
+    assert_eq!(second.handled.file, "2026/11/photo-edited-1.jpg");
+    for file in [&first.handled.file, &second.handled.file] {
+        let bytes = uploads.store.read(file, 1 << 20).unwrap();
+        let size = hyscribe_image::header::getimagesize(&bytes).unwrap();
+        assert_eq!((size.width, size.height), (480, 640));
+    }
+}

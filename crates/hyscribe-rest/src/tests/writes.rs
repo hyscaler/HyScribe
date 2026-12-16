@@ -2329,3 +2329,272 @@ fn cors_methods_are_the_responses_or_the_default() {
     );
     assert_eq!(cors_methods(&own("bad:method")), default);
 }
+
+/// The site of `reference/rest/media.sql` as the administrator sees it,
+/// with `meta` and `posts` changed.
+fn media_changed(meta: Vec<(u64, &'static str, &'static [u8])>, posts: Vec<Post>) -> Changed {
+    Changed {
+        oracle: media("administrator"),
+        meta,
+        posts,
+        ..changed(Vec::new(), Vec::new())
+    }
+}
+
+/// The administrator's edit of attachment `id` with `body`, whose `src` is
+/// the file of 9131 unless it has one: its plan, status and answer.
+fn edit_of(site: &Changed, id: u64, body: &str) -> (Option<Edit>, u16, String) {
+    let src = r#""src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/sunset.jpg""#;
+    let body = match body.contains(r#""src""#) {
+        true => format!("{{{body}}}"),
+        false if body.is_empty() => format!("{{{src}}}"),
+        false => format!("{{{src},{body}}}"),
+    };
+    let target = format!("/wp/v2/media/{id}/edit");
+    let (plan, status, text) = comes_to(site, "administrator", "POST", &target, &body);
+    let edit = plan.map(|write| match write {
+        Write::Edit(edit) => *edit,
+        other => panic!("{other:?}"),
+    });
+    (edit, status, text)
+}
+
+/// An edit's modifiers are planned in the order they are given, with the
+/// fields it sets and what it reads of the attachment it is made from; the
+/// older fields are not read beside them.
+#[test]
+fn an_edit_plans_its_modifiers_in_order() {
+    let site = media_changed(Vec::new(), Vec::new());
+    let body = r#""modifiers":[{"type":"crop","args":{"left":10,"top":20,"width":50.5,"height":40}},{"type":"flip","args":{"flip":{"horizontal":true,"vertical":false}}},{"type":"rotate","args":{"angle":-90}},{"type":"flip","args":{"flip":{"horizontal":false,"vertical":true}}}],"title":"T","caption":{"raw":"C"},"description":"D","alt_text":"A","post":7,"rotation":90,"x":1,"y":2,"width":3,"height":4,"flip":{"horizontal":true}"#;
+    let (edit, status, text) = edit_of(&site, 9131, body);
+    let edit = edit.unwrap_or_else(|| panic!("{status} {text}"));
+    let flip = |horizontal, vertical| Modifier::Flip {
+        horizontal,
+        vertical,
+    };
+    let crop = Modifier::Crop {
+        left: 10.0,
+        top: 20.0,
+        width: 50.5,
+        height: 40.0,
+    };
+    let turn = Modifier::Rotate { angle: -90.0 };
+    assert_eq!(
+        edit.modifiers,
+        [crop, flip(true, false), turn, flip(false, true)]
+    );
+    let some = |text: &str| Some(text.as_bytes().to_vec());
+    assert_eq!(
+        (&edit.title, &edit.caption, &edit.description),
+        (&some("T"), &some("C"), &some("D"))
+    );
+    assert_eq!((&edit.alt_text, edit.post), (&some("A"), Some(7)));
+    // What the edit reads of the attachment: its file, post, alt text,
+    // metadata and edit root.
+    assert_eq!(
+        (edit.id, edit.file.as_str(), edit.root),
+        (9131, "2026/10/sunset.jpg", 0)
+    );
+    assert_eq!((edit.original.id, edit.alt), (9131, b"The sun".to_vec()));
+    assert_eq!(
+        edit.meta.get_str("file").map(Value::to_php_string),
+        Some(b"2026/10/sunset.jpg".to_vec())
+    );
+    // Only the modifiers, and none of the fields: nothing is set.
+    let modifiers = r#""modifiers":[{"type":"rotate","args":{"angle":90}}]"#;
+    let (edit, _, _) = edit_of(&site, 9131, modifiers);
+    let edit = edit.unwrap();
+    assert_eq!(edit.modifiers, [Modifier::Rotate { angle: 90.0 }]);
+    assert_eq!(
+        (
+            edit.title,
+            edit.caption,
+            edit.description,
+            edit.alt_text,
+            edit.post
+        ),
+        (None, None, None, None, None)
+    );
+    // A chain of edits names the root of the attachment edited.
+    let rooted = media_changed(
+        vec![(9131, "_wp_attachment_edit_root_id", b"9133")],
+        Vec::new(),
+    );
+    let (edit, _, _) = edit_of(&rooted, 9131, modifiers);
+    assert_eq!(edit.unwrap().root, 9133);
+}
+
+/// The older fields give modifiers in PHP's order, `flip` first and `rotation`
+/// next; the `flip` is not validated and its flags are cast as `(bool)`,
+/// so a string `"false"` is on and an empty one is off, and a flip whose
+/// flags are null or missing is none.
+#[test]
+fn an_edit_plans_its_older_fields() {
+    let site = media_changed(Vec::new(), Vec::new());
+    let flip = |horizontal, vertical| {
+        vec![Modifier::Flip {
+            horizontal,
+            vertical,
+        }]
+    };
+    let crop = Modifier::Crop {
+        left: 10.0,
+        top: 20.0,
+        width: 50.0,
+        height: 40.0,
+    };
+    let turn = Modifier::Rotate { angle: 90.0 };
+    let plans = |body: &str| edit_of(&site, 9131, body).0.map(|edit| edit.modifiers);
+    let all = r#""x":10,"y":20,"width":50,"height":40,"rotation":90,"flip":{"vertical":true}"#;
+    let mut expected = flip(false, true);
+    expected.extend([turn.clone(), crop.clone()]);
+    assert_eq!(plans(all), Some(expected));
+    assert_eq!(plans(r#""rotation":90"#), Some(vec![turn]));
+    assert_eq!(
+        plans(r#""x":10,"y":20,"width":50,"height":40"#),
+        Some(vec![crop])
+    );
+    // A crop of three of its four fields is none.
+    for fields in [
+        r#""y":20,"width":50,"height":40"#,
+        r#""x":10,"width":50,"height":40"#,
+        r#""x":10,"y":20,"height":40"#,
+        r#""x":10,"y":20,"width":50"#,
+    ] {
+        assert_eq!(plans(fields), None, "{fields}");
+    }
+    for (flags, expected) in [
+        (r#"{"horizontal":true}"#, flip(true, false)),
+        (r#"{"vertical":1}"#, flip(false, true)),
+        (r#"{"horizontal":"false"}"#, flip(true, false)),
+        (r#"{"horizontal":"0","vertical":""}"#, flip(false, false)),
+        (r#"{"horizontal":[],"vertical":0.0}"#, flip(false, false)),
+        (r#"{"horizontal":false,"vertical":"no"}"#, flip(false, true)),
+        (r#"{"horizontal":null,"vertical":"x"}"#, flip(false, true)),
+    ] {
+        let body = format!(r#""flip":{flags}"#);
+        assert_eq!(plans(&body), Some(expected), "{flags}");
+    }
+    // Neither flag set, a flip that is not a map, or no flip: no modifier.
+    for flip in [
+        r#"{"horizontal":null}"#,
+        r#"{"other":true}"#,
+        r#""horizontal""#,
+        "[]",
+        "5",
+    ] {
+        let (edit, status, text) = edit_of(&site, 9131, &format!(r#""flip":{flip}"#));
+        assert!(edit.is_none() && status == 400, "{flip}: {text}");
+        assert!(text.contains("rest_image_not_edited"), "{flip}: {text}");
+    }
+    let (_, status, text) = edit_of(&site, 9131, "");
+    assert_eq!(status, 400);
+    assert!(text.contains("The image was not edited."), "{text}");
+}
+
+/// An edit is refused as `edit_media_item()` refuses it: a file that is not
+/// the attachment's, one that is no image, a type the editor does not take,
+/// and a modifier the schema does not know.
+#[test]
+fn an_edit_is_refused_as_php_refuses_it() {
+    let site = media_changed(Vec::new(), Vec::new());
+    let turn = r#""modifiers":[{"type":"rotate","args":{"angle":90}}]"#;
+    let refused = |site: &Changed, id: u64, body: &str, status: u16, code: &str| {
+        let (edit, got, text) = edit_of(site, id, body);
+        assert!(edit.is_none() && got == status, "{body}: {got} {text}");
+        assert!(text.contains(code), "{body}: {text}");
+    };
+    let elsewhere = format!(r#""src":"http://127.0.0.1:8081/wp-content/uploads/none.jpg",{turn}"#);
+    refused(&site, 9131, &elsewhere, 404, "rest_unknown_attachment");
+    // A PDF is no image, and a post no attachment.
+    refused(&site, 9132, turn, 404, "rest_unknown_attachment");
+    refused(&site, 1, turn, 404, "rest_post_invalid_id");
+    refused(&site, 99999, turn, 404, "rest_post_invalid_id");
+    // The sizes' and the original image's files are the attachment's too.
+    let size = r#""src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/sunset-300x200.jpg","#;
+    let (edit, status, text) = edit_of(&site, 9131, &format!("{size}{turn}"));
+    assert!(edit.is_some(), "{status} {text}");
+    // A file with no name, and an attachment with no metadata.
+    let nameless = media_changed(vec![(9131, "_wp_attached_file", b"")], Vec::new());
+    refused(&nameless, 9131, turn, 404, "rest_unknown_attachment");
+    let post = site.post(9131).unwrap();
+    // 9148 has a file and no metadata.
+    refused(&site, 9148, turn, 404, "rest_unknown_attachment");
+    // An image the editor does not take.
+    let bmp = Post {
+        mime_type: "image/bmp".into(),
+        ..post
+    };
+    let other = media_changed(Vec::new(), vec![bmp]);
+    refused(&other, 9131, turn, 400, "rest_cannot_edit_file_type");
+    // The schema refuses what is not one of the three kinds, and no modifiers.
+    let blur = r#""modifiers":[{"type":"blur","args":{}}]"#;
+    refused(&site, 9131, blur, 400, "rest_invalid_param");
+    refused(&site, 9131, r#""modifiers":[]"#, 400, "rest_invalid_param");
+    refused(&site, 9131, r#""rotation":360"#, 400, "rest_invalid_param");
+    refused(
+        &site,
+        9131,
+        r#""x":101,"y":0,"width":1,"height":1"#,
+        400,
+        "rest_invalid_param",
+    );
+    // A scaled image's edit starts from its original, which the metadata names.
+    let scaled = r#""src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/big-scaled.jpg","#;
+    let (edit, status, text) = edit_of(&site, 9139, &format!("{scaled}{turn}"));
+    assert!(edit.is_some(), "{status} {text}");
+    assert_eq!(edit.unwrap().file, "2026/10/big.jpg");
+}
+
+/// Who may edit: those who may upload.
+#[test]
+fn an_edit_asks_for_upload_rights() {
+    let turn = r#"{"src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/sunset.jpg","modifiers":[{"type":"rotate","args":{"angle":90}}]}"#;
+    let ask = |who: &'static str| {
+        let site = Changed {
+            oracle: media(who),
+            ..changed(Vec::new(), Vec::new())
+        };
+        let (plan, status, text) = comes_to(&site, who, "POST", "/wp/v2/media/9131/edit", turn);
+        (plan.is_some(), status, text)
+    };
+    let (planned, _, _) = ask("administrator");
+    assert!(planned);
+    // A contributor may not upload, a visitor is not asked.
+    let (planned, status, text) = ask("contributor");
+    assert!(!planned && status == 403, "{text}");
+    assert!(text.contains("rest_cannot_edit_image"), "{text}");
+    let (planned, status, text) = ask("");
+    assert!(!planned && status == 401, "{text}");
+    assert!(text.contains("rest_cannot_edit_image"), "{text}");
+}
+
+/// An edit answers `201` with the new attachment's `Location`, in the
+/// request's own context, or the insert's refusal as the attachments
+/// controller gives it.
+#[test]
+fn an_edit_answers_with_the_new_attachment() {
+    let src = r#""src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/sunset.jpg""#;
+    let body = format!(r#"{{{src},"modifiers":[{{"type":"rotate","args":{{"angle":90}}}}]}}"#);
+    let asked = Asked::new("administrator", "POST", "/wp/v2/media/9131/edit", &body);
+    let site = media("administrator");
+    let (plan, served) = on(&site, &asked, Outcome::Written(9133));
+    assert!(plan.is_some());
+    assert_eq!(served.status, 201, "{}", text_of(&served));
+    let location = served.headers.iter().find(|(name, _)| name == "Location");
+    assert!(location.is_some_and(|(_, url)| url.ends_with("/wp/v2/media/9133")));
+    // The view context: no raw fields.
+    assert!(
+        !text_of(&served).contains(r#""raw""#),
+        "{}",
+        text_of(&served)
+    );
+    let invalid = Outcome::InvalidText("wpdb's".into());
+    let (_, served) = on(&site, &asked, invalid);
+    assert_eq!(served.status, 400);
+    assert!(text_of(&served).contains("Could not insert attachment into the database."));
+    let failed = Outcome::Failed("image_save_error", "Image Editor Save Failed".into(), 500);
+    let (_, served) = on(&site, &asked, failed);
+    assert_eq!(served.status, 500);
+    assert!(text_of(&served).contains("image_save_error"));
+}

@@ -423,7 +423,8 @@ async fn database_errors_show_no_details() {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let page = Outcome::Page(Box::new(not_found(&site, false)));
-        assert!(sitemaps::serve(&site, &query, page).await.is_err());
+        let asked = Uri::from_static("/");
+        assert!(sitemaps::serve(&site, &query, &asked, page).await.is_err());
     }
     // A trackback's post is read after the page's own queries.
     let reply = trackback::respond(&site, 1, StatusCode::OK, &Value::Array(Vec::new())).await;
@@ -2781,6 +2782,195 @@ async fn sitemaps_and_robots_follow_blog_public() {
     assert_eq!(
         request(&hidden, "GET", "/?robots=1").await.body,
         "User-agent: *\nDisallow: /wp/wp-admin/\nAllow: /wp/wp-admin/admin-ajax.php\n"
+    );
+}
+
+/// With `AUTHOR_ARCHIVES` on the index lists the users sitemap last and its
+/// file lists the authors of published posts, linked as
+/// `get_author_posts_url()` links them and with no `lastmod`; a page past
+/// the only one is a 404. Off, the users sitemap stays out, as it names
+/// logins. The oracle site's permalinks are plain, so its links carry the
+/// author's ID.
+#[tokio::test]
+async fn the_users_sitemap_follows_author_archives() {
+    let users = "<sitemap><loc>http://127.0.0.1:8081/?sitemap=users&amp;paged=1</loc></sitemap>";
+    let site = Arc::new(
+        Arc::into_inner(oracle_site().await)
+            .unwrap()
+            .with_author_archives(true),
+    );
+    let index = request(&site, "GET", "/?sitemap=index").await;
+    assert!(
+        index
+            .body
+            .trim_end()
+            .trim_end_matches("</sitemapindex>")
+            .trim_end()
+            .ends_with(users),
+        "{}",
+        index.body
+    );
+    let file = request(&site, "GET", "/?sitemap=users&paged=1").await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(
+        file.headers[header::CONTENT_TYPE],
+        "application/xml; charset=UTF-8"
+    );
+    assert!(
+        file.body
+            .contains("<loc>http://127.0.0.1:8081/?author=1</loc>"),
+        "{}",
+        file.body
+    );
+    // `WP_Sitemaps_Users` gives no lastmod.
+    assert!(!file.body.contains("<lastmod>"), "{}", file.body);
+    assert_eq!(
+        request(&site, "GET", "/?sitemap=users&paged=2")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let off = Arc::new(Arc::into_inner(site).unwrap().with_author_archives(false));
+    assert!(
+        !request(&off, "GET", "/?sitemap=index")
+            .await
+            .body
+            .contains("users")
+    );
+    assert_eq!(
+        request(&off, "GET", "/?sitemap=users&paged=1").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// The same under pretty permalinks, where the file is
+/// `wp-sitemap-users-1.xml` and the links are the author archives.
+#[tokio::test]
+async fn the_users_sitemap_links_author_archives_under_pretty_permalinks() {
+    let site = Arc::new(
+        Arc::into_inner(pretty_site("/%postname%/", None).await)
+            .unwrap()
+            .with_author_archives(true),
+    );
+    let index = request(&site, "GET", "/wp-sitemap.xml").await;
+    assert!(
+        index
+            .body
+            .trim_end()
+            .trim_end_matches("</sitemapindex>")
+            .trim_end()
+            .ends_with(
+                "<sitemap><loc>http://default-install.test/wp-sitemap-users-1.xml</loc></sitemap>"
+            ),
+        "{}",
+        index.body
+    );
+    let file = request(&site, "GET", "/wp-sitemap-users-1.xml").await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert!(
+        file.body
+            .contains("<loc>http://default-install.test/author/admin/</loc>"),
+        "{}",
+        file.body
+    );
+}
+
+/// The users file over the Theme Test Data: the authors of published posts
+/// in `WP_User_Query`'s default order, by login.
+#[tokio::test]
+async fn the_users_sitemap_orders_by_login() {
+    let mut config = fixture_config();
+    config.name = "wordpress_ttd".into();
+    let db = Db::connect(&config)
+        .await
+        .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+    let home = Some("http://127.0.0.1:8081".to_string());
+    let mut site = Site::load(db, home.clone(), home).await.unwrap();
+    Arc::make_mut(&mut site.options).insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    site.build_rewriter();
+    let site = Arc::new(site.with_author_archives(true));
+    let body = request(&site, "GET", "/wp-sitemap-users-1.xml").await.body;
+    let locs: Vec<&str> = body
+        .split("<loc>")
+        .skip(1)
+        .map(|rest| rest.split_once("</loc>").map_or(rest, |head| head.0))
+        .collect();
+    assert_eq!(
+        locs,
+        [
+            "http://127.0.0.1:8081/author/admin/",
+            "http://127.0.0.1:8081/author/themedemos/",
+            "http://127.0.0.1:8081/author/themereviewteam/",
+        ],
+        "{body}"
+    );
+}
+
+/// `/sitemap.xml` is not answered: PHP sends it with a 301 to the sitemap
+/// index's own URL, the pretty file under pretty permalinks and the plain
+/// query under plain ones, while `/wp-sitemap.xml` stays the index. A
+/// sitemap the request's own query asks for is served as asked, and query
+/// args of another name go with the redirect's target not at all.
+#[tokio::test]
+async fn sitemap_xml_redirects_to_the_index() {
+    let plain = oracle_site().await;
+    for path in ["/sitemap.xml", "/sitemap.xml?x=1"] {
+        let reply = request(&plain, "GET", path).await;
+        assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY, "{path}");
+        assert_eq!(
+            reply.headers[header::LOCATION],
+            "http://127.0.0.1:8081/?sitemap=index",
+            "{path}"
+        );
+        assert_eq!(reply.headers["x-redirect-by"], "WordPress", "{path}");
+    }
+    // The pretty file's path under plain permalinks keeps PHP's own
+    // trailing-slash redirect, as the plain golden records.
+    let file = request(&plain, "GET", "/wp-sitemap.xml").await;
+    assert_eq!(file.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        file.headers[header::LOCATION],
+        "http://127.0.0.1:8081/wp-sitemap.xml/"
+    );
+    // The query's own ask wins over the path.
+    let posts = request(
+        &plain,
+        "GET",
+        "/sitemap.xml?sitemap=posts&sitemap-subtype=post&paged=1",
+    )
+    .await;
+    assert_eq!(posts.status, StatusCode::OK);
+    assert!(posts.body.contains("<urlset"), "{}", posts.body);
+    let pretty = pretty_site("/%postname%/", None).await;
+    let reply = request(&pretty, "GET", "/sitemap.xml").await;
+    assert_eq!(reply.status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        reply.headers[header::LOCATION],
+        "http://default-install.test/wp-sitemap.xml"
+    );
+    // Where the redirect sends, the index is answered.
+    let index = request(&pretty, "GET", "/wp-sitemap.xml").await;
+    assert!(index.body.contains("<sitemapindex"), "{}", index.body);
+}
+
+/// The users provider's `has_published_posts` types: the core's public
+/// types, the attachment apart, and an extension's type registered public.
+#[test]
+fn the_users_sitemap_counts_public_post_types() {
+    let args = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    assert_eq!(
+        sitemaps::public_types(vec![]),
+        ["post".to_string(), "page".to_string()]
+    );
+    let registered = vec![
+        ("book".to_string(), args(r#"{"public":true}"#)),
+        ("note".to_string(), args(r#"{"public":false}"#)),
+        ("secret".to_string(), args(r#"{"publicly_queryable":true}"#)),
+        ("empty".to_string(), args(r#"{"public":""}"#)),
+    ];
+    assert_eq!(
+        sitemaps::public_types(registered),
+        ["post".to_string(), "page".to_string(), "book".to_string()]
     );
 }
 

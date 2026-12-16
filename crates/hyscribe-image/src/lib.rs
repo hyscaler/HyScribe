@@ -13,6 +13,7 @@ pub mod header;
 pub mod hooks;
 pub mod iptc;
 pub mod meta;
+pub mod modifiers;
 pub mod pixels;
 pub mod pool;
 pub mod subsizes;

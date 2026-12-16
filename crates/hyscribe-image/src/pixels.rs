@@ -7,6 +7,8 @@
 //! the filters work on floats in the image's own colour space, colour
 //! weighted by alpha.
 
+use crate::codec::Error;
+
 /// An image: its size, its channels (1 grey, 2 grey and alpha, 3 RGB,
 /// 4 RGBA) and its samples, row by row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +32,25 @@ struct Contribution {
 /// The triangle filter, `max( 0, 1 - |x| )`.
 fn triangle(x: f64) -> f64 {
     (1.0 - x.abs()).max(0.0)
+}
+
+/// The clockwise quarter turns of an angle in degrees, the angle held to
+/// a single turn as `rotateImage()` holds it. Only a quarter turn has an
+/// answer: Imagick turns any angle over a canvas of none, this crate
+/// only quarters, so any other angle, or no finite angle, is an error.
+pub(crate) fn quarter_turns(angle: f64) -> Result<u8, Error> {
+    let turns = angle.rem_euclid(360.0);
+    if turns == 0.0 {
+        Ok(0)
+    } else if turns == 90.0 {
+        Ok(1)
+    } else if turns == 180.0 {
+        Ok(2)
+    } else if turns == 270.0 {
+        Ok(3)
+    } else {
+        Err(Error::OutOfBounds)
+    }
 }
 
 /// The samples ImageMagick weighs about `bisect`. A wider window adds
@@ -172,6 +193,25 @@ impl Pixels {
             3 => self.moved(h, w, |x, y| (w - 1 - y, x)),
             _ => self.clone(),
         }
+    }
+
+    /// `cropImage( $width, $height, $x, $y )` for the rectangle as it
+    /// is: `crop()`'s pixels, an error for a rectangle without pixels or
+    /// outside the image, which `crop()` only keeps within its edges.
+    pub fn crop_exact(&self, x: u32, y: u32, width: u32, height: u32) -> Result<Pixels, Error> {
+        let within = |from: u32, span: u32, size: u32| {
+            span >= 1 && u64::from(from) + u64::from(span) <= u64::from(size)
+        };
+        if !within(x, width, self.width) || !within(y, height, self.height) {
+            return Err(Error::OutOfBounds);
+        }
+        Ok(self.crop(x, y, width, height))
+    }
+
+    /// The image turned clockwise by `angle` degrees: `rotate()` for an
+    /// angle of `quarter_turns` degrees, any other an error.
+    pub fn rotate_cw(&self, angle: f64) -> Result<Pixels, Error> {
+        Ok(self.rotate(quarter_turns(angle)?))
     }
 
     /// `flipImage()`: upside down.

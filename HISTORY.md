@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The image crate crops and turns for the edit route
+
+- `hyscribe-image` gains what `POST /wp/v2/media/<id>/edit` will ask the pixels for, before its route: `crop_exact` on `Pixels` and `Editor`, the rectangle `WP_Image_Editor_Imagick::cropImage()` takes with no destination size, refusing a rectangle outside the image instead of clamping it like the clamping `crop` that makes subsizes; `rotate_cw` turns the quarter turns of an angle clockwise, the sign the route's `0 - $args['angle']` into the counter-clockwise Imagick editor gives a positive angle, and refuses any angle that is not 90, 180 or 270 degrees, which Imagick would turn over a canvas of none
+- `modifiers::resolve` answers the route's list of modifiers for an image's size the way `edit_media_item()` walks it: each crop's percentages of the size the edits before it left, `round( ( $size * $percent ) / 100.0 )` with PHP's round going away from zero, a crop whose two sides are the size's own skipped with its offsets unseen, and the crops and angles PHP refuses given `codec::Error::OutOfBounds`
+- Crop and rotate move only pixels the job already holds, so the crate's per-job memory limits need no new accounting; flip asks for no pixels and stays with the route. The route itself, its schema and its goldens (`reference/uploads`, the edit cases of `reference/rest/media-writes.list`) come with the second half
+
 ## 2026-12-16: Posts of X are embedded again
 
 - `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)

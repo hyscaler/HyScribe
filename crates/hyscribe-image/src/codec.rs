@@ -79,6 +79,9 @@ pub enum Error {
     Undecodable,
     /// Its encoder fails, as on a JPEG over 65,535 pixels a side.
     Unwritable,
+    /// A crop rectangle outside the image, or an angle that is not a
+    /// quarter turn: what the edit route's crop and rotate refuse.
+    OutOfBounds,
 }
 
 /// A decoded image.

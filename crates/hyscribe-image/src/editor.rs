@@ -121,6 +121,23 @@ impl<'a> Editor<'a> {
         true
     }
 
+    /// `crop( $src_x, $src_y, $src_w, $src_h )` as the edit route calls
+    /// it, with no destination size: `cropImage()` alone, none of
+    /// `crop()`'s resize, and an error for a rectangle outside the image.
+    pub fn crop_exact(&mut self, x: u32, y: u32, width: u32, height: u32) -> Result<(), Error> {
+        self.image = self.image.crop_exact(x, y, width, height)?;
+        Ok(())
+    }
+
+    /// `rotate()` as the edit route calls it: it gives the editor the
+    /// angle's opposite and the Imagick editor turns that into a
+    /// clockwise `360 - $angle`, so a positive angle turns the image
+    /// clockwise. Only quarter turns turn; any other angle is an error.
+    pub fn rotate_cw(&mut self, angle: f64) -> Result<(), Error> {
+        self.image = self.image.rotate_cw(angle)?;
+        Ok(())
+    }
+
     /// `crop( $src_x, $src_y, $src_w, $src_h, $dst_w, $dst_h )`.
     pub fn crop(&mut self, (x, y, width, height): (u32, u32, u32, u32), target: (u32, u32)) {
         let size = self.size();

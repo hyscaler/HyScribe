@@ -1769,7 +1769,11 @@ fn export_download(admin: &Admin, query: &str) -> Option<Response> {
     let args = match get("content") {
         None | Some("all") => export::Args::of("all"),
         Some("posts") => export::Args {
-            category: id("cat").flatten(),
+            // `include` of `get_terms()` reads ids with `absint()`.
+            category: match Value::String(get("cat").unwrap_or_default().into()).to_int() {
+                0 => None,
+                n => Some(n.unsigned_abs()),
+            },
             author: author("post_author"),
             start_date: get("post_start_date"),
             end_date: get("post_end_date"),

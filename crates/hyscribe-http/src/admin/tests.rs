@@ -3829,7 +3829,9 @@ async fn export_language_matches_php() {
                 ),
             });
         }
-        hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        if !sql.is_empty() {
+            hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        }
         let (site, cookies) = logged_in(&db.name, dir.path()).await;
         let file = export_file(&site, &cookies, f[2]).await;
         let text = String::from_utf8_lossy(&file);

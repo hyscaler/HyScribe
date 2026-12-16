@@ -199,8 +199,14 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args, locale: &[u8]) -
         .end_date
         .filter(|date| truthy(date) && filtered)
         .map(|date| day(date, true));
+    // `term_exists( $id, 'category' )`: a category that does not exist
+    // filters nothing.
     let category = match args.category.filter(|id| *id != 0 && content == "post") {
         Some(id) => reads.wait(site.db.term(id, "category")),
+        None => None,
+    };
+    let relationship = match &category {
+        Some(term) => reads.wait(site.db.category_taxonomy_id(term.id)),
         None => None,
     };
     let ids = reads.wait(site.db.export_ids(
@@ -209,7 +215,7 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args, locale: &[u8]) -
         author,
         start.as_deref(),
         end.as_deref(),
-        category.as_ref().map(|term| term.id),
+        relationship,
     ));
     let ids = if matches!(content, "all" | "attachment") {
         ids

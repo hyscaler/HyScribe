@@ -97,7 +97,12 @@ async fn export_reads() {
     until.sort_unstable();
     assert_eq!(until, ids);
     let uncategorized = db.export_terms(&["category"]).await.unwrap();
-    let category = uncategorized[0].1.id;
+    let category = db
+        .category_taxonomy_id(uncategorized[0].1.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(db.category_taxonomy_id(9999).await.unwrap(), None);
     assert_eq!(
         db.export_ids(&["post"], None, None, None, None, Some(category))
             .await

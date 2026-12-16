@@ -823,11 +823,25 @@ impl Db {
         rows.iter().map(term).collect()
     }
 
-    /// `export_wp()`'s post ids: the posts of `types` that are no auto
-    /// draft, or of `status` alone, kept to `category`'s term
-    /// relationship, to `author`'s posts and to `post_date`s from `from`
-    /// on and before `to`. In no order of its own, as PHP's SELECT:
-    /// the export batches the ids in the order they come back.
+    /// `term_exists( $id, 'category' )`'s `term_taxonomy_id`: none when the
+    /// category does not exist.
+    pub async fn category_taxonomy_id(&self, id: u64) -> Result<Option<u64>, DbError> {
+        let sql = Sql::new(
+            "SELECT tt.term_taxonomy_id FROM {prefix}terms AS t \
+             INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id \
+             WHERE t.term_id = ? AND tt.taxonomy = 'category'",
+        );
+        let rows = sql.and(id).all(self).await?;
+        Ok(rows_of(&rows, "term_taxonomy_id")?.first().copied())
+    }
+
+    /// `export_wp()`'s post ids: the posts of `types` (one type, or a list
+    /// of them) that are no auto draft, or of `status` alone, kept to the
+    /// term relationship `category` (a `term_taxonomy_id`), to `author`'s
+    /// posts and to `post_date`s from `from` on and before `to`. Worded as
+    /// PHP's SELECT is, with no order of its own, so the database picks the
+    /// plan, and the order, it picks for PHP's: the export batches the ids
+    /// in the order they come back.
     pub async fn export_ids(
         &self,
         types: &[&str],
@@ -843,36 +857,44 @@ impl Db {
         let mut sql = Sql::new("SELECT ID FROM {prefix}posts");
         if category.is_some() {
             sql.push(
-                " JOIN {prefix}term_relationships tr ON tr.object_id = {prefix}posts.ID \
-                 JOIN {prefix}term_taxonomy ct ON ct.term_taxonomy_id = tr.term_taxonomy_id",
+                " INNER JOIN {prefix}term_relationships \
+                 ON ({prefix}posts.ID = {prefix}term_relationships.object_id)",
             );
         }
-        sql.push(" WHERE post_type IN (");
-        list(
-            &mut sql,
-            types.iter().map(|ty| Bind::Bytes(ty.as_bytes().to_vec())),
-        );
+        match types {
+            [only] => {
+                sql.push(" WHERE {prefix}posts.post_type = ?");
+                sql.bind(Bind::Bytes(only.as_bytes().to_vec()));
+            }
+            _ => {
+                sql.push(" WHERE {prefix}posts.post_type IN (");
+                list(
+                    &mut sql,
+                    types.iter().map(|ty| Bind::Bytes(ty.as_bytes().to_vec())),
+                );
+            }
+        }
         match status {
             Some(status) => {
-                sql.push(" AND post_status = ?");
+                sql.push(" AND {prefix}posts.post_status = ?");
                 sql.bind(Bind::Bytes(status.as_bytes().to_vec()));
             }
-            None => sql.push(" AND post_status <> 'auto-draft'"),
+            None => sql.push(" AND {prefix}posts.post_status != 'auto-draft'"),
         }
         if let Some(category) = category {
-            sql.push(" AND ct.term_id = ? AND ct.taxonomy = 'category'");
+            sql.push(" AND {prefix}term_relationships.term_taxonomy_id = ?");
             sql.bind(Bind::Int(category));
         }
         if let Some(author) = author {
-            sql.push(" AND post_author = ?");
+            sql.push(" AND {prefix}posts.post_author = ?");
             sql.bind(Bind::Int(author));
         }
         if let Some(from) = from {
-            sql.push(" AND post_date >= ?");
+            sql.push(" AND {prefix}posts.post_date >= ?");
             sql.bind(Bind::Bytes(from.as_bytes().to_vec()));
         }
         if let Some(to) = to {
-            sql.push(" AND post_date < ?");
+            sql.push(" AND {prefix}posts.post_date < ?");
             sql.bind(Bind::Bytes(to.as_bytes().to_vec()));
         }
         ids_of(&sql.all(self).await?)

@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_Sitemaps::render_sitemaps()` of WordPress 7.2, which has no
-//! stylesheets, with its posts and taxonomies
-//! providers. The users provider is left out: it lists author archives,
-//! which give away login names (docs/SECURITY_MODEL.md).
+//! stylesheets, with its posts, taxonomies and users providers. The users
+//! provider lists author archives, which give away login names
+//! (docs/SECURITY_MODEL.md), so its sitemaps are served only where
+//! AUTHOR_ARCHIVES allows author archives. A request that comes in through
+//! the `/sitemap.xml` path goes to the index's own URL with a 301, as
+//! `redirect_canonical()` sends it; an extension that answers that path
+//! itself wins first, on its rewrite rule or its `template_redirect`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use axum::http::Uri;
 use hyscribe_db::DbError;
 use hyscribe_kses::esc_url;
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_model::{OrderBy, PostQuery};
-use hyscribe_phpser::is_empty_string;
+use hyscribe_model::{OrderBy, PostQuery, UserQuery};
+use hyscribe_phpser::{Value, is_empty_string, lookup, parse_str};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting;
 use hyscribe_render::sitemap::{self, Entry};
@@ -32,13 +37,14 @@ const TAXONOMIES: [&str; 3] = ["category", "post_tag", "post_format"];
 pub(crate) async fn serve(
     site: &Arc<Site>,
     query: &HashMap<String, String>,
+    original: &Uri,
     outcome: Outcome,
 ) -> Result<Outcome, DbError> {
     match outcome {
         Outcome::Page(_) | Outcome::Feed(..) | Outcome::Favicon | Outcome::Trackback(..)
             if !redirects(&outcome) =>
         {
-            Ok(route(site, query).await?.unwrap_or(outcome))
+            Ok(route(site, query, original).await?.unwrap_or(outcome))
         }
         outcome => Ok(outcome),
     }
@@ -47,6 +53,13 @@ pub(crate) async fn serve(
 /// Whether `outcome` is a feed that redirects first.
 pub(crate) fn redirects(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Feed(_, feed) if feed.redirect.is_some())
+}
+
+/// Whether `path` is the old `/sitemap.xml` endpoint of the index, the
+/// `wp-sitemap.xml` files apart.
+pub(crate) fn endpoint(path: &str) -> bool {
+    path.rsplit_once('/')
+        .is_some_and(|(_, last)| last == "sitemap.xml")
 }
 
 /// Whether the query asks for a sitemap, `0` being none, as PHP takes it:
@@ -72,10 +85,29 @@ fn enabled(site: &Site) -> bool {
 async fn route(
     site: &Arc<Site>,
     query: &HashMap<String, String>,
+    original: &Uri,
 ) -> Result<Option<Outcome>, DbError> {
     let var = |name: &str| query.get(name).map_or("", String::as_str);
     if !asked(query) {
-        return Ok(None);
+        // `/sitemap.xml` under plain permalinks, where no path rule sets
+        // its var: PHP's canonical sitemap block sends the old endpoint to
+        // the index's own URL. Under pretty permalinks canonical itself
+        // redirected first, and an extension's rule for the path won
+        // there; a hook of one broke before this, and a `sitemap` arg
+        // of the request itself keeps the redirect off here.
+        let given = parse_str(original.query().unwrap_or_default().as_bytes());
+        return Ok(
+            if !site.permalinks().pretty()
+                && endpoint(original.path())
+                && !given
+                    .as_array()
+                    .is_some_and(|args| lookup(args, "sitemap").is_some())
+            {
+                Some(Outcome::Redirect(sitemap_url(site, "index", "", 1)))
+            } else {
+                None
+            },
+        );
     }
     let missing = || Some(Outcome::Page(Box::new(not_found(site, false))));
     // Raw, as `render_sitemaps()` tests it, then sanitized: a name that
@@ -94,6 +126,8 @@ async fn route(
     let entries = match map {
         "posts" if POST_TYPES.contains(&subtype) => posts(site, subtype, paged).await?,
         "taxonomies" if TAXONOMIES.contains(&subtype) => terms(site, subtype, paged).await?,
+        // Author archives name logins, so only where they are allowed.
+        "users" if site.author_archives => users(site, paged).await?,
         _ => Vec::new(),
     };
     Ok(if entries.is_empty() {
@@ -143,6 +177,21 @@ async fn index(site: &Site) -> Result<Vec<Vec<u8>>, DbError> {
         let pages = found.div_ceil(u64::from(MAX_URLS)).max(least);
         locs.extend((1..=pages).map(|page| sitemap_url(site, map, subtype, page).into_bytes()));
     }
+    // `WP_Sitemaps_Users` comes last, and only where author archives are
+    // allowed: with no such user PHP lists no page of it.
+    if site.author_archives {
+        let found = site
+            .db
+            .count_user_query(&UserQuery {
+                published: Some(post_types(site)),
+                ..UserQuery::default()
+            })
+            .await?;
+        locs.extend(
+            (1..=found.div_ceil(u64::from(MAX_URLS)))
+                .map(|page| sitemap_url(site, "users", "", page).into_bytes()),
+        );
+    }
     Ok(locs)
 }
 
@@ -150,8 +199,10 @@ async fn index(site: &Site) -> Result<Vec<Vec<u8>>, DbError> {
 fn sitemap_url(site: &Site, map: &str, subtype: &str, page: u64) -> String {
     site.permalinks()
         .sitemap_url(&site.home, map, subtype, page)
-        .unwrap_or_else(|| match map {
-            "index" => format!("{}/?sitemap=index", site.home),
+        .unwrap_or_else(|| match (map, subtype) {
+            ("index", _) => format!("{}/?sitemap=index", site.home),
+            // `get_sitemap_url()` adds the subtype only when it has one.
+            (_, "") => format!("{}/?sitemap={map}&paged={page}", site.home),
             _ => format!(
                 "{}/?sitemap={map}&sitemap-subtype={subtype}&paged={page}",
                 site.home
@@ -226,4 +277,57 @@ async fn terms(site: &Arc<Site>, taxonomy: &str, paged: u64) -> Result<Vec<Entry
             lastmod: None,
         })
         .collect())
+}
+
+/// `WP_Sitemaps_Users::get_url_list()`: the users with a published post of
+/// a public post type, in `WP_User_Query`'s default order by login, linked
+/// as `get_author_posts_url()` links them, with no lastmod, which PHP
+/// leaves out.
+async fn users(site: &Arc<Site>, paged: u64) -> Result<Vec<Entry>, DbError> {
+    let offset = (paged - 1).saturating_mul(u64::from(MAX_URLS));
+    let found = site
+        .db
+        .user_query(&UserQuery {
+            published: Some(post_types(site)),
+            limit: Some(u64::from(MAX_URLS)),
+            offset,
+            ..UserQuery::default()
+        })
+        .await?;
+    Ok(found
+        .into_iter()
+        .map(|user| {
+            let nicename = String::from_utf8_lossy(&user.nicename);
+            let link = site
+                .permalinks()
+                .author_link(&site.home, &nicename)
+                .unwrap_or_else(|| format!("{}/?author={}", site.home, user.id));
+            Entry {
+                loc: link.into_bytes(),
+                lastmod: None,
+            }
+        })
+        .collect())
+}
+
+/// The types of the users provider's `has_published_posts`.
+fn post_types(site: &Site) -> Vec<String> {
+    public_types(
+        site.running
+            .as_ref()
+            .map_or_else(Vec::new, |running| running.request.post_types()),
+    )
+}
+
+/// `get_post_types( array( 'public' => true ) )` without the attachment,
+/// which the provider leaves out: the core's post and page, and an
+/// extension's type registered public.
+pub(crate) fn public_types(registered: Vec<(String, Value)>) -> Vec<String> {
+    let mut types = vec!["post".to_string(), "page".to_string()];
+    types.extend(registered.into_iter().filter_map(|(name, args)| {
+        lookup(args.as_array().unwrap_or_default(), "public")
+            .is_some_and(|public| !public.is_empty())
+            .then_some(name)
+    }));
+    types
 }

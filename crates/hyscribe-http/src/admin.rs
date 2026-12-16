@@ -62,6 +62,7 @@ use crate::login::{
 use crate::redirect::wp_sanitize_redirect;
 use crate::{Site, now};
 
+pub(crate) mod export;
 mod install;
 mod media;
 pub(crate) mod saves;

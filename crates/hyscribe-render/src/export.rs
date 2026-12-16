@@ -24,7 +24,7 @@ use hyscribe_phpser::is_empty_string;
 use crate::date::{self, Zone};
 use crate::feed::bloginfo;
 
-/// The zero date PHP's `mysql2date()` passes through unformatted.
+/// The zero date `get_post_time()` refuses, leaving `<pubDate>` empty.
 const ZERO_DATE: &str = "0000-00-00 00:00:00";
 
 /// `WXR_VERSION`, the version the namespace URIs and `wp:wxr_version`
@@ -57,6 +57,7 @@ const PRELUDE: &[u8] = br#"<!-- This is a WordPress eXtended RSS file generated 
 <!--    existing user on the site or to create a new user. -->
 <!-- 7. WordPress will then import each of the posts, pages, comments, categories, etc. -->
 <!--    contained in this file into your site. -->
+
 "#;
 
 /// The `<rss>` opening with its namespaces and the `<channel>` opening.
@@ -176,7 +177,7 @@ pub struct Post {
     /// The local date as stored.
     pub date: String,
     /// The GMT date as stored; the `<pubDate>` comes from it, a zero one
-    /// giving a zero `<pubDate>`.
+    /// leaving `<pubDate>` empty.
     pub date_gmt: String,
     /// The local modification date as stored.
     pub modified: Vec<u8>,
@@ -257,7 +258,7 @@ pub struct Export {
 /// already chosen the posts, terms and authors to export.
 pub fn wxr(export: &Export) -> Vec<u8> {
     let mut out = header(&export.site);
-    out.extend_from_slice(b"\n\t");
+    out.extend_from_slice(b"\n\n\t");
     for author in &export.authors {
         author_line(&mut out, author);
     }
@@ -277,8 +278,10 @@ pub fn wxr(export: &Export) -> Vec<u8> {
     for menu in &export.nav_menus {
         nav_block(&mut out, menu);
     }
-    // The rss2_head action echoes nothing without plugins.
-    out.extend_from_slice(b"\n\t\n\t");
+    // The rss2_head action, whose only core member is the generator.
+    out.extend_from_slice(b"\n\t");
+    out.extend_from_slice(crate::feed::GENERATOR);
+    out.extend_from_slice(b"\n\n\t");
     for post in &export.posts {
         post_item(&mut out, post);
     }
@@ -548,13 +551,14 @@ fn nav_block(out: &mut Vec<u8>, menu: &Term) {
 }
 
 /// `<pubDate>`: `mysql2date( 'D, d M Y H:i:s +0000', get_post_time(
-/// 'Y-m-d H:i:s', true ) )`, the GMT date with the literal `+0000`, the
-/// zero date passed through. The sites of the goldens keep their posts'
+/// 'Y-m-d H:i:s', true ) )`, the GMT date with the literal `+0000`, empty
+/// for the zero date, which `get_post_time()` refuses. The sites of the
+/// goldens keep their posts'
 /// dates in GMT, so the conversion `mysql2date()` makes to the site's
 /// timezone changes nothing and the GMT string is formatted as is.
 fn pub_date(date_gmt: &str) -> String {
     if date_gmt == ZERO_DATE {
-        return ZERO_DATE.to_string();
+        return String::new();
     }
     date::format("D, d M Y H:i:s +0000", date_gmt, Zone::Utc)
 }

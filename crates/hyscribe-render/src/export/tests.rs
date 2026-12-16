@@ -5,6 +5,34 @@
 
 use super::{cdata, wxr, Author, Comment, Export, Meta, Post, PostTerm, Site, Term};
 
+/// A post whose GMT date is the zero date, as a draft's is, gets an empty
+/// `<pubDate>`: `get_post_time()` answers false and `echo` prints nothing,
+/// while the stored date keeps its own element.
+#[test]
+fn zero_date_leaves_pub_date_empty() {
+    let post = Post {
+        date: "0000-00-00 00:00:00".into(),
+        date_gmt: "0000-00-00 00:00:00".into(),
+        ..Default::default()
+    };
+    let export = Export {
+        site: Site {
+            charset: b"UTF-8".to_vec(),
+            now: "2026-12-16 10:11:12".into(),
+            ..Default::default()
+        },
+        posts: vec![post],
+        ..Default::default()
+    };
+    let file = String::from_utf8(wxr(&export)).unwrap();
+    let item = file.split("<item>").nth(1).unwrap();
+    assert!(item.contains("<pubDate></pubDate>"), "{item}");
+    assert!(
+        item.contains("<wp:post_date_gmt><![CDATA[0000-00-00 00:00:00]]></wp:post_date_gmt>"),
+        "{item}"
+    );
+}
+
 /// The whole file for a site with nothing in it but the clock.
 #[test]
 fn empty_site() {

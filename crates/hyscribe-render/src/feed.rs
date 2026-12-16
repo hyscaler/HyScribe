@@ -813,7 +813,7 @@ fn atom_enclosure_link(field: &[u8]) -> Vec<u8> {
 }
 
 /// `get_the_generator( 'rss2' )`, naming HyScribe and its version.
-const GENERATOR: &[u8] = concat!(
+pub(crate) const GENERATOR: &[u8] = concat!(
     "<generator>",
     env!("CARGO_PKG_REPOSITORY"),
     "?v=",

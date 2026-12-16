@@ -32,6 +32,119 @@ const EVERYONE: UserFilter<'static> = UserFilter {
 /// The newest comments first.
 const NEWEST: &[(&str, bool)] = &[("comment_date_gmt", true), ("comment_ID", true)];
 
+/// PHP's `absint()`: leading digits, sign ignored, zero without digits.
+#[test]
+fn absints() {
+    assert_eq!(absint(b""), 0);
+    assert_eq!(absint(b"abc"), 0);
+    assert_eq!(absint(b"42"), 42);
+    assert_eq!(absint(b"  -7x"), 7);
+    assert_eq!(absint(b"+008"), 8);
+    assert_eq!(absint(b"99999999999999999999999"), u64::MAX);
+}
+
+/// The export's reads over the default install fixture: the whole set,
+/// each filter on its own, and the terms and comments of one post.
+#[tokio::test]
+async fn export_reads() {
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let types = ["post", "page", "attachment"];
+    // The read takes no order of its own; the test compares sets.
+    let mut ids = db
+        .export_ids(&types, None, None, None, None, None)
+        .await
+        .unwrap();
+    ids.sort_unstable();
+    assert!(ids.contains(&1), "{ids:?}");
+    assert!(ids.contains(&2), "{ids:?}");
+    let mut published: Vec<u64> = db
+        .export_posts(&ids)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|post| post.status == "publish")
+        .map(|post| post.id)
+        .collect();
+    published.sort_unstable();
+    let mut filtered = db
+        .export_ids(&types, Some("publish"), None, None, None, None)
+        .await
+        .unwrap();
+    filtered.sort_unstable();
+    assert_eq!(filtered, published);
+    let mut by_author = db
+        .export_ids(&types, None, Some(1), None, None, None)
+        .await
+        .unwrap();
+    by_author.sort_unstable();
+    assert_eq!(by_author, ids);
+    assert_eq!(
+        db.export_ids(&types, None, Some(999), None, None, None)
+            .await
+            .unwrap(),
+        Vec::<u64>::new()
+    );
+    assert_eq!(
+        db.export_ids(&types, None, None, Some("2099-01-01"), None, None)
+            .await
+            .unwrap(),
+        Vec::<u64>::new()
+    );
+    let mut until = db
+        .export_ids(&types, None, None, None, Some("2099-01-01"), None)
+        .await
+        .unwrap();
+    until.sort_unstable();
+    assert_eq!(until, ids);
+    let uncategorized = db.export_terms(&["category"]).await.unwrap();
+    let category = uncategorized[0].1.id;
+    assert_eq!(
+        db.export_ids(&["post"], None, None, None, None, Some(category))
+            .await
+            .unwrap(),
+        [1]
+    );
+    assert_eq!(
+        db.export_ids(&["post"], None, None, None, None, Some(9999))
+            .await
+            .unwrap(),
+        Vec::<u64>::new()
+    );
+    assert_eq!(db.export_ids(&[], None, None, None, None, None).await.unwrap(), []);
+    for extra in db.export_attachment_ids(&ids).await.unwrap() {
+        assert!(ids.contains(&extra), "{extra}");
+    }
+    assert_eq!(db.export_attachment_ids(&[]).await.unwrap(), []);
+    assert_eq!(db.export_thumbnail_ids(&ids).await.unwrap(), []);
+    let authors = db.export_authors(&ids).await.unwrap();
+    assert_eq!(authors.len(), ids.len());
+    assert!(authors.iter().all(|author| *author == 1));
+    assert_eq!(db.export_authors(&[]).await.unwrap(), []);
+    let terms = db.export_terms(&[]).await.unwrap();
+    assert_eq!(terms.len(), 1, "{terms:?}");
+    let (taxonomy, term) = &terms[0];
+    assert_eq!(taxonomy, "category");
+    assert_eq!(term.slug, b"uncategorized");
+    assert_eq!(db.export_terms(&["category"]).await.unwrap(), terms);
+    assert_eq!(db.export_terms(&["nope"]).await.unwrap(), []);
+    assert_eq!(db.term_meta(category).await.unwrap(), []);
+    assert!(db
+        .export_comment_meta(1)
+        .await
+        .unwrap()
+        .iter()
+        .all(|(key, _)| !key.is_empty()));
+    let comments = db.export_comments(1).await.unwrap();
+    assert_eq!(comments.len(), 1);
+    let (comment, approved) = &comments[0];
+    assert_eq!(comment.author, "A WordPress Commenter".as_bytes());
+    assert_eq!(approved, b"1");
+    let posts = db.export_posts(&ids).await.unwrap();
+    assert_eq!(posts.len(), ids.len());
+    assert!(posts.iter().any(|post| post.id == 1 && post.status == "publish"));
+    assert_eq!(db.export_posts(&[]).await.unwrap(), []);
+}
+
 pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }
@@ -556,6 +669,28 @@ async fn every_query() -> Vec<DbError> {
         db.post_terms(1, "category").await.unwrap_err(),
         db.posts_meta(&[1]).await.unwrap_err(),
         db.objects_terms(&[1]).await.unwrap_err(),
+        db.export_ids(&["post".into()], None, None, None, None, None)
+            .await
+            .unwrap_err(),
+        db.export_ids(
+            &["post".into(), "page".into()],
+            Some("publish"),
+            Some(1),
+            Some("2026-01-01"),
+            Some("2026-03-01"),
+            Some(2),
+        )
+        .await
+        .unwrap_err(),
+        db.export_attachment_ids(&[1]).await.unwrap_err(),
+        db.export_thumbnail_ids(&[1]).await.unwrap_err(),
+        db.export_authors(&[1]).await.unwrap_err(),
+        db.export_terms(&[]).await.unwrap_err(),
+        db.export_terms(&["category"]).await.unwrap_err(),
+        db.term_meta(1).await.unwrap_err(),
+        db.export_comment_meta(1).await.unwrap_err(),
+        db.export_comments(1).await.unwrap_err(),
+        db.export_posts(&[1]).await.unwrap_err(),
         db.pending_comments_of(&[1]).await.unwrap_err(),
         db.term(1, "category").await.unwrap_err(),
         db.term_taxonomy(1).await.unwrap_err(),
@@ -670,7 +805,8 @@ async fn errors_are_reported() {
                 "missing_users",
                 "missing_usermeta",
                 "missing_comments",
-                "missing_commentmeta"
+                "missing_commentmeta",
+                "missing_termmeta"
             ]
             .iter()
             .any(|table| err.to_string().contains(table)),

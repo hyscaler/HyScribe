@@ -4653,6 +4653,211 @@ async fn author_pages_match_php() {
     assert_eq!(golden.lines().count(), 73);
 }
 
+/// `export()`'s bytes against the files PHP's `export_wp()` wrote, the
+/// channel's `<pubDate>` and the generator line masked on both sides.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_matches_php() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("default-all", "wordpress", "all"),
+        ("default-post", "wordpress", "post"),
+        ("default-page", "wordpress", "page"),
+        ("ttd-all", "wordpress_ttd", "all"),
+        ("ttd-post", "wordpress_ttd", "post"),
+        ("ttd-page", "wordpress_ttd", "page"),
+    ];
+    let mut failures: Vec<String> = Vec::new();
+    for (name, database, content) in cases {
+        let mut config = fixture_config();
+        config.name = (*database).into();
+        let db = Db::connect(&config)
+            .await
+            .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+        let home = Some("http://127.0.0.1:8081".to_string());
+        let site = Arc::new(Site::load(db, home.clone(), home).await.unwrap());
+        let handle = tokio::runtime::Handle::current();
+        let content = (*content).to_string();
+        let ours = tokio::task::spawn_blocking(move || {
+            crate::admin::export::export(
+                &site,
+                &handle,
+                &crate::admin::export::Args {
+                    content: &content,
+                    status: None,
+                    author: None,
+                    category: None,
+                    start_date: None,
+                    end_date: None,
+                },
+            )
+        })
+        .await
+        .unwrap();
+        let golden: &[u8] = match *name {
+            "default-all" => include_bytes!("../tests/golden/export/default-all.xml"),
+            "default-post" => include_bytes!("../tests/golden/export/default-post.xml"),
+            "default-page" => include_bytes!("../tests/golden/export/default-page.xml"),
+            "ttd-all" => include_bytes!("../tests/golden/export/ttd-all.xml"),
+            "ttd-post" => include_bytes!("../tests/golden/export/ttd-post.xml"),
+            "ttd-page" => include_bytes!("../tests/golden/export/ttd-page.xml"),
+            _ => unreachable!(),
+        };
+        let mask = |bytes: &[u8]| -> Vec<String> {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .map(|line| {
+                    if line.starts_with("\t<pubDate>")
+                        || line.contains("<!-- generator=")
+                        || line.ends_with("</generator>")
+                    {
+                        "<masked>".to_string()
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect()
+        };
+        let (ours, theirs) = (mask(&ours), mask(golden));
+        let cut = |s: &str| -> String { s.chars().take(300).collect() };
+        for (line, (o, t)) in ours.iter().zip(theirs.iter()).enumerate() {
+            if o != t {
+                failures.push(format!(
+                    "{name} line {}:\n ours: {}\n  php: {}",
+                    line + 1,
+                    cut(o),
+                    cut(t)
+                ));
+                break;
+            }
+        }
+        if ours.len() != theirs.len() {
+            failures.push(format!(
+                "{name}: {} lines against PHP's {}",
+                ours.len(),
+                theirs.len()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `export()`'s filters over the Theme Test Data fixture: the item count
+/// of each filtered export against counts read from the same database,
+/// or between counts it when PHP adds the posts' attachments to them.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_filters() {
+    let mut config = fixture_config();
+    config.name = "wordpress_ttd".into();
+    let db = Db::connect(&config)
+        .await
+        .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+    let home = Some("http://127.0.0.1:8081".to_string());
+    let site = Arc::new(Site::load(db, home.clone(), home).await.unwrap());
+    let items = |args: crate::admin::export::Args<'static>| {
+        let site = Arc::clone(&site);
+        async move {
+            let handle = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || {
+                crate::admin::export::export(&site, &handle, &args)
+            })
+            .await
+            .unwrap()
+            .windows(16)
+            .filter(|w| *w == *b"<item>\n\t\t<title>")
+            .count()
+        }
+    };
+    let types = ["post", "page", "attachment", "nav_menu_item", "wp_block"];
+    let one = items(export_args("all", None, Some(1), None, None, None)).await;
+    assert_eq!(
+        one,
+        site.db
+            .export_ids(&types, None, Some(1), None, None, None)
+            .await
+            .unwrap()
+            .len(),
+        "the author's items are the posts he wrote"
+    );
+    assert!(one > 0, "the fixture's author wrote posts");
+    assert_eq!(
+        items(export_args("all", None, Some(987_654), None, None, None)).await,
+        0,
+        "an unknown author exports nothing"
+    );
+    let dated = items(export_args(
+        "attachment",
+        None,
+        None,
+        None,
+        Some("2009-01-01"),
+        Some("2009-12"),
+    ))
+    .await;
+    assert_eq!(
+        dated,
+        site.db
+            .export_ids(
+                &["attachment"],
+                None,
+                None,
+                Some("2009-01-01"),
+                Some("2009-12"),
+                None
+            )
+            .await
+            .unwrap()
+            .len(),
+        "the dates keep only the attachments of their window"
+    );
+    assert_eq!(
+        items(export_args(
+            "attachment",
+            None,
+            None,
+            None,
+            Some("2099-01-01"),
+            None
+        ))
+        .await,
+        0,
+        "a start day past the fixture's dates exports nothing"
+    );
+    let all = items(export_args("post", None, None, None, None, None)).await;
+    let draft = items(export_args("post", Some("draft"), None, None, None, None)).await;
+    assert!(draft > 0 && draft < all, "the status keeps the drafts only");
+    let uncategorized = items(export_args(
+        "post",
+        None,
+        None,
+        Some("uncategorized"),
+        None,
+        None,
+    ))
+    .await;
+    assert!(
+        uncategorized > 0 && uncategorized < all,
+        "the category keeps its own posts and their attachments"
+    );
+}
+
+/// An `export()` argument set with one filter filled in.
+fn export_args(
+    content: &'static str,
+    status: Option<&'static str>,
+    author: Option<u64>,
+    category: Option<&'static str>,
+    start_date: Option<&'static str>,
+    end_date: Option<&'static str>,
+) -> crate::admin::export::Args<'static> {
+    crate::admin::export::Args {
+        content,
+        status,
+        author,
+        category,
+        start_date,
+        end_date,
+    }
+}
+
 /// Every case of `reference/term-template/golden.sh` over the Theme Test
 /// Data fixture's database: `WP_Term_Query`'s terms and whole terms query
 /// blocks, by hash, as the fixture's content is not ours to commit.

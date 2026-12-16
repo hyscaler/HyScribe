@@ -6,6 +6,7 @@
 use hyscribe_db::Write;
 use hyscribe_phpser::Value;
 use hyscribe_render::formatting::{sanitize_title_for_query, wp_truncate_slug};
+use hyscribe_render::permalinks::conflicts_with_date_archive;
 
 use crate::options::{Meta, add_metadata};
 
@@ -18,46 +19,6 @@ const FEEDS: [&[u8]; 5] = [b"feed", b"rdf", b"rss", b"rss2", b"atom"];
 fn paged(slug: &[u8]) -> bool {
     let digits = slug.strip_prefix(b"page").unwrap_or(slug);
     !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
-}
-
-/// Whether the numeric slug `number` would be read as a year, a month or a
-/// day under the permalink `structure`.
-fn reads_as_date(structure: &[u8], number: u64) -> bool {
-    // array_filter() drops empty parts and "0".
-    let parts: Vec<&[u8]> = structure
-        .split(|&b| b == b'/')
-        .filter(|part| !part.is_empty() && *part != b"0")
-        .collect();
-    match parts.iter().position(|part| *part == b"%postname%") {
-        Some(0) => true,
-        Some(at) => match parts.get(at - 1).copied() {
-            Some(b"%year%") => number < 13,
-            Some(b"%monthnum%") => number < 32,
-            _ => false,
-        },
-        None => false,
-    }
-}
-
-/// Whether a new numeric post slug would be read as a date archive.
-async fn date_archive(write: &mut Write<'_>, slug: &[u8], id: u64) -> Result<bool> {
-    let numeric = !slug.is_empty() && slug.iter().all(u8::is_ascii_digit);
-    if !numeric || slug.iter().all(|&b| b == b'0') {
-        return Ok(false);
-    }
-    if write.post(id).await?.is_some_and(|post| post.name == slug) {
-        return Ok(false);
-    }
-    let structure = write
-        .option_value("permalink_structure")
-        .await?
-        .unwrap_or_default();
-    // (int) of a number past PHP_INT_MAX is PHP_INT_MAX.
-    let number = std::str::from_utf8(slug)
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(u64::MAX);
-    Ok(reads_as_date(&structure, number))
 }
 
 /// `wp_unique_post_slug( $slug, $id, $status, $type, $parent )`.
@@ -91,7 +52,24 @@ pub(super) async fn unique(
         // Its check of a date archive's slug reads the post into the cache.
         super::fired::load(write, id).await?;
         let used = write.post_name_used(&slug, post_type, id).await?;
-        used || reserved || (kind == Kind::Post && date_archive(write, &slug, id).await?)
+        // Only a number can read as a date, which is the one case that
+        // reads the post's own name and the structure in.
+        let number =
+            kind == Kind::Post && !slug.is_empty() && slug.iter().all(u8::is_ascii_digit);
+        let date = number
+            && conflicts_with_date_archive(
+                &slug,
+                &write
+                    .post(id)
+                    .await?
+                    .map(|post| post.name)
+                    .unwrap_or_default(),
+                &write
+                    .option_value("permalink_structure")
+                    .await?
+                    .unwrap_or_default(),
+            );
+        used || reserved || date
     };
     if !taken {
         return Ok(slug);

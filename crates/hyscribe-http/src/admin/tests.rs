@@ -3742,15 +3742,19 @@ async fn export_downloads() {
     );
 }
 
-/// The post IDs a download's file holds, in file order.
+/// The post IDs a download's file holds, in ascending order: the order of
+/// the file is the one the database's plan gives PHP's `SELECT ID`, which
+/// two runs of the same statement need not repeat.
 fn export_ids(file: &[u8]) -> String {
     let text = String::from_utf8_lossy(file);
-    let ids: Vec<&str> = text
+    let mut ids: Vec<u64> = text
         .split("<wp:post_id>")
         .skip(1)
-        .filter_map(|part| part.split_once("</wp:post_id>").map(|(id, _)| id))
+        .filter_map(|part| part.split_once("</wp:post_id>"))
+        .map(|(id, _)| id.parse().unwrap())
         .collect();
-    ids.join(",")
+    ids.sort_unstable();
+    ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
 }
 
 /// A download's file as the administrator gets it, as the server sends it.
@@ -3784,7 +3788,14 @@ async fn export_ids_match_php() {
             let file = export_file(&site, &cookies, f[2]).await;
             checked += 1;
             let ours = export_ids(&file);
-            if ours != f[4] {
+            let mut theirs: Vec<u64> = f[4].split(',').filter_map(|id| id.parse().ok()).collect();
+            theirs.sort_unstable();
+            let theirs = theirs
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if ours != theirs {
                 failures.push(format!(
                     "{database} {}:\n ours: {ours}\n  php: {}",
                     f[2], f[4]
@@ -3825,7 +3836,8 @@ async fn export_language_matches_php() {
                     "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('WPLANG', '{locale}', 'yes');"
                 ),
                 _ => format!(
-                    "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'locale', '{locale}');"
+                    "DELETE FROM wp_usermeta WHERE user_id = 1 AND meta_key = 'locale'; \
+                     INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'locale', '{locale}');"
                 ),
             });
         }

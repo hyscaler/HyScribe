@@ -212,7 +212,7 @@ fn build_date(
 }
 
 /// `get_bloginfo_rss()` of a value.
-fn bloginfo(text: &[u8]) -> Vec<u8> {
+pub(crate) fn bloginfo(text: &[u8]) -> Vec<u8> {
     convert_chars(&strip_tags(text))
 }
 

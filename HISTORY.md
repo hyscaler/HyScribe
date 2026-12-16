@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The WXR export generator writes the export file's bytes
+
+- `hyscribe_render::export::wxr()` returns the bytes of a WordPress eXtended RSS 1.2 file, `export_wp()`'s template with its tabs and line breaks, the `]]>` split of `wxr_cdata()`, the Latin-1 re-encode invalid UTF-8 went through, and the `_edit_lock` skip `wxr_filter_postmeta()` installs for core
+- The caller fills a plain `Export` from the database (site text, authors, terms in PHP's order, posts with their meta, terms and comments); the module reads no database and answers no route yet, the Tools: Export route comes next
+- The hooks only plugins use (`export_wp`, `rss2_head`, `the_generator`'s export filter, the title and content export filters, the three skip filters) are not ported, noted in the module's comment; HyScribe names itself in the generator comment as it does in feeds
+- Tests cover the whole empty file byte for byte and every element besides: authors, category, tag, term and nav menu blocks with the parent slug and the tags PHP skips for an empty name or description, a sticky password protected post with terms, meta and comments, an attachment's URL, and the zero date `mysql2date()` passes through. A golden over the default fixture comparing these bytes with PHP's `export_wp()` output should be recorded with the route
+
 ## 2026-12-16: Leaving the editor drops the post lock
 
 - The Ajax action `wp-remove-post-lock`, which the block editor posts when a writer leaves, answers now instead of 501: it sets the post's `_edit_lock` to run out in five seconds, so another writer can soon open the post without taking it over, and only while the row still holds the lock the browser sent, as PHP does

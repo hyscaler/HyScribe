@@ -44,6 +44,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `GET /wp/v2/sidebars`, `/wp/v2/sidebars/<id>`, `/wp/v2/widgets` and `/wp/v2/widgets/<id>` answered 501 in the states where `retrieve_widgets()` would store, for a visitor too, where PHP answers its permission check first: a visitor now gets 401 and a logged in user without `edit_theme_options` 403, `rest_cannot_manage_widgets`, whatever the state, as on the Theme Test Data with Twenty Twenty-Five active
 - PHP stores the widgets before it refuses, too; HyScribe stores nothing for a refused request
 - The 501 stays for a user who passes that check where PHP would store, and for `OPTIONS`, whose `Allow` header runs the check before answering; the goldens `widgets-default.tsv` needed no re-recording, its refused rows matching PHP's 401 and 403 as they stand
+## 2026-12-16: The Events and News widget answers without a fetch
+
+- The Dashboard's Events and News widget stops sitting on "Loading": its two admin Ajax requests are answered instead of 501, each after the checks PHP makes in the same order (`dashboard-widgets` after the login alone, `get-community-events` after `check_ajax_referer( 'community_events' )`)
+- HyScribe makes no outbound request for either, so the feed loader prints what PHP prints for both feeds with `WP_HTTP_BLOCK_EXTERNAL` on, and the events answer the error PHP sends then
+- Nothing is stored; PHP would cache the widget's markup in the `dash_v2_` transient for twelve hours
 
 ## 2026-12-16: Leaving the editor drops the post lock
 

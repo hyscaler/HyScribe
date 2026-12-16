@@ -433,7 +433,10 @@ fn service_lifecycle() {
         env!("CARGO_PKG_VERSION"),
         site_port(home)
     );
-    assert!(std::fs::read_to_string(&log).unwrap().contains(&running));
+    let lines = std::fs::read_to_string(&log).unwrap();
+    assert!(lines.contains(&running), "{lines}");
+    // Shadow mode logs nobody in, with or without keys.
+    assert!(!lines.contains("Nobody can log in"), "{lines}");
     // The default install is served from the fixture database.
     let page = http_get(site_port(home), "/?p=1");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
@@ -886,6 +889,10 @@ fn primary_mode_serves_a_login_screen() {
     let page = http_get(site_port(home), "/hs-login");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(!page.contains("read only"), "{page}");
+    // Its configuration has no keys and salts, which the log says.
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert!(log.contains("AUTH_KEY, SECURE_AUTH_KEY"), "{log}");
+    assert!(log.contains("Nobody can log in"), "{log}");
     assert_eq!(run("stop").code, 0);
 }
 

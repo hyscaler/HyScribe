@@ -346,6 +346,7 @@ async fn database_errors_show_no_details() {
         rewriter: Arc::default(),
         compiled: Arc::default(),
         salts: Vec::new(),
+        salt_warning: Arc::default(),
         sessions: None,
         writer: None,
         accounts: None,
@@ -1209,6 +1210,7 @@ async fn the_front_page_links_to_home() {
         rewriter: Arc::default(),
         compiled: Arc::default(),
         salts: Vec::new(),
+        salt_warning: Arc::default(),
         sessions: None,
         writer: None,
         accounts: None,
@@ -1409,6 +1411,7 @@ async fn failed_reads_answer_defaults() {
         rewriter: Arc::default(),
         compiled: Arc::default(),
         salts: Vec::new(),
+        salt_warning: Arc::default(),
         sessions: None,
         writer: None,
         accounts: None,
@@ -5370,4 +5373,82 @@ fn only_client_ip_reads_a_forwarded_address() {
     found
         .retain(|f| !(f.starts_with(expected) && f.ends_with("hyscribe-http/src/comment_post.rs")));
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// `missing_salts_warning()` names the missing keys and salts in one line,
+/// never a value of one, and says nothing when nothing is missing.
+#[test]
+fn the_missing_salts_warning_names_only_the_keys() {
+    assert_eq!(missing_salts_warning(&[]), None);
+    assert_eq!(
+        missing_salts_warning(&["AUTH_KEY"]),
+        Some(
+            "warning: these keys and salts are missing or unusable, in .env and in the site's options: AUTH_KEY. Nobody can log in until they are set in .env.".to_string()
+        )
+    );
+    let two = missing_salts_warning(&["AUTH_KEY", "NONCE_SALT"]).unwrap();
+    assert!(two.contains(": AUTH_KEY, NONCE_SALT. Nobody"), "{two}");
+}
+
+/// A site with no keys or salts names all eight; a loaded option answers
+/// for its own name, `SECRET_KEY` for the keys and `SECRET_SALT` for the
+/// `auth` salt as `wp_salt()` takes them, and the eight configured ones
+/// leave nothing; a refused login asks for the reason, which is printed
+/// once and not again while the keys are missing.
+#[tokio::test]
+async fn a_site_names_the_salts_it_cannot_sign_with() {
+    use hyscribe_config::Secret;
+    let all = [
+        "AUTH_KEY",
+        "SECURE_AUTH_KEY",
+        "LOGGED_IN_KEY",
+        "NONCE_KEY",
+        "AUTH_SALT",
+        "SECURE_AUTH_SALT",
+        "LOGGED_IN_SALT",
+        "NONCE_SALT",
+    ];
+    // The install's own salts, however it stored them, are out of the
+    // loaded options, so the names come from the test's arguments alone.
+    let unsalted = |site: Site| {
+        let mut bare = site;
+        for name in all {
+            Arc::make_mut(&mut bare.options).remove(&name.to_ascii_lowercase());
+        }
+        bare
+    };
+    let mut site = unsalted(Arc::into_inner(fixture_site(None).await).unwrap());
+    assert_eq!(site.missing_salts(), all);
+    // A stored option answers for its own name alone.
+    Arc::make_mut(&mut site.options).insert("auth_key".into(), b"stored".to_vec());
+    let missing = site.missing_salts();
+    assert!(!missing.contains(&"AUTH_KEY"), "{missing:?}");
+    assert_eq!(missing.len(), 7);
+    Arc::make_mut(&mut site.options).remove("auth_key");
+    // `SECRET_KEY` stands for every key and `SECRET_SALT` for the auth
+    // salt; the other salts have no stand in.
+    let site = site.with_salts(vec![
+        ("SECRET_KEY", Secret::new("the one key")),
+        ("SECRET_SALT", Secret::new("the auth salt")),
+    ]);
+    assert_eq!(
+        site.missing_salts(),
+        ["SECURE_AUTH_SALT", "LOGGED_IN_SALT", "NONCE_SALT"]
+    );
+    // The eight configured leave nothing missing, so a login has no reason
+    // to print one.
+    let salted: Vec<(&'static str, Secret)> = all
+        .iter()
+        .map(|name| (*name, Secret::new(format!("{name} value"))))
+        .collect();
+    let site = Arc::new(site.with_salts(salted));
+    assert!(site.missing_salts().is_empty());
+    assert_eq!(site.missing_salts_once(|_| None), None);
+    // The bare site prints the reason the first time and never again.
+    let bare = Arc::new(unsalted(Arc::into_inner(fixture_site(None).await).unwrap()));
+    assert_eq!(
+        bare.missing_salts_once(|_| None),
+        missing_salts_warning(&all)
+    );
+    assert_eq!(bare.missing_salts_once(|_| None), None);
 }

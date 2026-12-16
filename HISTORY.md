@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: A site without its keys and salts says so
+
+- Logging in on a site whose keys and salts are missing answered a bare 500 with nothing in the log; the service now prints one line at its start naming the keys and salts that `wp_salt()` can find in neither `.env` nor the site's options, and saying that nobody can log in until they are set in `.env`
+- A login refused for want of a salt prints the same reason to the log once, on the first try and not on every one
+- The line names the keys and salts and never prints a value of any of them; `SECRET_KEY` and `SECRET_SALT` stand in for the keys and the `auth` salt as they do for `wp_salt()`, and a stored option answers for the name it holds
+
 ## 2026-12-16: Posts of X are embedded again
 
 - `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)

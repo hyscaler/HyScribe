@@ -638,6 +638,19 @@ fn excerpts_need_no_content() {
     assert_eq!(served("visitor", "/wp/v2/posts/94", false, &[]).status, 501);
 }
 
+/// One such post leaves a list it is in not ported, and so does its
+/// revision the list of revisions.
+#[test]
+fn a_list_with_an_own_embed_is_not_ported() {
+    for target in ["/wp/v2/posts&include=94", "/wp/v2/posts/94/revisions"] {
+        let status = served("administrator", target, false, &[]).status;
+        assert_eq!(status, 501, "{target}");
+        let excerpts = format!("{target}&_fields=excerpt");
+        let status = served("administrator", &excerpts, false, &[]).status;
+        assert_eq!(status, 200, "{excerpts}");
+    }
+}
+
 fn body_of(served: Served) -> String {
     String::from_utf8(served.body).unwrap()
 }

@@ -3732,8 +3732,9 @@ async fn by_slug(
     // `redirect_canonical()`, which does the guessing.
     if key == "name" && !feed {
         let name = String::from_utf8_lossy(&name);
-        if let Some(location) = old_slug(site, query, viewer, &name).await? {
-            return Ok(Some(Slug::Moved(location)));
+        match old_slug(site, query, viewer, &name).await {
+            Ok(None) => {}
+            moved => return moved.map(|location| location.map(Slug::Moved)),
         }
     }
     let post_types = queryable.map_or(vec!["post", "page", "attachment"], |t| vec![t]);
@@ -3798,17 +3799,17 @@ async fn old_slug(
     }
     let date = |name| query.get(name).map(|v| absint(v)).filter(|&v| v > 0);
     let parts = (date("year"), date("monthnum"), date("day"));
-    let mut id = site.db.old_slug_post(name, post_type, parts).await?;
-    if id == 0 {
-        id = site.db.old_date_post(name, post_type, parts).await?;
-    }
+    let id = match site.db.old_slug_post(name, post_type, parts).await {
+        Ok(0) => site.db.old_date_post(name, post_type, parts).await,
+        found => found,
+    }?;
     let id = filtered_where_callbacks_may_block("old_slug_redirect_post_id", id);
     if id == 0 {
         return Ok(None);
     }
-    let post = match site.db.post(id).await? {
-        Some(post) if viewer::seen(site, viewer, &post).await != viewer::Seen::Hidden => post,
-        _ => return Ok(None),
+    let post = match site.db.post(id).await {
+        Ok(Some(post)) if viewer::seen(site, viewer, &post).await != viewer::Seen::Hidden => post,
+        found => return found.map(|_| None),
     };
     let links = site.permalinks();
     let mut link = site.permalink(&post).await;

@@ -17,8 +17,10 @@
 # storage clients (ADR 0029): MinIO (an S3 compatible store with the test
 # keys in MINIO_ACCESS_KEY and MINIO_SECRET_KEY below, and no bucket) and
 # Azurite (Azure Blob Storage's emulator, with its well known account), each
-# on a port Docker picks on 127.0.0.1 and written to
-# $TMPDIR/hyscribe-db-<port>/minio.endpoint and azurite.endpoint. Without it
+# on a port Docker picks on 127.0.0.1, or on HYSCRIBE_MINIO_PORT and
+# HYSCRIBE_AZURITE_PORT (a CI job forwards those, scripts/ci-net.sh), and
+# written to $TMPDIR/hyscribe-db-<port>/minio.endpoint and azurite.endpoint.
+# Without it
 # the storage tests that need them skip.
 # Needs docker (or podman with DOCKER=podman).
 set -euo pipefail
@@ -123,7 +125,7 @@ case "${1:-}" in
     if [ "${HYSCRIBE_MINIO:-off}" = on ]; then
       "$DOCKER" rm -fv "$NAME-minio" >/dev/null 2>&1 || true
       "$DOCKER" run -d --name "$NAME-minio" --network "$NETWORK" --network-alias minio \
-        -p 127.0.0.1::9000 --tmpfs /data:rw,size=1g \
+        -p "127.0.0.1:${HYSCRIBE_MINIO_PORT:-}:9000" --tmpfs /data:rw,size=1g \
         -e "MINIO_ROOT_USER=$MINIO_ACCESS_KEY" -e "MINIO_ROOT_PASSWORD=$MINIO_SECRET_KEY" \
         "$MINIO_IMAGE" server /data --address :9000 --console-address :9001 >/dev/null
       minio_port="$("$DOCKER" port "$NAME-minio" 9000/tcp | head -n 1 | sed 's/.*://')"
@@ -142,7 +144,7 @@ case "${1:-}" in
         "echo http://127.0.0.1:$minio_port > /run/mysqld/minio.endpoint"
       "$DOCKER" rm -fv "$NAME-azurite" >/dev/null 2>&1 || true
       "$DOCKER" run -d --name "$NAME-azurite" --network "$NETWORK" --network-alias azurite \
-        -p 127.0.0.1::10000 "$AZURITE_IMAGE" \
+        -p "127.0.0.1:${HYSCRIBE_AZURITE_PORT:-}:10000" "$AZURITE_IMAGE" \
         azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --inMemoryPersistence --skipApiVersionCheck >/dev/null
       azurite_port="$("$DOCKER" port "$NAME-azurite" 10000/tcp | head -n 1 | sed 's/.*://')"
       tries=0

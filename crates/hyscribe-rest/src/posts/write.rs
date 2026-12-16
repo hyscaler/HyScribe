@@ -907,8 +907,9 @@ fn finish(
     let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
     if let (Write::Save(_), Kind::Attachment) = (&plan.write, kind) {
         // The attachments' `update_item()` prepares its answer after its
-        // parent's has: the players and galleries in it are counted on.
-        prepare::post(context, params, kind, &post, &mut rendering)?;
+        // parent's has: the players and galleries in it are counted on. An
+        // error of the first is the second's too.
+        let _ = prepare::post(context, params, kind, &post, &mut rendering);
     }
     prepare::post(context, params, kind, &post, &mut rendering).map(|mut response| {
         if created {

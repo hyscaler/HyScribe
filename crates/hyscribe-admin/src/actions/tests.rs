@@ -1084,7 +1084,8 @@ fn removing_a_post_lock_by_ajax_is_checked_as_php_checks_it() {
         sent("804", "100:1", "_ajax_nonce=%nonce:update-post_804%"),
         Some(501)
     );
-    assert_eq!(sent("804", "[]=100", good), Some(501));
+    let list = format!("action=wp-remove-post-lock&post_ID=804&active_post_lock[]=100&{good}");
+    assert_eq!(outcome(&site, "admin-ajax.php", Some(&list)), Some(501));
     // Who may not edit the post, here another user's draft, is refused
     // with `-1`.
     let author = role("author");

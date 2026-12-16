@@ -126,14 +126,8 @@ impl hyscribe_rest::Site for Rest<'_> {
     /// The options as the API reads them; a site whose theme is not here is
     /// served with the default theme, which the editor then finds active.
     fn option(&self, name: &str) -> Option<Vec<u8>> {
-        let theme = &self.site.theme;
-        let served = match name {
-            "stylesheet" => theme.slug(),
-            "template" => theme.template_slug(),
-            _ => return CapabilityData::option(&self.reads, name),
-        };
-        if self.site.theme_fallback() {
-            return Some(served.as_bytes().to_vec());
+        if name == "stylesheet" && self.site.theme_fallback() {
+            return Some(self.site.theme.slug().as_bytes().to_vec());
         }
         CapabilityData::option(&self.reads, name)
     }

@@ -75,7 +75,7 @@ pub(crate) fn oembed_html(
     // is not asked for again on every render; one that was off is not.
     let got = match wp_oembed_get(site, url, DEFAULTS) {
         Got::Html(html) => Some(Some(html)),
-        Got::Failed => Some(None),
+        Got::Failed | Got::Away => Some(None),
         Got::Off => None,
     };
     // An embed that was not fetched, as no fetch was made, is not counted.
@@ -227,9 +227,9 @@ fn handler(url: &[u8]) -> Option<Handler<'_>> {
         return Some(Handler::YouTube(id));
     }
     // `#^https?://.+?\.(mp3|...)$#i`: a character at least before the dot.
-    let body = url.get(scheme(url)?..)?;
+    let body = url.get(scheme(url)?..).unwrap_or_default();
     let dot = body.iter().rposition(|&b| b == b'.').filter(|&at| at > 0)?;
-    let kind = body.get(dot + 1..)?;
+    let kind = body.get(dot + 1..).unwrap_or_default();
     let of = |types: &[(&str, &str)]| {
         let mut known = types.iter().map(|(known, _)| known.as_bytes());
         known.any(|known| known.eq_ignore_ascii_case(kind))
@@ -411,8 +411,23 @@ impl Renderer<'_> {
         if own(site, &url) {
             return Err(url);
         }
+        // A redirect off the allowed hosts is kept in memory only, as PHP
+        // follows it; without this every view would ask again.
+        let memory = site.oembed_cache();
+        let away = [&b"away "[..], &url].concat();
+        let away = OembedCache::key(&site.home_url(), &away, size.width, size.height);
+        let now = std::time::Instant::now();
+        if memory.is_some_and(|memory| memory.get(&away, now).is_some()) {
+            return Err(url);
+        }
         match wp_oembed_get(site, &url, size) {
             Got::Off => Err(url),
+            Got::Away => {
+                if let Some(memory) = memory {
+                    memory.put(away, None, now);
+                }
+                Err(url)
+            }
             Got::Html(html) => {
                 let now = self.context.request.now.to_string();
                 let target = meta_target(site, post);

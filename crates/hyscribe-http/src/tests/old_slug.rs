@@ -144,6 +144,29 @@ async fn an_old_slug_goes_to_the_permalink() {
             "/?post_type=page&name=old-one",
             to(StatusCode::NOT_FOUND, ""),
         ),
+        // Nor is a page's own old slug one, by its type or by its path.
+        (
+            "/?post_type=page&name=page-old",
+            to(StatusCode::NOT_FOUND, ""),
+        ),
+        (
+            "/?pagename=no-such-page&name=old-one",
+            to(StatusCode::NOT_FOUND, ""),
+        ),
+        // An attachment's slug is looked up among attachments only.
+        (
+            "/?attachment=no-such-file&name=file-old",
+            to(StatusCode::MOVED_PERMANENTLY, &format!("{HOME}/file-new/")),
+        ),
+        // A date part of 0 is none, and the first page is the post itself.
+        (
+            "/?name=old-one&year=2026&monthnum=0",
+            to(StatusCode::MOVED_PERMANENTLY, &new),
+        ),
+        (
+            "/2026/03/old-one/?paged=1",
+            to(StatusCode::MOVED_PERMANENTLY, &new),
+        ),
     ] {
         let (status, got) = moved(&site, path).await;
         let got = if status == StatusCode::MOVED_PERMANENTLY {

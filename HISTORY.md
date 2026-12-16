@@ -2,19 +2,25 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-16: Tools, Export downloads the WXR file
+## 2026-12-17: Tools, Export downloads the WXR file
 
-- `hs-admin/export?download` answers as `wp-admin/export.php` does instead of 501: the capability check (`export`, else the same `wp_die()` text), the screen's `content` (`all`, `posts`, `pages`, `attachment` or a post type) with its author, category, start and end month and status filters read as PHP reads them (`(int)` casts, `strtotime()` of the form's months, a month on from the end date), `export_wp()`'s file name (`sanitize_key()` of the site name, so nothing can reach a header) and its `Content-Description`, `Content-Disposition` and `Content-Type` headers. It reads only; password protected and private posts appear as PHP writes them, to a user who may `export`.
-- The file is `export_wp()`'s byte for byte for the default install and Theme Test Data at `content=all|post|page` (`crates/hyscribe-http/tests/golden/export`), but for the order of terms of one name, which MariaDB answers differently each time it runs the same statement (the goldens themselves order a post's terms of one name both ways); the test puts such runs in one order on both sides. Terms and a post's terms are read with the statements PHP sends (`WP_Term_Query`, `wp_get_object_terms()`), every core post type with `can_export` is exported, a type that cannot be exported exports the posts, an unknown one every type without terms, and with no post chosen the authors of every post are listed, as PHP lists them.
-- The posts are read twenty at a time and each item is appended to the file as it is made, so only the file is held; the response is sent whole, not streamed. The generator comment carries the `created` stamp, and a negative `menu_order` keeps its sign.
+- `hs-admin/export?download` answers as `wp-admin/export.php` does: the `export` capability check, the screen's `content` and filters (author, category, status, dates), and `export_wp()`'s headers and file name, read from the database a statement at a time and written to the response without a write
+- The file is `export_wp()`'s byte for byte for the default install and Theme Test Data at `content=all|post|page`, but for the order of terms of one name, which MariaDB answers differently on each run; a type that cannot be exported exports the posts, an unknown one every type, and the language is the acting user's locale, else `WPLANG`, else `en-US`
+- Goldens recorded by `reference/export/golden.sh` from `export_wp()` over the cases of `reference/export/cases.list` hold the post IDs each filtered download has, the language for a site and a user locale, and the three files of each fixture; the filters, a category that is none (a negative one is read with `absint()`), a negative author and the types are tested against them
+- The WXR generator in `hyscribe_render::export` writes the file's bytes from a plain `Export`; the hooks only plugins use are not ported
 
-## 2026-12-16: The WXR export generator writes the export file's bytes
+## 2026-12-17: v0.2.7
 
-- `hyscribe_render::export::wxr()` returns the bytes of a WordPress eXtended RSS 1.2 file, `export_wp()`'s template with its tabs and line breaks, the `]]>` split of `wxr_cdata()`, the Latin-1 re-encode invalid UTF-8 went through, and the `_edit_lock` skip `wxr_filter_postmeta()` installs for core
-- The caller fills a plain `Export` from the database (site text, authors, terms in PHP's order, posts with their meta, terms and comments); the module reads no database and answers no route yet, the Tools: Export route comes next
-- The hooks only plugins use (`export_wp`, `rss2_head`, `the_generator`'s export filter, the title and content export filters, the three skip filters) are not ported, noted in the module's comment; HyScribe names itself in the generator comment as it does in feeds
-- Tests cover the whole empty file byte for byte and every element besides: authors, category, tag, term and nav menu blocks with the parent slug and the tags PHP skips for an empty name or description, a sticky password protected post with terms, meta and comments, an attachment's URL, and the zero date `mysql2date()` passes through. A golden over the default fixture comparing these bytes with PHP's `export_wp()` output should be recorded with the route
-- The goldens of `crates/hyscribe-http/tests/golden/export` (PHP 7.2's files of the default install and Theme Test Data at `content=all|post|page`) fixed two of the generator's claims: `<pubDate>` is the post's GMT date, `get_post_time( 'Y-m-d H:i:s', true )` formatted, not the local one (the zero GMT date still passes through), and `Export.terms` holds `WP_Term_Query`'s terms of its default taxonomy list, which with no custom taxonomy registered are the terms of every taxonomy, so the categories, tags and menus come again as `wp:term`
+- The hosting release: uploads in an S3 or Azure bucket (ADR 0029), `Cache-Control` and `CDN-Cache-Control` for a CDN in front, trusted proxies on managed platforms (ADR 0031), the database from `DATABASE_URL`, and `hyscribe install` for a site without a browser
+- Fixed from reports: posts with shortcodes, embeds, feeds and comment blocks open in the block editor and the REST API; posts are edited on a site whose theme HyScribe does not have; a renamed post's old address redirects; the REST index lists its routes; Add New Media ends with its thumbnail; posts of X are embedded again; leaving the editor releases the post
+- Memory stays bounded under load: at most two uncached requests a CPU are answered at once (ADR 0028)
+- `DB_EXTENSION_USERS` is off by default
+- The releases no longer say they are not production ready
+
+## 2026-12-16: Posts of X are embedded again
+
+- `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)
+- An embed whose redirect leaves the allowed hosts was asked for again on every page view, which made each view wait for the other site; the refusal is kept in memory for an hour, and nothing is written, as PHP would follow the redirect
 
 ## 2026-12-16: Leaving the editor drops the post lock
 

@@ -613,6 +613,75 @@ fn a_track_without_a_file_has_none() {
     assert!(!out.contains("dimensions"), "{out}");
 }
 
+/// Videos with the metadata given, whose featured image is a post, for a
+/// user who may read every post.
+struct Reel(&'static [u8]);
+
+impl Site for Reel {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        Bare.option(name)
+    }
+    fn home_url(&self) -> Vec<u8> {
+        Bare.home_url()
+    }
+    fn post(&self, id: u64) -> Option<Post> {
+        Bare.post(id)
+    }
+    fn post_terms(&self, id: u64, taxonomy: &str) -> Vec<hyscribe_model::Term> {
+        Bare.post_terms(id, taxonomy)
+    }
+    fn post_meta(&self, _: u64, key: &str) -> Option<Vec<u8>> {
+        match key {
+            "_wp_attachment_metadata" => Some(self.0.to_vec()),
+            "_thumbnail_id" => Some(b"1".to_vec()),
+            _ => None,
+        }
+    }
+    fn query(&self, query: &PostQuery) -> Vec<Post> {
+        Bare.query(query)
+    }
+    fn can_read_post(&self, _: u64) -> bool {
+        true
+    }
+}
+
+/// A video is scaled to the width of the player, one without a stored size
+/// is the default one, and a featured image that is no attachment leaves the
+/// track without pictures. The order asked for stays beside `ids`, and the
+/// post's own videos are listed without them.
+#[test]
+fn a_track_has_the_size_stored_or_the_default() {
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    for (meta, attr, original, height) in [
+        (
+            &b"a:1:{s:8:\"filesize\";i:9;}"[..],
+            " ids=\"2\" orderby=\"ID\"",
+            (640, 360),
+            360,
+        ),
+        (
+            b"a:2:{s:5:\"width\";i:320;s:6:\"height\";i:200;}",
+            "",
+            (320, 200),
+            400,
+        ),
+    ] {
+        let site = Reel(meta);
+        let mut renderer = Renderer::new(&theme, &site, &request);
+        renderer.context.post_id = Some(1);
+        let text = format!("[playlist type=\"video\"{attr}]");
+        let out = String::from_utf8(renderer.do_shortcode(text.as_bytes())).unwrap();
+        let (width, tall) = original;
+        let sides = format!(
+            "\"dimensions\":{{\"original\":{{\"width\":{width},\"height\":{tall}}},\
+             \"resized\":{{\"width\":640,\"height\":{height}}}}}"
+        );
+        assert!(out.contains(&sides), "{out}");
+        assert!(!out.contains("\"thumb\""), "{out}");
+    }
+}
+
 #[test]
 fn an_image_tag_without_its_end_is_no_image() {
     assert_eq!(split_image(b"<a href=x> <img src=x"), None);

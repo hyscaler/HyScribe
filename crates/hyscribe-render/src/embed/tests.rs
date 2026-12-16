@@ -6,6 +6,7 @@ use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::unhex;
 
+use crate::embed::{Handler, handler};
 use crate::fixture::DefaultInstall;
 use crate::outbound::{EmbedHosts, Get, Hooks, NOT_ALLOWED, Redirects, Response, Size, testing};
 use crate::site::{Request, Site};
@@ -355,6 +356,73 @@ fn redirects_off_the_list_leave_urls_uncached() {
     );
 }
 
+/// WordPress's endpoint for posts of X answers with a redirect to the host
+/// the service moved to: that host is allowed for that endpoint, whatever
+/// the list holds, and for no other.
+#[test]
+fn the_moved_endpoint_of_x_is_followed() {
+    let theme = twentytwentyfive();
+    let request = Request {
+        post: Some(1),
+        ..Request::default()
+    };
+    let moved = b"publish.x.com".to_vec();
+    for (url, listed, followed) in [
+        ("https://twitter.com/WordPress/status/1", None, true),
+        (
+            "https://twitter.com/WordPress/status/1",
+            Some("twitter.com"),
+            true,
+        ),
+        ("https://www.youtube.com/watch?v=x", None, false),
+    ] {
+        let mut site = Embeds::new();
+        site.fetches = false;
+        if let Some(host) = listed {
+            site.allowed = EmbedHosts {
+                providers: false,
+                hosts: vec![host.into()],
+            };
+        }
+        Renderer::new(&theme, &site, &request).autoembed(url.as_bytes());
+        let seen = site.redirects.borrow();
+        let Some(Redirects::Hosts(hosts)) = seen.first() else {
+            panic!("embeds restrict redirects to hosts");
+        };
+        assert_eq!(hosts.contains(&moved), followed, "{url} {listed:?}");
+    }
+}
+
+/// A site that keeps embeds in memory asks once for a URL whose redirect
+/// left the allowed hosts, for each size, on later views too; nothing is
+/// written, and a fetch that was off is asked again.
+#[test]
+fn redirects_off_the_list_are_asked_for_once() {
+    let theme = twentytwentyfive();
+    let request = Request {
+        post: Some(1),
+        ..Request::default()
+    };
+    let url = &b"http://pages.test:8080/oembed/rich.html"[..];
+    let mut site = Embeds::new();
+    site.cached = true;
+    site.fetches = false;
+    let view = |site: &Embeds, content: &[u8]| {
+        let mut renderer = Renderer::new(&theme, site, &request);
+        let out = renderer.embeds(content);
+        (out, site.asked.borrow().len())
+    };
+    assert_eq!(view(&site, url), (url.to_vec(), 1));
+    assert_eq!(view(&site, url), (url.to_vec(), 2));
+    site.away = true;
+    assert_eq!(view(&site, url), (url.to_vec(), 3));
+    assert_eq!(view(&site, url), (url.to_vec(), 3));
+    let sized = [&b"[embed width=\"300\"]"[..], url, b"[/embed]"].concat();
+    assert_eq!(view(&site, &sized).1, 4);
+    assert_eq!(view(&site, &sized).1, 4);
+    assert!(site.meta.borrow().is_empty());
+}
+
 /// The setting's default is the providers; a site that names none allows
 /// nothing.
 #[test]
@@ -566,4 +634,26 @@ fn a_revision_s_embeds_are_cached_on_its_parent() {
 #[test]
 fn a_plain_site_keeps_no_embeds() {
     assert!(DefaultInstall { home: Vec::new() }.oembed_cache().is_none());
+}
+
+/// The handlers take an address of the web with a file's ending.
+#[test]
+fn handlers_take_web_addresses_alone() {
+    assert!(matches!(
+        handler(b"https://x.test/a.MP3"),
+        Some(Handler::Audio)
+    ));
+    assert!(matches!(
+        handler(b"http://x.test/a.mp4"),
+        Some(Handler::Video)
+    ));
+    for url in [
+        &b"ftp://x.test/a.mp3"[..],
+        b"http://x",
+        b"http://.mp3",
+        b"http://x.test/a.",
+        b"http://x.test/a.txt",
+    ] {
+        assert!(handler(url).is_none());
+    }
 }

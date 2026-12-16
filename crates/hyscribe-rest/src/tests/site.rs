@@ -98,7 +98,7 @@ pub(super) struct Fixture {
     /// without an author whose GMT dates are unset (98, 96), and their
     /// featured images, attachments of the draft (97) and of none (95),
     /// and a draft (92) whose image (93) is private; a
-    /// post embedding the site's own post 1, with its own excerpt (94); and the
+    /// post embedding the site's own post 1, with its own excerpt (94), and its revision (91); and the
     /// site two hours east of UTC.
     pub(super) extra: bool,
     /// A dump read in place of the fixture's: the default install with a
@@ -220,6 +220,14 @@ impl Fixture {
             post_type: "post".into(),
             ..Post::default()
         };
+        let embedded = Post {
+            id: 91,
+            parent: 94,
+            status: "inherit".into(),
+            name: b"94-revision-v1".to_vec(),
+            post_type: "revision".into(),
+            ..embed.clone()
+        };
         let orphan = Post {
             id: 95,
             parent: 0,
@@ -236,7 +244,9 @@ impl Fixture {
         };
         self.data().posts.iter().cloned().chain(
             self.extra
-                .then_some([revision, draft, image, other, orphan, embed, private, third])
+                .then_some([
+                    revision, draft, image, other, orphan, embed, private, third, embedded,
+                ])
                 .into_iter()
                 .flatten(),
         )

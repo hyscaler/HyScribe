@@ -425,6 +425,10 @@ async fn database_errors_show_no_details() {
         let page = Outcome::Page(Box::new(not_found(&site, false)));
         assert!(sitemaps::serve(&site, &query, page).await.is_err());
     }
+    // So does the search for a post's old address.
+    assert!(old_slug(&site, &HashMap::new(), None, "x").await.is_err());
+    let year = (Some(2026), None, None);
+    assert!(site.db.old_date_post("x", "post", year).await.is_err());
     // A trackback's post is read after the page's own queries.
     let reply = trackback::respond(&site, 1, StatusCode::OK, &Value::Array(Vec::new())).await;
     assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);

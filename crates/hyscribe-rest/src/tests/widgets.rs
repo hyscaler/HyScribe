@@ -27,8 +27,9 @@ fn widgets_match_php() {
     assert_eq!((rest_cases(golden).len(), not_served), (6 * 35, 0));
 }
 
-/// The sidebars and widgets of the default install are answered 501, as
-/// PHP stores them; its widget types are served.
+/// The sidebars and widgets of the default install are answered as PHP
+/// answers the refused check, and 501 to the administrator whose request
+/// PHP would store; its widget types are served.
 #[test]
 fn stored_widgets_are_not_served() {
     let golden = include_str!("../../tests/golden/widgets-default.tsv");
@@ -36,8 +37,11 @@ fn stored_widgets_are_not_served() {
     let goldens = [(content::default_install(), golden, false)];
     let (failures, not_served) = mismatches(&goldens, true, &refused);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!((rest_cases(golden).len(), not_served), (6 * 6, 6 * 4));
-    // Their `Allow` header runs the read's permission check too.
+    // Only the administrator's four refused requests stay unserved: every
+    // other one is answered as PHP answers the refused check.
+    assert_eq!((rest_cases(golden).len(), not_served), (6 * 6, 4));
+    // Their `Allow` header runs the read's permission check too, so the
+    // OPTIONS stays 501; a POST from one who fails that check is refused.
     let served = |method: &str| {
         let case = RestCase {
             who: "visitor".into(),
@@ -51,7 +55,56 @@ fn stored_widgets_are_not_served() {
         };
         serve_over(content::default_install(), &case).status
     };
-    assert_eq!((served("OPTIONS"), served("POST")), (501, 501));
+    assert_eq!((served("OPTIONS"), served("POST")), (501, 401));
+}
+
+/// Where `retrieve_widgets()` would store, a request that fails the
+/// widgets' permission check is answered as PHP answers it, without
+/// PHP's store: 401 for a visitor and 403 for one without
+/// `edit_theme_options`, on the list and the single routes alike, with the
+/// 501 left for the administrator who passes it.
+#[test]
+fn refused_widget_requests_come_before_a_store() {
+    let storing = with(&option("sidebars_widgets", r#"s:1:\"x\";"#));
+    let targets = [
+        "/?rest_route=/wp/v2/sidebars",
+        "/?rest_route=/wp/v2/sidebars/wp_inactive_widgets",
+        "/?rest_route=/wp/v2/sidebars/nope",
+        "/?rest_route=/wp/v2/widgets",
+        "/?rest_route=/wp/v2/widgets&sidebar=wp_inactive_widgets",
+        "/?rest_route=/wp/v2/widgets/nope",
+    ];
+    for target in targets {
+        let (visitor, editor, admin) = (
+            get(storing, "visitor", target),
+            get(storing, "editor", target),
+            get(storing, "administrator", target),
+        );
+        assert_eq!(
+            (visitor.status, editor.status, admin.status),
+            (401, 403, 501),
+            "{target}"
+        );
+        for (who, served, status) in [("visitor", &visitor, 401), ("editor", &editor, 403)] {
+            let data = hyscribe_phpser::json_decode(&served.body).unwrap();
+            assert_eq!(
+                data.get_str("code"),
+                Some(&text("rest_cannot_manage_widgets")),
+                "{who} {target}"
+            );
+            let message = "Sorry, you are not allowed to manage widgets on this site.";
+            assert_eq!(
+                data.get_str("message"),
+                Some(&text(message)),
+                "{who} {target}"
+            );
+            assert_eq!(
+                data.get_path(&["data", "status"]),
+                Some(&Value::Int(status)),
+                "{who} {target}"
+            );
+        }
+    }
 }
 
 /// The default install with `rows` added, leaked for the tests.

@@ -39,6 +39,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)
 - An embed whose redirect leaves the allowed hosts was asked for again on every page view, which made each view wait for the other site; the refusal is kept in memory for an hour, and nothing is written, as PHP would follow the redirect
+## 2026-12-16: The widgets routes refuse before storing
+
+- `GET /wp/v2/sidebars`, `/wp/v2/sidebars/<id>`, `/wp/v2/widgets` and `/wp/v2/widgets/<id>` answered 501 in the states where `retrieve_widgets()` would store, for a visitor too, where PHP answers its permission check first: a visitor now gets 401 and a logged in user without `edit_theme_options` 403, `rest_cannot_manage_widgets`, whatever the state, as on the Theme Test Data with Twenty Twenty-Five active
+- PHP stores the widgets before it refuses, too; HyScribe stores nothing for a refused request
+- The 501 stays for a user who passes that check where PHP would store, and for `OPTIONS`, whose `Allow` header runs the check before answering; the goldens `widgets-default.tsv` needed no re-recording, its refused rows matching PHP's 401 and 403 as they stand
 
 ## 2026-12-16: Leaving the editor drops the post lock
 

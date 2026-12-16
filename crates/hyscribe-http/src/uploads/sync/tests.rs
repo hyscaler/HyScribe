@@ -296,6 +296,7 @@ fn a_pull_that_fails_leaves_no_partial_file() {
     assert!(pull(&job(&gone, &prefix, dir.path()), false).is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_pull_never_writes_outside_the_uploads_folder() {
     let outer = tempfile::tempdir().unwrap();
@@ -305,23 +306,20 @@ fn a_pull_never_writes_outside_the_uploads_folder() {
     std::fs::create_dir_all(&elsewhere).unwrap();
     let (store, prefix) = (Memory::new(), prefix());
     store.insert("uploads/2026/a.txt", b"abc");
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&elsewhere, dir.join("2026")).unwrap();
-        let report = pull(&job(&store, &prefix, &dir), false).unwrap();
-        assert!(report.failed, "{}", report.text);
-        assert!(
-            report.text.contains("not a folder uploads keep"),
-            "{}",
-            report.text
-        );
-        assert!(!elsewhere.join("a.txt").exists());
-        assert!(
-            report
-                .text
-                .contains("left out: 2026: not a plain file or folder")
-        );
-    }
+    std::os::unix::fs::symlink(&elsewhere, dir.join("2026")).unwrap();
+    let report = pull(&job(&store, &prefix, &dir), false).unwrap();
+    assert!(report.failed, "{}", report.text);
+    assert!(
+        report.text.contains("not a folder uploads keep"),
+        "{}",
+        report.text
+    );
+    assert!(!elsewhere.join("a.txt").exists());
+    assert!(
+        report
+            .text
+            .contains("left out: 2026: not a plain file or folder")
+    );
 }
 
 #[test]

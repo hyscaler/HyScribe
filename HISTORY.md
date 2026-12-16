@@ -2,12 +2,20 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-16: The image crate crops and turns for the edit route
+## 2026-12-17: The REST API edits an image
 
 - `hyscribe-image` gains what `POST /wp/v2/media/<id>/edit` will ask the pixels for, before its route: `trim` on `Editor`, the rectangle `WP_Image_Editor_Imagick::cropImage()` takes with no destination size, refusing a rectangle outside the image instead of clamping it like the clamping `crop` that makes subsizes; the quarter turns of an angle, the sign the route's `0 - $args['angle']` into the counter-clockwise Imagick editor gives a positive angle, and refuses any angle that is not 90, 180 or 270 degrees, which Imagick would turn over a canvas of none
 - `modifiers::resolve` answers the route's list of modifiers for an image's size the way `edit_media_item()` walks it: each crop's percentages of the size the edits before it left, `round( ( $size * $percent ) / 100.0 )` with PHP's round going away from zero, a crop whose two sides are the size's own skipped with its offsets unseen, and the crops and angles PHP refuses given `codec::Error::OutOfBounds`
 - Crop and rotate move only pixels the job already holds, so the crate's per-job memory limits need no new accounting; flip asks for no pixels and stays with the route
 - `POST /wp/v2/media/<id>/edit` is answered: the image is read from the uploads folder or the bucket, turned upright by its EXIF orientation, given the modifiers (or the older `x`, `y`, `width`, `height`, `rotation` and `flip` fields, `modifiers` first) and written as `-edited` under the unique-name code, as a new attachment that keeps the original's title, caption, description and alt text unless the request gives its own, with its sizes, a `parent_image` and the `_wp_attachment_edit_root_id` of the chain; the answer is `201` with `Location`. An angle that is no quarter turn answers `501`. The golden is 51 requests recorded from PHP by `reference/media-edit/golden.php`
+
+## 2026-12-17: v0.2.7
+
+- The hosting release: uploads in an S3 or Azure bucket (ADR 0029), `Cache-Control` and `CDN-Cache-Control` for a CDN in front, trusted proxies on managed platforms (ADR 0031), the database from `DATABASE_URL`, and `hyscribe install` for a site without a browser
+- Fixed from reports: posts with shortcodes, embeds, feeds and comment blocks open in the block editor and the REST API; posts are edited on a site whose theme HyScribe does not have; a renamed post's old address redirects; the REST index lists its routes; Add New Media ends with its thumbnail; posts of X are embedded again; leaving the editor releases the post
+- Memory stays bounded under load: at most two uncached requests a CPU are answered at once (ADR 0028)
+- `DB_EXTENSION_USERS` is off by default
+- The releases no longer say they are not production ready
 
 ## 2026-12-16: Posts of X are embedded again
 

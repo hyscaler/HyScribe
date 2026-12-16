@@ -21,7 +21,11 @@ const SHADOW: &str = "cron: off in shadow mode, which writes nothing";
 
 /// What the configuration says of cron, as the start logs it; `Err` when
 /// a persistent object cache keeps PHP's lock from HyScribe.
-pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Settings, String>) {
+pub(crate) fn settings(
+    config: &Config,
+    home: &Path,
+    binary: &str,
+) -> (Vec<String>, Result<Settings, String>) {
     let mut lines = Vec::new();
     if config.alternate_wp_cron {
         lines.push("cron: ALTERNATE_WP_CRON is ignored; HyScribe makes no loopback request".into());
@@ -45,14 +49,19 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
             &home.join("themes"),
         )),
         secret: hyscribe_http::secret_key(&config.salts),
+        health: hyscribe_http::health_cron(binary),
     };
     (lines, off.map_or(Ok(settings), Err))
 }
 
 /// The service's cron task's settings, its log lines first: none when
 /// [`settings`] says so, in shadow mode, or with `DISABLE_WP_CRON`.
-pub(crate) fn service(config: &Config, home: &Path) -> (Vec<String>, Option<Settings>) {
-    let (mut lines, settings) = settings(config, home);
+pub(crate) fn service(
+    config: &Config,
+    home: &Path,
+    binary: &str,
+) -> (Vec<String>, Option<Settings>) {
+    let (mut lines, settings) = settings(config, home, binary);
     let disabled = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     let settings = settings.and_then(|settings| match (config.mode, config.disable_wp_cron) {
         (Mode::Shadow, _) => Err(SHADOW.to_string()),
@@ -72,6 +81,8 @@ pub(crate) struct Settings {
     extensions: Arc<hyscribe_ext::Runtime>,
     /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
     secret: Option<hyscribe_config::Secret>,
+    /// The host of the weekly Site Health check, which reads this machine.
+    health: hyscribe_http::HealthCron,
 }
 
 /// The extensions active as `writer` reads `active_plugins` now; none when
@@ -96,7 +107,13 @@ async fn once(
 ) {
     let extensions = active(writer, settings).await;
     let extensions = extensions.as_ref().map(|cron| cron as &dyn Extensions);
-    let run = (settings.constants, settings.uploads.as_path(), extensions);
+    let health: &dyn hyscribe_write::cron::SiteHealth = &settings.health;
+    let run = (
+        settings.constants,
+        settings.uploads.as_path(),
+        extensions,
+        Some(health),
+    );
     let ran = wp_cron(&|| begun(writer.begin()), run, clock, failed).await;
     let lines = match ran {
         Ok(Ran::Idle) => Vec::new(),
@@ -148,7 +165,9 @@ pub(crate) async fn task(
 
 /// `hyscribe cron run`: the due events once, then exit.
 pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<String, String> {
-    let (lines, settings) = settings(config, home);
+    // `cron run` is started from the `hyscribe/` folder, as the docs tell
+    // it, so the binary's own name stands for the folder's.
+    let (lines, settings) = settings(config, home, "./hyscribe");
     for line in lines {
         let _ = writeln!(out, "{line}");
     }

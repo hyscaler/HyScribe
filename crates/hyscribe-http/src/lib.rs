@@ -57,6 +57,8 @@ pub use extensions::{Cron, cron_extensions, uninstall};
 mod feed;
 mod files;
 mod front;
+mod health;
+pub use health::{HealthCron, health_cron};
 mod loaders;
 mod login;
 mod mail;

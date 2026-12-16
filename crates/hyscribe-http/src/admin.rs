@@ -1129,7 +1129,7 @@ impl HealthSite for Admin<'_> {
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the
 /// binary at `binary` is in.
-fn environment(binary: &str) -> Environment {
+pub(crate) fn environment(binary: &str) -> Environment {
     let home = std::path::Path::new(binary)
         .parent()
         .filter(|home| !home.as_os_str().is_empty())

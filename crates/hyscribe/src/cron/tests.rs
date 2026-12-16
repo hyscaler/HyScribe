@@ -30,7 +30,7 @@ fn primary(extra: &[(&str, &str)]) -> Config {
 #[test]
 fn the_configuration_decides_whether_cron_runs() {
     let home = Path::new("/srv/hyscribe");
-    let (lines, plain) = settings(&primary(&[]), home);
+    let (lines, plain) = settings(&primary(&[]), home, "./hyscribe");
     assert_eq!(lines, [] as [String; 0]);
     let plain = plain.unwrap();
     assert_eq!(plain.uploads, home.join("uploads"));
@@ -39,7 +39,10 @@ fn the_configuration_decides_whether_cron_runs() {
     let site = tempfile::tempdir().unwrap();
     let uploads = site.path().join("uploads");
     let config = primary(&[("UPLOADS_DIR", uploads.to_str().unwrap())]);
-    assert_eq!(settings(&config, home).1.unwrap().uploads, uploads);
+    assert_eq!(
+        settings(&config, home, "./hyscribe").1.unwrap().uploads,
+        uploads
+    );
     std::fs::write(site.path().join("object-cache.php"), "<?php").unwrap();
     let cache = format!(
         "cron: off, since {}/object-cache.php is a persistent object cache that keeps \
@@ -52,20 +55,20 @@ fn the_configuration_decides_whether_cron_runs() {
     assert_eq!((lines, got.is_ok()), (vec![ignored.to_string()], true));
     // The service's task also stops for DISABLE_WP_CRON, which `cron run` ignores.
     let disabled = primary(&[("DISABLE_WP_CRON", "true")]);
-    assert!(settings(&disabled, home).1.is_ok());
-    let (lines, task) = service(&disabled, home);
+    assert!(settings(&disabled, home, "./hyscribe").1.is_ok());
+    let (lines, task) = service(&disabled, home, "./hyscribe");
     let line = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     assert_eq!((lines, task.is_none()), (vec![line.to_string()], true));
     let shadow = primary(&[("MODE", "shadow"), ("DISABLE_WP_CRON", "true")]);
-    let (lines, task) = service(&shadow, home);
+    let (lines, task) = service(&shadow, home, "./hyscribe");
     assert_eq!(lines, [SHADOW]);
     assert!(task.is_none());
-    assert!(service(&primary(&[]), home).1.is_some());
+    assert!(service(&primary(&[]), home, "./hyscribe").1.is_some());
 }
 
 /// [`settings`] with the settings left out.
 fn settings_of(config: &Config) -> (Vec<String>, Result<(), String>) {
-    let (lines, settings) = settings(config, Path::new("/"));
+    let (lines, settings) = settings(config, Path::new("/"), "./hyscribe");
     (lines, settings.map(drop))
 }
 
@@ -87,7 +90,7 @@ fn with_saves_in(home: &Path, sql: &[&str], test: impl AsyncFnOnce(&Writer, &Set
         .build()
         .unwrap();
     let config = primary(&[]);
-    let settings = settings(&config, home).1.unwrap();
+    let settings = settings(&config, home, "./hyscribe").1.unwrap();
     runtime.block_on(async {
         let writer = Writer::open(&config.database, Mode::Primary).await;
         test(&writer.unwrap().unwrap(), &settings).await;

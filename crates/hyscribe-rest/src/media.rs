@@ -38,8 +38,50 @@ pub(crate) fn endpoints(regex: &str) -> Option<Vec<Endpoint>> {
             }
             Some(endpoints)
         }
+        "/wp/v2/media/(?P<id>[\\d]+)/edit" => Some(vec![Endpoint {
+            args: edit_args(),
+            permission: edit_permission,
+            callback: None,
+        }]),
         _ => None,
     }
+}
+
+/// `get_edit_media_item_args()`: the edit's own arguments, then the
+/// attachment's fields it takes, in PHP's order.
+fn edit_args() -> Vec<Arg> {
+    let fields = posts::args::save(Kind::Attachment);
+    let mut args = vec![
+        typed("src", r#"{"type":"string","format":"uri","required":true}"#),
+        typed("modifiers", MODIFIERS),
+        typed(
+            "rotation",
+            r#"{"type":"integer","minimum":0,"exclusiveMinimum":true,"maximum":360,"exclusiveMaximum":true}"#,
+        ),
+    ];
+    args.extend(
+        ["x", "y", "width", "height"]
+            .map(|name| typed(name, r#"{"type":"number","minimum":0,"maximum":100}"#)),
+    );
+    args.extend(
+        ["caption", "description", "title", "post", "alt_text"]
+            .into_iter()
+            .filter_map(|name| fields.iter().find(|arg| arg.name == name).cloned()),
+    );
+    args
+}
+
+/// The `modifiers` schema: each entry one of the editor's three edits,
+/// told by its `type` and given by its `args`.
+const MODIFIERS: &str = r#"{"type":"array","minItems":1,"items":{"type":"object","required":["type","args"],"oneOf":[{"title":"Flip","properties":{"type":{"type":"string","enum":["flip"]},"args":{"type":"object","required":["flip"],"properties":{"flip":{"type":"object","required":["horizontal","vertical"],"properties":{"horizontal":{"type":"boolean"},"vertical":{"type":"boolean"}}}}}}},{"title":"Rotation","properties":{"type":{"type":"string","enum":["rotate"]},"args":{"type":"object","required":["angle"],"properties":{"angle":{"type":"number"}}}}},{"title":"Crop","properties":{"type":{"type":"string","enum":["crop"]},"args":{"type":"object","required":["left","top","width","height"],"properties":{"left":{"type":"number"},"top":{"type":"number"},"width":{"type":"number"},"height":{"type":"number"}}}}}]}}"#;
+
+/// `edit_media_item_permissions_check()`.
+fn edit_permission(context: &Context, params: &Params) -> Result<(), RestError> {
+    if !context.can("upload_files") {
+        let message = "Sorry, you are not allowed to upload media on this site.";
+        return Err(context.forbidden("rest_cannot_edit_image", message));
+    }
+    posts::update_permission(context, params, Kind::Attachment)
 }
 
 /// `get_media_types()`: the allowed MIME types by their first part.

@@ -239,6 +239,8 @@ async fn written(
         }
         // Its file is written first, by `rest::uploads`.
         hyscribe_rest::Write::Upload(_) => Err(Error::Unported("an upload's file")),
+        // The edit the plan asks for is the next job.
+        hyscribe_rest::Write::Edit(_) => Err(Error::Unported("an image edit")),
         hyscribe_rest::Write::Term(save) => term_saved(write, save).await,
         hyscribe_rest::Write::DeleteTerm(taxonomy, id) => {
             let deleted = wp_delete_term(write, taxonomy_of(taxonomy), *id).await;

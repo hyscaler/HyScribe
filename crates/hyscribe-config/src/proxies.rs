@@ -76,21 +76,62 @@ impl Cidr {
     }
 }
 
+/// The entry that stands for [`PRIVATE_RANGES`], in any case.
+pub const PRIVATE: &str = "private";
+
+/// What `private` trusts: loopback, RFC 1918, shared address space
+/// (RFC 6598) and IPv6 unique local addresses; never link-local (ADR 0031).
+const PRIVATE_RANGES: [&str; 7] = [
+    "127.0.0.0/8",
+    "::1",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "100.64.0.0/10",
+    "fc00::/7",
+];
+
 /// The ranges of a comma separated list; `None` where it is too long, has
-/// too many entries or one that is no address or range. Empty entries are
-/// skipped.
+/// too many entries or one that is no address, range or `private`, which
+/// counts as its seven ranges. Empty entries are skipped.
 pub fn parse_list(text: &str) -> Option<Vec<Cidr>> {
     if text.len() > MAX_TEXT {
         return None;
     }
     let mut list = Vec::new();
     for entry in text.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-        if list.len() == MAX_PROXIES {
-            return None;
+        let ranges = if entry.eq_ignore_ascii_case(PRIVATE) {
+            private_list()
+        } else {
+            vec![Cidr::parse(entry)?]
+        };
+        for range in ranges {
+            if list.len() == MAX_PROXIES {
+                return None;
+            }
+            list.push(range);
         }
-        list.push(Cidr::parse(entry)?);
     }
     Some(list)
+}
+
+/// Whether a list names `private`.
+pub fn names_private(text: &str) -> bool {
+    text.split(',')
+        .any(|entry| entry.trim().eq_ignore_ascii_case(PRIVATE))
+}
+
+/// The ranges `private` stands for.
+pub fn private_list() -> Vec<Cidr> {
+    PRIVATE_RANGES
+        .iter()
+        .filter_map(|r| Cidr::parse(r))
+        .collect()
+}
+
+/// Whether `ip`, or the IPv4 address it maps, is in a range of `private`.
+pub fn is_private(ip: IpAddr) -> bool {
+    private_list().iter().any(|range| range.contains(ip))
 }
 
 /// The list used where `TRUSTED_PROXIES` is not set: loopback.

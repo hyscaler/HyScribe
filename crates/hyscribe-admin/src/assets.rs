@@ -1146,6 +1146,14 @@ impl Dependencies {
     }
 }
 
+/// The call that gives `wp.i18n` the `default` domain's locale data `json`,
+/// as `print_translations()` prints it.
+pub(crate) fn locale_data_call(json: &str) -> String {
+    format!(
+        "( function( domain, translations ) {{\n\tvar localeData = translations.locale_data[ domain ] || translations.locale_data.messages;\n\tlocaleData[\"\"].domain = domain;\n\twp.i18n.setLocaleData( localeData, domain );\n}} )( \"default\", {json} );"
+    )
+}
+
 /// `print_translations()`'s tag of a script's locale data, if it has any.
 fn translations_tag(handle: &str) -> Vec<u8> {
     let Some(json) = crate::look::script_translations(handle) else {
@@ -1153,9 +1161,7 @@ fn translations_tag(handle: &str) -> Vec<u8> {
     };
     let id = format!("{handle}-js-translations");
     let source = String::from_utf8_lossy(&rawurlencode(id.as_bytes())).into_owned();
-    let text = format!(
-        "\n( function( domain, translations ) {{\n\tvar localeData = translations.locale_data[ domain ] || translations.locale_data.messages;\n\tlocaleData[\"\"].domain = domain;\n\twp.i18n.setLocaleData( localeData, domain );\n}} )( \"default\", {json} );\n//# sourceURL={source}\n"
-    );
+    let text = format!("\n{}\n//# sourceURL={source}\n", locale_data_call(&json));
     tag(
         b"script",
         &[(b"id", Some(id.as_bytes()))],

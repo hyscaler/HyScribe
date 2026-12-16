@@ -89,7 +89,7 @@ impl Renderer<'_> {
 
     /// `get_the_excerpt()` with `excerpt_length` and `excerpt_more` as given.
     pub(crate) fn excerpt(&mut self, post: &Post, length: i64, more: &[u8]) -> Vec<u8> {
-        if !post.password.is_empty() {
+        if self.context.password_required(post) {
             return b"There is no excerpt because this is a protected post.".to_vec();
         }
         // wp_trim_excerpt()
@@ -101,8 +101,8 @@ impl Renderer<'_> {
         let content = self.excerpt_remove_blocks(&content);
         let content = excerpt_remove_footnotes(&content);
         // Without `do_blocks()` and `wp_filter_content_tags()`, which
-        // `wp_trim_excerpt()` takes off; PHP's `autoembed()` is left out.
-        let content = self.apply_the_content(&content, &[10, 11, 20]);
+        // `wp_trim_excerpt()` takes off.
+        let content = self.apply_the_content(&content, &[8, 10, 11, 20]);
         let content = replace(&content, b"]]>", b"]]&gt;");
         wp_trim_words(&content, length, more)
     }

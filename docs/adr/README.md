@@ -32,6 +32,8 @@ One file per decision, numbered, never renumbered. Status is one of: Proposed, A
 | [0026](0026-object-cache.md) | The object cache | Accepted (2026-12-05) |
 | [0027](0027-page-cache-on-disk.md) | The page cache on disk | Accepted (2026-12-05) |
 | [0028](0028-allocator-on-musl.md) | mimalloc as the allocator of the musl builds | Accepted (2026-12-04) |
+| [0029](0029-object-storage-for-uploads.md) | Object storage for uploads | Accepted (2026-12-14) |
+| [0031](0031-trusted-proxies-on-managed-platforms.md) | Trusted proxies on managed platforms | Accepted (2026-12-14) |
 
 ## Template
 

@@ -33,3 +33,12 @@ Under concurrent requests musl's allocator serialized the threads: the server's 
 - The binary grows by a few hundred kilobytes
 - Secure mode commits mimalloc's whole page map at start: a few megabytes more resident memory
 - A new mimalloc release is a new audit, as for any dependency
+
+## Amendment (2026-12-16): a bound on requests answered at once
+
+- Under 50 uncached page views at once on two CPUs, a build with mimalloc grew to over 3 GB and kept it. Each request answered holds its page's memory and several threads, and mimalloc keeps memory for each thread; nothing bounded the threads but tokio's limit of 512
+- HyScribe answers at most two requests a CPU at once, no fewer than 8 and no more than 64. The others wait, first come first served, within `REQUEST_TIME_LIMIT`, after which they get its 503
+- The bound is inside the page cache and after the body is read: a cached page, a static file or a slow upload takes no turn
+- Measured with 5,000 page views, 50 at once, on two CPUs: 3,172 MB at the peak and 427 requests a second without the bound; 305 MB and 478 with 8 at once; 1,089 MB and 439 with 16
+- Not chosen: a shorter purge delay of mimalloc (`MIMALLOC_PURGE_DELAY`), which gives memory back after the load but leaves the peak, and threads kept alive for longer, which changed neither
+- A request that waits on a slow server elsewhere keeps its turn while it waits, as a PHP worker does. A request to the site itself from within a request takes a second turn; if every turn waits so, the time limit ends them

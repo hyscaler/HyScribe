@@ -81,3 +81,10 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 - Extensions that vary a page on something the host cannot see must use `donotcachepage`
 - The index lives in memory, so a restart starts empty (the start purges anyway)
 - A cached page is served without the database being up; once a write or the time to live clears it, the next request sees the database as it is
+
+## Amendment (2026-12-14): telling a CDN in front
+
+- `CDN_CACHE_TTL` (seconds, 1 to a year, unset by default) adds `Cache-Control: public, max-age=0, s-maxage=N` and `CDN-Cache-Control: max-age=N` to exactly the answers this cache keeps, with the cache on or off: one decision, the request's (`GET` or `HEAD`, no cookie or header listed above, only the content query vars) and the answer's (marked by its route, 200, no `Set-Cookie`, no private `Cache-Control`), which the cache and the headers both call. Every other answer is left as it was
+- The headers are added inside the cache, so a stored entry holds them and a hit equals its miss; the service purges the cache at start, so a changed key never serves old headers
+- `max-age=0` keeps browsers asking, so a visitor who logs in never sees a copy kept by their own browser
+- HyScribe purges no CDN: the time to live bounds how stale a page is there. A CDN that answers from its cache does not read the request's cookies by itself; its operator must pass requests with the cookies listed above, the admin and the login to HyScribe, as with any WordPress cache in front (docs/operators/replicas.md)

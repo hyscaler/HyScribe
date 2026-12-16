@@ -1337,6 +1337,23 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
         }
         "delete-comment" | "dim-comment" => comment_ajax(site, asked, action == "dim-comment"),
         "save-attachment" | "save-attachment-compat" => attachment_ajax(site, asked, action),
+        "wp-remove-post-lock" => {
+            let id = post_int(asked, "post_ID");
+            let lock = asked.post("active_post_lock");
+            let post = u64::try_from(id).ok().and_then(|id| site.post(id));
+            // `wp_die( 0 )` without a post or a lock sent to drop.
+            if id == 0 || lock.is_none_or(Value::is_empty) || post.is_none() {
+                return Err(ajax(200, "0"));
+            }
+            ajax_referer(site, asked, &format!("update-post_{id}"), None)?;
+            allowed(can_for(site, "edit_post", id))?;
+            // `explode()` of a list is a fatal error in PHP, which this
+            // reaches only past the checks above, as `explode()` does.
+            if matches!(lock, Some(Value::Array(_))) {
+                return Err(not_ported());
+            }
+            Ok(())
+        }
         "delete-post" => {
             let id = post_int(asked, "id");
             ajax_referer(site, asked, &format!("delete-post_{id}"), None)?;
@@ -1464,6 +1481,7 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             ajax_referer(site, asked, nonce, None)?;
             Err(site_health_error())
         }
+        "search-install-plugins" => ajax_referer(site, asked, "updates", None),
         "health-check-site-status-result" => {
             ajax_referer(site, asked, "health-check-site-status-result", None)?;
             if site.current_user_can("view_site_health_checks", &[]) {

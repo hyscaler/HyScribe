@@ -10,6 +10,7 @@ use hyscribe_phpser::{Key, Value};
 
 use crate::blocks::Block;
 use crate::content::THE_CONTENT_PRIORITIES;
+pub use crate::core_blocks::Passwords;
 use crate::site::{Request, Site};
 use crate::template::Renderer;
 use crate::theme::Theme;
@@ -25,6 +26,11 @@ impl<'a> Rendering<'a> {
         Rendering {
             renderer: Renderer::new(theme, site, request),
         }
+    }
+
+    /// Asks for the passwords `passwords` says from here on.
+    pub fn ask(&mut self, passwords: Passwords) {
+        self.renderer.context.passwords = passwords;
     }
 
     /// `apply_filters( 'the_content', $post->post_content )`.

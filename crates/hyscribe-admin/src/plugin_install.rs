@@ -263,13 +263,30 @@ fn listed(
     tab: &str,
     listing: Result<&[Card], &str>,
 ) -> Option<String> {
+    let heading = "<h2 class='screen-reader-text'>Plugins list</h2>";
+    let at = (request.origin, request.uri);
+    let (_, shown) = display(site, at, (args, tab), listing, heading)?;
+    Some(format!(
+        "\t\t\t<form id=\"plugin-filter\" method=\"post\">\n\t\t{shown}\t</form>\n"
+    ))
+}
+
+/// What the list's `display()` prints, from the referer field to the bottom
+/// navigation, and the number of plugins found: those of `tab` on the page
+/// asked, or why there are none; none for a page past the last.
+fn display(
+    site: &dyn PostsSite,
+    (origin, uri): (&str, &str),
+    (args, tab): (&Args, &str),
+    listing: Result<&[Card], &str>,
+    heading: &str,
+) -> Option<(usize, String)> {
     let found: Vec<&Card> = match (listing, tab, args.by.as_deref()) {
         (Err(_), ..) => Vec::new(),
         // The index has no authors or tags.
         (Ok(_), "search", Some("author" | "tag")) => Vec::new(),
         (Ok(cards), "search", Some("term") | None) => {
-            let term = String::from_utf8_lossy(&hyscribe_phpser::urldecode(args.term.as_bytes()))
-                .to_lowercase();
+            let term = args.term.to_lowercase();
             let named = |card: &&Card| card.id.to_lowercase().contains(&term);
             cards.iter().filter(named).collect()
         }
@@ -293,15 +310,57 @@ fn listed(
         (_, 0) => "<tr class=\"no-items\"><td class=\"colspanchange\" colspan=\"0\">\t\t\t<div class=\"no-plugin-results\">No plugins found. Try a different search.</div>\n\t\t\t</td></tr>".into(),
         _ => shown.map(|card| self::card(site, card)).collect::<String>(),
     };
-    let url = format!("{}{}", request.origin, request.uri);
-    let (total, pages, page) = (total as u64, pages as u64, page as u64);
-    let nav = |which| pagination(which, "Plugins list navigation", total, pages, page, &url);
-    Some(format!(
-        "\t\t\t<form id=\"plugin-filter\" method=\"post\">\n\t\t{}\t\t\t<div class=\"tablenav top\">\n\t\t\t\t<div class=\"alignleft actions\">\n\t\t\t\t\t\t\t\t\t</div>\n\t\t\t\t{}\t\t\t\t<br class=\"clear\" />\n\t\t\t</div>\n\t\t<div class=\"wp-list-table widefat plugin-install\">\n\t\t<h2 class='screen-reader-text'>Plugins list</h2>\t<div id=\"the-list\">\n\t\t{rows}\t</div>\n</div>\n\t\t\t\t\t<div class=\"tablenav bottom\">\n\t\t\t\t{}\t\t\t\t<br class=\"clear\" />\n\t\t\t</div>\n\t\t\t\t</form>\n",
-        wp_referer_field(request.uri),
+    let url = format!("{origin}{uri}");
+    let (count, pages, page) = (total as u64, pages as u64, page as u64);
+    let nav = |which| pagination(which, "Plugins list navigation", count, pages, page, &url);
+    let html = format!(
+        "{}\t\t\t<div class=\"tablenav top\">\n\t\t\t\t<div class=\"alignleft actions\">\n\t\t\t\t\t\t\t\t\t</div>\n\t\t\t\t{}\t\t\t\t<br class=\"clear\" />\n\t\t\t</div>\n\t\t<div class=\"wp-list-table widefat plugin-install\">\n\t\t{heading}\t<div id=\"the-list\">\n\t\t{rows}\t</div>\n</div>\n\t\t\t\t\t<div class=\"tablenav bottom\">\n\t\t\t\t{}\t\t\t\t<br class=\"clear\" />\n\t\t\t</div>\n\t\t\t",
+        wp_referer_field(uri),
         nav("top"),
         nav("bottom"),
-    ))
+    );
+    Some((total, html))
+}
+
+/// `wp_ajax_search_install_plugins()`, whose live search Add Plugins fires
+/// as the user types: the list `display()` prints and the number found as
+/// `wp_send_json_success()` sends them, or `wp_send_json_error()`'s refusal
+/// for who may not install plugins, whose list is never read. `at` is the
+/// origin and the request the list pages from; none for a page past the
+/// last.
+pub fn search_install_plugins(
+    site: &dyn PostsSite,
+    at: (&str, &str),
+    args: &Args,
+    cards: impl FnOnce() -> Result<Vec<Card>, String>,
+) -> Option<Vec<u8>> {
+    let object = |entries: Vec<(&str, Value)>| {
+        let entries = entries
+            .into_iter()
+            .map(|(key, value)| (Key::String(key.into()), value));
+        Value::Array(entries.collect())
+    };
+    let sent = match site.can("install_plugins") {
+        false => {
+            let message = "Sorry, you are not allowed to manage plugins for this site.";
+            let data = object(vec![("errorMessage", Value::String(message.into()))]);
+            object(vec![("success", Value::Bool(false)), ("data", data)])
+        }
+        true => {
+            let listing = cards();
+            let listing = listing.as_deref().map_err(String::as_str);
+            let (count, items) = display(site, at, (args, "search"), listing, "")?;
+            let data = object(vec![
+                (
+                    "count",
+                    Value::Int(i64::try_from(count).unwrap_or(i64::MAX)),
+                ),
+                ("items", Value::String(items.into_bytes())),
+            ]);
+            object(vec![("success", Value::Bool(true)), ("data", data)])
+        }
+    };
+    hyscribe_phpser::json_encode(&sent)
 }
 
 /// A plugin's card, without the ratings, dates and counts the index does
@@ -355,11 +414,15 @@ fn card(site: &dyn PostsSite, card: &Card) -> String {
             "plugin-install.php?tab=plugin-information&plugin={id}&TB_iframe=true&width=600&height=550"
         ),
     );
+    // The index holds no icons, so a card shows HyScribe's mark, which the
+    // admin serves.
+    let icon = BarSite::admin_url(site, "images/hyscribe-mark.svg");
     format!(
-        "\t\t<div class=\"plugin-card plugin-card-{}\">\n\t\t\t\t\t\t<div class=\"plugin-card-top\">\n\t\t\t\t<div class=\"name column-name\">\n\t\t\t\t\t<h3>\n\t\t\t\t\t\t<a href=\"{}\" class=\"thickbox open-plugin-details-modal\">\n\t\t\t\t\t\t{}\t\t\t\t\t\t<img src=\"\" class=\"plugin-icon\" alt=\"\" />\n\t\t\t\t\t\t</a>\n\t\t\t\t\t</h3>\n\t\t\t\t</div>\n\t\t\t\t<div class=\"action-links\">\n\t\t\t\t\t<ul class=\"plugin-action-buttons\"><li>{button}</li></ul>\t\t\t\t</div>\n\t\t\t\t<div class=\"desc column-description\">\n\t\t\t\t\t<p>Version {}, for HyScribe SDK {}.</p>\n\t\t\t\t\t<p class=\"authors\"></p>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t</div>\n\t\t\t",
+        "\t\t<div class=\"plugin-card plugin-card-{}\">\n\t\t\t\t\t\t<div class=\"plugin-card-top\">\n\t\t\t\t<div class=\"name column-name\">\n\t\t\t\t\t<h3>\n\t\t\t\t\t\t<a href=\"{}\" class=\"thickbox open-plugin-details-modal\">\n\t\t\t\t\t\t{}\t\t\t\t\t\t<img src=\"{}\" class=\"plugin-icon\" alt=\"\" />\n\t\t\t\t\t\t</a>\n\t\t\t\t\t</h3>\n\t\t\t\t</div>\n\t\t\t\t<div class=\"action-links\">\n\t\t\t\t\t<ul class=\"plugin-action-buttons\"><li>{button}</li></ul>\t\t\t\t</div>\n\t\t\t\t<div class=\"desc column-description\">\n\t\t\t\t\t<p>Version {}, for HyScribe SDK {}.</p>\n\t\t\t\t\t<p class=\"authors\"></p>\n\t\t\t\t</div>\n\t\t\t</div>\n\t\t</div>\n\t\t\t",
         esc_attr(id.as_bytes()),
         text(&esc_url(details.as_bytes())),
         esc_html(id.as_bytes()),
+        text(&esc_url(icon.as_bytes())),
         esc_html(version.as_bytes()),
         esc_html(sdk.as_bytes()),
     )

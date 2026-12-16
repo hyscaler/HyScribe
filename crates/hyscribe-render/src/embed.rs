@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `WP_Embed`: URLs alone on their line or in their paragraph turned into
-//! embeds (`autoembed()`), each through `WP_Embed::shortcode()` with its
+//! `WP_Embed`: the `[embed]` shortcode (`run_shortcode()`) and URLs alone on
+//! their line or in their paragraph (`autoembed()`) turned into embeds, each
+//! through the URL handlers and `WP_Embed::shortcode()` with its
 //! cache in the post's `_oembed_` meta, written as PHP writes it in primary
 //! mode only. A page view's `usecache` serves a cached embed however old,
 //! so `oembed_ttl` only matters when a post is saved. While fetches are
@@ -15,18 +16,21 @@
 //! memory costs nothing. Each embed may make a few requests (its page, the
 //! provider's endpoint).
 //!
-//! Not ported: the audio and video handlers (a URL ending in a media
-//! extension stays as it is), the `oembed_cache` posts of content without
-//! a post, and embeds of the site's own posts; none of them fetch.
+//! Not ported: the `oembed_cache` posts of content without a post, and a new
+//! embed of the site's own posts, whose URL stays as it is unless PHP cached
+//! its embed ([`embeds_own_site`] tells); neither fetches.
 
 mod cache;
 mod oembed;
 
-use hyscribe_kses::url_host;
+use hyscribe_kses::{esc_html, esc_url, url_host};
 use hyscribe_phpser::{Key, Value, is_empty_string, md5, urlencode};
 
+use crate::attachment::prepend::{AUDIO, VIDEO_TYPES};
 use crate::autop::replace_in_html_tags;
 use crate::outbound::Size;
+use crate::shortcode::{escape_brackets_in_elements, replace_shortcodes, shortcode_parse_atts};
+use crate::shortcodes::{given, set_key};
 use crate::site::Site;
 use crate::template::{Renderer, replace};
 
@@ -41,11 +45,6 @@ const DEFAULTS: Size = Size {
     width: 500,
     height: 750,
 };
-
-/// `wp_get_audio_extensions()` and `wp_get_video_extensions()`.
-const MEDIA: [&[u8]; 10] = [
-    b"mp3", b"ogg", b"flac", b"m4a", b"wav", b"mp4", b"m4v", b"webm", b"ogv", b"flv",
-];
 
 /// How many embeds one render fetches at most. PHP fetches every one, so a
 /// page of covers with distinct URLs makes the site fetch for as long as it
@@ -76,7 +75,7 @@ pub(crate) fn oembed_html(
     // is not asked for again on every render; one that was off is not.
     let got = match wp_oembed_get(site, url, DEFAULTS) {
         Got::Html(html) => Some(Some(html)),
-        Got::Failed => Some(None),
+        Got::Failed | Got::Away => Some(None),
         Got::Off => None,
     };
     // An embed that was not fetched, as no fetch was made, is not counted.
@@ -212,100 +211,272 @@ fn embedded_quote(html: &[u8]) -> bool {
     })
 }
 
+/// What embeds a URL without asking a provider, `get_embed_handler_html()`.
+enum Handler<'a> {
+    /// The YouTube embed URL handler, with the video's ID.
+    YouTube(&'a [u8]),
+    /// `wp_embed_handler_audio()`.
+    Audio,
+    /// `wp_embed_handler_video()`.
+    Video,
+}
+
+/// The handler of `url`, if one takes it.
+fn handler(url: &[u8]) -> Option<Handler<'_>> {
+    if let Some(id) = youtube_id(url) {
+        return Some(Handler::YouTube(id));
+    }
+    // `#^https?://.+?\.(mp3|...)$#i`: a character at least before the dot.
+    let body = url.get(scheme(url)?..).unwrap_or_default();
+    let dot = body.iter().rposition(|&b| b == b'.').filter(|&at| at > 0)?;
+    let kind = body.get(dot + 1..).unwrap_or_default();
+    let of = |types: &[(&str, &str)]| {
+        let mut known = types.iter().map(|(known, _)| known.as_bytes());
+        known.any(|known| known.eq_ignore_ascii_case(kind))
+    };
+    if of(&AUDIO) {
+        return Some(Handler::Audio);
+    }
+    of(&VIDEO_TYPES).then_some(Handler::Video)
+}
+
+/// The size `$attr`, over `wp_embed_defaults()`, asks for, and
+/// `md5( $url . serialize( $attr ) )`, which names the embed's cache.
+fn cache_key(url: &[u8], attr: &[(Key, Value)]) -> (Size, String) {
+    let mut args = vec![
+        (Key::String(b"width".to_vec()), Value::Int(DEFAULTS.width)),
+        (Key::String(b"height".to_vec()), Value::Int(DEFAULTS.height)),
+    ];
+    // `array_merge()` sets named arguments and adds the others.
+    let mut unnamed = 0;
+    for (key, value) in attr {
+        let key = match key {
+            Key::Int(_) => {
+                unnamed += 1;
+                Key::Int(unnamed - 1)
+            }
+            named => named.clone(),
+        };
+        set_key(&mut args, key, value.clone());
+    }
+    let side = |name| given(&args, name).map_or(0, Value::to_int);
+    let size = Size {
+        width: side("width"),
+        height: side("height"),
+    };
+    let key = md5(&[url, &hyscribe_phpser::encode(&Value::Array(args))].concat());
+    (size, key)
+}
+
+/// The URL of an `[embed]`: its content, else its `src`.
+fn embed_url(attr: &[(Key, Value)], content: Option<&[u8]>) -> Vec<u8> {
+    let content = content.filter(|url| !is_empty_string(url));
+    content.map_or_else(
+        || given(attr, "src").map_or_else(Vec::new, Value::to_php_string),
+        <[u8]>::to_vec,
+    )
+}
+
+/// The post `update_post_meta()` writes `post`'s meta to: a revision's
+/// parent, else the post itself.
+fn meta_target(site: &dyn Site, post: u64) -> u64 {
+    let revision = site.post(post).filter(|post| post.post_type == "revision");
+    let parent = revision.map(|post| post.parent);
+    parent.filter(|parent| *parent != 0).unwrap_or(post)
+}
+
+/// Whether `url` is on the site's own host.
+fn own(site: &dyn Site, url: &[u8]) -> bool {
+    let home = url_host(&site.home_url());
+    home.is_some() && url_host(url) == home
+}
+
+/// Whether the `the_content` filters would embed a page of this site in
+/// `content` of the post `post` that PHP has not cached the embed of: what
+/// is not ported, so its URL stays as it is.
+pub fn embeds_own_site(site: &dyn Site, post: u64, content: &[u8]) -> bool {
+    let left = |url: &[u8], attr: &[(Key, Value)]| {
+        let url = replace(url, b"&amp;", b"&");
+        own(site, &url)
+            && handler(&url).is_none()
+            && site
+                .post_meta(post, &format!("_oembed_{}", cache_key(&url, attr).1))
+                .is_none_or(|cache| is_empty_string(&cache))
+    };
+    let mut found = false;
+    let rest = replace_shortcodes(
+        &escape_brackets_in_elements(content),
+        &[b"embed"],
+        &mut |shortcode| {
+            let attr = shortcode_parse_atts(shortcode.atts);
+            let url = embed_url(&attr, shortcode.content);
+            found |= !shortcode.escaped() && left(&url, &attr);
+            Vec::new()
+        },
+    );
+    let rest = replace_in_html_tags(&rest, b"\n", BREAK);
+    for matcher in [alone, paragraph] {
+        each(&rest, matcher, &mut |url| {
+            found |= left(url, &[]);
+            url.to_vec()
+        });
+    }
+    found
+}
+
+/// What stands for a line feed inside a tag while the lines are read.
+const BREAK: &[u8] = b"<!-- wp-line-break -->";
+
+/// `preg_replace_callback()` of a pattern `matcher` finds at a position,
+/// its URL given to `callback`.
+fn each(
+    text: &[u8],
+    matcher: fn(&[u8], usize) -> Found,
+    callback: &mut dyn FnMut(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut copied = 0;
+    // A match ends past its URL, so the next search starts later.
+    while let Some((lead, url, end)) = (copied..text.len()).find_map(|at| matcher(text, at)) {
+        out.extend(text.get(copied..lead).unwrap_or_default());
+        out.extend(callback(text.get(lead..url).unwrap_or_default()));
+        out.extend(text.get(url..end).unwrap_or_default());
+        copied = end;
+    }
+    out.extend(text.get(copied..).unwrap_or_default());
+    out
+}
+
 impl Renderer<'_> {
+    /// `WP_Embed::run_shortcode()`, then `WP_Embed::autoembed()`.
+    pub(crate) fn embeds(&mut self, content: &[u8]) -> Vec<u8> {
+        let content = self.run_embed_shortcode(content);
+        self.autoembed(&content)
+    }
+
     /// `WP_Embed::autoembed()`.
     pub(crate) fn autoembed(&mut self, content: &[u8]) -> Vec<u8> {
-        const BREAK: &[u8] = b"<!-- wp-line-break -->";
         let content = replace_in_html_tags(content, b"\n", BREAK);
         // PHP first looks for `#(^|\s|>)https?://#i`, which only saves work.
-        let lines = self.each(&content, alone);
-        let paragraphs = self.each(&lines, paragraph);
+        let mut embed = |url: &[u8]| self.embed(url, &[]).unwrap_or_else(|url| url);
+        let lines = each(&content, alone, &mut embed);
+        let paragraphs = each(&lines, paragraph, &mut embed);
         replace(&paragraphs, BREAK, b"\n")
     }
 
-    /// `preg_replace_callback()` of a pattern `matcher` finds at a position,
-    /// with `autoembed_callback()`.
-    fn each(&mut self, text: &[u8], matcher: fn(&[u8], usize) -> Found) -> Vec<u8> {
-        let mut out = Vec::with_capacity(text.len());
-        let mut copied = 0;
-        // A match ends past its URL, so the next search starts later.
-        while let Some((lead, url, end)) = (copied..text.len()).find_map(|at| matcher(text, at)) {
-            out.extend(text.get(copied..lead).unwrap_or_default());
-            out.extend(self.embed(text.get(lead..url).unwrap_or_default()));
-            out.extend(text.get(url..end).unwrap_or_default());
-            copied = end;
+    /// `WP_Embed::shortcode( $attr, $url )` of an `[embed]`: a URL without
+    /// an embed becomes a link, `maybe_make_link()`.
+    pub(crate) fn embed_shortcode(
+        &mut self,
+        attr: &[(Key, Value)],
+        content: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let url = embed_url(attr, content);
+        if is_empty_string(&url) {
+            return Vec::new();
         }
-        out.extend(text.get(copied..).unwrap_or_default());
-        out
+        self.embed(&url, attr).unwrap_or_else(|url| {
+            let text = esc_html(&url);
+            [
+                b"<a href=\"",
+                &esc_url(&url)[..],
+                b"\">",
+                text.as_bytes(),
+                b"</a>",
+            ]
+            .concat()
+        })
     }
 
-    /// `WP_Embed::shortcode( array(), $url )` with `linkifunknown` off: the
-    /// embed, or the URL when there is none.
-    fn embed(&mut self, url: &[u8]) -> Vec<u8> {
+    /// `WP_Embed::shortcode( $attr, $url )`: the embed, or the URL as the
+    /// error when there is none.
+    fn embed(&mut self, url: &[u8], attr: &[(Key, Value)]) -> Result<Vec<u8>, Vec<u8>> {
         let url = replace(url, b"&amp;", b"&");
-        if let Some(handled) = self.handler(&url) {
-            return handled;
+        if let Some(handler) = handler(&url) {
+            return Ok(self.handled(&handler, &url, attr));
         }
         let site = self.context.site;
-        let home = url_host(&site.home_url());
-        let own = home.is_some() && url_host(&url) == home;
-        let (Some(post), false) = (self.context.post_id, own) else {
-            return url;
+        let Some(post) = self.context.post_id else {
+            return Err(url);
         };
-        let attr = Value::Array(vec![
-            (Key::String(b"width".to_vec()), Value::Int(DEFAULTS.width)),
-            (Key::String(b"height".to_vec()), Value::Int(DEFAULTS.height)),
-        ]);
-        let suffix = md5(&[&url[..], &hyscribe_phpser::encode(&attr)].concat());
+        let (size, suffix) = cache_key(&url, attr);
         let key = format!("_oembed_{suffix}");
         let cache = site.post_meta(post, &key).unwrap_or_default();
         if cache == UNKNOWN {
-            return url;
+            return Err(url);
         }
         if !is_empty_string(&cache) {
-            return self.embed_html(cache, &url, post);
+            return Ok(self.embed_html(cache, &url, size, post));
         }
-        match wp_oembed_get(site, &url, DEFAULTS) {
-            Got::Off => url,
+        if own(site, &url) {
+            return Err(url);
+        }
+        // A redirect off the allowed hosts is kept in memory only, as PHP
+        // follows it; without this every view would ask again.
+        let memory = site.oembed_cache();
+        let away = [&b"away "[..], &url].concat();
+        let away = OembedCache::key(&site.home_url(), &away, size.width, size.height);
+        let now = std::time::Instant::now();
+        if memory.is_some_and(|memory| memory.get(&away, now).is_some()) {
+            return Err(url);
+        }
+        match wp_oembed_get(site, &url, size) {
+            Got::Off => Err(url),
+            Got::Away => {
+                if let Some(memory) = memory {
+                    memory.put(away, None, now);
+                }
+                Err(url)
+            }
             Got::Html(html) => {
                 let now = self.context.request.now.to_string();
-                site.update_post_meta(post, &key, &html);
-                site.update_post_meta(post, &format!("_oembed_time_{suffix}"), now.as_bytes());
-                self.embed_html(html, &url, post)
+                let target = meta_target(site, post);
+                site.update_post_meta(target, &key, &html);
+                site.update_post_meta(target, &format!("_oembed_time_{suffix}"), now.as_bytes());
+                Ok(self.embed_html(html, &url, size, post))
             }
             Got::Failed => {
-                site.update_post_meta(post, &key, UNKNOWN);
-                url
+                site.update_post_meta(meta_target(site, post), &key, UNKNOWN);
+                Err(url)
             }
         }
     }
 
     /// `apply_filters( 'embed_oembed_html', ... )` with core's
     /// `wp_maybe_enqueue_oembed_host_js()`.
-    fn embed_html(&mut self, html: Vec<u8>, url: &[u8], post: u64) -> Vec<u8> {
+    fn embed_html(&mut self, html: Vec<u8>, url: &[u8], size: Size, post: u64) -> Vec<u8> {
         let hooks = self.context.site.hooks();
-        let html = hooks.embed_oembed_html(html, url, DEFAULTS, post);
+        let html = hooks.embed_oembed_html(html, url, size, post);
         if embedded_quote(&html) {
             self.assets.enqueue_script("wp-embed");
         }
         html
     }
 
-    /// `get_embed_handler_html()`: the YouTube embed URL handler's embed of
-    /// the video's page; a media URL, whose handlers are not ported, as is.
-    fn handler(&mut self, url: &[u8]) -> Option<Vec<u8>> {
-        if let Some(id) = youtube_id(url) {
-            let page = [&b"https://youtube.com/watch?v="[..], &urlencode(id)].concat();
-            return Some(self.autoembed(&page));
-        }
-        // `#^https?://.+?\.(mp3|...)$#i`
-        let start = scheme(url).unwrap_or_default();
-        let body = url.get(start..).unwrap_or_default().to_ascii_lowercase();
-        let media = MEDIA.iter().any(|extension| {
-            let dot = body.len().saturating_sub(extension.len() + 1);
-            dot > 0 && body.ends_with(extension) && body.get(dot) == Some(&b'.')
-        });
-        media.then(|| url.to_vec())
+    /// What `handler` makes of `url`: the embed of the video's page, or the
+    /// player's shortcode, which `do_shortcode()` runs later.
+    fn handled(&mut self, handler: &Handler<'_>, url: &[u8], attr: &[(Key, Value)]) -> Vec<u8> {
+        let src = || String::from_utf8_lossy(&esc_url(url)).into_owned();
+        let shortcode = match handler {
+            Handler::YouTube(id) => {
+                let page = [&b"https://youtube.com/watch?v="[..], &urlencode(id)].concat();
+                return self.autoembed(&page);
+            }
+            Handler::Audio => format!("[audio src=\"{}\" /]", src()),
+            Handler::Video => {
+                let side = |name| given(attr, name).filter(|side| !side.is_empty());
+                let size = match (side("width"), side("height")) {
+                    (Some(width), Some(height)) => format!(
+                        "width=\"{}\" height=\"{}\" ",
+                        width.to_int(),
+                        height.to_int()
+                    ),
+                    _ => String::new(),
+                };
+                format!("[video {size} src=\"{}\" /]", src())
+            }
+        };
+        shortcode.into_bytes()
     }
 }
 

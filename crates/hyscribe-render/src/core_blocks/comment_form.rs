@@ -46,7 +46,10 @@ pub(super) fn post_comments_form(context: &Context<'_>, block_: &Block<'_>) -> V
     };
     let post = context.site.post(post_id);
     // post_password_required(): the password cookie is not read.
-    if post.as_ref().is_some_and(|post| !post.password.is_empty()) {
+    if post
+        .as_ref()
+        .is_some_and(|post| context.password_required(post))
+    {
         return Vec::new();
     }
     let classes = align_link_classes(block_, vec![b"comment-respond".to_vec()]);

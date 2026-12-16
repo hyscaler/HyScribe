@@ -39,6 +39,7 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
         ("img_caption_shortcode", text("C")),
         ("img_caption_shortcode_width", Value::Int(20)),
         ("post_gallery", text("G")),
+        ("post_playlist", text("L")),
         ("use_default_gallery_style", Value::Bool(false)),
         ("gallery_style", text("S")),
         ("wp_audio_shortcode_override", text("O")),
@@ -66,6 +67,7 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
                 .to_string()
                 .into_bytes(),
             hooks.post_gallery(&attr, 2),
+            hooks.post_playlist(&attr, 2),
             hooks
                 .use_default_gallery_style(true)
                 .to_string()
@@ -94,7 +96,7 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
         .map(|got| String::from_utf8_lossy(got).into_owned())
         .collect();
     let answered = [
-        "P", "H", "60", "E", "A", "C", "20", "G", "false", "S", "O", "webm", "none", "k", "F",
+        "P", "H", "60", "E", "A", "C", "20", "G", "L", "false", "S", "O", "webm", "none", "k", "F",
         "false", "T", "D",
     ];
     assert_eq!(got, answered);
@@ -129,6 +131,11 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
         ),
         fire(
             "post_gallery",
+            text(""),
+            vec![Value::Array(attr.to_vec()), Value::Int(2)],
+        ),
+        fire(
+            "post_playlist",
             text(""),
             vec![Value::Array(attr.to_vec()), Value::Int(2)],
         ),

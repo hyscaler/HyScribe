@@ -239,6 +239,89 @@ async fn the_tagline_joins_the_home_title() {
     );
 }
 
+/// A TCP forwarder to the fixture database that can be put to sleep, as a
+/// managed database that scales to zero or restarts: asleep, it closes the
+/// connections it carried and every new one as it comes.
+struct Forwarder {
+    port: u16,
+    awake: Arc<std::sync::atomic::AtomicBool>,
+    open: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+
+impl Forwarder {
+    async fn to(database: &Database) -> Forwarder {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let awake = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let open = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let target = (database.host.clone(), database.port);
+        let (listening, carrying) = (Arc::clone(&awake), Arc::clone(&open));
+        tokio::spawn(async move {
+            loop {
+                let (mut client, _) = listener.accept().await.unwrap();
+                if !listening.load(std::sync::atomic::Ordering::SeqCst) {
+                    continue;
+                }
+                let target = target.clone();
+                carrying.lock().unwrap().push(tokio::spawn(async move {
+                    let mut server = tokio::net::TcpStream::connect(target).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                }));
+            }
+        });
+        Forwarder { port, awake, open }
+    }
+
+    fn sleep(&self) {
+        self.awake.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.open
+            .lock()
+            .unwrap()
+            .drain(..)
+            .for_each(|task| task.abort());
+    }
+
+    fn wake(&self) {
+        self.awake.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A database that goes away under a running site answers its pages with
+/// the database error page, within the pool's wait, and never stops the
+/// site: the first request once it is back reconnects and is served.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sleeping_database_answers_an_error_page_then_recovers() {
+    let fixture = fixture_config();
+    let forwarder = Forwarder::to(&fixture).await;
+    let config = Database {
+        port: forwarder.port,
+        ..fixture
+    };
+    let db = Db::connect(&config).await.unwrap();
+    let home = Some("http://127.0.0.1:8081".to_string());
+    let site = Arc::new(Site::load(db.clone(), home.clone(), home).await.unwrap());
+    let app = live(Arc::clone(&site));
+    let awake = answer(app.clone(), "GET", "/?p=1").await;
+    assert_eq!(awake.status, StatusCode::OK);
+    forwarder.sleep();
+    // Nothing kept in memory answers for the database.
+    db.flush();
+    let started = std::time::Instant::now();
+    let asleep = answer(app.clone(), "GET", "/?p=1").await;
+    assert_eq!(asleep.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        asleep
+            .body
+            .contains("<p>Error establishing a database connection</p>"),
+        "{}",
+        asleep.body
+    );
+    assert!(started.elapsed() < Duration::from_secs(15));
+    forwarder.wake();
+    let back = answer(app, "GET", "/?p=1").await;
+    assert_eq!((back.status, back.body), (awake.status, awake.body));
+}
+
 #[tokio::test]
 async fn database_errors_show_no_details() {
     let mut config = fixture_config();
@@ -288,6 +371,7 @@ async fn database_errors_show_no_details() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     // The 404 page fails while rendering, reading an option it has not loaded.
@@ -341,6 +425,10 @@ async fn database_errors_show_no_details() {
         let page = Outcome::Page(Box::new(not_found(&site, false)));
         assert!(sitemaps::serve(&site, &query, page).await.is_err());
     }
+    // So does the search for a post's old address.
+    assert!(old_slug(&site, &HashMap::new(), None, "x").await.is_err());
+    let year = (Some(2026), None, None);
+    assert!(site.db.old_date_post("x", "post", year).await.is_err());
     // A trackback's post is read after the page's own queries.
     let reply = trackback::respond(&site, 1, StatusCode::OK, &Value::Array(Vec::new())).await;
     assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -1150,6 +1238,7 @@ async fn the_front_page_links_to_home() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     // Search results list the front page with a link to it.
@@ -1349,6 +1438,7 @@ async fn failed_reads_answer_defaults() {
         mailer: Arc::new(crate::mail_off()),
         hooks: Arc::new(()),
         page_cache: None,
+        cdn_ttl: None,
         waits: Arc::default(),
     });
     // The site's global styles, read on each reload.
@@ -2487,7 +2577,11 @@ pub(crate) fn as_hyscribe(mut php: String) -> String {
     for (wordpress, hyscribe) in generator_names() {
         php = php.replace(wordpress, &hyscribe);
     }
-    php
+    // The playlist's `wp-util` settings name the Ajax screen.
+    php.replace(
+        "\"url\":\"/wp-admin/admin-ajax.php\"",
+        "\"url\":\"/hs-admin/admin-ajax.php\"",
+    )
 }
 
 /// Our page as a golden's hash takes PHP's: with WordPress's names, and
@@ -3151,13 +3245,18 @@ async fn pretty_permalinks_under_a_folder() {
 }
 
 /// Every request of `reference/rewrite/pages-golden.sh`: pages and
-/// redirects under pretty permalinks.
+/// redirects under pretty permalinks. A row's fifth column is the SHA-256
+/// of the page PHP sent (empty where it sent no body), or, on a row whose
+/// path has `embed=true`, the whole page as hex, which holds random draws
+/// the test masks. PHP's pages are kept in `kept_pages("pretty-pages")`
+/// for reading a hashed difference.
 #[tokio::test]
 async fn pretty_pages_match_php() {
     let golden = include_str!("../tests/golden/pretty-pages.tsv");
     let mut failures = Vec::new();
     let mut redirects = Vec::new();
     let mut attachments = 0;
+    let mut kept: Option<String> = None;
     let mut sites: HashMap<&str, Arc<Site>> = HashMap::new();
     for line in golden.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
@@ -3190,16 +3289,21 @@ async fn pretty_pages_match_php() {
         }
         let site = &sites[fields[0]];
         let path = String::from_utf8(hyscribe_testkit::unhex(fields[1])).unwrap();
-        let php = as_hyscribe(String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap());
         let reply = request(site, "GET", &path).await;
-        // An embed page's random draws.
-        let (php, body) = if path.contains("embed=true") {
-            (
-                without_share_draws(php),
-                without_share_draws(reply.body.clone()),
-            )
+        // An embed row keeps the whole page for its random draws, and is
+        // compared in full with them masked; every other page by its hash.
+        let embed = path.contains("embed=true");
+        let php = if embed {
+            without_share_draws(as_hyscribe(
+                String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap(),
+            ))
         } else {
-            (php, reply.body.clone())
+            String::new()
+        };
+        let body = if embed {
+            without_share_draws(reply.body.clone())
+        } else {
+            reply.body.clone()
         };
         let location = reply
             .headers
@@ -3221,7 +3325,32 @@ async fn pretty_pages_match_php() {
             redirects.push(format!("{} {path} {}/{location}", fields[0], fields[3]));
             continue;
         }
-        if reply.status.as_str() != fields[2] || location != expected || body != php {
+        // Ours with WordPress's names, as the golden script hashed PHP's page.
+        let ours = as_wordpress(reply.body.clone());
+        let same = if embed {
+            body == php
+        } else if fields[4].is_empty() {
+            ours.is_empty()
+        } else {
+            admin::tests::sha256(&ours) == fields[4]
+        };
+        if reply.status.as_str() != fields[2] || location != expected || !same {
+            // PHP's page for the difference: the embed row's own, else the
+            // page the golden script kept, if that file is there.
+            let php = if embed {
+                php
+            } else {
+                let kept = kept.get_or_insert_with(|| {
+                    std::fs::read_to_string(kept_pages("pretty-pages")).unwrap_or_default()
+                });
+                let key = format!("{}\t{}\t", fields[0], fields[1]);
+                kept.lines()
+                    .find_map(|line| line.strip_prefix(&key))
+                    .and_then(|rest| rest.rsplit('\t').next())
+                    .map_or_else(String::new, |hex| {
+                        as_hyscribe(String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap())
+                    })
+            };
             let ours = &body;
             let at = ours
                 .bytes()
@@ -4290,7 +4419,7 @@ async fn folder_pages_match_php() {
         .unwrap();
     let golden = include_str!("../tests/golden/pages-folder.tsv");
     assert_listed_pages("wordpress_saves", golden, None, "").await;
-    assert_eq!(golden.lines().count(), 25);
+    assert_eq!(golden.lines().count(), 38);
     // The canonical address itself is served, as PHP does (its body names
     // the oracle's root content URL, so it is not in the golden).
     let home = "http://127.0.0.1:8180/blog";
@@ -4468,6 +4597,30 @@ async fn title_pages_match_php() {
     let golden = include_str!("../tests/golden/pages-titles.tsv");
     assert_listed_pages("wordpress_saves", golden, None, "").await;
     assert_eq!(golden.lines().count(), 25);
+}
+
+/// The pages of `reference/pages/rendered.list` over the posts of
+/// `reference/rest/rendered.sql`: the players, playlists and their scripts,
+/// `[embed]` and the URLs of media, and their feeds, in `wordpress_saves`.
+#[tokio::test(flavor = "multi_thread")]
+async fn rendered_pages_match_php() {
+    let _saves = admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_config()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let state = include_str!("../../../reference/rest/rendered.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap();
+    hyscribe_testkit::writes::run_sql(&db, state.to_string())
+        .await
+        .unwrap();
+    saves_changed();
+    let golden = include_str!("../tests/golden/pages-rendered.tsv");
+    assert_listed_pages("wordpress_saves", golden, None, "").await;
+    assert_eq!(golden.lines().count(), 9);
 }
 
 /// The author archives of `reference/pages/authors.list`, plain and pretty,
@@ -4891,8 +5044,50 @@ async fn a_write_cut_off_by_the_time_limit_rolls_back() {
     write.commit().await.unwrap();
 }
 
+#[test]
+fn requests_at_once_follow_the_cpus() {
+    for (cpus, most) in [(1, 8), (4, 8), (5, 10), (32, 64), (usize::MAX, 64)] {
+        assert_eq!(requests_at_once(cpus), most, "{cpus}");
+    }
+}
+
+/// No more requests than the limit are answered at once, each of those
+/// waiting is answered in the end, and one dropped gives its turn back.
+#[tokio::test]
+async fn requests_wait_for_their_turn() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (counted, highest) = (Arc::clone(&now), Arc::clone(&most));
+    let brief = move || {
+        let (now, most) = (Arc::clone(&counted), Arc::clone(&highest));
+        async move {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            now.fetch_sub(1, Ordering::SeqCst);
+        }
+    };
+    let routes = Router::new()
+        .route("/", axum::routing::get(brief))
+        .route("/never", axum::routing::get(std::future::pending::<()>));
+    let app = in_turns(routes, 2);
+    let get = |path: &str| {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        app.clone().oneshot(request)
+    };
+    for _ in 0..2 {
+        let cut_off = tokio::time::timeout(Duration::from_millis(20), get("/never"));
+        assert!(cut_off.await.is_err());
+    }
+    let asked: Vec<_> = (0..7).map(|_| tokio::spawn(get("/"))).collect();
+    for answer in asked {
+        assert_eq!(answer.await.unwrap().unwrap().status(), StatusCode::OK);
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 2);
+}
+
 pub(crate) mod classic;
 pub(crate) mod comment_form;
+pub(crate) mod old_slug;
 pub(crate) mod private_views;
 pub(crate) mod toolbar;
 
@@ -5130,4 +5325,53 @@ async fn admin_shorthands_need_pretty_permalinks() {
     let page = not_found(&site, false);
     let outcome = canonical::admin_locations(&site, &uri, Outcome::Page(Box::new(page)));
     assert!(matches!(outcome, Outcome::Page(_)));
+}
+
+/// The client's address has one source, `comment_post::client_ip` (ADR
+/// 0031): outside tests no code names a forwarding header but its own
+/// `X-Forwarded-For` read, and no other code takes the connection's peer
+/// out of the request.
+#[test]
+fn only_client_ip_reads_a_forwarded_address() {
+    let headers = [
+        "\"x-forwarded-for\"",
+        "\"forwarded\"",
+        "\"x-real-ip\"",
+        "\"cf-connecting-ip\"",
+        "\"true-client-ip\"",
+        "\"x-client-ip\"",
+        "\"fastly-client-ip\"",
+        "header::forwarded",
+        "x_forwarded_for",
+    ];
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut folders = vec![crates];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !["tests", "target", "guest"].contains(&name.as_str()) {
+                    folders.push(path);
+                }
+                continue;
+            }
+            if !name.ends_with(".rs") || name == "tests.rs" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap().to_ascii_lowercase();
+            let path = path.to_string_lossy().replace('\\', "/");
+            for header in headers.iter().filter(|h| text.contains(*h)) {
+                found.push(format!("{header} in {path}"));
+            }
+            if text.contains("peer(") && !path.ends_with("hyscribe-http/src/lib.rs") {
+                found.push(format!("Peer in {path}"));
+            }
+        }
+    }
+    let expected = "\"x-forwarded-for\" in ";
+    found
+        .retain(|f| !(f.starts_with(expected) && f.ends_with("hyscribe-http/src/comment_post.rs")));
+    assert_eq!(found, Vec::<String>::new());
 }

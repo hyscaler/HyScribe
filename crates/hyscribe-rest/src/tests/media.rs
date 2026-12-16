@@ -118,14 +118,15 @@ fn image_sizes_are_registered() {
 }
 
 /// Embedding what is not ported answers 501, enveloped or not, and a list
-/// with the post too: a private featured image whose caption renders a
-/// login link. A visitor, who may not see it, gets the post.
+/// with the post too: a private featured image whose description embeds a
+/// page of the site. A visitor, who may not see it, gets the post.
 #[test]
 fn embedding_what_is_not_ported() {
     let sql = include_str!("../../../../reference/rest/media.sql").replace(
         "(9151,9101,'_thumbnail_id','9140')",
         "(9151,9101,'_thumbnail_id','9157')",
     );
+    let sql = sql.replace("<!-- wp:loginout /-->", "http://127.0.0.1:8081/?p=1");
     let mut rows = site::default_install().rows.clone();
     rows.extend(hyscribe_testkit::Dump::parse(sql.as_bytes()).unwrap().rows);
     let state = Box::leak(Box::new(hyscribe_testkit::Dump { rows }));
@@ -181,8 +182,8 @@ fn revisions_routes_are_their_own() {
 }
 
 /// What only those who may edit them see and is not ported: a file size
-/// missing from the metadata, and a revision with a gallery shortcode.
-const UNPORTED: [(&str, &str); 11] = [
+/// missing from the metadata.
+const UNPORTED: [(&str, &str); 6] = [
     ("administrator", "/?rest_route=/wp/v2/media/9141"),
     (
         "administrator",
@@ -192,25 +193,22 @@ const UNPORTED: [(&str, &str); 11] = [
         "administrator",
         "/?rest_route=/wp/v2/media/9153&_fields=filesize",
     ),
-    ("administrator", "/?rest_route=/wp/v2/media/9157"),
-    ("administrator", "/?rest_route=/wp/v2/posts/9106/revisions"),
     ("editor", "/?rest_route=/wp/v2/media/9141"),
     ("editor", "/?rest_route=/wp/v2/media/9152&_fields=filesize"),
     ("editor", "/?rest_route=/wp/v2/media/9153&_fields=filesize"),
-    ("editor", "/?rest_route=/wp/v2/media/9157"),
-    ("editor", "/?rest_route=/wp/v2/posts/9106/revisions"),
-    ("author", "/?rest_route=/wp/v2/media/9157"),
 ];
 
 /// The routes over the default install: `reference/rest/media.tsv`.
 #[test]
 fn media_match_php() {
-    replay(
-        include_str!("../../tests/golden/media.tsv"),
-        (false, true),
-        6 * 152,
-        &UNPORTED,
-    );
+    // A login block describes 9157, which shows those who may read it their
+    // own log out link: `rendered.tsv` has the block's answers.
+    let media_9157 = "\t2f3f726573745f726f7574653d2f77702f76322f6d656469612f39313537\t";
+    let golden: String = include_str!("../../tests/golden/media.tsv")
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(media_9157) || line.contains("\t40"))
+        .collect();
+    replay(&golden, (false, true), 6 * 152 - 3, &UNPORTED);
 }
 
 /// The media routes over the Theme Test Data fixture:

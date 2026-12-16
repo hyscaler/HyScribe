@@ -20,12 +20,22 @@ use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
 use hyscribe_image::subsizes::{Generated, Upload, wp_generate_attachment_metadata};
 use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
-use hyscribe_phpser::{Value, is_empty_string};
+use hyscribe_phpser::{Key, Value, is_empty_string};
 
 use crate::Site;
 
 pub(crate) mod attach;
+pub(crate) mod range;
+mod remote;
 pub(crate) mod serve;
+mod store;
+pub mod sync;
+
+use remote::Remote;
+use store::{Fault, Local, Store};
+
+/// How many times an upload is numbered past names a bucket says are taken.
+const TAKEN_TRIES: u32 = 8;
 
 /// `UPLOAD_ERR_INI_SIZE`'s message: the file is over `UPLOAD_MAX_SIZE`.
 const TOO_LARGE: &str = "The uploaded file exceeds the upload_max_filesize directive in php.ini.";
@@ -96,16 +106,29 @@ impl UploadHooks for NoHooks {}
 
 /// The uploads folder and what uploads are held to.
 pub struct Uploads {
-    dir: PathBuf,
+    store: Arc<dyn Store>,
+    place: Place,
     max_size: u64,
     limits: Limits,
     pool: Pool,
     hooks: Arc<dyn UploadHooks>,
+    /// With a bucket, the folder the personal data exports are kept in.
+    exports: Option<Arc<Local>>,
+}
+
+/// Where the files of the uploads are, for what serves them.
+pub(crate) enum Place {
+    /// The uploads folder of the installation.
+    Folder(Arc<Local>),
+    /// A bucket.
+    Bucket(Arc<Remote>),
 }
 
 impl std::fmt::Debug for Uploads {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Uploads").field("dir", &self.dir).finish()
+        f.debug_struct("Uploads")
+            .field("dir", &String::from_utf8_lossy(&self.basedir()))
+            .finish()
     }
 }
 
@@ -113,9 +136,36 @@ impl Uploads {
     /// Uploads into `dir`, of at most `max_size` bytes, their images
     /// decoded within `limits` by a worker for each CPU.
     pub fn new(dir: PathBuf, max_size: u64, limits: hyscribe_config::ImageLimits) -> Uploads {
+        let local = Arc::new(Local::new(dir));
+        Uploads::kept(Place::Folder(Arc::clone(&local)), local, max_size, limits)
+    }
+
+    /// Uploads into the bucket of `storage` (ADR 0029), `objects` reaching
+    /// it, with the limits of `new`.
+    pub fn bucket(
+        objects: Arc<dyn hyscribe_storage::Objects>,
+        storage: &hyscribe_config::storage::Bucket,
+        max_size: u64,
+        limits: hyscribe_config::ImageLimits,
+    ) -> Uploads {
+        let put = (storage.cache_control.clone(), storage.acl.clone());
+        let named = (storage.name.as_str(), storage.prefix.clone());
+        let remote = Remote::new(objects, named, put, storage.public_url.clone());
+        let remote = Arc::new(remote);
+        Uploads::kept(Place::Bucket(Arc::clone(&remote)), remote, max_size, limits)
+    }
+
+    /// The uploads kept in `store`, at `place`.
+    fn kept(
+        place: Place,
+        store: Arc<dyn Store>,
+        max_size: u64,
+        limits: hyscribe_config::ImageLimits,
+    ) -> Uploads {
         let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
         Uploads {
-            dir,
+            store,
+            place,
             max_size,
             limits: Limits {
                 bytes: limits.bytes,
@@ -126,12 +176,21 @@ impl Uploads {
             },
             pool: Pool::new(workers, workers * 4),
             hooks: Arc::new(NoHooks),
+            exports: None,
         }
     }
 
-    /// The uploads folder.
-    pub(crate) fn dir(&self) -> &Path {
-        &self.dir
+    /// With a bucket, the personal data exports stay in `dir` on this
+    /// machine: they are never put in the bucket or sent there.
+    #[must_use]
+    pub fn with_exports_in(mut self, dir: PathBuf) -> Uploads {
+        self.exports = Some(Arc::new(Local::new(dir)));
+        self
+    }
+
+    /// `wp_upload_dir()`'s `basedir`.
+    pub(crate) fn basedir(&self) -> Vec<u8> {
+        self.store.basedir()
     }
 
     /// `UPLOAD_MAX_SIZE`.
@@ -139,41 +198,42 @@ impl Uploads {
         self.max_size
     }
 
-    /// The uploads folder's path of `file`, an attachment's
-    /// `_wp_attached_file`: `None` for one that leaves the folder, as an
-    /// absolute path or `..` would.
-    pub(crate) fn path(&self, file: &[u8]) -> Option<PathBuf> {
-        let inside = |relative: &&Path| {
-            let mut parts = relative.components();
-            parts.all(|part| matches!(part, std::path::Component::Normal(_)))
-        };
-        relative(file)
-            .filter(inside)
-            .map(|relative| self.dir.join(relative))
-    }
-
     /// `wp_filesize()` of `file` when `is_readable()`, else none; `None`
     /// for a file outside the folder.
     pub(crate) fn file_size(&self, file: &[u8]) -> Option<Option<u64>> {
-        let path = self.path(file)?;
-        Some(std::fs::metadata(path).ok().map(|meta| meta.len()))
+        self.store.size(file)
     }
 
     /// `wp_delete_file_from_directory()` of each file within its folder:
     /// deleted when both resolve inside the uploads folder, the file
     /// below the folder.
     pub(crate) fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
-        for (file, folder) in files {
-            let (Some(path), Some(folder)) = (self.path(file), self.path(folder)) else {
-                continue;
-            };
-            let real = |path: &Path| std::fs::canonicalize(path).ok();
-            let (Some(real_file), Some(real_folder)) = (real(&path), real(&folder)) else {
-                continue;
-            };
-            if real_file != real_folder && real_file.starts_with(&real_folder) {
-                let _ = std::fs::remove_file(path);
-            }
+        self.store.delete(files);
+    }
+
+    /// Where the files are, for what serves them.
+    pub(crate) fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// Where a bucket keeps the uploads, for Media Settings; none for the
+    /// uploads folder.
+    pub(crate) fn note(&self) -> Option<hyscribe_admin::settings::StorageNote> {
+        match &self.place {
+            Place::Bucket(remote) => Some(hyscribe_admin::settings::StorageNote {
+                location: String::from_utf8_lossy(&self.basedir()).into_owned(),
+                public_url: remote.public(),
+            }),
+            Place::Folder(_) => None,
+        }
+    }
+
+    /// The URL below which the bucket's uploads are fetched when visitors
+    /// fetch them from it, the address the site gives its uploads.
+    pub fn public_url(&self) -> Option<Vec<u8>> {
+        match &self.place {
+            Place::Bucket(remote) => remote.public().map(String::into_bytes),
+            Place::Folder(_) => None,
         }
     }
 
@@ -306,6 +366,18 @@ pub(crate) fn form(
     Some((form.post(), files.collect()))
 }
 
+/// The first bytes read of an image to find its size, then sixteen times more.
+const HEADER_BYTES: u64 = 64 << 10;
+
+/// The folder of the personal data export files, which hold what a person
+/// asked for and never leave the machine.
+pub(crate) const EXPORTS: &str = "wp-personal-data-exports";
+
+/// Whether `relative` is in the folder of the personal data exports.
+pub(crate) fn private(relative: &str) -> bool {
+    relative.split('/').next() == Some(EXPORTS)
+}
+
 /// A file name that stays in its folder: not empty, no separator or NUL,
 /// and no leading dot, so never `.`, `..` or a temporary file.
 pub(crate) fn stays(name: &str) -> bool {
@@ -358,17 +430,17 @@ fn relative(file: &[u8]) -> Option<&Path> {
 /// in. On Unix it is the folder's open descriptor, so a link put in its
 /// place afterwards is never followed.
 #[cfg(unix)]
-struct Folder(std::os::fd::OwnedFd);
+pub(crate) struct Folder(std::os::fd::OwnedFd);
 
 /// An uploads folder once checked, by its path: Windows's way.
 #[cfg(not(unix))]
-type Folder = ByPath;
+pub(crate) type Folder = ByPath;
 
 /// An uploads folder by its path, each name joined to the folder's: a
 /// junction put in place of a folder of that path after the check is
 /// followed. Windows's way; Unix tests it too.
 #[cfg(any(test, not(unix)))]
-struct ByPath(PathBuf);
+pub(crate) struct ByPath(PathBuf);
 
 #[cfg(unix)]
 impl Folder {
@@ -499,7 +571,7 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
 /// or a file stands in place of any folder below `base` (on Windows, a link
 /// that leads outside it), or when the folder does not resolve inside
 /// `base`. Only `base` and the folders above it are followed as links.
-fn folder(base: &Path, subdir: &str) -> Option<Folder> {
+pub(crate) fn folder(base: &Path, subdir: &str) -> Option<Folder> {
     let anchor = base.ancestors().find(|path| path.is_dir())?;
     let below = base.strip_prefix(anchor).unwrap_or(base);
     let subdir: Vec<&str> = subdir
@@ -654,10 +726,12 @@ impl Uploads {
             None => return Err(Refused::Message(NOT_ALLOWED.into())),
         };
         // Only the default folder and URL are ported.
+        // A bucket keeps the files where its prefix says, whatever the options.
         let option = |name: &str| site.raw_option(name);
         let path = hyscribe_phpser::php_trim(option("upload_path"));
         let default = is_empty_string(path) || path == b"wp-content/uploads";
-        if !default || !is_empty_string(option("upload_url_path")) {
+        let folder = matches!(self.place, Place::Folder(_));
+        if folder && (!default || !is_empty_string(option("upload_url_path"))) {
             return Err(Refused::Unported);
         }
         let (file, url) = match self.write_file(site, time, &name, &sent.bytes, who) {
@@ -704,16 +778,23 @@ impl Uploads {
             }
         };
         let shown = format!("wp-content/uploads{subdir}");
-        let folder = folder(&self.dir, &subdir).ok_or_else(|| Unwritten::Folder(shown.clone()))?;
-        #[cfg(all(test, unix))]
-        tests::before_writing(&self.dir.join(subdir.trim_start_matches('/')));
-        let unique = folder
-            .names()
-            .and_then(|files| {
-                let unique = wp_unique_filename(name, &files, who.unfiltered_html);
-                place(&folder, &unique, bytes, false).map(|()| unique)
-            })
-            .map_err(|_| Unwritten::File(shown))?;
+        let mut files = self
+            .store
+            .names(&subdir)
+            .map_err(|fault| fault.at(shown.clone()))?;
+        // A name another upload took since the listing is numbered past.
+        let mut tries = 0;
+        let unique = loop {
+            let unique = wp_unique_filename(name, &files, who.unfiltered_html);
+            match self.store.put(&subdir, &unique, bytes, false) {
+                Ok(()) => break unique,
+                Err(Fault::Taken) if tries < TAKEN_TRIES => {
+                    tries += 1;
+                    files.push(unique);
+                }
+                Err(fault) => return Err(fault.at(shown)),
+            }
+        };
         let base =
             hyscribe_render::attachment::upload_baseurl(&|name| site.raw_option(name).to_vec());
         let file = format!("{}/{unique}", subdir.trim_start_matches('/'));
@@ -751,16 +832,7 @@ impl Uploads {
 
     /// Deletes an upload `handle()` wrote, when what follows stops it.
     pub(crate) fn discard(&self, handled: &Handled) {
-        if let Some((folder, name)) = self.upload_folder(&handled.file) {
-            folder.delete(name);
-        }
-    }
-
-    /// The folder of `file`, a path within the uploads, walked and checked
-    /// as when the file was written, and the file's name.
-    fn upload_folder<'a>(&self, file: &'a str) -> Option<(Folder, &'a str)> {
-        let (subdir, name) = file.rsplit_once('/').unwrap_or(("", file));
-        folder(&self.dir, subdir).map(|folder| (folder, name))
+        self.store.remove(&handled.file);
     }
 
     /// `wp_generate_attachment_metadata( $id, $file )` of the attachment
@@ -770,7 +842,7 @@ impl Uploads {
         site: &Site,
         handled: &Handled,
         id: u64,
-    ) -> std::io::Result<Generated> {
+    ) -> Result<Generated, Refused> {
         let sizes = hyscribe_image::subsizes::wp_get_registered_image_subsizes(&|name| {
             site.raw_option(name).to_vec()
         });
@@ -792,15 +864,35 @@ impl Uploads {
         });
         // A job the pool drops, or metadata not ported, which the routes
         // read before the insert, leaves the attachment without metadata.
-        let Some(Ok(generated)) = generated else {
-            return Err(std::io::Error::other("no metadata was made"));
+        let Some(Ok(mut generated)) = generated else {
+            return Err(Refused::Failed("no metadata was made".into()));
         };
-        let (folder, _) = self
-            .upload_folder(&handled.file)
-            .ok_or_else(|| std::io::Error::other("the upload's folder is not there"))?;
+        let subdir = handled
+            .file
+            .rsplit_once('/')
+            .map_or("", |(subdir, _)| subdir);
+        let attached = generated.attached_file.as_deref().unwrap_or(&handled.file);
+        let attached = attached.rsplit('/').next().unwrap_or_default().to_string();
+        let mut left_out = Vec::new();
         for saved in &generated.files {
             let name = saved.path.rsplit('/').next().unwrap_or_default();
-            place(&folder, name, &saved.bytes, true)?;
+            if self.store.put(subdir, name, &saved.bytes, true).is_ok() {
+                continue;
+            }
+            // The row names the original, which stays, as PHP keeps it when
+            // a size cannot be written. A bucket leaves the size out of the
+            // metadata; the folder stops, as it always has.
+            if matches!(self.place, Place::Folder(_)) || name == attached {
+                return Err(Refused::Failed("a size was not written".into()));
+            }
+            eprintln!("uploads: the size {name} was not put in the bucket and is left out");
+            left_out.push(name.to_string());
+        }
+        for name in &left_out {
+            generated
+                .files
+                .retain(|saved| !saved.path.ends_with(name.as_str()));
+            leave_out(&mut generated.meta, name);
         }
         Ok(generated)
     }
@@ -809,9 +901,20 @@ impl Uploads {
     /// read up to the image byte limit: `None` for a file that is missing,
     /// unreadable or not an image.
     pub(crate) fn image_size(&self, file: &str) -> Option<(u32, u32)> {
-        let (bytes, _) = read_plain(&self.dir.join(file), self.limits.bytes)?;
-        let size = hyscribe_image::header::getimagesize(&bytes)?;
-        Some((size.width, size.height))
+        // A header is in the first bytes: a bucket is asked for a small
+        // prefix, and for more only while the header needs it.
+        let mut asked = HEADER_BYTES;
+        loop {
+            let take = asked.min(self.limits.bytes);
+            let bytes = self.store.read(file, take)?;
+            if let Some(size) = hyscribe_image::header::getimagesize(&bytes) {
+                return Some((size.width, size.height));
+            }
+            if (bytes.len() as u64) < take || take >= self.limits.bytes {
+                return None;
+            }
+            asked = asked.saturating_mul(16);
+        }
     }
 
     /// `add_attachment`, once the attachment's action is committed.
@@ -820,5 +923,28 @@ impl Uploads {
     }
 }
 
+/// `meta` without the size whose file is `name`.
+fn leave_out(meta: &mut Value, name: &str) {
+    let Value::Array(entries) = meta else {
+        return;
+    };
+    for (key, sizes) in entries.iter_mut() {
+        let (Key::String(key), Value::Array(sizes)) = (&*key, sizes) else {
+            continue;
+        };
+        if key != b"sizes" {
+            continue;
+        }
+        sizes.retain(|(_, size)| {
+            let Value::Array(fields) = size else {
+                return true;
+            };
+            !fields.iter().any(|(field, value)| {
+                matches!((field, value), (Key::String(f), Value::String(v)) if f == b"file" && v == name.as_bytes())
+            })
+        });
+    }
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

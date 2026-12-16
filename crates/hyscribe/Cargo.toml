@@ -28,7 +28,10 @@ hyscribe-mail.workspace = true
 hyscribe-phpser.workspace = true
 hyscribe-registry.workspace = true
 hyscribe-service.workspace = true
+hyscribe-storage.workspace = true
 hyscribe-write.workspace = true
+# Dual stack on `::`, which tokio gives no way to ask for.
+socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 
 # musl's allocator serializes threads; the release targets allocate with
@@ -48,6 +51,7 @@ rustix = { version = "1.1", default-features = false, features = ["std", "termio
 
 [dev-dependencies]
 hyscribe-phpser.workspace = true
+hyscribe-storage = { workspace = true, features = ["testing"] }
 hyscribe-testkit.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio"] }
 tempfile = "3"

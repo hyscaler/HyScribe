@@ -184,3 +184,30 @@ POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg,crafted	small.jpg:%9D.jpg	-
 POST	/wp-admin/async-upload.php	form,nonce,crafted	small.jpg:a.jpg%0A	action=upload-attachment
 POST	/wp-admin/media-new.php	form,nonce,crafted	small.jpg:a.jpg%0A	html-upload=Upload&post_id=0
 POST	/?rest_route=/wp/v2/media	restfile,crafted	small.jpg:a.jpg%0A	-
+# The uploader's follow up request for an item of the media list (fetch=3):
+# every kind of attachment, a title that is empty or "0" or long or has
+# markup, a file name with markup, an attachment the user may not edit, an
+# ID that is no attachment or no post, and no ID. No file is sent (-).
+POST	/wp-admin/async-upload.php	form	-	attachment_id=801&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=802&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=803&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=804&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=805&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=806&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=807&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=808&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=809&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=810&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=811&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=812&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=813&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=814&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=1&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=99999&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=-801&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=801abc&fetch=3
+POST	/wp-admin/async-upload.php	form	-	attachment_id=801&fetch=%203
+POST	/wp-admin/async-upload.php	form	-	attachment_id=801&fetch=3.0
+POST	/wp-admin/async-upload.php	form	-	attachment_id=801&fetch=0
+POST	/wp-admin/async-upload.php	form	-	attachment_id=0&fetch=3
+POST	/wp-admin/async-upload.php	form	-	fetch=3

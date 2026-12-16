@@ -941,3 +941,43 @@ fn audio_text_names_what_the_tags_give() {
     assert_eq!(text(&[("artist", "Ar")], ""), untitled("Ar."));
     assert_eq!(text(&[], ""), untitled(""));
 }
+
+/// Sizes the month's folder cannot take stop the upload with the reason
+/// the generation gives.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_whose_sizes_cannot_be_written_stops_with_that_reason() {
+    use sqlx::Connection as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let site = crate::tests::oracle_site().await;
+    let writer = hyscribe_db::Writer::open(&fixture_database(), Mode::Primary)
+        .await
+        .unwrap()
+        .unwrap();
+    let db = fixture_database();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let time = upload_time(&site, None, now());
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = Uploads::new(dir.path().into(), 64 << 20, ImageLimits::default());
+    let prepared = uploads
+        .media_handle_upload(&site, sent("photo.jpg", "photo.jpg"), 0, (&time, WHO))
+        .unwrap();
+    let folder = dir
+        .path()
+        .join(prepared.handled.file.rsplit_once('/').unwrap().0);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let mut conn = Connection::connect_with(&options).await.unwrap();
+    let mut outer = conn.begin().await.unwrap();
+    let actions = Actions::On(&writer, &mut outer, None);
+    let refused = uploads
+        .complete(&site, actions, &context(), &prepared)
+        .await
+        .unwrap_err();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(refused, Refused::Failed("a size was not written".into()));
+}

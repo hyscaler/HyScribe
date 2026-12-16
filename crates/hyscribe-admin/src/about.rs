@@ -3,8 +3,10 @@
 //! The About screens as WordPress 7.2 prints them: `about.php` and its tabs
 //! `credits.php`, `freedoms.php`, `privacy.php` and `contribute.php`. The
 //! text is core's, in the English the admin shows, with the product's name
-//! the way hs-admin writes it. Credits come from a service this server does
-//! not ask, so the page is the one `wp_credits()` leaves when it has none.
+//! the way hs-admin writes it. The Privacy tab is this server's own copy:
+//! core's says what WordPress.org may collect, and HyScribe sends it nothing.
+//! Credits come from a service this server does not ask, so the page is the
+//! one `wp_credits()` leaves when it has none.
 
 use crate::admin_bar::BarSite;
 use crate::page::{Page, PageSite, Request, admin_page};

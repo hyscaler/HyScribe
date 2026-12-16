@@ -131,7 +131,43 @@ pub struct Accounts {
     pools: Mutex<BTreeMap<String, Db>>,
 }
 
+/// The name of the extension `id`'s account on the site `config` names.
+fn account_name(config: &Database, id: &str) -> String {
+    let site = [config.name.as_str(), config.prefix.as_str(), id];
+    let hash = Sha256::digest(site.join("\0"));
+    let hex: String = hash.iter().take(10).map(|b| format!("{b:02x}")).collect();
+    format!("hsx_{hex}")
+}
+
+/// Whether the server has a user of this name, whatever its host part.
+const EXISTS: &str = "SELECT COUNT(*) FROM mysql.user WHERE User = ?";
+
 impl Writer {
+    /// The accounts of the extensions `ids` that the server still has, by
+    /// name, for a site that runs without them; the names that exist among
+    /// them, or the number of `ids` when the main account may not read the
+    /// server's users and the answer is unknown.
+    pub async fn left_accounts(
+        &self,
+        config: &Database,
+        ids: &[String],
+    ) -> Result<Vec<String>, usize> {
+        let mut found = Vec::new();
+        for id in ids {
+            let name = account_name(config, id);
+            let count = sqlx::query_scalar::<_, i64>(EXISTS)
+                .bind(&name)
+                .fetch_one(&self.pool)
+                .await;
+            match count {
+                Ok(0) => {}
+                Ok(_) => found.push(name),
+                Err(_) => return Err(ids.len()),
+            }
+        }
+        Ok(found)
+    }
+
     /// The site's extension accounts, made through `config`'s server, when
     /// the main account holds `CREATE USER` and may grant [`PASSED_ON`]
     /// globally or on the site's database; none when it may not, or its
@@ -179,10 +215,7 @@ impl Accounts {
     /// hash of the database, the table prefix and the id, so installations
     /// sharing a server each have their own.
     pub fn name(&self, id: &str) -> String {
-        let site = [self.config.name.as_str(), self.config.prefix.as_str(), id];
-        let hash = Sha256::digest(site.join("\0"));
-        let hex: String = hash.iter().take(10).map(|b| format!("{b:02x}")).collect();
-        format!("hsx_{hex}")
+        account_name(&self.config, id)
     }
 
     /// These accounts, if one made with the password `probe` logs in: MySQL

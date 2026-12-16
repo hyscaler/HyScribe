@@ -7,7 +7,7 @@
 		</div>
 
 		<div class="about__header-text">
-			WordPress.org takes privacy and transparency very seriously		</div>
+			HyScribe does not report on your site		</div>
 	</div>
 
 	<nav class="about__header-navigation nav-tab-wrapper wp-clearfix" aria-label="Secondary menu">
@@ -23,13 +23,16 @@
 			<img class="privacy-image" src="%admin%images/privacy.svg?ver=6.5" alt="" />
 		</div>
 		<div class="column is-vertically-aligned-center">
-			<p>From time to time, your HyScribe site may send data to WordPress.org &#8212; including, but not limited to &#8212; the version you are using, and a list of installed plugins and themes.</p>
+			<p>HyScribe sends no list of your plugins and themes, and no usage data, to its makers or to WordPress.org. The server contacts other sites only for the features below.</p>
 
 			<p>
-				This data is used to provide general enhancements to HyScribe, which includes helping to protect your site by finding and automatically installing new updates. It is also used to calculate statistics, such as those shown on the <a href="https://wordpress.org/about/stats/">WordPress.org stats page</a>.			</p>
+				Fetches from other sites are off unless the server is set up with HTTP_OUTBOUND=on. They are used for embeds, RSS feeds, link previews and the requests your plugins are allowed to make, and can include your site&#8217;s address. The plugin registry is contacted by the commands that install and update plugins, and by the Add Plugins screen and the update check when those are turned on. A request to the registry names the HyScribe version that makes it and says nothing about your site.			</p>
 
 			<p>
-				WordPress.org takes privacy and transparency very seriously. To learn more about what data is collected, and how it is used, please visit <a href="https://wordpress.org/about/privacy/">the WordPress.org Privacy Policy</a>.			</p>
+				Uploads are kept on the server unless it is set up with STORAGE=s3 or STORAGE=azure. They are then sent to that object store and read from it, and with STORAGE_PUBLIC_URL set the browsers of your visitors load them from that address.			</p>
+
+			<p>
+				Email leaves through the mail server set up for this site, if there is one. Avatars, where they are shown, are loaded from Gravatar by the browser of whoever views the page. To learn more, see the <a href="https://github.com/hyscaler/HyScribe/blob/main/docs/operators/security.md#outbound-fetches">security notes</a> and the <a href="https://github.com/hyscaler/HyScribe/blob/main/docs/operators/configuration.md">configuration reference</a>.			</p>
 		</div>
 	</div>
 

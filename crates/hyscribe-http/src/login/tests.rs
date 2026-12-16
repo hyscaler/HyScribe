@@ -346,6 +346,41 @@ async fn an_untrusted_peer_cannot_name_its_client() {
     assert_eq!(trusted.status, StatusCode::FOUND);
 }
 
+/// With `TRUSTED_PROXIES=private` a public peer that names a new client
+/// each guess is limited as itself, and a private peer's entry is the
+/// client the limits count.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_public_peer_cannot_name_its_client_to_private_proxies() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = login_site(Some(dir.path())).await;
+    let site = Arc::new(
+        Arc::try_unwrap(site)
+            .unwrap()
+            .with_proxy(crate::tests::trusted("private")),
+    );
+    for forged in 0..5 {
+        let named = format!("10.0.0.{forged}, 198.51.100.{forged}");
+        post_from(&site, "203.0.113.50", &named, WRONG).await;
+    }
+    let limited = post_from(&site, "203.0.113.50", "198.51.100.99", RIGHT).await;
+    assert_eq!(limited.status, StatusCode::OK);
+    let mapped = post_from(&site, "::ffff:203.0.113.50", "198.51.100.98", RIGHT).await;
+    assert_eq!(mapped.status, StatusCode::OK);
+    let site = login_site(Some(dir.path())).await;
+    let site = Arc::new(
+        Arc::try_unwrap(site)
+            .unwrap()
+            .with_proxy(crate::tests::trusted("private")),
+    );
+    for _ in 0..5 {
+        post_from(&site, "100.64.0.1", "198.51.100.1, 203.0.113.9", WRONG).await;
+    }
+    let same_client = post_from(&site, "fd00::1", "203.0.113.9", RIGHT).await;
+    assert_eq!(same_client.status, StatusCode::OK);
+    let other_client = post_from(&site, "100.64.0.1", "203.0.113.8", RIGHT).await;
+    assert_eq!(other_client.status, StatusCode::FOUND);
+}
+
 /// Behind a proxy that appends its own `X-Forwarded-For` line, a line the
 /// client forged names no new address; an entry that names none refuses
 /// the guess, without counting it against the proxy every client shares.

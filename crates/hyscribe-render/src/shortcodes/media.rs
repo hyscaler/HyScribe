@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `wp_audio_shortcode()` and `wp_video_shortcode()` with MediaElement as
-//! their library, on the front end (`is_admin()` is false, and a block
-//! theme sets no `$content_width`).
+//! their library (a block theme sets no `$content_width`).
 
 use std::sync::LazyLock;
 
@@ -67,7 +66,7 @@ fn extension(file: &[u8]) -> String {
 
 /// The type `wp_check_filetype( $file )` gives a file, none for a file of
 /// no known extension.
-fn mime_of(file: &[u8]) -> &'static str {
+pub(super) fn mime_of(file: &[u8]) -> &'static str {
     let ext = extension(file);
     MIME_TYPES
         .iter()
@@ -190,6 +189,13 @@ impl Renderer<'_> {
         }
         pairs.extend(types.iter().map(|ext| (ext.as_str(), text(""))));
         let mut atts = self.shortcode_atts(name, &pairs, attr);
+        let wide = att(&atts, "width").to_float();
+        if kind == Kind::Video && site.is_admin() && wide > 640.0 {
+            // Shrunk, so it is not huge in the admin.
+            let height = (att(&atts, "height").to_float() * 640.0 / wide).round();
+            set_att(&mut atts, "height", &Value::Int(height as i64));
+            set_att(&mut atts, "width", &Value::Int(640));
+        }
         let get = |atts: &[(String, Value)], key: &str| att(atts, key).to_php_string();
         let mut vimeo = false;
         let mut youtube = false;

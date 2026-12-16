@@ -17,7 +17,7 @@ use crate::blocks::Block;
 use crate::core_blocks::{Context, QueryContext, prepared};
 use crate::elements::elements_class;
 use crate::formatting::sanitize_title;
-use crate::post::post_class;
+use crate::post::post_class_asking;
 use crate::supports::get_block_wrapper_attributes;
 use crate::template::Renderer;
 
@@ -121,11 +121,12 @@ impl Renderer<'_> {
         let mut items = Vec::new();
         for post in &posts {
             self.context.post_id = Some(post.id);
-            let class = post_class(
+            let class = post_class_asking(
                 self.context.site,
                 Some(self.context.request),
                 "wp-block-post",
                 post,
+                self.context.password_required(post),
             );
             let key = if query.enhanced_pagination {
                 format!(" data-wp-key=\"post-template-item-{}\"", post.id)

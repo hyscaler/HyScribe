@@ -1026,12 +1026,22 @@ fn an_extension_s_uploads_calls_need_the_uploads_folder() {
     let store = Arc::new(hyscribe_storage::memory::Memory::new());
     let uploads = in_bucket(&store, None);
     let message = "the folder is not one in the uploads folder";
-    assert_eq!(uploads.copy_new("a.png", b"a").unwrap_err().to_string(), message);
     assert_eq!(
-        uploads.read_upload("a.png").map(|_| ()).unwrap_err().to_string(),
+        uploads.copy_new("a.png", b"a").unwrap_err().to_string(),
         message
     );
-    assert_eq!(uploads.protect("logs", b"x").unwrap_err().to_string(), message);
+    assert_eq!(
+        uploads
+            .read_upload("a.png")
+            .map(|_| ())
+            .unwrap_err()
+            .to_string(),
+        message
+    );
+    assert_eq!(
+        uploads.protect("logs", b"x").unwrap_err().to_string(),
+        message
+    );
 }
 
 /// The configuration of a bucket of a test, its files public at `public`.

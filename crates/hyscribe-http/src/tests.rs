@@ -4707,7 +4707,8 @@ fn export_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
         let tabs = line.iter().take_while(|b| **b == b'\t').count();
         line.get(tabs..).unwrap_or_default().to_vec()
     };
-    let tabs = |line: &[u8]| -> Vec<u8> { line.iter().take_while(|b| **b == b'\t').copied().collect() };
+    let tabs =
+        |line: &[u8]| -> Vec<u8> { line.iter().take_while(|b| **b == b'\t').copied().collect() };
     let mut out: Vec<Vec<u8>> = Vec::new();
     let mut run: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
     let mut run_name: Option<String> = None;
@@ -4771,6 +4772,7 @@ async fn export_matches_php() {
                     start_date: None,
                     end_date: None,
                 },
+                b"en_US",
             )
         })
         .await
@@ -4802,9 +4804,8 @@ async fn export_matches_php() {
                 .collect()
         };
         let (ours, theirs) = (mask(&ours), mask(golden));
-        let cut = |line: &[u8]| -> String {
-            String::from_utf8_lossy(line).chars().take(300).collect()
-        };
+        let cut =
+            |line: &[u8]| -> String { String::from_utf8_lossy(line).chars().take(300).collect() };
         let first = ours.iter().zip(theirs.iter()).position(|(o, t)| o != t);
         if let Some(line) = first {
             failures.push(format!(
@@ -4822,129 +4823,6 @@ async fn export_matches_php() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-/// `export()`'s filters over the Theme Test Data fixture: the item count
-/// of each filtered export against counts read from the same database,
-/// or between counts it when PHP adds the posts' attachments to them.
-#[tokio::test(flavor = "multi_thread")]
-async fn export_filters() {
-    let mut config = fixture_config();
-    config.name = "wordpress_ttd".into();
-    let db = Db::connect(&config)
-        .await
-        .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
-    let home = Some("http://127.0.0.1:8081".to_string());
-    let site = Arc::new(Site::load(db, home.clone(), home).await.unwrap());
-    let items = |args: crate::admin::export::Args<'static>| {
-        let site = Arc::clone(&site);
-        async move {
-            let handle = tokio::runtime::Handle::current();
-            tokio::task::spawn_blocking(move || {
-                crate::admin::export::export(&site, &handle, &args)
-            })
-            .await
-            .unwrap()
-            .windows(16)
-            .filter(|w| *w == *b"<item>\n\t\t<title>")
-            .count()
-        }
-    };
-    let every = items(export_args("all", None, None, None, None, None)).await;
-    assert_eq!(
-        items(export_args("all", None, Some(1), None, None, None)).await,
-        every,
-        "`all` takes no author, as PHP reads the argument for posts, pages and attachments only"
-    );
-    let one = items(export_args("post", None, Some(1), None, None, None)).await;
-    let wrote = site
-        .db
-        .export_ids(&["post"], None, Some(1), None, None, None)
-        .await
-        .unwrap()
-        .len();
-    assert!(
-        one >= wrote && wrote > 0,
-        "the author's posts and the attachments of them: {one} of {wrote}"
-    );
-    assert_eq!(
-        items(export_args("post", None, Some(987_654), None, None, None)).await,
-        0,
-        "an unknown author exports nothing"
-    );
-    let dated = items(export_args(
-        "attachment",
-        None,
-        None,
-        None,
-        Some("2009-01-01"),
-        Some("2009-12"),
-    ))
-    .await;
-    assert_eq!(
-        dated,
-        site.db
-            .export_ids(
-                &["attachment"],
-                None,
-                None,
-                Some("2009-01-01"),
-                Some("2010-01-01"),
-                None
-            )
-            .await
-            .unwrap()
-            .len(),
-        "the dates keep only the attachments of their window"
-    );
-    assert_eq!(
-        items(export_args(
-            "attachment",
-            None,
-            None,
-            None,
-            Some("2099-01-01"),
-            None
-        ))
-        .await,
-        0,
-        "a start day past the fixture's dates exports nothing"
-    );
-    let all = items(export_args("post", None, None, None, None, None)).await;
-    let draft = items(export_args("post", Some("draft"), None, None, None, None)).await;
-    assert!(draft > 0 && draft < all, "the status keeps the drafts only");
-    let uncategorized = items(export_args(
-        "post",
-        None,
-        None,
-        Some(1),
-        None,
-        None,
-    ))
-    .await;
-    assert!(
-        uncategorized > 0 && uncategorized < all,
-        "the category keeps its own posts and their attachments"
-    );
-}
-
-/// An `export()` argument set with one filter filled in.
-fn export_args(
-    content: &'static str,
-    status: Option<&'static str>,
-    author: Option<u64>,
-    category: Option<u64>,
-    start_date: Option<&'static str>,
-    end_date: Option<&'static str>,
-) -> crate::admin::export::Args<'static> {
-    crate::admin::export::Args {
-        content,
-        status,
-        author,
-        category,
-        start_date,
-        end_date,
-    }
 }
 
 /// Every case of `reference/term-template/golden.sh` over the Theme Test

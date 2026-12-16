@@ -3,7 +3,10 @@
 //! The export file's bytes, element by element, against the template of
 //! `export_wp()`.
 
-use super::{cdata, wxr, wxr_end, wxr_item, wxr_start, Author, Comment, Export, Meta, Post, PostTerm, Site, Term};
+use super::{
+    Author, Comment, Export, Meta, Post, PostTerm, Site, Term, cdata, wxr, wxr_end, wxr_item,
+    wxr_start,
+};
 
 /// A post whose GMT date is the zero date, as a draft's is, gets an empty
 /// `<pubDate>`: `get_post_time()` answers false and `echo` prints nothing,
@@ -272,75 +275,73 @@ fn authors_and_term_blocks() {
 #[test]
 fn post_items() {
     let export = Export {
-        posts: vec![
-            Post {
-                id: 5,
-                parent: 2,
-                menu_order: 3,
-                title: b"T ]]> x".to_vec(),
-                content: b"C <b>1</b>".to_vec(),
-                excerpt: b"E".to_vec(),
-                date: "2026-05-04 06:07:08".into(),
-                date_gmt: "2026-05-04 05:07:08".into(),
-                modified: b"2026-05-05 06:07:08".to_vec(),
-                modified_gmt: b"2026-05-05 05:07:08".to_vec(),
-                comment_status: b"open".to_vec(),
-                ping_status: b"closed".to_vec(),
-                name: b"hello".to_vec(),
-                status: b"publish".to_vec(),
-                post_type: b"post".to_vec(),
-                password: b"pw".to_vec(),
-                link: b"http://s.test/p/1?a=1&b=2".to_vec(),
-                guid: b"http://s.test/?p=5".to_vec(),
-                author_login: b"admin".to_vec(),
-                sticky: true,
-                terms: vec![
-                    PostTerm {
-                        taxonomy: b"category".to_vec(),
-                        slug: b"uncat".to_vec(),
-                        name: b"Uncat".to_vec(),
-                    },
-                    PostTerm {
-                        taxonomy: b"post_tag".to_vec(),
-                        slug: b"t".to_vec(),
-                        name: b"T".to_vec(),
-                    },
-                ],
-                meta: vec![
-                    Meta {
-                        key: b"_edit_lock".to_vec(),
-                        value: b"1:2".to_vec(),
-                    },
-                    Meta {
-                        key: b"_thumbnail_id".to_vec(),
-                        value: b"12".to_vec(),
-                    },
-                ],
-                comments: vec![
-                    Comment {
-                        id: 1,
-                        author: b"Ann".to_vec(),
-                        author_email: b"ann@e.test".to_vec(),
-                        author_url: b"http://e.test/?a=1&b=2".to_vec(),
-                        author_ip: b"1.2.3.4".to_vec(),
-                        date: b"2026-05-06 08:09:10".to_vec(),
-                        date_gmt: b"2026-05-06 07:09:10".to_vec(),
-                        content: b"Hi".to_vec(),
-                        approved: b"1".to_vec(),
-                        meta: vec![Meta {
-                            key: b"cmk".to_vec(),
-                            value: b"cmv".to_vec(),
-                        }],
-                        ..Default::default()
-                    },
-                    Comment {
-                        id: 2,
-                        ..Default::default()
-                    },
-                ],
-                ..Default::default()
-            },
-        ],
+        posts: vec![Post {
+            id: 5,
+            parent: 2,
+            menu_order: 3,
+            title: b"T ]]> x".to_vec(),
+            content: b"C <b>1</b>".to_vec(),
+            excerpt: b"E".to_vec(),
+            date: "2026-05-04 06:07:08".into(),
+            date_gmt: "2026-05-04 05:07:08".into(),
+            modified: b"2026-05-05 06:07:08".to_vec(),
+            modified_gmt: b"2026-05-05 05:07:08".to_vec(),
+            comment_status: b"open".to_vec(),
+            ping_status: b"closed".to_vec(),
+            name: b"hello".to_vec(),
+            status: b"publish".to_vec(),
+            post_type: b"post".to_vec(),
+            password: b"pw".to_vec(),
+            link: b"http://s.test/p/1?a=1&b=2".to_vec(),
+            guid: b"http://s.test/?p=5".to_vec(),
+            author_login: b"admin".to_vec(),
+            sticky: true,
+            terms: vec![
+                PostTerm {
+                    taxonomy: b"category".to_vec(),
+                    slug: b"uncat".to_vec(),
+                    name: b"Uncat".to_vec(),
+                },
+                PostTerm {
+                    taxonomy: b"post_tag".to_vec(),
+                    slug: b"t".to_vec(),
+                    name: b"T".to_vec(),
+                },
+            ],
+            meta: vec![
+                Meta {
+                    key: b"_edit_lock".to_vec(),
+                    value: b"1:2".to_vec(),
+                },
+                Meta {
+                    key: b"_thumbnail_id".to_vec(),
+                    value: b"12".to_vec(),
+                },
+            ],
+            comments: vec![
+                Comment {
+                    id: 1,
+                    author: b"Ann".to_vec(),
+                    author_email: b"ann@e.test".to_vec(),
+                    author_url: b"http://e.test/?a=1&b=2".to_vec(),
+                    author_ip: b"1.2.3.4".to_vec(),
+                    date: b"2026-05-06 08:09:10".to_vec(),
+                    date_gmt: b"2026-05-06 07:09:10".to_vec(),
+                    content: b"Hi".to_vec(),
+                    approved: b"1".to_vec(),
+                    meta: vec![Meta {
+                        key: b"cmk".to_vec(),
+                        value: b"cmv".to_vec(),
+                    }],
+                    ..Default::default()
+                },
+                Comment {
+                    id: 2,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }],
         ..Default::default()
     };
     let file = String::from_utf8(wxr(&export)).unwrap();
@@ -357,9 +358,15 @@ fn post_items() {
     assert!(file.contains("\t\t<excerpt:encoded><![CDATA[E]]></excerpt:encoded>\n"));
     assert!(file.contains("\t\t<wp:post_id>5</wp:post_id>\n"));
     assert!(file.contains("\t\t<wp:post_date><![CDATA[2026-05-04 06:07:08]]></wp:post_date>\n"));
-    assert!(file.contains("\t\t<wp:post_date_gmt><![CDATA[2026-05-04 05:07:08]]></wp:post_date_gmt>\n"));
-    assert!(file.contains("\t\t<wp:post_modified><![CDATA[2026-05-05 06:07:08]]></wp:post_modified>\n"));
-    assert!(file.contains("\t\t<wp:post_modified_gmt><![CDATA[2026-05-05 05:07:08]]></wp:post_modified_gmt>\n"));
+    assert!(
+        file.contains("\t\t<wp:post_date_gmt><![CDATA[2026-05-04 05:07:08]]></wp:post_date_gmt>\n")
+    );
+    assert!(
+        file.contains("\t\t<wp:post_modified><![CDATA[2026-05-05 06:07:08]]></wp:post_modified>\n")
+    );
+    assert!(file.contains(
+        "\t\t<wp:post_modified_gmt><![CDATA[2026-05-05 05:07:08]]></wp:post_modified_gmt>\n"
+    ));
     assert!(file.contains("\t\t<wp:comment_status><![CDATA[open]]></wp:comment_status>\n"));
     assert!(file.contains("\t\t<wp:ping_status><![CDATA[closed]]></wp:ping_status>\n"));
     assert!(file.contains("\t\t<wp:post_name><![CDATA[hello]]></wp:post_name>\n"));
@@ -373,8 +380,14 @@ fn post_items() {
         !file.contains("<wp:attachment_url>"),
         "only an attachment prints its URL"
     );
-    assert!(file.contains("\t\t<category domain=\"category\" nicename=\"uncat\"><![CDATA[Uncat]]></category>\n"));
-    assert!(file.contains("\t\t<category domain=\"post_tag\" nicename=\"t\"><![CDATA[T]]></category>\n"));
+    assert!(file.contains(
+        "\t\t<category domain=\"category\" nicename=\"uncat\"><![CDATA[Uncat]]></category>\n"
+    ));
+    assert!(
+        file.contains(
+            "\t\t<category domain=\"post_tag\" nicename=\"t\"><![CDATA[T]]></category>\n"
+        )
+    );
     assert!(file.contains(
         "\t\t<wp:postmeta>\n\t\t<wp:meta_key><![CDATA[_thumbnail_id]]></wp:meta_key>\n\t\t<wp:meta_value><![CDATA[12]]></wp:meta_value>\n\t\t</wp:postmeta>\n"
     ));
@@ -384,14 +397,24 @@ fn post_items() {
     );
     assert!(file.contains("\t\t<wp:comment>\n\t\t\t<wp:comment_id>1</wp:comment_id>\n"));
     assert!(file.contains("\t\t\t<wp:comment_author><![CDATA[Ann]]></wp:comment_author>\n"));
-    assert!(file.contains("\t\t\t<wp:comment_author_email><![CDATA[ann@e.test]]></wp:comment_author_email>\n"));
+    assert!(file.contains(
+        "\t\t\t<wp:comment_author_email><![CDATA[ann@e.test]]></wp:comment_author_email>\n"
+    ));
     assert!(
-        file.contains("\t\t\t<wp:comment_author_url>http://e.test/?a=1&b=2</wp:comment_author_url>\n"),
+        file.contains(
+            "\t\t\t<wp:comment_author_url>http://e.test/?a=1&b=2</wp:comment_author_url>\n"
+        ),
         "`sanitize_url()` keeps the ampersand raw"
     );
-    assert!(file.contains("\t\t\t<wp:comment_author_IP><![CDATA[1.2.3.4]]></wp:comment_author_IP>\n"));
-    assert!(file.contains("\t\t\t<wp:comment_date><![CDATA[2026-05-06 08:09:10]]></wp:comment_date>\n"));
-    assert!(file.contains("\t\t\t<wp:comment_date_gmt><![CDATA[2026-05-06 07:09:10]]></wp:comment_date_gmt>\n"));
+    assert!(
+        file.contains("\t\t\t<wp:comment_author_IP><![CDATA[1.2.3.4]]></wp:comment_author_IP>\n")
+    );
+    assert!(
+        file.contains("\t\t\t<wp:comment_date><![CDATA[2026-05-06 08:09:10]]></wp:comment_date>\n")
+    );
+    assert!(file.contains(
+        "\t\t\t<wp:comment_date_gmt><![CDATA[2026-05-06 07:09:10]]></wp:comment_date_gmt>\n"
+    ));
     assert!(file.contains("\t\t\t<wp:comment_content><![CDATA[Hi]]></wp:comment_content>\n"));
     assert!(file.contains("\t\t\t<wp:comment_approved><![CDATA[1]]></wp:comment_approved>\n"));
     assert!(file.contains("\t\t\t<wp:comment_type><![CDATA[]]></wp:comment_type>\n"));
@@ -414,7 +437,11 @@ fn post_items() {
         ..Default::default()
     };
     let file = String::from_utf8(wxr(&attachment)).unwrap();
-    assert!(file.contains("\t\t<wp:attachment_url><![CDATA[http://s.test/f.png]]></wp:attachment_url>\n"));
+    assert!(
+        file.contains(
+            "\t\t<wp:attachment_url><![CDATA[http://s.test/f.png]]></wp:attachment_url>\n"
+        )
+    );
     assert!(
         file.contains("\t\t<pubDate></pubDate>\n"),
         "`get_post_time()` refuses the zero date, so nothing is echoed"

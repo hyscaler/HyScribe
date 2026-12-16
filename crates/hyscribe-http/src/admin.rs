@@ -1791,9 +1791,11 @@ fn export_download(admin: &Admin, query: &str) -> Option<Response> {
         Some(other) => export::Args::of(other),
     };
     let handle = Handle::current();
-    let body = export::export(admin.site, &handle, &args);
-    let charset = String::from_utf8_lossy(&admin.reads.reads.option("blog_charset").unwrap_or_default())
-        .into_owned();
+    let locale = admin.reads.locale(admin.user.id);
+    let body = export::export(admin.site, &handle, &args, &locale);
+    let charset =
+        String::from_utf8_lossy(&admin.reads.reads.option("blog_charset").unwrap_or_default())
+            .into_owned();
     let mut headers = nocache();
     headers.push((
         header::HeaderName::from_static("content-description"),

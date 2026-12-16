@@ -3682,15 +3682,21 @@ async fn export_downloads() {
     );
     let key = name.trim_start_matches("attachment; filename=");
     assert!(
-        key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        key.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
         "the name keeps only what `sanitize_key()` does: {key}"
     );
-    assert_eq!(parts.headers[header::CONTENT_TYPE], "text/xml; charset=UTF-8");
+    assert_eq!(
+        parts.headers[header::CONTENT_TYPE],
+        "text/xml; charset=UTF-8"
+    );
     assert_eq!(parts.headers["content-description"], "File Transfer");
-    assert!(parts.headers[header::CACHE_CONTROL]
-        .to_str()
-        .unwrap()
-        .contains("no-cache"));
+    assert!(
+        parts.headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-cache")
+    );
     assert!(all.starts_with(b"<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n"));
     let every = count(&all);
     assert!(every > 100, "{every}");
@@ -3727,9 +3733,114 @@ async fn export_downloads() {
     assert_eq!(count(&before), 0);
     let (_, filed) = download("&content=posts&cat=1").await;
     assert!(count(&filed) > 0 && count(&filed) < count(&posts));
-    assert!(String::from_utf8_lossy(&filed).contains("<wp:category_nicename><![CDATA[uncategorized]"));
+    assert!(
+        String::from_utf8_lossy(&filed).contains("<wp:category_nicename><![CDATA[uncategorized]")
+    );
     assert!(
         !String::from_utf8_lossy(&filed).contains("<wp:tag>"),
         "a category's export holds that category alone"
     );
+}
+
+/// The post IDs a download's file holds, in file order.
+fn export_ids(file: &[u8]) -> String {
+    let text = String::from_utf8_lossy(file);
+    let ids: Vec<&str> = text
+        .split("<wp:post_id>")
+        .skip(1)
+        .filter_map(|part| part.split_once("</wp:post_id>").map(|(id, _)| id))
+        .collect();
+    ids.join(",")
+}
+
+/// A download's file as the administrator gets it, as the server sends it.
+async fn export_file(site: &Arc<Site>, cookies: &str, query: &str) -> Vec<u8> {
+    let path = format!("/hs-admin/export?download=true&{query}");
+    let response = get(site, &path, "127.0.0.1:8081", cookies).await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+/// The post IDs of each download of `reference/export/cases.list` (each
+/// filter, the types that cannot be exported or are not known, a category
+/// that is none and a negative author) against those of PHP's `export_wp()`
+/// over the default install and the Theme Test Data.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_ids_match_php() {
+    let golden = include_str!("../../tests/golden/export.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for database in ["wordpress", "wordpress_ttd"] {
+        let (site, cookies) = logged_in(database, dir.path()).await;
+        for line in golden.lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f[0] != "ids" || f[1] != database {
+                continue;
+            }
+            let file = export_file(&site, &cookies, f[2]).await;
+            checked += 1;
+            let ours = export_ids(&file);
+            if ours != f[4] {
+                failures.push(format!(
+                    "{database} {}:\n ours: {ours}\n  php: {}",
+                    f[2], f[4]
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(checked, 60);
+}
+
+/// The language the file names: the user's own locale, else the site's
+/// `WPLANG`, else `en-US`, with the underscore a dash, as `determine_locale()`
+/// answers in the admin.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_language_matches_php() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    let golden = include_str!("../../tests/golden/export.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let mut seen = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f[0] != "language" {
+            continue;
+        }
+        hyscribe_testkit::writes::load_default_install(&db)
+            .await
+            .unwrap();
+        let mut sql = String::new();
+        for part in f[3].split(',').filter(|part| !part.is_empty()) {
+            let (kind, locale) = part.split_once('=').unwrap();
+            sql.push_str(&match kind {
+                "site" => format!(
+                    "INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('WPLANG', '{locale}', 'yes');"
+                ),
+                _ => format!(
+                    "INSERT INTO wp_usermeta (user_id, meta_key, meta_value) VALUES (1, 'locale', '{locale}');"
+                ),
+            });
+        }
+        hyscribe_testkit::writes::run_sql(&db, sql).await.unwrap();
+        let (site, cookies) = logged_in(&db.name, dir.path()).await;
+        let file = export_file(&site, &cookies, f[2]).await;
+        let text = String::from_utf8_lossy(&file);
+        let language = text
+            .split("<language>")
+            .nth(1)
+            .and_then(|rest| rest.split_once("</language>"))
+            .map(|(language, _)| language)
+            .unwrap();
+        assert_eq!(language, f[4], "{}", f[3]);
+        seen += 1;
+    }
+    assert_eq!(seen, 5);
 }

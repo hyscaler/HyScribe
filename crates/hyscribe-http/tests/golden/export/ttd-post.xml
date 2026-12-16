@@ -16,7 +16,7 @@
 <!-- 7. WordPress will then import each of the posts, pages, comments, categories, etc. -->
 <!--    contained in this file into your site. -->
 
-	<!-- generator="WordPress/7.2" created="2026-12-16 12:48" -->
+	<!-- generator="WordPress/7.2" created="2026-12-16 22:48" -->
 <rss version="2.0"
 	xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
 	xmlns:content="http://purl.org/rss/1.0/modules/content/"
@@ -29,7 +29,7 @@
 	<title>HyScribe Theme Test Data</title>
 	<link>http://127.0.0.1:8081</link>
 	<description></description>
-	<pubDate>Wed, 16 Dec 2026 12:48:36 +0000</pubDate>
+	<pubDate>Wed, 16 Dec 2026 22:48:28 +0000</pubDate>
 	<language>en-US</language>
 	<wp:wxr_version>1.2</wp:wxr_version>
 	<wp:base_site_url>http://127.0.0.1:8081</wp:base_site_url>
@@ -65,11 +65,11 @@
 		<wp:post_type><![CDATA[post]]></wp:post_type>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
-										<category domain="post_tag" nicename="aside"><![CDATA[aside]]></category>
-		<category domain="post_format" nicename="post-format-aside"><![CDATA[Aside]]></category>
+										<category domain="post_format" nicename="post-format-aside"><![CDATA[Aside]]></category>
+		<category domain="post_tag" nicename="aside"><![CDATA[aside]]></category>
 		<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Chat]]></title>
@@ -218,11 +218,11 @@ Abbott: Oh, that's our shortstop!]]></content:encoded>
 		<wp:post_type><![CDATA[post]]></wp:post_type>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
-										<category domain="post_tag" nicename="chat"><![CDATA[chat]]></category>
-		<category domain="post_format" nicename="post-format-chat"><![CDATA[Chat]]></category>
+										<category domain="post_format" nicename="post-format-chat"><![CDATA[Chat]]></category>
+		<category domain="post_tag" nicename="chat"><![CDATA[chat]]></category>
 		<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Link]]></title>
@@ -248,10 +248,10 @@ Abbott: Oh, that's our shortstop!]]></content:encoded>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="link"><![CDATA[link]]></category>
 		<category domain="post_format" nicename="post-format-link"><![CDATA[Link]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="link"><![CDATA[link]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Image (Linked)]]></title>
@@ -278,10 +278,10 @@ Abbott: Oh, that's our shortstop!]]></content:encoded>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
 		<category domain="post_format" nicename="post-format-image"><![CDATA[Image]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Quote]]></title>
@@ -308,10 +308,10 @@ Abbott: Oh, that's our shortstop!]]></content:encoded>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
-		<category domain="post_tag" nicename="quote"><![CDATA[quote]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_format" nicename="post-format-quote"><![CDATA[Quote]]></category>
+		<category domain="post_tag" nicename="quote"><![CDATA[quote]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Status]]></title>
@@ -337,10 +337,10 @@ Abbott: Oh, that's our shortstop!]]></content:encoded>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
-		<category domain="post_tag" nicename="status"><![CDATA[status]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_format" nicename="post-format-status"><![CDATA[Status]]></category>
+		<category domain="post_tag" nicename="status"><![CDATA[status]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Video (WordPress.tv)]]></title>
@@ -369,8 +369,8 @@ Posted as per the <a href="https://codex.wordpress.org/Embeds" target="_blank">i
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="embeds-2"><![CDATA[embeds]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_tag" nicename="video"><![CDATA[video]]></category>
 		<category domain="post_format" nicename="post-format-video"><![CDATA[Video]]></category>
 		<category domain="post_tag" nicename="wordpress-tv"><![CDATA[wordpress.tv]]></category>
@@ -424,11 +424,11 @@ Audio shortcode:
 		<wp:post_type><![CDATA[post]]></wp:post_type>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
-										<category domain="post_tag" nicename="audio"><![CDATA[audio]]></category>
-		<category domain="post_format" nicename="post-format-audio"><![CDATA[Audio]]></category>
+										<category domain="post_format" nicename="post-format-audio"><![CDATA[Audio]]></category>
+		<category domain="post_tag" nicename="audio"><![CDATA[audio]]></category>
 		<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_tag" nicename="shortcode"><![CDATA[shortcode]]></category>
 						<wp:postmeta>
 		<wp:meta_key><![CDATA[enclosure]]></wp:meta_key>
@@ -571,8 +571,8 @@ This is some text after the Tiled Gallery just to make sure that everything spac
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="gallery"><![CDATA[gallery]]></category>
 		<category domain="post_format" nicename="post-format-gallery"><![CDATA[Gallery]]></category>
+		<category domain="post_tag" nicename="gallery"><![CDATA[gallery]]></category>
 		<category domain="post_tag" nicename="jetpack-2"><![CDATA[jetpack]]></category>
 		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
@@ -614,8 +614,8 @@ This is some text after the Tiled Gallery just to make sure that everything spac
 		<category domain="post_tag" nicename="content-2"><![CDATA[content περιεχόμενο]]></category>
 		<category domain="post_tag" nicename="css"><![CDATA[css]]></category>
 		<category domain="post_tag" nicename="dowork"><![CDATA[dowork]]></category>
-		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="category" nicename="edge-case-2"><![CDATA[Edge Case]]></category>
+		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="post_tag" nicename="embeds-2"><![CDATA[embeds]]></category>
 		<category domain="post_tag" nicename="excerpt-2"><![CDATA[excerpt]]></category>
 		<category domain="post_tag" nicename="fail"><![CDATA[Fail]]></category>
@@ -703,8 +703,8 @@ This is some text after the Tiled Gallery just to make sure that everything spac
 		<category domain="category" nicename="enphagy"><![CDATA[enphagy]]></category>
 		<category domain="category" nicename="equipollent"><![CDATA[equipollent]]></category>
 		<category domain="category" nicename="fatuity"><![CDATA[fatuity]]></category>
-		<category domain="category" nicename="foo-a-foo-parent"><![CDATA[Foo A]]></category>
 		<category domain="category" nicename="foo-a"><![CDATA[Foo A]]></category>
+		<category domain="category" nicename="foo-a-foo-parent"><![CDATA[Foo A]]></category>
 		<category domain="category" nicename="foo-parent"><![CDATA[Foo Parent]]></category>
 		<category domain="category" nicename="gaberlunzie"><![CDATA[gaberlunzie]]></category>
 		<category domain="category" nicename="grandchild-category"><![CDATA[Grandchild Category]]></category>
@@ -794,10 +794,10 @@ It should not be displayed by the theme.]]></content:encoded>
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
 		<category domain="post_format" nicename="post-format-image"><![CDATA[Image]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 						</item>
 					<item>
 		<title><![CDATA[Post Format: Video (YouTube)]]></title>
@@ -825,8 +825,8 @@ Learn more about <a title="WordPress Embeds" href="https://codex.wordpress.org/E
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_format" nicename="post-format-video"><![CDATA[Video]]></category>
 						</item>
 					<item>
@@ -853,10 +853,10 @@ Learn more about <a title="WordPress Embeds" href="https://codex.wordpress.org/E
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
 		<category domain="post_format" nicename="post-format-image"><![CDATA[Image]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_tag" nicename="shortcode"><![CDATA[shortcode]]></category>
 						<wp:postmeta>
 		<wp:meta_key><![CDATA[_thumbnail_id]]></wp:meta_key>
@@ -918,8 +918,8 @@ This is typically done by placing the permalink on the post date.]]></content:en
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="category" nicename="edge-case-2"><![CDATA[Edge Case]]></category>
+		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="post_tag" nicename="layout"><![CDATA[layout]]></category>
 		<category domain="post_tag" nicename="title"><![CDATA[title]]></category>
 						</item>
@@ -948,8 +948,8 @@ This is typically done by placing the permalink on the post date.]]></content:en
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="content-2"><![CDATA[content περιεχόμενο]]></category>
-		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="category" nicename="edge-case-2"><![CDATA[Edge Case]]></category>
+		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="post_tag" nicename="layout"><![CDATA[layout]]></category>
 						<wp:comment>
 			<wp:comment_id>34</wp:comment_id>
@@ -1049,8 +1049,8 @@ Occasionally in her travels through her children's minds Mrs. Darling found thin
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_tag" nicename="readability"><![CDATA[readability]]></category>
 		<category domain="post_tag" nicename="standard-2"><![CDATA[standard]]></category>
 						</item>
@@ -1100,10 +1100,10 @@ You can use this page to test the Theme's handling of the gallery shortcode, inc
 		<wp:post_password><![CDATA[]]></wp:post_password>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
-		<category domain="post_tag" nicename="gallery"><![CDATA[gallery]]></category>
 		<category domain="post_format" nicename="post-format-gallery"><![CDATA[Gallery]]></category>
-		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="gallery"><![CDATA[gallery]]></category>
 		<category domain="category" nicename="post-formats"><![CDATA[Post Formats]]></category>
+		<category domain="post_tag" nicename="post-formats"><![CDATA[Post Formats]]></category>
 		<category domain="post_tag" nicename="shortcode"><![CDATA[shortcode]]></category>
 						</item>
 					<item>
@@ -1132,8 +1132,8 @@ You can use this page to test the Theme's handling of the gallery shortcode, inc
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="content-2"><![CDATA[content περιεχόμενο]]></category>
 		<category domain="post_tag" nicename="excerpt-2"><![CDATA[excerpt]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						</item>
 					<item>
@@ -1168,8 +1168,8 @@ And this content is after the more tag. (which should be the anchor link for whe
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="content-2"><![CDATA[content περιεχόμενο]]></category>
 		<category domain="post_tag" nicename="read-more"><![CDATA[read more]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						</item>
 					<item>
@@ -1204,8 +1204,8 @@ This post tests a horizontal featured image.]]></content:encoded>
 		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="post_tag" nicename="featured-image"><![CDATA[featured image]]></category>
 		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						<wp:postmeta>
 		<wp:meta_key><![CDATA[_thumbnail_id]]></wp:meta_key>
@@ -1244,8 +1244,8 @@ This post tests a vertical featured image.]]></content:encoded>
 		<category domain="post_tag" nicename="edge-case"><![CDATA[edge case]]></category>
 		<category domain="post_tag" nicename="featured-image"><![CDATA[featured image]]></category>
 		<category domain="post_tag" nicename="image"><![CDATA[image]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						<wp:postmeta>
 		<wp:meta_key><![CDATA[_thumbnail_id]]></wp:meta_key>
@@ -1286,8 +1286,8 @@ This post tests a vertical featured image.]]></content:encoded>
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="comments-2"><![CDATA[comments]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						<wp:comment>
 			<wp:comment_id>8</wp:comment_id>
@@ -1811,8 +1811,8 @@ There are a few ways to list them.
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="comments-2"><![CDATA[comments]]></category>
 		<category domain="post_tag" nicename="pingbacks-2"><![CDATA[pingbacks]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="trackbacks-2"><![CDATA[trackbacks]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						<wp:comment>
@@ -1913,8 +1913,8 @@ There should be no comment reply form, but <em>should</em> display pingbacks and
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="comments-2"><![CDATA[comments]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						</item>
 					<item>
@@ -1942,8 +1942,8 @@ There should be no comment reply form, but <em>should</em> display pingbacks and
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="password-2"><![CDATA[password]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						<wp:comment>
 			<wp:comment_id>33</wp:comment_id>
@@ -1994,8 +1994,8 @@ Post Page 3]]></content:encoded>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="content-2"><![CDATA[content περιεχόμενο]]></category>
 		<category domain="post_tag" nicename="pagination"><![CDATA[pagination]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						</item>
 					<item>
@@ -2184,8 +2184,8 @@ This is a test to see if the fonts used in this theme support basic Latin charac
 		<wp:is_sticky>0</wp:is_sticky>
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="html"><![CDATA[html]]></category>
-		<category domain="post_tag" nicename="markup-2"><![CDATA[markup]]></category>
 		<category domain="category" nicename="markup"><![CDATA[Markup]]></category>
+		<category domain="post_tag" nicename="markup-2"><![CDATA[markup]]></category>
 		<category domain="post_tag" nicename="post"><![CDATA[post]]></category>
 		<category domain="post_tag" nicename="title"><![CDATA[title]]></category>
 						</item>
@@ -2684,8 +2684,8 @@ Be sure to test the formatting of the auto-generated excerpt, to ensure that it 
 										<category domain="category" nicename="classic"><![CDATA[Classic]]></category>
 		<category domain="post_tag" nicename="content-2"><![CDATA[content περιεχόμενο]]></category>
 		<category domain="post_tag" nicename="excerpt-2"><![CDATA[excerpt]]></category>
-		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="post_tag" nicename="template"><![CDATA[template]]></category>
+		<category domain="category" nicename="template-2"><![CDATA[Template]]></category>
 		<category domain="category" nicename="uncategorized"><![CDATA[Uncategorized]]></category>
 						</item>
 					<item>

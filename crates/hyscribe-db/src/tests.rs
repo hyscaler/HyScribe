@@ -110,7 +110,12 @@ async fn export_reads() {
             .unwrap(),
         Vec::<u64>::new()
     );
-    assert_eq!(db.export_ids(&[], None, None, None, None, None).await.unwrap(), []);
+    assert_eq!(
+        db.export_ids(&[], None, None, None, None, None)
+            .await
+            .unwrap(),
+        []
+    );
     for extra in db.export_attachment_ids(&ids).await.unwrap() {
         assert!(ids.contains(&extra), "{extra}");
     }
@@ -131,18 +136,22 @@ async fn export_reads() {
     assert_eq!(term.slug, b"uncategorized");
     assert_eq!(db.export_terms(&["category"]).await.unwrap(), terms);
     assert_eq!(db.export_terms(&["nope"]).await.unwrap(), []);
-    let of_post = db.export_post_terms(1, &["category", "post_tag"]).await.unwrap();
+    let of_post = db
+        .export_post_terms(1, &["category", "post_tag"])
+        .await
+        .unwrap();
     assert_eq!(of_post, terms);
     assert_eq!(db.export_post_terms(1, &["post_tag"]).await.unwrap(), []);
     assert_eq!(db.export_post_terms(1, &[]).await.unwrap(), []);
     assert_eq!(db.export_post_terms(2, &["category"]).await.unwrap(), []);
     assert_eq!(db.term_meta(category).await.unwrap(), []);
-    assert!(db
-        .export_comment_meta(1)
-        .await
-        .unwrap()
-        .iter()
-        .all(|(key, _)| !key.is_empty()));
+    assert!(
+        db.export_comment_meta(1)
+            .await
+            .unwrap()
+            .iter()
+            .all(|(key, _)| !key.is_empty())
+    );
     let comments = db.export_comments(1).await.unwrap();
     assert_eq!(comments.len(), 1);
     let (comment, approved) = &comments[0];
@@ -150,7 +159,11 @@ async fn export_reads() {
     assert_eq!(approved, b"1");
     let posts = db.export_posts(&ids).await.unwrap();
     assert_eq!(posts.len(), ids.len());
-    assert!(posts.iter().any(|post| post.id == 1 && post.status == "publish"));
+    assert!(
+        posts
+            .iter()
+            .any(|post| post.id == 1 && post.status == "publish")
+    );
     assert_eq!(db.export_posts(&[]).await.unwrap(), []);
 }
 

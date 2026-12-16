@@ -955,7 +955,12 @@ impl Db {
             );
         }
         sql.push(" ORDER BY t.name ASC");
-        let ids: Vec<u64> = sql.all(self).await?.iter().map(term_id).collect::<Result<_, _>>()?;
+        let ids: Vec<u64> = sql
+            .all(self)
+            .await?
+            .iter()
+            .map(term_id)
+            .collect::<Result<_, _>>()?;
         self.terms_in_order(&ids, taxonomies).await
     }
 
@@ -982,7 +987,12 @@ impl Db {
         );
         sql.push(" AND tr.object_id IN (?) ORDER BY t.name ASC");
         sql.bind(Bind::Int(post_id));
-        let ids: Vec<u64> = sql.all(self).await?.iter().map(term_id).collect::<Result<_, _>>()?;
+        let ids: Vec<u64> = sql
+            .all(self)
+            .await?
+            .iter()
+            .map(term_id)
+            .collect::<Result<_, _>>()?;
         self.terms_in_order(&ids, taxonomies).await
     }
 
@@ -1030,10 +1040,7 @@ impl Db {
     }
 
     /// `export_wp()`'s meta of a comment, in the order stored.
-    pub async fn export_comment_meta(
-        &self,
-        comment_id: u64,
-    ) -> Result<Vec<MetaPair>, DbError> {
+    pub async fn export_comment_meta(&self, comment_id: u64) -> Result<Vec<MetaPair>, DbError> {
         let rows = Sql::new(
             "SELECT meta_key, meta_value FROM {prefix}commentmeta WHERE comment_id = ? ORDER BY meta_id",
         )
@@ -1046,10 +1053,7 @@ impl Db {
     /// `export_wp()`'s comments of a post: every one that is no spam,
     /// in the order stored, each with the `comment_approved` the export
     /// echoes.
-    pub async fn export_comments(
-        &self,
-        post_id: u64,
-    ) -> Result<Vec<(Comment, Vec<u8>)>, DbError> {
+    pub async fn export_comments(&self, post_id: u64) -> Result<Vec<(Comment, Vec<u8>)>, DbError> {
         let mut sql = select_comments_with(
             ", comment_approved",
             " FROM {prefix}comments \

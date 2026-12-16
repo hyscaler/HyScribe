@@ -65,7 +65,12 @@ const EXPORTABLE: &[&str] = &[
 
 /// The post types core registers with `can_export` off: they exist, but
 /// asking for one exports the posts instead.
-const NOT_EXPORTABLE: &[&str] = &["revision", "customize_changeset", "oembed_cache", "user_request"];
+const NOT_EXPORTABLE: &[&str] = &[
+    "revision",
+    "customize_changeset",
+    "oembed_cache",
+    "user_request",
+];
 
 /// `get_object_taxonomies( $post_type )` of core's post types.
 fn object_taxonomies(post_type: &str) -> &'static [&'static str] {
@@ -121,18 +126,18 @@ fn civil(text: &str) -> Option<(i64, i64, i64)> {
 fn day(text: &str, month_on: bool) -> String {
     let days = match civil(text) {
         Some((year, month, day)) if month_on => {
-            let (year, month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+            let (year, month) = if month == 12 {
+                (year + 1, 1)
+            } else {
+                (year, month + 1)
+            };
             days_from_civil(year, month, day)
         }
         Some((year, month, day)) => days_from_civil(year, month, day),
         None if month_on => days_from_civil(1970, 2, 1),
         None => 0,
     };
-    hyscribe_render::date::format_unix(
-        "Y-m-d",
-        days * 86_400,
-        hyscribe_render::date::Zone::Utc,
-    )
+    hyscribe_render::date::format_unix("Y-m-d", days * 86_400, hyscribe_render::date::Zone::Utc)
 }
 
 /// The download's name, `sanitize_key( get_bloginfo( 'name' ) )` and a dot,
@@ -150,26 +155,25 @@ pub(crate) fn file_name(site: &Site, handle: &Handle, now: i64) -> String {
 }
 
 /// The whole file's bytes as `export_wp()` would echo them, with the
-/// site's name, description, language and charset, its clock as the
+/// site's name, description and charset, the `locale` as its language, its clock as the
 /// export's moment. The posts are read twenty at a time and each one's
 /// item is appended as soon as it is made, so only the file is held.
-pub(crate) fn export(site: &Site, handle: &Handle, args: &Args) -> Vec<u8> {
+pub(crate) fn export(site: &Site, handle: &Handle, args: &Args, locale: &[u8]) -> Vec<u8> {
     let reads = Reads::new(site, handle.clone());
     let option = |name: &str| {
         String::from_utf8_lossy(&reads.wait(site.db.option(name)).unwrap_or_default()).into_owned()
     };
-    let locale = option("language");
-    let mut site_out = export::Site {
+    let site_out = export::Site {
         name: option("blogname").into_bytes(),
         description: option("blogdescription").into_bytes(),
         url: site.home.as_bytes().to_vec(),
-        language: locale.replace('_', "-").into_bytes(),
+        language: locale
+            .iter()
+            .map(|b| if *b == b'_' { b'-' } else { *b })
+            .collect(),
         charset: option("blog_charset").into_bytes(),
         now: utc_now(),
     };
-    if site_out.language.is_empty() {
-        site_out.language = b"en-US".to_vec();
-    }
     // A post type that exists but cannot be exported is exported as the
     // posts; one that does not exist exports every type, and keeps its
     // name where the arguments are read below.
@@ -458,10 +462,26 @@ mod tests {
         assert_eq!(day("2020-12", true), "2021-01-01");
         assert_eq!(day("2020-05-17", false), "2020-05-17");
         assert_eq!(day(" 2020-5-7 ", false), "2020-05-07");
-        assert_eq!(day("2020-01-31", true), "2020-03-02", "a month on from the 31st rolls over");
+        assert_eq!(
+            day("2020-01-31", true),
+            "2020-03-02",
+            "a month on from the 31st rolls over"
+        );
         assert_eq!(day("2021-01-31", true), "2021-03-03");
         assert_eq!(day("2020-12-31", true), "2021-01-31");
-        for unread in ["", "junk", "2020", "20-05", "2020-13", "2020-00", "2020-05-32", "2020-05-1-1", "2020--5", "2020-05-0", "2020-123"] {
+        for unread in [
+            "",
+            "junk",
+            "2020",
+            "20-05",
+            "2020-13",
+            "2020-00",
+            "2020-05-32",
+            "2020-05-1-1",
+            "2020--5",
+            "2020-05-0",
+            "2020-123",
+        ] {
             assert_eq!(day(unread, false), "1970-01-01", "{unread}");
             assert_eq!(day(unread, true), "1970-02-01", "{unread}");
         }
@@ -499,12 +519,18 @@ mod tests {
     /// Terms of two taxonomies come out under their own.
     #[test]
     fn taxonomies_of_core_types() {
-        assert_eq!(object_taxonomies("post"), ["category", "post_tag", "post_format"]);
+        assert_eq!(
+            object_taxonomies("post"),
+            ["category", "post_tag", "post_format"]
+        );
         assert_eq!(object_taxonomies("nav_menu_item"), ["nav_menu"]);
         assert_eq!(object_taxonomies("wp_block"), ["wp_pattern_category"]);
         assert_eq!(object_taxonomies("wp_template"), ["wp_theme"]);
         assert_eq!(object_taxonomies("wp_global_styles"), ["wp_theme"]);
-        assert_eq!(object_taxonomies("wp_template_part"), ["wp_theme", "wp_template_part_area"]);
+        assert_eq!(
+            object_taxonomies("wp_template_part"),
+            ["wp_theme", "wp_template_part_area"]
+        );
         assert!(object_taxonomies("page").is_empty());
     }
 }

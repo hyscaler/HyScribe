@@ -998,7 +998,7 @@ fn cron_run_runs_the_due_events_once() {
         ran.out,
         "cron: ALTERNATE_WP_CRON is ignored; HyScribe makes no loopback request\n\
          cron: wp_privacy_delete_old_export_files ran\n\
-         cron: wp_privacy_personal_data_cleanup_requests ran\n"
+         cron: wp_privacy_personal_data_cleanup_requests ran\ncron: wp_site_health_scheduled_check ran\n"
     );
     assert_eq!(cron(&primary[..1]).out, "");
     let unreachable = cron(&[("MODE", "primary"), ("DB_PORT", "1")]);
@@ -1072,7 +1072,7 @@ fn cron_run_waits_for_a_held_lock() {
     assert_eq!(
         taken.out,
         "cron: wp_privacy_delete_old_export_files ran\n\
-         cron: wp_privacy_personal_data_cleanup_requests ran\n"
+         cron: wp_privacy_personal_data_cleanup_requests ran\ncron: wp_site_health_scheduled_check ran\n"
     );
 }
 

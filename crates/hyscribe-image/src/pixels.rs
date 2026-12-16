@@ -283,10 +283,9 @@ impl Pixels {
                     let Some(pixel) = self.pixel(left + nx, top + ny) else {
                         continue;
                     };
-                    let alpha = if self.has_alpha() {
-                        f64::from(pixel[colours]) / 255.0
-                    } else {
-                        1.0
+                    let alpha = match pixel.get(colours) {
+                        Some(&alpha) if self.has_alpha() => f64::from(alpha) / 255.0,
+                        _ => 1.0,
                     };
                     covered += weight * alpha;
                     for (total, &value) in sum.iter_mut().zip(pixel.iter().take(colours)) {

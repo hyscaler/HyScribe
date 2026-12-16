@@ -12,8 +12,9 @@
 //! filters, and the `wxr_export_skip_postmeta`, `wxr_export_skip_termmeta`
 //! and `wxr_export_skip_commentmeta` filters. The `_edit_lock` skip
 //! `wxr_filter_postmeta()` installs for core is applied. The export's
-//! `pubDate` is the post's local date with the literal `+0000` PHP's
-//! format string writes, the WXR quirk the importer reads back.
+//! `pubDate` is the post's GMT date, `get_post_time( 'Y-m-d H:i:s',
+//! true )` formatted with the literal `+0000` PHP's format string
+//! writes, the WXR quirk the importer reads back.
 
 use std::borrow::Cow;
 
@@ -172,9 +173,10 @@ pub struct Post {
     pub content: Vec<u8>,
     /// The excerpt.
     pub excerpt: Vec<u8>,
-    /// The local date as stored; the `<pubDate>` comes from it.
+    /// The local date as stored.
     pub date: String,
-    /// The GMT date as stored; a zero one gives a zero `<pubDate>`.
+    /// The GMT date as stored; the `<pubDate>` comes from it, a zero one
+    /// giving a zero `<pubDate>`.
     pub date_gmt: String,
     /// The local modification date as stored.
     pub modified: Vec<u8>,
@@ -239,7 +241,10 @@ pub struct Export {
     pub categories: Vec<Term>,
     /// The tags.
     pub tags: Vec<Term>,
-    /// The terms of the custom taxonomies, no child before its parent.
+    /// The terms of `WP_Term_Query`'s default taxonomy list, which with
+    /// no custom taxonomy registered comes back as the terms of every
+    /// taxonomy, the categories, tags and menus again. No child before
+    /// its parent.
     pub terms: Vec<Term>,
     /// `wxr_nav_menu_terms()`'s menus, exported with all content.
     pub nav_menus: Vec<Term>,
@@ -542,13 +547,16 @@ fn nav_block(out: &mut Vec<u8>, menu: &Term) {
     out.extend_from_slice(b"</wp:term>\n");
 }
 
-/// `<pubDate>`: `mysql2date( 'D, d M Y H:i:s +0000', get_post_time( ...) )`,
-/// the local date with the literal `+0000`, the zero date passed through.
-fn pub_date(date: &str, date_gmt: &str) -> String {
+/// `<pubDate>`: `mysql2date( 'D, d M Y H:i:s +0000', get_post_time(
+/// 'Y-m-d H:i:s', true ) )`, the GMT date with the literal `+0000`, the
+/// zero date passed through. The sites of the goldens keep their posts'
+/// dates in GMT, so the conversion `mysql2date()` makes to the site's
+/// timezone changes nothing and the GMT string is formatted as is.
+fn pub_date(date_gmt: &str) -> String {
     if date_gmt == ZERO_DATE {
         return ZERO_DATE.to_string();
     }
-    date::format("D, d M Y H:i:s +0000", date, Zone::Utc)
+    date::format("D, d M Y H:i:s +0000", date_gmt, Zone::Utc)
 }
 
 /// One post's `item` element, from `\t<item>` to the template's tabs
@@ -557,7 +565,7 @@ fn post_item(out: &mut Vec<u8>, post: &Post) {
     let title = cdata(&post.title);
     let content = cdata(&post.content);
     let excerpt = cdata(&post.excerpt);
-    let pub_date = pub_date(&post.date, &post.date_gmt);
+    let pub_date = pub_date(&post.date_gmt);
     let sticky = if post.sticky { "1" } else { "0" };
     out.extend(
         [

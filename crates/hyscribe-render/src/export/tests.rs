@@ -310,7 +310,10 @@ fn post_items() {
     let file = String::from_utf8(wxr(&export)).unwrap();
     assert!(file.contains("\t<item>\n\t\t<title><![CDATA[T ]]]]><![CDATA[> x]]></title>\n"));
     assert!(file.contains("\t\t<link>http://s.test/p/1?a=1&#038;b=2</link>\n"));
-    assert!(file.contains("\t\t<pubDate>Mon, 04 May 2026 06:07:08 +0000</pubDate>\n"));
+    assert!(
+        file.contains("\t\t<pubDate>Mon, 04 May 2026 05:07:08 +0000</pubDate>\n"),
+        "`<pubDate>` is the GMT date, not the local one"
+    );
     assert!(file.contains("\t\t<dc:creator><![CDATA[admin]]></dc:creator>\n"));
     assert!(file.contains("\t\t<guid isPermaLink=\"false\">http://s.test/?p=5</guid>\n"));
     assert!(file.contains("\t\t<description></description>\n"));

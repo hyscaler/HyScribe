@@ -770,8 +770,6 @@ fn install(config: &Config, binary: &Path) -> hyscribe_http::Install {
 /// mode when there is no configuration yet.
 fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, String> {
     let config = server_config(site, term)?;
-    // The weekly Site Health check reads the folder the binary stands in.
-    let binary = site.server.0.clone();
     let out = &mut *term.out;
     let (mut shutdown, lock) =
         hyscribe_service::claim(&site.paths).map_err(|err| err.to_string())?;
@@ -892,8 +890,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             let _ = writeln!(out, "{fetching}");
             let _ = writeln!(out, "uploads {}", storage::summary(&config));
             let _ = writeln!(out, "{mailing}");
-            let (mut lines, cron) =
-                cron::service(&config, site_paths.home(), &binary.display().to_string());
+            let (mut lines, cron) = cron::service(&config, site_paths.home());
             let (line, check) = updates::service(&config, site_paths.home(), outbound);
             lines.extend(line);
             lines.extend(private_proxies_warning(&config));

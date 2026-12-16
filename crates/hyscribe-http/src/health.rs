@@ -6,6 +6,7 @@
 //! save stores them, so the Dashboard's widget and the tab agree.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 
 use hyscribe_admin::site_health::{Environment, cron_counts};
@@ -16,17 +17,25 @@ use hyscribe_write::options::{get_option, set_transient};
 
 use crate::admin::environment;
 
-/// The machine the weekly Site Health check reads, taken once from the
-/// folder of the binary HyScribe runs as.
+/// What the weekly Site Health check reads besides the database.
 pub struct HealthCron {
-    environment: Environment,
+    /// The `hyscribe/` folder, measured at each run as the tab measures it.
+    pub home: PathBuf,
+    /// `WP_HOME`, which overrides the `home` option.
+    pub home_url: Option<String>,
+    /// `WP_SITEURL`, which overrides the `siteurl` option.
+    pub site_url: Option<String>,
 }
 
-/// The check's host for the `hyscribe/` folder the binary at `binary`
-/// stands in, as [`crate::admin`] measures it for the Info tab.
-pub fn health_cron(binary: &str) -> HealthCron {
-    HealthCron {
-        environment: environment(binary),
+impl HealthCron {
+    /// The machine now. `hyscribe cron run` is a process of its own, so the
+    /// service counts as running when the pid file names one that does.
+    fn environment(&self) -> Environment {
+        let found = environment(&self.home.join("hyscribe").display().to_string());
+        Environment {
+            pid: found.service_pid.unwrap_or(found.pid),
+            ..found
+        }
     }
 }
 
@@ -37,14 +46,9 @@ impl SiteHealth for HealthCron {
     ) -> Pin<Box<dyn Future<Output = Result<(), hyscribe_write::Error>> + 'a>> {
         Box::pin(async move {
             let server = write.server_version().await?;
-            let home = get_option(write, "home").await?.to_php_string();
-            let site = get_option(write, "siteurl").await?.to_php_string();
-            let counts = cron_counts(
-                self.environment,
-                &server,
-                &String::from_utf8_lossy(&home),
-                &String::from_utf8_lossy(&site),
-            );
+            let home = address(write, "home", self.home_url.as_ref()).await?;
+            let site = address(write, "siteurl", self.site_url.as_ref()).await?;
+            let counts = cron_counts(self.environment(), &server, &home, &site);
             // The counts are integers under ASCII keys, so
             // `wp_json_encode()` of them always gives bytes.
             let json = hyscribe_phpser::json_encode(&counts).unwrap_or_default();
@@ -60,10 +64,22 @@ impl SiteHealth for HealthCron {
     }
 }
 
+/// The option `name`, or the address `.env` sets in its place.
+async fn address(
+    write: &mut Write<'_>,
+    name: &str,
+    set: Option<&String>,
+) -> Result<String, hyscribe_write::Error> {
+    if let Some(url) = set {
+        return Ok(url.clone());
+    }
+    let stored = get_option(write, name).await?.to_php_string();
+    Ok(String::from_utf8_lossy(&stored).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hyscribe_admin::site_health::EnvFile;
     use hyscribe_config::{Database, Mode};
     use hyscribe_db::Writer;
     use hyscribe_testkit::fixture_database;
@@ -80,51 +96,44 @@ mod tests {
         Writer::open(&db, Mode::Primary).await.unwrap().unwrap()
     }
 
-    /// The weekly run stores the tab's counts under the tab's own
-    /// transient, in the form its save stores them; the counts themselves
-    /// are `hyscribe_admin`'s, counted there.
-    #[tokio::test]
-    async fn the_weekly_check_stores_the_tab_s_transient() {
-        let writer = saves().await;
-        let health = HealthCron {
-            environment: Environment {
-                env_file: EnvFile::Missing,
-                disk_free: None,
-                service_pid: None,
-                pid: 1,
-            },
-        };
+    /// The counts a run of `health` stores: good, recommended, critical.
+    async fn stored(writer: &Writer, health: &HealthCron) -> [i64; 3] {
         let mut write = writer.begin().await.unwrap();
         health.check(&mut write).await.unwrap();
+        let name = "_transient_health-check-site-status-result";
+        let json = write.option_value(name).await.unwrap().unwrap();
         write.commit().await.unwrap();
-        let mut write = writer.begin().await.unwrap();
-        let stored = write
-            .option_value("_transient_health-check-site-status-result")
-            .await
-            .unwrap();
-        // An option keeps a string as it is, so the stored bytes are the
-        // JSON of the counts; the fixture's own server and addresses decide
-        // the figures, so the test checks the form: the JSON counts all six
-        // checks.
-        let text = String::from_utf8(stored.unwrap()).unwrap();
-        let total = ["good", "recommended", "critical"]
-            .iter()
-            .map(|key| {
-                let (_, rest) = text.split_once(&format!("\"{key}\":")).unwrap();
-                let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
-                number.parse::<u64>().unwrap()
-            })
-            .sum::<u64>();
-        assert!(text.starts_with("{\"good\":"), "{text}");
-        assert_eq!(total, 6, "{text}");
+        let counts = hyscribe_phpser::json_decode(&json).unwrap();
+        ["good", "recommended", "critical"].map(|key| counts.get_str(key).unwrap().to_int())
     }
 
-    /// The host built from a binary path reads that folder as it is: the
-    /// builder only measures, so any path gives a usable host.
-    #[test]
-    fn the_host_is_the_machine_beside_the_binary() {
-        let health = health_cron("/nonexistent/hyscribe");
-        assert_eq!(health.environment.env_file, EnvFile::Missing);
-        assert_eq!(health.environment.service_pid, None);
+    /// Each run measures the folder and the addresses as they are then, and
+    /// stores the counts under the tab's own transient.
+    #[tokio::test]
+    async fn the_weekly_check_stores_the_tab_s_counts() {
+        let _saves = crate::admin::tests::SAVES.lock().await;
+        let writer = saves().await;
+        let folder = tempfile::tempdir().unwrap();
+        let mut health = HealthCron {
+            home: folder.path().to_path_buf(),
+            home_url: None,
+            site_url: None,
+        };
+        let plain = stored(&writer, &health).await;
+        assert_eq!(plain.iter().sum::<i64>(), 6, "{plain:?}");
+        // The fixture's addresses are plain HTTP; HTTPS ones make one more
+        // check good, and only with both set.
+        health.home_url = Some("https://example.org".into());
+        let half = stored(&writer, &health).await;
+        assert_eq!(half[0], plain[0], "{half:?}");
+        health.site_url = Some("https://example.org".into());
+        let https = stored(&writer, &health).await;
+        assert_eq!(https[0], plain[0] + 1, "{https:?}");
+        // A running service counts, whichever process does the check.
+        let paths = hyscribe_service::Paths::new(folder.path());
+        let claimed = hyscribe_service::claim(&paths).unwrap();
+        let running = stored(&writer, &health).await;
+        assert_eq!(running[0], https[0] + 1, "{running:?}");
+        drop(claimed);
     }
 }

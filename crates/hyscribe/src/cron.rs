@@ -21,11 +21,7 @@ const SHADOW: &str = "cron: off in shadow mode, which writes nothing";
 
 /// What the configuration says of cron, as the start logs it; `Err` when
 /// a persistent object cache keeps PHP's lock from HyScribe.
-pub(crate) fn settings(
-    config: &Config,
-    home: &Path,
-    binary: &str,
-) -> (Vec<String>, Result<Settings, String>) {
+pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Settings, String>) {
     let mut lines = Vec::new();
     if config.alternate_wp_cron {
         lines.push("cron: ALTERNATE_WP_CRON is ignored; HyScribe makes no loopback request".into());
@@ -49,19 +45,19 @@ pub(crate) fn settings(
             &home.join("themes"),
         )),
         secret: hyscribe_http::secret_key(&config.salts),
-        health: hyscribe_http::health_cron(binary),
+        health: hyscribe_http::HealthCron {
+            home: home.to_path_buf(),
+            home_url: config.home_url.clone(),
+            site_url: config.site_url.clone(),
+        },
     };
     (lines, off.map_or(Ok(settings), Err))
 }
 
 /// The service's cron task's settings, its log lines first: none when
 /// [`settings`] says so, in shadow mode, or with `DISABLE_WP_CRON`.
-pub(crate) fn service(
-    config: &Config,
-    home: &Path,
-    binary: &str,
-) -> (Vec<String>, Option<Settings>) {
-    let (mut lines, settings) = settings(config, home, binary);
+pub(crate) fn service(config: &Config, home: &Path) -> (Vec<String>, Option<Settings>) {
+    let (mut lines, settings) = settings(config, home);
     let disabled = "cron: DISABLE_WP_CRON is set; run ./hyscribe cron run from the system's cron";
     let settings = settings.and_then(|settings| match (config.mode, config.disable_wp_cron) {
         (Mode::Shadow, _) => Err(SHADOW.to_string()),
@@ -165,9 +161,7 @@ pub(crate) async fn task(
 
 /// `hyscribe cron run`: the due events once, then exit.
 pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<String, String> {
-    // `cron run` is started from the `hyscribe/` folder, as the docs tell
-    // it, so the binary's own name stands for the folder's.
-    let (lines, settings) = settings(config, home, "./hyscribe");
+    let (lines, settings) = settings(config, home);
     for line in lines {
         let _ = writeln!(out, "{line}");
     }

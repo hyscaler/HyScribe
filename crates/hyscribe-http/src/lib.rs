@@ -58,7 +58,7 @@ mod feed;
 mod files;
 mod front;
 mod health;
-pub use health::{HealthCron, health_cron};
+pub use health::HealthCron;
 mod loaders;
 mod login;
 mod mail;

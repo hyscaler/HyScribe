@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The Events and News widget answers without a fetch
+
+- The Dashboard's Events and News widget stops sitting on "Loading": its two admin Ajax requests are answered instead of 501, each after the checks PHP makes in the same order (`dashboard-widgets` after the login alone, `get-community-events` after `check_ajax_referer( 'community_events' )`)
+- HyScribe makes no outbound request for either, so the feed loader prints what PHP prints for both feeds with `WP_HTTP_BLOCK_EXTERNAL` on, and the events answer the error PHP sends then
+- Nothing is stored; PHP would cache the widget's markup in the `dash_v2_` transient for twelve hours
+
 ## 2026-12-16: Leaving the editor drops the post lock
 
 - The Ajax action `wp-remove-post-lock`, which the block editor posts when a writer leaves, answers now instead of 501: it sets the post's `_edit_lock` to run out in five seconds, so another writer can soon open the post without taking it over, and only while the row still holds the lock the browser sent, as PHP does

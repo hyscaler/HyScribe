@@ -173,6 +173,37 @@ async fn the_site_status_counts_are_php_s() {
     .await;
 }
 
+/// The Events and News widget's two Ajax requests, answered without a
+/// fetch: the feed loader prints PHP's error for each of the two blocked
+/// feeds and nothing for another widget, and the events answer PHP's error
+/// JSON.
+#[tokio::test]
+async fn the_events_widget_answers_without_a_fetch() {
+    let writer = writer().await;
+    let mut write = writer.begin().await.unwrap();
+    let primary = super::super::ajax_handler(b"dashboard-widgets").unwrap();
+    // PHP 7.2's own output with `WP_HTTP_BLOCK_EXTERNAL` on.
+    let both = "<div class=\"rss-widget\"><p><strong>RSS Error:</strong> WP HTTP Error: User has \
+                blocked requests through HTTP to the URL: https://wordpress.org/news/feed/.</p></div>\
+                <div class=\"rss-widget\"><p><strong>RSS Error:</strong> WP HTTP Error: User has \
+                blocked requests through HTTP to the URL: https://planet.wordpress.org/feed/.</p></div>"
+        .to_string();
+    let get = fields("action=dashboard-widgets&widget=dashboard_primary");
+    let first = asked("/hs-admin/admin-ajax", &get, &[]);
+    let answer = primary(&mut write, &first, &Unread::default()).await;
+    assert_eq!(answer.ok(), Some(super::super::Ajax::Text(both)));
+    let get = fields("action=dashboard-widgets&widget=dashboard_right_now");
+    let other = asked("/hs-admin/admin-ajax", &get, &[]);
+    let answer = primary(&mut write, &other, &Unread::default()).await;
+    assert_eq!(answer.ok(), Some(super::super::Ajax::Text(String::new())));
+    let events = super::super::ajax_handler(b"get-community-events").unwrap();
+    let post = fields("action=get-community-events");
+    let sent = asked("/hs-admin/admin-ajax", &[], &post);
+    let answer = events(&mut write, &sent, &Unread::default()).await;
+    let error = r#"{"success":false,"data":{"error":"User has blocked requests through HTTP to the URL: https:\/\/api.wordpress.org\/events\/1.0\/."}}"#;
+    assert_eq!(answer.ok(), Some(super::super::Ajax::Json(error.into())));
+}
+
 /// A quick draft's save shows to the next read of the post.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quick_draft_shows_to_the_next_read() {

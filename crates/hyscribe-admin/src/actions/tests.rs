@@ -747,6 +747,20 @@ fn ajax_shell() {
     assert_eq!(ajax(site, "action=rest-nonce", "action=heartbeat"), 200);
     assert_eq!(ajax(site, "", "action=heartbeat&_nonce=0"), 200);
     assert_eq!(ajax(site, "", "action=heartbeat&_nonce=x"), 501);
+    // The Events and News widget's two requests: the feed loader is a GET
+    // with no checks of its own, the events a POST past `community_events`.
+    assert_eq!(ajax(site, "action=dashboard-widgets", ""), 501);
+    assert_eq!(ajax(site, "", "action=dashboard-widgets"), 400);
+    assert_eq!(ajax(site, "action=get-community-events", ""), 400);
+    assert_eq!(ajax(site, "", "action=get-community-events"), 403);
+    assert_eq!(
+        ajax(
+            site,
+            "",
+            "action=get-community-events&_ajax_nonce=%nonce:community_events%"
+        ),
+        501
+    );
 }
 
 /// No other branch lets a write past its own checks: the Customizer's

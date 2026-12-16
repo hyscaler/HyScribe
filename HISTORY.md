@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The widgets routes refuse before storing
+
+- `GET /wp/v2/sidebars`, `/wp/v2/sidebars/<id>`, `/wp/v2/widgets` and `/wp/v2/widgets/<id>` answered 501 in the states where `retrieve_widgets()` would store, for a visitor too, where PHP answers its permission check first: a visitor now gets 401 and a logged in user without `edit_theme_options` 403, `rest_cannot_manage_widgets`, whatever the state, as on the Theme Test Data with Twenty Twenty-Five active
+- PHP stores the widgets before it refuses, too; HyScribe stores nothing for a refused request
+- The 501 stays for a user who passes that check where PHP would store, and for `OPTIONS`, whose `Allow` header runs the check before answering; the goldens `widgets-default.tsv` needed no re-recording, its refused rows matching PHP's 401 and 403 as they stand
+
 ## 2026-12-16: Leaving the editor drops the post lock
 
 - The Ajax action `wp-remove-post-lock`, which the block editor posts when a writer leaves, answers now instead of 501: it sets the post's `_edit_lock` to run out in five seconds, so another writer can soon open the post without taking it over, and only while the row still holds the lock the browser sent, as PHP does

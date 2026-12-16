@@ -19,6 +19,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A photo over `IMAGE_MAX_MEMORY` (about 26 megapixels at the default 1G, since a job counts 36 working bytes a pixel on top of the source's depth) is kept with no sizes as PHP keeps it, but left no sign; the upload now prints one line naming the picture's size, the limit that stopped it with the value in use and, for the memory, the value that would have been enough, rounded up to a megabyte, never the file name
 - `codec::Error::TooLarge` carries a `Refusal` with the width, height and the limit, so the line is worded once in `hyscribe-image` where its tests cover it, and printed once per upload by `Uploads::generate`, the only place that knows both the refusal and the limits in use
 - `docs/operators/configuration.md` gives the real limit in megapixels next to `IMAGE_MAX_MEMORY`
+## 2026-12-16: The setup wizard hands its listening socket to the site
+
+- Setup mode used to close its listener when the wizard wrote `.env`, and the site bound the port again after, so a request that arrived in between got a refused connection and the browser showed an empty page. Setup mode now keeps the socket as a std listener and serves the wizard on a second handle to it, which shares the queue of waiting connections; when `.env` is written the same socket is registered on the site's runtime, so the port never closes and a connection that arrives meanwhile is answered
+- The socket is taken over only when `.env` names the same address setup mode listened on; another one binds afresh and the setup socket closes. A refused configuration or a stop in setup mode ends the process and closes the port as before
 
 ## 2026-12-16: Posts of X are embedded again
 

@@ -247,8 +247,8 @@ fn users_with_published_posts_of_an_unviewable_type_are_none() {
 }
 
 /// The content query of a post that is password protected where the
-/// request carries a password cookie, of content that writes where PHP
-/// renders it, and of a post with no dates stored.
+/// request carries a password cookie, of content that embeds a page
+/// of the site itself, and of a post with no dates stored.
 #[test]
 fn content_queries_of_posts_that_cannot_be_rendered() {
     let post = |id: u64, date: &str, password: &str, content: &str| {
@@ -259,7 +259,12 @@ fn content_queries_of_posts_that_cannot_be_rendered() {
     let state = format!(
         "INSERT INTO `wp_posts` VALUES {},{},{};",
         post(9901, "2026-11-01 10:00:00", "secret", "Hidden"),
-        post(9902, "2026-11-01 10:00:00", "", "[gallery ids=\"1\"]"),
+        post(
+            9902,
+            "2026-11-01 10:00:00",
+            "",
+            "http://127.0.0.1:8081/?p=1"
+        ),
         post(9903, "0000-00-00 00:00:00", "", "Undated"),
     );
     let site: &'static Content = Box::leak(Box::new(content::default_install_with(&state)));
@@ -272,8 +277,8 @@ fn content_queries_of_posts_that_cannot_be_rendered() {
     let content = "&input[fields][]=content";
     let protected = asked(site, "administrator", &query(9901, content), true);
     assert_eq!(protected.status, 501, "{}", body(&protected));
-    let writes = asked(site, "administrator", &query(9902, content), false);
-    assert_eq!(writes.status, 501, "{}", body(&writes));
+    let embeds = asked(site, "administrator", &query(9902, content), false);
+    assert_eq!(embeds.status, 501, "{}", body(&embeds));
     let dates = "&input[fields][]=date&input[fields][]=modified.gmt";
     let undated = asked(site, "administrator", &query(9903, dates), false);
     assert_eq!(undated.status, 200, "{}", body(&undated));

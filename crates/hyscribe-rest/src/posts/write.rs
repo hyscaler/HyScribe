@@ -16,7 +16,7 @@ use hyscribe_render::attachment::image_downsize;
 use hyscribe_render::date::{Zone, format_unix, stored_unix};
 use hyscribe_render::rest::Rendering;
 
-use super::prepare::writes_or_unported;
+use super::prepare::embeds_own;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
 use crate::request::{Arg, Params};
 use crate::response::{Response, RestError, object, text};
@@ -721,9 +721,8 @@ pub(super) fn check_template(
     })
 }
 
-/// The answer after the save renders the content as stored, for the
-/// logged in user every write has, which must be ported: kses filters it
-/// unless the user may post unfiltered HTML.
+/// The answer after the save renders the content as stored, which must be
+/// ported: kses filters it unless the user may post unfiltered HTML.
 fn answerable(
     context: &Context,
     save: &Save,
@@ -733,7 +732,8 @@ fn answerable(
     let stored = existing.map(|post| post.content.clone());
     let content = save.content.clone().or(stored).unwrap_or_default();
     let (content, _) = as_stored(context, unfiltered_html, content, b"");
-    if writes_or_unported(&content, true) {
+    let id = existing.map_or(0, |post| post.id);
+    if embeds_own(context, id, &content) {
         return Err(RestError::not_ported());
     }
     Ok(())
@@ -794,7 +794,7 @@ fn plan_delete(context: &Context, params: &Params) -> Result<Plan, RestError> {
     } else if post.status == "trash" {
         let message = "The post has already been deleted.";
         return Err(RestError::status("rest_already_trashed", message, 410));
-    } else if writes_or_unported(&post.content, true) {
+    } else if embeds_own(context, post.id, &post.content) {
         return Err(RestError::not_ported());
     } else {
         (Write::Trash(post.id), None)
@@ -903,7 +903,15 @@ fn finish(
     }
     let location = context.rest_url(&format!("/wp/v2/{}/{id}", kind.base()));
     // Its content was found ported before the write.
-    prepared(context, params, kind, &post).map(|mut response| {
+    let request = render_request(context);
+    let mut rendering = Rendering::new(context.site.theme(), context.site.reads(), &request);
+    if let (Write::Save(_), Kind::Attachment) = (&plan.write, kind) {
+        // The attachments' `update_item()` prepares its answer after its
+        // parent's has: the players and galleries in it are counted on. An
+        // error of the first is the second's too.
+        let _ = prepare::post(context, params, kind, &post, &mut rendering);
+    }
+    prepare::post(context, params, kind, &post, &mut rendering).map(|mut response| {
         if created {
             response.status = 201;
             response.header("Location", &location);

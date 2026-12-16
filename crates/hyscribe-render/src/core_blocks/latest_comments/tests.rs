@@ -55,6 +55,8 @@ fn matches_php() {
 #[derive(Default)]
 struct Odd {
     comments: Vec<Comment>,
+    /// The post the user may edit.
+    edits: u64,
 }
 
 impl Site for Odd {
@@ -93,6 +95,10 @@ impl Site for Odd {
         Vec::new()
     }
 
+    fn can_edit_post(&self, id: u64) -> bool {
+        self.edits == id
+    }
+
     fn recent_comments(&self, _: u64) -> Vec<Comment> {
         self.comments.clone()
     }
@@ -120,6 +126,7 @@ fn odd_comments() {
     };
     let site = Odd {
         comments: vec![comment(1, 1, 0), comment(2, 2, 3)],
+        ..Odd::default()
     };
     let excerpts = html(&site, b"<!-- wp:latest-comments /-->");
     assert!(
@@ -143,4 +150,36 @@ fn odd_comments() {
         html(&Odd::default(), b"<!-- wp:latest-comments /-->"),
         "<div class=\"has-avatars has-dates has-excerpts no-comments wp-block-latest-comments\">No comments to show.</div>"
     );
+}
+
+/// A protected post's comment shows where the REST API asks for no password:
+/// the post the request unlocked, or one the user may edit.
+#[test]
+fn passwords_asked_for() {
+    use crate::rest::{Passwords, Rendering};
+    let theme = twentytwentyfive();
+    let request = Request::default();
+    let hidden = |passwords, edits| {
+        let site = Odd {
+            comments: vec![Comment {
+                post_id: 1,
+                content: b"Some text".to_vec(),
+                ..Comment::default()
+            }],
+            edits,
+        };
+        let mut rendering = Rendering::new(&theme, &site, &request);
+        rendering.ask(passwords);
+        let html = rendering.render_block("core/latest-comments", Vec::new(), None);
+        let html = String::from_utf8(html).unwrap();
+        assert_ne!(
+            html.contains("Some text"),
+            html.contains("Password protected")
+        );
+        html.contains("Password protected")
+    };
+    assert!(hidden(Passwords::Asked, 1));
+    assert!(hidden(Passwords::Editable, 2) && !hidden(Passwords::Editable, 1));
+    assert!(hidden(Passwords::Given(2), 2) && !hidden(Passwords::Given(2), 1));
+    assert!(!hidden(Passwords::Given(1), 0));
 }

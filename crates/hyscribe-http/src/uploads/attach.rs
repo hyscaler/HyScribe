@@ -312,9 +312,7 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<(), Refused> {
-        let generated = self
-            .generate(site, handled, id)
-            .map_err(|err| Refused::Failed(err.to_string()))?;
+        let generated = self.generate(site, handled, id)?;
         let thumbnail = match &generated.cover {
             Some(cover) => Box::pin(self.cover(site, actions, ctx, handled, cover)).await?,
             None => None,

@@ -32,6 +32,7 @@ pub(super) mod heartbeat;
 pub(super) mod media;
 pub(super) mod options;
 pub(super) mod plugins;
+pub(super) mod post_lock;
 pub(super) mod posts;
 pub(super) use posts::update_post_meta;
 pub(super) mod screen;
@@ -270,6 +271,7 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"save-attachment" => Some(media::save_attachment),
         b"save-attachment-compat" => Some(media::save_attachment_compat),
         b"delete-post" => Some(media::delete_post),
+        b"wp-remove-post-lock" => Some(post_lock::remove_post_lock),
         _ => None,
     }
 }

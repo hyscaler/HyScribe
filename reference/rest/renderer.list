@@ -16,7 +16,6 @@ GET	/?rest_route=/wp/v2/block-renderer/core/page-list&context=edit	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/search&context=edit&attributes[label]=Find&attributes[buttonText]=Go	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/site-title&context=edit	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/site-tagline&context=edit	restore
-GET	/?rest_route=/wp/v2/block-renderer/core/loginout&context=edit	refused,restore
 GET	/?rest_route=/wp/v2/block-renderer/core/home-link&context=edit&attributes[label]=Start	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/post-title&context=edit&post_id=1	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/post-title&context=edit&post_id=1&attributes[level]=3&attributes[isLink]=true	restore
@@ -26,7 +25,6 @@ GET	/?rest_route=/wp/v2/block-renderer/core/post-author-name&context=edit&post_i
 GET	/?rest_route=/wp/v2/block-renderer/core/post-terms&context=edit&post_id=1&attributes[term]=category	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/post-title&context=edit&post_id=2	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/post-title&context=edit	restore
-GET	/?rest_route=/wp/v2/block-renderer/core/rss&context=edit&attributes[feedURL]=http://127.0.0.1:8081/?feed=rss2	refused,restore
 GET	/?rest_route=/wp/v2/block-renderer/core/paragraph&context=edit	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/nope&context=edit	restore
 GET	/?rest_route=/wp/v2/block-renderer/core/Archives&context=edit	restore

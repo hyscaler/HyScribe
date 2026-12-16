@@ -137,7 +137,7 @@ Granting a core table never reaches past what the existing grants and rules allo
 
 Where the configured account may create users, each extension with a `[database]` grant gets an account of its own, so a checker bug still cannot reach an ungranted table.
 
-- `DB_EXTENSION_USERS` in `.env`: `auto` (the default), `on` or `off`. At start, under `auto` and `on`, the host checks that the main account holds `CREATE USER` and `GRANT OPTION` with the privileges it would pass on (`information_schema.USER_PRIVILEGES` and `SCHEMA_PRIVILEGES`, `IS_GRANTABLE`); under `on` a missing privilege refuses to run extensions with a `[database]` grant, under `auto` the host logs it once, Site Health's Info tab says so, and the checker alone guards
+- `DB_EXTENSION_USERS` in `.env`: `off` (the default since the 2026-12-15 amendment), `auto` or `on`. At start, under `auto` and `on`, the host checks that the main account holds `CREATE USER` and `GRANT OPTION` with the privileges it would pass on (`information_schema.USER_PRIVILEGES` and `SCHEMA_PRIVILEGES`, `IS_GRANTABLE`); under `on` a missing privilege refuses to run extensions with a `[database]` grant, under `auto` the host logs it once, Site Health's Info tab says so, and the checker alone guards
 - The account is `hsx_<12 hex of the site and extension>` at the main account's host part, created at activation, granted `SELECT` on its read tables, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on its write and own tables, column level `SELECT` on the permitted `users` columns, and nothing else: no `FILE`, no `PROCESS`, no DDL (the main account runs `dbDelta`), no other database. Row scopes cannot be granted, so they stay the checker's
 - Its password is 32 random bytes, held in memory only and set again (`ALTER USER`) at every start and every activation; nothing of it is written to disk. Deactivation revokes its grants; `plugin delete` drops it. The host drops accounts of its name pattern that no installed extension owns at start
 - It serves reads, and writes outside actions. Writes in an action stay on the action's connection, checked by the checker only, so that the action's rollback still undoes them
@@ -364,3 +364,10 @@ The defence in depth of "Defence in depth: a database account per extension", in
 - `CREATE` on an own table's name would let the account make that table with any engine, `ENGINE=FEDERATED` among them (a table that reads another server), if the checker ever let a `CREATE TABLE` through; the checker refuses every DDL kind, and `dbDelta` runs as the main account
 - On MySQL 8 with its default authentication and a server that offers no TLS, the probe fails and the checker alone guards
 - Two extensions of one site whose names collide (one in 2^80) would share an account; not checked
+
+## Amendment: the accounts are an opt-in (2026-12-15)
+
+- `DB_EXTENSION_USERS` now defaults to `off`. `auto` and `on` behave as described above; the accounts stay available, but nothing makes them unless the operator asks
+- The limit of an extension's statements is the SQL checker and the grants of its manifest. An account is a second wall behind them that is present only when the setting asks for it, and it is not a promise of the product
+- A site that ran with `auto` keeps the accounts that were made. With `off` the host neither uses nor drops them at start (it holds no password for them): the start log has one line naming how many remain, and `hyscribe plugin delete` (which drops the account of its extension whatever the setting) or `DROP USER` removes each. Where the main account cannot read the server's users, the line says the count is unknown and gives the number of installed extensions that may have one
+- Proof: `db_extension_users_decides_the_accounts` (the default makes none), `off_names_the_accounts_left_behind` (`hyscribe`), `left_accounts_name_what_the_server_still_has` (`hyscribe-db`) and the default in `hyscribe-config`'s tests

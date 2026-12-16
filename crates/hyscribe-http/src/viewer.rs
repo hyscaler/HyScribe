@@ -86,31 +86,13 @@ async fn load(
     let found = tokio::task::spawn_blocking(hyscribe_model::hooks::carry(move || {
         let reads = LoginReads::new(&site, handle, now);
         let viewer = user(&reads).map(|(id, token)| {
-            let caps = Capabilities::load(&reads, site.db.prefix(), id);
-            let read_private = LISTED
-                .iter()
-                .filter(|kind| {
-                    let cap = post_type_cap(kind, "read_private_posts").unwrap_or_default();
-                    caps.has_cap(&reads, &cap, &[])
-                })
-                .map(|kind| (*kind).to_string())
-                .collect();
-            let seen = hyscribe_model::Viewer {
-                user: id,
-                read_private,
-                ..hyscribe_model::Viewer::default()
-            };
+            let mut viewer = Viewer::read(&reads, id, token);
             // _get_admin_bar_pref(): shown unless the user turned it off.
             let pref = reads.user_option(id, "show_admin_bar_front");
             let shown = pref.is_none_or(|pref| pref == b"true");
             let toolbar = hyscribe_model::hooks::apply_filters("show_admin_bar", shown, &[]);
-            Arc::new(Viewer {
-                seen,
-                caps,
-                token,
-                toolbar,
-                browser,
-            })
+            (viewer.toolbar, viewer.browser) = (toolbar, browser);
+            Arc::new(viewer)
         });
         // A read that failed leaves the request a visitor's, as PHP's failed
         // query finds no user; the error is logged.
@@ -127,6 +109,31 @@ async fn load(
 }
 
 impl Viewer {
+    /// The user `id` of `reads`, whose session token is `token`, without a
+    /// toolbar, as the REST API and the admin render for them.
+    pub(crate) fn read(reads: &LoginReads<'_>, id: u64, token: Vec<u8>) -> Viewer {
+        let caps = Capabilities::load(reads, reads.site.db.prefix(), id);
+        let read_private = LISTED
+            .iter()
+            .filter(|kind| {
+                let cap = post_type_cap(kind, "read_private_posts").unwrap_or_default();
+                caps.has_cap(reads, &cap, &[])
+            })
+            .map(|kind| (*kind).to_string())
+            .collect();
+        Viewer {
+            seen: hyscribe_model::Viewer {
+                user: id,
+                read_private,
+                ..hyscribe_model::Viewer::default()
+            },
+            caps,
+            token,
+            toolbar: false,
+            browser: (Vec::new(), None),
+        }
+    }
+
     /// `current_user_can( $cap, $id )` on a blocking thread, false when a
     /// read fails.
     pub(crate) fn can_now(&self, site: &Site, handle: Handle, cap: &str, id: u64) -> bool {

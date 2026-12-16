@@ -321,7 +321,7 @@ async fn a_failed_begin_ends_the_editor_s_view() {
     let err = write.option_value("home").await.unwrap_err();
     let ctx = context(1, SITE, SITE, Default::default());
     let target = Target::New("post".into());
-    let written = editor_written(Err(err), &ctx, &target, ("twentytwentyfive", "")).await;
+    let written = editor_written(Err(err), &ctx, &target, Some(("twentytwentyfive", ""))).await;
     assert!(matches!(written, Err(Error::Db(_))));
     let mut write = writer.begin().await.unwrap();
     write.fail_after(0);
@@ -733,4 +733,234 @@ async fn the_boot_screens_wait_for_their_preloads() {
     })
     .await
     .unwrap();
+}
+
+/// On a site whose own theme is not here, the block editor opens, its
+/// preloads name the theme the site is served with, a save and an
+/// autosave work, and nothing is written for the fallback: no global
+/// styles post, no theme mods, the site's options and the post's own
+/// page template as they were. The Site Editor says why it stays refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_block_editor_opens_and_saves_on_a_site_with_no_theme_here() {
+    use sqlx::Connection as _;
+    use tower::ServiceExt as _;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let setup = [
+        "UPDATE wp_options SET option_value = 'labblock' WHERE option_name IN ('template', 'stylesheet')",
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_page_template', 'labblock-wide')",
+    ];
+    for sql in setup {
+        sqlx::query(sql).execute(&mut conn).await.unwrap();
+    }
+    let count = async |conn: &mut sqlx::MySqlConnection, sql: &'static str| {
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(conn)
+            .await
+            .unwrap()
+    };
+    let mods = "SELECT COUNT(*) FROM wp_options WHERE option_name LIKE 'theme_mods_%'";
+    let styles = "SELECT COUNT(*) FROM wp_posts WHERE post_type = 'wp_global_styles'";
+    let mods_before = count(&mut conn, mods).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = crate::admin::tests::logged_in(&db.name, dir.path()).await;
+    let writer = hyscribe_db::Writer::open(&db, hyscribe_config::Mode::Primary)
+        .await
+        .unwrap();
+    let site = std::sync::Arc::new(
+        std::sync::Arc::try_unwrap(site)
+            .ok()
+            .unwrap()
+            .with_writer(writer),
+    );
+    assert_eq!(site.theme.slug(), "ipsum");
+    assert!(site.theme_fallback());
+    let golden = include_str!("../../../../hyscribe-admin/tests/golden/post-editor.tsv");
+    let php_paths = |case: &str| {
+        let row = golden
+            .lines()
+            .find(|line| line.starts_with(&format!("{case}\tpreloads\t")))
+            .unwrap();
+        let tokens: Vec<&str> = row.rsplit('\t').next().unwrap().split(' ').collect();
+        let pairs = tokens.chunks(2).map(|pair| pair.join(" "));
+        // The global styles post is not written for the fallback: its
+        // GET answers as a missing post's and is not preloaded.
+        let pairs = pairs.filter(|path| !path.starts_with("GET /wp/v2/global-styles/5"));
+        let pairs = pairs.map(|path| path.replace("/global-styles/5", "/global-styles/0"));
+        let pairs = pairs.map(|path| path.replace("twentytwentyfive", "ipsum"));
+        let mut paths: Vec<String> = pairs
+            .map(|path| path.replace("/pages/10", "/pages/4"))
+            .collect();
+        paths.sort();
+        paths
+    };
+    for (path, case) in [
+        (
+            "/hs-admin/post-new?post_type=page",
+            "new-page-administrator",
+        ),
+        (
+            "/hs-admin/post?post=1&action=edit",
+            "edit-post-administrator",
+        ),
+    ] {
+        let response = crate::admin::tests::send(&site, "GET", path, &cookies, None).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let page = crate::admin::tests::page_of(response).await;
+        let marker = "wp.apiFetch.createPreloadingMiddleware( ";
+        let json = page
+            .split_once(marker)
+            .unwrap()
+            .1
+            .split(" ) );")
+            .next()
+            .unwrap();
+        let memo = hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
+        let mut ours = Vec::new();
+        for (key, value) in memo.as_array().unwrap() {
+            let key = String::from_utf8(key.to_php_string()).unwrap();
+            match key.as_str() {
+                "OPTIONS" => ours.extend(value.as_array().unwrap().iter().map(|(path, _)| {
+                    format!("OPTIONS {}", String::from_utf8_lossy(&path.to_php_string()))
+                })),
+                _ => ours.push(format!("GET {key}")),
+            }
+        }
+        ours.sort();
+        assert_eq!(ours, php_paths(case), "{path}");
+    }
+    assert_eq!(count(&mut conn, styles).await, 0);
+    assert_eq!(count(&mut conn, mods).await, mods_before);
+    // A save and an autosave, as the editor sends them.
+    let nonce = crate::admin::tests::session_nonce(&site, &cookies, "wp_rest").await;
+    let put = async |method: &str, uri: &str, body: &str| {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .header(axum::http::header::COOKIE, &cookies)
+            .header("x-wp-nonce", &nonce)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let response = crate::router(std::sync::Arc::clone(&site))
+            .oneshot(request)
+            .await
+            .unwrap();
+        (
+            response.status(),
+            crate::admin::tests::page_of(response).await,
+        )
+    };
+    let saved = put(
+        "POST",
+        "/?rest_route=/wp/v2/posts/1",
+        r#"{"title":"Saved here","content":"<!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph -->","template":"labblock-wide"}"#,
+    )
+    .await;
+    assert_eq!(saved.0, StatusCode::OK, "{}", saved.1);
+    let auto = put(
+        "POST",
+        "/?rest_route=/wp/v2/posts/1/autosaves",
+        r#"{"title":"Autosaved","content":"<p>Auto</p>"}"#,
+    )
+    .await;
+    assert_eq!(auto.0, StatusCode::OK, "{}", auto.1);
+    let kept =
+        "SELECT meta_value FROM wp_postmeta WHERE post_id = 1 AND meta_key = '_wp_page_template'";
+    let kept = sqlx::query_scalar::<_, String>(kept)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(kept, ["labblock-wide"]);
+    let own = "SELECT COUNT(*) FROM wp_options WHERE option_name IN ('template', 'stylesheet') AND option_value = 'labblock'";
+    assert_eq!(count(&mut conn, own).await, 2);
+    assert_eq!(count(&mut conn, styles).await, 0);
+    assert_eq!(count(&mut conn, mods).await, mods_before);
+    // The Site Editor would save to the wrong theme: refused, readably.
+    let refused =
+        crate::admin::tests::send(&site, "GET", "/hs-admin/site-editor", &cookies, None).await;
+    assert_eq!(refused.status(), StatusCode::NOT_IMPLEMENTED);
+    let page = crate::admin::tests::page_of(refused).await;
+    assert!(page.contains("The Site Editor is not available"), "{page}");
+}
+
+/// A site's own theme is missing when it is neither built in nor an
+/// installed theme package; the editors then name the theme the site is
+/// served with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_theme_is_missing_unless_built_in_or_installed() {
+    use sqlx::Connection as _;
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let options = sqlx::mysql::MySqlConnectOptions::new()
+        .host(&db.host)
+        .port(db.port)
+        .database(&db.name)
+        .username(&db.user)
+        .password(db.password.expose());
+    let mut conn = sqlx::MySqlConnection::connect_with(&options).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, themes) = (dir.path().join("plugins"), dir.path().join("themes"));
+    let folder = themes.join("hyscribe-theme");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&plugins).unwrap();
+    let manifest = include_str!("../../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
+    std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
+    let component = crate::extensions::tests::guest::theme();
+    std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
+    let plain = Site::load(hyscribe_db::Db::connect(&db).await.unwrap(), None, None)
+        .await
+        .unwrap();
+    let with = plain
+        .reloaded()
+        .await
+        .unwrap()
+        .with_extensions(&plugins, &themes);
+    let update = "UPDATE wp_options SET option_value = ? WHERE option_name = 'stylesheet'";
+    // The built-in theme is its own; a folder's installed theme and any
+    // other, without or with the folder, are not.
+    for (stylesheet, missing, missing_with) in [
+        ("twentytwentyfive", false, false),
+        ("labblock", true, true),
+        ("hyscribe-theme", true, false),
+    ] {
+        sqlx::query(update)
+            .bind(stylesheet)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        hyscribe_db::cache::flush(&db);
+        let (plain, with) = (
+            plain.reloaded().await.unwrap(),
+            with.reloaded().await.unwrap(),
+        );
+        assert_eq!(plain.theme_fallback(), missing, "{stylesheet}");
+        assert_eq!(with.theme_fallback(), missing_with, "{stylesheet}");
+        let served = if missing_with {
+            with.theme.slug()
+        } else {
+            stylesheet
+        };
+        assert_eq!(with.editor_stylesheet(), served, "{stylesheet}");
+    }
 }

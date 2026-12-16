@@ -23,3 +23,16 @@ home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%
 home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog//hello-world/
 home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog/2026//11/
 home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/index.php/hello-world
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/?p=1.
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/?x=1&tag=
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/?feed=rss
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/?feed=rss&p=1
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/index.php?feed=rss
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog/?p=1.
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog/?x=1&tag=
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog/?feed=rss
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog/?feed=rss&p=1
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&permalink_structure=%2F%25postname%25%2F	/blog/index.php?feed=rss
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/index.php?feed=rss&p=999
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog/index.php?feed=rss&feed=atom
+home=http%3A%2F%2F127.0.0.1%3A8081%2Fblog&siteurl=http%3A%2F%2F127.0.0.1%3A8081%2Fblog	/blog//?feed=rss

@@ -10,29 +10,24 @@ use std::sync::OnceLock;
 use super::content::default_install_with;
 use super::*;
 
-/// Every answer of `golden` over `content` is PHP's, but those flagged
-/// `refused`, which are answered 501.
+/// Every answer of `golden` over `content` is PHP's, but for the routes
+/// of those flagged `listed`, which are the routes served.
 fn replay(content: &'static Content, golden: &str, count: usize) {
-    let refused = |case: &RestCase| case.flag("refused");
-    let (failures, not_served) = mismatches(&[(content, golden, false)], true, &refused);
+    let (failures, not_served) = mismatches(&[(content, golden, false)], true, &|_| false);
     assert!(
         failures.is_empty(),
         "{} failures\n{}",
         failures.len(),
         failures.join("\n")
     );
-    let cases = rest_cases(golden);
-    assert_eq!(cases.len(), count);
-    assert_eq!(
-        not_served,
-        cases.iter().filter(|case| refused(case)).count()
-    );
+    assert_eq!(rest_cases(golden).len(), count);
+    assert_eq!(not_served, 0);
 }
 
 #[test]
 fn index_matches_php() {
     let golden = include_str!("../../tests/golden/index.tsv");
-    replay(content::default_install(), golden, 6 * 41);
+    replay(content::default_install(), golden, 6 * 44);
 }
 
 /// The namespace indexes (`namespaces.tsv`), but for a namespace that is
@@ -86,15 +81,17 @@ fn logo_option_and_posts_match_php() {
     );
 }
 
-/// Over HTTPS PHP adds application passwords, which are not ported, to
-/// `authentication`, and gives users who may upload the image settings.
+/// Over HTTPS PHP adds application passwords to `authentication`, which
+/// need the authorization screen HyScribe does not serve, so it stays
+/// empty; users who may upload get the image settings.
 #[test]
 fn https_sites() {
     let https = changed(&[("siteurl", b"https://127.0.0.1:8081")]);
     let authentication = "/?rest_route=/&_fields=authentication";
-    assert_eq!(get(https, "visitor", authentication).status, 501);
-    let http = get(content::default_install(), "visitor", authentication);
-    assert_eq!(http.body, br#"{"authentication":[]}"#);
+    for content in [https, content::default_install()] {
+        let served = get(content, "visitor", authentication);
+        assert_eq!(served.body, br#"{"authentication":[]}"#);
+    }
     let strip = "/?rest_route=/&_fields=image_strip_meta";
     assert_eq!(
         get(https, "author", strip).body,
@@ -133,4 +130,38 @@ fn local_hosts_are_secure_contexts() {
         let found = crate::index::client_side_media(&context);
         assert_eq!(found, secure, "{}", String::from_utf8_lossy(host));
     }
+}
+
+/// The index lists the routes the router serves and no other, and the
+/// namespace indexes do the same.
+#[test]
+fn index_lists_served_routes_only() {
+    let body = get(
+        content::default_install(),
+        "administrator",
+        "/?rest_route=/",
+    )
+    .body;
+    let index = hyscribe_phpser::json_decode(&body).unwrap();
+    let listed = index.get_str("routes").and_then(Value::as_array).unwrap();
+    let served = crate::routes::regexes().filter(|regex| crate::routes::served(regex));
+    assert_eq!(listed.len(), served.count());
+    for (route, _) in listed {
+        let regex = String::from_utf8(route.to_php_string()).unwrap();
+        assert!(crate::routes::served(&regex), "{regex}");
+    }
+    assert!(!String::from_utf8_lossy(&body).contains("wp\\/v2\\/plugins"));
+    let namespaces = index
+        .get_str("namespaces")
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(namespaces.len(), 5);
+    let help = get(
+        content::default_install(),
+        "visitor",
+        "/?rest_route=/&context=help",
+    );
+    assert!(help.body.len() > body.len());
+    let sub = get(content::default_install(), "visitor", "/?rest_route=/wp/v2");
+    assert!(!String::from_utf8_lossy(&sub.body).contains("wp\\/v2\\/plugins"));
 }

@@ -619,3 +619,25 @@ async fn accounts_need_a_safe_way_to_their_password() {
         "{why}"
     );
 }
+
+/// The accounts a site that runs without them still has on the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn left_accounts_name_what_the_server_still_has() {
+    let _server = SERVER.lock().await;
+    let accounts = rooted().await;
+    let config = root();
+    let main = writer(&config).await;
+    let ids = names(&["left-one", "left-two"]);
+    assert_eq!(main.left_accounts(&config, &ids).await, Ok(vec![]));
+    assert_eq!(main.left_accounts(&config, &[]).await, Ok(vec![]));
+    let posts = names(&["posts"]);
+    let grant = accounts.grant("left-two", drawn("a-password"), granted(&[], &posts, &[]));
+    grant.await.unwrap();
+    let found = main.left_accounts(&config, &ids).await;
+    assert_eq!(found, Ok(vec![accounts.name("left-two")]));
+    accounts.remove("left-two").await.unwrap();
+    assert_eq!(main.left_accounts(&config, &ids).await, Ok(vec![]));
+    // The users the server holds cannot be read: the answer is the count asked.
+    main.pool.close().await;
+    assert_eq!(main.left_accounts(&config, &ids).await, Err(2));
+}

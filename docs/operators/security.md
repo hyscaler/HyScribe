@@ -42,7 +42,7 @@ PHP WordPress has none; HyScribe limits password guessing at `/hs-login`, the on
 - One address checks one password at a time
 - A refused guess is answered exactly as a wrong password
 - IPv6 addresses count by their /64. Behind a proxy, set `BEHIND_PROXY=true`, or every visitor shares the proxy's address and one attacker locks everyone out
-- `X-Forwarded-For` is believed only from the peers in `TRUSTED_PROXIES` (loopback by default). A client that reaches the port directly counts as its own address, whatever it sends, so it cannot dodge the limits by naming new ones. Add your proxy's address if it is not on this machine
+- `X-Forwarded-For` is believed only from the peers in `TRUSTED_PROXIES` (loopback by default). A client that reaches the port directly counts as its own address, whatever it sends, so it cannot dodge the limits by naming new ones. Add your proxy's address if it is not on this machine. Where the proxy has no fixed address, `TRUSTED_PROXIES=private` believes every loopback and private peer (ADR 0031); anything else on that network can then name a client, so the port must be reachable only through the proxy, as the start log warns
 - With registration open, an address may create `REGISTRATION_LIMIT_ADDRESS` (3) accounts an hour; past that, registration answers WordPress's own registration error and writes nothing. `-1` turns the cap off
 - The counts live in memory only: a restart clears them
 - Password reset mails are limited to 3 per account and 10 per client address an hour (see [configuration.md](configuration.md#mail))

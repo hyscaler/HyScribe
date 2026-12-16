@@ -2340,7 +2340,7 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 
 // The catalogue's changes to the main query, as WooCommerce's WC_Query makes
 // them, over reference/main-query/content.sql: `ext_catalog` names the state.
-// The extension makes the same changes through typed calls (ADR 0029).
+// The extension makes the same changes through typed calls (ADR 0032).
 function hyscribe_test_catalog( $query ) {
 	return $query->is_main_query() ? (string) get_option( 'ext_catalog' ) : '';
 }

@@ -99,3 +99,33 @@ fn the_random_base_row_follows_the_option_and_the_filter() {
     assert!(!hidden.contains("wp_random_base"));
     assert!(hidden.contains("</table>"));
 }
+
+/// A bucket's status is read only text added to Media Settings, and the page
+/// is PHP's without it.
+#[test]
+fn media_settings_say_where_a_bucket_keeps_the_uploads() {
+    let page = |variant: &'static str| {
+        let path = "/hs-admin/options-media";
+        let canonical = format!("{SITE}{path}");
+        let asked = request(&canonical, path, &BROWSER);
+        match media(&Role(variant), &asked) {
+            Answer::Page(page) => page,
+            _ => panic!("a page"),
+        }
+    };
+    let plain = page("administrator");
+    assert!(!plain.contains("wp-settings-section-storage"));
+    let public = page("x80public:administrator");
+    let proxy = page("x80proxy:administrator");
+    let row = |delivery: &str| {
+        format!(
+            "<h2 id=\"wp-settings-section-storage\" class=\"title\">Storage</h2>\n<table class=\"form-table\" role=\"presentation\">\n<tr>\n<th scope=\"row\">Uploads are kept in</th>\n<td><code>s3://media-bucket/uploads</code>\n<p class=\"description\">{delivery} This is set in <code>.env</code> and cannot be changed here.</p></td>\n</tr>\n</table>\n"
+        )
+    };
+    let public_row =
+        row("Visitors fetch them from <code>https://cdn.example.com/a&amp;b/uploads</code>.");
+    assert!(public.contains(&public_row));
+    assert_eq!(public.replace(&public_row, ""), plain);
+    let proxy_row = row("HyScribe serves them.");
+    assert_eq!(proxy.replace(&proxy_row, ""), plain);
+}

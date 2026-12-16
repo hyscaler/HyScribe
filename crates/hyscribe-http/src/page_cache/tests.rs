@@ -297,6 +297,14 @@ impl Default for Answer {
 
 /// A route answering `answer` and counting its renders, behind `cache`.
 fn app(cache: &Arc<PageCache>, answer: Answer, renders: &Arc<AtomicUsize>) -> Router {
+    route(answer, renders).layer(axum::middleware::from_fn_with_state(
+        Arc::clone(cache),
+        serve,
+    ))
+}
+
+/// A route answering `answer` and counting its renders.
+fn route(answer: Answer, renders: &Arc<AtomicUsize>) -> Router {
     let renders = Arc::clone(renders);
     let route = move || {
         let (answer, renders) = (answer.clone(), Arc::clone(&renders));
@@ -316,11 +324,7 @@ fn app(cache: &Arc<PageCache>, answer: Answer, renders: &Arc<AtomicUsize>) -> Ro
             response
         }
     };
-    let routes = Router::new().fallback(route);
-    routes.layer(axum::middleware::from_fn_with_state(
-        Arc::clone(cache),
-        serve,
-    ))
+    Router::new().fallback(route)
 }
 
 fn cache_in(dir: &Path, ttl: u32, max: u64) -> Arc<PageCache> {
@@ -882,6 +886,7 @@ async fn the_site_s_writes_reach_its_cache() {
         on: false,
         ttl: 600,
         max_size: 1 << 30,
+        cdn_ttl: None,
     };
     let site = site.with_page_cache_in(dir.path(), off).unwrap();
     assert!(site.page_cache().is_none());
@@ -979,7 +984,7 @@ async fn check_mode_serves_what_it_reads_back() {
         Router::new()
             .fallback(crate::page)
             .with_state(Arc::clone(&site)),
-        Some(Arc::clone(&cache)),
+        (Some(Arc::clone(&cache)), None),
     );
     let first = get(&app, "GET", "/?p=1", &[]).await;
     let second = get(&app, "GET", "/?p=1", &[]).await;
@@ -1179,4 +1184,203 @@ async fn temporary_files_are_made_new() {
     get(&app, "GET", "/", &[]).await;
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
     assert_eq!(cache.held().0, 1);
+}
+
+/// [`route`] as [`crate::cached`] layers it with `CDN_CACHE_TTL=300`,
+/// behind `cache` when there is one.
+fn shared_app(cache: Option<&Arc<PageCache>>, answer: Answer) -> Router {
+    let renders = Arc::new(AtomicUsize::new(0));
+    let ttl = Some(300);
+    crate::cached(route(answer, &renders), (cache.map(Arc::clone), ttl))
+}
+
+/// Whether `got` tells a shared cache it may keep it, with the headers
+/// `CDN_CACHE_TTL=300` sends.
+fn told(got: &Got) -> bool {
+    let control = got.headers.get(header::CACHE_CONTROL);
+    let shared = control.is_some_and(|c| c == "public, max-age=0, s-maxage=300");
+    let cdn = got.headers.get("cdn-cache-control");
+    assert_eq!(shared, cdn.is_some_and(|c| c == "max-age=300"));
+    shared
+}
+
+/// A request: its method, target and headers.
+type Asked = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+/// The requests no shared cache may answer: every cookie of a login, a
+/// post password, the settings and a comment author however it is written,
+/// the conditional and identifying headers, methods other than `GET` and
+/// `HEAD`, and every query var that is not one of the cached content vars.
+const NOT_SHARED: [Asked; 33] = [
+    (
+        "GET",
+        "/",
+        &[("cookie", "wordpress_logged_in_abc=admin%7C1%7Cx")],
+    ),
+    ("GET", "/", &[("cookie", "wordpress_sec_abc=x")]),
+    ("GET", "/", &[("cookie", "wordpress_abc=x")]),
+    (
+        "GET",
+        "/",
+        &[("cookie", "wordpress_test_cookie=WP%20Cookie%20check")],
+    ),
+    ("GET", "/", &[("cookie", "hyscribe_logged_in_abc=x")]),
+    ("GET", "/", &[("cookie", "hyscribe_sec_abc=x")]),
+    ("GET", "/", &[("cookie", "wp-postpass_abc=x")]),
+    (
+        "GET",
+        "/",
+        &[("cookie", "wp-settings-1=x; wp-settings-time-1=1")],
+    ),
+    ("GET", "/", &[("cookie", "wp_lang=en_US")]),
+    ("GET", "/", &[("cookie", "comment_author_abc=Ann")]),
+    (
+        "GET",
+        "/",
+        &[("cookie", "comment_author_email_abc=a%40b.test")],
+    ),
+    (
+        "GET",
+        "/",
+        &[("cookie", "_ga=GA1; wordpress_logged_in_abc=x; _gid=1")],
+    ),
+    (
+        "GET",
+        "/",
+        &[
+            ("cookie", "_ga=GA1"),
+            ("cookie", "wordpress_logged_in_abc=x"),
+        ],
+    ),
+    ("GET", "/", &[("cookie", "%77ordpress_logged_in_abc=x")]),
+    ("GET", "/", &[("cookie", "+comment_author_abc=x")]),
+    ("GET", "/", &[("authorization", "Basic YTpi")]),
+    ("GET", "/", &[("if-none-match", "\"x\"")]),
+    (
+        "GET",
+        "/",
+        &[("if-modified-since", "Wed, 11 Jan 1984 05:00:00 GMT")],
+    ),
+    ("GET", "/", &[("range", "bytes=0-1")]),
+    ("POST", "/", &[]),
+    ("PUT", "/", &[]),
+    ("GET", "/?s=hello", &[]),
+    ("GET", "/?p=1&preview=true", &[]),
+    ("GET", "/?p=1&preview_id=1&preview_nonce=abc", &[]),
+    ("GET", "/?p=1&_wpnonce=abc", &[]),
+    ("GET", "/?p=1&replytocom=1", &[]),
+    ("GET", "/?p=1&unapproved=2&moderation-hash=abc", &[]),
+    ("GET", "/?rest_route=/wp/v2/posts", &[]),
+    ("GET", "/?error=404", &[]),
+    ("GET", "/?p=01", &[]),
+    ("GET", "/?p=1&p=2", &[]),
+    ("GET", "/?utm_source=x", &[]),
+    ("GET", "/?p=1&ext_var=1", &[]),
+];
+
+/// The requests a shared cache may answer: plain `GET` and `HEAD` of the
+/// content vars, analytics cookies included.
+const SHARED: [Asked; 8] = [
+    ("GET", "/", &[]),
+    ("HEAD", "/", &[]),
+    ("GET", "/?p=1", &[]),
+    ("GET", "/?cat=1&paged=2", &[]),
+    ("GET", "/?feed=rss2", &[]),
+    ("GET", "/?sitemap=index", &[]),
+    ("GET", "/", &[("cookie", "_ga=GA1.1; _gid=2")]),
+    ("GET", "/", &[("accept-encoding", "gzip")]),
+];
+
+/// With `CDN_CACHE_TTL`, a shared cache is told it may keep exactly the
+/// visitors' answers the page cache keeps, with the page cache off and on:
+/// never an answer to a request with a cookie of WordPress's or HyScribe's,
+/// to a search, a preview, a nonce or a comment state, never one that sets
+/// a cookie, asks to stay private, is not a 200 or was not marked.
+#[tokio::test]
+async fn shared_caches_are_told_only_of_kept_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    for cache in [None, Some(&cache)] {
+        let plain = shared_app(cache, Answer::default());
+        for (method, target, pairs) in SHARED {
+            for round in ["miss", "hit"] {
+                let got = get(&plain, method, target, pairs).await;
+                assert!(told(&got), "{method} {target} {pairs:?} {round}");
+            }
+        }
+        for (method, target, pairs) in NOT_SHARED {
+            let got = get(&plain, method, target, pairs).await;
+            assert!(!told(&got), "{method} {target} {pairs:?}");
+            assert_eq!(got.headers.get(header::CACHE_CONTROL), None);
+        }
+        let answers = [
+            Answer {
+                marked: false,
+                ..Answer::default()
+            },
+            Answer {
+                headers: vec![("set-cookie", "comment_author_abc=Ann; path=/")],
+                ..Answer::default()
+            },
+            Answer {
+                headers: vec![
+                    (
+                        "cache-control",
+                        "no-cache, must-revalidate, max-age=0, no-store, private",
+                    ),
+                    ("expires", "Wed, 11 Jan 1984 05:00:00 GMT"),
+                ],
+                ..Answer::default()
+            },
+            Answer {
+                headers: vec![("cache-control", "private")],
+                ..Answer::default()
+            },
+            Answer {
+                headers: vec![("cache-control", "no-store")],
+                ..Answer::default()
+            },
+        ];
+        // Targets of their own, which no answer above filled.
+        for (n, answer) in answers.into_iter().enumerate() {
+            let sent = answer.headers.clone();
+            let app = shared_app(cache, answer);
+            let got = get(&app, "GET", &format!("/?page_id={}", n + 1), &[]).await;
+            assert!(!told(&got), "{sent:?}");
+            let control = sent.iter().find(|(name, _)| *name == "cache-control");
+            let control = control.map(|(_, value)| HeaderValue::from_static(value));
+            assert_eq!(got.headers.get(header::CACHE_CONTROL), control.as_ref());
+        }
+        for status in [301, 302, 304, 400, 401, 403, 404, 410, 500, 501, 503] {
+            let status = StatusCode::from_u16(status).unwrap();
+            let answer = Answer {
+                status,
+                ..Answer::default()
+            };
+            let target = format!("/?cat={}", status.as_u16());
+            let got = get(&shared_app(cache, answer), "GET", &target, &[]).await;
+            assert_eq!(got.status, status);
+            assert!(!told(&got), "{status}");
+        }
+    }
+}
+
+/// A cached page's hit carries the headers of the miss that filled it; a
+/// logged in request for the same page renders and is told nothing.
+#[tokio::test]
+async fn a_hit_tells_what_its_miss_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_in(dir.path(), 600, 1 << 20);
+    let app = shared_app(Some(&cache), Answer::default());
+    let miss = get(&app, "GET", "/?p=1", &[]).await;
+    let hit = get(&app, "GET", "/?p=1", &[]).await;
+    same(&miss, &hit);
+    assert!(told(&hit));
+    assert_eq!(cache.held().0, 1);
+    let cookie = [("cookie", "wordpress_logged_in_abc=x")];
+    assert!(!told(&get(&app, "GET", "/?p=1", &cookie).await));
 }

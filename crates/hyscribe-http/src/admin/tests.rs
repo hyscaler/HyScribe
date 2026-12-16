@@ -38,6 +38,8 @@ pub(crate) fn salted(site: Site) -> Site {
     let names = [
         "AUTH_KEY",
         "AUTH_SALT",
+        "SECURE_AUTH_KEY",
+        "SECURE_AUTH_SALT",
         "LOGGED_IN_KEY",
         "LOGGED_IN_SALT",
         "NONCE_KEY",
@@ -1009,6 +1011,32 @@ fn only_served_preloads(php: &str, page: &str) {
     }
 }
 
+/// `page` without what hs-admin adds to PHP's boot screens (ADR 0008): the
+/// wording of the title the boot module sets, ending in HyScribe, and on
+/// Connectors the style that hides the logos. Each is there once.
+fn without_boot_look(page: &str, connectors: bool) -> String {
+    let slug = if connectors {
+        "options-connectors"
+    } else {
+        "font-library"
+    };
+    let open = format!("<script id=\"{slug}-wp-admin-prerequisites-js-before\">");
+    assert_eq!(page.matches(&open).count(), 1);
+    let (head, rest) = page.split_once(&open).unwrap();
+    let (script, tail) = rest.split_once("</script>\n").unwrap();
+    assert!(script.contains("\\u2014 HyScribe"));
+    let page = format!("{head}{tail}");
+    let style = "<style>.connectors-page ";
+    assert_eq!(page.matches(style).count(), usize::from(connectors));
+    match page.split_once(style) {
+        Some((head, rest)) => {
+            let (_, tail) = rest.split_once("</style>\n").unwrap();
+            format!("{head}{tail}")
+        }
+        None => page,
+    }
+}
+
 /// The About screens, the Font Library and Connectors as the administrator
 /// gets them over HTTP, and the refusals and the redirect of `freedoms.php`.
 #[tokio::test(flavor = "multi_thread")]
@@ -1036,6 +1064,20 @@ async fn the_about_and_boot_screens_are_php_s() {
             "akismet.php\",\"isInstalled\":true",
             "akismet.php\",\"isInstalled\":false",
         );
+        let boot = matches!(f[1], "font-library.php" | "options-connectors.php");
+        let (php, page) = if boot {
+            (
+                php,
+                without_boot_look(&page, f[1] == "options-connectors.php"),
+            )
+        } else {
+            let php = hyscribe_testkit::about_copy(&php, f[1].starts_with("about.php"));
+            let php = match f[1] {
+                "privacy.php" => hyscribe_testkit::privacy_copy(&php, &page),
+                _ => php,
+            };
+            (php, page)
+        };
         let php = with_values(&php, &page);
         if f[1] == "options-connectors.php" {
             only_served_preloads(&php, &page);
@@ -3210,6 +3252,7 @@ async fn the_site_health_info_tab_shows_the_page_cache() {
         on: true,
         ttl: 600,
         max_size: 1 << 20,
+        cdn_ttl: None,
     };
     let site = Arc::new(
         site.with_page_cache_in(&dir.path().join("cache"), on)
@@ -3221,6 +3264,97 @@ async fn the_site_health_info_tab_shows_the_page_cache() {
         page.contains("Page cache time to live (PAGE_CACHE_TTL)"),
         "{page}"
     );
+}
+
+/// With `CDN_CACHE_TTL`, the site tells a shared cache it may keep only
+/// the visitors' pages, posts feeds and sitemaps the page cache keeps, with
+/// the page cache on and off: never a logged in user's view, a search, a
+/// preview, a commenter's view, a 404, login, the admin, the REST API or
+/// `wp-cron.php`. Without the key, nothing is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_kept_pages_are_shared_with_a_cdn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, cookies) = logged_in("wordpress", dir.path()).await;
+    let host = "127.0.0.1:8081";
+    let told = |response: &Response| {
+        let headers = response.headers();
+        let control = headers.get(header::CACHE_CONTROL);
+        let shared = control.is_some_and(|c| c == "public, max-age=0, s-maxage=120");
+        let cdn = headers.get("cdn-cache-control");
+        assert_eq!(shared, cdn.is_some_and(|c| c == "max-age=120"));
+        shared
+    };
+    let names = crate::login::Names::new(&*crate::tests::oracle_site().await);
+    let commenter = format!("comment_author_{}=Ann", names.hash);
+    for on in [false, true] {
+        let site = Arc::try_unwrap(crate::tests::oracle_site().await).unwrap();
+        let sessions = hyscribe_auth::sessions::Sessions::new(dir.path());
+        let site = salted(site.with_install(oracle_install())).with_sessions(sessions);
+        let config = hyscribe_config::PageCache {
+            on,
+            ttl: 600,
+            max_size: 1 << 20,
+            cdn_ttl: Some(120),
+        };
+        let cache = dir.path().join("cache");
+        let site = Arc::new(site.with_page_cache_in(&cache, config).unwrap());
+        for target in [
+            "/",
+            "/?p=1",
+            "/?page_id=2",
+            "/?cat=1",
+            "/?feed=rss2",
+            "/?sitemap=index",
+        ] {
+            for round in ["miss", "hit"] {
+                let response = get(&site, target, host, "").await;
+                assert_eq!(response.status(), StatusCode::OK, "{target}");
+                assert!(told(&response), "{target} {round} {on}");
+            }
+        }
+        for target in ["/", "/?p=1", "/?feed=rss2"] {
+            let response = get(&site, target, host, &cookies).await;
+            assert!(!told(&response), "{target} logged in");
+            let control = response.headers().get(header::CACHE_CONTROL).unwrap();
+            assert_eq!(
+                control,
+                "no-cache, must-revalidate, max-age=0, no-store, private"
+            );
+        }
+        let views = [
+            ("/?p=1", commenter.as_str()),
+            ("/?p=1", "wp-postpass_abc=x"),
+            ("/?s=hello", ""),
+            ("/?p=1&preview=true", ""),
+            ("/?p=1&replytocom=1", ""),
+            ("/?p=1&unapproved=1&moderation-hash=x", ""),
+            ("/?p=999999", ""),
+            ("/?feed=comments-rss2", ""),
+            ("/robots.txt", ""),
+            ("/hs-login", ""),
+            ("/wp-login.php", ""),
+            ("/hs-admin/", ""),
+            ("/?rest_route=/", ""),
+            ("/wp-json/wp/v2/posts", ""),
+            ("/wp-cron.php", ""),
+        ];
+        for (target, cookie) in views {
+            let response = get(&site, target, host, cookie).await;
+            assert!(!told(&response), "{target} {cookie}");
+        }
+    }
+    let plain = Arc::try_unwrap(crate::tests::oracle_site().await).unwrap();
+    let config = hyscribe_config::PageCache {
+        on: false,
+        ttl: 600,
+        max_size: 1 << 20,
+        cdn_ttl: None,
+    };
+    let plain = Arc::new(plain.with_page_cache_in(dir.path(), config).unwrap());
+    let response = get(&plain, "/", host, "").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get(header::CACHE_CONTROL), None);
+    assert_eq!(response.headers().get("cdn-cache-control"), None);
 }
 
 mod clean_urls;

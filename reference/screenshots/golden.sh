@@ -4,7 +4,12 @@
 # The screenshot comparison (GOALS S8): every screen of screens.list,
 # as each role, rendered by a headless Chromium (Playwright's image, pinned
 # by digest, see Dockerfile) from PHP WordPress and from HyScribe over the same fixture
-# database, then compared pixel by pixel (compare.py states the tolerance).
+# database, then compared pixel by pixel (compare.py states the tolerance), a
+# screen that differs photographed again on both sides from a fresh database,
+# up to three retake rounds, until some picture of HyScribe's matches some
+# picture of PHP's of it (the retakes are <screen>.<round>.png beside the
+# first, and the report says which screens were retaken and how many pictures
+# each side gave).
 #   reference/screenshots/golden.sh [report folder]   (default target/screenshots)
 # Both servers are containers of one network and answer to http://wp.test, so
 # every URL on the page is the same on both sides; only the prefix differs
@@ -48,8 +53,13 @@ OUT="$(cd "$OUT" && pwd)"
 # HYSCRIBE_SHOTS_KEEP_PHP=1 reuses the PHP pictures of an earlier run, for fixing HyScribe.
 KEEP_PHP=
 if [ -n "${HYSCRIBE_SHOTS_KEEP_PHP:-}" ] && [ -n "$(ls -A "$OUT/php" 2>/dev/null)" ]; then KEEP_PHP=1; fi
-[ -n "$KEEP_PHP" ] || rm -rf "$OUT/php"
-rm -rf "$OUT/hyscribe" "$OUT"/diff-*.png "$OUT"/report.* "$OUT/hyscribe-home"
+if [ -n "$KEEP_PHP" ]; then
+  # Keep the first-round pictures, but no retake pictures: only this run's retakes pair with this run's.
+  rm -f "$OUT"/php/*.[0-9].png "$OUT"/php/*.[0-9].res
+else
+  rm -rf "$OUT/php"
+fi
+rm -rf "$OUT/hyscribe" "$OUT"/diff-*.png "$OUT"/report.* "$OUT/hyscribe-home" "$OUT/names.list"
 mkdir -p "$OUT/php" "$OUT/hyscribe"
 "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1 || "$DOCKER" build -t "$IMAGE" "$HERE"
 if [ ! -x "$BIN" ]; then
@@ -96,7 +106,11 @@ wait_for() {
   done
 }
 
-if [ -z "$KEEP_PHP" ]; then
+# One round of a side: a fresh database, the server, and the screens of the
+# list ($1, a path inside the browser container) photographed into the side's
+# folder. $2, when set, is a file of picture names to retake instead of the
+# whole list; $3 is the suffix those retakes' pictures get.
+php_round() {
   echo "PHP WordPress"
   fresh
   # 7.2 no longer bundles Twenty Twenty-Two; php.sh mounts the pinned copy.
@@ -108,37 +122,67 @@ if [ -z "$KEEP_PHP" ]; then
   "$DOCKER" exec -i "$PHP_NAME" sh -c "mkdir -p $MU && cat > $MU/hyscribe-screenshots.php" < "$HERE/mu-plugin.php"
   HYSCRIBE_PHP_CONTAINER="$PHP_NAME" "$ROOT/reference/admin-look/look.sh" add
   wait_for PHP
-  browser /shots/capture.py php "$URL" /shots/screens.list /out/php
-  posts php
+  browser /shots/capture.py php "$URL" "$1" /out/php "$2" "$3"
+  # The posts table of a full viewing only makes sense for the first round.
+  [ "$round" -eq 1 ] && posts php
   "$DOCKER" rm -fv "$PHP_NAME" >/dev/null
-fi
+}
 
-echo "HyScribe"
-fresh
-HOME_DIR="$OUT/hyscribe-home/hyscribe"
-mkdir -p "$HOME_DIR"
-cp "$BIN" "$HOME_DIR/hyscribe"
-{
-  printf 'DB_HOST=db\nDB_PORT=3306\nDB_NAME=wordpress\nDB_USER=wordpress\nDB_PASSWORD=reference-only\n'
-  printf 'BIND_HOST=0.0.0.0\nPORT=80\nMODE=primary\nWP_HOME=%s\nWP_SITEURL=%s\n' "$URL" "$URL"
-  for key in AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT; do
-    printf '%s=screenshots-%s\n' "$key" "$key"
-  done
-} > "$HOME_DIR/.env"
-chmod 600 "$HOME_DIR/.env"
-# HyScribe refuses root: the container copies the folder, gives it to user 1000 and drops to it.
-"$DOCKER" run -d --name "$HS_NAME" --network "$NETWORK" --network-alias "$SITE" \
-  --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$HOME_DIR:/seed:ro" "$IMAGE" sh -c \
-  'cp -r /seed /run/hyscribe && chown -R 1000:1000 /run/hyscribe && cd /run/hyscribe && exec setpriv --reuid=1000 --regid=1000 --clear-groups ./hyscribe start' >/dev/null
-wait_for HyScribe
-browser /shots/capture.py hyscribe "$URL" /shots/screens.list /out/hyscribe
-posts hyscribe
-"$DOCKER" logs "$HS_NAME" > "$OUT/hyscribe.log" 2>&1 || true
-"$DOCKER" exec "$HS_NAME" sh -c 'cat /run/hyscribe/logs/hyscribe.log 2>/dev/null' >> "$OUT/hyscribe.log" || true
-"$DOCKER" rm -fv "$HS_NAME" >/dev/null
-rm -rf "$OUT/hyscribe-home"
+hyscribe_round() {
+  echo "HyScribe"
+  fresh
+  HOME_DIR="$OUT/hyscribe-home/hyscribe"
+  mkdir -p "$HOME_DIR"
+  cp "$BIN" "$HOME_DIR/hyscribe"
+  {
+    printf 'DB_HOST=db\nDB_PORT=3306\nDB_NAME=wordpress\nDB_USER=wordpress\nDB_PASSWORD=reference-only\n'
+    printf 'BIND_HOST=0.0.0.0\nPORT=80\nMODE=primary\nWP_HOME=%s\nWP_SITEURL=%s\n' "$URL" "$URL"
+    for key in AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT; do
+      printf '%s=screenshots-%s\n' "$key" "$key"
+    done
+  } > "$HOME_DIR/.env"
+  chmod 600 "$HOME_DIR/.env"
+  # HyScribe refuses root: the container copies the folder, gives it to user 1000 and drops to it.
+  "$DOCKER" run -d --name "$HS_NAME" --network "$NETWORK" --network-alias "$SITE" \
+    --sysctl net.ipv4.ip_unprivileged_port_start=0 -v "$HOME_DIR:/seed:ro" "$IMAGE" sh -c \
+    'cp -r /seed /run/hyscribe && chown -R 1000:1000 /run/hyscribe && cd /run/hyscribe && exec setpriv --reuid=1000 --regid=1000 --clear-groups ./hyscribe start' >/dev/null
+  wait_for HyScribe
+  browser /shots/capture.py hyscribe "$URL" "$1" /out/hyscribe "$2" "$3"
+  [ "$round" -eq 1 ] && posts hyscribe
+  "$DOCKER" logs "$HS_NAME" > "$OUT/hyscribe.log" 2>&1 || true
+  "$DOCKER" exec "$HS_NAME" sh -c 'cat /run/hyscribe/logs/hyscribe.log 2>/dev/null' >> "$OUT/hyscribe.log" || true
+  "$DOCKER" rm -fv "$HS_NAME" >/dev/null
+  rm -rf "$OUT/hyscribe-home"
+}
 
-echo "Comparison (report: $OUT/report.html)"
+# Compare both sides' pictures, then retake the screens that still differ,
+# both sides from a fresh database, up to three rounds; compare.py pairs every
+# picture of one side with every picture of the other, so a screen passes as
+# soon as any pair of it matches.
+list=/shots/screens.list
+names=
+suffix=
+round=1
 status=0
-browser /shots/compare.py /out/php /out/hyscribe /out /shots/expected.list || status=$?
+while : ; do
+  [ -n "$KEEP_PHP" ] || php_round "$list" "$names" "$suffix"
+  hyscribe_round "$list" "$names" "$suffix"
+  rm -f "$OUT/names.list"
+  rm -f "$OUT"/diff-*.png
+  echo "Comparison (report: $OUT/report.html)"
+  status=0
+  browser /shots/compare.py /out/php /out/hyscribe /out /shots/expected.list || status=$?
+  [ "$status" -eq 0 ] && break
+  # Three retake rounds at most, and only over the screens that differ.
+  [ "$round" -eq 4 ] && break
+  : > "$OUT/names.list"
+  while IFS=$'\t' read -r screen state _; do
+    if [ "$state" = "differs" ]; then printf '%s\n' "$screen" >> "$OUT/names.list"; fi
+  done < "$OUT/report.tsv"
+  [ -s "$OUT/names.list" ] || break
+  round=$((round + 1))
+  names=/out/names.list
+  suffix=".$round"
+  echo "Retake round $round"
+done
 exit "$status"

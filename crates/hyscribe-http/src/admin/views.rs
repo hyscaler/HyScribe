@@ -156,7 +156,10 @@ fn unwritten_answered(mut paths: Vec<(&'static str, String)>, preloads: &Preload
 /// refusals, with a post that is ported and every preload its view does
 /// not write answered: only then does the view write.
 fn site_editor_before(admin: &Admin, query: &str, preloads: &Preloads) -> bool {
-    if !admin.can("edit_theme_options") || site_editor::site_editor(query, "").is_some() {
+    if !admin.can("edit_theme_options")
+        || admin.site.theme_fallback()
+        || site_editor::site_editor(query, "").is_some()
+    {
         return false;
     }
     let Some(post) = site_editor::context_post(admin, query) else {
@@ -180,7 +183,7 @@ fn answered_before(admin: &Admin, target: &Target, preloads: &Preloads) -> bool 
             post
         }
     };
-    let stylesheet = admin.site.option("stylesheet");
+    let stylesheet = admin.site.editor_stylesheet();
     let edit_theme = admin.can("edit_theme_options");
     let paths = preload_paths(&post, 0, edit_theme, &stylesheet);
     unwritten_answered(paths, preloads)
@@ -279,7 +282,7 @@ async fn editor_written(
     write: Result<Write<'_>, DbError>,
     ctx: &Context,
     target: &Target,
-    theme: (&str, &str),
+    theme: Option<(&str, &str)>,
 ) -> Result<(u64, u64), Error> {
     let mut write = write?;
     let edited = match target {
@@ -326,9 +329,13 @@ pub(super) fn viewed(
     // The editors' views write before their pages read what they wrote.
     let theme = (admin.site.option("stylesheet"), admin.site.theme.name());
     let theme = (theme.0.as_str(), theme.1.as_str());
+    // A site served with the fallback theme gets no global styles post or
+    // theme mods for it.
+    let fallback = admin.site.theme_fallback();
     if let Some(target) = &view.editor {
+        let own = (!fallback).then_some(theme);
         let viewed = handle
-            .block_on(async { editor_written(writer.begin().await, &ctx, target, theme).await });
+            .block_on(async { editor_written(writer.begin().await, &ctx, target, own).await });
         match viewed {
             Ok((id, styles)) => {
                 admin.edited = Some((id, styles, format!("{}:{}", ctx.now, ctx.user)));

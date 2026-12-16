@@ -550,7 +550,7 @@ pub trait Site: Send + Sync {
     /// it, answered as PHP answers it.
     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
     /// Whether the main query serves `$query->set( $name, $value )` on
-    /// `pre_get_posts` (ADR 0029): why not, for a var or a value it cannot
+    /// `pre_get_posts` (ADR 0032): why not, for a var or a value it cannot
     /// run as PHP does.
     fn main_query_var(&self, name: &str, value: &Value) -> Result<(), String>;
 }

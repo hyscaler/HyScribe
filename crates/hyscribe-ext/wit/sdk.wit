@@ -879,7 +879,7 @@ interface widgets {
 }
 
 /// The main query of a list page or a feed as `pre_get_posts` and the
-/// clause filters see it (ADR 0029): `WP_Query`'s methods on the query
+/// clause filters see it (ADR 0032): `WP_Query`'s methods on the query
 /// they are handed, served while one of them runs. The clauses are typed,
 /// never SQL text: a join reads a table the `[database]` grant covers, and
 /// a column is a posts column (`ID`, `post_title`, `menu_order` and the

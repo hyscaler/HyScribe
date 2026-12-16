@@ -331,6 +331,16 @@ impl<'a> LoginReads<'a> {
         self.current = (user, token);
     }
 
+    /// Renders for `user`, the one it acts for or 0 for a visitor: what
+    /// the blocks show and the private posts they list.
+    pub(crate) fn render_as(&mut self, user: u64) {
+        let viewer = (user != 0).then(|| {
+            let token = self.current.1.clone();
+            std::sync::Arc::new(crate::viewer::Viewer::read(self, user, token))
+        });
+        self.reads.read_as(viewer);
+    }
+
     /// `wp_get_session_token()`.
     pub(crate) fn session_token(&self) -> &[u8] {
         &self.current.1

@@ -38,6 +38,10 @@ fi
 if [ -n "${HYSCRIBE_PHP_UPLOADS:-}" ]; then
   UPLOADS=(-v "$HYSCRIBE_PHP_UPLOADS:/var/www/html/wp-content/uploads")
 fi
+# HYSCRIBE_PHP_S3_UPLOADS: the folder reference/s3-uploads/pin.sh made, read only.
+if [ -n "${HYSCRIBE_PHP_S3_UPLOADS:-}" ]; then
+  UPLOADS+=(-v "$HYSCRIBE_PHP_S3_UPLOADS:/opt/s3-uploads:ro")
+fi
 for pinned in "$ROOT"/target/pinned-themes/*/; do
   [ -d "$pinned" ] || continue
   UPLOADS+=(-v "${pinned%/}:/var/www/html/wp-content/themes/$(basename "$pinned"):ro")

@@ -30,6 +30,13 @@
 # database (wordpress_ttd, built by reference/theme-test-data/build.sh)
 # with actions-ttd.list and pages-ttd.list. HyScribe's uploads folder is
 # $OUT/uploads (a copy of the fixture's for ttd), which PHP serves from.
+# HYSCRIBE_SWITCH_BACK_STORAGE=s3 keeps the uploads in a bucket (ADR 0029):
+# HyScribe writes them to the MinIO db.sh starts, the uploads folder must
+# stay empty, and PHP reads the same bucket with Human Made's S3 Uploads
+# (reference/s3-uploads/pin.sh, run from here). The pages under
+# /wp-content/uploads/ are asked of the bucket's address, as the site's links
+# name it. Then bucket.php has PHP upload the same files, compares the two
+# sites' attachments and deletes them all, which must empty the bucket.
 # A "%case%" in pages.list is the ID that case's answer gave (ids.tsv), and
 # "%ym%" the year and month folder of today's uploads; the text "-" asks for
 # no text.
@@ -53,6 +60,13 @@ esac
 export HYSCRIBE_TEST_DB_NAME="$DBNAME" HYSCRIBE_PHP_DB="$DBNAME" HYSCRIBE_DB_CONTAINER="$DB"
 export HYSCRIBE_SWITCH_BACK_LIST="$HERE/actions$SUFFIX.list"
 WP=/var/www/html
+STORAGE="${HYSCRIBE_SWITCH_BACK_STORAGE:-local}"
+BUCKET=switch-back
+case "$STORAGE" in
+  local) ;;
+  s3) export HYSCRIBE_MINIO=on ;;
+  *) echo "HYSCRIBE_SWITCH_BACK_STORAGE is local or s3" >&2; exit 2 ;;
+esac
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 export HYSCRIBE_SWITCH_BACK_OUT="$OUT"
@@ -67,6 +81,28 @@ chmod -R a+rwX "$OUT/uploads"
 export HYSCRIBE_PHP_UPLOADS="$OUT/uploads"
 
 "$ROOT/reference/default-install/db.sh" up
+# bucket make|list: reference/s3-uploads/bucket.php beside the bucket.
+bucket() {
+  "$DOCKER" run --rm --network "${HYSCRIBE_REF_NETWORK:-hyscribe-ref}" -v "$ROOT/target/s3-uploads:/opt/s3-uploads:ro" \
+    -v "$ROOT/reference/s3-uploads/bucket.php:/bucket.php:ro" --entrypoint php \
+    "${WORDPRESS_IMAGE:-wordpress:7.2-php8.4-apache}" /bucket.php "$1" "$BUCKET"
+}
+if [ "$STORAGE" = s3 ]; then
+  "$ROOT/reference/s3-uploads/pin.sh"
+  MINIO="http://127.0.0.1:$("$DOCKER" port "$DB-minio" 9000/tcp | head -n 1 | sed 's/.*://')"
+  bucket make
+  export HYSCRIBE_SWITCH_BACK_ENV="STORAGE=s3
+STORAGE_BUCKET=$BUCKET
+STORAGE_REGION=us-east-1
+STORAGE_ENDPOINT=$MINIO
+STORAGE_PATH_STYLE=yes
+STORAGE_ALLOW_PRIVATE_ENDPOINT=yes
+STORAGE_ACCESS_KEY_ID=hyscribe-test
+STORAGE_SECRET_ACCESS_KEY=reference-only-secret
+STORAGE_PUBLIC_URL=$MINIO/$BUCKET"
+  export HYSCRIBE_PHP_S3_UPLOADS="$ROOT/target/s3-uploads"
+  export HYSCRIBE_PHP_EXTRA="define( 'S3_UPLOADS_BUCKET', '$BUCKET' ); define( 'S3_UPLOADS_REGION', 'us-east-1' ); define( 'S3_UPLOADS_KEY', 'hyscribe-test' ); define( 'S3_UPLOADS_SECRET', 'reference-only-secret' ); define( 'S3_UPLOADS_BUCKET_URL', '$MINIO/$BUCKET' ); ${HYSCRIBE_PHP_EXTRA:-}"
+fi
 reset() { "$ROOT/reference/default-install/db.sh" down; "$ROOT/reference/default-install/db.sh" up; }
 trap reset EXIT
 
@@ -81,6 +117,15 @@ fi
   -e "SELECT option_value FROM wp_options WHERE option_name = 'rewrite_rules'" | head -c -1 > "$OUT/rewrite_rules.txt"
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only "$DBNAME" > "$OUT/hyscribe.sql"
 chmod -R a+rX "$OUT/uploads"
+if [ "$STORAGE" = s3 ]; then
+  bucket list > "$OUT/bucket.tsv"
+  [ -s "$OUT/bucket.tsv" ] || { echo "FAIL HyScribe put nothing in the bucket" >&2; exit 1; }
+  if [ "$FIXTURE" = default ] && [ -n "$(find "$OUT/uploads" -type f)" ]; then
+    echo "FAIL HyScribe wrote uploads to the folder:" >&2
+    find "$OUT/uploads" -type f >&2
+    exit 1
+  fi
+fi
 
 # PHP WordPress up on the database, checked, and down again.
 php_side() {
@@ -100,6 +145,9 @@ php_checks() {
   "$DOCKER" exec "$NAME" grep -q "define( 'WP_DEBUG_LOG', true )" "$WP/wp-config.php" || return 1
   "$DOCKER" exec -i "$NAME" sh -c "mkdir -p $WP/wp-content/mu-plugins && cat > $WP/wp-content/mu-plugins/hyscribe-switch-back.php" < "$HERE/plugin.php" || return 1
   "$DOCKER" exec "$NAME" rm -f "$WP/wp-content/debug.log" || return 1
+  if [ "$STORAGE" = s3 ]; then
+    "$DOCKER" exec -i "$NAME" sh -c "cat > $WP/wp-content/mu-plugins/hyscribe-s3-uploads.php" < "$ROOT/reference/s3-uploads/plugin.php" || return 1
+  fi
   # The plugin the test extension HyScribe activated stands in for (MVP 11.3).
   "$DOCKER" exec "$NAME" mkdir -p "$WP/wp-content/plugins/hyscribe-test" || return 1
   "$DOCKER" exec -i "$NAME" sh -c "cat > $WP/wp-content/plugins/hyscribe-test/hyscribe-test.php" \
@@ -135,7 +183,15 @@ php_checks() {
     done < "$OUT/ids.tsv"
     jar=()
     [ "$user" = visitor ] || jar=(-b "$OUT/$user.jar")
-    got=$(curl -g -s -o "$OUT/page-$n.html" -w '%{http_code}' "${jar[@]}" "$BASE$path")
+    local from="$BASE$path"
+    if [ "$STORAGE" = s3 ]; then
+      # The site and the bucket are one host on two ports here: PHP's guard
+      # against chained redirects puts the site's port on the file's address
+      # and keeps the attachment's page. A bucket without a port has the 301.
+      case "$path" in /a-rest-post/rest-image/ | /\?attachment_id=*) status=200 ;; esac
+      case "$path" in /wp-content/uploads/*) from="$MINIO/$BUCKET/uploads/${path#/wp-content/uploads/}" ;; esac
+    fi
+    got=$(curl -g -s -o "$OUT/page-$n.html" -w '%{http_code}' "${jar[@]}" "$from")
     if [ "$got" != "$status" ]; then
       echo "FAIL $user $path: $got, not $status (page-$n.html)" >&2; failed=1
     fi
@@ -147,6 +203,19 @@ php_checks() {
     fi
   done < "$HERE/pages$SUFFIX.list"
   echo "$n pages"
+
+  if [ "$STORAGE" = s3 ]; then
+    echo "PHP uploads the same files (log: $OUT/bucket.log)"
+    "$DOCKER" cp "$ROOT/crates/hyscribe-image/tests/corpus" "$NAME:/tmp/hyscribe-corpus" >/dev/null || return 1
+    "$DOCKER" exec -i "$NAME" php < "$HERE/bucket.php" > "$OUT/bucket.log" 2>&1 || failed=1
+    grep '^FAIL' "$OUT/bucket.log" >&2 || true
+    bucket list > "$OUT/bucket-after.tsv" || return 1
+    if [ -s "$OUT/bucket-after.tsv" ]; then
+      echo "FAIL the bucket still holds, after every attachment was deleted:" >&2
+      cat "$OUT/bucket-after.tsv" >&2
+      failed=1
+    fi
+  fi
 
   "$DOCKER" exec "$NAME" sh -c "cat $WP/wp-content/debug.log 2>/dev/null || true" > "$OUT/debug.log"
   if [ -s "$OUT/debug.log" ]; then

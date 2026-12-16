@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The main query's clauses an extension adds on `posts_join`, `posts_where`,
-//! `posts_orderby` and `posts_clauses` (ADR 0029): typed pieces, never SQL
+//! `posts_orderby` and `posts_clauses` (ADR 0032): typed pieces, never SQL
 //! text. A join is a derived table, `SELECT` of the columns it names from a
 //! table, which [`crate::check`] checks under the extension's grants before
 //! it is added; conditions and orders name its columns by number, and their

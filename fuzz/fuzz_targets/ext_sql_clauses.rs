@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The main query's typed clauses (ADR 0029) never panic: a join whose
+//! The main query's typed clauses (ADR 0032) never panic: a join whose
 //! names pass prints a derived table the checker passes or refuses, and a
 //! column, a comparison and a value parse or are refused.
 

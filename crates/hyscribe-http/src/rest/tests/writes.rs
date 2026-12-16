@@ -21,6 +21,7 @@ use std::os::unix::fs::symlink;
 use std::os::windows::fs::symlink_file as symlink;
 
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// The scratch database the writing tests reload.
 pub(super) fn saves() -> Database {
@@ -61,6 +62,20 @@ async fn fresh_with(state: &str) {
     let mut conn = saves_conn().await;
     let users = include_str!("../../../../../reference/rest/users.sql");
     let state = state.split("\n-- cleanup\n").next().unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe([users, state].concat()))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+}
+
+/// [`fresh_with`] over the Theme Test Data of `dump`.
+async fn loaded_ttd(dump: &str, state: &str) {
+    hyscribe_testkit::writes::load_theme_test_data(&saves(), dump)
+        .await
+        .unwrap();
+    let users = include_str!("../../../../../reference/rest/users.sql");
+    let state = state.split("\n-- cleanup\n").next().unwrap();
+    let mut conn = saves_conn().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe([users, state].concat()))
         .execute(&mut conn)
         .await
@@ -112,6 +127,31 @@ pub(super) fn now_masked(body: &str, (start, end): (i64, i64)) -> String {
     out + rest
 }
 
+/// `body` with its links to the login and hs-admin's screens at PHP's files.
+fn links_as_php(body: String) -> String {
+    let body = body.replace("\\/hs-login", "\\/wp-login.php");
+    ["profile", "comment"].iter().fold(body, |body, screen| {
+        let (ours, php) = (
+            format!("\\/hs-admin\\/{screen}"),
+            format!("\\/wp-admin\\/{screen}.php"),
+        );
+        body.replace(&ours, &php)
+    })
+}
+
+/// `body`'s log out links' nonces as `%logout_nonce%`, as the golden keeps
+/// them.
+fn logout_masked(body: &str) -> String {
+    let mut parts = body.split("action=logout&");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (link, nonce) = part.split_once("_wpnonce=").unwrap();
+        out.push_str(&format!("action=logout&{link}_wpnonce=%logout_nonce%"));
+        out.push_str(nonce.get(10..).unwrap());
+    }
+    out
+}
+
 /// `body` with each preview link's nonce as `%preview_nonce%`, as the
 /// golden keeps it.
 fn preview_masked(body: &str) -> String {
@@ -144,6 +184,27 @@ async fn post_writes_match_php() {
 async fn invalid_input_is_refused_as_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/invalid-input.tsv");
     assert_eq!(writes_match_php(golden, "", &[]).await, (6 * 12, 0));
+}
+
+/// PHP's answers with shortcodes, embeds, RSS, login and comment blocks and
+/// duotone in what they render, over `reference/rest/rendered.sql`: each
+/// post read alone, for editing and in lists, its autosaves and revisions,
+/// the media's and the pattern's, and their saves, as every identity.
+#[tokio::test(flavor = "multi_thread")]
+async fn rendered_content_matches_php() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/rendered.tsv");
+    let state = include_str!("../../../../../reference/rest/rendered.sql");
+    assert_eq!(writes_match_php(golden, state, &[]).await, (6 * 70, 0));
+}
+
+/// The same over the Theme Test Data's posts and page with such content.
+#[tokio::test(flavor = "multi_thread")]
+async fn rendered_theme_test_data_matches_php() {
+    let golden = include_str!("../../../../hyscribe-rest/tests/golden/rendered-ttd.tsv");
+    let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
+    let state = include_str!("../../../../../reference/rest/rendered.sql");
+    let matched = answers_match_php(golden, state, &[], Some(&dump)).await;
+    assert_eq!(matched, (6 * 34, 0));
 }
 
 /// PHP's answers to the navigation menus' and synced patterns' writes, over
@@ -693,8 +754,23 @@ async fn writes_match_php(
     state: &str,
     unported: &[(&str, &[&str])],
 ) -> (usize, usize) {
+    answers_match_php(golden, state, unported, None).await
+}
+
+/// [`writes_match_php`] over the Theme Test Data when `ttd` is its dump,
+/// whose golden holds the bodies' hashes.
+async fn answers_match_php(
+    golden: &str,
+    state: &str,
+    unported: &[(&str, &[&str])],
+    ttd: Option<&str>,
+) -> (usize, usize) {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    fresh_with(state).await;
+    let load = async || match ttd {
+        Some(dump) => loaded_ttd(dump, state).await,
+        None => fresh_with(state).await,
+    };
+    load().await;
     let dir = tempfile::tempdir().unwrap();
     let uploads = tempfile::tempdir().unwrap();
     let mut site = uploading(dir.path(), uploads.path()).await;
@@ -764,8 +840,16 @@ async fn writes_match_php(
         php.sort();
         assert_eq!(kept(response.headers(), masks), php, "{what}");
         let ours = unnonced(&body(response).await, masks);
-        let ours = preview_masked(&now_masked(&ours, (start, now())));
+        let ours = logout_masked(&preview_masked(&now_masked(&ours, (start, now()))));
+        let ours = links_as_php(ours);
         let php = String::from_utf8_lossy(&case.body).replace(CREDIT[0], CREDIT[1]);
+        let ours = match ttd {
+            Some(_) => Sha256::digest(&ours)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
+            None => ours,
+        };
         let at = ours
             .bytes()
             .zip(php.bytes())
@@ -777,8 +861,9 @@ async fn writes_match_php(
         // refuse them (1412), so the site connects afresh too. A `meta`
         // PHP refuses answers an error once the user is written.
         let meta_refused = sent.contains(r#""meta":"#);
-        if status.is_success() || meta_refused {
-            fresh_with(state).await;
+        let caches = case.flag("caches");
+        if (status.is_success() || meta_refused) && !caches {
+            load().await;
             site = uploading(dir.path(), uploads.path()).await;
         }
     }

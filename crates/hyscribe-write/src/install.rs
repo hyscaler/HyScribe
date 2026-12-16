@@ -299,6 +299,19 @@ impl Plan {
         }
     }
 
+    /// Whether `config`'s database holds a WordPress install: its
+    /// `options` table exists, whatever case the server keeps its name in.
+    pub async fn installed(config: &Database) -> Result<bool, Failure> {
+        let db = Installer::open(config).await?;
+        Self::installed_on(&db, config).await
+    }
+
+    /// [`Plan::installed`] over an open installer.
+    async fn installed_on(db: &Installer, config: &Database) -> Result<bool, Failure> {
+        let existing = db.existing().await?;
+        Ok(has_options(&existing, config.prefix.as_str()))
+    }
+
     /// Drops what [`Plan::install`] made, when a later step of the wizard
     /// failed, so the database is as it was.
     pub async fn remove(config: &Database, installed: &Installed) -> Result<(), Failure> {
@@ -349,6 +362,14 @@ impl Plan {
             }
         })
     }
+}
+
+/// Whether `existing`, table names with the prefix, has the `options` table.
+fn has_options(existing: &[String], prefix: &str) -> bool {
+    let options = format!("{prefix}options");
+    existing
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(&options))
 }
 
 /// Whether the site address `home` (as [`site_address`] leaves it) has a path.

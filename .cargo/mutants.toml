@@ -20,4 +20,12 @@ exclude_re = [
     "hyscribe-model/src/hooks\\.rs:.*replace Dispatch::shortcode_tags -> Vec<String> with vec!\\[\\]",
     # theme-json Memo: a copy starts empty, which is what Default gives.
     "hyscribe-theme-json/src/lib\\.rs:.*replace <impl Clone for Memo>::clone -> Memo with Default::default",
+    # hyscribe-storage minio: the test harness that finds the MinIO and Azurite containers; only tests call it.
+    "hyscribe-storage/src/minio\\.rs:",
+    # hyscribe-storage fuzzing: the fuzz targets' entry points return nothing; the fuzz targets call them.
+    "hyscribe-storage/src/lib\\.rs:.*replace fuzzing::",
+    # hyscribe-http range fuzz: the fuzz target's entry point asserts inside and returns nothing.
+    "hyscribe-http/src/uploads/range\\.rs:.*(in fuzz$|replace fuzz )",
+    # hyscribe-http Streamed: the idle cut off compares a clock's elapsed time with the limit, which no input makes equal to the nanosecond.
+    "hyscribe-http/src/uploads/serve\\.rs:\\d+:41: replace > with >= in <impl hyper::body::Body for Streamed>::poll_frame",
 ]

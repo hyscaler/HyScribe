@@ -23,6 +23,7 @@ hyscribe-db = { path = "../crates/hyscribe-db" }
 hyscribe-ext = { path = "../crates/hyscribe-ext" }
 hyscribe-sdk = { path = "../crates/hyscribe-sdk" }
 hyscribe-sqlcheck = { path = "../crates/hyscribe-sqlcheck" }
+hyscribe-storage = { path = "../crates/hyscribe-storage" }
 hyscribe-render = { path = "../crates/hyscribe-render" }
 hyscribe-rest = { path = "../crates/hyscribe-rest" }
 hyscribe-model = { path = "../crates/hyscribe-model" }
@@ -530,6 +531,27 @@ bench = false
 [[bin]]
 name = "random_rules"
 path = "fuzz_targets/random_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "storage_xml"
+path = "fuzz_targets/storage_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "storage_credentials"
+path = "fuzz_targets/storage_credentials.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "upload_range"
+path = "fuzz_targets/upload_range.rs"
 test = false
 doc = false
 bench = false

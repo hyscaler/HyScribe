@@ -89,3 +89,10 @@ People trying HyScribe out may have custom themes or plugins to port, so the das
 - The footer's sentence continues `Need help porting your site or plugins? Contact us.`, a `mailto:contact@hyscribe.com` link whose subject is `Porting help for <domain>` (the host and port of the stored home URL, never the request's Host header) and whose body gives the home URL, HyScribe's version and a line to say what is needed; encoded as RFC 6068 asks (`rawurlencode()`, line breaks as `%0D%0A`), `&` escaped in the attribute; nothing else about the site or the user goes into it
 - The banner takes the brand's colours: the scheme's ink as its background, the mark beside the text in place of core's artwork, links in the scheme's sky, the three columns' icon squares in the scheme's blue; a style rule on the dashboard's page appended to the admin bar's (`hyscribe_admin::look::welcome_style`)
 - Goldens stay differential: the oracle's look plugin rewrites what `wp_welcome_panel()` prints, filters `admin_footer_text` and adds the same style rule, so every admin golden and the dashboard goldens are re-recorded from PHP
+
+## Amendment (2026-12-15): release copy keeps WordPress's name, and no logos of other products
+
+- The About screen and its tabs are WordPress 7.2's own copy under WordPress's name: the oracle's gettext rename does not apply to them, so the tests undo it inside the tab. The About tab adds a line saying HyScribe serves WordPress 7.2 and that the release notes are WordPress's, and leaves out the release badge and the sentence claiming the admin feels faster
+- The Connectors screen shows no provider logos and no WordPress logo in the AI plugin callout: the bundle is served as released, so a style rule in the page's head hides them
+- The Fonts and Connectors screens' browser titles end in HyScribe: the boot module sets them with `__()`, so its wording is given to `wp.i18n` before the module starts, as a script's translations are
+- Markup, ids and classes stay as PHP prints them; the screens' tests record each difference against PHP's golden

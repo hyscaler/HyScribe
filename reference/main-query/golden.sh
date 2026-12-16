@@ -3,7 +3,7 @@
 #
 # Records the main query as the plugin the test extension stands in for
 # (reference/plugins/hyscribe-test) changes it, in each state of
-# `ext_catalog` (ADR 0029), for the requests of requests.list as a visitor,
+# `ext_catalog` (ADR 0032), for the requests of requests.list as a visitor,
 # over reference/main-query/content.sql:
 # - crates/hyscribe-http/tests/golden/main-query.tsv:
 #   state<TAB>url<TAB>status<TAB>post IDs listed<TAB>hex(body)

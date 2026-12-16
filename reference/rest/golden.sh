@@ -31,22 +31,26 @@
 # A logged in user sends the nonce admin-ajax.php's rest-nonce action gives
 # them as X-WP-Nonce, unless flags has nononce; %nonce% in a target, the
 # headers and the body stands for the user's nonce (a visitor's for a
-# visitor), and %preview_nonce% in a body for a preview link's. Flags:
+# visitor), %preview_nonce% in a body for a preview link's, and
+# %logout_nonce% for a log out link's. Flags:
 # origin and originnull send an Origin header, pretty serves the request under /%postname%/ permalinks (reference/rewrite/permalinks.php),
 # override sends X-HTTP-Method-Override: DELETE and put PUT, as the
 # editors' apiFetch() sends its PUT and DELETE requests, localhost sends Host:
 # localhost:8081, which wp_is_client_side_media_processing_enabled() takes
 # as a secure context, refused marks a request HyScribe answers 501 (sent
-# as any other), notrash marks a request recorded with EMPTY_TRASH_DAYS at
+# as any other), listed marks an index whose routes HyScribe lists only as far as it serves them (the test takes the routes it does not serve out of PHP's answer), notrash marks a request recorded with EMPTY_TRASH_DAYS at
 # 0 by the list's must-use plugin, for the tests to serve it so, restore lets the request
 # write and puts the database back after it as it was once the users logged
-# in (dates of the request's own time in its answer read %now%), ttd records the request on
+# in (dates of the request's own time in its answer read %now%), caches says
+# that what PHP writes then is a cache HyScribe does not, as of a URL neither
+# fetched, ttd records the request on
 # the Theme Test Data fixture only, default on the default install only (as
 # one that PHP would write caches for there), skip=a+b sends the request
 # as every identity but those listed, and writes
 # sends it once as the administrator after the others, fails the run unless
 # it writes to the database, and records the status as writes; hash keeps the
-# body's SHA-256, as on the Theme Test Data fixture; secret has the random
+# body's SHA-256, as on the Theme Test Data fixture (HYSCRIBE_REST_KEEP names a
+# file that gets the bodies, to read a difference); secret has the random
 # secret of an oEmbed answer's HTML read 0123456789. The headers kept are
 # WordPress's own, one "name: value" a line in the order sent, with Apache's
 # Accept-Encoding left out of Vary. Cron is off for the run, no one may post
@@ -269,9 +273,11 @@ m = re.search(rb"#\?secret=([A-Za-z0-9]{10})", s)
 open(sys.argv[1], "wb").write(s.replace(m.group(1), b"0123456789") if m else s)' "$TMP/body"
     fi
     if [ "${HYSCRIBE_PHP_DB:-}" = wordpress_ttd ] || [[ ",$flags," == *,hash,* ]]; then
-      body=$(sed "s/$nonce/%nonce%/g; s/preview_nonce=[0-9a-f]\{10\}/preview_nonce=%preview_nonce%/g" "$TMP/body" | sha256sum | cut -c1-64 | tr -d '\n' | xxd -p | tr -d '\n')
+      [ -z "${HYSCRIBE_REST_KEEP:-}" ] ||
+        printf '%s\t%s\t%s\n' "$who" "$target" "$(xxd -p < "$TMP/body" | tr -d '\n')" >> "$HYSCRIBE_REST_KEEP"
+      body=$(sed "s/$nonce/%nonce%/g; s/preview_nonce=[0-9a-f]\{10\}/preview_nonce=%preview_nonce%/g; s/\(action=logout&[^\"]*;_wpnonce=\)[0-9a-f]\{10\}/\1%logout_nonce%/g" "$TMP/body" | sha256sum | cut -c1-64 | tr -d '\n' | xxd -p | tr -d '\n')
     else
-      body=$(sed "s/$nonce/%nonce%/g; s/preview_nonce=[0-9a-f]\{10\}/preview_nonce=%preview_nonce%/g" "$TMP/body" | xxd -p | tr -d '\n')
+      body=$(sed "s/$nonce/%nonce%/g; s/preview_nonce=[0-9a-f]\{10\}/preview_nonce=%preview_nonce%/g; s/\(action=logout&[^\"]*;_wpnonce=\)[0-9a-f]\{10\}/\1%logout_nonce%/g" "$TMP/body" | xxd -p | tr -d '\n')
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "$who" "$method" "$(printf '%s' "$target" | xxd -p | tr -d '\n')" "$flags" "$status" \
       "$(printf '%s' "$headers" | xxd -p | tr -d '\n')" "$body" "${sent:+$'\t'$(xxd -p < "$TMP/sent" | tr -d '\n')}" >> "$OUT"

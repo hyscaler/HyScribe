@@ -22,10 +22,22 @@ const COMMENT_REPLY: &str = "/wp-includes/js/comment-reply.min.js";
 /// What `wp_footer()` prints after the template.
 pub fn wp_footer(site: &dyn Site, assets: &Assets) -> Vec<u8> {
     let siteurl = siteurl(site);
-    let mut out = footer_actions(site, &siteurl, assets);
+    let mut out = playlist_templates(assets);
+    out.extend(footer_actions(site, &siteurl, assets));
     out.extend(footer_scripts(site, assets));
     out.extend(a11y_container(&siteurl, assets));
     out
+}
+
+/// `wp_underscore_playlist_templates()`, which `wp_playlist_scripts()` adds
+/// at priority 0.
+const PLAYLIST_TEMPLATES: &str = include_str!("playlist-templates.html");
+
+/// The templates of the playlist's script, for a page with a playlist.
+fn playlist_templates(assets: &Assets) -> Vec<u8> {
+    let playlist = assets.scripts.iter().any(|handle| handle == "wp-playlist");
+    let templates = if playlist { PLAYLIST_TEMPLATES } else { "" };
+    templates.as_bytes().to_vec()
 }
 
 /// The live regions of `print_a11y_script_module_html()`.
@@ -90,8 +102,7 @@ pub(crate) fn footer_scripts(site: &dyn Site, assets: &Assets) -> Vec<u8> {
         assets.scripts.iter().position(wanted)
     };
     let reply = at(&["comment-reply"]).map(|at| (at, comment_reply(&siteurl)));
-    let media = at(&["wp-mediaelement", "mediaelement-vimeo"])
-        .map(|at| (at, mediaelement_scripts(&siteurl, &assets.scripts)));
+    let media = at(&MEDIA_SCRIPTS).map(|at| (at, mediaelement_scripts(&siteurl, &assets.scripts)));
     let mut printed: Vec<(usize, Vec<u8>)> = reply.into_iter().chain(media).collect();
     printed.sort_by_key(|(at, _)| *at);
     if site.viewer().toolbar {
@@ -140,6 +151,9 @@ fn comment_reply(siteurl: &str) -> Vec<u8> {
     )
 }
 
+/// The scripts the players enqueue, each built on MediaElement.
+const MEDIA_SCRIPTS: [&str; 3] = ["wp-mediaelement", "mediaelement-vimeo", "wp-playlist"];
+
 /// MediaElement's `mejsL10n` for locale `en_US`, as `wp_default_scripts()`
 /// builds it.
 const MEJS_L10N: &str = include_str!("mejs-l10n.js");
@@ -148,10 +162,7 @@ const MEJS_L10N: &str = include_str!("mejs-l10n.js");
 /// prints: jQuery, which a script enqueued while the template rendered, as
 /// a block theme's are, finds the head still to print.
 pub(crate) fn head_scripts(siteurl: &str, scripts: &[String]) -> Vec<u8> {
-    if !scripts
-        .iter()
-        .any(|h| h == "wp-mediaelement" || h == "mediaelement-vimeo")
-    {
+    if !scripts.iter().any(|h| MEDIA_SCRIPTS.contains(&h.as_str())) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -171,11 +182,11 @@ pub(crate) fn head_scripts(siteurl: &str, scripts: &[String]) -> Vec<u8> {
     out
 }
 
-/// The MediaElement scripts `wp_audio_shortcode()` and `wp_video_shortcode()`
-/// enqueue, in the order they were enqueued, after what they depend on.
+/// The MediaElement scripts `wp_audio_shortcode()`, `wp_video_shortcode()`
+/// and `wp_playlist_shortcode()` enqueue, in the order they were enqueued, after what they depend on.
 pub(crate) fn mediaelement_scripts(siteurl: &str, scripts: &[String]) -> Vec<u8> {
-    let script = |id: &str, path: &str, version: &str| {
-        let url = format!("{siteurl}/wp-includes/js/mediaelement/{path}?ver={version}");
+    let js = |id: &str, path: &str, version: &str| {
+        let url = format!("{siteurl}/wp-includes/js/{path}?ver={version}");
         let src = esc_url_raw(url.as_bytes());
         let id = format!("{id}-js");
         tag(
@@ -184,21 +195,35 @@ pub(crate) fn mediaelement_scripts(siteurl: &str, scripts: &[String]) -> Vec<u8>
             None,
         )
     };
+    let script =
+        |id: &str, path: &str, version: &str| js(id, &format!("mediaelement/{path}"), version);
     let inline = |id: &str, data: &str| {
         let text = inline_script(format!("{data}\n//# sourceURL={id}").as_bytes());
         tag(b"script", &[(b"id", Some(id.as_bytes()))], Some(&text))
     };
     let version = WP_VERSION.trim();
     let mut out = Vec::new();
+    let mut loaded = false;
     for handle in scripts {
         let own = match handle.as_str() {
             "wp-mediaelement" => script("wp-mediaelement", "wp-mediaelement.min.js", version),
             "mediaelement-vimeo" => {
                 script("mediaelement-vimeo", "renderers/vimeo.min.js", "4.2.17")
             }
+            "wp-playlist" => {
+                out.extend(js("underscore", "underscore.min.js", "1.13.8"));
+                let ajax = format!("{}/hs-admin/admin-ajax.php", relative(siteurl));
+                let settings =
+                    format!("var _wpUtilSettings = {{\"ajax\":{{\"url\":\"{ajax}\"}}}};");
+                out.extend(inline("wp-util-js-extra", &settings));
+                out.extend(js("wp-util", "wp-util.min.js", version));
+                out.extend(js("backbone", "backbone.min.js", "1.6.1"));
+                script("wp-playlist", "wp-playlist.min.js", version)
+            }
             _ => continue,
         };
-        if out.is_empty() {
+        if !loaded {
+            loaded = true;
             out.extend(inline("mediaelement-core-js-before", MEJS_L10N));
             out.extend(script(
                 "mediaelement-core",
@@ -210,12 +235,7 @@ pub(crate) fn mediaelement_scripts(siteurl: &str, scripts: &[String]) -> Vec<u8>
                 "mediaelement-migrate.min.js",
                 version,
             ));
-            let path = hyscribe_kses::wp_parse_url(siteurl.as_bytes())
-                .and_then(|parts| parts.path)
-                .unwrap_or_default();
-            let path = String::from_utf8_lossy(&path)
-                .trim_end_matches('/')
-                .to_owned();
+            let path = relative(siteurl);
             let settings = format!(
                 "var _wpmejsSettings = {{\"pluginPath\":\"{path}/wp-includes/js/mediaelement/\",\"classPrefix\":\"mejs-\",\"stretching\":\"responsive\",\"audioShortcodeLibrary\":\"mediaelement\",\"videoShortcodeLibrary\":\"mediaelement\"}};"
             );
@@ -224,6 +244,15 @@ pub(crate) fn mediaelement_scripts(siteurl: &str, scripts: &[String]) -> Vec<u8>
         out.extend(own);
     }
     out
+}
+
+/// The path of `siteurl`, without a slash at its end.
+fn relative(siteurl: &str) -> String {
+    let path = hyscribe_kses::wp_parse_url(siteurl.as_bytes()).and_then(|parts| parts.path);
+    let path = path.unwrap_or_default();
+    String::from_utf8_lossy(&path)
+        .trim_end_matches('/')
+        .to_owned()
 }
 
 /// `wp_print_speculation_rules()`: conservative prefetching of the site's
@@ -369,6 +398,27 @@ mod tests {
         fn query(&self, _query: &hyscribe_model::PostQuery) -> Vec<hyscribe_model::Post> {
             Vec::new()
         }
+    }
+
+    /// A page with a playlist has its templates and the scripts it needs,
+    /// under the path of the site; other pages have neither.
+    #[test]
+    fn playlists_bring_their_templates_and_scripts() {
+        let mut assets = Assets::default();
+        assets.enqueue_script("wp-mediaelement");
+        assert!(playlist_templates(&assets).is_empty());
+        let others = mediaelement_scripts("http://example.test/wp/", &assets.scripts);
+        let others = String::from_utf8(others).unwrap();
+        assert!(!others.contains("underscore"), "{others}");
+        let path = r#""pluginPath":"/wp/wp-includes/js/mediaelement/""#;
+        assert!(others.contains(path), "{others}");
+        assets.enqueue_script("wp-playlist");
+        assert_eq!(playlist_templates(&assets), PLAYLIST_TEMPLATES.as_bytes());
+        let scripts = mediaelement_scripts("http://example.test/wp/", &assets.scripts);
+        let scripts = String::from_utf8(scripts).unwrap();
+        assert!(scripts.contains("/wp-playlist.min.js"), "{scripts}");
+        let ajax = r#"{"ajax":{"url":"/wp/hs-admin/admin-ajax.php"}}"#;
+        assert!(scripts.contains(ajax), "{scripts}");
     }
 
     #[test]

@@ -73,7 +73,7 @@ A built in `hyscribe update` command does not exist yet.
 
 ## Scheduled jobs
 
-In primary mode the service runs WordPress's scheduled core jobs once a minute, taking the same `doing_cron` lock PHP WordPress takes, so the two never run them at once. Events of plugins and of the update checks stay in the `cron` option for PHP WordPress. To run them from the system's cron instead, set `DISABLE_WP_CRON=true` and add a line such as:
+In primary mode the service runs WordPress's scheduled core jobs and the events of active HyScribe extensions once a minute, taking the same `doing_cron` lock PHP WordPress takes, so the two never run them at once. Events of PHP plugins and of WordPress's update checks stay in the `cron` option for PHP WordPress. To run them from the system's cron instead, set `DISABLE_WP_CRON=true` and add a line such as:
 
 ```
 * * * * * /srv/hyscribe/hyscribe cron run
@@ -83,4 +83,4 @@ Cron does not run in shadow mode, nor when an `object-cache.php` sits in the `wp
 
 A failing job is logged (`cron: <hook> failed and waits for a restart`), keeps its event, and its hook is not tried again until the service restarts.
 
-To keep plugins' events and the update checks running, call PHP's `wp-cron.php` from the system's cron as well, as before (see [switching.md](switching.md)).
+To keep PHP plugins' events and the update checks running, call PHP's `wp-cron.php` from the system's cron as well, as before (see [switching.md](switching.md)).

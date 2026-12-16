@@ -12,10 +12,12 @@ use axum::response::Response;
 use hyscribe_admin::actions::{ActionSite, Asked};
 use hyscribe_admin::assets::Urls;
 use hyscribe_admin::login::Site as LoginSite;
+use hyscribe_admin::media::{Item, media_item};
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::posts::PostsSite;
 use hyscribe_kses::esc_html;
-use hyscribe_phpser::{Value, absint, json_encode, json_encode_localized};
+use hyscribe_phpser::{Value, absint, json_encode, json_encode_localized, wp_basename};
+use hyscribe_render::attachment::{Size, attachment_url, icon_name, image_src};
 use hyscribe_write::posts::Context;
 
 use super::{Admin, died, not_ported, object, redirect, refused, screen_headers, text};
@@ -148,6 +150,54 @@ fn parent(admin: &Admin, asked: &Asked) -> u64 {
     if usable { id } else { 0 }
 }
 
+/// `$_REQUEST['fetch'] == 3`, as PHP's `switch` compares it: a number or a
+/// numeric string equal to 3.
+fn is_three(fetch: &Value) -> bool {
+    fetch.is_numeric() && (fetch.to_float() - 3.0).abs() == 0.0
+}
+
+/// `async-upload.php`'s fetch of the attachment `id`: the item the uploader
+/// shows for `fetch=3`; the old uploader's forms are not ported.
+fn fetch_item(admin: &Admin, id: i64, fetch: &Value) -> Response {
+    let post = u64::try_from(id).ok().and_then(|id| admin.full_post(id));
+    let Some(post) = post.filter(|post| post.post_type == "attachment") else {
+        return died(
+            admin,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Invalid post type.",
+        );
+    };
+    if !is_three(fetch) {
+        return not_ported();
+    }
+    let reads = &admin.reads.reads;
+    let icon = || {
+        let file = PostsSite::meta(admin, &post, "_wp_attached_file").unwrap_or_default();
+        let name = icon_name(&file, &post.mime_type);
+        format!("{}/wp-includes/images/media/{name}.svg", admin.site_url()).into_bytes()
+    };
+    let thumbnail = match image_src(reads, post.id, Size::Named("thumbnail")) {
+        Some((src, ..)) => src,
+        None => icon(),
+    };
+    let file = PostsSite::meta(admin, &post, "_wp_attached_file").unwrap_or_default();
+    let url = attachment_url(reads, post.id).unwrap_or_default();
+    let edit = admin.can_for("edit_post", post.id).then(|| {
+        admin
+            .admin_url(&format!("post.php?post={}&amp;action=edit", post.id))
+            .into_bytes()
+    });
+    let item = Item {
+        thumbnail: Some(&thumbnail),
+        title: &post.title,
+        file: &wp_basename(&file),
+        edit: edit.as_deref(),
+        url: &url,
+    };
+    let body = media_item(&item).into_bytes();
+    plain(StatusCode::OK, body, None)
+}
+
 /// `async-upload.php` without `upload-attachment`: Plupload's short answer.
 fn async_upload(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) -> Response {
     if !admin.can("upload_files") {
@@ -157,21 +207,20 @@ fn async_upload(admin: &Admin, asked: &Asked, files: &[(Vec<u8>, Sent)]) -> Resp
             "Sorry, you are not allowed to upload files.",
         );
     }
-    // A media item's form, and the long answer, are not ported.
-    let fetch = asked
-        .request("attachment_id")
-        .is_some_and(|id| id.to_int() != 0)
-        && asked
-            .request("fetch")
-            .is_some_and(|fetch| !fetch.is_empty());
+    let id = asked.request("attachment_id").map_or(0, Value::to_int);
+    let fetch = asked.request("fetch").filter(|fetch| !fetch.is_empty());
+    if let (true, Some(fetch)) = (id != 0, fetch) {
+        return fetch_item(admin, id, fetch);
+    }
     let short = asked
         .request("short")
         .is_some_and(|short| !short.is_empty());
-    if fetch || !short {
-        return not_ported();
-    }
     if let Err(refusal) = hyscribe_admin::actions::referer(admin, asked, "media-form") {
         return refused(admin.reads.public(), refusal);
+    }
+    // The long answer is not ported.
+    if !short {
+        return not_ported();
     }
     let post_id = parent(admin, asked);
     let Some(sent) = sent(files) else {

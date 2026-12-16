@@ -9,8 +9,8 @@ use hyscribe_html::TagProcessor;
 use hyscribe_render::kses::wp_kses_post;
 use libfuzzer_sys::fuzz_target;
 
-// MathML is allowed: WordPress 7 lists it in `$allowedposttags` for the math block.
-const FORBIDDEN: [&[u8]; 13] = [
+// MathML (for the math block) and TEXTAREA are in WordPress 7's `$allowedposttags`.
+const FORBIDDEN: [&[u8]; 12] = [
     b"SCRIPT",
     b"STYLE",
     b"IFRAME",
@@ -23,7 +23,6 @@ const FORBIDDEN: [&[u8]; 13] = [
     b"FORM",
     b"TEMPLATE",
     b"NOSCRIPT",
-    b"TEXTAREA",
 ];
 
 fuzz_target!(|data: &[u8]| {

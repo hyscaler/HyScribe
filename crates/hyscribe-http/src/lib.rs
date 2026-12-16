@@ -77,7 +77,7 @@ mod uploads;
 mod viewer;
 
 pub use page_cache::PageCache;
-pub use uploads::Uploads;
+pub use uploads::{Uploads, sync as uploads_sync};
 
 pub use hyscribe_admin::site_health::Install;
 
@@ -104,6 +104,7 @@ pub mod fuzzing {
     };
     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
+    pub use crate::uploads::range::fuzz as upload_range;
 }
 
 use reads::Reads;
@@ -136,6 +137,16 @@ fn built_where_callbacks_may_block(
         tokio::task::block_in_place(build)
     } else {
         build()
+    }
+}
+
+/// `apply_filters( $hook, $value )`, run where a callback of an extension
+/// may wait for the request's reads.
+fn filtered_where_callbacks_may_block<T: 'static>(hook: &str, value: T) -> T {
+    if hyscribe_model::hooks::has_action(hook) {
+        tokio::task::block_in_place(|| hyscribe_model::hooks::apply_filters(hook, value, &[]))
+    } else {
+        value
     }
 }
 
@@ -218,6 +229,9 @@ pub struct Site {
     hooks: Arc<dyn hyscribe_render::site::Hooks + Send + Sync>,
     /// The page cache (ADR 0027), when `PAGE_CACHE` is on.
     page_cache: Option<Arc<PageCache>>,
+    /// `CDN_CACHE_TTL`: how long a shared cache in front may keep what the
+    /// page cache would keep, when set.
+    cdn_ttl: Option<u32>,
     /// The queries the site's requests waited on, for the tests' budgets.
     #[cfg(test)]
     waits: Arc<std::sync::atomic::AtomicU32>,
@@ -324,6 +338,7 @@ impl Site {
             mailer: Arc::new(mail_off()),
             hooks: Arc::new(()),
             page_cache: None,
+            cdn_ttl: None,
             #[cfg(test)]
             waits: Arc::default(),
         };
@@ -385,6 +400,7 @@ impl Site {
             mailer: Arc::clone(&self.mailer),
             hooks: Arc::clone(&self.hooks),
             page_cache: self.page_cache.clone(),
+            cdn_ttl: self.cdn_ttl,
             #[cfg(test)]
             waits: Arc::clone(&self.waits),
         };
@@ -407,26 +423,31 @@ impl Site {
 
     /// The site with the page cache `config` turns on in `cache`/pages/
     /// (ADR 0027), emptied as it opens and told of every committed write
-    /// to the site's database; the site as it was when it is off.
+    /// to the site's database, and with its `CDN_CACHE_TTL` whether the
+    /// cache is on or off.
     pub fn with_page_cache_in(
         self,
         cache: &std::path::Path,
         config: hyscribe_config::PageCache,
     ) -> std::io::Result<Site> {
+        let site = Site {
+            cdn_ttl: config.cdn_ttl,
+            ..self
+        };
         if !config.on {
-            return Ok(self);
+            return Ok(site);
         }
-        let opened = PageCache::open(cache, &self.home, config.ttl, config.max_size)?;
-        let page_cache = Arc::new(opened.hearing(self.db.clone()));
+        let opened = PageCache::open(cache, &site.home, config.ttl, config.max_size)?;
+        let page_cache = Arc::new(opened.hearing(site.db.clone()));
         let heard = Arc::downgrade(&page_cache);
-        self.db.on_change(Box::new(move |changes| {
+        site.db.on_change(Box::new(move |changes| {
             if let Some(cache) = heard.upgrade() {
                 cache.changed(changes);
             }
         }));
         Ok(Site {
             page_cache: Some(page_cache),
-            ..self
+            ..site
         })
     }
 
@@ -477,8 +498,12 @@ impl Site {
         }
     }
 
-    /// The site with its uploads folder.
-    pub fn with_uploads(self, uploads: Uploads) -> Site {
+    /// The site with its uploads folder, or its bucket, whose public URL
+    /// is the address of every upload (S3 Uploads' `baseurl`).
+    pub fn with_uploads(mut self, uploads: Uploads) -> Site {
+        if let Some(url) = uploads.public_url() {
+            self.urls.push(("upload_url_path", url));
+        }
         Site {
             uploads: Some(Arc::new(uploads)),
             ..self
@@ -664,6 +689,14 @@ impl Site {
             &self.option("category_base"),
             &self.option("tag_base"),
         )
+    }
+
+    /// `home` without its folder, as `redirect_canonical()` builds a
+    /// location from: a requested path already starts with the folder.
+    fn origin(&self) -> &str {
+        self.home
+            .strip_suffix(home_path(&self.home))
+            .unwrap_or(&self.home)
     }
 
     /// The rewrite rules for the permalink options as they are now, with
@@ -854,15 +887,28 @@ impl Site {
 fn live(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
-    let cache = site.page_cache.clone();
+    let cache = (site.page_cache.clone(), site.cdn_ttl);
     let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
-    let routes = cached(Router::new().fallback(current).with_state(site), cache);
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let routes = in_turns(
+        Router::new().fallback(current).with_state(site),
+        requests_at_once(cpus),
+    );
+    let routes = cached(routes, cache);
     layered(routes, limit, time, statics)
 }
 
 /// `routes` behind the page cache, when there is one: inside the time limit,
-/// before any database work.
-fn cached(routes: Router, cache: Option<Arc<PageCache>>) -> Router {
+/// before any database work; and inside it, with a `CDN_CACHE_TTL`, what
+/// tells a shared cache in front which answers it may keep.
+fn cached(routes: Router, (cache, cdn_ttl): (Option<Arc<PageCache>>, Option<u32>)) -> Router {
+    let routes = match cdn_ttl.and_then(page_cache::shared_headers) {
+        Some(headers) => routes.layer(axum::middleware::from_fn_with_state(
+            headers,
+            page_cache::shared,
+        )),
+        None => routes,
+    };
     match cache {
         Some(cache) => routes.layer(axum::middleware::from_fn_with_state(
             cache,
@@ -872,6 +918,35 @@ fn cached(routes: Router, cache: Option<Arc<PageCache>>) -> Router {
     }
 }
 
+/// Requests answered at once on `cpus`. Each holds its page's memory and
+/// several threads, so more at once take more memory and serve no more
+/// (ADR 0028, amended).
+fn requests_at_once(cpus: usize) -> usize {
+    cpus.saturating_mul(2).clamp(8, 64)
+}
+
+/// `routes` answering at most `limit` requests at once; the others wait
+/// within their time limit, first come first served. It goes inside
+/// [`cached`] and [`layered`], so that a cached page, a file or a body
+/// still arriving takes no turn.
+fn in_turns(routes: Router, limit: usize) -> Router {
+    routes.layer(axum::middleware::from_fn_with_state(
+        Arc::new(Semaphore::new(limit)),
+        in_turn,
+    ))
+}
+
+/// A request answered once it has a turn, which it gives back when it is
+/// answered or dropped.
+async fn in_turn(
+    State(turns): State<Arc<Semaphore>>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let _turn = turns.acquire_owned().await;
+    next.run(request).await
+}
+
 /// The router for `site` as it is, whatever the database holds now.
 /// With `HYSCRIBE_TEST_PAGE_CACHE=check`, every cacheable answer is stored
 /// in a page cache of its own and served as read back (ADR 0027).
@@ -879,7 +954,7 @@ fn cached(routes: Router, cache: Option<Arc<PageCache>>) -> Router {
 fn router(site: Arc<Site>) -> Router {
     let limit = upload_limit(&site);
     let time = site.time_limit;
-    let cache = page_cache::tests::from_env(&site);
+    let cache = (page_cache::tests::from_env(&site), site.cdn_ttl);
     let statics = files::Statics::new(Arc::clone(&site), files::FOLDER_TTL);
     let routes = cached(Router::new().fallback(page).with_state(site), cache);
     layered(routes, limit, time, statics)
@@ -1368,7 +1443,8 @@ async fn page(
     let page_method = method == Method::GET || head || post;
     if !post && page_method {
         let now = now() as u64;
-        let file = uploads::serve::serve(&site, inner.path(), &headers, now)
+        let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
+        let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
             .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now));
         if let Some(response) = file {
@@ -2023,7 +2099,7 @@ fn cleaned(
     // Any `s` makes a search, unless a post is asked for.
     let search = query.contains_key("s") && single_post(query).is_none();
     let redirect = (!search && !reserved(path) && clean != raw && stays_clean(&clean))
-        .then(|| with_query(&format!("{}{path}", site.home), &clean));
+        .then(|| with_query(&format!("{}{path}", site.origin()), &clean));
     match outcome {
         Outcome::Redirect(location) => Outcome::Redirect(clean_location(&location, tidy)),
         Outcome::Feed(page, mut feed) => {
@@ -2346,14 +2422,12 @@ fn now() -> i64 {
 /// The canonical form of `path` with plain permalinks, as
 /// `redirect_canonical()` gives it: a trailing `/index.php` goes to `/`, an
 /// `/index.php/` inside it to `/`, the front page takes a trailing slash,
-/// and a run of slashes becomes one. `None` when `path` is canonical.
+/// and a run of slashes becomes one; `feed=rss` in its query goes to RSS2 on
+/// the way. `None` when `path` is canonical.
 fn canonical_path(site: &Site, path: &str, raw_query: Option<&str>) -> Option<String> {
-    let query = raw_query.map(|q| format!("?{q}")).unwrap_or_default();
-    // A requested path already starts with the home URL's folder.
-    let origin = site
-        .home
-        .strip_suffix(home_path(&site.home))
-        .unwrap_or(&site.home);
+    let query = raw_query.map(|_| format!("?{}", rss2_query(raw_query)));
+    let query = query.unwrap_or_default();
+    let origin = site.origin();
     let stripped = canonical::strip_index(path).unwrap_or_else(|| path.to_string());
     let mut canonical = stripped.replace("/index.php/", "/");
     // The home page these paths show takes it only as `is_front_page()`.
@@ -2507,7 +2581,7 @@ async fn route(
     // A negative or array `p` is `error=404` too: the 404 page with a 200
     // (where `WP::send_headers()` sends the var's own status), or where an
     // invalid date or the post of `p`, `page_id` or `attachment_id` sends it.
-    let current = format!("{}{path}?{}", site.home, raw_query.unwrap_or_default());
+    let current = format!("{}{path}?{}", site.origin(), raw_query.unwrap_or_default());
     // `subpost_id`, when set, is `attachment_id`.
     let attachment = ["subpost_id", "attachment_id"]
         .iter()
@@ -3478,7 +3552,7 @@ fn list_templates(
 
 /// `redirect_canonical()` for `feed=rss`: the same request with `feed=rss2`.
 fn rss2_location(site: &Site, path: &str, raw_query: Option<&str>) -> String {
-    format!("{}{path}?{}", site.home, rss2_query(raw_query))
+    format!("{}{path}?{}", site.origin(), rss2_query(raw_query))
 }
 
 /// `raw_query` with `feed=rss` as `feed=rss2`.
@@ -3688,6 +3762,15 @@ async fn by_slug(
         }
         return Ok(Some(Slug::Post((key, post.id, post_type))));
     }
+    // `wp_old_slug_redirect()` runs on `template_redirect` before
+    // `redirect_canonical()`, which does the guessing.
+    if key == "name" && !feed {
+        let name = String::from_utf8_lossy(&name);
+        match old_slug(site, query, viewer, &name).await {
+            Ok(None) => {}
+            moved => return moved.map(|location| location.map(Slug::Moved)),
+        }
+    }
     let post_types = queryable.map_or(vec!["post", "page", "attachment"], |t| vec![t]);
     let date = |name| query.get(name).map(|v| absint(v)).filter(|&v| v > 0);
     // A guess past page 1 would only redirect again where a plain link
@@ -3721,6 +3804,63 @@ async fn by_slug(
             None => Slug::Post((key, 0, post_type)),
         })
     })
+}
+
+/// `wp_old_slug_redirect()` for a 404 of the post `name`: where the post
+/// that once had the slug (or, on a date, the old date) is now, with the
+/// page or embed asked for, as the filters `old_slug_redirect_post_id` and
+/// `old_slug_redirect_url` leave it. PHP's lookup ignores the post's
+/// status, and sends a visitor to a draft's `?p=` link too, which tells that
+/// the draft exists: a post the user may not see gets no redirect here.
+/// The address goes where the site's own links go.
+async fn old_slug(
+    site: &Arc<Site>,
+    query: &HashMap<String, String>,
+    viewer: Option<&Arc<viewer::Viewer>>,
+    name: &str,
+) -> Result<Option<String>, DbError> {
+    let var = |name| query.get(name).filter(|v| !v.is_empty());
+    // The post type as PHP guesses it from the query vars; a page is
+    // hierarchical, which is left to the guess, and so is any other type.
+    let post_type = match (var("post_type"), var("attachment"), var("pagename")) {
+        (Some(post_type), ..) => post_type.as_str(),
+        (None, Some(_), _) => "attachment",
+        (None, None, Some(_)) => return Ok(None),
+        _ => "post",
+    };
+    if name.is_empty() || !matches!(post_type, "post" | "attachment") {
+        return Ok(None);
+    }
+    let date = |name| query.get(name).map(|v| absint(v)).filter(|&v| v > 0);
+    let parts = (date("year"), date("monthnum"), date("day"));
+    let id = match site.db.old_slug_post(name, post_type, parts).await {
+        Ok(0) => site.db.old_date_post(name, post_type, parts).await,
+        found => found,
+    }?;
+    let id = filtered_where_callbacks_may_block("old_slug_redirect_post_id", id);
+    if id == 0 {
+        return Ok(None);
+    }
+    let post = match site.db.post(id).await {
+        Ok(Some(post)) if viewer::seen(site, viewer, &post).await != viewer::Seen::Hidden => post,
+        found => return found.map(|_| None),
+    };
+    let links = site.permalinks();
+    let mut link = site.permalink(&post).await;
+    if let Some(paged) = date("paged").filter(|&paged| paged > 1) {
+        link = links.under(&link, &format!("page/{paged}"));
+    } else if var("embed").is_some() {
+        link = links.under(&link, "embed");
+    }
+    let sent = filtered_where_callbacks_may_block("old_slug_redirect_url", link.clone());
+    if sent.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(redirect::wp_safe_redirect(
+        site,
+        sent.as_bytes(),
+        &link,
+    )))
 }
 
 /// `post` if it is one the query's date vars and search also match, as

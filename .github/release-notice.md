@@ -1,2 +1,1 @@
-> [!WARNING]
-> **Not production ready.** This release supports only a standard WordPress database with no plugins: the core tables as WordPress itself creates them, with no plugin installed and no tables or data a plugin added. A site that uses plugins is not supported. Try it on a copy of such a site, not on a live one, and keep backups.
+Back up the database and uploads before upgrading. What still answers `501 Not Implemented` is listed in [docs/operators/not-supported.md](https://github.com/hyscaler/HyScribe/blob/main/docs/operators/not-supported.md).

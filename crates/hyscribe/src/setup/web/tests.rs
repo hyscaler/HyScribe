@@ -635,7 +635,7 @@ async fn setup_mode_names_a_usable_address_when_it_listens_on_every_interface() 
         &AT_TERMINAL,
     )
     .await;
-    assert_eq!(ended, Ok(Ended::Stopped(15)));
+    assert!(matches!(ended, Ok(Ended::Stopped(15))), "{ended:?}");
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.contains(&format!(
@@ -668,7 +668,7 @@ async fn setup_mode_stops_on_a_signal_or_its_timeout() {
         &start,
     )
     .await;
-    assert_eq!(ended, Ok(Ended::Stopped(15)));
+    assert!(matches!(ended, Ok(Ended::Stopped(15))), "{ended:?}");
     assert!(listening.get());
     let out = String::from_utf8(out).unwrap();
     let start = format!(
@@ -696,8 +696,8 @@ async fn setup_mode_stops_on_a_signal_or_its_timeout() {
     )
     .await;
     assert_eq!(
-        ended,
-        Err("setup mode stopped after 0 minutes without .env; start again for a new secret".into())
+        ended.unwrap_err(),
+        "setup mode stopped after 0 minutes without .env; start again for a new secret"
     );
     // The listener is closed again.
     assert!(std::net::TcpStream::connect(format!("127.0.0.1:{port}")).is_err());
@@ -712,7 +712,10 @@ async fn setup_mode_stops_on_a_signal_or_its_timeout() {
         &AT_TERMINAL,
     )
     .await;
-    assert_eq!(ended, Err("BIND_HOST is invalid: not an IP address".into()));
+    assert_eq!(
+        ended.unwrap_err(),
+        "BIND_HOST is invalid: not an IP address"
+    );
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port().to_string();
     let env = HashMap::from([("PORT".to_string(), port.clone())]);
@@ -769,7 +772,7 @@ async fn the_secret_file_does_not_outlive_setup_mode() {
         &start,
     )
     .await;
-    assert_eq!(ended, Ok(Ended::Stopped(15)));
+    assert!(matches!(ended, Ok(Ended::Stopped(15))), "{ended:?}");
     assert!(!file.exists());
     let log = String::from_utf8(log).unwrap();
     assert_eq!(

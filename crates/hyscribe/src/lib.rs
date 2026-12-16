@@ -797,6 +797,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
     runtime.and_then(|runtime| {
         runtime.block_on(async {
             let mut stopped = stopped;
+            let mut handover = None;
             let config = match config {
                 Some(config) => config,
                 None => match setup_mode(
@@ -809,10 +810,13 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
                 )
                 .await?
                 {
-                    // An `.env` gone again since is no configuration.
-                    Ended::Written => hyscribe_config::load(home, site.env)
-                        .and_then(|config| config.ok_or(ConfigError::Missing("DB_NAME")))
-                        .map_err(|err| err.to_string())?,
+                    Ended::Written(handed) => {
+                        // An `.env` gone again since is no configuration.
+                        handover = Some(handed);
+                        hyscribe_config::load(home, site.env)
+                            .and_then(|config| config.ok_or(ConfigError::Missing("DB_NAME")))
+                            .map_err(|err| err.to_string())?
+                    }
                     Ended::Stopped(number) => {
                         seen.store(number, std::sync::atomic::Ordering::SeqCst);
                         return Ok(());
@@ -873,8 +877,8 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
             };
             let site = std::sync::Arc::new(site);
             let address = std::net::SocketAddr::new(config.server.bind_host, config.server.port);
-            let listener =
-                listen::bind(address).map_err(failed(format!("cannot listen on {address}")))?;
+            let listener = listen::take_over(handover, address)
+                .map_err(failed(format!("cannot listen on {address}")))?;
             // Log lines are best effort: a lost log must not stop the server.
             let _ = writeln!(
                 out,

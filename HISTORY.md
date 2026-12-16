@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The setup wizard hands its listening socket to the site
+
+- Setup mode used to close its listener when the wizard wrote `.env`, and the site bound the port again after, so a request that arrived in between got a refused connection and the browser showed an empty page. Setup mode now keeps the socket as a std listener and serves the wizard on a second handle to it, which shares the queue of waiting connections; when `.env` is written the same socket is registered on the site's runtime, so the port never closes and a connection that arrives meanwhile is answered
+- The socket is taken over only when `.env` names the same address setup mode listened on; another one binds afresh and the setup socket closes. A refused configuration or a stop in setup mode ends the process and closes the port as before
+
 ## 2026-12-16: Posts of X are embedded again
 
 - `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)

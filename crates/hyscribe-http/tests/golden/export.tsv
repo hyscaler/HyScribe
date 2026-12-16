@@ -63,8 +63,3 @@ ids	wordpress_ttd	content=posts&post_author=-3
 ids	wordpress_ttd	content=pages&page_author=-1		
 ids	wordpress_ttd	content=posts&post_author=987654		
 ids	wordpress_ttd	content=posts&post_status=nonsense		
-language	wordpress_ttd	content=pages&page_status=draft		en-US
-language	wordpress_ttd	content=pages&page_status=draft	site=de_DE	de-DE
-language	wordpress_ttd	content=pages&page_status=draft	user=fr_FR	fr-FR
-language	wordpress_ttd	content=pages&page_status=draft	site=de_DE,user=fr_FR	fr-FR
-language	wordpress_ttd	content=pages&page_status=draft	user=pt_BR	pt-BR

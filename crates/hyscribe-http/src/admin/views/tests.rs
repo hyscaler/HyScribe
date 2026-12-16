@@ -966,6 +966,19 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
         };
         assert_eq!(with.editor_stylesheet(), served, "{stylesheet}");
     }
+    // A theme the registry revoked is missing too, and one whose origin
+    // does not read, as the loader refuses both.
+    let revoked = hyscribe_ext::origin::Origin {
+        signer: None,
+        sha256: "0".repeat(64),
+        revoked: Some((1, "CVE-1".into())),
+    };
+    hyscribe_ext::origin::write(&folder, &revoked).unwrap();
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::write(folder.join(hyscribe_ext::origin::FILE), "nonsense").unwrap();
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::remove_file(folder.join(hyscribe_ext::origin::FILE)).unwrap();
+    assert!(!with.reloaded().await.unwrap().theme_fallback());
     // A theme its fault record disables is missing too: the runtime
     // serves the site with the default theme until it is activated again.
     let now = std::time::SystemTime::now()

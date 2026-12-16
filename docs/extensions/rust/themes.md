@@ -113,6 +113,7 @@ actions = ["after_setup_theme", "widgets_init", "wp_enqueue_scripts", "wp_head"]
 - `sdk` is 0.3 or later for a theme; this guide uses 0.8. The component's imports must be of that SDK version
 - `[capabilities] options` lists the options the theme may read and write. A theme's own theme mods need no grant, but any other option does
 - `[hooks]` lists every action and filter the theme adds. A hook that is not listed is refused when the component loads: the log says `Refused("SdkError::Denied(\"wp_head is not in the manifest\")")` and the site falls back to the default theme
+- A theme owns no table: `[database] own` is refused for a theme, as it has no activate, upgrade or uninstall to make or drop one. It may name tables under `read` and `write`
 - The manifest is read strictly: a key it does not know refuses the package. Other tables (`[meta]`, `[rest]`, `[http]`, `[database]`, `[limits]` and the rest) are the same as a plugin's, see [EXTENSIONS.md](../../EXTENSIONS.md#manifest)
 - `compatibility` says how much of the original a port covers (`full`, `partial` or `experimental`); for a theme of your own, `full`
 - `license` must be one the project accepts for what you ship; a theme that ports GPL code keeps the original's licence terms
@@ -676,10 +677,15 @@ cd ../hyscribe-hello-classic-child
 ```
 $ cd dist && sha256sum -c hyscribe-hello-classic-0.1.0.hyx.sha256
 $ cd .. && hyscribe theme install dist/hyscribe-hello-classic-0.1.0.hyx --unsigned
-Installed theme hyscribe-hello-classic 0.1.0 into themes/hyscribe-hello-classic/, unsigned (no signature dist/hyscribe-hello-classic-0.1.0.hyx.minisig beside it). Activate it from the Themes screen.
+Installed theme hyscribe-hello-classic 0.1.0 into themes/hyscribe-hello-classic/, unsigned (no signature dist/hyscribe-hello-classic-0.1.0.hyx.minisig beside it).
+It asks for:
+  Options: hyscribe_hello_classic_accent
+  Actions: after_setup_theme, widgets_init, wp_enqueue_scripts, wp_head
+  limits of 50 ms a call, 250 ms a request and 16 MiB
+Activate it from the Themes screen, which approves what it asks for.
 ```
 
-Without a signature this site trusts, `--unsigned` installs and the line says so; with one, it names the key. A signature whose id, version or SDK is not the manifest's is refused. The command refuses a plugin package, telling you to use `hyscribe plugin install`, and refuses the id of a theme built into the binary. Installing an update of an installed theme keeps its approval file and its fault record, as a plugin's does. Installing never activates the theme and writes nothing to the database.
+Without a signature this site trusts, `--unsigned` installs and the line says so; with one, it names the key. A signature whose id, version or SDK is not the manifest's is refused. The command refuses a plugin package, telling you to use `hyscribe plugin install`, and refuses the id of a theme built into the binary. Installing an update of an installed theme keeps its approval file and its fault record, as a plugin's does. The lines under `It asks for:` are the grants, security sensitive hooks and limits that activating it approves; the Themes screen lists them again for a theme not yet approved. Installing never activates the theme and writes nothing to the database. A revoked version or signing key (ADR 0024) stops an installed theme loading as it does a plugin, and the site is served with Twenty Twenty-Five.
 
 For a child, unpack the parent's package beside it. The theme loads when it is the active one, with the grants of its approval. A theme's folder must hold `approved.ext.toml`, the manifest as an administrator approved it. Activation on the Themes screen writes it. If the grants of the manifest change in a new version, activate it again. Until then the site is served with Twenty Twenty-Five, the Themes screen shows the grants waiting for approval with a link to activate the theme again, and the log says so once for each change of the theme's files: `extension <id>: load None: Refused("not approved: the site is served with Twenty Twenty-Five until the theme is activated on hs-admin's Themes screen")`.
 

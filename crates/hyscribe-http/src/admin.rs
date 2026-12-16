@@ -1423,7 +1423,8 @@ impl crate::Site {
     /// neither built in nor installed, approved and enabled, so that
     /// [`Site::reloaded`] serves the site with the default theme. A theme
     /// its fault record disables counts as absent: the runtime falls back
-    /// to the default theme for it exactly as for a missing one.
+    /// to the default theme for it exactly as for a missing one, as does one
+    /// the registry revoked.
     pub(crate) fn theme_fallback(&self) -> bool {
         let stylesheet = self.option("stylesheet");
         if stylesheet == self.theme.slug() {
@@ -1435,7 +1436,10 @@ impl crate::Site {
             .map(|runtime| hyscribe_ext::installed::themes(runtime.themes()));
         let has = |installed: Vec<hyscribe_ext::installed::Installed>| {
             installed.iter().any(|installed| {
-                installed.manifest.id == stylesheet && installed.approved && !installed.disabled
+                installed.manifest.id == stylesheet
+                    && installed.approved
+                    && !installed.disabled
+                    && !hyscribe_ext::installed::revoked(installed)
             })
         };
         !installed.is_some_and(has)

@@ -569,10 +569,15 @@ fn install_theme(
         vouch_of(&signer),
         &built_in,
     )?;
-    Ok(format!(
-        "Installed theme {} {} into themes/{}/, {how}. Activate it from the Themes screen.\n",
+    let mut text = format!(
+        "Installed theme {} {} into themes/{}/, {how}.\nIt asks for:\n",
         manifest.id, manifest.version, manifest.id
-    ))
+    );
+    for line in hyscribe_registry::install::asks(&manifest, None) {
+        text.push_str(&format!("  {line}\n"));
+    }
+    text.push_str("Activate it from the Themes screen, which approves what it asks for.\n");
+    Ok(text)
 }
 
 /// `hyscribe plugin delete <id>`: `plugins/<id>/` and the plugin's kept

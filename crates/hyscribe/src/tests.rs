@@ -1882,8 +1882,16 @@ fn theme_install() {
         "{}",
         done.out
     );
+    // What it asks for is told as the registry's plugin install tells it.
     assert!(
-        done.out.ends_with(". Activate it from the Themes screen.\n"),
+        done.out.contains("\nIt asks for:\n  Actions: ")
+            && done.out.contains("\n  Filters: ext_theme, ext_theme_head\n"),
+        "{}",
+        done.out
+    );
+    assert!(
+        done.out
+            .ends_with("Activate it from the Themes screen, which approves what it asks for.\n"),
         "{}",
         done.out
     );

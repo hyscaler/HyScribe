@@ -33,6 +33,10 @@ impl Site<'_> {
     fn plugins(&self) -> PathBuf {
         self.home.join("plugins")
     }
+
+    fn themes(&self) -> PathBuf {
+        self.home.join("themes")
+    }
 }
 
 /// What the operator's command allows.
@@ -63,7 +67,7 @@ async fn refresh(remote: &Remote<'_>, site: &Site<'_>) -> Result<(KeyList, Index
     let (keys, index) = remote
         .refresh(&site.home.join("registry"), site.roots, site.now)
         .await?;
-    let marked = revoke(&site.plugins(), &keys, Some(&index), site.now)?;
+    let marked = revoke((&site.plugins(), &site.themes()), &keys, Some(&index), site.now)?;
     let lines = marked.iter().map(|line| format!("Revoked {line}\n"));
     Ok((keys, index, lines.collect()))
 }
@@ -423,7 +427,7 @@ fn choose<'v>(
 
 /// What `manifest` asks for, as lines; beside `approved`, only what is new
 /// to it, and its limits only when they differ.
-pub(crate) fn asks(manifest: &Manifest, approved: Option<&Manifest>) -> Vec<String> {
+pub fn asks(manifest: &Manifest, approved: Option<&Manifest>) -> Vec<String> {
     let before = approved.map(listed).unwrap_or_default();
     let mut lines: Vec<String> = listed(manifest)
         .into_iter()

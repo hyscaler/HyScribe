@@ -11,16 +11,17 @@ use crate::header::getimagesize;
 use crate::hooks::Hooks;
 use crate::meta::wp_read_image_metadata;
 use crate::modifiers::{Modifier, Operation, resolve};
-use crate::pixels::quarter_turns;
 
 /// Why an edit stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stopped {
-    /// What PHP does and this crate does not: an angle that is no quarter
-    /// turn, a type no codec here reads, metadata not read as PHP reads it.
+    /// What PHP does and this crate does not: a type no codec here reads,
+    /// metadata not read as PHP reads it.
     Unported,
     /// `wp_get_image_editor()` fails: the image is over a limit.
     Load,
+    /// `rotate()` fails: no finite angle, or a canvas over a limit.
+    Rotate,
     /// `crop()` fails.
     Crop,
     /// `save()` fails.
@@ -46,10 +47,6 @@ pub fn edit(
     hooks: &dyn Hooks,
     upload_host: &[u8],
 ) -> Result<Edited, Stopped> {
-    let turns_oddly = |modifier: &Modifier| matches!(modifier, Modifier::Rotate { angle } if quarter_turns(*angle).is_err());
-    if modifiers.iter().any(turns_oddly) {
-        return Err(Stopped::Unported);
-    }
     let mut editor = Editor::load(bytes, "", limits, hooks).map_err(|err| match err {
         Error::TooLarge => Stopped::Load,
         _ => Stopped::Unported,
@@ -64,7 +61,10 @@ pub fn edit(
         String::from_utf8_lossy(value.as_bytes()?).parse().ok()
     });
     editor.maybe_exif_rotate(orientation);
-    let operations = resolve(modifiers, editor.size()).map_err(|_| Stopped::Crop)?;
+    let operations = resolve(modifiers, editor.size(), limits).map_err(|err| match err {
+        Error::Rotate => Stopped::Rotate,
+        _ => Stopped::Crop,
+    })?;
     for operation in operations {
         match operation {
             Operation::Flip {
@@ -72,6 +72,7 @@ pub fn edit(
                 vertical,
             } => editor.flip(vertical, horizontal),
             Operation::Rotate { quarters } => editor.rotate((4 - u32::from(quarters)) * 90),
+            Operation::Turn { degrees, size } => editor.turn(degrees, size),
             Operation::Crop {
                 x,
                 y,

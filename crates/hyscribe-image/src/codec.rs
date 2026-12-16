@@ -60,6 +60,24 @@ impl Limits {
     }
 }
 
+impl Limits {
+    /// Whether a canvas `size` a free turn makes of an image `from` may be
+    /// allocated: the sides and area within the limits, and the new image
+    /// at [`WORKING`] bytes a pixel with the old one's four bytes a pixel
+    /// still held, within the memory limit.
+    pub(crate) fn allows_turned(&self, size: (u32, u32), from: (u32, u32)) -> bool {
+        let area = u64::from(size.0) * u64::from(size.1);
+        let held = u64::from(from.0) * u64::from(from.1) * 4;
+        size.0 <= self.width
+            && size.1 <= self.height
+            && area <= self.area
+            && area
+                .checked_mul(WORKING)
+                .and_then(|bytes| bytes.checked_add(held))
+                .is_some_and(|bytes| bytes <= self.memory)
+    }
+}
+
 /// The bytes a source pixel costs the editor at most: its eight bit copy
 /// and the copy kept while a size is made (8), a point sampled reduction
 /// (under 2.8 times the area, 12), and a filter pass in floats (16).
@@ -79,9 +97,10 @@ pub enum Error {
     Undecodable,
     /// Its encoder fails, as on a JPEG over 65,535 pixels a side.
     Unwritable,
-    /// A crop rectangle outside the image, or an angle that is not a
-    /// quarter turn: what the edit route's crop and rotate refuse.
+    /// A crop rectangle outside the image: what the edit route's crop refuses.
     OutOfBounds,
+    /// A turn Imagick cannot make: no finite angle, or a canvas over a limit.
+    Rotate,
 }
 
 /// A decoded image.
@@ -312,7 +331,9 @@ fn encode_jpeg(out: &mut Vec<u8>, pixels: &Pixels, quality: u8, icc: Option<&[u8
     if let Some(icc) = icc {
         encoder.add_icc_profile(icc).ok()?;
     }
-    let colour = match pixels.channels {
+    // A JPEG holds no alpha: a turned image's colours are written as they are.
+    let samples = pixels.channels - usize::from(pixels.has_alpha());
+    let colour = match samples {
         1 => jpeg_encoder::ColorType::Luma,
         _ => jpeg_encoder::ColorType::Rgb,
     };
@@ -320,7 +341,18 @@ fn encode_jpeg(out: &mut Vec<u8>, pixels: &Pixels, quality: u8, icc: Option<&[u8
         u16::try_from(pixels.width).ok()?,
         u16::try_from(pixels.height).ok()?,
     );
-    encoder.encode(&pixels.data, width, height, colour).ok()
+    let opaque: Vec<u8>;
+    let data = if pixels.has_alpha() {
+        opaque = pixels
+            .data
+            .chunks(pixels.channels)
+            .flat_map(|pixel| pixel.iter().take(samples).copied())
+            .collect();
+        &opaque
+    } else {
+        &pixels.data
+    };
+    encoder.encode(data, width, height, colour).ok()
 }
 
 /// `pixels` as RGBA.

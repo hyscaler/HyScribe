@@ -5,7 +5,7 @@ use crate::codec::decode;
 use crate::header::ImageType;
 use crate::hooks::NoHooks;
 use crate::pixels::Pixels;
-use crate::tests::corpus;
+use crate::tests::{corpus, similarity};
 
 fn pixels(bytes: &[u8]) -> Pixels {
     let kind = crate::header::image_type(bytes).unwrap();
@@ -73,13 +73,23 @@ fn applies_the_exif_orientation_first() {
 }
 
 #[test]
+fn a_grey_image_turned_stays_grey_in_a_jpeg() {
+    // Grey gains an alpha channel in the turn and the JPEG holds none.
+    let turned = [Modifier::Rotate { angle: 30.0 }];
+    let edited = run(&corpus("gray.jpg"), &turned).unwrap();
+    assert_eq!(edited.mime, "image/jpeg");
+    assert_eq!(pixels(&edited.bytes).channels, 1);
+    // A palette PNG turned is no palette PNG: its edges are blended.
+    let edited = run(&corpus("indexed.png"), &turned).unwrap();
+    assert_eq!(pixels(&edited.bytes).channels, 4);
+    let size = getimagesize(&edited.bytes).unwrap();
+    assert_eq!((size.width, size.height), (498, 462));
+}
+
+#[test]
 fn stops_where_php_is_not_matched_or_fails() {
     let jpeg = corpus("small.jpg");
-    // Not a quarter turn, even after a crop that would fail first.
-    let odd = Modifier::Rotate { angle: 45.0 };
-    assert_eq!(run(&jpeg, &[odd]), Err(Stopped::Unported));
     let past = crop(200.0, 0.0, 50.0, 50.0);
-    assert_eq!(run(&jpeg, &[past, odd]), Err(Stopped::Unported));
     // No codec here for a BMP, and none for what is no image.
     let turn = [Modifier::Rotate { angle: 90.0 }];
     assert_eq!(run(&corpus("photo.bmp"), &turn), Err(Stopped::Unported));
@@ -95,8 +105,24 @@ fn stops_where_php_is_not_matched_or_fails() {
     let mut xmp = jpeg.clone();
     xmp.extend(b"<x:xmpmeta><Iptc4xmpCore:AltTextAccessibility/></x:xmpmeta>");
     assert_eq!(run(&xmp, &turn), Err(Stopped::Unported));
-    // A crop that starts outside the image fails.
+    // A crop that starts outside the image fails, one that follows a turn
+    // that fails does not get there.
     assert_eq!(run(&jpeg, &[past]), Err(Stopped::Crop));
+    let nowhere = Modifier::Rotate {
+        angle: f64::INFINITY,
+    };
+    assert_eq!(run(&jpeg, &[nowhere, past]), Err(Stopped::Rotate));
+    assert_eq!(run(&jpeg, &[past, nowhere]), Err(Stopped::Crop));
+    // A canvas over a limit is not made, whatever is in the way of the memory.
+    let narrow = Limits {
+        width: 149,
+        ..Limits::default()
+    };
+    let turned = [Modifier::Rotate { angle: 45.0 }];
+    assert_eq!(
+        edit(&jpeg, &turned, &narrow, &NoHooks, b""),
+        Err(Stopped::Rotate)
+    );
     // What the format cannot hold is not saved.
     let mut editor = Editor::load(&jpeg, "", &Limits::default(), &NoHooks).unwrap();
     editor.image = Pixels {
@@ -106,4 +132,57 @@ fn stops_where_php_is_not_matched_or_fails() {
         data: vec![0; 210_000],
     };
     assert_eq!(saved(&editor), Err(Stopped::Save));
+}
+
+/// The modifiers of a line of `turned.tsv`: `turn:<angle>` and
+/// `crop:<left>,<top>,<width>,<height>`, joined by `;`.
+fn modifiers(ops: &str) -> Vec<Modifier> {
+    ops.split(';')
+        .map(|op| match op.split_once(':').unwrap() {
+            ("turn", angle) => Modifier::Rotate {
+                angle: angle.parse().unwrap(),
+            },
+            ("crop", sides) => {
+                let n: Vec<f64> = sides.split(',').map(|n| n.parse().unwrap()).collect();
+                crop(n[0], n[1], n[2], n[3])
+            }
+            _ => panic!("{op}"),
+        })
+        .collect()
+}
+
+#[test]
+fn turns_by_any_angle_as_imagick_does() {
+    let rows = include_str!("../../tests/golden/turned/turned.tsv");
+    let mut compared = 0;
+    for line in rows.lines() {
+        let [file, source, ops] = line.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let ours = run(&corpus(source), &modifiers(ops)).unwrap();
+        let theirs = std::fs::read(format!(
+            "{}/tests/golden/turned/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        assert_eq!(
+            getimagesize(&ours.bytes).unwrap().kind,
+            getimagesize(&theirs).unwrap().kind
+        );
+        let (ours, theirs) = (pixels(&ours.bytes), pixels(&theirs));
+        assert_eq!(
+            (ours.width, ours.height, ours.channels),
+            (theirs.width, theirs.height, theirs.channels),
+            "{file}"
+        );
+        // Imagick's elliptical filter and its encoders are not ours: the
+        // pixels are close, as the sizes' are (ADR 0015's bounds).
+        let (psnr, ssim) = similarity(&ours, &theirs);
+        assert!(
+            psnr >= 35.0 && ssim >= 0.97,
+            "{file}: PSNR {psnr:.2} dB, SSIM {ssim:.4}"
+        );
+        compared += 1;
+    }
+    assert_eq!(compared, 13);
 }

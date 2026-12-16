@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn resolve(modifiers: &[Modifier], size: (u32, u32)) -> Result<Vec<Operation>, Error> {
+    super::resolve(modifiers, size, &Limits::default())
+}
+
 fn crop(left: f64, top: f64, width: f64, height: f64) -> Modifier {
     Modifier::Crop {
         left,
@@ -40,18 +44,87 @@ fn turns_clockwise_as_the_route_means() {
         resolve(&[Modifier::Rotate { angle: 360.0 }], size),
         Ok(vec![])
     );
-    // Only quarter turns are turned.
+    // Any other angle is Imagick's `360 - $angle`, onto the canvas PHP made
+    // of 640 by 480 at 45 degrees (`media-edit.jsonl`: 794 by 794).
     assert_eq!(
-        resolve(&[Modifier::Rotate { angle: 45.0 }], size),
-        Err(Error::OutOfBounds)
+        resolve(&[Modifier::Rotate { angle: 45.0 }], (640, 480)),
+        Ok(vec![Operation::Turn {
+            degrees: 405.0,
+            size: (794, 794)
+        }])
     );
+    // Each turn reads the size the one before left, and a crop the canvas.
     assert_eq!(
-        resolve(&[Modifier::Rotate { angle: 90.5 }], size),
-        Err(Error::OutOfBounds)
+        resolve(
+            &[
+                Modifier::Rotate { angle: 45.0 },
+                Modifier::Rotate { angle: 45.0 },
+                crop(0.0, 0.0, 50.0, 50.0)
+            ],
+            (640, 480)
+        ),
+        Ok(vec![
+            Operation::Turn {
+                degrees: 405.0,
+                size: (794, 794)
+            },
+            Operation::Turn {
+                degrees: 405.0,
+                size: (1124, 1124)
+            },
+            Operation::Crop {
+                x: 0,
+                y: 0,
+                width: 562,
+                height: 562
+            }
+        ])
     );
+    // No finite angle can be turned, and a canvas over a limit is not made.
+    for angle in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            resolve(&[Modifier::Rotate { angle }], size),
+            Err(Error::Rotate),
+            "{angle}"
+        );
+    }
+    let narrow = Limits {
+        width: 700,
+        ..Limits::default()
+    };
+    let turn = [Modifier::Rotate { angle: 45.0 }];
     assert_eq!(
-        resolve(&[Modifier::Rotate { angle: f64::NAN }], size),
-        Err(Error::OutOfBounds)
+        super::resolve(&turn, (640, 480), &narrow),
+        Err(Error::Rotate)
+    );
+    let few = Limits {
+        memory: 640 * 480 * 4 + 794 * 794 * 36 - 1,
+        ..Limits::default()
+    };
+    assert_eq!(super::resolve(&turn, (640, 480), &few), Err(Error::Rotate));
+    let fits = Limits {
+        memory: 640 * 480 * 4 + 794 * 794 * 36,
+        ..Limits::default()
+    };
+    assert!(super::resolve(&turn, (640, 480), &fits).is_ok());
+    // A canvas no size holds is no canvas.
+    assert_eq!(
+        super::resolve(&turn, (u32::MAX, u32::MAX), &Limits::default()),
+        Err(Error::Rotate)
+    );
+    // A turn so small that its shears are none turns nothing; so is one
+    // that is a quarter turn to within them.
+    for angle in [1e-11, 360.0 + 1e-11] {
+        assert_eq!(resolve(&[Modifier::Rotate { angle }], size), Ok(vec![]));
+    }
+    assert_eq!(
+        resolve(
+            &[Modifier::Rotate {
+                angle: 90.0 + 1e-11
+            }],
+            size
+        ),
+        Ok(vec![Operation::Rotate { quarters: 1 }])
     );
 }
 

@@ -1,6 +1,10 @@
 <?php
 // PHP's answers to POST wp/v2/media/<id>/edit, a JSON object a line: the case, the file, the request, the status, the
 // error code or the answer's fields, the new attachment's row, meta and files.
+// Run in the PHP container over a fresh db.sh up with `permalink_structure` set to /%postname%/, with the image corpus (crates/hyscribe-image/tests/corpus) in /tmp/imgedit and an
+// empty /tmp/imgedit-out: `docker exec -i <php> php /dev/stdin < reference/media-edit/golden.php > media-edit.jsonl`. The edited
+// images of the cases made with dump() are copied to /tmp/imgedit-out with turned.tsv, name, source and operations, for
+// crates/hyscribe-image/tests/golden/turned.
 define( 'REST_REQUEST', true );
 require '/var/www/html/wp-load.php';
 foreach ( array( 'file', 'media', 'image', 'post' ) as $f ) { require_once ABSPATH . "wp-admin/includes/$f.php"; }
@@ -13,13 +17,26 @@ function up( $name, $meta = array() ) {
 	if ( is_wp_error( $id ) ) { fwrite( STDERR, $name . ': ' . $id->get_error_message() . "\n" ); exit( 1 ); }
 	$made[] = $id; return $id;
 }
+$dump = null;
+function dump( $name ) { global $dump; $dump = $name; }
+function ops( $body ) {
+	$out = array();
+	foreach ( $body['modifiers'] ?? array() as $m ) {
+		$a = $m['args'];
+		$out[] = 'rotate' === $m['type'] ? 'turn:' . json_encode( $a['angle'] ) : 'crop:' . implode( ',', array( $a['left'], $a['top'], $a['width'], $a['height'] ) );
+	}
+	return implode( ';', $out );
+}
 function ask( $case, $name, $id, $body, $src = null, $user = 1 ) {
-	global $made, $wpdb;
+	global $made, $wpdb, $dump;
 	wp_set_current_user( $user );
 	$r = new WP_REST_Request( 'POST', "/wp/v2/media/$id/edit" );
 	$r->set_header( 'content-type', 'application/json' );
-	if ( false !== $src ) { $body['src'] = $src ?? wp_get_attachment_url( $id ); }
-	$r->set_body( json_encode( $body ) );
+	if ( is_string( $body ) ) { $r->set_body( str_replace( 'SRC', json_encode( wp_get_attachment_url( $id ) ), $body ) ); }
+	else {
+		if ( false !== $src ) { $body['src'] = $src ?? wp_get_attachment_url( $id ); }
+		$r->set_body( json_encode( $body ) );
+	}
 	$a = rest_do_request( $r ); $d = $a->get_data();
 	$row = array( 'case' => $case, 'file' => $name, 'original' => $id, 'request' => $body, 'status' => $a->get_status(), 'headers' => $a->get_headers() );
 	if ( $a->get_status() >= 400 ) { $row['answer'] = $d; }
@@ -29,6 +46,13 @@ function ask( $case, $name, $id, $body, $src = null, $user = 1 ) {
 		$row['meta'] = $wpdb->get_results( "SELECT meta_key, meta_value FROM $wpdb->postmeta WHERE post_id = $new ORDER BY meta_id", ARRAY_N );
 		$dir = dirname( get_attached_file( $new ) ); $stem = pathinfo( get_attached_file( $new ), PATHINFO_FILENAME );
 		foreach ( glob( "$dir/" . preg_replace( '/-scaled$/', '', $stem ) . '*' ) as $f ) { $s = getimagesize( $f ); $row['files'][ basename( $f ) ] = array( $s[0], $s[1], $s['mime'] ); }
+		if ( $dump ) {
+			$file = $dump . '.' . pathinfo( get_attached_file( $new ), PATHINFO_EXTENSION );
+			copy( get_attached_file( $new ), "/tmp/imgedit-out/$file" );
+			file_put_contents( '/tmp/imgedit-out/turned.tsv', "$file\t$name\t" . ops( $body ) . "\n", FILE_APPEND );
+			$row['dump'] = $file;
+			$dump = null;
+		}
 	}
 	echo json_encode( $row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ), "\n";
 	return $row['post']['ID'] ?? 0;
@@ -68,6 +92,32 @@ foreach ( array( 'big.jpg', 'big-orient-6.jpg', 'orient-6.jpg', 'iptc.jpg', 'rgb
 	$id = up( $n );
 	ask( 'crop', $n, $id, $m( $crop( 10, 20, 50, 40 ) ) );
 	ask( 'turn 90', $n, $id, $m( $turn( 90 ) ) );
+}
+
+// Free angles: Imagick turns the image over a canvas that holds it.
+$n = 'photo.jpg';
+foreach ( array( 1, 7.5, 45, -30, 133, 200.25, 359.5, -0.5, 0.001, 90.00001, 450.5, 1e18, 1e300, 1e-11, 89.999999999 ) as $a ) { ask( 'free turn ' . json_encode( $a ), $n, $p, $m( $turn( $a ) ) ); }
+ask( 'free turns twice', $n, $p, $m( $turn( 45 ), $turn( 45 ) ) );
+ask( 'free turn then crop', $n, $p, $m( $turn( 30 ), $crop( 10, 20, 50, 40 ) ) );
+ask( 'crop then free turn', $n, $p, $m( $crop( 10, 20, 50, 40 ), $turn( 30 ) ) );
+ask( 'free turn then crop past the edge', $n, $p, $m( $turn( 30 ), $crop( 80, 80, 50, 50 ) ) );
+ask( 'free turn then flip', $n, $p, $m( $turn( 30 ), $flip( true, false ) ) );
+ask( 'old form free turn', $n, $p, array( 'rotation' => 12.5 ) );
+ask( 'turn of infinity', $n, $p, '{"modifiers":[{"type":"rotate","args":{"angle":1e999}}],"src":SRC}' );
+ask( 'turn of minus infinity', $n, $p, '{"modifiers":[{"type":"rotate","args":{"angle":-1e999}}],"src":SRC}' );
+foreach ( array( 'small.jpg', 'rgba.png', 'rgb.png', 'indexed.png', 'still.gif', 'lossy.webp', 'alpha.webp', 'big-orient-6.jpg' ) as $n ) {
+	$id = up( $n );
+	ask( 'free turn 30', $n, $id, $m( $turn( 30 ) ) );
+	ask( 'free turn -133', $n, $id, $m( $turn( -133 ) ) );
+}
+// The pixels of these are kept: the edited image of each, for the tests of the image crate.
+$s = up( 'small.jpg' );
+foreach ( array( 1, 7.5, 45, -30, 133 ) as $a ) { dump( 'small-turn-' . $a ); ask( 'dump', 'small.jpg', $s, $m( $turn( $a ) ) ); }
+dump( 'small-turn-30-crop' ); ask( 'dump', 'small.jpg', $s, $m( $turn( 30 ), $crop( 10, 10, 80, 80 ) ) );
+dump( 'small-crop-turn--20' ); ask( 'dump', 'small.jpg', $s, $m( $crop( 5, 5, 90, 90 ), $turn( -20 ) ) );
+foreach ( array( array( 'rgba.png', 30 ), array( 'rgb.png', -133 ), array( 'indexed.png', 45 ), array( 'still.gif', 30 ), array( 'lossy.webp', 45 ), array( 'alpha.webp', 30 ) ) as $c ) {
+	$id = up( $c[0] );
+	dump( 'crop-turn-' . $c[0] . '-' . $c[1] ); ask( 'dump', $c[0], $id, $m( $crop( 0, 0, 25, 25 ), $turn( $c[1] ) ) );
 }
 $pdf = up( 'plain.txt' ); ask( 'not an image', 'plain.txt', $pdf, $m( $turn( 90 ) ) );
 $bmp = up( 'photo.bmp' ); ask( 'crop', 'photo.bmp', $bmp, $m( $crop( 10, 20, 50, 40 ) ) );

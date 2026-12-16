@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The edit route against PHP's answers, `media-edit.jsonl` of
-//! `reference/media-edit/golden.php`: each request of its 51 lines asked
+//! `reference/media-edit/golden.php`: each request of its 103 lines asked
 //! over HTTP as the administrator or a visitor to `wordpress_saves` with a
 //! writer and an uploads folder, the originals uploaded first. The status,
 //! the answer, the new attachment's row and meta rows and the files its
@@ -24,10 +24,6 @@ const PHP_HOST: &str = "http://127.0.0.1:33211";
 
 /// The host of the test's site.
 const OUR_HOST: &str = "http://127.0.0.1:8081";
-
-/// The cases HyScribe answers 501, with why: an angle that is no quarter
-/// turn is a rotation over a canvas of none, which the codec does not make.
-const UNPORTED: [(&str, &str); 1] = [("photo.jpg", "turn 45")];
 
 /// The keys whose values are attachment IDs.
 const IDS: [&str; 3] = ["id", "ID", "attachment_id"];
@@ -379,7 +375,7 @@ async fn media_edit_matches_php() {
         .lines()
         .map(|l| json_decode(l.as_bytes()).unwrap())
         .collect();
-    assert_eq!(lines.len(), 51);
+    assert_eq!(lines.len(), 103);
     // PHP's IDs of the attachments, with ours, and the URL of each of ours.
     let (mut php, mut ours) = (
         Side {
@@ -392,7 +388,7 @@ async fn media_edit_matches_php() {
         },
     );
     let mut known: HashMap<String, (u64, String)> = HashMap::new();
-    let (mut matched, mut unported) = (0, 0);
+    let mut matched = 0;
     for line in &lines {
         let (case, name) = (text_of(field(line, "case")), text_of(field(line, "file")));
         let what = format!("{name}, {case}");
@@ -430,27 +426,43 @@ async fn media_edit_matches_php() {
             .get(&original)
             .map_or(original.parse().unwrap(), |(id, _)| *id);
         let prefix = format!("{PHP_HOST}/wp-content/uploads/");
-        let sent = Value::Array(
-            field(line, "request")
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|(key, value)| match text_of(value).starts_with(&prefix) {
-                    // PHP's address of the file is our file's.
-                    true if key.to_php_string() == b"src" => {
-                        let url = known.get(&original).map(|(_, url)| url.clone()).unwrap();
-                        (key.clone(), Value::String(url.into_bytes()))
-                    }
-                    _ => (key.clone(), value.clone()),
-                })
-                .collect(),
-        );
+        let url = known.get(&original).map(|(_, url)| url.clone());
+        let sent = match field(line, "request") {
+            // A body PHP was sent as it stands, its `SRC` the file's address.
+            Value::String(raw) => {
+                let quoted = json_encode(&Value::String(url.unwrap().into_bytes())).unwrap();
+                let quoted = String::from_utf8(quoted).unwrap();
+                let raw = String::from_utf8_lossy(raw).replace("SRC", &quoted);
+                Value::String(raw.into_bytes())
+            }
+            request => Value::Array(
+                request
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|(key, value)| match text_of(value).starts_with(&prefix) {
+                        // PHP's address of the file is our file's.
+                        true if key.to_php_string() == b"src" => (
+                            key.clone(),
+                            Value::String(url.clone().unwrap().into_bytes()),
+                        ),
+                        _ => (key.clone(), value.clone()),
+                    })
+                    .collect(),
+            ),
+        };
         let visitor = case == "visitor";
         let before = super::uploads::files(uploads.path());
         let edit = request(
             &format!("/wp/v2/media/{target}/edit"),
             (!visitor).then_some(admin),
-            ("application/json", json_encode(&sent).unwrap()),
+            (
+                "application/json",
+                match &sent {
+                    Value::String(raw) => raw.clone(),
+                    _ => json_encode(&sent).unwrap(),
+                },
+            ),
         );
         let response = router(Arc::clone(&site)).oneshot(edit).await.unwrap();
         let status = response.status().as_u16();
@@ -463,12 +475,6 @@ async fn media_edit_matches_php() {
             .get("x-wp-upload-attachment-id")
             .map(|v| v.to_str().unwrap().to_string());
         let text = body(response).await;
-        if UNPORTED.contains(&(name.as_str(), case.as_str())) {
-            assert_eq!(status, 501, "{what}: {text}");
-            assert_eq!(super::uploads::files(uploads.path()), before, "{what}");
-            unported += 1;
-            continue;
-        }
         let expected = int_of(field(line, "status"));
         assert_eq!(u64::from(status), expected, "{what}: {text}");
         let mut answer = json_decode(text.as_bytes()).unwrap();
@@ -539,7 +545,7 @@ async fn media_edit_matches_php() {
         assert_eq!(ours_files, shapes(&named(&php_answer), php_shape), "{what}");
         matched += 1;
     }
-    assert_eq!((matched, unported), (50, 1));
+    assert_eq!(matched, 103);
     emptied(uploads.path());
     reset().await;
 }

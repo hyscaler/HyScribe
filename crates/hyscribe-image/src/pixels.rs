@@ -34,23 +34,70 @@ fn triangle(x: f64) -> f64 {
     (1.0 - x.abs()).max(0.0)
 }
 
-/// The clockwise quarter turns of an angle in degrees, the angle held to
-/// a single turn as `rotateImage()` holds it. Only a quarter turn has an
-/// answer: Imagick turns any angle over a canvas of none, this crate
-/// only quarters, so any other angle, or no finite angle, is an error.
-pub(crate) fn quarter_turns(angle: f64) -> Result<u8, Error> {
-    let turns = angle.rem_euclid(360.0);
-    if turns == 0.0 {
-        Ok(0)
-    } else if turns == 90.0 {
-        Ok(1)
-    } else if turns == 180.0 {
-        Ok(2)
-    } else if turns == 270.0 {
-        Ok(3)
-    } else {
-        Err(Error::OutOfBounds)
+/// `MagickEpsilon` of ImageMagick 7: a shear this small is no shear.
+const EPSILON: f64 = 1e-12;
+
+/// `DegreesToRadians()`.
+fn radians(degrees: f64) -> f64 {
+    std::f64::consts::PI * degrees / 180.0
+}
+
+/// How `RotateImage()` turns an image, for the `degrees` the editor hands
+/// Imagick (`360 - $angle` of `rotate()`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// A multiple of a quarter turn, as far as the shears tell: this many
+    /// clockwise quarters, none of 0.
+    Quarters(u8),
+    /// Any other angle: the image is distorted onto a canvas that holds it.
+    Free,
+}
+
+/// `RotateImage()`'s choice for `degrees`: the angle held to a single
+/// turn, taken to within 45 degrees of upright, and a turn whose shears
+/// are both under [`EPSILON`] a whole number of quarters. No finite angle
+/// has no answer, as Imagick fails to allocate a canvas for it.
+pub(crate) fn plan_turn(degrees: f64) -> Result<Turn, Error> {
+    let mut angle = degrees % 360.0;
+    if angle.is_nan() {
+        return Err(Error::Rotate);
     }
+    if angle < -45.0 {
+        angle += 360.0;
+    }
+    let mut quarters = 0u8;
+    while angle > 45.0 {
+        angle -= 90.0;
+        quarters += 1;
+    }
+    let shear_x = -(radians(angle) / 2.0).tan();
+    let shear_y = radians(angle).sin();
+    if shear_x.abs() < EPSILON && shear_y.abs() < EPSILON {
+        Ok(Turn::Quarters(quarters % 4))
+    } else {
+        Ok(Turn::Free)
+    }
+}
+
+/// The canvas a free turn by `degrees` makes of an image `size`, what
+/// `DistortImage()` takes as the best fit: the four corners turned about
+/// the centre, their span from the pixel below the least to the pixel at
+/// the most, `None` for a canvas no size can hold.
+pub(crate) fn turned_size((width, height): (u32, u32), degrees: f64) -> Option<(u32, u32)> {
+    let (sin, cos) = radians(degrees).sin_cos();
+    let (cx, cy) = (f64::from(width) / 2.0, f64::from(height) / 2.0);
+    let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(x, y)| {
+        let (dx, dy) = (x * f64::from(width) - cx, y * f64::from(height) - cy);
+        (cx + cos * dx - sin * dy, cy + sin * dx + cos * dy)
+    });
+    let span = |axis: fn(&(f64, f64)) -> f64| {
+        let least = corners.iter().map(axis).fold(f64::INFINITY, f64::min);
+        let most = corners.iter().map(axis).fold(f64::NEG_INFINITY, f64::max);
+        let pixels = (most + 0.5).floor() - (least - 0.5).floor() + 1.0;
+        // At least 2 whatever the angle; not a number past what a size holds.
+        (pixels <= f64::from(u32::MAX)).then_some(pixels as u32)
+    };
+    Some((span(|c| c.0)?, span(|c| c.1)?))
 }
 
 /// The samples ImageMagick weighs about `bisect`. A wider window adds
@@ -203,6 +250,72 @@ impl Pixels {
     /// `flopImage()`: left to right.
     pub fn flop(&self) -> Pixels {
         self.moved(self.width, self.height, |x, y| (self.width - 1 - x, y))
+    }
+
+    /// `rotateImage( 'none', $degrees )` clockwise by an angle that is no
+    /// quarter turn, onto a canvas of `size` ([`turned_size`], checked
+    /// against the limits by the caller): each pixel of the canvas the
+    /// bilinear mix, weighed by alpha, of the four pixels about the one it
+    /// comes from, the transparent black of `none` outside the image. The
+    /// result has an alpha channel. Imagick's elliptical filter blurs a
+    /// little more, so the pixels are close and not equal.
+    pub fn turn(&self, degrees: f64, size: (u32, u32)) -> Pixels {
+        let (sin, cos) = radians(degrees).sin_cos();
+        let channels = if self.has_alpha() {
+            self.channels
+        } else {
+            self.channels + 1
+        };
+        let colours = channels - 1;
+        let centre = |side: u32| (f64::from(side) - 1.0) / 2.0;
+        let (from_x, from_y) = (centre(self.width), centre(self.height));
+        let (to_x, to_y) = (centre(size.0), centre(size.1));
+        let mut data = Vec::with_capacity(size.0 as usize * size.1 as usize * channels);
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let (dx, dy) = (f64::from(x) - to_x, f64::from(y) - to_y);
+                let at = (from_x + cos * dx + sin * dy, from_y - sin * dx + cos * dy);
+                let mut sum = [0.0f64; 4];
+                let mut covered = 0.0;
+                let (left, top) = (at.0.floor(), at.1.floor());
+                for (nx, ny) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let weight = (1.0 - (at.0 - left - nx).abs()) * (1.0 - (at.1 - top - ny).abs());
+                    let Some(pixel) = self.pixel(left + nx, top + ny) else {
+                        continue;
+                    };
+                    let alpha = if self.has_alpha() {
+                        f64::from(pixel[colours]) / 255.0
+                    } else {
+                        1.0
+                    };
+                    covered += weight * alpha;
+                    for (total, &value) in sum.iter_mut().zip(pixel.iter().take(colours)) {
+                        *total += weight * alpha * f64::from(value);
+                    }
+                }
+                for total in sum.iter().take(colours) {
+                    let value = if covered > 1e-9 { total / covered } else { 0.0 };
+                    data.push(value.round().clamp(0.0, 255.0) as u8);
+                }
+                data.push((covered * 255.0).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+        Pixels {
+            width: size.0,
+            height: size.1,
+            channels,
+            data,
+        }
+    }
+
+    /// The samples of the pixel at `(x, y)`, none outside the image.
+    fn pixel(&self, x: f64, y: f64) -> Option<&[u8]> {
+        let inside = |at: f64, side: u32| at >= 0.0 && at < f64::from(side);
+        if !inside(x, self.width) || !inside(y, self.height) {
+            return None;
+        }
+        let from = (y as usize * self.width as usize + x as usize) * self.channels;
+        self.data.get(from..from + self.channels)
     }
 }
 

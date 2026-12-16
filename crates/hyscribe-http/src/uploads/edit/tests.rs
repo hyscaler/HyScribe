@@ -189,6 +189,14 @@ fn each_stop_of_the_edit_is_php_s_error() {
         )
     );
     assert_eq!(
+        error(Stopped::Rotate),
+        Refused::Error(
+            "rest_image_rotation_failed",
+            "Unable to rotate this image.",
+            500
+        )
+    );
+    assert_eq!(
         error(Stopped::Crop),
         Refused::Error("rest_image_crop_failed", "Unable to crop this image.", 500)
     );
@@ -277,7 +285,7 @@ async fn an_edit_writes_its_file_and_takes_its_fields() {
         ..edit()
     };
     let stops = [
-        (turn(45.0), Refused::Unported),
+        (turn(f64::INFINITY), refused_by(Stopped::Rotate)),
         (gone, Refused::Unported),
         (past, refused_by(Stopped::Crop)),
     ];
@@ -451,4 +459,34 @@ fn listing(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// The folder of the month `time` is in.
 fn month_of(time: &str) -> String {
     time.get(..7).unwrap().replace('-', "/")
+}
+
+/// An image kept in a bucket is read from it and its edit put beside it:
+/// the store behind the uploads is all the edit reads and writes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_in_a_bucket_is_edited_in_the_bucket() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    store.insert("site/uploads/2026/11/photo.jpg", &corpus("small.jpg"));
+    let uploads = crate::uploads::tests::in_bucket(&store, None);
+    let site = crate::tests::oracle_site().await;
+    let time = upload_time(&site, None, now());
+    let turned = Edit {
+        modifiers: vec![Modifier::Rotate { angle: 45.0 }],
+        ..edit()
+    };
+    let prepared = uploads.edited(&site, &turned, (&time, WHO)).unwrap();
+    let key = format!("site/uploads/{}", prepared.handled.file);
+    let objects = store.objects();
+    let made = &objects[&key];
+    let size = hyscribe_image::header::getimagesize(&made.bytes).unwrap();
+    // The turn of 120 by 90 pixels PHP made 150 by 150.
+    assert_eq!((size.width, size.height), (150, 150));
+    assert!(prepared.handled.file.ends_with("-edited.jpg"));
+    // An image the bucket lacks is PHP's to fetch by its URL.
+    let gone = Edit {
+        file: "2026/11/gone.jpg".into(),
+        ..turned
+    };
+    let refused = uploads.edited(&site, &gone, (&time, WHO)).unwrap_err();
+    assert_eq!(refused, Refused::Unported);
 }

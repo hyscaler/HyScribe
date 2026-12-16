@@ -145,6 +145,15 @@ impl<'a> Editor<'a> {
         self.image = self.image.rotate(4 - quarters);
     }
 
+    /// `rotate( $angle )` by an angle that is no quarter turn, onto the
+    /// canvas of `size` that [`crate::modifiers::resolve`] made for it:
+    /// `degrees` is what Imagick is given, clockwise. The image has an
+    /// alpha channel afterwards, and is no palette image.
+    pub fn turn(&mut self, degrees: f64, size: (u32, u32)) {
+        self.image = self.image.turn(degrees, size);
+        self.kept.indexed = false;
+    }
+
     /// `flip( $horz, $vert )`: `$horz` upside down, `$vert` left to right.
     pub fn flip(&mut self, horz: bool, vert: bool) {
         if horz {

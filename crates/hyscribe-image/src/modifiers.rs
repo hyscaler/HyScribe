@@ -5,8 +5,8 @@
 //! the operations in pixels, in the order `edit_media_item()` applies
 //! them.
 
-use crate::codec::Error;
-use crate::pixels::quarter_turns;
+use crate::codec::{Error, Limits};
+use crate::pixels::{Turn, plan_turn, turned_size};
 
 /// One modifier of the route's `modifiers` parameter: a flip, or an angle
 /// or percentages of the image's size.
@@ -39,7 +39,7 @@ pub enum Modifier {
 }
 
 /// A modifier answered in pixels, what the editor is asked to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Operation {
     /// `flip( $vertical, $horizontal )`: the route hands the editor its
     /// `vertical` flag as the one that turns the image upside down.
@@ -53,6 +53,14 @@ pub enum Operation {
     Rotate {
         /// The quarters, 1, 2 or 3.
         quarters: u8,
+    },
+    /// `rotate()` by an angle that is no quarter turn.
+    Turn {
+        /// What Imagick's `rotateImage()` is given, `360` plus the
+        /// angle, clockwise.
+        degrees: f64,
+        /// The canvas it makes.
+        size: (u32, u32),
     },
     /// `crop()` with no destination size: the `crop_exact()` rectangle.
     Crop {
@@ -104,8 +112,14 @@ fn trimmed(from: i64, span: i64, size: u32) -> Option<u32> {
 /// of none is no operation as PHP leaves it, and a crop whose size is
 /// the image's own changes nothing and is skipped, offsets and all. A
 /// crop past the edge is trimmed to what remains; a start outside the
-/// image and an angle that is not a quarter turn are errors.
-pub fn resolve(modifiers: &[Modifier], size: (u32, u32)) -> Result<Vec<Operation>, Error> {
+/// image is an error. Any other angle turns the image onto the canvas
+/// Imagick makes for it, which must fit the `limits` before anything is
+/// allocated, and no finite angle is an error.
+pub fn resolve(
+    modifiers: &[Modifier],
+    size: (u32, u32),
+    limits: &Limits,
+) -> Result<Vec<Operation>, Error> {
     let mut size = size;
     let mut operations = Vec::new();
     for modifier in modifiers {
@@ -118,11 +132,26 @@ pub fn resolve(modifiers: &[Modifier], size: (u32, u32)) -> Result<Vec<Operation
                 vertical,
             }),
             Modifier::Rotate { angle } => {
-                let quarters = quarter_turns(angle)?;
-                if quarters != 0 {
-                    operations.push(Operation::Rotate { quarters });
-                    if quarters % 2 == 1 {
-                        size = (size.1, size.0);
+                // `0 - $angle` into `360 - $angle` of the editor.
+                let degrees = 360.0 + angle;
+                match plan_turn(degrees)? {
+                    Turn::Quarters(0) => {}
+                    Turn::Quarters(quarters) => {
+                        operations.push(Operation::Rotate { quarters });
+                        if quarters % 2 == 1 {
+                            size = (size.1, size.0);
+                        }
+                    }
+                    Turn::Free => {
+                        let turned = turned_size(size, degrees).ok_or(Error::Rotate)?;
+                        if !limits.allows_turned(turned, size) {
+                            return Err(Error::Rotate);
+                        }
+                        operations.push(Operation::Turn {
+                            degrees,
+                            size: turned,
+                        });
+                        size = turned;
                     }
                 }
             }

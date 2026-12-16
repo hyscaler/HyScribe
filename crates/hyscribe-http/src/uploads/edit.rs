@@ -30,6 +30,11 @@ fn refused_by(stopped: Stopped) -> Refused {
             "Unable to edit this image.",
             500,
         ),
+        Stopped::Rotate => Refused::Error(
+            "rest_image_rotation_failed",
+            "Unable to rotate this image.",
+            500,
+        ),
         Stopped::Crop => {
             Refused::Error("rest_image_crop_failed", "Unable to crop this image.", 500)
         }

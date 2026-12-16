@@ -389,6 +389,57 @@ fn privacy_error(message: &str) -> String {
     )
 }
 
+/// The Policy Guide tab's frame: `privacy-policy-guide.php`'s markup, the
+/// suggested policy text of the one section core contributes filled in.
+const GUIDE: &str = include_str!("settings_more/privacy-guide.html");
+
+/// The suggested policy text, the one copy in the repository: the page draft
+/// `create-privacy-page` writes, in block markup, the same strings
+/// `WP_Privacy_Policy_Content::get_default_content()` builds.
+const POLICY: &str = include_str!("../../hyscribe-http/src/admin/saves/privacy-policy.html");
+
+/// `privacy-policy-guide.php`, the Privacy screen's Policy Guide tab, as PHP
+/// prints it with no plugin active: core's suggestions in the only section.
+pub fn privacy_policy_guide(site: &dyn SettingsSite, request: &Request) -> Answer {
+    // `get_default_content( false, false )`: the draft's strings without the
+    // block markup, the site address filled in, concatenated as PHP does.
+    let home = url(&option(site, "home"));
+    let policy = POLICY
+        .lines()
+        .filter(|line| !line.starts_with("<!--"))
+        .collect::<Vec<&str>>()
+        .join("")
+        .replace("%s", &home);
+    let admin_url = |path: &str| url(&BarSite::admin_url(site, path));
+    let content = fill(
+        GUIDE,
+        &[
+            ("settings_url", admin_url("options-privacy.php")),
+            (
+                "guide_url",
+                admin_url("options-privacy.php?tab=policyguide"),
+            ),
+            ("policy_text", policy),
+        ],
+    );
+    let form = Form {
+        file: "options-privacy.php",
+        title: "Privacy Policy Guide",
+        // The screen asks for no help tab, and its sidebar stays empty.
+        help: &[],
+        sidebar: Some(""),
+        scripts: &["privacy-tools"],
+        content: &content,
+        ..Form::default()
+    };
+    // The `admin_body_class` filter's class comes before the screen's own.
+    replaced(
+        settings_page(site, &form, request),
+        "no-js options-privacy-php ",
+        "no-js privacy-settings  options-privacy-php ",
+    )
+}
+
 /// `options-privacy.php`.
 pub fn privacy(site: &dyn SettingsSite, request: &Request) -> Answer {
     let id = Value::String(option(site, "wp_page_for_privacy_policy").into_bytes()).to_int();

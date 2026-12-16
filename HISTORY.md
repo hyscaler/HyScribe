@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: The Privacy screen's Policy Guide tab answers
+
+- `options-privacy?tab=policyguide` no longer answers 501: hs-admin serves PHP's `privacy-policy-guide.php` with it, the tabs with Policy Guide active, the guide text and core's suggested policy text in the copy box, the same refusal as the Settings tab for a user who may not manage the privacy options
+- The suggested text stays one copy: the tab derives `get_default_content( false, false )` from the block markup the `create-privacy-page` action writes
+
 ## 2026-12-16: An upload on Add New Media ends with its link
 
 - The uploader's follow up request for the finished item (`async-upload.php` with `attachment_id` and `fetch=3`) is answered as PHP answers it: the thumbnail or the type's icon, the title and file name, and the Edit and Copy URL links, for every kind of attachment and for a user who may not edit it. Before, it answered 501 and the item stayed on "Crunching"

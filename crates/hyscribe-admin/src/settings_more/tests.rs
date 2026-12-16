@@ -129,3 +129,65 @@ fn media_settings_say_where_a_bucket_keeps_the_uploads() {
     let proxy_row = row("HyScribe serves them.");
     assert_eq!(proxy.replace(&proxy_row, ""), plain);
 }
+
+/// The Policy Guide tab, whose main parts are as PHP 7.2 prints the screen
+/// for an administrator with no plugin active: the headings in order, the
+/// two accordions with their one section each, and the suggested text.
+#[test]
+fn the_guide_is_php_s() {
+    let path = "/hs-admin/options-privacy";
+    let canonical = format!("{SITE}{path}?tab=policyguide");
+    let asked = request(&canonical, path, &BROWSER);
+    let Answer::Page(page) = privacy_policy_guide(&Role("administrator"), &asked) else {
+        panic!("the guide renders for an administrator");
+    };
+    assert!(page.contains("no-js privacy-settings  options-privacy-php"));
+    assert!(page.contains("privacy-tools"));
+    // The tabs, the other one active.
+    assert!(page.contains(&format!(
+        "<a href=\"{SITE}/hs-admin/options-privacy?tab=policyguide\" class=\"privacy-settings-tab active\" aria-current=\"true\">\n\t\t\tPolicy Guide"
+    )));
+    // The headings in order, as the screen prints them.
+    let mut last = 0;
+    for heading in [
+        "<h1>\n\t\t\tPrivacy",
+        "<h2>Privacy Policy Guide</h2>",
+        "<h3 class=\"section-title\">Introduction</h3>",
+        "<h3 class=\"section-title\">Policies</h3>",
+    ] {
+        let at = page.find(heading).unwrap_or_else(|| panic!("missing {heading}"));
+        assert!(at > last, "{heading} is out of order");
+        last = at;
+    }
+    // The Introduction accordion holds the guide text, the Policies one the
+    // core's section, hidden until clicked.
+    assert_eq!(page.matches("privacy-settings-accordion-heading").count(), 2);
+    assert_eq!(page.matches("privacy-settings-accordion-panel").count(), 2);
+    assert!(page.contains("aria-controls=\"privacy-settings-accordion-block-privacy-policy-guide\""));
+    assert!(page.contains("<div class=\"privacy-settings-accordion wp-privacy-policy-guide\">"));
+    assert_eq!(page.matches("privacy-text-copy-content").count(), 1);
+    assert!(page.contains("<span class=\"title\">WordPress</span>"));
+    assert!(page.contains("Copy suggested policy text from WordPress."));
+    // The suggested text: the page draft's strings without the block markup,
+    // the site address filled in, and the guide text's summaries.
+    assert!(!page.contains("<!-- wp:"));
+    assert!(!page.contains("<!-- /wp:"));
+    assert!(!page.contains("%policy_text%"));
+    assert!(page.contains("<p><strong class=\"privacy-policy-tutorial\">Suggested text: </strong>Our website address is: http://127.0.0.1:8081.</p>"));
+    assert!(page.contains("detection service.</p>\t\t\t\t</div>"));
+    assert!(page.contains("<div class=\"wp-suggested-text\"><h2 class=\"wp-block-heading\">Who we are</h2><p class=\"privacy-policy-tutorial\">In this section you should note your site URL"));
+    assert!(page.contains("<h2 class=\"wp-block-heading\">Embedded content from other websites</h2>"));
+}
+
+/// The tab refuses a user who may not manage the privacy options, as the
+/// Settings tab of the same screen does.
+#[test]
+fn the_guide_refuses_a_user_without_privacy_options() {
+    let path = "/hs-admin/options-privacy";
+    let canonical = format!("{SITE}{path}?tab=policyguide");
+    let asked = request(&canonical, path, &BROWSER);
+    assert!(matches!(
+        privacy_policy_guide(&Role("subscriber"), &asked),
+        Answer::Denied(_)
+    ));
+}

@@ -2562,6 +2562,16 @@ fn generator_names() -> [(&'static str, String); 7] {
     ]
 }
 
+/// A sitemap index without its users sitemap, as the goldens keep PHP's.
+fn without_users_sitemap(index: String) -> String {
+    [
+        "<sitemap><loc>http://127.0.0.1:8081/?sitemap=users&amp;paged=1</loc></sitemap>",
+        "<sitemap><loc>http://127.0.0.1:8081/wp-sitemap-users-1.xml</loc></sitemap>",
+    ]
+    .iter()
+    .fold(index, |index, users| index.replace(users, ""))
+}
+
 /// PHP's page, feed or sitemap as HyScribe sends it: HyScribe as the
 /// generator and in the footer credit, and without the RSD tag.
 #[allow(clippy::string_slice)]
@@ -2571,12 +2581,7 @@ pub(crate) fn as_hyscribe(mut php: String) -> String {
         php.replace_range(start..end, "");
     }
     // No users sitemap: author archives are off (docs/SECURITY_MODEL.md).
-    for users in [
-        "<sitemap><loc>http://127.0.0.1:8081/?sitemap=users&amp;paged=1</loc></sitemap>",
-        "<sitemap><loc>http://127.0.0.1:8081/wp-sitemap-users-1.xml</loc></sitemap>",
-    ] {
-        php = php.replace(users, "");
-    }
+    php = without_users_sitemap(php);
     for (wordpress, hyscribe) in generator_names() {
         php = php.replace(wordpress, &hyscribe);
     }
@@ -3519,8 +3524,11 @@ async fn pretty_pages_match_php() {
             redirects.push(format!("{} {path} {}/{location}", fields[0], fields[3]));
             continue;
         }
-        // Ours with WordPress's names, as the golden script hashed PHP's page.
-        let ours = as_wordpress(reply.body.clone());
+        // Ours with WordPress's names, as the golden script hashed PHP's page,
+        // which holds a users sitemap too while author archives are on.
+        let named = as_wordpress(reply.body.clone());
+        let ours = without_users_sitemap(named.clone());
+        assert_eq!(named != ours, named.contains("<sitemapindex"), "{path}");
         let same = if embed {
             body == php
         } else if fields[4].is_empty() {

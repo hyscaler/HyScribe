@@ -452,7 +452,6 @@ async fn media_edit_matches_php() {
             ),
         };
         let visitor = case == "visitor";
-        let before = super::uploads::files(uploads.path());
         let edit = request(
             &format!("/wp/v2/media/{target}/edit"),
             (!visitor).then_some(admin),

@@ -232,7 +232,7 @@ fn hs_paths(php: &str) -> String {
 }
 
 /// The files under `dir`, by their path within it, sorted.
-pub(super) fn files(dir: &Path) -> Vec<String> {
+fn files(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {

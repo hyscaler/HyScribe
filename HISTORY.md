@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: A disabled theme falls back like a refused one
+
+- A theme that is active but whose folder is gone, or that is not approved, now says so in the log: one line names the theme and the reason, said once while the reason stays the same and not on every request
+- A theme disabled after three faults within ten minutes (ADR 0022) no longer answers 500 on every request: from the one after the third fault the site is served with Twenty Twenty-Five, exactly as for a theme refused when it loads, with one log line naming the theme and saying that activating it on the Themes screen enables it again, which is what the screen does: activation deletes `faults.txt` and approves the theme
+- The error page of the faulting request stands as it is, the third fault's with it; a single fault never falls back. The admin counts a theme the default one serves, disabled among the reasons, so its screens name the theme served, and the page cache needs no change: error pages were never kept, and activating a theme writes the options that purge the cache
+
 ## 2026-12-16: Posts of X are embedded again
 
 - `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)

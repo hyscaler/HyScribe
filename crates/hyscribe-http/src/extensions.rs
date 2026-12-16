@@ -1601,6 +1601,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
         let active = hyscribe_ext::Active {
             stylesheet: &stylesheet,
             template: &template,
+            built_in: stylesheet == site.theme.slug(),
         };
         let (request, reports) = runtime.request(&files(&listed), Some(active), Arc::new(live));
         log(&reports, &mut std::io::stderr());

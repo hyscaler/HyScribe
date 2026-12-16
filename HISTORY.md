@@ -14,6 +14,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Logging in on a site whose keys and salts are missing answered a bare 500 with nothing in the log; the service now prints one line at its start naming the keys and salts that `wp_salt()` can find in neither `.env` nor the site's options, and saying that nobody can log in until they are set in `.env`
 - A login refused for want of a salt prints the same reason to the log once, on the first try and not on every one
 - The line names the keys and salts and never prints a value of any of them; `SECRET_KEY` and `SECRET_SALT` stand in for the keys and the `auth` salt as they do for `wp_salt()`, and a stored option answers for the name it holds
+## 2026-12-16: A picture that gets no sizes is said in the log
+
+- A photo over `IMAGE_MAX_MEMORY` (about 26 megapixels at the default 1G, since a job counts 36 working bytes a pixel on top of the source's depth) is kept with no sizes as PHP keeps it, but left no sign; the upload now prints one line naming the picture's size, the limit that stopped it with the value in use and, for the memory, the value that would have been enough, rounded up to a megabyte, never the file name
+- `codec::Error::TooLarge` carries a `Refusal` with the width, height and the limit, so the line is worded once in `hyscribe-image` where its tests cover it, and printed once per upload by `Uploads::generate`, the only place that knows both the refusal and the limits in use
+- `docs/operators/configuration.md` gives the real limit in megapixels next to `IMAGE_MAX_MEMORY`
 
 ## 2026-12-16: Posts of X are embedded again
 

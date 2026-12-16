@@ -49,6 +49,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The Dashboard's Events and News widget stops sitting on "Loading": its two admin Ajax requests are answered instead of 501, each after the checks PHP makes in the same order (`dashboard-widgets` after the login alone, `get-community-events` after `check_ajax_referer( 'community_events' )`)
 - HyScribe makes no outbound request for either, so the feed loader prints what PHP prints for both feeds with `WP_HTTP_BLOCK_EXTERNAL` on, and the events answer the error PHP sends then
 - Nothing is stored; PHP would cache the widget's markup in the `dash_v2_` transient for twelve hours
+## 2026-12-16: The edit context suffixes a numeric sample slug
+
+- A post's `generated_slug` in the edit context is the number's saved suffix when the title makes a number the permalink structure would read as a year, month or day: PHP answers `1169-2` for the saved post of that name, HyScribe answered the bare `1169` because `get_sample_permalink()`'s slug never went through `wp_unique_post_slug()`'s date archive check
+- The check moved from `hyscribe-write`'s save path to `hyscribe_render::permalinks::conflicts_with_date_archive`, one rule for the save and the read; the save path is unchanged
 
 ## 2026-12-16: Leaving the editor drops the post lock
 

@@ -75,7 +75,14 @@ fn turns_only_quarter_angles() {
     assert_eq!(image.rotate_cw(270.0), Ok(image.rotate(3)));
     assert_eq!(image.rotate_cw(-90.0), Ok(image.rotate(3)));
     // Any other angle, or no angle at all, is refused.
-    for angle in [45.0, 90.5, -45.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for angle in [
+        45.0,
+        90.5,
+        -45.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
         assert_eq!(image.rotate_cw(angle), Err(Error::OutOfBounds), "{angle}");
     }
 }

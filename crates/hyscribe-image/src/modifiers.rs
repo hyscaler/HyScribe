@@ -68,10 +68,18 @@ fn side(size: u32, percent: f64) -> Result<i64, Error> {
     }
 }
 
-/// Whether `from` for `span` pixels is a rectangle `cropImage()` takes:
-/// starting at a real pixel, at least one wide, ending within `size`.
-fn within(from: i64, span: i64, size: u32) -> bool {
-    from >= 0 && span >= 1 && from + span <= i64::from(size)
+/// `cropImage()`'s rectangle at `from` for `span` pixels of `size`, the
+/// editor's trim: starting at a real pixel, and `None` for a start past
+/// the last one. What is asked for is kept while it fits; past the edge
+/// only what remains is, and a side of no pixels is all that remains
+/// from the start, which is what a crop of no size gives (`crop to
+/// nothing` of the edit goldens).
+fn trimmed(from: i64, span: i64, size: u32) -> Option<u32> {
+    if !(0..i64::from(size)).contains(&from) || span < 0 {
+        return None;
+    }
+    let rest = i64::from(size) - from;
+    Some(if span == 0 { rest } else { span.min(rest) } as u32)
 }
 
 /// `edit_media_item()`'s loop over `modifiers` for an image of `size`:
@@ -80,8 +88,8 @@ fn within(from: i64, span: i64, size: u32) -> bool {
 /// counter-clockwise editor turns a positive angle clockwise, an angle
 /// of none is no operation as PHP leaves it, and a crop whose size is
 /// the image's own changes nothing and is skipped, offsets and all. A
-/// crop outside the image and an angle that is not a quarter turn are
-/// errors.
+/// crop past the edge is trimmed to what remains; a start outside the
+/// image and an angle that is not a quarter turn are errors.
 pub fn resolve(modifiers: &[Modifier], size: (u32, u32)) -> Result<Vec<Operation>, Error> {
     let mut size = size;
     let mut operations = Vec::new();
@@ -108,17 +116,22 @@ pub fn resolve(modifiers: &[Modifier], size: (u32, u32)) -> Result<Vec<Operation
                 if width == i64::from(size.0) && height == i64::from(size.1) {
                     continue;
                 }
-                if !within(x, width, size.0) || !within(y, height, size.1) {
+                // A start before the first pixel, or a width of none that
+                // is not a side, is no crop, as `cropImage()` refuses it.
+                let (Some(width), Some(height)) =
+                    (trimmed(x, width, size.0), trimmed(y, height, size.1))
+                else {
                     return Err(Error::OutOfBounds);
-                }
-                // Within the size, so each fits back into a u32.
+                };
+                // Trimmed within the size, so the start fits into a u32.
+                let (x, y) = (x as u32, y as u32);
                 operations.push(Operation::Crop {
-                    x: x as u32,
-                    y: y as u32,
-                    width: width as u32,
-                    height: height as u32,
+                    x,
+                    y,
+                    width,
+                    height,
                 });
-                size = (width as u32, height as u32);
+                size = (width, height);
             }
         }
     }

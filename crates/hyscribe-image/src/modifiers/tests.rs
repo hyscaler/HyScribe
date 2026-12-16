@@ -32,7 +32,10 @@ fn turns_clockwise_as_the_route_means() {
         );
     }
     // An angle of none is no operation, as `0 !== $rotate` leaves it.
-    assert_eq!(resolve(&[Modifier::Rotate { angle: 0.0 }], size), Ok(vec![]));
+    assert_eq!(
+        resolve(&[Modifier::Rotate { angle: 0.0 }], size),
+        Ok(vec![])
+    );
     assert_eq!(
         resolve(&[Modifier::Rotate { angle: 360.0 }], size),
         Ok(vec![])
@@ -102,30 +105,68 @@ fn skips_the_crop_that_changes_nothing() {
 }
 
 #[test]
-fn refuses_crops_outside_the_image() {
+fn trims_crops_past_the_edge() {
     let size = (100, 50);
-    // Past the right edge, even when the width is the image's own and
-    // only the height is cut, and past the bottom one.
+    // The editor keeps only what remains of a crop past the right edge
+    // and past the bottom one, as PHP answered "crop past the edge".
     assert_eq!(
         resolve(&[crop(25.0, 0.0, 100.0, 50.0)], size),
-        Err(Error::OutOfBounds)
+        Ok(vec![Operation::Crop {
+            x: 25,
+            y: 0,
+            width: 75,
+            height: 25,
+        }])
     );
     assert_eq!(
         resolve(&[crop(0.0, 50.0, 100.0, 60.0)], size),
-        Err(Error::OutOfBounds)
+        Ok(vec![Operation::Crop {
+            x: 0,
+            y: 25,
+            width: 100,
+            height: 25,
+        }])
     );
+    // The goldens' picture, 640 by 480, cropped 80% in and 50% on, kept
+    // as 128 by 96: the trim leaves exactly what reaches the edge.
+    assert_eq!(
+        resolve(&[crop(80.0, 80.0, 50.0, 50.0)], (640, 480)),
+        Ok(vec![Operation::Crop {
+            x: 512,
+            y: 384,
+            width: 128,
+            height: 96,
+        }])
+    );
+    // A crop of no size keeps what lies from its start ("crop to
+    // nothing" of the goldens, 10% in on the same picture).
+    assert_eq!(
+        resolve(&[crop(10.0, 10.0, 0.0, 0.0)], (640, 480)),
+        Ok(vec![Operation::Crop {
+            x: 64,
+            y: 48,
+            width: 576,
+            height: 432,
+        }])
+    );
+}
+
+#[test]
+fn refuses_crops_outside_the_image() {
+    let size = (100, 50);
     // A start before the first pixel, PHP's round() of a negative half.
     assert_eq!(
         resolve(&[crop(-0.5, 0.0, 50.0, 50.0)], size),
         Err(Error::OutOfBounds)
     );
-    // A side of no pixels is not a crop.
+    // A start past the last pixel, and a width of no pixels that is not
+    // a side but a refusal of the whole.
     assert_eq!(
-        resolve(&[crop(0.0, 0.0, 0.0, 50.0)], size),
+        resolve(&[crop(100.0, 0.0, 50.0, 50.0)], size),
         Err(Error::OutOfBounds)
     );
     assert_eq!(
-        resolve(&[crop(0.0, 0.0, 50.0, 0.0)], size),
+        resolve(&[crop(0.0, 0.0, -10.0, 50.0)], size),
         Err(Error::OutOfBounds)
     );
     // Percentages PHP could never cast to an int.

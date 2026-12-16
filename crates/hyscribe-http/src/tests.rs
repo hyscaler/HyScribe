@@ -4653,6 +4653,89 @@ async fn author_pages_match_php() {
     assert_eq!(golden.lines().count(), 73);
 }
 
+/// The lines of an export file, with each run of terms of one name, as a
+/// category, tag or term block or as a post's `<category>` line, put in
+/// one fixed order. The server orders terms of equal names as it happens
+/// to: the same statement answers them in another order on another
+/// execution (tried on MariaDB 11.8 by running one statement repeatedly),
+/// and the goldens themselves order the same post's terms of one name in
+/// opposite ways in `all` and in `post`. Nothing else is left to chance.
+fn export_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let name_of = |line: &str| -> Option<String> {
+        let start = line.find("<![CDATA[")? + 9;
+        let tagged = line.contains("_name>") || line.starts_with("<category ");
+        let text = line.get(start..)?.split("]]>").next()?;
+        tagged.then(|| text.to_lowercase())
+    };
+    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    // Units: a block of a term, a `<category>` line or any other line; the
+    // tabs a run's first line starts with stay at its place.
+    let mut units: Vec<(Option<String>, Vec<Vec<u8>>)> = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = String::from_utf8_lossy(lines[index]).into_owned();
+        let open = line.trim_start_matches('\t');
+        let close = ["<wp:term>", "<wp:category>", "<wp:tag>"]
+            .contains(&open)
+            .then(|| open.replace('<', "</"));
+        match close {
+            Some(close) => {
+                let mut block = vec![lines[index].to_vec()];
+                let mut name = None;
+                while index + 1 < lines.len() {
+                    index += 1;
+                    let next = String::from_utf8_lossy(lines[index]).into_owned();
+                    name = name.or_else(|| name_of(next.trim_start_matches('\t')));
+                    block.push(lines[index].to_vec());
+                    if next.trim_start_matches('\t') == close {
+                        break;
+                    }
+                }
+                units.push((name, block));
+            }
+            None => {
+                let name = open
+                    .starts_with("<category ")
+                    .then(|| name_of(open))
+                    .flatten();
+                units.push((name, vec![lines[index].to_vec()]));
+            }
+        }
+        index += 1;
+    }
+    let strip = |line: &[u8]| -> Vec<u8> {
+        let tabs = line.iter().take_while(|b| **b == b'\t').count();
+        line.get(tabs..).unwrap_or_default().to_vec()
+    };
+    let tabs = |line: &[u8]| -> Vec<u8> { line.iter().take_while(|b| **b == b'\t').copied().collect() };
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut run: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
+    let mut run_name: Option<String> = None;
+    let flush = |run: &mut Vec<(Vec<u8>, Vec<Vec<u8>>)>, out: &mut Vec<Vec<u8>>| {
+        let prefixes: Vec<Vec<u8>> = run.iter().map(|(prefix, _)| prefix.clone()).collect();
+        run.sort_by(|a, b| a.1.cmp(&b.1));
+        for ((_, mut block), prefix) in run.drain(..).zip(prefixes) {
+            block[0].splice(0..0, prefix);
+            out.extend(block);
+        }
+    };
+    for (name, mut block) in units {
+        if name.is_none() || name != run_name {
+            flush(&mut run, &mut out);
+            run_name.clone_from(&name);
+        }
+        if name.is_none() {
+            out.extend(block);
+        } else {
+            let prefix = tabs(&block[0]);
+            block[0] = strip(&block[0]);
+            run.push((prefix, block));
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 /// `export()`'s bytes against the files PHP's `export_wp()` wrote, the
 /// channel's `<pubDate>` and the generator line masked on both sides.
 #[tokio::test(flavor = "multi_thread")]
@@ -4701,35 +4784,36 @@ async fn export_matches_php() {
             "ttd-page" => include_bytes!("../tests/golden/export/ttd-page.xml"),
             _ => unreachable!(),
         };
-        let mask = |bytes: &[u8]| -> Vec<String> {
-            String::from_utf8_lossy(bytes)
-                .lines()
+        let mask = |bytes: &[u8]| -> Vec<Vec<u8>> {
+            let lines = export_lines(bytes);
+            lines
+                .into_iter()
                 .map(|line| {
-                    if line.starts_with("\t<pubDate>")
-                        || line.contains("<!-- generator=")
-                        || line.ends_with("</generator>")
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    if text.starts_with("\t<pubDate>")
+                        || text.contains("<!-- generator=")
+                        || text.ends_with("</generator>")
                     {
-                        "<masked>".to_string()
+                        b"<masked>".to_vec()
                     } else {
-                        line.to_string()
+                        line
                     }
                 })
                 .collect()
         };
         let (ours, theirs) = (mask(&ours), mask(golden));
-        let cut = |s: &str| -> String { s.chars().take(300).collect() };
-        for (line, (o, t)) in ours.iter().zip(theirs.iter()).enumerate() {
-            if o != t {
-                failures.push(format!(
-                    "{name} line {}:\n ours: {}\n  php: {}",
-                    line + 1,
-                    cut(o),
-                    cut(t)
-                ));
-                break;
-            }
-        }
-        if ours.len() != theirs.len() {
+        let cut = |line: &[u8]| -> String {
+            String::from_utf8_lossy(line).chars().take(300).collect()
+        };
+        let first = ours.iter().zip(theirs.iter()).position(|(o, t)| o != t);
+        if let Some(line) = first {
+            failures.push(format!(
+                "{name} line {}:\n ours: {}\n  php: {}",
+                line + 1,
+                cut(&ours[line]),
+                cut(&theirs[line])
+            ));
+        } else if ours.len() != theirs.len() {
             failures.push(format!(
                 "{name}: {} lines against PHP's {}",
                 ours.len(),
@@ -4766,20 +4850,25 @@ async fn export_filters() {
             .count()
         }
     };
-    let types = ["post", "page", "attachment", "nav_menu_item", "wp_block"];
-    let one = items(export_args("all", None, Some(1), None, None, None)).await;
+    let every = items(export_args("all", None, None, None, None, None)).await;
     assert_eq!(
-        one,
-        site.db
-            .export_ids(&types, None, Some(1), None, None, None)
-            .await
-            .unwrap()
-            .len(),
-        "the author's items are the posts he wrote"
+        items(export_args("all", None, Some(1), None, None, None)).await,
+        every,
+        "`all` takes no author, as PHP reads the argument for posts, pages and attachments only"
     );
-    assert!(one > 0, "the fixture's author wrote posts");
+    let one = items(export_args("post", None, Some(1), None, None, None)).await;
+    let wrote = site
+        .db
+        .export_ids(&["post"], None, Some(1), None, None, None)
+        .await
+        .unwrap()
+        .len();
+    assert!(
+        one >= wrote && wrote > 0,
+        "the author's posts and the attachments of them: {one} of {wrote}"
+    );
     assert_eq!(
-        items(export_args("all", None, Some(987_654), None, None, None)).await,
+        items(export_args("post", None, Some(987_654), None, None, None)).await,
         0,
         "an unknown author exports nothing"
     );
@@ -4800,7 +4889,7 @@ async fn export_filters() {
                 None,
                 None,
                 Some("2009-01-01"),
-                Some("2009-12"),
+                Some("2010-01-01"),
                 None
             )
             .await
@@ -4828,7 +4917,7 @@ async fn export_filters() {
         "post",
         None,
         None,
-        Some("uncategorized"),
+        Some(1),
         None,
         None,
     ))
@@ -4844,7 +4933,7 @@ fn export_args(
     content: &'static str,
     status: Option<&'static str>,
     author: Option<u64>,
-    category: Option<&'static str>,
+    category: Option<u64>,
     start_date: Option<&'static str>,
     end_date: Option<&'static str>,
 ) -> crate::admin::export::Args<'static> {

@@ -1740,6 +1740,76 @@ fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> O
     Some(Answer::from_page(page))
 }
 
+/// `export.php`'s download: the WXR file `export_wp()` writes for the
+/// screen's `content` and filters, with the headers it sends. `None` when
+/// the query has no `download`, or holds a list where PHP reads a text,
+/// which the screen's other arguments answer as before. Only a user who may
+/// `export` gets it; it writes nothing.
+fn export_download(admin: &Admin, query: &str) -> Option<Response> {
+    let pairs = query_strings(query)?;
+    let get = |name: &str| {
+        pairs
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    get("download")?;
+    if !admin.can("export") {
+        return Some(denied(
+            admin,
+            "Sorry, you are not allowed to export the content of this site.",
+        ));
+    }
+    // `(int) $_GET[...]`: a negative author is one no post has.
+    let id = |name: &str| match Value::String(get(name).unwrap_or_default().into()).to_int() {
+        0 => None,
+        n => Some(u64::try_from(n).ok()),
+    };
+    let author = |name: &str| id(name).map(|id| id.unwrap_or(u64::MAX));
+    let args = match get("content") {
+        None | Some("all") => export::Args::of("all"),
+        Some("posts") => export::Args {
+            category: id("cat").flatten(),
+            author: author("post_author"),
+            start_date: get("post_start_date"),
+            end_date: get("post_end_date"),
+            status: get("post_status"),
+            ..export::Args::of("post")
+        },
+        Some("pages") => export::Args {
+            author: author("page_author"),
+            start_date: get("page_start_date"),
+            end_date: get("page_end_date"),
+            status: get("page_status"),
+            ..export::Args::of("page")
+        },
+        Some("attachment") => export::Args {
+            start_date: get("attachment_start_date"),
+            end_date: get("attachment_end_date"),
+            ..export::Args::of("attachment")
+        },
+        Some(other) => export::Args::of(other),
+    };
+    let handle = Handle::current();
+    let body = export::export(admin.site, &handle, &args);
+    let charset = String::from_utf8_lossy(&admin.reads.reads.option("blog_charset").unwrap_or_default())
+        .into_owned();
+    let mut headers = nocache();
+    headers.push((
+        header::HeaderName::from_static("content-description"),
+        "File Transfer".to_string(),
+    ));
+    headers.push((
+        header::CONTENT_DISPOSITION,
+        format!(
+            "attachment; filename={}",
+            export::file_name(admin.site, &handle, admin.reads.now)
+        ),
+    ));
+    headers.push((header::CONTENT_TYPE, format!("text/xml; charset={charset}")));
+    Some(response(StatusCode::OK, headers, body))
+}
+
 /// The pairs of a query string, as `parse_str()` reads them.
 fn query_pairs(query: &str) -> Vec<(hyscribe_phpser::Key, Value)> {
     parse_str(query.as_bytes())
@@ -1890,6 +1960,12 @@ fn screen(
         // Their arguments and actions are not ported, but the Themes
         // screen's notices.
         "/hs-admin/themes" | "/hs-admin/import" | "/hs-admin/export" => {
+            if let Some(download) = (path == "/hs-admin/export")
+                .then(|| export_download(admin, query))
+                .flatten()
+            {
+                return Some(download);
+            }
             let notice = (path == "/hs-admin/themes")
                 .then(|| themes_notice(query))
                 .flatten();

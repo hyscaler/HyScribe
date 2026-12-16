@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `export_wp()`: the posts PHP's SELECT answers, its terms in its own
+//! order and its authors in first-occurrence order, read on a blocking
+//! thread the way the admin's other screens read, and the file's name.
 
-//! `export_wp()`'s `Export` of this page: the posts PHP's SELECT answers,
-//! its terms in its own order and its authors in first-occurrence order,
-//! read on a blocking thread the way the admin's other screens read.
+use std::collections::HashSet;
 
 use hyscribe_render::export::{self, Export};
 use tokio::runtime::Handle;
@@ -19,29 +19,140 @@ pub(crate) struct Args<'a> {
     /// `status`, a post's status; taken off for other content than the
     /// posts' and pages', as PHP does.
     pub status: Option<&'a str>,
-    /// `author`, a user id.
+    /// `author`, a user id; only posts, pages and attachments are
+    /// filtered by it.
     pub author: Option<u64>,
-    /// `category`, a category's slug; only posts are filtered by it.
-    pub category: Option<&'a str>,
+    /// `category`, a category's `term_id`; only posts are filtered by it,
+    /// and an id that is no category filters nothing.
+    pub category: Option<u64>,
     /// `start_date`: posts dated from that day on.
     pub start_date: Option<&'a str>,
-    /// `end_date`: posts dated before the day after the month it names.
+    /// `end_date`: posts dated before the day a month after the one it
+    /// names.
     pub end_date: Option<&'a str>,
 }
 
-/// The post types registered with `can_export`, which is all of core's
-/// own but revisions, templates and global styles.
-const EXPORTABLE: &[&str] = &["post", "page", "attachment", "nav_menu_item", "wp_block"];
+impl<'a> Args<'a> {
+    /// The arguments for `content` and no filter.
+    pub(crate) fn of(content: &'a str) -> Args<'a> {
+        Args {
+            content,
+            status: None,
+            author: None,
+            category: None,
+            start_date: None,
+            end_date: None,
+        }
+    }
+}
 
-/// The posts' terms' taxonomies, `get_object_taxonomies()`'s list.
-const POST_TAXONOMIES: &[&str] = &["category", "post_tag", "post_format"];
+/// The post types registered with `can_export` on, which is all of
+/// core's own but the revisions, changesets, oEmbed caches and requests.
+const EXPORTABLE: &[&str] = &[
+    "post",
+    "page",
+    "attachment",
+    "nav_menu_item",
+    "custom_css",
+    "wp_block",
+    "wp_template",
+    "wp_template_part",
+    "wp_global_styles",
+    "wp_navigation",
+    "wp_font_family",
+    "wp_font_face",
+];
 
-/// A menu item's terms' taxonomy, the same function's list for that type.
-const MENU_TAXONOMIES: &[&str] = &["nav_menu"];
+/// The post types core registers with `can_export` off: they exist, but
+/// asking for one exports the posts instead.
+const NOT_EXPORTABLE: &[&str] = &["revision", "customize_changeset", "oembed_cache", "user_request"];
+
+/// `get_object_taxonomies( $post_type )` of core's post types.
+fn object_taxonomies(post_type: &str) -> &'static [&'static str] {
+    match post_type {
+        "post" => &["category", "post_tag", "post_format"],
+        "nav_menu_item" => &["nav_menu"],
+        "wp_block" => &["wp_pattern_category"],
+        "wp_template" | "wp_global_styles" => &["wp_theme"],
+        "wp_template_part" => &["wp_theme", "wp_template_part_area"],
+        _ => &[],
+    }
+}
+
+/// PHP's truthiness of a request's text: not empty and not `0`.
+fn truthy(value: &str) -> bool {
+    !matches!(value, "" | "0")
+}
+
+/// The days since 1970-01-01 of a civil date, a day past the month's end
+/// rolling into the next as `strtotime()` rolls it.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    era * 146_097 + days - 719_468
+}
+
+/// `strtotime()` of what the export form sends, `YYYY-MM` or `YYYY-MM-DD`,
+/// as a civil date; none for any other text, which PHP may read in other
+/// ways.
+fn civil(text: &str) -> Option<(i64, i64, i64)> {
+    let mut parts = text.trim().split('-');
+    let number = |part: Option<&str>, longest: usize| -> Option<i64> {
+        let part = part?;
+        (!part.is_empty() && part.len() <= longest && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let year = number(parts.next().filter(|part| part.len() == 4), 4)?;
+    let month = number(parts.next(), 2).filter(|month| (1..=12).contains(month))?;
+    let day = match parts.next() {
+        Some(part) => number(Some(part), 2).filter(|day| (1..=31).contains(day))?,
+        None => 1,
+    };
+    parts.next().is_none().then_some((year, month, day))
+}
+
+/// `gmdate( 'Y-m-d', strtotime( $text ) )`, or with `months_on` the same of
+/// `strtotime( '+1 month', strtotime( $text ) )`; a text `strtotime()`
+/// does not read is `false` there, the epoch.
+fn day(text: &str, month_on: bool) -> String {
+    let days = match civil(text) {
+        Some((year, month, day)) if month_on => {
+            let (year, month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+            days_from_civil(year, month, day)
+        }
+        Some((year, month, day)) => days_from_civil(year, month, day),
+        None if month_on => days_from_civil(1970, 2, 1),
+        None => 0,
+    };
+    hyscribe_render::date::format_unix(
+        "Y-m-d",
+        days * 86_400,
+        hyscribe_render::date::Zone::Utc,
+    )
+}
+
+/// The download's name, `sanitize_key( get_bloginfo( 'name' ) )` and a dot,
+/// `WordPress.`, today's date and `.xml`; the key keeps only lower case
+/// letters, digits, dashes and underscores, so the name is safe in a header.
+pub(crate) fn file_name(site: &Site, handle: &Handle, now: i64) -> String {
+    let reads = Reads::new(site, handle.clone());
+    let name = reads.wait(site.db.option("blogname")).unwrap_or_default();
+    let mut key = hyscribe_kses::sanitize_key(&name);
+    if !key.is_empty() {
+        key.push('.');
+    }
+    let date = hyscribe_render::date::format_unix("Y-m-d", now, hyscribe_render::date::Zone::Utc);
+    format!("{key}WordPress.{date}.xml")
+}
 
 /// The whole file's bytes as `export_wp()` would echo them, with the
 /// site's name, description, language and charset, its clock as the
-/// export's moment.
+/// export's moment. The posts are read twenty at a time and each one's
+/// item is appended as soon as it is made, so only the file is held.
 pub(crate) fn export(site: &Site, handle: &Handle, args: &Args) -> Vec<u8> {
     let reads = Reads::new(site, handle.clone());
     let option = |name: &str| {
@@ -59,60 +170,69 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args) -> Vec<u8> {
     if site_out.language.is_empty() {
         site_out.language = b"en-US".to_vec();
     }
-    let status = match args.content {
-        "post" | "page" => args.status,
-        _ => None,
+    // A post type that exists but cannot be exported is exported as the
+    // posts; one that does not exist exports every type, and keeps its
+    // name where the arguments are read below.
+    let content = if NOT_EXPORTABLE.contains(&args.content) {
+        "post"
+    } else {
+        args.content
     };
-    let category = match args.content {
-        "post" => args.category,
-        _ => None,
+    let types: Vec<&str> = match content {
+        content if content != "all" && EXPORTABLE.contains(&content) => vec![content],
+        _ => EXPORTABLE.to_vec(),
     };
-    let dates = match args.content {
-        "post" | "page" | "attachment" => (args.start_date, args.end_date),
-        _ => (None, None),
+    let status = args
+        .status
+        .filter(|status| truthy(status) && matches!(content, "post" | "page"));
+    let filtered = matches!(content, "post" | "page" | "attachment");
+    let author = args.author.filter(|author| *author != 0 && filtered);
+    let start = args
+        .start_date
+        .filter(|date| truthy(date) && filtered)
+        .map(|date| day(date, false));
+    let end = args
+        .end_date
+        .filter(|date| truthy(date) && filtered)
+        .map(|date| day(date, true));
+    let category = match args.category.filter(|id| *id != 0 && content == "post") {
+        Some(id) => reads.wait(site.db.term(id, "category")),
+        None => None,
     };
-    let category_id = category.and_then(|name| {
-        reads
-            .wait(site.db.export_terms(&["category"]))
-            .into_iter()
-            .find(|(_, term)| term.slug == name.as_bytes() || term.id.to_string() == name)
-            .map(|(_, term)| term.id)
-    });
-    let one = [args.content];
     let ids = reads.wait(site.db.export_ids(
-        if args.content == "all" { EXPORTABLE } else { &one },
+        &types,
         status,
-        args.author,
-        dates.0,
-        dates.1,
-        category_id,
+        author,
+        start.as_deref(),
+        end.as_deref(),
+        category.as_ref().map(|term| term.id),
     ));
-    let ids = if matches!(args.content, "post" | "page") {
+    let ids = if matches!(content, "all" | "attachment") {
+        ids
+    } else {
         let mut extra = Vec::new();
         for batch in ids.chunks(20) {
             extra.extend(reads.wait(site.db.export_attachment_ids(batch)));
             extra.extend(reads.wait(site.db.export_thumbnail_ids(batch)));
         }
-        let mut seen: Vec<u64> = ids.clone();
-        seen.extend(extra);
-        let mut kept = Vec::new();
-        for id in seen {
-            if !kept.contains(&id) {
-                kept.push(id);
-            }
-        }
-        kept
-    } else {
-        ids
+        let mut seen = HashSet::new();
+        ids.into_iter()
+            .chain(extra)
+            .filter(|id| seen.insert(*id))
+            .collect()
     };
     let mut authors: Vec<export::Author> = Vec::new();
-    let mut seen_authors: Vec<u64> = Vec::new();
-    for batch in ids.chunks(20) {
+    let mut seen_authors: HashSet<u64> = HashSet::new();
+    let batches: Vec<&[u64]> = if ids.is_empty() {
+        vec![<&[u64]>::default()]
+    } else {
+        ids.chunks(20).collect()
+    };
+    for batch in batches {
         for author in reads.wait(site.db.export_authors(batch)) {
-            if seen_authors.contains(&author) {
+            if !seen_authors.insert(author) {
                 continue;
             }
-            seen_authors.push(author);
             if let Some(user) = reads.wait(site.db.user(author)) {
                 authors.push(export::Author {
                     id: user.id,
@@ -129,31 +249,22 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args) -> Vec<u8> {
     let mut categories = Vec::new();
     let mut tags = Vec::new();
     let mut menus = Vec::new();
-    if args.content == "all" {
-        for (taxonomy, term) in reads.wait(site.db.export_terms(&[])) {
-            terms_out.push(term_block(&reads, &site.db, taxonomy, term));
-        }
-        for (taxonomy, term) in reads.wait(site.db.export_terms(&["category"])) {
-            categories.push(term_block(&reads, &site.db, taxonomy, term));
-        }
-        for (taxonomy, term) in reads.wait(site.db.export_terms(&["post_tag"])) {
-            tags.push(term_block(&reads, &site.db, taxonomy, term));
-        }
-        for (taxonomy, term) in reads.wait(site.db.export_terms(&["nav_menu"])) {
-            menus.push(term_block(&reads, &site.db, taxonomy, term));
-        }
-        rotate(&mut categories);
-        rotate(&mut tags);
-        rotate(&mut terms_out);
-        rotate(&mut menus);
-    } else if let Some(id) = category_id {
-        if let Some((taxonomy, term)) = reads
-            .wait(site.db.export_terms(&["category"]))
-            .into_iter()
-            .find(|(_, term)| term.id == id)
-        {
-            categories.push(term_block(&reads, &site.db, taxonomy, term));
-        }
+    if let Some(term) = category {
+        categories.push(term_block(&reads, &site.db, "category".into(), term, true));
+    } else if content == "all" {
+        let of = |taxonomies: &[&str], meta: bool| -> Vec<export::Term> {
+            reads
+                .wait(site.db.export_terms(taxonomies))
+                .into_iter()
+                .map(|(taxonomy, term)| term_block(&reads, &site.db, taxonomy, term, meta))
+                .collect()
+        };
+        categories = of(&["category"], true);
+        tags = of(&["post_tag"], true);
+        terms_out = of(&[], true);
+        menus = of(&["nav_menu"], false);
+        parents_first(&mut categories);
+        parents_first(&mut terms_out);
     }
     let sticky = reads
         .wait(site.db.option("sticky_posts"))
@@ -166,30 +277,32 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args) -> Vec<u8> {
                 .map(|(_, id)| id.to_int().unsigned_abs())
                 .collect()
         });
-    let mut posts = Vec::new();
-    for batch in ids.chunks(20) {
-        for post in reads.wait(site.db.export_posts(batch)) {
-            posts.push(post_item(&reads, site, post, &sticky));
-        }
-    }
-    let export = Export {
+    let start = Export {
         site: site_out,
         authors,
         categories,
         tags,
         terms: terms_out,
         nav_menus: menus,
-        posts,
+        posts: Vec::new(),
     };
-    export::wxr(&export)
+    let mut out = export::wxr_start(&start);
+    for batch in ids.chunks(20) {
+        for post in reads.wait(site.db.export_posts(batch)) {
+            export::wxr_item(&mut out, &post_item(&reads, site, post, &sticky));
+        }
+    }
+    out.extend_from_slice(export::wxr_end());
+    out
 }
 
-/// A term's block with its meta.
+/// A term's block, with its meta when `meta` asks for it.
 fn term_block(
     reads: &Reads<'_>,
     db: &hyscribe_db::Db,
     taxonomy: String,
     term: hyscribe_model::Term,
+    meta: bool,
 ) -> export::Term {
     export::Term {
         id: term.id,
@@ -198,36 +311,41 @@ fn term_block(
         name: term.name,
         description: term.description,
         parent: term.parent,
-        meta: reads
-            .wait(db.term_meta(term.id))
-            .into_iter()
-            .map(|(key, value)| export::Meta { key, value })
-            .collect(),
+        meta: if meta {
+            reads
+                .wait(db.term_meta(term.id))
+                .into_iter()
+                .map(|(key, value)| export::Meta { key, value })
+                .collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
-/// PHP's rotation: no term before its parent, the rest in the order
-/// first given.
-fn rotate(terms: &mut Vec<export::Term>) {
+/// PHP's loop over the terms: each one waits at the back of the queue
+/// until its parent is in the list, so no child comes before its parent
+/// and the rest keep the order first given. PHP loops forever on a parent
+/// that is not there; the terms left when a full round adds none are
+/// appended as they stand.
+fn parents_first(terms: &mut Vec<export::Term>) {
     let mut queue: std::collections::VecDeque<export::Term> =
         std::mem::take(terms).into_iter().collect();
-    let mut kept = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
     let mut waiting = 0;
     while let Some(term) = queue.pop_front() {
-        if term.parent == 0 || kept.iter().any(|kept: &export::Term| kept.id == term.parent) {
-            kept.push(term);
+        if term.parent == 0 || seen.contains(&term.parent) {
+            seen.insert(term.id);
+            terms.push(term);
             waiting = 0;
+        } else if waiting > queue.len() {
+            terms.push(term);
+            terms.extend(queue.drain(..));
         } else {
             waiting += 1;
-            if waiting == queue.len() + 1 {
-                kept.extend(queue.drain(..));
-                kept.push(term);
-                break;
-            }
             queue.push_back(term);
         }
     }
-    *terms = kept;
 }
 
 /// One post's `<item>`, with its meta, terms and comments.
@@ -241,41 +359,16 @@ fn post_item(
     let author = reads
         .wait(site.db.user(post.author))
         .map_or_else(Vec::new, |user| user.login);
-    let taxonomies: &[&str] = match post.post_type.as_str() {
-        "post" => POST_TAXONOMIES,
-        "nav_menu_item" => MENU_TAXONOMIES,
-        _ => &[],
-    };
-    let terms = if taxonomies.is_empty() {
-        Vec::new()
-    } else {
-        reads
-            .wait(site.db.objects_terms(&[post.id]))
-            .into_iter()
-            .filter(|(_, taxonomy, _)| taxonomies.contains(&taxonomy.as_str()))
-            .map(|(_, taxonomy, term)| (taxonomy.into_bytes(), term.id, term.slug, term.name))
-            .collect::<Vec<_>>()
-    };
-    // A name two terms of a post share, whatever their case and whether
-    // in the same taxonomy or not, comes out with the later term of the
-    // taxonomy whose name is last first, as far as PHP's own unstable
-    // sort of its query's ties is predictable. Terms of unlike names
-    // keep the order the query gave them.
-    let terms: Vec<(Vec<u8>, u64, Vec<u8>, Vec<u8>)> = terms
-        .chunk_by(|a, b| a.3.eq_ignore_ascii_case(&b.3))
-        .map(|run| {
-            let mut run = run.to_vec();
-            run.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-            run
-        })
-        .flatten()
-        .collect();
-    let terms = terms
+    let terms = reads
+        .wait(
+            site.db
+                .export_post_terms(post.id, object_taxonomies(&post.post_type)),
+        )
         .into_iter()
-        .map(|(taxonomy, _, slug, name)| export::PostTerm {
-            taxonomy,
-            slug,
-            name,
+        .map(|(taxonomy, term)| export::PostTerm {
+            taxonomy: taxonomy.into_bytes(),
+            slug: term.slug,
+            name: term.name,
         })
         .collect();
     let comments = reads
@@ -313,7 +406,7 @@ fn post_item(
     export::Post {
         id: post.id,
         parent: post.parent,
-        menu_order: u64::try_from(post.menu_order).unwrap_or_default(),
+        menu_order: post.menu_order,
         title: post.title,
         content: post.content,
         excerpt: post.excerpt,
@@ -350,4 +443,68 @@ fn utc_now() -> String {
         crate::now(),
         hyscribe_render::date::Zone::Utc,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `gmdate( 'Y-m-d', strtotime( ... ) )` of what the form sends, and a
+    /// month on from it for the end date.
+    #[test]
+    fn days_as_php_reads_them() {
+        assert_eq!(day("2020-05", false), "2020-05-01");
+        assert_eq!(day("2020-05", true), "2020-06-01");
+        assert_eq!(day("2020-12", true), "2021-01-01");
+        assert_eq!(day("2020-05-17", false), "2020-05-17");
+        assert_eq!(day(" 2020-5-7 ", false), "2020-05-07");
+        assert_eq!(day("2020-01-31", true), "2020-03-02", "a month on from the 31st rolls over");
+        assert_eq!(day("2021-01-31", true), "2021-03-03");
+        assert_eq!(day("2020-12-31", true), "2021-01-31");
+        for unread in ["", "junk", "2020", "20-05", "2020-13", "2020-00", "2020-05-32", "2020-05-1-1", "2020--5", "2020-05-0", "2020-123"] {
+            assert_eq!(day(unread, false), "1970-01-01", "{unread}");
+            assert_eq!(day(unread, true), "1970-02-01", "{unread}");
+        }
+    }
+
+    /// No term comes before its parent, and the rest keep their order;
+    /// a parent that is not in the list does not hold the loop.
+    #[test]
+    fn parents_come_first() {
+        let term = |id, parent| export::Term {
+            id,
+            parent,
+            ..Default::default()
+        };
+        let mut terms = vec![term(3, 2), term(2, 1), term(1, 0), term(4, 0)];
+        parents_first(&mut terms);
+        assert_eq!(terms.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 4, 2, 3]);
+        let mut orphans = vec![term(5, 99), term(6, 0), term(7, 98)];
+        parents_first(&mut orphans);
+        assert_eq!(orphans.iter().map(|t| t.id).collect::<Vec<_>>(), [6, 7, 5]);
+        let mut none = Vec::new();
+        parents_first(&mut none);
+        assert!(none.is_empty());
+    }
+
+    /// PHP's truthiness of a request's text.
+    #[test]
+    fn truthy_text() {
+        assert!(!truthy(""));
+        assert!(!truthy("0"));
+        assert!(truthy("00"));
+        assert!(truthy("draft"));
+    }
+
+    /// Terms of two taxonomies come out under their own.
+    #[test]
+    fn taxonomies_of_core_types() {
+        assert_eq!(object_taxonomies("post"), ["category", "post_tag", "post_format"]);
+        assert_eq!(object_taxonomies("nav_menu_item"), ["nav_menu"]);
+        assert_eq!(object_taxonomies("wp_block"), ["wp_pattern_category"]);
+        assert_eq!(object_taxonomies("wp_template"), ["wp_theme"]);
+        assert_eq!(object_taxonomies("wp_global_styles"), ["wp_theme"]);
+        assert_eq!(object_taxonomies("wp_template_part"), ["wp_theme", "wp_template_part_area"]);
+        assert!(object_taxonomies("page").is_empty());
+    }
 }

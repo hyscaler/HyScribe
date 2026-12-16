@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-16: Tools, Export downloads the WXR file
+
+- `hs-admin/export?download` answers as `wp-admin/export.php` does instead of 501: the capability check (`export`, else the same `wp_die()` text), the screen's `content` (`all`, `posts`, `pages`, `attachment` or a post type) with its author, category, start and end month and status filters read as PHP reads them (`(int)` casts, `strtotime()` of the form's months, a month on from the end date), `export_wp()`'s file name (`sanitize_key()` of the site name, so nothing can reach a header) and its `Content-Description`, `Content-Disposition` and `Content-Type` headers. It reads only; password protected and private posts appear as PHP writes them, to a user who may `export`.
+- The file is `export_wp()`'s byte for byte for the default install and Theme Test Data at `content=all|post|page` (`crates/hyscribe-http/tests/golden/export`), but for the order of terms of one name, which MariaDB answers differently each time it runs the same statement (the goldens themselves order a post's terms of one name both ways); the test puts such runs in one order on both sides. Terms and a post's terms are read with the statements PHP sends (`WP_Term_Query`, `wp_get_object_terms()`), every core post type with `can_export` is exported, a type that cannot be exported exports the posts, an unknown one every type without terms, and with no post chosen the authors of every post are listed, as PHP lists them.
+- The posts are read twenty at a time and each item is appended to the file as it is made, so only the file is held; the response is sent whole, not streamed. The generator comment carries the `created` stamp, and a negative `menu_order` keeps its sign.
+
 ## 2026-12-16: The WXR export generator writes the export file's bytes
 
 - `hyscribe_render::export::wxr()` returns the bytes of a WordPress eXtended RSS 1.2 file, `export_wp()`'s template with its tabs and line breaks, the `]]>` split of `wxr_cdata()`, the Latin-1 re-encode invalid UTF-8 went through, and the `_edit_lock` skip `wxr_filter_postmeta()` installs for core

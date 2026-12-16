@@ -1320,6 +1320,13 @@ async fn refusals() {
         ("/hs-admin/themes", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/import", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/export", false, Some(StatusCode::FORBIDDEN)),
+        (
+            "/hs-admin/export?download=1",
+            false,
+            Some(StatusCode::FORBIDDEN),
+        ),
+        ("/hs-admin/export?download[]=1", false, None),
+        ("/hs-admin/export?x=1", false, None),
         ("/hs-admin/plugins", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/site-health", false, Some(StatusCode::FORBIDDEN)),
         (
@@ -3644,4 +3651,85 @@ fn only_settings_pages_take_settings_updated() {
     assert_eq!(page_argument("admin", query), None);
     assert_eq!(page_argument("tools", query), None);
     assert_eq!(page_argument("admin", "page=ext").as_deref(), Some("ext"));
+}
+
+/// The export screen's download as the administrator: the headers
+/// `export_wp()` sends, and the content and filters of `export.php` as it
+/// reads them.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in("wordpress_ttd", dir.path()).await;
+    let download = |query: &'static str| {
+        let (site, cookies) = (Arc::clone(&site), cookies.clone());
+        async move {
+            let path = format!("/hs-admin/export?download=1{query}");
+            let response = get(&site, &path, "127.0.0.1:8081", &cookies).await;
+            let (parts, body) = response.into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+            (parts, body)
+        }
+    };
+    let count = |body: &[u8]| body.windows(8).filter(|w| *w == b"<item>\n\t").count();
+    let (parts, all) = download("").await;
+    assert_eq!(parts.status, StatusCode::OK);
+    let name = parts.headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(
+        name.starts_with("attachment; filename=")
+            && name.ends_with(".xml")
+            && name.contains("WordPress."),
+        "{name}"
+    );
+    let key = name.trim_start_matches("attachment; filename=");
+    assert!(
+        key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        "the name keeps only what `sanitize_key()` does: {key}"
+    );
+    assert_eq!(parts.headers[header::CONTENT_TYPE], "text/xml; charset=UTF-8");
+    assert_eq!(parts.headers["content-description"], "File Transfer");
+    assert!(parts.headers[header::CACHE_CONTROL]
+        .to_str()
+        .unwrap()
+        .contains("no-cache"));
+    assert!(all.starts_with(b"<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n"));
+    let every = count(&all);
+    assert!(every > 100, "{every}");
+    let (_, explicit) = download("&content=all").await;
+    assert_eq!(count(&explicit), every);
+    let (_, posts) = download("&content=posts").await;
+    let (_, revisions) = download("&content=revision").await;
+    assert_eq!(
+        count(&revisions),
+        count(&posts),
+        "a type that cannot be exported exports the posts"
+    );
+    assert!(count(&posts) > 0 && count(&posts) < every);
+    let (_, unknown) = download("&content=nothing-of-the-kind").await;
+    assert_eq!(count(&unknown), every, "an unknown type exports every type");
+    assert!(
+        !String::from_utf8_lossy(&unknown).contains("<wp:category>"),
+        "and no terms, which only `all` writes"
+    );
+    let (_, pages) = download("&content=pages").await;
+    let (_, one_page) = download("&content=page").await;
+    assert_eq!(count(&pages), count(&one_page));
+    let (_, published) = download("&content=pages&page_status=publish&page_author=1").await;
+    assert!(count(&published) > 0 && count(&published) <= count(&pages));
+    let (_, nobody) = download("&content=posts&post_author=-3").await;
+    assert_eq!(count(&nobody), 0, "a negative author is one no post has");
+    let (_, zero) = download("&content=posts&post_author=0&post_status=0&cat=0").await;
+    assert_eq!(count(&zero), count(&posts), "zero is no filter");
+    let (_, drafts) = download("&content=posts&post_status=draft").await;
+    assert!(count(&drafts) < count(&posts));
+    let (_, later) = download("&content=attachment&attachment_start_date=2099-01").await;
+    assert_eq!(count(&later), 0);
+    let (_, before) = download("&content=attachment&attachment_end_date=2000-01").await;
+    assert_eq!(count(&before), 0);
+    let (_, filed) = download("&content=posts&cat=1").await;
+    assert!(count(&filed) > 0 && count(&filed) < count(&posts));
+    assert!(String::from_utf8_lossy(&filed).contains("<wp:category_nicename><![CDATA[uncategorized]"));
+    assert!(
+        !String::from_utf8_lossy(&filed).contains("<wp:tag>"),
+        "a category's export holds that category alone"
+    );
 }

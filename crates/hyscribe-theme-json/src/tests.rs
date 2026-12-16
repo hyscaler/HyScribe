@@ -392,3 +392,117 @@ fn stylesheets_by_type() {
     let custom = GlobalStyles::resolve(&sources).stylesheet_of("custom-css");
     assert_eq!(custom, "p{color:red}");
 }
+
+/// `WP_Theme_JSON::VALID_BLOCK_PSEUDO_SELECTORS` and
+/// `VALID_ELEMENT_PSEUDO_SELECTORS`, `?? array()` for any other name.
+#[test]
+fn pseudo_selectors_by_name() {
+    let states = [":hover", ":focus", ":focus-visible", ":active"];
+    let link = [
+        ":link",
+        ":any-link",
+        ":visited",
+        ":hover",
+        ":focus",
+        ":focus-visible",
+        ":active",
+    ];
+    assert_eq!(block_pseudo_selectors("core/button"), states);
+    assert_eq!(block_pseudo_selectors("core/navigation-link"), states);
+    assert!(block_pseudo_selectors("core/paragraph").is_empty());
+    assert_eq!(element_pseudo_selectors("link"), link);
+    assert_eq!(element_pseudo_selectors("button"), link);
+    assert_eq!(element_pseudo_selectors("select"), states);
+    assert_eq!(
+        element_pseudo_selectors("textInput"),
+        [
+            ":required",
+            ":user-valid",
+            ":user-invalid",
+            ":focus",
+            ":focus-visible",
+            "::placeholder"
+        ]
+    );
+    assert!(element_pseudo_selectors("h1").is_empty());
+}
+
+/// `WP_Theme_JSON::ELEMENTS`.
+#[test]
+fn elements_and_their_selectors() {
+    let all = elements();
+    let names: Vec<_> = all.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            "link",
+            "heading",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "button",
+            "caption",
+            "cite",
+            "label",
+            "textInput",
+            "select"
+        ]
+    );
+    let selector = |name: &str| all.iter().find(|(n, _)| *n == name).unwrap().1;
+    assert_eq!(selector("link"), "a:where(:not(.wp-element-button))");
+    assert_eq!(selector("heading"), "h1, h2, h3, h4, h5, h6");
+    assert_eq!(
+        selector("button"),
+        ".wp-element-button, .wp-block-button__link"
+    );
+    assert_eq!(selector("cite"), "cite");
+    assert_eq!(selector("select"), "select");
+}
+
+/// `process_blocks_custom_css()`: plain declarations and nested `&` rules,
+/// each at 0-1-0 specificity.
+#[test]
+fn block_custom_css_is_nested_under_the_selector() {
+    assert_eq!(
+        process_blocks_custom_css("color: red", ".x"),
+        ":root :where(.x){color: red}"
+    );
+    assert_eq!(
+        process_blocks_custom_css("&:hover{color: blue}", ".x"),
+        ":root :where(.x:hover){color: blue}"
+    );
+}
+
+/// `get_viewport_media_queries()` with the default breakpoints, and with the
+/// ones a theme sets.
+#[test]
+fn viewport_media_queries_follow_the_settings() {
+    let queries = |styles: &GlobalStyles| styles.viewport_media_queries();
+    let default = [
+        ("@mobile".to_owned(), "@media (width <= 480px)".to_owned()),
+        (
+            "@tablet".to_owned(),
+            "@media (480px < width <= 782px)".to_owned(),
+        ),
+    ];
+    assert_eq!(queries(resolved()), default);
+    let theme = br#"{"version":3,"settings":{"viewport":{"mobile":"600px","tablet":"900px"}}}"#;
+    let fixture = fixture();
+    let sources = Sources {
+        theme: Some(theme),
+        ..fixture.sources()
+    };
+    assert_eq!(
+        queries(&GlobalStyles::resolve(&sources)),
+        [
+            ("@mobile".to_owned(), "@media (width <= 600px)".to_owned()),
+            (
+                "@tablet".to_owned(),
+                "@media (600px < width <= 900px)".to_owned()
+            ),
+        ]
+    );
+}

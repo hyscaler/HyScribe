@@ -13,7 +13,7 @@ use hyscribe_render::rest::Rendering;
 
 use super::core::{entries, included, invalid_filter_of, key, member, strings};
 use crate::Context;
-use crate::posts::prepare::writes_or_unported;
+use crate::posts::prepare::embeds_own;
 use crate::posts::{link, render_request};
 use crate::response::{RestError, int, list, object, text};
 
@@ -347,7 +347,7 @@ fn format_post(
                 let from_content =
                     field == "excerpt" && hyscribe_phpser::php_trim(source).is_empty();
                 if (field == "content" || from_content)
-                    && writes_or_unported(&post.content, context.user != 0)
+                    && embeds_own(context, post.id, &post.content)
                 {
                     return Err(RestError::not_ported());
                 }

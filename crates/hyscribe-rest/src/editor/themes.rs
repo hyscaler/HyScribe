@@ -74,6 +74,7 @@ fn plan(context: &Context, params: &Params) -> Result<Plan, RestError> {
     };
     let creates = asked
         && bundled(context)
+        && !context.site.theme_fallback()
         && links_wanted(&narrowed(params, Vec::new()))
         && styles_post(context, context.site.theme().slug()).is_none();
     let write = Write::StylesPost(creates.then(|| context.site.theme().slug().to_string()));

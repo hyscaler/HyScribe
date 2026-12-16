@@ -10,7 +10,7 @@ use hyscribe_render::number_format;
 use hyscribe_render::site::ClassicBar;
 
 use crate::icons::{is_valid_icon_name, wp_get_icon};
-pub use crate::look::bar_style;
+pub use crate::look::{bar_style, install_style};
 use crate::menu::MenuUser;
 
 /// The browser a page is for: its `User-Agent` and `Sec-CH-UA-Mobile`

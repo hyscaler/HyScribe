@@ -167,7 +167,7 @@ fn comments_link(context: &Context<'_>, page: i64, max_page: i64, label: &str) -
 /// lays them out, then the form.
 fn comments_template(context: &Context<'_>, post: &Post) -> Vec<u8> {
     // The compat template stops at a password protected post.
-    if !post.password.is_empty() {
+    if context.password_required(post) {
         return b"\t\t<p class=\"nocomments\">This post is password protected. Enter the password to view comments.</p>\n\t".to_vec();
     }
     let thread = Thread::of(context, post);

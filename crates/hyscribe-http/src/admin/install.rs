@@ -13,20 +13,21 @@ use hyscribe_admin::login::Site as LoginSite;
 use hyscribe_admin::menu::MenuUser;
 use hyscribe_admin::page::Request;
 use hyscribe_admin::plugin_install::{
-    Args, Came, Card, NO_KEYS, Said, Waiting, plugin_install, update as page,
+    Args, Came, Card, NO_KEYS, Said, Waiting, plugin_install, search_install_plugins,
+    update as page,
 };
 use hyscribe_admin::plugins::option_array;
 use hyscribe_admin::posts::{Answer, PostsSite};
 use hyscribe_ext::origin::Signer;
 use hyscribe_ext::signature::MAX_BYTES;
-use hyscribe_phpser::{Value, lookup, parse_str};
+use hyscribe_phpser::{Key, Value, add_query_arg, addslashes, lookup, parse_str};
 use hyscribe_registry::browser::{self, Source, Staged};
 use hyscribe_registry::install::Site as Home;
 use hyscribe_registry::kept;
 use hyscribe_registry::remote::Remote;
 use tokio::runtime::Handle;
 
-use super::{Admin, died, not_ported, refused, served};
+use super::{Admin, JSON, ajax_text, died, not_ported, refused, served};
 use crate::uploads::Sent;
 use crate::{BrowserInstall, Site};
 use hyscribe_model::UserField;
@@ -59,6 +60,59 @@ pub(super) fn screen(admin: &Admin, query: &str, request: &Request) -> Option<An
     let cards = cards(admin, install);
     let listing = cards.as_deref().map_err(String::as_str);
     plugin_install(admin, request, &args, listing)
+}
+
+/// `wp_ajax_search_install_plugins()` past its checks: the live search of
+/// Add Plugins over the kept index, as the server-side search lists it.
+/// `origin` and `base` are the site's and the admin's, as the request names
+/// them; 501 without the switch and for what the search does not read.
+pub(super) fn live_search(admin: &Admin, asked: &Asked, (origin, base): (&str, &str)) -> Response {
+    let Some(install) = admin.site.browser_install.as_deref() else {
+        return not_ported();
+    };
+    let Some((args, pairs)) = live_args(asked) else {
+        return not_ported();
+    };
+    let pairs: Vec<(&[u8], Option<&[u8]>)> = pairs
+        .iter()
+        .map(|(key, value)| (key.as_slice(), Some(value.as_slice())))
+        .collect();
+    let uri = add_query_arg(&pairs, format!("{base}plugin-install").as_bytes());
+    let uri = String::from_utf8_lossy(&uri);
+    let body = search_install_plugins(admin, (origin, &uri), &args, || cards(admin, install));
+    body.map_or_else(not_ported, |body| ajax_text(StatusCode::OK, JSON, body))
+}
+
+/// Names and values as `$_POST` holds them, slashed.
+type Slashed = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// The search of an Ajax request and the arguments its list pages with,
+/// slashed as `$_POST` holds them and in its order; none for a request not
+/// from Add Plugins' search box or with another argument.
+fn live_args(asked: &Asked) -> Option<(Args, Slashed)> {
+    if !asked.get.is_empty() {
+        return None;
+    }
+    let mut args = Args::default();
+    let mut pairs = Vec::new();
+    let mut from_screen = false;
+    for (key, value) in asked.post {
+        let (Key::String(key), Value::String(value)) = (key, value) else {
+            return None;
+        };
+        let text = String::from_utf8(value.clone()).ok();
+        match (key.as_slice(), text) {
+            (b"action" | b"_ajax_nonce", _) => continue,
+            (b"pagenow", Some(page)) if page == "plugin-install" => from_screen = true,
+            (b"tab", Some(tab)) => args.tab = tab,
+            (b"s", Some(term)) => args.term = term,
+            (b"type", Some(by)) => args.by = Some(by),
+            (b"paged", Some(paged)) => args.paged = Some(paged),
+            _ => return None,
+        }
+        pairs.push((addslashes(key), addslashes(value)));
+    }
+    (from_screen && args.tab == "search").then_some((args, pairs))
 }
 
 /// The kept index's plugins, each with whether it is installed and

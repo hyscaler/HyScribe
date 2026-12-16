@@ -1521,6 +1521,22 @@ impl crate::settings::SettingsSite for Role {
     fn defined(&self, name: &str) -> bool {
         ["WP_HOME", "WP_SITEURL"].contains(&name) && self.variant() != "s1undefined"
     }
+
+    /// The x80 variants keep the uploads in a bucket.
+    fn storage(&self) -> Option<crate::settings::StorageNote> {
+        let location = "s3://media-bucket/uploads".to_string();
+        match self.variant() {
+            "x80public" => Some(crate::settings::StorageNote {
+                location,
+                public_url: Some("https://cdn.example.com/a&b/uploads".into()),
+            }),
+            "x80proxy" => Some(crate::settings::StorageNote {
+                location,
+                public_url: None,
+            }),
+            _ => None,
+        }
+    }
 }
 
 impl crate::profile::ProfileSite for Role {

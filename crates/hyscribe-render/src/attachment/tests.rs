@@ -7,6 +7,16 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::fixture::{ThemeTestData, attachment, meta, site};
 
+/// The icon of the file's type, by extension, then by MIME type.
+#[test]
+fn files_have_their_type_s_icon() {
+    assert_eq!(icon_name(b"2026/a.MP3", ""), "audio");
+    assert_eq!(icon_name(b"2026/a.pdf", "application/pdf"), "document");
+    assert_eq!(icon_name(b"2026/notes", "text/plain"), "text");
+    assert_eq!(icon_name(b"2026/mp3", ""), "default");
+    assert_eq!(icon_name(b"2026/a.jpg", "image/jpeg"), "default");
+}
+
 /// Every case of `reference/attachment-image/golden.sh`, by hash: the
 /// fixture's content is not ours to commit.
 #[test]

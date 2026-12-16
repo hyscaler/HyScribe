@@ -154,8 +154,11 @@ async fn view(write: &mut Write<'_>, doing: bool) -> Result<(), Error> {
 fn page(reads: &LoginReads<'_>, content: &str) -> String {
     let mut assets = Assets::new();
     assets.enqueue_style("install");
-    let styles =
+    let mut styles =
         String::from_utf8_lossy(&assets.print_admin_styles(reads as &dyn Urls)).into_owned();
+    styles.push_str(&hyscribe_admin::admin_bar::install_style(&|path| {
+        reads.admin_url(path)
+    }));
     format!(
         "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n\t<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\" />\n\t<meta name=\"robots\" content=\"noindex,nofollow\" />\n\t<title>HyScribe &rsaquo; Update</title>\n\t{styles}</head>\n<body class=\"wp-core-ui admin-color-hyscribe\">\n<p id=\"logo\">HyScribe</p>\n\n{content}</body>\n</html>\n"
     )

@@ -8,6 +8,7 @@ extensions::theme::tests::hello_s_tags_answer_as_php
 extensions::theme::tests::twenty_twenty_one_s_tags_answer_as_php
 rest::tests::answers_match_php
 rest::tests::golden::posts_match_php
+rest::tests::writes::rendered_theme_test_data_matches_php
 tests::child_default_pages_match_php
 tests::child_theme_test_data_pages_match_php
 tests::feeds_match_php

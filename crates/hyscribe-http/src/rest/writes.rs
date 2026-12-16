@@ -126,6 +126,7 @@ pub(super) fn finished(
                 let fresh = reloaded.as_ref().unwrap_or(site);
                 let mut reads = LoginReads::new(fresh, handle.clone(), now);
                 reads.act_as(user, token.clone());
+                reads.render_as(request.user());
                 let rest = Rest {
                     reads,
                     site: fresh,

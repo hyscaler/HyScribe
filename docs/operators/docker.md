@@ -68,7 +68,7 @@ docker compose cp hyscribe:/hyscribe/logs/setup-secret .
 cat setup-secret        # Windows: type setup-secret
 ```
 
-HyScribe starts in setup mode and writes the one-time setup secret into its volume, which `docker compose cp` copies out (`docker compose exec hyscribe cat /hyscribe/logs/setup-secret` shows it too). Open `http://127.0.0.1:8080/` (the port of `HYSCRIBE_PORT`; the line in the file names it), enter the secret, tick "This is a new site", and answer the database questions with host `db`, port 3306, database `wordpress`, user `wordpress` and the password from `.env`, then the site title, the administrator and the site's address (offered as `http://127.0.0.1:8080`, with your port). HyScribe installs WordPress 7.1.3's tables and first content ([ADR 0021](../adr/0021-new-site-install.md)), writes `/hyscribe/.env` and serves the site straight away, in primary mode. Delete the `setup-secret` copy; it no longer works anyway.
+HyScribe starts in setup mode and writes the one-time setup secret into its volume, which `docker compose cp` copies out (`docker compose exec hyscribe cat /hyscribe/logs/setup-secret` shows it too). Open `http://127.0.0.1:8080/` (the port of `HYSCRIBE_PORT`; the line in the file names it), enter the secret, tick "This is a new site", and answer the database questions with host `db`, port 3306, database `wordpress`, user `wordpress` and the password from `.env`, then the site title, the administrator and the site's address (offered as `http://127.0.0.1:8080`, with your port). HyScribe installs WordPress 7.2's tables and first content ([ADR 0021](../adr/0021-new-site-install.md)), writes `/hyscribe/.env` and serves the site straight away, in primary mode. Delete the `setup-secret` copy; it no longer works anyway.
 
 The terminal wizard does the same with no browser: `docker compose run --rm -it hyscribe setup` before the first `up`, answering `new` to the first question.
 
@@ -126,7 +126,7 @@ docker run --rm -v hyscribe_hyscribe:/hyscribe:ro -v "$PWD":/backup busybox tar 
 docker compose start hyscribe
 ```
 
-Compose names the volumes after the project folder (`docker volume ls`). Keep the archive as private as `.env`. Restore by extracting it into a new volume with the same kind of container, owned by 65532 (`tar -xzpf`, run as root in that container, keeps the owners).
+Compose names the volumes after the project, `hyscribe` in these files whatever the folder is called (`docker volume ls`). Keep the archive as private as `.env`. Restore by extracting it into a new volume with the same kind of container, owned by 65532 (`tar -xzpf`, run as root in that container, keeps the owners).
 
 ## Security
 

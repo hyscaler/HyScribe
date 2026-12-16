@@ -900,30 +900,21 @@ fn navigation_and_patterns_save_their_fields() {
 /// is not written; nor `meta`, or content with ignored hooked blocks.
 #[test]
 fn unported_writes_are_not_planned() {
-    // A login block shows the logged in user more, as every writer is.
-    let login = r#"{"title":"x","content":"<!-- wp:loginout /-->"}"#;
-    assert_eq!(
-        answered("administrator", "POST", "/wp/v2/posts", login).status,
-        501
-    );
+    // An embed of a page of the site itself.
+    let own = "http://127.0.0.1:8081/?p=1";
+    let body = format!(r#"{{"title":"x","content":"{own}"}}"#);
+    let write = |body: &str| answered("administrator", "POST", "/wp/v2/posts", body).status;
+    assert_eq!(write(&body), 501);
     let post = Post {
-        content: b"<!-- wp:loginout /-->".to_vec(),
+        content: own.into(),
         ..oracle("", &[]).post(1).unwrap()
     };
     let site = changed(Vec::new(), vec![post]);
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/posts/1", "");
     assert_eq!(on(&site, &asked, Outcome::Written(1)).1.status, 501);
-    let gallery = r#"{"title":"x","content":"[gallery]"}"#;
-    assert_eq!(
-        answered("administrator", "POST", "/wp/v2/posts", gallery).status,
-        501
-    );
-    // kses drops the unknown tag, which leaves the shortcode.
-    let hidden = r#"{"title":"x","content":"[<x>gallery]"}"#;
-    assert_eq!(
-        answered("administrator", "POST", "/wp/v2/posts", hidden).status,
-        501
-    );
+    // kses drops the unknown tag, which leaves the URL alone on its line.
+    let hidden = r#"{"title":"x","content":"http://127.0.0.1:8081/<x>?p=1"}"#;
+    assert_eq!(write(hidden), 501);
     let unfiltered = oracle("administrator", &["DISALLOW_UNFILTERED_HTML"]);
     let asked = Asked::new("administrator", "POST", "/wp/v2/posts", hidden);
     let (plan, _) = on(&unfiltered, &asked, Outcome::Written(1));
@@ -975,16 +966,12 @@ fn deletes_trash_unless_forced() {
     let site = changed(Vec::new(), vec![trashed]);
     let asked = Asked::new("administrator", "DELETE", "/wp/v2/posts/1", "");
     assert!(text_of(&on(&site, &asked, Outcome::Written(1)).1).contains("rest_already_trashed"));
-    // The extra post 94 has a gallery shortcode.
-    let shortcode = Asked::new("administrator", "DELETE", "/wp/v2/posts/94", "");
+    // The extra post 94 embeds another of the site's.
+    let embeds = Asked::new("administrator", "DELETE", "/wp/v2/posts/94", "");
     assert_eq!(
-        on(
-            &oracle("administrator", &[]),
-            &shortcode,
-            Outcome::Written(94)
-        )
-        .1
-        .status,
+        on(&oracle("administrator", &[]), &embeds, Outcome::Written(94))
+            .1
+            .status,
         501
     );
 }

@@ -177,7 +177,9 @@ impl Server {
         let uploads = std::env::var("HYSCRIBE_SWITCH_BACK_OUT")
             .map(|out| format!("UPLOADS_DIR={out}/uploads\n"))
             .unwrap_or_default();
-        let extra = format!("{uploads}{extra}");
+        // Lines for every start, as run.sh's bucket mode gives its `STORAGE_*` keys.
+        let always = std::env::var("HYSCRIBE_SWITCH_BACK_ENV").unwrap_or_default();
+        let extra = format!("{uploads}{always}\n{extra}");
         let url = format!("http://{}", host());
         let mut env = format!(
             "DB_HOST=127.0.0.1\nDB_PORT={db_port}\nDB_NAME={db_name}\nDB_USER=wordpress\n\

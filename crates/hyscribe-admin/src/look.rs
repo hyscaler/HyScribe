@@ -25,8 +25,20 @@ const BLOCK_TEXT: [(&str, &str); 3] = [
     ),
 ];
 
+/// The boot package's module, which sets the title of the Fonts and
+/// Connectors screens in the browser. It is a script module, so it has no
+/// handle of its own to take translations; they come with its start script.
+pub(crate) const BOOT: &str = "@wordpress/boot";
+
 /// The changed strings of each script, by handle.
-const SCRIPT_TEXT: [(&str, &[(&str, &str)]); 4] = [
+const SCRIPT_TEXT: [(&str, &[(&str, &str)]); 5] = [
+    (
+        BOOT,
+        &[(
+            "%1$s \u{2039} %2$s \u{2014} WordPress",
+            "%1$s \u{2039} %2$s \u{2014} HyScribe",
+        )],
+    ),
     (
         "wp-block-editor",
         &[(
@@ -84,6 +96,13 @@ pub(crate) fn login_style(admin_url: &dyn Fn(&str) -> String) -> String {
     format!(
         "<style>.login h1 a{{background-image:url({url});}}body.admin-color-hyscribe{{--wp-admin-theme-color:#1a5fd0;--wp-admin-theme-color--rgb:26,95,208;--wp-admin-theme-color-darker-10:#1755b9;--wp-admin-theme-color-darker-10--rgb:23,85,185;--wp-admin-theme-color-darker-20:#144aa3;--wp-admin-theme-color-darker-20--rgb:20,74,163;}}</style>\n"
     )
+}
+
+/// The install screens' mark in place of the WordPress logo `install.css`
+/// draws behind `#logo`, as on `/hs-login`.
+pub fn install_style(admin_url: &dyn Fn(&str) -> String) -> String {
+    let url = mark_url(admin_url, MARK);
+    format!("<style>#logo{{background-image:url({url});}}</style>\n")
 }
 
 /// The admin bar's HyScribe item: the small mark as its icon's `:before`, as
@@ -162,6 +181,13 @@ pub(crate) fn script_translations(handle: &str) -> Option<String> {
     json_encode(&data).map(|json| String::from_utf8_lossy(&json).into_owned())
 }
 
+/// The style that leaves the Connectors screen's providers named in plain
+/// text. The bundle draws each connector's logo as an `svg` (or an `img` of
+/// the connector's `logoUrl`) first in the connector's row, and WordPress's
+/// logo behind the AI plugin callout; the bundle is served as released, so
+/// these rules hide them.
+pub(crate) const CONNECTORS_STYLE: &str = "<style>.connectors-page .components-item>.components-v-stack>.components-h-stack:first-child>:is(svg,img),.connectors-page .ai-plugin-callout__decoration{display:none}</style>\n";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +225,18 @@ mod tests {
             let json = script_translations(handle).unwrap_or_default();
             assert_eq!(json.matches("\":[\"").count(), strings.len(), "{handle}");
         }
+    }
+
+    #[test]
+    fn the_boot_title_ends_in_the_product() {
+        let json = script_translations(BOOT).unwrap();
+        assert!(json.contains("[\"%1$s \\u2039 %2$s \\u2014 HyScribe\"]"));
+    }
+
+    #[test]
+    fn connectors_show_no_logos() {
+        assert!(CONNECTORS_STYLE.contains(":first-child>:is(svg,img)"));
+        assert!(CONNECTORS_STYLE.contains(".ai-plugin-callout__decoration{display:none}"));
     }
 
     #[test]
@@ -252,5 +290,13 @@ mod tests {
         let style = welcome_style(&|path| format!("/hs-admin/{path}"));
         assert!(style.contains("url(/hs-admin/images/hyscribe-mark.svg) no-repeat"));
         assert!(style.contains("background-color:#131b26"));
+    }
+
+    #[test]
+    fn the_install_screens_show_the_brand_mark() {
+        assert_eq!(
+            super::install_style(&|path| format!("/hs-admin/{path}")),
+            "<style>#logo{background-image:url(/hs-admin/images/hyscribe-mark.svg);}</style>\n"
+        );
     }
 }

@@ -163,25 +163,10 @@ impl Key {
 /// the path and the raw query, for a `GET` or `HEAD` with no cookie of
 /// WordPress's, no conditional header and only content selecting query vars.
 pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Key> {
-    if method != Method::GET && method != Method::HEAD {
-        return None;
-    }
-    if CONDITIONAL.iter().any(|name| headers.contains_key(name)) {
-        return None;
-    }
-    if identified(headers) {
+    if !admitted(method, uri, headers) {
         return None;
     }
     let query = uri.query();
-    let mut seen = Vec::new();
-    for arg in query.into_iter().flat_map(|q| q.split('&')) {
-        let (var, value) = arg.split_once('=').unwrap_or((arg, ""));
-        let number = !NUMBERS.contains(&var) || canonical(value);
-        if !QUERY_VARS.contains(&var) || seen.contains(&var) || !number {
-            return None;
-        }
-        seen.push(var);
-    }
     let mut hash = Sha256::new();
     for part in [MAGIC.as_slice(), home.as_bytes(), uri.path().as_bytes()] {
         hash.update((part.len() as u64).to_be_bytes());
@@ -195,6 +180,38 @@ pub fn key(home: &str, method: &Method, uri: &Uri, headers: &HeaderMap) -> Optio
         None => hash.update([0]),
     }
     Some(Key(hash.finalize().into()))
+}
+
+/// Whether a shared cache may answer the request: a `GET` or `HEAD` with
+/// no cookie of WordPress's, no conditional header and each of its query
+/// vars once, one that only selects content.
+fn admitted(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
+    if method != Method::GET && method != Method::HEAD {
+        return false;
+    }
+    if CONDITIONAL.iter().any(|name| headers.contains_key(name)) || identified(headers) {
+        return false;
+    }
+    let mut seen = Vec::new();
+    for arg in uri.query().into_iter().flat_map(|q| q.split('&')) {
+        let (var, value) = arg.split_once('=').unwrap_or((arg, ""));
+        let number = !NUMBERS.contains(&var) || canonical(value);
+        if !QUERY_VARS.contains(&var) || seen.contains(&var) || !number {
+            return false;
+        }
+        seen.push(var);
+    }
+    true
+}
+
+/// Whether a shared cache may keep `response`: one its route marked, a 200
+/// that sets no cookie and does not ask to stay private.
+fn keepable(response: &Response) -> bool {
+    let headers = response.headers();
+    response.extensions().get::<Cacheable>().is_some()
+        && response.status() == StatusCode::OK
+        && !headers.contains_key(header::SET_COOKIE)
+        && !headers.get_all(header::CACHE_CONTROL).iter().any(private)
 }
 
 /// [`key`] of a request given as bytes, as the fuzz target sends it: none
@@ -746,15 +763,7 @@ pub(crate) async fn serve(
         }
     };
     let response = next.run(request).await;
-    let cacheable = response.extensions().get::<Cacheable>().is_some()
-        && response.status() == StatusCode::OK
-        && !response.headers().contains_key(header::SET_COOKIE)
-        && !response
-            .headers()
-            .get_all(header::CACHE_CONTROL)
-            .iter()
-            .any(private);
-    if !cacheable {
+    if !keepable(&response) {
         cache.pass(key, filling.generation);
         return response;
     }
@@ -790,6 +799,36 @@ pub(crate) async fn serve(
         }
     }
 }
+
+/// The headers that tell a shared cache in front to keep an answer for
+/// `ttl` seconds; `max-age=0` makes a browser ask again, so one that logs
+/// in later never shows its visitor's copy.
+pub(crate) fn shared_headers(ttl: u32) -> Option<(HeaderValue, HeaderValue)> {
+    let control = HeaderValue::try_from(format!("public, max-age=0, s-maxage={ttl}"));
+    let cdn = HeaderValue::try_from(format!("max-age={ttl}"));
+    control.ok().zip(cdn.ok())
+}
+
+/// With `CDN_CACHE_TTL`, the answers the page cache would keep sent with
+/// [`shared_headers`], whether this cache is on or not; every other answer
+/// as it was. Inside the page cache, so its hits carry the same headers.
+pub(crate) async fn shared(
+    State((control, cdn)): State<(HeaderValue, HeaderValue)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let admitted = admitted(request.method(), request.uri(), request.headers());
+    let mut response = next.run(request).await;
+    if admitted && keepable(&response) {
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, control);
+        headers.insert(CDN_CACHE_CONTROL, cdn);
+    }
+    response
+}
+
+/// RFC 9213's header, which only CDNs read.
+const CDN_CACHE_CONTROL: HeaderName = HeaderName::from_static("cdn-cache-control");
 
 /// A `Cache-Control` that keeps the response out of shared caches.
 fn private(value: &HeaderValue) -> bool {

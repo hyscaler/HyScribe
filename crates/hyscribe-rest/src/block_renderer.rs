@@ -20,19 +20,21 @@ use crate::{Context, Endpoint};
 const ROUTE: &str = "/wp/v2/block-renderer/(?P<name>[a-z0-9-]+/[a-z0-9-]+)";
 
 /// The dynamic blocks rendered here as PHP renders them outside a page,
-/// which `reference/rest/renderer.list` records.
+/// which `reference/rest/renderer.list` and `rendered.list` record.
 const RENDERED: &[&str] = &[
     "core/archives",
     "core/categories",
     "core/home-link",
     "core/latest-comments",
     "core/latest-posts",
+    "core/loginout",
     "core/page-list",
     "core/post-author-name",
     "core/post-date",
     "core/post-excerpt",
     "core/post-terms",
     "core/post-title",
+    "core/rss",
     "core/search",
     "core/site-tagline",
     "core/site-title",

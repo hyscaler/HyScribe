@@ -66,8 +66,6 @@ The binary creates the rest when first needed, each with owner only permissions:
 - `packages/`: installed `.hyx` packages kept for rollback, with their signatures
 - `registry/`: the plugin registry's key list and index, verified, once fetched
 - `uploads/`: media of a new site
-- `reports/`: compatibility reports from the wizard and `doctor`
-- `languages/`: translations
 
 The full tree is in [DEPLOYMENT.md](../DEPLOYMENT.md).
 

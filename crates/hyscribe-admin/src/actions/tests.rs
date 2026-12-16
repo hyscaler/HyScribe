@@ -881,6 +881,20 @@ fn ajax_actions() {
             "action=save-user-color-scheme&nonce=%nonce:save-color-scheme%",
             200,
         ),
+        // The live search of Add Plugins, past `check_ajax_referer( 'updates' )`.
+        (
+            "action=search-install-plugins&_ajax_nonce=%nonce:updates%",
+            501,
+        ),
+        (
+            "action=search-install-plugins&_wpnonce=%nonce:updates%",
+            501,
+        ),
+        ("action=search-install-plugins", 403),
+        (
+            "action=search-install-plugins&_ajax_nonce=%nonce:heartbeat-nonce%",
+            403,
+        ),
     ] {
         assert_eq!(
             outcome(&admin, "admin-ajax.php", Some(body)),
@@ -1047,6 +1061,36 @@ fn deleting_a_post_by_ajax_is_checked_as_php_checks_it() {
     assert_eq!(sent(804, "_ajax_nonce=%nonce:delete-post_804%"), Some(501));
     assert_eq!(sent(804, "_ajax_nonce=wrong"), Some(403));
     assert_eq!(sent(999, "_ajax_nonce=%nonce:delete-post_999%"), Some(200));
+}
+
+/// `wp_ajax_wp_remove_post_lock()`: `wp_die( 0 )` without a post or a lock,
+/// its nonce of the post, a post the user may edit, and a list lock, which
+/// PHP's `explode()` cannot take.
+#[test]
+fn removing_a_post_lock_by_ajax_is_checked_as_php_checks_it() {
+    let site = role("administrator");
+    let sent = |post: &str, lock: &str, nonce: &str| {
+        let body =
+            format!("action=wp-remove-post-lock&post_ID={post}&active_post_lock={lock}&{nonce}");
+        outcome(&site, "admin-ajax.php", Some(&body))
+    };
+    let good = "_wpnonce=%nonce:update-post_804%";
+    assert_eq!(sent("804", "100:1", good), Some(501));
+    assert_eq!(sent("", "100:1", good), Some(200));
+    assert_eq!(sent("804", "", good), Some(200));
+    assert_eq!(sent("999", "100:1", good), Some(200));
+    assert_eq!(sent("804", "100:1", "_wpnonce=wrong"), Some(403));
+    assert_eq!(
+        sent("804", "100:1", "_ajax_nonce=%nonce:update-post_804%"),
+        Some(501)
+    );
+    let list = format!("action=wp-remove-post-lock&post_ID=804&active_post_lock[]=100&{good}");
+    assert_eq!(outcome(&site, "admin-ajax.php", Some(&list)), Some(501));
+    // Who may not edit the post, here another user's draft, is refused
+    // with `-1`.
+    let author = role("author");
+    let body = "action=wp-remove-post-lock&post_ID=3&active_post_lock=100:1&_wpnonce=%nonce:update-post_3%";
+    assert_eq!(outcome(&author, "admin-ajax.php", Some(body)), Some(200));
 }
 
 /// What `current_action()` makes of the media list's arguments: attaching,

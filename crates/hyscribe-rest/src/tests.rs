@@ -402,11 +402,7 @@ pub(super) fn serve_with(site: &dyn Site, case: &RestCase) -> Served {
 }
 
 /// Requests PHP answers on routes or with arguments not ported.
-const UNPORTED: [(&str, &str); 3] = [
-    ("GET", "/?rest_route=/"),
-    ("GET", "/?rest_route=0/"),
-    ("GET", "/?rest_route=/wp/v2/types&_method[]=x"),
-];
+const UNPORTED: [(&str, &str); 1] = [("GET", "/?rest_route=/wp/v2/types&_method[]=x")];
 
 /// Every recorded request is answered as PHP answers it, for every role,
 /// but those not ported, which are answered 501.
@@ -438,11 +434,18 @@ fn answers_match_php() {
         let mut php = case.headers.clone();
         php.sort();
         assert_eq!(rest_headers(&served.headers), php, "{what}");
-        assert_eq!(
-            String::from_utf8_lossy(&served.body),
-            String::from_utf8_lossy(&case.body),
-            "{what}"
-        );
+        // The index lists the routes served only.
+        let index = ["/?rest_route=/", "/?rest_route=0/", "/?rest_route=/wp/v2"]
+            .contains(&case.target.as_str());
+        if index {
+            assert!(listed_like(&case.body, &served.body), "{what}");
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&served.body),
+                String::from_utf8_lossy(&case.body),
+                "{what}"
+            );
+        }
     }
     assert_eq!(unported, 6 * UNPORTED.len());
 }
@@ -519,11 +522,12 @@ fn mismatches(
             } else {
                 served.body.clone()
             };
+            let listed = case.flag("listed") && listed_like(&case.body, &served.body);
             let mut php = case.headers.clone();
             php.sort();
             if served.status != case.status
                 || rest_headers(&served.headers) != php
-                || body != case.body
+                || (body != case.body && !listed)
             {
                 failures.push(format!(
                     "{what}\n  php:  {} {php:?}\n       {}\n  ours: {} {:?}\n       {}",
@@ -537,6 +541,22 @@ fn mismatches(
         }
     }
     (failures, not_served)
+}
+
+/// Whether `ours` is the index `php` is, its `routes` but those the router
+/// does not serve (`routes::served`), the index lists only what works.
+pub(crate) fn listed_like(php: &[u8], ours: &[u8]) -> bool {
+    let mut php = hyscribe_phpser::json_decode(php).unwrap_or(Value::Null);
+    if let Value::Array(entries) = &mut php {
+        for (key, value) in entries.iter_mut() {
+            if let (b"routes", Value::Array(routes)) = (key.to_php_string().as_slice(), value) {
+                routes.retain(|(route, _)| {
+                    routes::served(&String::from_utf8_lossy(&route.to_php_string()))
+                });
+            }
+        }
+    }
+    php == hyscribe_phpser::json_decode(ours).unwrap_or(Value::Null)
 }
 
 /// The content routes answer as PHP does over the default install and, by

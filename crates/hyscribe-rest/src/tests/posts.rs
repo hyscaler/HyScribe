@@ -12,7 +12,6 @@ use hyscribe_render::theme::twentytwentyfive;
 use hyscribe_testkit::{RestCase, rest_cases, rest_headers};
 
 use super::{SITE, role, serve_with, sha256_hex, site};
-use crate::posts::prepare::writes_or_unported;
 use crate::*;
 use hyscribe_model::{OrderBy, PostQuery, StatusFilter};
 
@@ -198,24 +197,9 @@ pub(super) fn serve_case(case: &RestCase, ttd: bool, media: bool) -> Served {
     serve_with(&oracle, case)
 }
 
-const TTD_UNPORTED: [(&str, &str); 3] = [
-    ("*", "/?rest_route=/wp/v2/posts/555"),
-    ("*", "/?rest_route=/wp/v2/posts/555&excerpt_length=5"),
-    ("user", "/?rest_route=/wp/v2/posts/51"),
-];
-
-/// Whether `case` is one of `unported`.
-fn unported_case(unported: &[(&str, &str)], case: &RestCase) -> bool {
-    unported.iter().any(|(who, target)| {
-        let user = *who == "user" && case.who != "visitor";
-        *target == case.target && (*who == "*" || user || *who == case.who)
-    })
-}
-
 /// Every case of `golden` over a fixture, bodies whole or, for the Theme
 /// Test Data fixture, by their sha256, but those `unported`, answered 501:
-/// `(who, target)`, who `*` for anyone, `user` for any logged in user or a
-/// role.
+/// `(who, target)`.
 pub(super) fn replay(
     golden: &str,
     (ttd, media): (bool, bool),
@@ -227,7 +211,7 @@ pub(super) fn replay(
     for case in &cases {
         let served = serve_case(case, ttd, media);
         let what = format!("{} {} {}", case.who, case.method, case.target);
-        if unported_case(unported, case) {
+        if unported.contains(&(case.who.as_str(), case.target.as_str())) {
             assert_eq!(served.status, 501, "{what}");
             continue;
         }
@@ -326,73 +310,58 @@ fn page_offsets_cast_as_php_wraps_them() {
 }
 
 /// The post routes over the Theme Test Data fixture:
-/// `reference/rest/posts-ttd.tsv`.
+/// `reference/rest/posts-ttd.tsv`. `hyscribe-http` replays over the
+/// database what this fixture cannot show: the players and galleries of
+/// post 555, and post 51, whose blocks show a logged in user more.
 #[test]
 fn theme_test_data_posts_match_php() {
-    replay(
-        include_str!("../../tests/golden/posts-ttd.tsv"),
-        (true, false),
-        6 * 42,
-        &TTD_UNPORTED,
+    let (post_555, post_51) = (
+        "\t2f3f726573745f726f7574653d2f77702f76322f706f7374732f353535",
+        "\t2f3f726573745f726f7574653d2f77702f76322f706f7374732f3531\t",
     );
+    let golden: String = include_str!("../../tests/golden/posts-ttd.tsv")
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(post_555))
+        .filter(|line| line.starts_with("visitor\t") || !line.contains(post_51))
+        .collect();
+    replay(&golden, (true, false), 6 * 40 - 5, &[]);
 }
 
 /// Writes answer 501 once allowed without a writer (`serve()`), and those
-/// not ported when given arguments, as do arguments of
-/// keywords not ported and content PHP would write caches of or that uses
-/// the duotone filter: `(fixture is TTD, who, method, target)`.
+/// not ported when given arguments, as do arguments of keywords not ported:
+/// `(who, method, target)`.
 #[test]
-fn writes_and_unported_content_answer_501() {
+fn writes_and_unported_arguments_answer_501() {
     let requests = [
-        (false, "administrator", "POST", "/?rest_route=/wp/v2/posts"),
-        (false, "administrator", "PUT", "/?rest_route=/wp/v2/posts/1"),
+        ("administrator", "POST", "/?rest_route=/wp/v2/posts"),
+        ("administrator", "PUT", "/?rest_route=/wp/v2/posts/1"),
         (
-            false,
             "visitor",
             "DELETE",
             "/?rest_route=/wp/v2/menu-items/1&force=1",
         ),
         (
-            false,
             "visitor",
             "GET",
             "/?rest_route=/wp/v2/posts&categories[terms]=1&categories[include_children]=1",
         ),
         (
-            false,
             "visitor",
             "GET",
             "/?rest_route=/wp/v2/posts&categories[terms]=1&categories[operator]=AND",
         ),
         (
-            false,
             "visitor",
             "GET",
             "/?rest_route=/wp/v2/posts&categories=1&tags=2&tax_relation=OR",
         ),
         (
-            false,
             "editor",
             "GET",
             "/?rest_route=/wp/v2/posts&after=2026-01-01T00:00:00",
         ),
-        (true, "visitor", "GET", "/?rest_route=/wp/v2/posts/582"),
-        (
-            true,
-            "visitor",
-            "GET",
-            "/?rest_route=/wp/v2/posts/34&context=embed",
-        ),
-        (true, "visitor", "GET", "/?rest_route=/wp/v2/posts/21"),
-        (true, "editor", "GET", "/?rest_route=/wp/v2/posts/51"),
-        (
-            true,
-            "editor",
-            "GET",
-            "/?rest_route=/wp/v2/pages&include=1133",
-        ),
     ];
-    for (ttd, who, method, target) in requests {
+    for (who, method, target) in requests {
         let case = RestCase {
             who: who.into(),
             method: method.into(),
@@ -404,7 +373,7 @@ fn writes_and_unported_content_answer_501() {
             sent: Vec::new(),
         };
         assert_eq!(
-            serve_case(&case, ttd, false).status,
+            serve_case(&case, false, false).status,
             501,
             "{who} {method} {target}"
         );
@@ -655,8 +624,8 @@ fn edges_of_the_lists() {
     );
 }
 
-/// A post's own excerpt shows without rendering its content, which a
-/// shortcode leaves not ported.
+/// A post's own excerpt shows without rendering its content, which an
+/// embed of the site's own page leaves not ported.
 #[test]
 fn excerpts_need_no_content() {
     let embed = served(
@@ -667,6 +636,19 @@ fn excerpts_need_no_content() {
     );
     assert_eq!(embed.status, 200);
     assert_eq!(served("visitor", "/wp/v2/posts/94", false, &[]).status, 501);
+}
+
+/// One such post leaves a list it is in not ported, and so does its
+/// revision the list of revisions.
+#[test]
+fn a_list_with_an_own_embed_is_not_ported() {
+    for target in ["/wp/v2/posts&include=94", "/wp/v2/posts/94/revisions"] {
+        let status = served("administrator", target, false, &[]).status;
+        assert_eq!(status, 501, "{target}");
+        let excerpts = format!("{target}&_fields=excerpt");
+        let status = served("administrator", &excerpts, false, &[]).status;
+        assert_eq!(status, 200, "{excerpts}");
+    }
 }
 
 fn body_of(served: Served) -> String {
@@ -689,45 +671,6 @@ fn term_actions_ask_their_capabilities() {
     let target = "/wp/v2/posts/1&context=edit&_fields=_links";
     let links = body(served("administrator", target, false, &["edit_categories"]));
     assert!(!links.contains("action-create-categories") && links.contains("action-create-tags"));
-}
-
-/// Content whose `the_content` is not ported or would write, as
-/// `writes_or_unported()` tells it.
-#[test]
-fn content_not_ported() {
-    let cases: [(&[u8], bool, bool); 22] = [
-        (b"[gallery]", false, true),
-        (b"a [video src=x]", false, true),
-        (b"[galleryx]", false, false),
-        (b"[gallery_x]", false, false),
-        (b"[gallery-x]", false, false),
-        (b"[gallery9]", false, false),
-        (b"[caption", false, true),
-        (b"https://example.test/a", false, true),
-        (b"  http://example.test/a  ", false, true),
-        (b"https://", false, false),
-        (b"https://a b", false, false),
-        (b"https://a<b", false, false),
-        (b"x https://example.test/a", false, false),
-        (b"<p>https://example.test/a</p>", false, true),
-        (b"<p class=\"x\"> https://example.test/a </P>", false, true),
-        (b"<pre>https://example.test/a</pre>", false, false),
-        (b"<p>https://example.test/a", false, false),
-        (b"<p>see https://example.test/a</p>", false, false),
-        (b"<!-- wp:rss /-->", false, true),
-        (b"{\"duotone\":1}", false, true),
-        (b"<!-- wp:comments /-->", true, true),
-        (b"<!-- wp:comments /-->", false, false),
-    ];
-    for (content, logged_in, expected) in cases {
-        let what = String::from_utf8_lossy(content);
-        assert_eq!(writes_or_unported(content, logged_in), expected, "{what}");
-    }
-    // Only a `<p` opens a paragraph: a link alone in other markup does not.
-    assert!(!writes_or_unported(b"ab>https://example.com</p>", true));
-    assert!(writes_or_unported(b"<p>https://example.com</p>", true));
-    assert!(writes_or_unported(b"<!-- wp:loginout /-->", true));
-    assert!(writes_or_unported(b"<!-- wp:post-comments-form /-->", true));
 }
 
 /// A site reads its users through `reads()` unless it says otherwise:

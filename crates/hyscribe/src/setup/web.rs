@@ -108,9 +108,8 @@ pub(crate) async fn setup_mode(
         csrf: csrf.into(),
     };
     let address = SocketAddr::new(server.bind_host, server.port);
-    let listener = tokio::net::TcpListener::bind(address)
-        .await
-        .map_err(failed(format!("cannot listen on {address}")))?;
+    let listener =
+        crate::listen::bind(address).map_err(failed(format!("cannot listen on {address}")))?;
     let minutes = timeout.as_secs() / 60;
     // Where a browser on this machine opens it, never an unspecified
     // address such as a container's 0.0.0.0.

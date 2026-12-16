@@ -15,11 +15,12 @@ Run them from the `hyscribe/` folder, as the user that owns it.
 | `./hyscribe service log [-n N] [-f]` | The last N log lines (default 20); `-f` keeps following until the server stops |
 | `./hyscribe start` | Runs the server in the foreground until SIGTERM or SIGINT. Also what the binary does with no command |
 | `./hyscribe setup` | The terminal setup wizard, see [install.md](install.md) |
+| `./hyscribe install [--if-missing]` | Creates a new site in an empty database from the environment and `.env`, with no browser, as a deploy command would; see [configuration.md](configuration.md). Needs `MODE=primary`, refuses root, never prints the administrator's password |
 | `./hyscribe config check [--dir DIR]` | Checks the configuration without starting, see [configuration.md](configuration.md) |
-| `./hyscribe cron run` | Runs the due events of WordPress's core scheduled jobs once and exits, for sites with `DISABLE_WP_CRON=true` (see [maintenance.md](maintenance.md)). Needs `.env` in primary mode, refuses root, and prints a line for each job it runs |
+| `./hyscribe cron run` | Runs the due events of WordPress's core scheduled jobs and of active extensions once and exits, for sites with `DISABLE_WP_CRON=true` (see [maintenance.md](maintenance.md)). Needs `.env` in primary mode, refuses root, and prints a line for each job it runs |
 | `./hyscribe plugin install <file>` | Checks a local `.hyx` extension package and its signature `<file>.minisig` against `EXTENSION_TRUSTED_KEYS` (the project key of the published ports is in [configuration.md](configuration.md)) (or `--unsigned`), keeps it in `packages/` and unpacks it into `plugins/<id>/`; activate it from the Plugins screen. Given a name, `<name>[@<version>]`, it installs from the hosted registry at `EXTENSION_REGISTRY` (see [configuration.md](configuration.md)) |
 | `./hyscribe plugin update --check \| <id>... \| --all` | Lists or installs the updates the hosted registry offers for extensions installed from it |
-| `./hyscribe plugin delete <id>` | Removes `plugins/<id>/` and its kept packages; refused while the extension is active. Writes nothing to the database |
+| `./hyscribe plugin delete <id> [--keep-data]` | Removes `plugins/<id>/` and its kept packages; refused while the extension is active. An extension of SDK 0.7 or later first runs its `uninstall`, which may delete its settings and tables; `--keep-data` skips that |
 | `./hyscribe version` | Version, license and source location |
 | `./hyscribe help [command]` | Help for every command |
 
@@ -56,11 +57,12 @@ On macOS the supervisor is launchd; HyScribe ships no launchd job yet. On Window
 ## Behind a reverse proxy
 
 - Keep `BIND_HOST=127.0.0.1` and point the proxy at `http://127.0.0.1:8080`
-- Set `BEHIND_PROXY=true`, or every visitor counts as the proxy's address for login limits and comment flood checks. The proxy must append the client's address to `X-Forwarded-For`; HyScribe reads every `X-Forwarded-For` line in order as one list and takes its last entry, the one the proxy appended, but only from a peer listed in `TRUSTED_PROXIES` (default `127.0.0.1,::1`); list the proxy's address there if it connects from another machine
+- Set `BEHIND_PROXY=true`, or every visitor counts as the proxy's address for login limits and comment flood checks. The proxy must append the client's address to `X-Forwarded-For`; HyScribe reads every `X-Forwarded-For` line in order as one list and takes its last entry, the one the proxy appended, but only from a peer listed in `TRUSTED_PROXIES` (default `127.0.0.1,::1`); list the proxy's address there if it connects from another machine, or `private` if its address on a private network changes ([configuration.md](configuration.md))
 - This assumes HyScribe is reachable only through one proxy, which appends exactly one entry, either to the client's header (nginx's `$proxy_add_x_forwarded_for`, Apache's `mod_proxy`, Caddy, Traefik) or as a separate line (HAProxy's `option forwardfor`). Behind a chain of proxies or a CDN in front of the proxy, make the last proxy replace the header with the address it trusts, or the last entry names the CDN rather than the client
 - The entry may be `ip`, `ip:port`, `[ipv6]` or `[ipv6]:port`. An entry that names no address, such as `unknown`, refuses that request's login guesses and logs `login refused: the proxy's last X-Forwarded-For entry ... names no address`; fix the proxy's format if you see it
 - Terminate HTTPS at the proxy. HyScribe treats the site as HTTPS when its `siteurl` (or `WP_SITEURL`) starts with `https:`, and then marks login cookies secure
 - HyScribe serves `/wp-content/uploads/` itself, from `UPLOADS_DIR` or `hyscribe/uploads/`. A proxy may serve that folder directly instead, if it keeps HyScribe's headers: `nosniff`, and files other than images, audio, video, PDF and text sent as downloads (see [security.md](security.md))
+- A CDN in front may keep visitors' pages when `CDN_CACHE_TTL` is set; see [replicas.md](replicas.md) for what it is told and how to keep logged in users past it
 - `/wp-login.php` and `/wp-admin/...` answer `307` redirects to `/hs-login` and `/hs-admin/...`, keeping the query, so old links and bookmarks work
 
 ## Logs

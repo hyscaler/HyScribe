@@ -40,15 +40,7 @@ fn same(php: &str, ours: &str, what: &str) {
 
 /// PHP's cards without what the index does not hold.
 fn cards_cut(page: &str) -> String {
-    let mut out = String::new();
-    let mut rest = page;
-    while let Some((before, after)) =
-        rest.split_once("\t\t\t\t\t\t<div class=\"plugin-card-bottom\">")
-    {
-        out.push_str(before);
-        rest = after.split_once("\n\t\t\t</div>\n").unwrap().1;
-    }
-    out + rest
+    hyscribe_testkit::plugin_cards_cut(page)
 }
 
 /// The registry's two plugins as the recording lists them.
@@ -114,6 +106,121 @@ fn add_plugins_answers_as_php() {
         &ours,
         "none",
     );
+}
+
+/// Each card shows HyScribe's mark, never an empty icon, which a browser
+/// shows broken.
+#[test]
+fn a_card_shows_an_icon() {
+    let path = "/hs-admin/plugin-install";
+    let canonical = format!("{SITE}{path}");
+    let request = request(&canonical, path, &BROWSER);
+    let args = Args::default();
+    let admin = Role("x30on:administrator");
+    let Some(Answer::Page(page)) = plugin_install(&admin, &request, &args, Ok(&recorded())) else {
+        panic!("not a page");
+    };
+    let icon = "<img src=\"http://127.0.0.1:8081/hs-admin/images/hyscribe-mark.svg\" class=\"plugin-icon\" alt=\"\" />";
+    assert_eq!(page.matches(icon).count(), 2);
+    assert!(!page.contains("src=\"\""));
+}
+
+/// The recorded JSON of the live search for `fields` as `variant` and `role`.
+fn ajax_golden(variant: &str, fields: &str, role: &str) -> String {
+    let nonce = "_ajax_nonce=%nonce:updates% pagenow=plugin-install tab=search";
+    let request = format!("POST admin-ajax.php action=search-install-plugins {nonce} {fields}");
+    let start = format!("{variant}\t{request}\t{role}\t");
+    let row = GOLDEN.lines().find(|line| line.starts_with(&start));
+    let fields: Vec<&str> = row.unwrap().split('\t').collect();
+    assert_eq!(fields[3], "200");
+    String::from_utf8(hyscribe_testkit::unhex(fields[4])).unwrap()
+}
+
+/// The live search answers as PHP's `wp_ajax_search_install_plugins()`, but
+/// for the cards' last part: the same count and list for each search, the
+/// registry's refusal in the list, and `wp_send_json_error()` for an editor.
+#[test]
+fn the_live_search_answers_as_php() {
+    let uri = "/hs-admin/plugin-install?pagenow=plugin-install&tab=search";
+    let origin = "http://127.0.0.1:8081";
+    let cards = || Ok(recorded().to_vec());
+    for (fields, query, by) in [
+        ("s=forms type=term", "&s=forms&type=term", Some("term")),
+        ("s=FORMS type=term", "&s=FORMS&type=term", Some("term")),
+        (
+            "s=hyscribe type=term",
+            "&s=hyscribe&type=term",
+            Some("term"),
+        ),
+        ("s=nothing type=term", "&s=nothing&type=term", Some("term")),
+        ("s= type=term", "&s&type=term", Some("term")),
+        ("s=forms type=tag", "&s=forms&type=tag", Some("tag")),
+        (
+            "s=forms type=author",
+            "&s=forms&type=author",
+            Some("author"),
+        ),
+        ("s=forms", "&s=forms", None),
+        ("s=a\\b type=term", "&s=a\\\\b&type=term", Some("term")),
+        (
+            "s=%68yscribe type=term",
+            "&s=%68yscribe&type=term",
+            Some("term"),
+        ),
+        ("s=it's type=term", "&s=it\\'s&type=term", Some("term")),
+    ] {
+        let args = Args {
+            tab: "search".into(),
+            term: fields
+                .split(' ')
+                .next()
+                .and_then(|s| s.split_once('='))
+                .unwrap()
+                .1
+                .into(),
+            by: by.map(Into::into),
+            paged: None,
+        };
+        let admin = Role("x30on:administrator");
+        let ours = search_install_plugins(&admin, (origin, &format!("{uri}{query}")), &args, cards);
+        let ours = hyscribe_testkit::live_search(&String::from_utf8(ours.unwrap()).unwrap());
+        let php = ajax_golden("x30on", fields, "administrator");
+        let php = hyscribe_testkit::live_search(&php);
+        assert_eq!(php.0, ours.0, "{fields}");
+        let php = cards_cut(&hyscribe_testkit::hs_admin_page(&php.1));
+        same(&php, &ours.1, fields);
+    }
+    let unusable = || Err(NO_KEYS.to_string());
+    let args = Args {
+        tab: "search".into(),
+        term: "forms".into(),
+        by: Some("term".into()),
+        paged: None,
+    };
+    let at = (origin, &*format!("{uri}&s=forms&type=term"));
+    let admin = Role("x30none:administrator");
+    let ours = search_install_plugins(&admin, at, &args, unusable).unwrap();
+    let ours = hyscribe_testkit::live_search(&String::from_utf8(ours).unwrap());
+    let php = hyscribe_testkit::live_search(&ajax_golden(
+        "x30none",
+        "s=forms type=term",
+        "administrator",
+    ));
+    assert_eq!(php.0, ours.0);
+    same(&hyscribe_testkit::hs_admin_page(&php.1), &ours.1, "none");
+    // An editor's list is never read.
+    let never = || -> Result<Vec<Card>, String> { panic!("read") };
+    let editor = Role("x30on:editor");
+    let ours = search_install_plugins(&editor, at, &args, never).unwrap();
+    let php = ajax_golden("x30on", "s=forms type=term", "editor");
+    assert_eq!(String::from_utf8(ours).unwrap(), php);
+    // A page past the last has no answer.
+    let past = Args {
+        paged: Some("2".into()),
+        ..args
+    };
+    let admin = Role("x30on:administrator");
+    assert!(search_install_plugins(&admin, at, &past, cards).is_none());
 }
 
 /// The result page of an install is PHP's, named for the package, without

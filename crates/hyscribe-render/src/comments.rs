@@ -29,7 +29,7 @@ impl Renderer<'_> {
         // post_password_required() for a visitor without the cookie
         if site
             .post(post_id)
-            .is_some_and(|post| !post.password.is_empty())
+            .is_some_and(|post| self.context.password_required(&post))
         {
             return Vec::new();
         }

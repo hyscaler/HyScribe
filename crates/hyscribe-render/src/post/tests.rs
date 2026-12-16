@@ -406,3 +406,25 @@ fn attachments_have_thumbnails_but_on_their_page() {
         ..Request::default()
     }));
 }
+
+/// A post with a password is `post-password-required` until the visitor has
+/// given it, then `post-password-protected`.
+#[test]
+fn a_password_given_changes_the_class() {
+    let site = Fixture {
+        terms: HashMap::new(),
+        thumbnail: Vec::new(),
+        sticky: Vec::new(),
+    };
+    let class = |password: &str, asking: bool| {
+        let post = Post {
+            id: 9,
+            password: password.into(),
+            ..Post::default()
+        };
+        String::from_utf8(post_class_asking(&site, None, "", &post, asking)).unwrap()
+    };
+    assert!(class("x", true).contains("post-password-required"));
+    assert!(class("x", false).contains("post-password-protected"));
+    assert!(!class("", false).contains("post-password"));
+}

@@ -173,9 +173,25 @@ pub(crate) fn namespace_routes(namespace: &[u8]) -> Option<Vec<&'static str>> {
 }
 
 /// Every route's regex.
-#[cfg(test)]
 pub(crate) fn regexes() -> impl Iterator<Item = &'static str> {
     table().routes.iter().map(|route| route.regex.as_str())
+}
+
+/// The core namespaces, in the order registered.
+pub(crate) fn namespaces() -> impl Iterator<Item = &'static str> {
+    table().namespaces.iter().map(String::as_str)
+}
+
+/// Whether the router answers the core route `regex`: the one table both
+/// the router (`ported()`) and the index read, so a route the index lists
+/// is a route that works.
+pub(crate) fn served(regex: &str) -> bool {
+    static SERVED: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let served = SERVED.get_or_init(|| {
+        let ported = regexes().filter(|regex| crate::endpoints(regex).is_some());
+        ported.collect()
+    });
+    served.contains(&regex)
 }
 
 /// The first route `path` matches, of every namespace and whatever its
@@ -203,5 +219,26 @@ mod tests {
         for route in &table.routes {
             assert!(route.pattern.is_some(), "{}", route.regex);
         }
+    }
+
+    /// The index lists a route only if the router answers it: its
+    /// endpoints are every one the table gives, so `ported()` finds the
+    /// endpoint whichever one a request matches.
+    #[test]
+    fn served_routes_have_every_endpoint() {
+        let table = table();
+        let mut count = 0;
+        let mut unserved = Vec::new();
+        for route in &table.routes {
+            if served(&route.regex) {
+                let endpoints = crate::endpoints(&route.regex).unwrap_or_default();
+                assert_eq!(endpoints.len(), route.endpoints.len(), "{}", route.regex);
+                count += 1;
+            } else {
+                unserved.push(route.regex.as_str());
+            }
+        }
+        assert!(count > 90);
+        assert!(unserved.contains(&"/wp/v2/plugins"));
     }
 }

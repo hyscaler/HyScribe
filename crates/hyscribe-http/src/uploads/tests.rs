@@ -77,19 +77,88 @@ fn forms_give_post_and_files() {
 #[test]
 fn files_are_placed_whole_and_only_in_their_folder() {
     let dir = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
     for bad in ["", ".hidden", "..", "a/b", "a\\b", "a\0b"] {
         assert!(!stays(bad), "{bad:?}");
-        let refused = place(dir.path(), bad, b"x", false).unwrap_err();
+        let refused = place(&folder, bad, b"x", false).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
     }
-    place(dir.path(), "a.jpg", b"one", false).unwrap();
-    let taken = place(dir.path(), "a.jpg", b"two", false).unwrap_err();
+    place(&folder, "a.jpg", b"one", false).unwrap();
+    let taken = place(&folder, "a.jpg", b"two", false).unwrap_err();
     assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
-    place(dir.path(), "a.jpg", b"three", true).unwrap();
+    place(&folder, "a.jpg", b"three", true).unwrap();
     assert_eq!(std::fs::read(dir.path().join("a.jpg")).unwrap(), b"three");
     // No temporary file is left behind.
-    assert_eq!(names(dir.path()).unwrap(), ["a.jpg"]);
-    assert!(names(&dir.path().join("missing")).is_err());
+    assert_eq!(folder.names().unwrap(), ["a.jpg"]);
+}
+
+/// Placed by path, as on Windows, a file is made only under a name not
+/// taken, then linked to a name not taken or renamed over one, and its
+/// temporary name removed.
+#[test]
+fn files_placed_by_path_are_placed_whole() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = ByPath(dir.path().to_path_buf());
+    let mut file = folder.create("one").unwrap();
+    file.write_all(b"one").unwrap();
+    folder.give_mode(&file).unwrap();
+    let taken = folder.create("one").unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    folder.put("one", "a.jpg", false).unwrap();
+    let taken = folder.put("one", "a.jpg", false).unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    std::fs::write(dir.path().join("two"), b"two").unwrap();
+    folder.put("two", "a.jpg", true).unwrap();
+    assert_eq!(std::fs::read(dir.path().join("a.jpg")).unwrap(), b"two");
+    folder.remove("one", &file);
+    assert_eq!(folder.names().unwrap(), ["a.jpg"]);
+    assert!(ByPath(dir.path().join("missing")).names().is_err());
+}
+
+/// A temporary file is made only under a name nothing has: never over a
+/// file there, nor through a link to one elsewhere.
+#[cfg(unix)]
+#[test]
+fn a_temporary_file_is_never_made_over_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
+    std::fs::write(dir.path().join("there"), b"kept").unwrap();
+    std::fs::write(outside.path().join("target"), b"kept").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("target"), dir.path().join("link")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("new"), dir.path().join("dangling")).unwrap();
+    for name in ["there", "link", "dangling"] {
+        let refused = folder.create(name).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists, "{name}");
+    }
+    assert_eq!(std::fs::read(dir.path().join("there")).unwrap(), b"kept");
+    assert_eq!(
+        std::fs::read(outside.path().join("target")).unwrap(),
+        b"kept"
+    );
+    assert!(!outside.path().join("new").exists());
+}
+
+/// A folder that cannot be read cannot be listed.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_folder_is_not_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+    let listed = folder.names();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(listed.is_err());
+}
+
+/// Whether `folder` is the folder at `path`.
+#[cfg(unix)]
+fn is(folder: &Folder, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let open = std::fs::File::from(folder.0.try_clone().unwrap());
+    let (open, there) = (open.metadata().unwrap(), std::fs::metadata(path).unwrap());
+    (open.dev(), open.ino()) == (there.dev(), there.ino())
 }
 
 #[test]
@@ -111,8 +180,8 @@ fn image_sizes_come_from_the_files_in_the_uploads() {
 fn folders_stay_inside_the_uploads() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("uploads");
-    assert!(folder(&base, "/2026/11").is_some_and(|f| f.ends_with("2026/11")));
-    assert!(folder(&base, "").is_some());
+    assert!(folder(&base, "/2026/11").is_some_and(|f| is(&f, &base.join("2026/11"))));
+    assert!(folder(&base, "").is_some_and(|f| is(&f, &base)));
     let outside = dir.path().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, base.join("2025")).unwrap();
@@ -148,33 +217,75 @@ fn no_folder_is_made_outside_the_uploads() {
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     assert!(!dir.path().join("made").exists() && !dir.path().join("gone").exists());
     // What PHP accepts stays: repeated slashes and dots.
-    assert!(folder(&base, "//2026/./11/").is_some_and(|f| f.ends_with("2026/11")));
+    assert!(folder(&base, "//2026/./11/").is_some_and(|f| is(&f, &base.join("2026/11"))));
 }
 
-/// What a test does to the uploads before `folder()` makes a folder.
+/// What a test does to the uploads at a point of `folder()` or of a write.
 #[cfg(unix)]
 type Hook = Box<dyn Fn(&Path)>;
 
 #[cfg(unix)]
+type Slot = std::thread::LocalKey<std::cell::RefCell<Option<Hook>>>;
+
+#[cfg(unix)]
 thread_local! {
     static BEFORE_MAKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_WRITING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static AFTER_PLACING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs the hook a test set, if any, before `folder()` makes the folder at `path`.
+/// Runs the hook a test set in `slot`, if any, with `path`.
 #[cfg(unix)]
-pub(super) fn before_making(path: &Path) {
-    BEFORE_MAKING.with_borrow(|hook| {
+fn run(slot: &'static Slot, path: &Path) {
+    slot.with_borrow(|hook| {
         if let Some(hook) = hook {
             hook(path);
         }
     });
 }
 
+/// Runs the hook a test set, if any, before `folder()` makes the folder at `path`.
+#[cfg(unix)]
+pub(super) fn before_making(path: &Path) {
+    run(&BEFORE_MAKING, path);
+}
+
+/// Runs the hook a test set, if any, once `folder()` gave the folder at
+/// `path` and before an upload is written into it.
+#[cfg(unix)]
+pub(super) fn before_writing(path: &Path) {
+    run(&BEFORE_WRITING, path);
+}
+
+/// Runs the hook a test set, if any, once `place()` put its file in place,
+/// with the temporary name it wrote under.
+#[cfg(unix)]
+pub(super) fn after_placing(temporary: &Path) {
+    run(&AFTER_PLACING, temporary);
+}
+
+/// `read` on a thread of its own, `None` when it takes over five seconds.
+#[cfg(unix)]
+pub(super) fn within_seconds<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sent, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sent.send(read()));
+    got.recv_timeout(std::time::Duration::from_secs(5)).ok()
+}
+
+/// Moves the folder `path` to `moved` and puts a link to `outside` in its place.
+#[cfg(unix)]
+fn swap(path: &Path, moved: &Path, outside: &Path) {
+    std::fs::rename(path, moved).unwrap();
+    std::os::unix::fs::symlink(outside, path).unwrap();
+}
+
 /// `folder(base, "/2026/11")` with `base/2026` there, after `base/2026` is
 /// moved to `base/moved` and a link to `outside` put in its place just
 /// before `base/2026/11` is made.
 #[cfg(unix)]
-fn swapped_to(base: &Path, outside: &Path) -> Option<PathBuf> {
+fn swapped_to(base: &Path, outside: &Path) -> Option<Folder> {
     std::fs::create_dir_all(base.join("2026")).unwrap();
     let (base_, outside_) = (base.to_path_buf(), outside.to_path_buf());
     let swap = move |path: &Path| {
@@ -234,6 +345,141 @@ fn folders_made_by_path_are_checked_first() {
     assert!(made == base.join("2026/11") && made.is_dir());
 }
 
+/// An upload is written into the folder that was checked, also when a link
+/// to another folder takes that folder's place before the write.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_written_into_the_folder_that_was_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, outside) = (dir.path().join("uploads"), dir.path().join("outside"));
+    std::fs::create_dir(&outside).unwrap();
+    let uploads = uploads(&base);
+    let site = site_with(&[]).await;
+    let (moved, outside_) = (base.join("2026/checked"), outside.clone());
+    let hook = move |path: &Path| swap(path, &moved, &outside_);
+    BEFORE_WRITING.set(Some(Box::new(hook)));
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("a.jpg", corpus("small.jpg")), time, false);
+    BEFORE_WRITING.set(None);
+    assert_eq!(handled.unwrap().file, "2026/11/a.jpg");
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+    let written = std::fs::read(base.join("2026/checked/a.jpg")).unwrap();
+    assert_eq!(written, corpus("small.jpg"));
+}
+
+/// The temporary name is removed only while it still names the file
+/// written: a file another writer put there since is kept, after a link
+/// as after a rename.
+#[cfg(unix)]
+#[test]
+fn only_its_own_temporary_file_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = folder(dir.path(), "").unwrap();
+    let base = dir.path().to_path_buf();
+    let other = move |temporary: &Path| {
+        std::fs::write(base.join("other"), b"other").unwrap();
+        std::fs::rename(base.join("other"), base.join(temporary)).unwrap();
+    };
+    AFTER_PLACING.set(Some(Box::new(other)));
+    let placed = [("a.jpg", false), ("b.jpg", true)]
+        .map(|(name, replace)| place(&folder, name, b"x", replace));
+    AFTER_PLACING.set(None);
+    assert!(placed.iter().all(Result::is_ok));
+    let kept = folder
+        .names()
+        .unwrap()
+        .into_iter()
+        .filter(|name| name.starts_with('.'));
+    let kept: Vec<Vec<u8>> = kept
+        .map(|name| std::fs::read(dir.path().join(name)).unwrap())
+        .collect();
+    assert_eq!(kept, [b"other", b"other"]);
+}
+
+/// An upload is discarded only from its own folder: once a link to another
+/// folder takes that folder's place, nothing is deleted.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_discarded_only_from_its_own_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("a.jpg", corpus("small.jpg")), time, false);
+    let handled = handled.unwrap();
+    std::fs::write(outside.path().join("a.jpg"), b"kept").unwrap();
+    let moved = dir.path().join("2026/checked");
+    swap(&dir.path().join("2026/11"), &moved, outside.path());
+    uploads.discard(&handled);
+    assert!(outside.path().join("a.jpg").is_file() && moved.join("a.jpg").is_file());
+}
+
+/// A FIFO in the uploads is no image: its size is not waited for.
+#[cfg(unix)]
+#[test]
+fn a_fifo_has_no_image_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.path().join("pipe.jpg"))
+        .status();
+    assert!(made.unwrap().success());
+    let uploads = uploads(dir.path());
+    assert_eq!(
+        within_seconds(move || uploads.image_size("pipe.jpg")),
+        Some(None)
+    );
+}
+
+/// An image's sizes are written only into the uploads: once a link to
+/// another folder takes the place of the upload's folder, none is written.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_size_is_written_through_a_link_put_in_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false);
+    let handled = handled.unwrap();
+    let moved = dir.path().join("2026/checked");
+    swap(&dir.path().join("2026/11"), &moved, outside.path());
+    assert!(uploads.generate(&site, &handled, 5).is_err());
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 1);
+}
+
+/// The uploads folder may itself be a link, as may a folder above it: the
+/// upload and its sizes are written where the link leads.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_uploads_folder_may_be_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = dir.path().join("uploads");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    for (base, written) in [
+        (link.clone(), real.clone()),
+        (link.join("site"), real.join("site")),
+    ] {
+        let uploads = uploads(&base);
+        let handled = uploads.handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false);
+        let handled = handled.unwrap();
+        assert_eq!(handled.file, "2026/11/photo.jpg");
+        uploads.generate(&site, &handled, 5).unwrap();
+        for name in ["photo.jpg", "photo-150x150.jpg", "photo-300x225.jpg"] {
+            assert!(
+                written.join("2026/11").join(name).is_file(),
+                "{base:?} {name}"
+            );
+        }
+    }
+}
+
 /// As `wp_mkdir_p()` and `_wp_handle_upload()` set them, whatever the
 /// umask: new folders take the mode of the folder above them, files their
 /// folder's without execute bits.
@@ -249,14 +495,15 @@ fn folders_and_files_take_their_parent_s_mode() {
     set(dir.path(), 0o2750);
     let base = dir.path().join("uploads");
     let made = folder(&base, "/2026/11").unwrap();
-    for path in [&base, &base.join("2026"), &made] {
+    let path = base.join("2026/11");
+    for path in [&base, &base.join("2026"), &path] {
         assert_eq!(mode(path), 0o2750, "{path:?}");
     }
     place(&made, "a.txt", b"a", false).unwrap();
-    assert_eq!(mode(&made.join("a.txt")), 0o640);
-    set(&made, 0o755);
+    assert_eq!(mode(&path.join("a.txt")), 0o640);
+    set(&path, 0o755);
     place(&made, "a.txt", b"b", true).unwrap();
-    assert_eq!(mode(&made.join("a.txt")), 0o644);
+    assert_eq!(mode(&path.join("a.txt")), 0o644);
     // A folder already there keeps its own mode.
     set(&base, 0o700);
     assert!(folder(&base, "/2026/12").is_some());
@@ -275,7 +522,8 @@ fn folders_take_every_bit_of_their_parent_s_mode() {
     let parent = dir.path().join("uploads");
     std::fs::create_dir(&parent).unwrap();
     std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o4750)).unwrap();
-    let made = folder(&parent, "/2026/11").unwrap();
+    assert!(folder(&parent, "/2026/11").is_some());
+    let made = parent.join("2026/11");
     assert_eq!((mode(&parent.join("2026")), mode(&made)), (0o4750, 0o4750));
     let relative = Path::new("hyscribe-uploads-test-relative");
     assert!(folder(relative, "/2026/11").is_none());
@@ -478,6 +726,11 @@ async fn sizes_are_made_on_the_pool_and_written_beside_the_upload() {
     let locked = std::fs::Permissions::from_mode(0o500);
     std::fs::set_permissions(dir.path().join("2026/11"), locked).unwrap();
     assert!(uploads.generate(&site, &handled, 5).is_err());
+    // Without folders by month, beside the upload in the uploads folder.
+    let flat = site_with(&[("uploads_use_yearmonth_folders", b"")]).await;
+    let handled = uploads.handle(&flat, sent("flat.jpg", corpus("photo.jpg")), time, false);
+    uploads.generate(&flat, &handled.unwrap(), 6).unwrap();
+    assert!(dir.path().join("flat-150x150.jpg").is_file());
 }
 
 /// The superglobals hold a POST's form only, as PHP's `$_POST` does, no
@@ -644,6 +897,28 @@ fn files_stay_inside_the_folder() {
     assert!(outside.path().join("d.png").exists());
 }
 
+/// Without month folders an attachment's `dirname()` is `.`, the uploads
+/// folder itself: its sizes and backups are deleted there as its original is.
+#[test]
+fn files_beside_the_month_folders_are_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    for name in ["b.png", "b-150x150.png", "b-e1.png", "kept.png"] {
+        std::fs::write(dir.path().join(name), b"abc").unwrap();
+    }
+    let pair = |file: &str, folder: &str| (file.as_bytes().to_vec(), folder.as_bytes().to_vec());
+    uploads.delete(&[
+        pair("b-150x150.png", "."),
+        pair("./b-e1.png", "."),
+        pair("b.png", ""),
+        pair(".", "."),
+        pair("./../kept.png", "."),
+    ]);
+    let left = std::fs::read_dir(dir.path()).unwrap();
+    let left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(left, ["kept.png"]);
+}
+
 #[test]
 fn add_attachment_reaches_the_extensions() {
     let ((), fired) = hyscribe_testkit::hooks::recorded(&[], || NoHooks.add_attachment(5));
@@ -663,7 +938,7 @@ fn every_name_windows_would_misread_is_a_file_on_unix() {
     for name in ["CON", "nul.jpg", "COM1.png", "a:b.jpg", "a.jpg.", "a.jpg "] {
         assert!(stays(name), "{name:?}");
     }
-    let uploads = uploads(Path::new("u"));
+    let uploads = Local::new(PathBuf::from("u"));
     assert_eq!(
         uploads.path(b"2026/11/CON.jpg"),
         Some(Path::new("u/2026/11/CON.jpg").to_path_buf())
@@ -689,7 +964,7 @@ fn windows_names_stay_files() {
     ] {
         assert!(stays(name), "{name:?}");
     }
-    let uploads = uploads(Path::new("u"));
+    let uploads = Local::new(PathBuf::from("u"));
     assert_eq!(uploads.path(b"2026/11/CON.jpg"), None);
     assert_eq!(uploads.path(b"2026/11/a:b.jpg"), None);
     assert_eq!(uploads.path(b"2026/11/\xff.jpg"), None);
@@ -698,5 +973,572 @@ fn windows_names_stay_files() {
     assert_eq!(
         uploads.path(b"2026/11/a.jpg"),
         Some(Path::new("u/2026/11/a.jpg").to_path_buf())
+    );
+}
+
+/// The configuration of a bucket of a test, its files public at `public`.
+fn bucket_config(public: Option<&str>) -> hyscribe_config::storage::Bucket {
+    let mut values: std::collections::HashMap<String, String> = [
+        ("STORAGE", "s3"),
+        ("STORAGE_BUCKET", "test-bucket"),
+        ("STORAGE_REGION", "us-east-1"),
+        ("STORAGE_ACCESS_KEY_ID", "id"),
+        ("STORAGE_SECRET_ACCESS_KEY", "secret"),
+        ("STORAGE_PREFIX", "site/uploads"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    if let Some(public) = public {
+        values.insert("STORAGE_PUBLIC_URL".into(), public.into());
+    }
+    match hyscribe_config::storage::storage(&values).unwrap() {
+        hyscribe_config::storage::Storage::S3(bucket) => bucket,
+        hyscribe_config::storage::Storage::Local | hyscribe_config::storage::Storage::Azure(_) => {
+            unreachable!()
+        }
+    }
+}
+
+pub(crate) fn in_bucket(
+    store: &Arc<hyscribe_storage::memory::Memory>,
+    public: Option<&str>,
+) -> Uploads {
+    let objects = Arc::clone(store) as Arc<dyn hyscribe_storage::Objects>;
+    Uploads::bucket(
+        objects,
+        &bucket_config(public),
+        1 << 20,
+        ImageLimits::default(),
+    )
+}
+
+/// A bucket that lists nothing the first `blind` times, as one does that has not caught up with
+/// the puts of a request that just ran.
+struct Stale {
+    inner: Arc<hyscribe_storage::memory::Memory>,
+    blind: std::sync::atomic::AtomicU32,
+}
+
+impl hyscribe_storage::Objects for Stale {
+    fn put(
+        &self,
+        key: &hyscribe_storage::Key,
+        bytes: &[u8],
+        options: &hyscribe_storage::PutOptions,
+        condition: hyscribe_storage::Condition,
+    ) -> Result<hyscribe_storage::Stored, hyscribe_storage::Error> {
+        self.inner.put(key, bytes, options, condition)
+    }
+
+    fn get(
+        &self,
+        key: &hyscribe_storage::Key,
+        range: Option<(u64, u64)>,
+        max: usize,
+    ) -> Result<Option<hyscribe_storage::Object>, hyscribe_storage::Error> {
+        self.inner.get(key, range, max)
+    }
+
+    fn head(
+        &self,
+        key: &hyscribe_storage::Key,
+    ) -> Result<Option<hyscribe_storage::Meta>, hyscribe_storage::Error> {
+        self.inner.head(key)
+    }
+
+    fn list(
+        &self,
+        prefix: &str,
+        max: usize,
+    ) -> Result<Vec<hyscribe_storage::xml::Entry>, hyscribe_storage::Error> {
+        let left = self.blind.load(std::sync::atomic::Ordering::SeqCst);
+        match left {
+            0 => self.inner.list(prefix, max),
+            _ => {
+                self.blind
+                    .store(left - 1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn delete(&self, key: &hyscribe_storage::Key) -> Result<(), hyscribe_storage::Error> {
+        self.inner.delete(key)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_takes_uploads_by_month_under_its_prefix() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let uploads = in_bucket(&store, None);
+    assert_eq!(uploads.public_url(), None);
+    assert_eq!(uploads.basedir(), b"s3://test-bucket/site/uploads");
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let first = uploads
+        .handle(&site, sent("a b.jpeg", corpus("small.jpg")), time, true)
+        .unwrap();
+    assert_eq!(first.file, "2026/11/a-b.jpeg");
+    // Served by HyScribe: the address is the site's own.
+    assert_eq!(
+        first.url,
+        b"http://127.0.0.1:8081/wp-content/uploads/2026/11/a-b.jpeg"
+    );
+    let second = uploads
+        .handle(&site, sent("a b.jpeg", corpus("small.jpg")), time, true)
+        .unwrap();
+    assert_eq!(second.file, "2026/11/a-b-1.jpeg");
+    let held: Vec<String> = store.objects().keys().cloned().collect();
+    assert_eq!(
+        held,
+        [
+            "site/uploads/2026/11/a-b-1.jpeg",
+            "site/uploads/2026/11/a-b.jpeg"
+        ]
+    );
+    assert_eq!(
+        uploads.file_size(b"2026/11/a-b.jpeg"),
+        Some(Some(corpus("small.jpg").len() as u64))
+    );
+    assert!(uploads.image_size("2026/11/a-b.jpeg").is_some());
+    uploads.discard(&first);
+    assert_eq!(store.objects().len(), 1);
+    uploads.delete(&[(b"2026/11/a-b-1.jpeg".to_vec(), b"2026/11".to_vec())]);
+    assert!(store.objects().is_empty());
+    // The options of the folder and its address are not the bucket's.
+    let moved = site_with(&[
+        ("upload_path", b"elsewhere"),
+        ("upload_url_path", b"http://other/up"),
+    ])
+    .await;
+    let handled = uploads.handle(&moved, sent("c.jpg", corpus("small.jpg")), time, true);
+    assert_eq!(handled.unwrap().file, "2026/11/c.jpg");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bucket_with_a_public_url_gives_it_as_the_address() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let uploads = in_bucket(&store, Some("https://cdn.example.com/media"));
+    assert_eq!(
+        uploads.public_url().as_deref(),
+        Some(&b"https://cdn.example.com/media/site/uploads"[..])
+    );
+    let site = site_with(&[]).await.with_uploads(uploads);
+    let uploads = site.uploads.clone().unwrap();
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("a.jpg", corpus("small.jpg")), time, true)
+        .unwrap();
+    assert_eq!(
+        handled.url,
+        b"https://cdn.example.com/media/site/uploads/2026/11/a.jpg"
+    );
+    // A folder's uploads change no address.
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(self::uploads(dir.path()).public_url(), None);
+}
+
+/// What Media Settings say about where the uploads are.
+#[test]
+fn a_bucket_describes_itself_for_media_settings_and_a_folder_does_not() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let note = in_bucket(&store, Some("https://cdn.example.com/media"))
+        .note()
+        .unwrap();
+    assert_eq!(note.location, "s3://test-bucket/site/uploads");
+    assert_eq!(
+        note.public_url.as_deref(),
+        Some("https://cdn.example.com/media/site/uploads")
+    );
+    assert_eq!(in_bucket(&store, None).note().unwrap().public_url, None);
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(self::uploads(dir.path()).note(), None);
+}
+
+/// Uploads into a bucket that lists nothing the first `blind` times.
+fn blind_bucket(memory: &Arc<hyscribe_storage::memory::Memory>, blind: u32) -> Uploads {
+    let stale = Arc::new(Stale {
+        inner: Arc::clone(memory),
+        blind: blind.into(),
+    });
+    let config = bucket_config(None);
+    let remote = remote::Remote::new(
+        stale,
+        (&config.name, config.prefix),
+        ("x".into(), None),
+        None,
+    );
+    let remote = Arc::new(remote);
+    Uploads::kept(
+        Place::Bucket(Arc::clone(&remote)),
+        remote,
+        1 << 20,
+        ImageLimits::default(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_taken_in_the_meantime_is_numbered_past() {
+    let memory = Arc::new(hyscribe_storage::memory::Memory::new());
+    memory.insert("site/uploads/2026/11/a.jpg", b"first");
+    let uploads = blind_bucket(&memory, 1);
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("a.jpg", corpus("small.jpg")), time, true)
+        .unwrap();
+    assert_eq!(handled.file, "2026/11/a-1.jpg");
+    assert_eq!(
+        memory.objects()["site/uploads/2026/11/a.jpg"].bytes,
+        b"first"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_stays_taken_gives_php_s_message() {
+    let memory = Arc::new(hyscribe_storage::memory::Memory::new());
+    memory.insert("site/uploads/2026/11/a.jpg", b"x");
+    for n in 1..=8 {
+        memory.insert(&format!("site/uploads/2026/11/a-{n}.jpg"), b"x");
+    }
+    let uploads = blind_bucket(&memory, u32::MAX);
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads.handle(&site, sent("a.jpg", corpus("small.jpg")), time, true);
+    assert_eq!(
+        handled.unwrap_err(),
+        Refused::Message(
+            "The uploaded file could not be moved to wp-content/uploads/2026/11.".into()
+        )
+    );
+    // A bucket that is down says the same.
+    let down = Arc::new(hyscribe_storage::memory::Memory::new());
+    down.fail_when(|_, _| true);
+    let uploads = in_bucket(&down, None);
+    let handled = uploads.handle(&site, sent("b.jpg", corpus("small.jpg")), time, true);
+    assert_eq!(
+        handled.unwrap_err(),
+        Refused::Message(
+            "The uploaded file could not be moved to wp-content/uploads/2026/11.".into()
+        )
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_size_that_cannot_be_put_is_left_out_and_the_original_stays() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let uploads = in_bucket(&store, None);
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
+        .unwrap();
+    let generated = uploads.generate(&site, &handled, 5).unwrap();
+    assert_eq!(generated.files.len(), 2);
+    assert_eq!(store.objects().len(), 3);
+    uploads.delete(&[
+        (b"2026/11/photo-150x150.jpg".to_vec(), b"2026/11".to_vec()),
+        (b"2026/11/photo-300x225.jpg".to_vec(), b"2026/11".to_vec()),
+    ]);
+    store.fail_when(|call, key| {
+        call == hyscribe_storage::memory::Call::Put && key.ends_with("photo-300x225.jpg")
+    });
+    let kept = uploads.generate(&site, &handled, 5).unwrap();
+    // The row's original and the other size stay; the metadata names only them.
+    assert_eq!(kept.files.len(), 1);
+    assert!(kept.files[0].path.ends_with("photo-150x150.jpg"));
+    let held = store.objects();
+    let keys: Vec<&str> = held.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "site/uploads/2026/11/photo-150x150.jpg",
+            "site/uploads/2026/11/photo.jpg"
+        ]
+    );
+    let Value::Array(meta) = &kept.meta else {
+        panic!("an array");
+    };
+    let sizes = meta
+        .iter()
+        .find_map(|(key, value)| match (key, value) {
+            (hyscribe_phpser::Key::String(k), Value::Array(sizes)) if k == b"sizes" => Some(sizes),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(sizes.len(), 1);
+    assert_eq!(
+        sizes[0].0,
+        hyscribe_phpser::Key::String(b"thumbnail".to_vec())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scaled_original_that_cannot_be_put_stops_the_upload() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let uploads = in_bucket(&store, None);
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("big.jpg", corpus("big.jpg")), time, false)
+        .unwrap();
+    store.fail_when(|call, key| {
+        call == hyscribe_storage::memory::Call::Put && key.ends_with("-scaled.jpg")
+    });
+    let failed = uploads.generate(&site, &handled, 5).unwrap_err();
+    assert_eq!(failed, Refused::Failed("a size was not written".into()));
+    // Nothing is taken back: the original is what the row names.
+    assert!(store.objects().contains_key("site/uploads/2026/11/big.jpg"));
+}
+
+/// A bucket that counts the bytes it hands out.
+struct Counting {
+    inner: Arc<hyscribe_storage::memory::Memory>,
+    sent: std::sync::atomic::AtomicU64,
+}
+
+impl hyscribe_storage::Objects for Counting {
+    fn put(
+        &self,
+        key: &hyscribe_storage::Key,
+        bytes: &[u8],
+        options: &hyscribe_storage::PutOptions,
+        condition: hyscribe_storage::Condition,
+    ) -> Result<hyscribe_storage::Stored, hyscribe_storage::Error> {
+        self.inner.put(key, bytes, options, condition)
+    }
+
+    fn get(
+        &self,
+        key: &hyscribe_storage::Key,
+        range: Option<(u64, u64)>,
+        max: usize,
+    ) -> Result<Option<hyscribe_storage::Object>, hyscribe_storage::Error> {
+        let got = self.inner.get(key, range, max)?;
+        let len = got.as_ref().map_or(0, |got| got.bytes.len() as u64);
+        self.sent
+            .fetch_add(len, std::sync::atomic::Ordering::SeqCst);
+        Ok(got)
+    }
+
+    fn head(
+        &self,
+        key: &hyscribe_storage::Key,
+    ) -> Result<Option<hyscribe_storage::Meta>, hyscribe_storage::Error> {
+        self.inner.head(key)
+    }
+
+    fn list(
+        &self,
+        prefix: &str,
+        max: usize,
+    ) -> Result<Vec<hyscribe_storage::xml::Entry>, hyscribe_storage::Error> {
+        self.inner.list(prefix, max)
+    }
+
+    fn delete(&self, key: &hyscribe_storage::Key) -> Result<(), hyscribe_storage::Error> {
+        self.inner.delete(key)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_size_of_an_image_in_a_bucket_is_read_from_its_first_bytes() {
+    let store = Arc::new(hyscribe_storage::memory::Memory::new());
+    let counting = Arc::new(Counting {
+        inner: Arc::clone(&store),
+        sent: std::sync::atomic::AtomicU64::new(0),
+    });
+    let objects = Arc::clone(&counting) as Arc<dyn hyscribe_storage::Objects>;
+    let uploads = Uploads::bucket(
+        objects,
+        &bucket_config(None),
+        1 << 20,
+        ImageLimits::default(),
+    );
+    // A real header followed by megabytes that are never needed.
+    let mut image = corpus("small.jpg").to_vec();
+    image.extend(std::iter::repeat_n(0_u8, 5 << 20));
+    store.insert("site/uploads/2026/11/a.jpg", &image);
+    let size = uploads.image_size("2026/11/a.jpg");
+    assert_eq!(size.map(|s| s.0 > 0 && s.1 > 0), Some(true));
+    let sent = counting.sent.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(sent <= HEADER_BYTES, "{sent} bytes were read");
+    // A file that is no image is read in growing parts, up to the limit, and gives none.
+    store.insert("site/uploads/2026/11/b.jpg", &vec![7_u8; 3 << 20]);
+    assert_eq!(uploads.image_size("2026/11/b.jpg"), None);
+    // A header that needs more than the first part is still found.
+    let small = corpus("small.jpg").to_vec();
+    let at = small.windows(2).position(|w| w == [0xFF, 0xDB]).unwrap();
+    let (head, tail) = small.split_at(at);
+    let mut late = head.to_vec();
+    for _ in 0..4 {
+        late.extend([0xFF, 0xFE, 0xEA, 0x62]);
+        late.extend(vec![0_u8; 0xEA62 - 2]);
+    }
+    late.extend(tail);
+    store.insert("site/uploads/2026/11/c.jpg", &late);
+    assert!(uploads.image_size("2026/11/c.jpg").is_some());
+    // A file shorter than the first part is read once.
+    store.insert("site/uploads/2026/11/d.txt", b"Plain notes.");
+    assert_eq!(uploads.image_size("2026/11/d.txt"), None);
+    let reads = store
+        .calls()
+        .iter()
+        .filter(|(call, key)| {
+            *call == hyscribe_storage::memory::Call::Get && key.ends_with("d.txt")
+        })
+        .count();
+    assert_eq!(reads, 1);
+}
+
+/// Uploads, their sizes, a range, a condition and a delete against a real store: the MinIO container.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_real_bucket_keeps_serves_and_forgets_uploads() {
+    hyscribe_storage::minio::with_minio(|| {
+        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(real_bucket()));
+    });
+}
+
+async fn real_bucket() {
+    use tower::ServiceExt as _;
+    let name = format!(
+        "e2e-{}-{}",
+        std::process::id(),
+        std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()
+    );
+    let client = Arc::new(hyscribe_storage::minio::bucket(&name));
+    let mut config = bucket_config(None);
+    config.name = name;
+    let uploads = Uploads::bucket(client.clone(), &config, 1 << 20, ImageLimits::default());
+    let site = Arc::new(site_with(&[]).await.with_uploads(uploads));
+    let uploads = site.uploads.clone().unwrap();
+    let time = ("2026-11-17 00:00:00", WHO);
+    let handled = uploads
+        .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
+        .unwrap();
+    assert_eq!(handled.file, "2026/11/photo.jpg");
+    let generated = uploads.generate(&site, &handled, 5).unwrap();
+    assert_eq!(generated.files.len(), 2);
+    // A second upload of the name is numbered past it, the first kept.
+    let again = uploads
+        .handle(&site, sent("photo.jpg", corpus("photo.jpg")), time, false)
+        .unwrap();
+    assert_eq!(again.file, "2026/11/photo-1.jpg");
+    let get = |path: &'static str, headers: Vec<(&'static str, String)>| {
+        let site = Arc::clone(&site);
+        async move {
+            let mut request = axum::http::Request::builder().uri(path);
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            let request = request.body(axum::body::Body::empty()).unwrap();
+            crate::router(site).oneshot(request).await.unwrap()
+        }
+    };
+    let whole = get("/wp-content/uploads/2026/11/photo.jpg", vec![]).await;
+    assert_eq!(whole.status(), 200);
+    let etag = whole.headers()[header::ETAG].to_str().unwrap().to_string();
+    assert!(whole.headers().contains_key(header::LAST_MODIFIED));
+    let bytes = axum::body::to_bytes(whole.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], &corpus("photo.jpg")[..]);
+    let part = get(
+        "/wp-content/uploads/2026/11/photo.jpg",
+        vec![("range", "bytes=0-9".into())],
+    )
+    .await;
+    assert_eq!(part.status(), 206);
+    let part = axum::body::to_bytes(part.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&part[..], &corpus("photo.jpg")[..10]);
+    let cached = get(
+        "/wp-content/uploads/2026/11/photo.jpg",
+        vec![("if-none-match", etag)],
+    )
+    .await;
+    assert_eq!(cached.status(), 304);
+    // A size is there, and every size goes with a delete.
+    assert_eq!(
+        get("/wp-content/uploads/2026/11/photo-150x150.jpg", vec![])
+            .await
+            .status(),
+        200
+    );
+    let files = [
+        (b"2026/11/photo.jpg".to_vec(), b"2026/11".to_vec()),
+        (b"2026/11/photo-150x150.jpg".to_vec(), b"2026/11".to_vec()),
+        (b"2026/11/photo-300x225.jpg".to_vec(), b"2026/11".to_vec()),
+    ];
+    uploads.delete(&files);
+    assert_eq!(
+        get("/wp-content/uploads/2026/11/photo.jpg", vec![])
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(
+        get("/wp-content/uploads/2026/11/photo-150x150.jpg", vec![])
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(
+        uploads.file_size(b"2026/11/photo-1.jpg"),
+        Some(Some(corpus("photo.jpg").len() as u64))
+    );
+    uploads.discard(&again);
+    assert_eq!(uploads.file_size(b"2026/11/photo-1.jpg"), Some(None));
+}
+
+#[test]
+fn a_folder_that_leads_nowhere_is_refused_by_a_put_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = Local::new(dir.path().to_path_buf());
+    assert!(matches!(
+        uploads.put("../out", "a.jpg", b"x", false),
+        Err(Fault::Folder)
+    ));
+    assert!(matches!(uploads.names("../out"), Err(Fault::Folder)));
+}
+
+#[test]
+fn a_size_leaves_the_metadata_only_by_its_file_name() {
+    let text = |bytes: &[u8]| Value::String(bytes.to_vec());
+    let name = |bytes: &[u8]| Key::String(bytes.to_vec());
+    let size = |file: &[u8]| Value::Array(vec![(name(b"file"), text(file))]);
+    let sizes = Value::Array(vec![
+        (name(b"thumbnail"), size(b"a.jpg")),
+        (name(b"medium"), size(b"b.jpg")),
+        (name(b"odd"), Value::Int(2)),
+    ]);
+    let mut meta = Value::Array(vec![
+        (name(b"width"), Value::Int(1)),
+        (name(b"sizes"), sizes),
+    ]);
+    leave_out(&mut meta, "a.jpg");
+    let Value::Array(entries) = &meta else {
+        panic!("an array");
+    };
+    let Value::Array(left) = &entries[1].1 else {
+        panic!("sizes");
+    };
+    let keys: Vec<&Key> = left.iter().map(|(key, _)| key).collect();
+    assert_eq!(keys, [&name(b"medium"), &name(b"odd")]);
+    // What is not the shape of metadata stays as it is.
+    let mut other = Value::Int(3);
+    leave_out(&mut other, "a.jpg");
+    assert_eq!(other, Value::Int(3));
+}
+
+#[test]
+fn a_folder_names_itself_as_the_base_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    assert_eq!(
+        uploads.basedir(),
+        dir.path().to_string_lossy().as_bytes().to_vec()
     );
 }

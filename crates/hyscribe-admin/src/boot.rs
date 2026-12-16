@@ -11,7 +11,8 @@ use std::sync::OnceLock;
 use hyscribe_phpser::{Key, Value, json_decode, json_encode};
 use hyscribe_render::head::{PageModule, json_hex_tag};
 
-use crate::assets::Assets;
+use crate::assets::{Assets, locale_data_call};
+use crate::look;
 use crate::menu::Screen;
 use crate::page::{Extras, Page, Request, admin_page_with, object, text as page_text};
 use crate::plugins::active_plugins;
@@ -247,6 +248,11 @@ fn prerequisite_script(screen: Boot, assets: &mut Assets) {
     let (deps, ver) = boot_scripts();
     let handle = format!("{}-wp-admin-prerequisites", screen.slug());
     assets.register_footer_script(&handle, &deps, &ver);
+    // The module sets the page's title in the browser, ending it in
+    // WordPress: its wording comes before it starts, as a script's
+    // translations do (ADR 0008).
+    let json = look::script_translations(look::BOOT).unwrap_or_default();
+    assets.add_inline_script(&handle, "before", &locale_data_call(&json));
     let start = format!(
         "( ( mountId, routes, initModules ) => {{\n\tconst run = async () => {{\n\t\tconst mod = await import( \"@wordpress/boot\" );\n\t\tmod.initSinglePage( {{ mountId, routes, initModules }} );\n\t}};\n\tif ( document.readyState === \"loading\" ) {{\n\t\tdocument.addEventListener( \"DOMContentLoaded\", run );\n\t}} else {{\n\t\trun();\n\t}}\n}} )( \"{}-wp-admin-app\", {}, [] );",
         screen.slug(),
@@ -479,7 +485,11 @@ pub fn boot_page(
         },
         script_after: &[],
         late_styles: &[],
-        admin_head: "",
+        admin_head: if screen == Boot::Connectors {
+            look::CONNECTORS_STYLE
+        } else {
+            ""
+        },
         admin_footer: "",
         footer_scripts: "",
         content: &content,

@@ -46,7 +46,7 @@ Primary mode serves the site and writes to the database.
 2. Set `MODE=primary` in `.env`, remove any `WP_HOME` and `WP_SITEURL` used for trying, and set `BEHIND_PROXY=true` if a proxy is in front
 3. `./hyscribe config check`, then `./hyscribe service restart`
 4. Read the log (`./hyscribe service log`) for `writes refused:` lines: HyScribe does not write to a table whose engine cannot roll back (MyISAM, for example; the line gives the `ALTER TABLE ... ENGINE=InnoDB` that converts it), nor to a database whose `db_version` it does not support
-5. Read it for `cron:` lines too: the scheduled core jobs run in the service unless `DISABLE_WP_CRON` is set or an `object-cache.php` was found
+5. Read it for `cron:` lines too: the scheduled core jobs and extensions' events run in the service unless `DISABLE_WP_CRON` is set or an `object-cache.php` was found
 6. Check that `UPLOADS_DIR` names the site's `wp-content/uploads` and that the service user can write it: HyScribe serves `/wp-content/uploads/` from there and writes new images there, where PHP WordPress finds them after a switch back. Then point the reverse proxy at HyScribe
 7. Log in at `/hs-login` (old `/wp-login.php` links redirect there)
 
@@ -57,7 +57,7 @@ Users log in again: HyScribe keeps its own sessions under `sessions/`, so a PHP 
 PHP WordPress may keep running on the same database, for example for WP-CLI or a screen HyScribe answers 501, and the two are as safe together as two PHP servers. Two things to know:
 
 - A persistent object cache (an `object-cache.php` drop-in with Redis or Memcached) is not cleared by HyScribe's writes, so PHP WordPress can show stale data until it expires. Flush it after HyScribe has written, and before switching back
-- HyScribe runs only WordPress's core jobs. Plugins' events and the update checks wait in the `cron` option until PHP WordPress runs its cron. To keep them running, have the system's cron call PHP's `wp-cron.php` as before; it takes the same `doing_cron` lock as HyScribe, so the two never run events at once
+- HyScribe runs WordPress's core jobs and the events of its own active extensions. PHP plugins' events and the update checks wait in the `cron` option until PHP WordPress runs its cron. To keep them running, have the system's cron call PHP's `wp-cron.php` as before; it takes the same `doing_cron` lock as HyScribe, so the two never run events at once
 
 ## Switching back to PHP WordPress
 
@@ -65,9 +65,27 @@ PHP WordPress may keep running on the same database, for example for WP-CLI or a
 2. If the site uses a persistent object cache, flush it
 3. Point the reverse proxy back at PHP WordPress, including `/wp-content/uploads/`
 4. Users log in again through `wp-login.php`
-5. Visit a page or run PHP's cron once, so the events HyScribe left due (plugins' events, update checks) run
+5. Visit a page or run PHP's cron once, so the events HyScribe left due (PHP plugins' events, update checks) run
 
 Everything HyScribe wrote is in the WordPress tables, in WordPress's format, and the `cron` option keeps every event. Uploaded images are in `UPLOADS_DIR`, the folder PHP WordPress already uses. HyScribe keeps only its login sessions and logs outside the database, in `hyscribe/`, which PHP WordPress does not need. Keep the `hyscribe/` folder until you are sure; to remove HyScribe, delete it (for a site whose uploads live in `hyscribe/uploads/`, move them out first).
+
+### With uploads in a bucket
+
+On `STORAGE=s3` the files stay in the bucket, and PHP WordPress reads them there with Human Made's S3 Uploads plugin:
+
+1. Install S3 Uploads with the AWS SDK for PHP it needs (Composer), as its own documentation says
+2. Set its constants in `wp-config.php` from HyScribe's keys, as the table has them
+3. For a store other than AWS, give the plugin's client the endpoint with its filter `s3_uploads_s3_client_params` (`endpoint`, and `use_path_style_endpoint` where `STORAGE_PATH_STYLE` is `yes`)
+4. Keep the uploads folder as well: personal data exports are there, not in the bucket
+
+| S3 Uploads | HyScribe |
+| --- | --- |
+| `S3_UPLOADS_BUCKET` | `STORAGE_BUCKET`, followed by the part of `STORAGE_PREFIX` before its last name, `uploads` (nothing for the default prefix) |
+| `S3_UPLOADS_REGION` | `STORAGE_REGION` |
+| `S3_UPLOADS_KEY`, `S3_UPLOADS_SECRET` | `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` |
+| `S3_UPLOADS_BUCKET_URL` | `STORAGE_PUBLIC_URL`, followed by the same part of the prefix |
+
+A prefix that does not end in `uploads` has no equivalent in the plugin. The plugin has no proxy mode: it names the bucket's address in every link, so visitors must be able to read the objects there. On `STORAGE=azure`, or to go back without the plugin, run `./hyscribe storage pull` first, which writes the bucket's files into the uploads folder.
 
 ## What the switch-back suite guarantees
 
@@ -91,5 +109,7 @@ Then PHP WordPress 7.2, on the same database with `WP_DEBUG` on, checks:
 - PHP's REST read of each object HyScribe's REST API wrote equals HyScribe's answer
 - 50 admin screens and front end pages, as the administrator, the user HyScribe added and a visitor, answer their status and show their text, with no PHP or database error
 - PHP's debug log stays empty
+
+It runs again with the uploads in an S3 bucket and PHP WordPress with S3 Uploads over it, which also uploads the same files, compares what both recorded, and deletes every attachment from the bucket.
 
 It does not yet cover the REST writes of terms, comments, users and settings, nor anything HyScribe does not do, and it runs on the default install, not on your site's data. Rehearse on a copy, and keep the backup.

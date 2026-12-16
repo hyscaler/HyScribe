@@ -2,6 +2,143 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: v0.2.7
+
+- The hosting release: uploads in an S3 or Azure bucket (ADR 0029), `Cache-Control` and `CDN-Cache-Control` for a CDN in front, trusted proxies on managed platforms (ADR 0031), the database from `DATABASE_URL`, and `hyscribe install` for a site without a browser
+- Fixed from reports: posts with shortcodes, embeds, feeds and comment blocks open in the block editor and the REST API; posts are edited on a site whose theme HyScribe does not have; a renamed post's old address redirects; the REST index lists its routes; Add New Media ends with its thumbnail; posts of X are embedded again; leaving the editor releases the post
+- Memory stays bounded under load: at most two uncached requests a CPU are answered at once (ADR 0028)
+- `DB_EXTENSION_USERS` is off by default
+- The releases no longer say they are not production ready
+
+## 2026-12-16: Posts of X are embedded again
+
+- `publish.twitter.com`, the endpoint WordPress asks for posts of X, redirects to `publish.x.com`, which the allowed hosts did not hold, so a post with one showed its address alone; that one redirect is allowed now (ADR 0019)
+- An embed whose redirect leaves the allowed hosts was asked for again on every page view, which made each view wait for the other site; the refusal is kept in memory for an hour, and nothing is written, as PHP would follow the redirect
+
+## 2026-12-16: Leaving the editor drops the post lock
+
+- The Ajax action `wp-remove-post-lock`, which the block editor posts when a writer leaves, answers now instead of 501: it sets the post's `_edit_lock` to run out in five seconds, so another writer can soon open the post without taking it over, and only while the row still holds the lock the browser sent, as PHP does
+
+## 2026-12-16: The REST API renders shortcodes, embeds and feeds
+
+- Posts with core's shortcodes, a URL on a line of its own, `[embed]`, the embed, RSS, login and comment blocks or duotone are read, listed, opened in the block editor and saved through the REST API with PHP's `content.rendered`, where each answered 501. The same code renders them as on a page, under the same outbound rules: nothing is fetched with `HTTP_OUTBOUND` off, and shadow mode writes no cache
+- The front end gains what that needed: the `[playlist]` shortcode with its scripts, `[embed]`, players for the URLs of audio and video files, and embeds in synced patterns and templates where PHP runs them
+- Content renders for the user the REST request acts for, so a log out link or a user's own held comment shows as PHP shows it
+- A password protected post's comments, excerpts and class show in the edit context, or with its password given, where `check_password_required()` lets it go without one
+- The latest posts block's excerpts use the oEmbed cache of the post listed, also on pages
+- The block renderer answers for the RSS and login blocks
+- An embed of one of the site's own pages that PHP has not cached still answers 501 ([what is not supported](docs/operators/not-supported.md))
+- The goldens `rendered.tsv`, `rendered-ttd.tsv` and `pages-rendered.tsv` record PHP's answers as a visitor and each role
+
+## 2026-12-16: An upload on Add New Media ends with its link
+
+- The uploader's follow up request for the finished item (`async-upload.php` with `attachment_id` and `fetch=3`) is answered as PHP answers it: the thumbnail or the type's icon, the title and file name, and the Edit and Copy URL links, for every kind of attachment and for a user who may not edit it. Before, it answered 501 and the item stayed on "Crunching"
+- The old uploader's media item forms (`fetch` of 1, 2 or any other value) still answer 501
+
+## 2026-12-16: The REST index answers
+
+- `GET /wp-json/` (also `/?rest_route=/`) no longer answers 501: it lists `namespaces` and `routes` as PHP WordPress 7.2 does, leaving out the routes HyScribe does not serve, and adding those an extension registers; the namespace indexes leave them out too, so a client that discovers the API from it finds routes that work
+- The list of served routes is the table the router dispatches by (`routes::served`), and a test checks every listed route has all its endpoints
+- `authentication` stays empty on HTTPS: the application passwords need an authorization screen HyScribe does not serve
+
+## 2026-12-16: A post's old address goes to its permalink
+
+- `wp_old_slug_redirect()` is ported with `_find_post_by_old_slug()` and `_find_post_by_old_date()`: a 404 for a `name` that a post of the type once had (`_wp_old_slug`, narrowed by the year, month and day of the address, or by `_wp_old_date`) answers 301 to the post's permalink, with `page/N` or `embed/` kept and the query string dropped, before the 404 guess of `redirect_canonical()`. Pages (hierarchical), feeds and other post types are left alone, as PHP leaves them
+- The filters `old_slug_redirect_post_id` and `old_slug_redirect_url` run under their names; the address is kept on the site's own host
+- PHP's lookup ignores the post's status and sends a visitor to a draft's `?p=` link: HyScribe sends no redirect for a post the user may not see (draft, private, scheduled or trashed for a visitor), so a 404 does not tell that such a post exists. Published and password protected posts redirect as in PHP
+
+## 2026-12-16: Memory under many requests at once is bounded
+
+- HyScribe answers at most two requests a CPU at once (no fewer than 8, no more than 64); the others wait their turn within the request time limit. Cached pages and static files take no turn (ADR 0028, amended)
+- Before, the Linux release binaries started hundreds of threads under 50 uncached requests at once, and mimalloc kept the memory of each
+
+## 2026-12-16: The block editor opens on a site whose theme is not here
+
+- Add Post, Add Page, Edit Post and Edit Page open and save on a site whose active theme is neither built in nor installed, which answered 501 before. The editor uses the theme the front end serves the site with (Ipsum's settings, styles, templates and patterns), and writes nothing for it: no global styles post, no theme mods, and the `template` and `stylesheet` options stay the site's own, as does each post's own `_wp_page_template`
+- The Themes screen and the Dashboard already say the theme is missing, as PHP does. The Site Editor stays refused on such a site, now with a page that says why
+
+## 2026-12-16: The switch back with uploads in a bucket is tested, and deletes reach every file
+
+- The switch-back suite has a bucket mode: HyScribe writes its uploads to an object store, then PHP WordPress with Human Made's S3 Uploads serves the same database and bucket, uploads the same files for a comparison of the metadata, URLs and REST answers, and deletes every attachment
+- It found that deleting an attachment left its original file in the bucket; the uploads folder itself, as the folder a file must be in, now counts as one (ADR 0029)
+- On a site without month folders, deleting an attachment left its sizes and backups in the uploads folder; they are deleted as PHP deletes them
+- In proxy mode an upload answers 503 with `Retry-After` while the object store cannot be reached, not 404, which a CDN may keep
+
+## 2026-12-15: The pretty permalink pages are compared by hash
+
+- The golden of whole pages under pretty permalinks keeps each page's SHA-256, as the Theme Test Data pages do, and shrinks from 55 MB to under 200 KB. The recorder keeps the pages themselves under `target/` for reading a difference; embed pages, whose random draws the test masks, stay whole
+
+## 2026-12-15: Redirects under a home URL in a folder keep the folder once
+
+- With the home URL in a folder, the redirect that cleans a query (`/blog/?p=1.`) and the one from `feed=rss` to `feed=rss2` repeated the folder; every canonical redirect now starts from the home URL without it, as PHP's do. `/index.php?feed=rss` reaches the RSS2 feed in one redirect, not two. Thirteen more of PHP's answers are in the goldens
+
+## 2026-12-15: The About screen's Privacy tab says what HyScribe sends
+
+- The Privacy tab's text is HyScribe's own: WordPress's says the site may send data to WordPress.org, which HyScribe does not do. It names what the server does contact: the fetches behind `HTTP_OUTBOUND`, the plugin registry, the mail relay, and Gravatar from the viewer's browser
+- The rest of the page stays PHP's, and the tests state the difference against the golden
+
+## 2026-12-15: The About, Connectors and Fonts screens stop wearing WordPress's copy as HyScribe's
+
+- The About screen and its tabs keep WordPress's name for WordPress's own copy, and a line under the tabs says HyScribe serves WordPress 7.2 and that the release notes are WordPress's; the release badge and the sentence that the admin feels faster are gone
+- The Connectors screen names its providers in plain text: a style rule hides the logos the bundle draws, and WordPress's logo behind the AI plugin callout
+- The Fonts and Connectors screens' browser titles end in HyScribe, through the wording the boot module gets before it starts
+- The tests state each difference from PHP's page against the golden
+
+## 2026-12-15: Extension database accounts are an opt-in
+
+- `DB_EXTENSION_USERS` defaults to `off` (ADR 0025 amendment): per-extension database accounts stay available with `auto` or `on`, and the SQL checker with the manifest's grants is the limit of an extension's statements without them
+- Accounts an earlier `auto` made are not dropped at start; the start log says how many remain and how to drop them, and `hyscribe plugin delete` still drops its extension's account
+- README, the roadmap and the deployment notes no longer present the accounts as a feature of the extension runtime
+
+## 2026-12-14: A CDN in front, replicas, cron from a scheduler
+
+- `CDN_CACHE_TTL` (unset by default) adds `Cache-Control: public, max-age=0, s-maxage=N` and `CDN-Cache-Control: max-age=N` to exactly the answers the page cache keeps, with the cache on or off: one decision of the request and of the answer, shared with the cache, never a request with a login, post password, settings or commenter cookie, an answer that sets a cookie, a status other than 200 or anything but a visitor's page, posts feed or sitemap ([ADR 0027](docs/adr/0027-page-cache-on-disk.md) amendment). HyScribe purges no CDN
+- `docs/operators/replicas.md` says what several replicas on one database keep apart (the object and page caches, sessions, login limits, uploads), how to run `hyscribe cron run` from a scheduler with `DISABLE_WP_CRON`, and how many database connections a process opens, which TLS mode suits a database reached over a network and what a request answers when the database is away
+- Tested: `hyscribe cron run` waits for a held `doing_cron` lock and exits 0, and takes one left over a minute ago; a site whose database goes away answers the database error page within the pool's five second wait and serves the next request once it is back. `/wp-cron.php` over HTTP still answers 501
+
+## 2026-12-14: Trusted proxies on managed platforms (ADR 0031)
+
+- `TRUSTED_PROXIES` takes `private`: loopback, RFC 1918, `100.64.0.0/10` and `fc00::/7`, IPv4-mapped forms matched as IPv4, link-local left out, for a proxy whose private address changes. Off unless named
+- The address is read as before: the last `X-Forwarded-For` entry from a believed peer, the peer itself otherwise; a public peer cannot name an address, tested at each range's edge and through the login limits, and a test checks that no other code reads a forwarding header or the connection's peer
+- The start log and `hyscribe config check` warn that the port must be reachable only through the proxy, and name a `BIND_HOST` outside the private ranges
+
+## 2026-12-14: Configuration from a platform's environment, and a site made without a browser
+
+- `DATABASE_URL` from the process environment fills the `DB_*` keys nothing else sets (an explicit key wins, the value is never printed), `BIND_HOST=::` listens on IPv6 and IPv4 together where the system allows it, and `PORT` is read from the environment as before (ADR 0005 amendment)
+- `hyscribe install [--if-missing]` creates a new site from `INSTALL_*` keys and `WP_HOME` with the setup wizard's install, so it writes the rows PHP's `wp_install()` leaves; with `--if-missing` an existing install is left alone and the exit code is 0
+
+## 2026-12-14: Add Plugins live search and card icons
+
+- With `EXTENSION_BROWSER_INSTALL=on`, the search box of Add Plugins lists as you type: `admin-ajax.php`'s `search-install-plugins` answers over the same index as the screen's own search, with PHP's checks (the `updates` nonce, then `install_plugins`) and its JSON, matched byte for byte (nonces masked) against `reference/plugin-install/golden.sh`
+- A search term is no longer decoded a second time before it is matched, as PHP 7.2's list does not
+- Each card shows HyScribe's mark as its icon in place of an empty address, which a browser showed as a broken image; PHP prints whatever icon address `plugins_api` gives and has no icon of its own to fall back to
+
+## 2026-12-14: Object storage for uploads (ADR 0029)
+
+- Decided: uploads can live in an object store, chosen with `STORAGE=local|s3|azure`, following Human Made's S3 Uploads so the database stays what PHP WordPress with that plugin reads: the same keys and URLs, nothing new written
+- The S3 API (one client for AWS, R2, B2, Spaces, Wasabi, MinIO and Google's interoperability API) and Azure Blob; static keys or the host's role; public URL mode and proxy mode; signing written in HyScribe, no cloud SDK crate
+- Plugins' and themes' assets stay on the local disk
+- Built: the store clients and their signing in the `hyscribe-storage` crate (S3 API and Azure Blob, tested against MinIO and Azurite pinned by digest, started by `db.sh up` with `HYSCRIBE_MINIO=on`), the uploads over a store trait with the folder and the bucket behind it, public URL mode (a 301 for the old paths, `upload_url_path` for every URL made) and proxy mode (chunked ranges, bounded reads), `storage check`, `push`, `pull` and `verify`, the host's role as credentials, the read only status in Settings, Media, and a page cache flush when the public URL changes
+- Hardened after review: a read from the bucket holds one of 32 permits only while it runs and a client that stops reading is cut off; a size that cannot be put is left out of the metadata and the original and its row stay, as PHP does for a size it cannot write; an image's size is read from the first 64 KiB of the original; `storage check` puts its probe twice and fails when the store ignores `If-None-Match`; personal data exports stay in the uploads folder and are served from it in both modes; `storage pull` makes folders one at a time without following a link and writes to a new file with a name of its own; text a store supplies is written out before it is printed, and a request's debug output holds no credential or signature
+
+## 2026-12-14: Uploads written into the folder that was checked
+
+- On Unix, an upload is written into the folder that was checked: the folder is kept open once it is made and checked, and the listing that numbers the file's name, the temporary file, its mode and its final name all work in that open folder, never by path again
+- On Unix, an image's sizes are written into its upload's folder, opened and checked again the same way, and an upload discarded after a later step fails is deleted from it the same way; a link in that folder's place stops both
+- The temporary file's name has a random part, and the name is removed only while it still names the file written, never another writer's file
+- A file in the uploads that is not a regular file, a FIFO among them, is neither served nor read for an image's size, and is opened without waiting on it
+- The uploads folder itself, and the folders above it, may still be links
+
+## 2026-12-14: v0.2.6
+
+- The WordPress 7.2 release: HyScribe serves and is checked against WordPress 7.2, stays compatible back to 7.0, and upgrades a `db_version` 61833 database to 64486 from hs-admin's Database Update Required screen or with `hyscribe upgrade`, writing what PHP's upgrade writes
+- Ipsum, 7.2's default theme, is built in; sites upgraded from 7.0 or 7.1 keep Twenty Twenty-Five
+- hs-admin has 7.2's About, Credits, Freedoms, Privacy, Contribute, Fonts and Connectors screens; the Connectors screen counts an installed extension as the plugin it stands in for
+- Extensions schedule WP-Cron events, read granted options in `init`, read the page context on `template_redirect` and in REST requests, read user meta through `[users] meta`, and query posts by `cat` and `tag_id` and terms by `parent`; the guides of all eight languages cover these
+- Every folder and file an installation writes gets an explicit private mode
+- The screenshot comparison refuses outside servers on both sides alike, so a Gravatar avatar answering late no longer shows in a picture; CI keeps its coverage report when the 100% gate fails
+- The release archives carry WordPress 7.2's `license.txt`, and the Windows build unpacks the pinned classic themes with its own `tar`
+
 ## 2026-12-15: Capability assignment decided, SDK 0.9's grant items
 
 - ADR 0032 accepted: the site's owner approves or refuses each grant item of a plugin on install, activation and update, changes them later from a screen of each plugin, and chooses which roles hold a plugin's own capabilities, written to `{prefix}user_roles` as `WP_Roles` writes them. Plain hooks are one item and sensitive hooks one each; a package of an SDK before 0.9 has every item optional but its limits; the administrator's password is asked on every approval and role grant, never on a refusal

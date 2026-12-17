@@ -2,7 +2,9 @@
 
 use super::*;
 
-/// What denies everything, and what only some files or nothing.
+/// What denies everything, and what only some files or nothing, as Apache
+/// 2.4 answers each of these (a 403 for the first group, an image served
+/// for the second).
 #[test]
 fn only_a_deny_of_everything_at_the_top_denies() {
     for text in [
@@ -11,6 +13,8 @@ fn only_a_deny_of_everything_at_the_top_denies() {
         "Order deny,allow\nDeny from all\n",
         "# kept\nOrder allow,deny\n\nDeny from all\n",
         "Require all denied",
+        "DENY FROM ALL # a comment Apache refuses with a 500\n",
+        "deny from all but\n",
         "REQUIRE ALL DENIED\r\n",
         "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n",
         "Options -Indexes\ndeny \\\nfrom all\n",
@@ -29,7 +33,6 @@ fn only_a_deny_of_everything_at_the_top_denies() {
         "<Files a> deny from all </Files>",
         "deny from 10.0.0.1",
         "Require all granted",
-        "deny from all but",
         "x deny from all",
         "<If \"%{REQUEST_URI} =~ /a/\">\nRequire all denied\n</If>",
     ] {

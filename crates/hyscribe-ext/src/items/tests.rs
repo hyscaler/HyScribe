@@ -190,6 +190,7 @@ fn marked() -> Grants {
             read: one(),
             write: one(),
             personal: true,
+            indexes: one(),
         },
         read_options: one(),
         cookies: one(),

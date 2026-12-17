@@ -600,13 +600,16 @@ fn constrain_for_editor(site: &dyn Site, width: i64, height: i64, size: Size<'_>
             option(&format!("{size}_size_w")),
             option(&format!("{size}_size_h")),
         ),
-        // The sizes core adds with `add_image_size()`.
-        "1536x1536" => (1536, 1536),
-        "2048x2048" => (2048, 2048),
-        _ => hyscribe_model::image_sizes::find(&site.added_image_sizes(), size)
-            .map_or((width, height), |added| {
-                (i64::from(added.width), i64::from(added.height))
-            }),
+        // The sizes a theme or an extension added, and then the two core adds
+        // with `add_image_size()` when none registered the name again.
+        _ => match hyscribe_model::image_sizes::find(&site.added_image_sizes(), size) {
+            Some(added) => (i64::from(added.width), i64::from(added.height)),
+            None => match size {
+                "1536x1536" => (1536, 1536),
+                "2048x2048" => (2048, 2048),
+                _ => (width, height),
+            },
+        },
     };
     constrain_dimensions(width, height, max_width, max_height)
 }

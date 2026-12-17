@@ -519,11 +519,16 @@ fn added_sizes_are_constrained_for_the_editor() {
         added("wide", 1200, 0),
         added("post-thumbnail", 800, 600),
         added("medium", 5, 5),
+        added("1536x1536", 1000, 1000),
     ];
     let constrained = |size| image_constrain_size_for_editor(&site, (3000, 2000), size);
     assert_eq!(constrained("wide"), (1200, 800));
     assert_eq!(constrained("post-thumbnail"), (800, 533));
     assert_eq!(constrained("medium"), (300, 200));
+    // Registered again, core's two added names take the added size
+    // (`reference/image-sizes/golden.sh`, case `bigger`).
+    assert_eq!(constrained("1536x1536"), (1000, 667));
+    assert_eq!(constrained("2048x2048"), (2048, 1365));
     assert_eq!(constrained("unknown"), (3000, 2000));
     // An image uploaded before the size was registered has no such size
     // stored: its full file answers at the size's dimensions.

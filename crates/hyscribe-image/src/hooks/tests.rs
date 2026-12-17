@@ -109,3 +109,15 @@ fn an_extension_sets_the_sizes_an_upload_makes() {
     );
     assert_eq!(same, given);
 }
+
+/// An answer from an extension is JSON, which holds a name once: the last
+/// value at the first one's place, as a PHP array does.
+#[test]
+fn a_size_named_twice_in_an_answer_is_one_size() {
+    let twice =
+        r#"{"a":{"width":1,"height":1},"b":{"width":3,"height":3},"a":{"width":2,"height":2}}"#;
+    let answer = hyscribe_phpser::json_decode(twice.as_bytes()).unwrap();
+    let sizes = crate::subsizes::sizes_from_value(&answer, 9);
+    let named: Vec<(&str, u32)> = sizes.iter().map(|s| (s.name.as_str(), s.width)).collect();
+    assert_eq!(named, [("a", 2), ("b", 3)]);
+}

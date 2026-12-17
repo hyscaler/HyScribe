@@ -28,6 +28,9 @@ pub enum Crop {
     No,
     /// A crop at these positions.
     At(String, String),
+    /// A list of other than two positions, as the size was registered:
+    /// it crops from the centre, and the filters and REST show it as given.
+    Other(Value),
 }
 
 impl Crop {
@@ -119,15 +122,14 @@ pub fn registered_image_subsizes(
     sizes.collect()
 }
 
-/// `wp_get_registered_image_subsizes()` of a site with `option` alone.
-pub fn wp_get_registered_image_subsizes(option: &dyn Fn(&str) -> Vec<u8>) -> Vec<SubSize> {
-    registered_image_subsizes(option, &[])
-}
-
-/// A size's `$crop`: a list of two positions, else its truth.
+/// A size's `$crop` as `wp_get_registered_image_subsizes()` keeps it: no
+/// crop for anything empty, a list kept as given, else a centred crop.
 fn crop_of(crop: &Value) -> Crop {
+    if crop.is_empty() {
+        return Crop::No;
+    }
     match crop.as_array() {
-        Some(positions) => {
+        Some(positions) if positions.len() == 2 => {
             let at = |n| {
                 lookup_int(positions, n)
                     .map(|value| String::from_utf8_lossy(&value.to_php_string()).into_owned())
@@ -135,13 +137,7 @@ fn crop_of(crop: &Value) -> Crop {
             };
             Crop::At(at(0), at(1))
         }
-        None if matches!(crop, Value::Bool(false) | Value::Null | Value::Int(0)) => Crop::No,
-        None if crop
-            .as_bytes()
-            .is_some_and(|text| text.is_empty() || text == b"0") =>
-        {
-            Crop::No
-        }
+        Some(_) => Crop::Other(crop.clone()),
         None => Crop::centre(),
     }
 }
@@ -162,6 +158,7 @@ pub fn sizes_value(sizes: &[SubSize]) -> Value {
             Crop::No => Value::Bool(false),
             Crop::At(x, y) if x == "center" && y == "center" => Value::Bool(true),
             Crop::At(x, y) => Value::Array(vec![(Key::Int(0), text(x)), (Key::Int(1), text(y))]),
+            Crop::Other(positions) => positions.clone(),
         };
         let entry = vec![
             (
@@ -224,6 +221,12 @@ pub fn image_resize_dimensions(
     if orig_w == 0 || orig_h == 0 || (dest_w == 0 && dest_h == 0) {
         return None;
     }
+    let centre = Crop::centre();
+    let crop = if matches!(crop, Crop::Other(_)) {
+        &centre
+    } else {
+        crop
+    };
     // PHP's refusal of a size larger than the image is left to the check of
     // the same size below, which gives the same answer.
     let (s_x, s_y, new_w, new_h, crop_w, crop_h) = match crop {
@@ -255,7 +258,7 @@ pub fn image_resize_dimensions(
                 crop_h,
             )
         }
-        Crop::No => {
+        Crop::No | Crop::Other(_) => {
             let (new_w, new_h) =
                 constrain_dimensions(orig_w.into(), orig_h.into(), dest_w.into(), dest_h.into());
             let (new_w, new_h) = (new_w as u32, new_h as u32);

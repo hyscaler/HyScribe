@@ -249,11 +249,12 @@ fn media_views(site: &dyn PostsSite, post: Option<(u64, Value)>) -> String {
 
 /// A size's `crop` as `wp_get_registered_image_subsizes()` holds it: `true`
 /// for a centred crop, else the two positions.
-fn crop_value(crop: Crop) -> Value {
+pub(crate) fn crop_value(crop: Crop) -> Value {
     match crop {
         Crop::No => Value::Bool(false),
         Crop::At(x, y) if x == "center" && y == "center" => Value::Bool(true),
         Crop::At(x, y) => Value::Array(vec![(Key::Int(0), text(&x)), (Key::Int(1), text(&y))]),
+        Crop::Other(positions) => positions,
     }
 }
 

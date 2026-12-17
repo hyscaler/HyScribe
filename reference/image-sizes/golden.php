@@ -52,4 +52,30 @@ update_option( 'thumbnail_crop', 0 );
 update_option( 'medium_size_w', 0 );
 update_option( 'medium_size_h', 0 );
 image_sizes_row( 'options' );
+
+// A plugin registers core's two added names again.
+add_image_size( '1536x1536', 1000, 1000, false );
+image_sizes_row( 'bigger' );
+
+// What a crop may be: an empty array, a float zero and the string '0' are no
+// crop, an array of other than two positions is kept but crops from the
+// centre, and two positions crop from there.
+add_image_size( 'c_empty', 100, 100, array() );
+add_image_size( 'c_one', 100, 100, array( 'right' ) );
+add_image_size( 'c_three', 100, 100, array( 'right', 'bottom', 'x' ) );
+add_image_size( 'c_float', 100, 100, 0.0 );
+add_image_size( 'c_zero', 100, 100, '0' );
+add_image_size( 'c_pos', 100, 100, array( 'right', 'bottom' ) );
+image_sizes_row( 'crops' );
+$resize = array();
+foreach ( wp_get_registered_image_subsizes() as $name => $size ) {
+	if ( str_starts_with( $name, 'c_' ) ) {
+		$resize[ $name ] = image_resize_dimensions( 3000, 2000, $size['width'], $size['height'], $size['crop'] );
+	}
+}
+echo 'crops', "\tresize\t", wp_json_encode( $resize ), "\n";
+
+// The block editor's imageDimensions, over the registered sizes.
+$settings = get_block_editor_settings( array(), new WP_Block_Editor_Context() );
+echo 'crops', "\tdimensions\t", wp_json_encode( $settings['imageDimensions'] ), "\n";
 $wpdb->query( 'ROLLBACK' );

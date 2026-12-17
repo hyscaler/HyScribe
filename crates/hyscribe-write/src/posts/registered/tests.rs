@@ -415,7 +415,8 @@ async fn registered_terms_come_from_texts_and_lists() {
     // An ID of no term of the taxonomy is skipped, as PHP skips it.
     let green = Value::Array(vec![
         (Key::Int(0), Value::String(b"Green".to_vec())),
-        (Key::Int(1), Value::Int(1)),
+        (Key::Int(1), Value::String(b"Teal".to_vec())),
+        (Key::Int(2), Value::Int(1)),
     ]);
     let counted = rolled_back(async |w, ctx| {
         let mut given = item("publish", b"A");
@@ -429,5 +430,5 @@ async fn registered_terms_come_from_texts_and_lists() {
         Ok((kinds, w.object_terms(id, "ext_tag").await?.len()))
     })
     .await;
-    assert_eq!(counted.unwrap(), (2, 1));
+    assert_eq!(counted.unwrap(), (2, 2));
 }

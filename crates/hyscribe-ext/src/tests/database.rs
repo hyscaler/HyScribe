@@ -493,6 +493,7 @@ fn term_writes_pages_and_indexes_outside_the_lifecycle() -> Result<(), Fault> {
         invalid("a post type the extension registered"),
         denied("taxonomy post_tag is not in the manifest"),
         invalid("not JSON"),
+        "Ok(Ok([6]))".into(),
         failed("the database went away"),
         "Ok(7)".into(),
         "Ok(7)".into(),

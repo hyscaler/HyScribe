@@ -566,6 +566,7 @@ fn shop_round() -> Answer {
         &terms::set_object_terms(72, "5", "ext_cat", false),
         &terms::set_object_terms(70, "5", "post_tag", false),
         &terms::set_object_terms(70, "{", "ext_cat", false),
+        &terms::set_object_terms(70, "[0]", "ext_cat", false),
         &terms::set_object_terms(70, r#"["fail"]"#, "ext_cat", false),
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":[5,"Shoes",0,"","0",-1]}}"#),
         &posts::insert(r#"{"post_type":"ext_item","tax_input":{"ext_cat":"Shoes"}}"#),

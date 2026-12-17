@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The site editor's `wp_template` and `wp_template_part` posts, used in
-//! place of the theme's files, their content as saved (no hooked blocks).
+//! place of the theme's files, their content as saved, with the blocks
+//! extensions hooked into them.
 
 use hyscribe_model::{Post, PostQuery, Term};
-use hyscribe_phpser::is_empty_string;
+use hyscribe_phpser::{is_empty_string, json_decode};
+
+use crate::block_hooks::{
+    Callback, apply_block_hooks_to_content, in_template_part, template_context,
+};
 
 use crate::formatting::sanitize_title_for_query;
 use crate::post::page_template_slug;
@@ -75,7 +80,16 @@ pub fn block_template(
     });
     // The first of those of the highest priority, as PHP's sort is stable.
     let first = customised.chain(files).min_by_key(|(at, ..)| *at);
-    first.map(|(_, slug, content)| (slug, content))
+    first.map(|(_, slug, content)| {
+        let context = template_context(theme.slug().as_bytes(), &slug, "wp_template", None);
+        let hooked = apply_block_hooks_to_content(
+            &content,
+            &context,
+            Callback::InsertAndSet,
+            theme.slug().as_bytes(),
+        );
+        (slug, hooked)
+    })
 }
 
 /// The template part `slug` the site has: its published post for the
@@ -88,16 +102,41 @@ pub(crate) fn template_part(
     let post = theme_posts(site, theme, "wp_template_part", &[slug])
         .into_iter()
         .next();
+    let stylesheet = theme.slug().as_bytes();
     let Some(post) = post else {
         let (content, area) = theme.part(slug)?;
-        return Some((content.to_vec(), area.to_vec()));
+        let context = template_context(
+            theme.slug().as_bytes(),
+            slug,
+            "wp_template_part",
+            Some(area),
+        );
+        let hooked = in_template_part(content, None, &context, Callback::InsertAndSet, stylesheet);
+        return Some((hooked, area.to_vec()));
     };
     let areas = site.post_terms(post.id, "wp_template_part_area");
     let area = areas
         .into_iter()
         .next()
         .map_or_else(|| b"uncategorized".to_vec(), |term| term.name);
-    Some((post.content, area))
+    let ignored = site
+        .post_meta(post.id, "_wp_ignored_hooked_blocks")
+        .filter(|meta| !is_empty_string(meta))
+        .and_then(|meta| json_decode(&meta));
+    let context = template_context(
+        theme.slug().as_bytes(),
+        slug,
+        "wp_template_part",
+        Some(&area),
+    );
+    let content = in_template_part(
+        &post.content,
+        ignored.as_ref(),
+        &context,
+        Callback::InsertAndSet,
+        stylesheet,
+    );
+    Some((content, area))
 }
 
 /// `candidates` with the `_wp_page_template` template first of its type's

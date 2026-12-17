@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use hyscribe_phpser::Value;
+use hyscribe_phpser::{Key, Value};
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
 
@@ -157,6 +157,67 @@ pub struct Block {
     pub render: Option<u32>,
 }
 
+/// The most blocks of one extension whose `block.json` is read.
+const MAX_BLOCK_TYPES: usize = 512;
+
+/// The most a `block.json` may hold.
+const MAX_BLOCK_JSON: u64 = 256 << 10;
+
+/// A block `register_block_type()` registered from a `block.json` of the
+/// package that names it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BlockType {
+    /// `namespace/name`.
+    pub(crate) name: String,
+    /// The place of the block in the extension's `blocks`.
+    pub(crate) index: usize,
+    /// The file as decoded, an array.
+    pub(crate) metadata: Value,
+}
+
+/// The block types of `blocks`, read from the `block.json` in each folder
+/// of the extension's own `folder`: those with a file that is JSON, an
+/// array of at most [`MAX_BLOCK_JSON`] bytes, and a valid name.
+fn block_types(folder: &Path, blocks: &[Block]) -> Vec<BlockType> {
+    let mut types: Vec<BlockType> = Vec::new();
+    for (index, block) in blocks.iter().enumerate().take(MAX_BLOCK_TYPES) {
+        let file = folder.join(&block.path).join("block.json");
+        let Ok(bytes) = crate::installed::read_at_most(&file, MAX_BLOCK_JSON) else {
+            continue;
+        };
+        let metadata = hyscribe_phpser::json_decode(&bytes).filter(|m| m.as_array().is_some());
+        let name = metadata
+            .as_ref()
+            .and_then(|m| m.get_str("name"))
+            .and_then(|name| name.as_bytes())
+            .and_then(|name| std::str::from_utf8(name).ok())
+            .filter(|name| block_name(name));
+        if let (Some(name), Some(metadata)) = (name, &metadata) {
+            if bytes.len() as u64 <= MAX_BLOCK_JSON && !types.iter().any(|t| t.name == name) {
+                types.push(BlockType {
+                    name: name.to_string(),
+                    index,
+                    metadata: metadata.clone(),
+                });
+            }
+        }
+    }
+    types
+}
+
+/// `WP_Block_Type_Registry::register()`'s name rule: lowercase
+/// alphanumerics and dashes, a namespace and a name.
+fn block_name(name: &str) -> bool {
+    let word = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    name.split_once('/')
+        .is_some_and(|(space, name)| word(space) && word(name))
+}
+
 /// A template file a theme has (`theme-setup.template-file`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateFile {
@@ -279,6 +340,8 @@ pub struct Extension {
     pre: InstancePre<State>,
     pub(crate) exports: Exports,
     pub(crate) registered: Registrations,
+    /// Its blocks with a `block.json`.
+    pub(crate) block_types: Vec<BlockType>,
     /// The options its `init` read and what each was.
     pub(crate) init_reads: Vec<(String, Option<Value>)>,
     /// The fault record, under the extension's lock.
@@ -430,6 +493,7 @@ impl Prepared {
             Err(e) => return Err(classify(&e, store.data()).1),
         }
         let state = store.into_data();
+        let block_types = block_types(&self.folder, &state.registered.blocks);
         Ok(Extension {
             slug: self.slug.clone(),
             grants: self.grants.clone(),
@@ -439,6 +503,7 @@ impl Prepared {
             pre: self.pre.clone(),
             exports,
             registered: state.registered,
+            block_types,
             init_reads: state.init_reads,
             record: Mutex::new(self.record.clone()),
             disabled: AtomicBool::new(false),
@@ -603,6 +668,12 @@ impl Extension {
 pub struct Extensions {
     pub(crate) list: Vec<Arc<Extension>>,
     pub(crate) chains: BTreeMap<String, Vec<(usize, usize)>>,
+    /// Each block type's place: the extension, then its `block_types`, the
+    /// first registered of a name.
+    pub(crate) block_names: BTreeMap<String, (usize, usize)>,
+    /// `block_hooks` of the blocks: anchor, position, hooked block, in the
+    /// order the blocks were registered.
+    pub(crate) block_hooks: Vec<(String, String, String)>,
 }
 
 impl Extensions {
@@ -625,7 +696,36 @@ impl Extensions {
                 )
             })
             .collect();
-        Extensions { list, chains }
+        let mut block_names = BTreeMap::new();
+        let mut block_hooks = Vec::new();
+        for (ext, extension) in list.iter().enumerate() {
+            for (n, block) in extension.block_types.iter().enumerate() {
+                if block_names.contains_key(&block.name) {
+                    continue;
+                }
+                block_names.insert(block.name.clone(), (ext, n));
+                let hooks = block
+                    .metadata
+                    .get_str("blockHooks")
+                    .and_then(Value::as_array);
+                for (anchor, position) in hooks.unwrap_or_default() {
+                    let (Key::String(anchor), Some(position)) = (anchor, position.as_bytes())
+                    else {
+                        continue;
+                    };
+                    let (anchor, position) = (utf8(anchor), utf8(position));
+                    if let (Some(anchor), Some(position)) = (anchor, position) {
+                        block_hooks.push((anchor, position, block.name.clone()));
+                    }
+                }
+            }
+        }
+        Extensions {
+            list,
+            chains,
+            block_names,
+            block_hooks,
+        }
     }
 
     /// The extensions, in load order.
@@ -639,4 +739,8 @@ impl Extensions {
         let extension = self.list.get(ext);
         extension.and_then(|extension| extension.registered.hooks.get(n))
     }
+}
+
+fn utf8(bytes: &[u8]) -> Option<String> {
+    String::from_utf8(bytes.to_vec()).ok()
 }

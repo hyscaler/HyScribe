@@ -413,6 +413,23 @@ fn prepared(
         |content: &[u8]| crate::templates::content::in_parent(content, b"post-content", theme);
     let raw = match (hooked, blocks) {
         (false, _) => post.content.clone(),
+        (true, _) if hyscribe_render::block_hooks::active() => {
+            // Blocks an extension hooked: the content with them in, and
+            // their `ignoredHookedBlocks` for the post's meta, which a
+            // response does not carry yet.
+            let ignored = context.site.post_meta(post.id, "_wp_ignored_hooked_blocks");
+            let from = hyscribe_render::block_hooks::from_post_object(
+                &post.content,
+                (post.post_type.as_str(), ignored.as_deref()),
+                &hyscribe_render::post::wp_post(post),
+                hyscribe_render::block_hooks::Callback::InsertAndSet,
+                theme,
+            );
+            if from.root_ignored.is_some() {
+                return Err(RestError::not_ported());
+            }
+            from.content
+        }
         (true, true) => hooks(&post.content),
         (true, false) => {
             let freeform = [

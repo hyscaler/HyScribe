@@ -12,7 +12,7 @@ use hyscribe_render::site_templates::names_term;
 use hyscribe_render::template_types::{PART_AREAS, theme_default_type};
 use hyscribe_render::theme::Theme;
 
-use super::content::hooked;
+use super::content::{extension_hooked, hooked};
 use crate::Context;
 use crate::response::RestError;
 
@@ -206,7 +206,12 @@ fn from_file(context: &Context, file: File, kind: Kind) -> Template {
         id: [&theme[..], b"//", &slug].concat(),
         // Wrapping a part in a template part block, as PHP does, changes
         // none of the theme's (`tests::theme_parts_need_no_wrapper`).
-        content: hooked(content.unwrap_or_default(), false, &theme),
+        content: extension_hooked(
+            content.unwrap_or_default(),
+            (kind == Kind::Part, &theme, &slug),
+            None,
+        )
+        .unwrap_or_else(|| hooked(content.unwrap_or_default(), false, &theme)),
         theme,
         title: if is_empty_string(&file.title) {
             slug.clone()
@@ -285,7 +290,15 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
     };
     let mut template = Template {
         id: [&theme.name[..], b"//", &post.name].concat(),
-        content: hooked(&post.content, kind == Kind::Part, &stylesheet(context)),
+        content: {
+            let theme = stylesheet(context);
+            let part = kind == Kind::Part;
+            let ignored =
+                meta("_wp_ignored_hooked_blocks").and_then(|m| hyscribe_phpser::json_decode(&m));
+            let ignored = ignored.filter(|_| part);
+            extension_hooked(&post.content, (part, &theme, &post.name), ignored.as_ref())
+                .unwrap_or_else(|| hooked(&post.content, part, &theme))
+        },
         theme: theme.name,
         slug: post.name.clone(),
         source: "custom",

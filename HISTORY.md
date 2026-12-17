@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: Blocks of extensions get their context and are hooked
+
+- Extensions' blocks registered with a `block.json` render through their callback with the block's context and parsed inner blocks, as `WP_Block` hands them, and the `render_block_context` filter runs
+- Hooked blocks (`blockHooks`, `hooked_block_types`, `hooked_block` and `hooked_block_{$type}`, `ignoredHookedBlocks`) are applied to templates, template parts, patterns, navigation and post content as WordPress 7.2 applies them; a page with no extension hooked runs as before. No WIT change: the host reads each `block.json` from the package's folder
+
 ## 2026-12-17: v0.2.7
 
 - The hosting release: uploads in an S3 or Azure bucket (ADR 0029), `Cache-Control` and `CDN-Cache-Control` for a CDN in front, trusted proxies on managed platforms (ADR 0031), the database from `DATABASE_URL`, and `hyscribe install` for a site without a browser

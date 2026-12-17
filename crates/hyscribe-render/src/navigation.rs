@@ -855,7 +855,9 @@ impl Renderer<'_> {
     fn ref_blocks(&self, id: &Value) -> Option<Vec<Block>> {
         match self.menu_post(id) {
             None => Some(Vec::new()),
-            Some(post) => (post.status == "publish").then(|| menu_blocks(&post.content)),
+            Some(post) => {
+                (post.status == "publish").then(|| menu_blocks(&self.hooked_post_content(&post)))
+            }
         }
     }
 

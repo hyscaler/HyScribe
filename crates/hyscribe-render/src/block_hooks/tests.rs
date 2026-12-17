@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::sync::Arc;
+
+use hyscribe_model::hooks::{Dispatch, ExtBlock, scoped};
+use hyscribe_phpser::{Key, Value, json_decode};
+
+use super::*;
+
+/// Extensions with blocks hooked, and a `hooked_block_types` callback that
+/// adds `late` to the types of `core/post-title` after it.
+struct Hooked {
+    hooks: Vec<(&'static str, &'static str, &'static str)>,
+    single: Vec<&'static str>,
+    adds: bool,
+    suppresses: bool,
+}
+
+impl Dispatch for Hooked {
+    fn attached(&self, hook: &str) -> bool {
+        match hook {
+            "hooked_block_types" => self.adds,
+            "hooked_block_ext/gone" => self.suppresses,
+            _ => false,
+        }
+    }
+
+    fn filter(&self, hook: &str, value: Value, args: &[Value]) -> Value {
+        if hook == "hooked_block_types" {
+            let anchor = args.get(1).and_then(Value::as_bytes);
+            let position = args.first().and_then(Value::as_bytes);
+            if (anchor, position) == (Some(&b"core/post-title"[..]), Some(&b"after"[..])) {
+                let mut types = value.as_array().unwrap_or_default().to_vec();
+                types.push((
+                    Key::Int(types.len() as i64),
+                    Value::String(b"ext/late".to_vec()),
+                ));
+                return Value::Array(types);
+            }
+        }
+        value
+    }
+
+    fn action(&self, _hook: &str, _args: &[Value]) {}
+
+    fn block_type(&self, name: &str) -> Option<ExtBlock> {
+        let hooked = self.hooks.iter().any(|(_, _, hooked)| *hooked == name);
+        let supports = if self.single.contains(&name) {
+            r#"{"multiple":false}"#
+        } else {
+            "{}"
+        };
+        let metadata =
+            json_decode(format!(r#"{{"name":"{name}","supports":{supports}}}"#).as_bytes());
+        hooked.then(|| ExtBlock {
+            name: name.to_string(),
+            metadata: metadata.unwrap_or(Value::Null),
+            dynamic: true,
+        })
+    }
+
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        let each = |(a, p, h): &(&str, &str, &str)| (a.to_string(), p.to_string(), h.to_string());
+        self.hooks.iter().map(each).collect()
+    }
+}
+
+fn hooked(hooks: Vec<(&'static str, &'static str, &'static str)>) -> Hooked {
+    Hooked {
+        hooks,
+        single: Vec::new(),
+        adds: false,
+        suppresses: false,
+    }
+}
+
+fn run(dispatch: Hooked, content: &str, callback: Callback) -> String {
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    let out = scoped(&dispatch, || {
+        apply_block_hooks_to_content(content.as_bytes(), &Value::Null, callback, b"theme")
+    });
+    String::from_utf8(out).unwrap_or_default()
+}
+
+#[test]
+fn nothing_hooked_leaves_the_content() {
+    let content = "<!-- wp:template-part {\"slug\":\"header\"} /--><p>x</p>";
+    assert_eq!(run(hooked(Vec::new()), content, Callback::Insert), content);
+    assert!(!active());
+}
+
+#[test]
+fn a_block_goes_before_and_after_its_anchor() {
+    let dispatch = hooked(vec![
+        ("core/post-title", "before", "ext/b"),
+        ("core/post-title", "after", "ext/a"),
+    ]);
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert_eq!(
+        out,
+        "<!-- wp:ext/b /--><!-- wp:post-title /--><!-- wp:ext/a /-->"
+    );
+}
+
+#[test]
+fn first_and_last_child_go_inside_the_anchor() {
+    let dispatch = hooked(vec![
+        ("core/group", "first_child", "ext/first"),
+        ("core/group", "last_child", "ext/last"),
+    ]);
+    let content = "<!-- wp:group --><div><!-- wp:paragraph --><p>a</p><!-- /wp:paragraph --></div><!-- /wp:group -->";
+    let out = run(dispatch, content, Callback::Insert);
+    assert!(out.starts_with("<!-- wp:group --><div><!-- wp:ext/first /--><!-- wp:paragraph -->"));
+    assert!(out.ends_with("<!-- /wp:paragraph --><!-- wp:ext/last /--></div><!-- /wp:group -->"));
+}
+
+#[test]
+fn hooked_blocks_are_marked_ignored_on_the_anchor() {
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::InsertAndSet);
+    assert_eq!(
+        out,
+        "<!-- wp:post-title {\"metadata\":{\"ignoredHookedBlocks\":[\"ext/a\"]}} /--><!-- wp:ext/a /-->"
+    );
+}
+
+#[test]
+fn an_ignored_block_is_not_inserted_again() {
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let content = "<!-- wp:post-title {\"metadata\":{\"ignoredHookedBlocks\":[\"ext/a\"]}} /-->";
+    assert_eq!(run(dispatch, content, Callback::Insert), content);
+}
+
+#[test]
+fn the_filter_adds_types_and_a_block_of_one_instance_goes_once() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/late")]);
+    dispatch.adds = true;
+    dispatch.single = vec!["ext/late"];
+    let out = run(
+        dispatch,
+        "<!-- wp:post-title /--><!-- wp:post-title /-->",
+        Callback::Insert,
+    );
+    // The filter answers the hooked type twice; it is placed the once.
+    assert_eq!(out.matches("<!-- wp:ext/late /-->").count(), 1, "{out}");
+}
+
+#[test]
+fn a_template_part_gets_the_theme() {
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let out = run(
+        dispatch,
+        "<!-- wp:template-part {\"slug\":\"h\"} /-->",
+        Callback::Insert,
+    );
+    assert_eq!(
+        out,
+        "<!-- wp:template-part {\"slug\":\"h\",\"theme\":\"theme\"} /-->"
+    );
+}
+
+#[test]
+fn a_post_is_hooked_in_a_wrapper_of_its_type() {
+    let dispatch = hooked(vec![
+        ("core/post-content", "first_child", "ext/f"),
+        ("core/post-content", "after", "ext/outside"),
+    ]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    let from = scoped(&dispatch, || {
+        from_post_object(
+            b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->",
+            ("post", None),
+            &Value::Null,
+            Callback::InsertAndSet,
+            b"theme",
+        )
+    });
+    // `after` the wrapper is left to the page, and the root keeps what it ignored.
+    let text = String::from_utf8(from.content).unwrap_or_default();
+    assert_eq!(
+        text,
+        "<!-- wp:ext/f /--><!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->"
+    );
+    assert_eq!(
+        from.root_ignored
+            .as_ref()
+            .and_then(|l| l.as_array())
+            .map(<[_]>::len),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_classic_post_is_wrapped_and_unwrapped() {
+    let dispatch = hooked(vec![("core/post-content", "last_child", "ext/l")]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    let from = scoped(&dispatch, || {
+        from_post_object(
+            b"plain",
+            ("post", None),
+            &Value::Null,
+            Callback::Insert,
+            b"theme",
+        )
+    });
+    assert_eq!(from.content, b"plain<!-- wp:ext/l /-->");
+}
+
+#[test]
+fn a_save_keeps_what_was_ignored() {
+    let dispatch = hooked(vec![("core/post-content", "last_child", "ext/l")]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    let saved = scoped(&dispatch, || {
+        for_save(
+            b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->",
+            ("post", None),
+            &Value::Null,
+            b"theme",
+        )
+    });
+    assert_eq!(
+        saved.content,
+        b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->"
+    );
+    assert_eq!(
+        encode_ignored(&saved.ignored.unwrap_or(Value::Null)),
+        br#"["ext/l"]"#
+    );
+}
+
+#[test]
+fn a_template_part_is_wrapped_for_its_children() {
+    let dispatch = hooked(vec![("core/template-part", "last_child", "ext/l")]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    let out = scoped(&dispatch, || {
+        in_template_part(b"<p>x</p>", None, &Value::Null, Callback::Insert, b"theme")
+    });
+    assert_eq!(out, b"<p>x</p><!-- wp:ext/l /-->");
+}

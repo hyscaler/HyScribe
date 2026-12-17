@@ -115,7 +115,10 @@ impl Renderer<'_> {
                 }
                 value = match priority {
                     // `WP_Embed` runs before `do_blocks()`.
-                    8 => self.embeds(&value),
+                    8 => {
+                        let hooked = self.hooked_the_content(&value);
+                        self.embeds(&hooked)
+                    }
                     9 => self.do_blocks(&value, &mut blocks),
                     _ => self.content_stage(priority, &value, !blocks),
                 };
@@ -129,6 +132,30 @@ impl Renderer<'_> {
         // `_restore_wpautop_hook()` puts wpautop() back last, for the content after.
         self.autop_restored |= blocks;
         filtered
+    }
+
+    /// `apply_block_hooks_to_content_from_post_object()`, which core adds
+    /// to `the_content` at 8, for the post being rendered.
+    fn hooked_the_content(&self, content: &[u8]) -> Vec<u8> {
+        let post = self
+            .context
+            .post_id
+            .and_then(|id| self.context.site.post(id));
+        let Some(post) = post.filter(|_| crate::block_hooks::active()) else {
+            return content.to_vec();
+        };
+        let ignored = self
+            .context
+            .site
+            .post_meta(post.id, "_wp_ignored_hooked_blocks");
+        crate::block_hooks::from_post_object(
+            content,
+            (&post.post_type, ignored.as_deref()),
+            &crate::post::wp_post(&post),
+            crate::block_hooks::Callback::Insert,
+            self.context.theme.slug().as_bytes(),
+        )
+        .content
     }
 
     /// `do_blocks()`, unless an extension took it off `the_content`. It takes

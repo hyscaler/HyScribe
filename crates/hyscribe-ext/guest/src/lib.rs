@@ -115,6 +115,10 @@ hyscribe_sdk::callbacks! {
         Form => form_route,
         Scripts => scripts,
         Block => block,
+        CardRender => card,
+        BlockContext => block_context,
+        HookedTypes => hooked_types,
+        HookedBlock => hooked_block,
         SiteTitle => site_title,
         PasswordForm => password_form,
         CformAction => cform_action,
@@ -965,6 +969,81 @@ fn block(args: Vec<Value>) -> Answer {
             Ok(content)
         }
     })
+}
+
+/// The block `render_callback` of the `blocks` state: what the block was
+/// handed, as JSON, before its inner blocks' markup.
+fn card(args: Vec<Value>) -> Answer {
+    let block = json_of(args.get(2));
+    let raw = |json: &str, name: &str| match member(json, name) {
+        "" => "null".to_string(),
+        found => found.to_string(),
+    };
+    let context = member(&block, "context");
+    let query = member(context, "query");
+    let per_page = if query.is_empty() { "null".into() } else { raw(query, "perPage") };
+    let inner = member(member(&block, "parsed_block"), "innerBlocks")
+        .matches("\"blockName\"")
+        .count();
+    let attributes = json_of(args.first());
+    let fields = [
+        ("name", raw(&block, "name")),
+        ("label", raw(&attributes, "label")),
+        ("postId", raw(context, "postId")),
+        ("postType", raw(context, "postType")),
+        ("queryId", raw(context, "queryId")),
+        ("perPage", per_page),
+        ("scope", raw(context, "hyscribe-test/scope")),
+        ("filtered", raw(context, "hyscribe-test/filtered")),
+        ("inner", inner.to_string()),
+    ];
+    let fields: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("\"{name}\":{value}"))
+        .collect();
+    let content = args.get(1).and_then(Value::text).unwrap_or_default();
+    text(format!("<i class=\"ext-bc\">{{{}}}</i>{content}", fields.join(",")))
+}
+
+/// `render_block_context`: the card is told the context was filtered.
+fn block_context(args: Vec<Value>) -> Answer {
+    let context = json_of(args.first());
+    let named = member(&json_of(args.get(1)), "blockName") == "\"hyscribe-test\\/card\"";
+    if !named {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let filtered = "\"hyscribe-test/filtered\":\"yes\"";
+    let object = match context.strip_suffix('}') {
+        Some(open) if open.len() > 1 => format!("{open},{filtered}}}"),
+        _ => format!("{{{filtered}}}"),
+    };
+    Ok(Value::Json(object))
+}
+
+/// `hooked_block_types`: the hooked block goes before the site title too.
+fn hooked_types(args: Vec<Value>) -> Answer {
+    let types = json_of(args.first());
+    let at = (first_of(&args, 1), first_of(&args, 2));
+    if at != ("before".to_string(), "core/site-title".to_string()) {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
+    let added = "\"hyscribe-test\\/hooked\"";
+    Ok(Value::Json(match types.strip_suffix(']') {
+        Some(open) if open.len() > 1 => format!("{open},{added}]"),
+        _ => format!("[{added}]"),
+    }))
+}
+
+fn first_of(args: &[Value], at: usize) -> String {
+    args.get(at).and_then(Value::text).unwrap_or_default().to_string()
+}
+
+/// `hooked_block_hyscribe-test/hooked`: the block is labeled with where it goes.
+fn hooked_block(args: Vec<Value>) -> Answer {
+    let position = first_of(&args, 2);
+    Ok(Value::Json(format!(
+        "{{\"blockName\":\"hyscribe-test\\/hooked\",\"attrs\":{{\"label\":\"hooked-{position}\"}},\"innerBlocks\":[],\"innerHTML\":\"\",\"innerContent\":[]}}"
+    )))
 }
 
 fn site_title(args: Vec<Value>) -> Answer {
@@ -3562,6 +3641,16 @@ impl Plugin for Guest {
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;
+        // The block types and hooks of the `blocks` state, as the plugin it
+        // stands in for adds them in that state only.
+        if switched().as_deref() == Some("blocks") {
+            blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
+            blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
+            hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
+            hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
+            let name = "hooked_block_hyscribe-test/hooked";
+            hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
+        }
         admin_pages().map_err(why)?;
         let answered = in_init();
         if answered == IN_INIT {

@@ -212,6 +212,8 @@ fn map_meta_cap_callbacks_run_for_own_capabilities() -> Result<(), Fault> {
     let bare = Arc::new(Extensions {
         list: loaded.extensions.list.clone(),
         chains: std::collections::BTreeMap::new(),
+        block_names: std::collections::BTreeMap::new(),
+        block_hooks: Vec::new(),
     });
     let request = Request::new(&loaded.host, &bare, site);
     assert!(request.attached(MAP_META_CAP));

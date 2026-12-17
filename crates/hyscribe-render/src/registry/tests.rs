@@ -80,6 +80,8 @@ fn a_null_default_counts_as_none() {
         attributes,
         supports: Value::Null,
         view_script_modules: Vec::new(),
+        uses_context: Vec::new(),
+        provides_context: Vec::new(),
     };
     assert_eq!(
         block.prepare(&[]),

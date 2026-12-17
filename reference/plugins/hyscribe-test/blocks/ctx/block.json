@@ -1,0 +1,11 @@
+{
+	"apiVersion": 3,
+	"name": "hyscribe-test/card",
+	"title": "Test card",
+	"category": "widgets",
+	"attributes": {
+		"label": { "type": "string", "default": "plain" }
+	},
+	"usesContext": [ "postId", "postType", "queryId", "query", "hyscribe-test/scope", "hyscribe-test/filtered" ],
+	"providesContext": { "hyscribe-test/scope": "label" }
+}

@@ -13,6 +13,7 @@ use hyscribe_model::hooks::{CoreFilter, apply_filters_among_with};
 use hyscribe_phpser::{Key, Value, is_empty_string, lookup, php_trim};
 
 use crate::bindings::{computed_attributes, replace_html};
+use crate::block_hooks::{Callback, apply_block_hooks_to_content};
 use crate::blocks::{Block, parse_blocks};
 use crate::content_tags::filter_content_tags;
 use crate::core_blocks::{self, Context, prepared};
@@ -275,6 +276,19 @@ pub(crate) struct Renderer<'a> {
     pub(crate) lightbox: bool,
     /// The gallery being rendered, its images' context.
     pub(crate) gallery: Option<crate::lightbox::GalleryContext>,
+    /// The block types extensions registered, by name, found as blocks
+    /// of them come.
+    pub(crate) ext_types: HashMap<String, Option<std::rc::Rc<crate::ext_blocks::ExtType>>>,
+    /// The context blocks of extensions provide to their inner blocks.
+    pub(crate) provided: Vec<(String, Value)>,
+    /// Whether an extension filters `render_block_context`, once asked.
+    pub(crate) context_filter: Option<bool>,
+    /// The names of the blocks being rendered, kept only while an
+    /// extension filters `render_block_context`.
+    pub(crate) block_parents: Vec<String>,
+    /// The context `render_block_context` answered for the block about to
+    /// render.
+    pub(crate) filtered: Option<Vec<(Key, Value)>>,
 }
 
 /// A string attribute.
@@ -340,6 +354,11 @@ impl<'a> Renderer<'a> {
             without_theme_json: false,
             lightbox: false,
             gallery: None,
+            ext_types: HashMap::new(),
+            provided: Vec::new(),
+            context_filter: None,
+            block_parents: Vec::new(),
+            filtered: None,
         }
     }
 
@@ -400,7 +419,11 @@ impl Renderer<'_> {
         let styles = self.assets.styles.len();
         let scripts = self.assets.scripts.len();
         let modules = self.assets.modules.len();
-        let html = self.render_block(block);
+        let html = if self.context_filtered() {
+            self.render_filtered(block)
+        } else {
+            self.render_block(block)
+        };
         // A block that renders nothing dequeues what it and its inner
         // blocks enqueued.
         if php_trim(&html).is_empty() {
@@ -412,7 +435,7 @@ impl Renderer<'_> {
         html
     }
 
-    fn render_block(&mut self, block: &Block) -> Vec<u8> {
+    pub(crate) fn render_block(&mut self, block: &Block) -> Vec<u8> {
         let styled = self.elements(block);
         let block = styled.as_ref().unwrap_or(block);
         let varied = self.style_variation(block);
@@ -435,7 +458,12 @@ impl Renderer<'_> {
             .and_then(|attrs| lookup(attrs, "layout"))
             .cloned();
         let parent = std::mem::replace(&mut self.parent_layout, own);
+        let mut ext = match block.name.as_deref() {
+            Some(name) if !name.starts_with("core/") => self.extension_block(block, name),
+            _ => None,
+        };
         let html = match block.name.as_deref() {
+            Some(_) if ext.is_some() => ext.take().unwrap_or_default(),
             Some("core/template-part") => self.template_part(block),
             Some("core/pattern") => self.pattern(block),
             Some("core/block") => self.synced_pattern(block),
@@ -842,10 +870,39 @@ impl Renderer<'_> {
             return Vec::new();
         }
         self.open_patterns.push(slug.to_vec());
+        let name = Key::String(b"name".to_vec());
+        let registered = Value::Array(vec![(name, Value::String(slug.to_vec()))]);
+        let content = &apply_block_hooks_to_content(
+            content,
+            &registered,
+            Callback::InsertAndSet,
+            theme.slug().as_bytes(),
+        );
         let embedded = self.autoembed(content);
         let html = self.render_top_level(&embedded);
         self.open_patterns.pop();
         html
+    }
+
+    /// `apply_block_hooks_to_content_from_post_object()` of a post's content:
+    /// its blocks with those extensions hooked in, as `the_content` and the
+    /// navigation and synced pattern blocks run it.
+    pub(crate) fn hooked_post_content(&self, post: &hyscribe_model::Post) -> Vec<u8> {
+        if !crate::block_hooks::active() {
+            return post.content.clone();
+        }
+        let ignored = self
+            .context
+            .site
+            .post_meta(post.id, "_wp_ignored_hooked_blocks");
+        crate::block_hooks::from_post_object(
+            &post.content,
+            (&post.post_type, ignored.as_deref()),
+            &crate::post::wp_post(post),
+            Callback::Insert,
+            self.context.theme.slug().as_bytes(),
+        )
+        .content
     }
 
     /// `render_block_core_block()`: a published synced pattern's blocks,
@@ -873,7 +930,8 @@ impl Renderer<'_> {
         // normalizing of older formats never reaches.
         let content = prepared("core/block", parsed).get_str("content").cloned();
         let outer = std::mem::replace(&mut self.pattern_overrides, content);
-        let embedded = self.embeds(&pattern.content);
+        let hooked = self.hooked_post_content(&pattern);
+        let embedded = self.embeds(&hooked);
         let html = self.render(&embedded);
         self.pattern_overrides = outer;
         self.open_refs.pop();

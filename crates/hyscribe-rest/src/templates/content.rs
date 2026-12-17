@@ -35,6 +35,33 @@ fn inject_theme(blocks: &mut [Block], theme: &[u8]) {
     }
 }
 
+/// The template as `apply_block_hooks_to_content()` leaves it once an
+/// extension hooked a block, or filters `hooked_block_types`; none while
+/// none does, when [`hooked`] gives it.
+pub(crate) fn extension_hooked(
+    content: &[u8],
+    (part, theme, slug): (bool, &[u8], &[u8]),
+    ignored: Option<&Value>,
+) -> Option<Vec<u8>> {
+    use hyscribe_render::block_hooks::{Callback, active, apply_block_hooks_to_content};
+    use hyscribe_render::block_hooks::{in_template_part, template_context};
+    if !active() {
+        return None;
+    }
+    let kind = if part {
+        "wp_template_part"
+    } else {
+        "wp_template"
+    };
+    let context = template_context(theme, slug, kind, None);
+    let both = Callback::InsertAndSet;
+    Some(if part {
+        in_template_part(content, ignored, &context, both, theme)
+    } else {
+        apply_block_hooks_to_content(content, &context, both, theme)
+    })
+}
+
 /// `apply_block_hooks_to_content()` of a template, or of a template part
 /// in a template part block that `remove_serialized_parent_block()` takes
 /// off again.

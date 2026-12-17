@@ -3433,3 +3433,87 @@ async fn connectors_see_the_plugin_an_extension_stands_in_for() {
     let page = page_of(response).await;
     assert!(page.contains("akismet.php\",\"isInstalled\":true"));
 }
+
+/// The `<i class="ext-bc">` spans of a page, or of the rendered content a
+/// REST answer holds, one a line, as `reference/plugins/blocks-golden.sh`
+/// keeps them.
+fn card_spans(page: &str) -> String {
+    let text = match page.contains("\"content\":{") {
+        true => {
+            let json = hyscribe_phpser::json_decode(page.as_bytes()).unwrap();
+            let rendered = json.get_path(&["content", "rendered"]).unwrap();
+            String::from_utf8(rendered.to_php_string()).unwrap()
+        }
+        false => page.to_string(),
+    };
+    let mut found = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("<i class=\"ext-bc\">") {
+        let tail = &rest[start..];
+        let end = tail.find("</i>").map_or(tail.len(), |end| end + 4);
+        found.push(&tail[..end]);
+        rest = &tail[end..];
+    }
+    found.join("\n")
+}
+
+/// The test extension's blocks are handed the context, the attributes and
+/// the parsed inner blocks PHP hands the plugin's, inside a query loop, in
+/// post content and in the REST API; its hooked block is put after each post
+/// title, last in post content and before the site title as the Block Hooks
+/// algorithm puts it, and each filter of the algorithm answers
+/// (`reference/plugins/blocks-golden.sh`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
+    use crate::admin::tests::{SAVES, page_of};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        include_str!("../../../../../../reference/plugins/blocks.sql"),
+    )
+    .await;
+    let active = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
+        WHERE option_name = 'active_plugins'; \
+        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'blocks', 'auto')";
+    raw_sql(&config, active).await;
+    hyscribe_db::cache::flush(&config);
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, plugins) = served("wordpress_saves", None, dir.path()).await;
+    let folder = plugins.path().join("hyscribe-test");
+    let blocks = [
+        (
+            "ctx",
+            include_str!("../../../../../../reference/plugins/hyscribe-test/blocks/ctx/block.json"),
+        ),
+        (
+            "hooked",
+            include_str!(
+                "../../../../../../reference/plugins/hyscribe-test/blocks/hooked/block.json"
+            ),
+        ),
+    ];
+    for (name, json) in blocks {
+        let at = folder.join("blocks").join(name);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("block.json"), json).unwrap();
+    }
+    let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let golden = include_str!("../../../../tests/golden/extension-blocks.tsv");
+    let mut seen = 0;
+    for row in golden.lines().filter_map(|row| row.strip_prefix("cards\t")) {
+        let (path, hex) = row.split_once('\t').unwrap();
+        let php = String::from_utf8(hyscribe_testkit::unhex(hex)).unwrap();
+        let page = page_of(live(&site, path, "").await).await;
+        assert_eq!(card_spans(&page), php, "{path}");
+        seen += 1;
+    }
+    assert_eq!(seen, 6);
+}

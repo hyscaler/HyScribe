@@ -81,6 +81,6 @@ In primary mode the service runs WordPress's scheduled core jobs and the events 
 
 Cron does not run in shadow mode, nor when an `object-cache.php` sits in the `wp-content` folder above `UPLOADS_DIR`, since a persistent object cache keeps PHP's lock out of the database. `cron run` refuses to run in either case.
 
-A failing job is logged (`cron: <hook> failed and waits for a restart`), keeps its event, and its hook is not tried again until the service restarts.
+A failing job is logged (`cron: <hook> failed and is tried again in the next run`), keeps its event, and its hook is not tried again in the same run but in the next.
 
 To keep PHP plugins' events and the update checks running, call PHP's `wp-cron.php` from the system's cron as well, as before (see [switching.md](switching.md)).

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: A failed cron job is tried again in the next run
+
+- The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so
+- A test schedules a job that always fails and runs the task for many periods: the hook is tried in more than one run
+
 ## 2026-12-17: Page views at once with an extension active no longer hang
 
 - A page view that loads the active extensions holds their lock while its `init` reads the database; views that arrived meanwhile waited for that lock on the runtime's worker threads, and once they held every worker, the database read they were waiting behind could never finish, so the site stopped answering. A page view now waits for the extensions off the worker threads, as their callbacks already do

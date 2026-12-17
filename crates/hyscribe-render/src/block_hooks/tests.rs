@@ -526,3 +526,76 @@ fn only_a_template_part_without_a_theme_is_given_one() {
     let content = r#"<!-- wp:template-part {"slug":"h","theme":"mine"} /--><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"#;
     assert_eq!(run(dispatch, content, Callback::Insert), content);
 }
+
+#[test]
+fn first_and_last_child_go_by_the_first_and_last_of_several() {
+    let dispatch = hooked(vec![
+        ("core/group", "first_child", "ext/f"),
+        ("core/group", "last_child", "ext/l"),
+    ]);
+    let p = "<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->";
+    let content = format!("<!-- wp:group --><div>{p}{p}{p}</div><!-- /wp:group -->");
+    let out = run(dispatch, &content, Callback::Insert);
+    assert_eq!(out.matches("wp:ext/f /").count(), 1, "{out}");
+    assert_eq!(out.matches("wp:ext/l /").count(), 1, "{out}");
+    assert!(
+        out.contains("<!-- wp:ext/f /--><!-- wp:paragraph -->"),
+        "{out}"
+    );
+    assert!(
+        out.contains("<!-- /wp:paragraph --><!-- wp:ext/l /-->"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_navigation_is_hooked_in_its_own_wrapper() {
+    let dispatch: Arc<dyn Dispatch> = Arc::new(hooked(vec![
+        ("core/navigation", "last_child", "ext/a"),
+        ("core/post-content", "last_child", "ext/b"),
+    ]));
+    let from = |post_type: &str| {
+        scoped(&dispatch, || {
+            from_post_object(
+                b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->",
+                (post_type, None),
+                &Value::Null,
+                Callback::InsertAndSet,
+                b"theme",
+            )
+        })
+    };
+    let navigation = from("wp_navigation");
+    let content = String::from_utf8(navigation.content).unwrap();
+    assert!(
+        content.contains("wp:ext/a /") && !content.contains("wp:ext/b /"),
+        "{content}"
+    );
+    let post = String::from_utf8(from("post").content).unwrap();
+    assert!(
+        post.contains("wp:ext/b /") && !post.contains("wp:ext/a /"),
+        "{post}"
+    );
+    // What the wrapper ignored is what the post's meta is given.
+    let ignored = from("post").root_ignored.unwrap();
+    assert_eq!(json_encode(&ignored).unwrap(), br#"["ext\/b"]"#);
+}
+
+#[test]
+fn a_template_is_known_by_its_theme_slug_and_type() {
+    let context = template_context(b"theme", b"slug", "wp_template", None);
+    assert_eq!(
+        context.get_str("id"),
+        Some(&Value::String(b"theme//slug".to_vec()))
+    );
+    assert_eq!(
+        context.get_str("type"),
+        Some(&Value::String(b"wp_template".to_vec()))
+    );
+    assert!(context.get_str("area").is_none());
+    let part = template_context(b"theme", b"slug", "wp_template_part", Some(b"header"));
+    assert_eq!(
+        part.get_str("area"),
+        Some(&Value::String(b"header".to_vec()))
+    );
+}

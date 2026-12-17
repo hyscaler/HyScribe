@@ -389,10 +389,11 @@ impl Run<'_> {
     /// `traverse_and_serialize_blocks()`.
     fn traverse_all(&mut self, blocks: Vec<Block>) -> Vec<u8> {
         let mut result = Vec::new();
-        let count = blocks.len();
-        for (index, mut block) in blocks.into_iter().enumerate() {
-            let before = self.before(&mut block, None, index > 0);
-            let after = self.after(&mut block, None, index + 1 < count);
+        // Top level blocks have no parent, which is what the neighbours
+        // flags are for.
+        for mut block in blocks {
+            let before = self.before(&mut block, None, true);
+            let after = self.after(&mut block, None, true);
             result.extend(before);
             result.extend(self.traverse(block));
             result.extend(after);

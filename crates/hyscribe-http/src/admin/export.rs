@@ -327,7 +327,7 @@ pub(crate) fn start(
         .status
         .filter(|status| truthy(status) && matches!(content, "post" | "page"));
     let filtered = matches!(content, "post" | "page" | "attachment");
-    let author = args.author.filter(|author| *author != 0 && filtered);
+    let author = args.author.filter(|_| filtered);
     let start = args
         .start_date
         .filter(|date| truthy(date) && filtered)
@@ -338,7 +338,7 @@ pub(crate) fn start(
         .map(|date| day(date, true));
     // `term_exists( $id, 'category' )`: a category that does not exist
     // filters nothing.
-    let category = match args.category.filter(|id| *id != 0 && content == "post") {
+    let category = match args.category.filter(|_| content == "post") {
         Some(id) => reads.wait(site.db.term(id, "category")),
         None => None,
     };

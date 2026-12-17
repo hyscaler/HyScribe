@@ -3759,6 +3759,29 @@ async fn export_downloads() {
         !String::from_utf8_lossy(&filed).contains("<wp:tag>"),
         "a category's export holds that category alone"
     );
+    // `isset( $_GET['download'] )` holds for a list, while a list where
+    // `export.php` reads a text leaves the query to the screen, whose
+    // arguments are not ported.
+    let listed = get(
+        &site,
+        "/hs-admin/export?download[]=1&content=pages",
+        "127.0.0.1:8081",
+        &cookies,
+    )
+    .await;
+    assert!(listed.headers().contains_key(header::CONTENT_DISPOSITION));
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(count(&body), count(&pages));
+    let screen = get(
+        &site,
+        "/hs-admin/export?download=1&content[]=pages",
+        "127.0.0.1:8081",
+        &cookies,
+    )
+    .await;
+    assert_eq!(screen.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
 /// The post IDs a download's file holds, in ascending order: the order of

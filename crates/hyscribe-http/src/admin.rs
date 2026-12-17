@@ -1752,20 +1752,32 @@ fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> O
 
 /// `export.php`'s download: the WXR file `export_wp()` writes for the
 /// screen's `content` and filters, with the headers it sends. `None` when
-/// the query has no `download`, or holds a list where PHP reads a text,
+/// the query has no `download`, of any value, or holds a list where PHP
+/// reads a text,
 /// which the screen's other arguments answer as before, and for a view the
 /// router did not start, which has no site to share. Only a user who may
 /// `export` gets it; it writes nothing. A read that fails before the file's
 /// first byte is the error page; one after cuts the download short.
 fn export_download(admin: &Admin, query: &str) -> Option<Response> {
-    let pairs = query_strings(query)?;
+    let parsed = parse_str(query.as_bytes());
+    let entries = entries(Some(&parsed));
+    let download = Key::String(b"download".to_vec());
+    // `isset( $_GET['download'] )`: a list is set too.
+    entries.iter().find(|(key, _)| *key == download)?;
+    let mut pairs = Vec::new();
+    for (key, value) in entries.iter().filter(|(key, _)| *key != download) {
+        let Value::String(value) = value else {
+            return None;
+        };
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        pairs.push((text(&key.to_php_string()), text(value)));
+    }
     let get = |name: &str| {
         pairs
             .iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     };
-    get("download")?;
     if !admin.can("export") {
         return Some(denied(
             admin,

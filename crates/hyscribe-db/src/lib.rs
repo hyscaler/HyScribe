@@ -1008,7 +1008,7 @@ impl Db {
             return Ok(Vec::new());
         }
         let mut sql = Sql::new(
-            "SELECT DISTINCT t.term_id FROM {prefix}terms AS t \
+            "SELECT DISTINCT t.term_id, t.name FROM {prefix}terms AS t \
              INNER JOIN {prefix}term_taxonomy AS tt ON t.term_id = tt.term_id \
              INNER JOIN {prefix}term_relationships AS tr ON tr.term_taxonomy_id = tt.term_taxonomy_id \
              WHERE tt.taxonomy IN (",

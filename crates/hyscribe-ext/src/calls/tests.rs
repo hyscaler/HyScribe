@@ -631,5 +631,8 @@ fn a_term_answer_of_another_kind_is_a_failure() {
     );
     assert_eq!(termed(ids_given, ids), Ok(Ok((1, 2))));
     let error = Termed::Error("term_exists".into(), 5);
-    assert_eq!(termed(error, ids), Ok(Err(("term_exists".into(), 5))));
+    let refused = || ("term_exists".to_string(), 5);
+    assert_eq!(termed(error.clone(), deleted), Ok(Err(refused())));
+    assert_eq!(termed(error.clone(), set), Ok(Err(refused())));
+    assert_eq!(termed(error, ids), Ok(Err(refused())));
 }

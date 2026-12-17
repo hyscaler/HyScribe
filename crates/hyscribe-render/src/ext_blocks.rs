@@ -147,8 +147,11 @@ impl Renderer<'_> {
             }
         };
         if let Some(id) = self.context.post_id {
-            put("postId", Value::Int(i64::try_from(id).unwrap_or_default()));
-            if let Some(post) = self.context.site.post(id) {
+            if !self.hidden.contains(&"postId") {
+                put("postId", Value::Int(i64::try_from(id).unwrap_or_default()));
+            }
+            let post = self.context.site.post(id);
+            if let (Some(post), false) = (post, self.hidden.contains(&"postType")) {
                 put("postType", text(&post.post_type));
             }
         }
@@ -294,6 +297,15 @@ impl Renderer<'_> {
         };
         let provided = self.provided.len();
         let outer = self.context.post_id;
+        let hidden = self.hidden.len();
+        if root {
+            // A root block's answer is all the blocks below it have.
+            for name in ["postId", "postType"] {
+                if context_value(&answered, name).is_none() {
+                    self.hidden.push(name);
+                }
+            }
+        }
         if !unchanged {
             for (name, value) in &answered {
                 if let Key::String(name) = name {
@@ -324,6 +336,7 @@ impl Renderer<'_> {
         self.filtered = None;
         self.context.post_id = outer;
         self.provided.truncate(provided);
+        self.hidden.truncate(hidden);
         html
     }
 

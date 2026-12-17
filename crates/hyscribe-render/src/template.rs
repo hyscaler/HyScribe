@@ -287,6 +287,9 @@ pub(crate) struct Renderer<'a> {
     /// Where the blocks `do_blocks()` is rendering start in `provided`: each
     /// is a root block, which has no context of the blocks around it.
     pub(crate) root_from: Option<usize>,
+    /// Keys of the post's context a root block's `render_block_context`
+    /// took out, which the blocks below it do not have.
+    pub(crate) hidden: Vec<&'static str>,
     /// Whether an extension filters `render_block_context`, once asked.
     pub(crate) context_filter: Option<bool>,
     /// The names of the blocks being rendered, kept only while an
@@ -364,6 +367,7 @@ impl<'a> Renderer<'a> {
             provided: Vec::new(),
             item_from: None,
             root_from: None,
+            hidden: Vec::new(),
             context_filter: None,
             block_parents: Vec::new(),
             filtered: None,

@@ -289,11 +289,12 @@ fn post_types(site: &Site) -> Vec<String> {
     )
 }
 
-/// `get_post_types( array( 'public' => true ) )` without the attachment,
-/// which the provider leaves out: the core's post and page, and an
-/// extension's type registered public.
+/// `get_post_types( array( 'public' => true ) )` without the attachment and
+/// the page, which the provider leaves out: the core's post, and an
+/// extension's type registered public. A user who published pages alone has
+/// an empty author archive, so their login name stays out of the sitemap.
 pub(crate) fn public_types(registered: Vec<(String, Value)>) -> Vec<String> {
-    let mut types = vec!["post".to_string(), "page".to_string()];
+    let mut types = vec!["post".to_string()];
     types.extend(registered.into_iter().filter_map(|(name, args)| {
         lookup(args.as_array().unwrap_or_default(), "public")
             .is_some_and(|public| !public.is_empty())

@@ -63,3 +63,26 @@ async fn a_failing_users_read_shows_the_error_page() {
         assert_eq!(get(&site, path).await.status, StatusCode::OK, "{path}");
     }
 }
+
+/// A published page alone lists nobody, as the provider leaves the pages
+/// out; a published post does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_user_with_pages_alone_is_not_listed() {
+    let _saves = SAVES.lock().await;
+    let db = database().await;
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(&db, dir.path(), "").await;
+    let path = "/?sitemap=users&paged=1";
+    let author = "/?author=702</loc>";
+    let owned =
+        "UPDATE wp_posts SET post_author = 702 WHERE post_status = 'publish' AND post_type =";
+    execute(&db, &format!("{owned} 'page'")).await;
+    hyscribe_db::cache::flush(&db);
+    let listed = get(&site, path).await.body;
+    assert!(listed.contains("/?author=1</loc>"), "{listed}");
+    assert!(!listed.contains(author), "{listed}");
+    execute(&db, &format!("{owned} 'post'")).await;
+    hyscribe_db::cache::flush(&db);
+    let listed = get(&site, path).await.body;
+    assert!(listed.contains(author), "{listed}");
+}

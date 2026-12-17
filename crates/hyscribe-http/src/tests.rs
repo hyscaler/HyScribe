@@ -2967,14 +2967,12 @@ async fn sitemap_addresses_answer_as_in_php() {
 }
 
 /// The users provider's `has_published_posts` types: the core's public
-/// types, the attachment apart, and an extension's type registered public.
+/// types but the attachment and the page, and an extension's type registered
+/// public.
 #[test]
 fn the_users_sitemap_counts_public_post_types() {
     let args = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
-    assert_eq!(
-        sitemaps::public_types(vec![]),
-        ["post".to_string(), "page".to_string()]
-    );
+    assert_eq!(sitemaps::public_types(vec![]), ["post".to_string()]);
     let registered = vec![
         ("book".to_string(), args(r#"{"public":true}"#)),
         ("note".to_string(), args(r#"{"public":false}"#)),
@@ -2983,7 +2981,7 @@ fn the_users_sitemap_counts_public_post_types() {
     ];
     assert_eq!(
         sitemaps::public_types(registered),
-        ["post".to_string(), "page".to_string(), "book".to_string()]
+        ["post".to_string(), "book".to_string()]
     );
 }
 

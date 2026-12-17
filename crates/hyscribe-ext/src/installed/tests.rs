@@ -1476,48 +1476,29 @@ fn revoked_is_what_the_loader_refuses() {
     assert!(super::revoked(installed));
 }
 
-/// A plugin and a theme granting one option prefix or one table would write
-/// the same rows: neither installs beside the other, in either order.
+/// A plugin and a theme granting one option prefix would write the same
+/// rows: neither installs beside the other, in either order. A theme owns no
+/// table, so a table cannot be shared with one.
 #[test]
-fn a_plugin_and_a_theme_do_not_share_options_or_tables() {
-    let plugin_with = |options: &str, table: &str| {
-        package(
-            &MANIFEST
-                .replace(
-                    "options = [\"ext\", ",
-                    &format!("options = [{options}\"ext\", "),
-                )
-                .replace("own = [\"ext_log\"]", &format!("own = [\"{table}\"]")),
-        )
-    };
-    let theme_with = |grants: &str| theme_package(&format!("{THEME}\n[capabilities]\n{grants}\n"));
-    let cases = [
-        (
-            plugin_with("\"acme_*\", ", "ext_log"),
-            theme_with("options = [\"acme_x\"]"),
-            " overlaps the options ",
-        ),
-        (
-            plugin_with("", "acme_log"),
-            theme_with("\n[database]\nown = [\"acme_log\"]"),
-            "acme_log is already ",
-        ),
-    ];
-    for (plugin, theme, why) in cases {
-        for plugin_first in [true, false] {
-            let dir = tempfile::tempdir().unwrap();
-            let (plugins, packages) = folders(dir.path());
-            let themes = dir.path().join("themes");
-            let put_plugin = || install((&plugins, &packages), &plugin, Vouch::Unsigned);
-            let put_theme = || install_theme((&themes, &packages), &theme, Vouch::Unsigned, &[]);
-            let refused = if plugin_first {
-                put_plugin().unwrap();
-                put_theme().unwrap_err()
-            } else {
-                put_theme().unwrap();
-                put_plugin().unwrap_err()
-            };
-            assert!(refused.contains(why), "{refused}");
-        }
+fn a_plugin_and_a_theme_do_not_share_options() {
+    let plugin =
+        package(&MANIFEST.replace("options = [\"ext\", ", "options = [\"acme_*\", \"ext\", "));
+    let theme = theme_package(&format!(
+        "{THEME}\n[capabilities]\noptions = [\"acme_x\"]\n"
+    ));
+    for plugin_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (plugins, packages) = folders(dir.path());
+        let themes = dir.path().join("themes");
+        let put_plugin = || install((&plugins, &packages), &plugin, Vouch::Unsigned);
+        let put_theme = || install_theme((&themes, &packages), &theme, Vouch::Unsigned, &[]);
+        let refused = if plugin_first {
+            put_plugin().unwrap();
+            put_theme().unwrap_err()
+        } else {
+            put_theme().unwrap();
+            put_plugin().unwrap_err()
+        };
+        assert!(refused.contains(" overlaps the options "), "{refused}");
     }
 }

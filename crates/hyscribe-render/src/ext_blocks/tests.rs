@@ -6,7 +6,10 @@ use hyscribe_model::hooks::{Dispatch, ExtBlock, scoped};
 use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Key, Value, json_decode};
 
+use crate::blocks::Block;
 use crate::site::{Request, Site};
+
+use super::{MAX_BLOCK_ARG, crossing, weight};
 use crate::template::render_content;
 use crate::theme::twentytwentyfive;
 
@@ -394,4 +397,34 @@ fn a_filter_is_handed_the_parent_block() {
         r#"<!-- wp:ext/card {"label":"mum"} --><!-- wp:ext/card {"label":"kid"} /--><!-- /wp:ext/card -->"#,
     );
     assert!(html.contains("ext/parent=ext/card+mum"), "{html}");
+}
+
+fn block_of(html: usize, chunks: usize, inner: Vec<Block>) -> Block {
+    Block {
+        inner_html: vec![b'a'; html],
+        inner_content: vec![None; chunks],
+        inner_blocks: inner,
+        ..Block::default()
+    }
+}
+
+/// A block weighs its HTML, eight for each chunk and 64, and what is in it.
+#[test]
+fn a_block_weighs_its_html_chunks_and_inner_blocks() {
+    let child = block_of(10, 1, Vec::new());
+    assert_eq!(weight(&child), 10 + 8 + 64);
+    let parent = block_of(3, 2, vec![child.clone(), child]);
+    assert_eq!(weight(&parent), 3 + 16 + 64 + 2 * (10 + 8 + 64));
+}
+
+/// The inner blocks cross while the block weighs the limit, not past it.
+#[test]
+fn inner_blocks_cross_up_to_the_limit() {
+    let child = block_of(0, 0, Vec::new());
+    let at = block_of(MAX_BLOCK_ARG - 64 - weight(&child), 0, vec![child.clone()]);
+    assert_eq!(weight(&at), MAX_BLOCK_ARG);
+    assert_eq!(crossing(&at).inner_blocks.len(), 1);
+    let over = block_of(at.inner_html.len() + 1, 0, vec![child]);
+    assert_eq!(weight(&over), MAX_BLOCK_ARG + 1);
+    assert!(crossing(&over).inner_blocks.is_empty());
 }

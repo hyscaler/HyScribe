@@ -452,20 +452,6 @@ pub fn remove_parent(serialized: &[u8]) -> Vec<u8> {
     serialized.get(start..end).unwrap_or_default().to_vec()
 }
 
-/// `extract_serialized_parent_block()`.
-fn extract_parent(serialized: &[u8]) -> Vec<u8> {
-    let start = find(serialized, b"-->").map_or(0, |at| at + 3);
-    let end = serialized
-        .windows(4)
-        .rposition(|w| w == b"<!--")
-        .unwrap_or(0);
-    [
-        serialized.get(..start).unwrap_or_default(),
-        serialized.get(end..).unwrap_or_default(),
-    ]
-    .concat()
-}
-
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
@@ -550,7 +536,7 @@ pub fn from_post_object_always(
         Some(wrapper),
         true,
     );
-    let root = parse_blocks(&extract_parent(&hooked)).into_iter().next();
+    let root = parse_blocks(&hooked).into_iter().next();
     let root_ignored = root_ignored(root);
     let mut out = remove_parent(&hooked);
     if let Some(classic) = classic {

@@ -652,6 +652,7 @@ fn a_navigation_save_is_hooked_in_its_own_wrapper() {
     let dispatch: Arc<dyn Dispatch> = Arc::new(hooked(vec![
         ("core/navigation", "last_child", "ext/a"),
         ("core/post-content", "last_child", "ext/b"),
+        ("core/block", "last_child", "ext/c"),
     ]));
     let save = |post_type: &str| {
         let saved = scoped(&dispatch, || {
@@ -665,5 +666,27 @@ fn a_navigation_save_is_hooked_in_its_own_wrapper() {
         json_encode(&saved.ignored.unwrap()).unwrap()
     };
     assert_eq!(save("wp_navigation"), br#"["ext\/a"]"#);
+    assert_eq!(save("wp_block"), br#"["ext\/c"]"#);
     assert_eq!(save("post"), br#"["ext\/b"]"#);
+}
+
+#[test]
+fn content_with_no_block_markup_is_a_classic_block_to_the_hooks() {
+    let dispatch: Arc<dyn Dispatch> = Arc::new(hooked(vec![("core/freeform", "after", "ext/a")]));
+    let from = |content: &[u8]| {
+        scoped(&dispatch, || {
+            from_post_object(
+                content,
+                ("post", None),
+                &Value::Null,
+                Callback::Insert,
+                b"theme",
+            )
+        })
+    };
+    let classic = String::from_utf8(from(b"<p>x</p>").content).unwrap();
+    assert_eq!(classic, "<p>x</p><!-- wp:ext/a /-->");
+    // Markup of blocks is not one.
+    let blocks = from(b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->");
+    assert!(!String::from_utf8(blocks.content).unwrap().contains("ext/a"));
 }

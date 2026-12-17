@@ -126,6 +126,33 @@ function hyscribe_test_catalog() {
 			),
 		)
 	);
+	// Paths of terms: the rewrite's own flag decides, not the taxonomy's.
+	register_taxonomy(
+		'ext_cat_plain',
+		array( 'ext_product' ),
+		array(
+			'hierarchical' => true,
+			'rewrite'      => array( 'slug' => 'ext-cat-plain' ),
+		)
+	);
+	register_taxonomy(
+		'ext_cat_off',
+		array( 'ext_product' ),
+		array(
+			'hierarchical' => true,
+			'rewrite'      => false,
+		)
+	);
+	register_taxonomy(
+		'ext_flat_path',
+		array( 'ext_product' ),
+		array(
+			'rewrite' => array(
+				'slug'         => 'ext-flat-path',
+				'hierarchical' => true,
+			),
+		)
+	);
 	register_post_type(
 		'ext_product',
 		array(

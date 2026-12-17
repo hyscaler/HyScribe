@@ -324,7 +324,7 @@ pub fn grants() -> Grants {
             "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
         ),
         taxonomies: names(
-            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag",
+            "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag ext_cat_plain ext_cat_off ext_flat_path",
         ),
         read_taxonomies: names("category post_tag"),
         rest: names("ext/v1"),

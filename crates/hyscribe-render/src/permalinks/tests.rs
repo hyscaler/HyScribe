@@ -598,3 +598,79 @@ fn the_taxonomy_bases_are_filtered_as_get_option_answers() {
     );
     assert_eq!(links.category_slug(), "category");
 }
+
+/// A site with an extension's post types and taxonomies registered.
+struct Shop {
+    structure: &'static str,
+    types: Vec<PostType>,
+    taxonomies: Vec<Taxonomy>,
+}
+
+impl Site for Shop {
+    fn option(&self, name: &str) -> Option<Vec<u8>> {
+        (name == "permalink_structure").then(|| self.structure.as_bytes().to_vec())
+    }
+
+    fn home_url(&self) -> Vec<u8> {
+        HOME.as_bytes().to_vec()
+    }
+
+    fn post(&self, _: u64) -> Option<Post> {
+        None
+    }
+
+    fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+        Vec::new()
+    }
+
+    fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn query(&self, _: &hyscribe_model::PostQuery) -> Vec<Post> {
+        Vec::new()
+    }
+
+    fn post_types(&self) -> &[PostType] {
+        &self.types
+    }
+
+    fn taxonomies(&self) -> &[Taxonomy] {
+        &self.taxonomies
+    }
+}
+
+/// An extension's term with no query var is linked by `taxonomy` and
+/// `term`, and its archive's feeds, past the default one, by name.
+#[test]
+fn an_extension_s_links_without_a_query_var_or_with_a_named_feed() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure| Shop {
+        structure,
+        types: vec![PostType::registered(
+            "ext_item",
+            &json(r#"{"public":true,"has_archive":true,"rewrite":{"slug":"items"}}"#),
+        )],
+        taxonomies: vec![Taxonomy::registered(
+            "ext_group",
+            &["ext_item".to_string()],
+            &json(r#"{"rewrite":false,"query_var":false}"#),
+        )],
+    };
+    let plain = site("");
+    assert_eq!(
+        String::from_utf8(term_link(&plain, "ext_group", &term(1, "red", 0))).unwrap(),
+        format!("{HOME}/?taxonomy=ext_group&term=red")
+    );
+    let pretty = site("/%postname%/");
+    assert_eq!(
+        String::from_utf8(post_type_archive_feed_link(&pretty, "ext_item", "atom").unwrap())
+            .unwrap(),
+        format!("{HOME}/items/feed/atom/")
+    );
+    assert_eq!(
+        String::from_utf8(post_type_archive_feed_link(&pretty, "ext_item", "rss2").unwrap())
+            .unwrap(),
+        format!("{HOME}/items/feed/")
+    );
+}

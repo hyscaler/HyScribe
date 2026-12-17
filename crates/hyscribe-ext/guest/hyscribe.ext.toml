@@ -67,7 +67,7 @@ read = ["_ext", "_thumbnail_id"]
 
 [taxonomies]
 read = ["category", "post_tag"]
-write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag"]
+write = ["ext_kind", "ext_kind_named_far_too_long_for_wp", "ext_product_cat", "ext_product_tag", "ext_cat_plain", "ext_cat_off", "ext_flat_path"]
 
 [rest]
 namespaces = ["ext/v1"]

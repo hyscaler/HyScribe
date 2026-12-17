@@ -26,8 +26,9 @@ enum Asked<'a> {
     Post(&'a PostType, Lookup),
     /// The type's archive (`has_archive`).
     Archive(&'a PostType),
-    /// The archive of a term of the taxonomy, by slug.
-    Term(&'a Taxonomy, Vec<u8>),
+    /// The archive of a term of the taxonomy, by slug, and whether by the
+    /// taxonomy's query var rather than `taxonomy` and `term`.
+    Term(&'a Taxonomy, Vec<u8>, bool),
 }
 
 /// How a post is asked for.
@@ -80,12 +81,16 @@ fn asked<'a>(site: &'a Site, query: &HashMap<String, String>) -> Option<Asked<'a
     }
     for taxonomy in &rewriter.taxonomies {
         if let Some(slug) = taxonomy.query_var.as_deref().and_then(value) {
-            return Some(Asked::Term(taxonomy, slug.as_bytes().to_vec()));
+            return Some(Asked::Term(taxonomy, slug.as_bytes().to_vec(), true));
         }
     }
     let taxonomy = value("taxonomy").and_then(|name| rewriter.taxonomy(name));
     let taxonomy = taxonomy.filter(|taxonomy| taxonomy.queryable)?;
-    Some(Asked::Term(taxonomy, value("term")?.as_bytes().to_vec()))
+    Some(Asked::Term(
+        taxonomy,
+        value("term")?.as_bytes().to_vec(),
+        false,
+    ))
 }
 
 /// What the request gets, when it asks for an extension's type: `format`
@@ -103,15 +108,17 @@ pub(crate) async fn outcome(
     let outcome = match asked {
         Asked::Post(kind, lookup) => {
             let asked = (query, raw_query);
-            single(site, (kind, lookup), asked, (viewer, current), format).await?
+            let feeds = (format, redirect);
+            single(site, (kind, lookup), asked, (viewer, current), feeds).await?
         }
         Asked::Archive(kind) => {
             let archive = Archive::PostType(kind.name.clone(), kind.label.clone());
             let listing = (vec![kind.name.clone()], Vec::new(), archive);
             archive_of(site, query, viewer, listing, (format, redirect)).await?
         }
-        Asked::Term(taxonomy, slug) => {
-            term_archive(site, (taxonomy, &slug), query, viewer, (format, redirect)).await?
+        Asked::Term(taxonomy, slug, by_var) => {
+            let term = (taxonomy, &slug[..], by_var);
+            term_archive(site, term, query, viewer, (format, redirect)).await?
         }
     };
     Ok(Some(outcome))
@@ -123,7 +130,7 @@ async fn single(
     (kind, lookup): (&PostType, Lookup),
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
     (viewer, current): (Option<&Arc<viewer::Viewer>>, &str),
-    format: Option<feed::Format>,
+    (format, redirect): (Option<feed::Format>, Option<String>),
 ) -> Result<Outcome, DbError> {
     let guessed = lookup.guessed();
     let (names, include) = match lookup {
@@ -154,7 +161,7 @@ async fn single(
             Some(format) => {
                 let page = std::future::ready(Ok(missing_single(site)));
                 let comments = Some(feed::CommentsOf::Post(0, true));
-                feed::outcome(site, page, comments, format, None, false).await?
+                feed::outcome(site, page, comments, format, redirect, false).await?
             }
             None => match guess(site, kind, &guessed, raw_query).await? {
                 // Where the request already is, there is nowhere to go.
@@ -170,7 +177,7 @@ async fn single(
         Some(format) => {
             let comments = Some(feed::CommentsOf::Post(id, true));
             let page = std::future::ready(Ok(page));
-            feed::outcome(site, page, comments, format, None, false).await?
+            feed::outcome(site, page, comments, format, redirect, false).await?
         }
         None => Outcome::Page(Box::new(page)),
     })
@@ -216,13 +223,14 @@ async fn by_path(site: &Arc<Site>, kind: &PostType, path: &str) -> Result<u64, D
 /// posts too where the taxonomy is hierarchical.
 async fn term_archive(
     site: &Arc<Site>,
-    (taxonomy, slug): (&Taxonomy, &[u8]),
+    (taxonomy, slug, by_var): (&Taxonomy, &[u8], bool),
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
     (format, redirect): (Option<feed::Format>, Option<String>),
 ) -> Result<Outcome, DbError> {
-    // `parse_tax_query()` takes a hierarchical term's path by its last slug.
-    let slug = if taxonomy.hierarchical {
+    // `parse_tax_query()` takes the path a query var holds by its last slug
+    // where the rewrite is hierarchical, whatever the taxonomy is.
+    let slug = if by_var && taxonomy.rewrite_hierarchical {
         wp_basename(slug)
     } else {
         slug.to_vec()

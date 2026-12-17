@@ -814,3 +814,56 @@ fn a_sidebar_keeps_its_arguments_as_php() {
     assert_eq!(sidebar.args[10].1, Value::Bool(true));
     assert_eq!(Sidebar::registered(&text("x"), 1), None);
 }
+
+/// `is_tax()`, `is_post_type_archive()` and the queried object of an
+/// extension's archives.
+#[test]
+fn an_extension_s_archives_answer_their_tags() {
+    let site = Fixture::default();
+    let archive = |archive| Request {
+        archive: Some(archive),
+        ..Request::default()
+    };
+    let term = Term {
+        id: 3,
+        ..Term::default()
+    };
+    let custom = archive(Archive::Custom("ext_cat".into(), b"Cat".to_vec(), term));
+    let kind = archive(Archive::PostType(
+        "ext_product".into(),
+        b"Products".to_vec(),
+    ));
+    let format = archive(Archive::Term(Taxonomy::Format, None));
+    let is =
+        |request: &Request, name: &str, args: &[Value]| conditional(&site, request, name, args);
+    assert_eq!(is(&custom, "is_tax", &[]), Ok(true));
+    assert_eq!(is(&custom, "is_tax", &[text("ext_cat")]), Ok(true));
+    assert_eq!(is(&custom, "is_tax", &[text("other")]), Ok(false));
+    assert_eq!(
+        is(&custom, "is_tax", &[text("ext_cat"), text("red")]),
+        Err(Unserved)
+    );
+    assert_eq!(is(&format, "is_tax", &[]), Ok(true));
+    assert_eq!(is(&format, "is_tax", &[text("post_format")]), Err(Unserved));
+    assert_eq!(is(&kind, "is_tax", &[]), Ok(false));
+    assert_eq!(is(&kind, "is_post_type_archive", &[]), Ok(true));
+    assert_eq!(
+        is(&kind, "is_post_type_archive", &[text("ext_product")]),
+        Ok(true)
+    );
+    assert_eq!(
+        is(&kind, "is_post_type_archive", &[text("other")]),
+        Ok(false)
+    );
+    assert_eq!(is(&custom, "is_post_type_archive", &[]), Ok(false));
+    let queried = |request: &Request| queried_object(request);
+    let named = |key: &str, value: Value| {
+        Ok(Value::Array(vec![(
+            Key::String(key.as_bytes().to_vec()),
+            value,
+        )]))
+    };
+    assert_eq!(queried(&kind), named("name", text("ext_product")));
+    let fields = queried(&custom).unwrap();
+    assert!(matches!(&fields, Value::Array(f) if f.len() == 2));
+}

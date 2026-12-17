@@ -691,6 +691,15 @@ mod tests {
                 "ext_product_tag",
                 r#"{"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
             ),
+            taxonomy(
+                "ext_cat_plain",
+                r#"{"hierarchical":true,"rewrite":{"slug":"ext-cat-plain"}}"#,
+            ),
+            taxonomy("ext_cat_off", r#"{"hierarchical":true,"rewrite":false}"#),
+            taxonomy(
+                "ext_flat_path",
+                r#"{"rewrite":{"slug":"ext-flat-path","hierarchical":true}}"#,
+            ),
             kind(types[0].0, types[0].1),
             kind(types[1].0, types[1].1),
             kind(types[2].0, types[2].1),

@@ -35,8 +35,8 @@ remove() {
   sql <<'SQL'
 DELETE FROM wp_term_relationships WHERE object_id BETWEEN 951 AND 970;
 DELETE FROM wp_posts WHERE ID BETWEEN 951 AND 970;
-DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id BETWEEN 951 AND 953;
-DELETE FROM wp_terms WHERE term_id BETWEEN 951 AND 953;
+DELETE FROM wp_term_taxonomy WHERE term_taxonomy_id BETWEEN 951 AND 959;
+DELETE FROM wp_terms WHERE term_id BETWEEN 951 AND 959;
 SQL
   sql < "$OPTIONS"
 }

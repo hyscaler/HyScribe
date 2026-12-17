@@ -847,6 +847,51 @@ mod tests {
         assert!(query(&made, "random/category/(.+?)/?$").is_some());
     }
 
+    /// A type or taxonomy with no query var queries by name, one with no
+    /// rewrite makes no rules, and a random archive of a taxonomy with no
+    /// query var does the same.
+    #[test]
+    fn types_without_a_query_var_or_a_rewrite_query_by_name() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let items = ["ext_item".to_string()];
+        let registered = [
+            Registered::PostType(PostType::registered(
+                "ext_item",
+                &json(r#"{"public":true,"has_archive":true,"query_var":false,"randomable":true}"#),
+            )),
+            Registered::PostType(PostType::registered(
+                "ext_hidden",
+                &json(r#"{"public":true,"rewrite":false}"#),
+            )),
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_group",
+                &items,
+                &json(r#"{"query_var":false}"#),
+            )),
+            Registered::Taxonomy(Taxonomy::registered(
+                "ext_off",
+                &items,
+                &json(r#"{"rewrite":false}"#),
+            )),
+        ];
+        let made = rules(&Settings {
+            registered: &registered,
+            ..settings(Some("random"))
+        });
+        assert!(
+            made.iter()
+                .any(|(_, q)| q.starts_with("index.php?post_type=ext_item&name="))
+        );
+        assert!(
+            made.iter()
+                .any(|(_, q)| q.starts_with("index.php?taxonomy=ext_group&term="))
+        );
+        assert!(made.iter().any(|(r, q)| r.starts_with("random/")
+            && q.starts_with("index.php?taxonomy=ext_group&term=")));
+        assert!(made.iter().all(|(_, q)| !q.contains("ext_hidden")));
+        assert!(made.iter().all(|(_, q)| !q.contains("ext_off")));
+    }
+
     #[test]
     fn a_randomable_post_type_has_a_rule_under_the_base() {
         let types = [("rnd_note".to_string(), "notes".to_string())];

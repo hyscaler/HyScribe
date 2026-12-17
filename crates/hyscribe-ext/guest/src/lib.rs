@@ -2566,6 +2566,19 @@ fn shop() -> Result<(), SdkError> {
         &product,
         r#"{"labels":{"name":"Product tags","singular_name":"Tag"},"rewrite":{"slug":"ext-product-tag","with_front":false}}"#,
     )?;
+    for (name, args) in [
+        (
+            "ext_cat_plain",
+            r#"{"hierarchical":true,"rewrite":{"slug":"ext-cat-plain"}}"#,
+        ),
+        ("ext_cat_off", r#"{"hierarchical":true,"rewrite":false}"#),
+        (
+            "ext_flat_path",
+            r#"{"rewrite":{"slug":"ext-flat-path","hierarchical":true}}"#,
+        ),
+    ] {
+        content::register_taxonomy(name, &product, args)?;
+    }
     content::register_post_type(
         "ext_product",
         r#"{"public":true,"labels":{"name":"Products","singular_name":"Product"},"has_archive":"ext-shop","rewrite":{"slug":"ext-product","with_front":false,"feeds":true},"supports":["title","editor","excerpt","thumbnail","comments"]}"#,

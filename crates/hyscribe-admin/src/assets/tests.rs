@@ -304,7 +304,7 @@ fn helpers_answer_over_the_screen_s_queues() {
     assert_eq!(assets.is(false, "plain", "unknown"), None);
     assets
         .scripts
-        .all_deps(&["jquery".to_string()], false, None);
+        .all_deps(&["jquery".to_string()], 0, None);
     assert_eq!(assets.is(true, "jquery", "to_do"), Some(true));
     assert_eq!(assets.is(true, "jquery", "done"), Some(false));
     assets.scripts_done(&["jquery".to_string()]);
@@ -326,7 +326,7 @@ fn a_status_is_the_handle_s_own() {
     assert_eq!(assets.is(true, "dep", "enqueued"), Some(true));
     assert_eq!(assets.is(true, "absent", "enqueued"), Some(false));
     assert_eq!(assets.is(true, "absent", "queue"), Some(false));
-    assets.scripts.all_deps(&["top".to_string()], false, None);
+    assets.scripts.all_deps(&["top".to_string()], 0, None);
     assert_eq!(assets.is(true, "dep", "to_do"), Some(true));
     assert_eq!(assets.is(true, "absent", "to_do"), Some(false));
     assets.scripts_done(&["top".to_string()]);

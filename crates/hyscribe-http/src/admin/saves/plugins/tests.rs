@@ -3550,6 +3550,12 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
     }
     // Without the table a page reads, the page is the error page, not a
     // partial one; a taxonomy asked for with no term is the front page.
+    let mut write = writer.begin().await.unwrap();
+    let plain = Value::String(String::new());
+    update_option(&mut write, "permalink_structure", &plain, None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     let query_less = live(&site, "/?taxonomy=ext_product_cat", "").await;
     assert_eq!(query_less.status(), 200);
     let execute = |sql: &'static str| {

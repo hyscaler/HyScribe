@@ -102,6 +102,35 @@ fn an_unapproved_theme_waits_on_the_themes_screen() {
     assert_eq!(check(&role, Answer::Page(without), Some(&php)), None);
 }
 
+/// An installed theme that is not active and not approved says where its
+/// package came from and what activating it allows, before it is activated.
+#[test]
+fn an_unapproved_theme_says_what_activating_it_allows() {
+    let path = "/hs-admin/themes";
+    let canonical = format!("{SITE}{path}");
+    let role = Role("x36pending:administrator");
+    let Answer::Page(ours) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+    else {
+        panic!("no page");
+    };
+    for name in [
+        "HyScribe <em>Classic</em> Fixture",
+        "HyScribe Classic Fixture Child",
+    ] {
+        let notice = format!(
+            "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>Unsigned package, installed from a local file by the server&#8217;s operator.</p><p><strong>Activating the theme {name} allows it:</strong></p><ul class=\"ul-disc\"><li>Options: <code>theme_mods_hyscribe-classic-fixture-child</code></li></ul></div>"
+        );
+        assert_eq!(ours.matches(&notice).count(), 1, "{name}");
+    }
+    // An approved theme says nothing.
+    let role = Role("x36child:administrator");
+    let Answer::Page(page) = themes(&role, &request(&canonical, path, &BROWSER), Notice::None)
+    else {
+        panic!("no page");
+    };
+    assert!(!page.contains("Activating the theme"));
+}
+
 /// The dashboard with an active theme or parent the site does not have.
 #[test]
 fn the_dashboard_of_a_missing_theme_is_php_s() {

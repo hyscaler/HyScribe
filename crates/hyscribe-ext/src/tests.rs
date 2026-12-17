@@ -2836,6 +2836,13 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
             std::fs::write(at.join("block.json"), json).unwrap();
         }
     }
+    // A file one byte over the cap is not read as a block type.
+    let padding = " ".repeat(crate::extension::MAX_BLOCK_JSON as usize);
+    std::fs::write(
+        second.path().join("blocks/ctx/block.json"),
+        format!(r#"{{"name":"hyscribe-test/ctx"{padding}}}"#),
+    )
+    .unwrap();
     let host = Host::new()?;
     let load = |slug, root: &tempfile::TempDir| {
         host.load(Package {
@@ -2850,11 +2857,12 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     };
     let extension = Arc::new(load("ext", &folder)?);
     let other = Arc::new(load("other", &second)?);
-    let extensions = Arc::new(Extensions::new(vec![extension.clone(), other]));
+    let extensions = Arc::new(Extensions::new(vec![extension.clone(), other.clone()]));
     let site: Arc<dyn Site> = TestSite::new();
     let request = Request::new(&host, &extensions, site);
     // A name another folder took, and one that is not a name, are no type.
     assert_eq!(extension.block_types.len(), 1);
+    assert_eq!(other.block_types.len(), 1);
     let found = request.block_type("hyscribe-test/card").unwrap();
     assert!(found.dynamic);
     assert_eq!(found.name, "hyscribe-test/card");

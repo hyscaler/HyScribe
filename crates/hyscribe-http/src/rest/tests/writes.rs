@@ -1135,6 +1135,11 @@ async fn saves_with_hooked_blocks_are_php_s() {
     let updated = format!(r#"{{"content":{plain}}}"#);
     let created = format!(r#"{{"content":{plain},"title":"Canonical","status":"draft"}}"#);
     let kept = Some(r#"["hyscribe-test\/hooked"]"#);
+    // Lists that repeat a type before another: `array_unique()` keeps the
+    // keys of the first of each, a gap, and JSON writes an object.
+    let repeats = r#"{"content":"<!-- wp:post-title {\"metadata\":{\"ignoredHookedBlocks\":[\"hyscribe-test/hooked\",\"hyscribe-test/hooked\",\"hyscribe-test/other\"]}} /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->"}"#;
+    let repeated =
+        Some(r#"["hyscribe-test\/hooked","hyscribe-test\/hooked","hyscribe-test\/other"]"#);
     let one = "/?rest_route=/wp/v2/posts/1";
     let cases = [
         ("rest-posts-update-hooked", one, body, None, true),
@@ -1159,6 +1164,14 @@ async fn saves_with_hooked_blocks_are_php_s() {
             updated.as_str(),
             kept,
             false,
+        ),
+        ("rest-posts-update-ignored-gap", one, repeats, None, true),
+        (
+            "rest-posts-update-ignored-gap-meta",
+            one,
+            body,
+            repeated,
+            true,
         ),
         (
             "rest-posts-create-canonical",

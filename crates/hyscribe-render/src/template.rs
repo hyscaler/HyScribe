@@ -294,7 +294,7 @@ pub(crate) struct Renderer<'a> {
     pub(crate) context_filter: Option<bool>,
     /// The names of the blocks being rendered, kept only while an
     /// extension filters `render_block_context`.
-    pub(crate) block_parents: Vec<String>,
+    pub(crate) block_parents: Vec<(String, Vec<(Key, Value)>)>,
     /// The context `render_block_context` answered for the block about to
     /// render.
     pub(crate) filtered: Option<Vec<(Key, Value)>>,

@@ -115,7 +115,7 @@ impl Dispatch for Ext {
                 }
                 Value::Array(settings)
             }
-            "render_block_context" => self.context(value, args.first()),
+            "render_block_context" => self.context(value, args),
             _ => value,
         }
     }
@@ -166,7 +166,8 @@ impl Dispatch for Ext {
 
 impl Ext {
     /// What a card's label has the `render_block_context` filter do.
-    fn context(&self, value: Value, parsed: Option<&Value>) -> Value {
+    fn context(&self, value: Value, args: &[Value]) -> Value {
+        let parsed = args.first();
         let label = parsed.and_then(|block| block.get_path(&["attrs", "label"]));
         let label = label.map(|label| label.to_php_string()).unwrap_or_default();
         let mut context = value.as_array().unwrap_or_default().to_vec();
@@ -189,6 +190,17 @@ impl Ext {
                 None => context.push((named("postType"), text("changed"))),
             },
             b"junk" => return Value::Null,
+            // The parent's name and attributes are handed over too.
+            b"kid" => {
+                let parent = args.get(1).and_then(|parent| {
+                    let name = parent.get_str("name")?.to_php_string();
+                    let label = parent.get_path(&["attributes", "label"])?.to_php_string();
+                    Some([name, b"+".to_vec(), label].concat())
+                });
+                if let Some(parent) = parent {
+                    context.push((named("ext/parent"), Value::String(parent)));
+                }
+            }
             _ => {}
         }
         Value::Array(context)
@@ -373,4 +385,13 @@ fn a_synced_pattern_has_blocks_hooked() {
     assert!(!ignored.contains("<i>"), "{ignored}");
     let none = render(Ext::default(), r#"<!-- wp:block {"ref":100} /-->"#);
     assert!(!none.contains("<i>"), "{none}");
+}
+
+#[test]
+fn a_filter_is_handed_the_parent_block() {
+    let html = render(
+        filtered(),
+        r#"<!-- wp:ext/card {"label":"mum"} --><!-- wp:ext/card {"label":"kid"} /--><!-- /wp:ext/card -->"#,
+    );
+    assert!(html.contains("ext/parent=ext/card+mum"), "{html}");
 }

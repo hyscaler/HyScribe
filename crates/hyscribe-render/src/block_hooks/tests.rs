@@ -599,3 +599,44 @@ fn a_template_is_known_by_its_theme_slug_and_type() {
         Some(&Value::String(b"header".to_vec()))
     );
 }
+
+/// PHP's `array_unique()` keeps the keys of the first of each, so a repeat
+/// before a new value leaves a gap and the list is an object in JSON.
+#[test]
+fn a_repeat_leaves_a_gap_in_the_ignored_list() {
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let content =
+        r#"<!-- wp:post-title {"metadata":{"ignoredHookedBlocks":["ext/a","ext/a","ext/b"]}} /-->"#;
+    let out = run(dispatch, content, Callback::InsertAndSet);
+    assert!(
+        out.starts_with(r#"<!-- wp:post-title {"metadata":{"ignoredHookedBlocks":{"0":"ext/a","2":"ext/b"}}} /-->"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_save_keeps_the_gaps_of_the_merge() {
+    let dispatch: Arc<dyn Dispatch> =
+        Arc::new(hooked(vec![("core/post-content", "last_child", "ext/a")]));
+    let save = |meta: Option<&[u8]>| {
+        let saved = scoped(&dispatch, || {
+            for_save(b"<p>x</p>", ("post", meta), &Value::Null, b"theme")
+        });
+        json_encode(&saved.ignored.unwrap()).unwrap()
+    };
+    assert_eq!(save(None), br#"["ext\/a"]"#);
+    assert_eq!(
+        save(Some(br#"["ext\/a","ext\/a","ext\/b"]"#)),
+        br#"["ext\/a","ext\/b"]"#
+    );
+    assert_eq!(save(Some(br#"["ext\/b"]"#)), br#"["ext\/b","ext\/a"]"#);
+    assert_eq!(
+        save(Some(br#"["ext\/b","ext\/a","ext\/b"]"#)),
+        br#"["ext\/b","ext\/a"]"#
+    );
+    // No repeat before a new value in the meta alone leaves a gap.
+    assert_eq!(
+        save(Some(br#"["ext\/a","ext\/a","ext\/c"]"#)),
+        br#"{"0":"ext\/a","2":"ext\/c"}"#
+    );
+}

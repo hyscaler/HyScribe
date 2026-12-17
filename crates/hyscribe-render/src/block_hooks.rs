@@ -296,25 +296,14 @@ impl Run<'_> {
             return Vec::new();
         }
         types.retain(|hooked| self.hooked_block(hooked, position, anchor, false).is_some());
-        let mut merged: Vec<Vec<u8>> = ignored(anchor).unwrap_or_default();
-        merged.extend(types.into_iter().map(String::into_bytes));
-        let mut seen = Vec::new();
-        let unique: Vec<(Key, Value)> = merged
-            .into_iter()
-            .enumerate()
-            .filter(|(_, item)| {
-                let fresh = !seen.contains(item);
-                seen.push(item.clone());
-                fresh
-            })
-            .map(|(n, item)| {
-                (
-                    Key::Int(i64::try_from(n).unwrap_or_default()),
-                    Value::String(item),
-                )
-            })
-            .collect();
-        set_ignored(anchor, Value::Array(unique));
+        let before = ignored(anchor).unwrap_or_default();
+        let named = |names: Vec<Vec<u8>>| -> Vec<(Key, Value)> {
+            let items = names.into_iter().map(Value::String);
+            items.map(|item| (Key::Int(0), item)).collect()
+        };
+        let added = types.into_iter().map(String::into_bytes).collect();
+        let unique = unique_merge(&named(before), &named(added));
+        set_ignored(anchor, unique);
         Vec::new()
     }
 
@@ -604,6 +593,21 @@ pub fn template_context(theme: &[u8], slug: &[u8], kind: &str, area: Option<&[u8
     Value::Array(fields)
 }
 
+/// `array_unique( array_merge( $first, $second ) )`: the values of both in
+/// order, numbered again by `array_merge()`, and each kept at the place it
+/// first has, so that a repeat leaves a gap in the keys.
+fn unique_merge(first: &[(Key, Value)], second: &[(Key, Value)]) -> Value {
+    let mut seen: Vec<&Value> = Vec::new();
+    let mut unique = Vec::new();
+    for (n, (_, item)) in first.iter().chain(second).enumerate() {
+        if !seen.contains(&item) {
+            seen.push(item);
+            unique.push((Key::Int(i64::try_from(n).unwrap_or_default()), item.clone()));
+        }
+    }
+    Value::Array(unique)
+}
+
 /// The list a post's meta `_wp_ignored_hooked_blocks` holds: none for a
 /// meta that is empty or not JSON.
 pub fn ignored_meta(meta: Option<&[u8]>) -> Option<Value> {
@@ -653,13 +657,13 @@ pub fn for_save(
     let markup = delimited(Some(wrapper), &attrs, content);
     let serialized = apply(&markup, (context, Callback::Set, stylesheet), None, true);
     let root = parse_blocks(&serialized).into_iter().next();
-    // `array_unique( array_merge( $ignored, $existing ) )`: the list of the
-    // wrapper's, which holds what the post's meta held, numbered again.
+    // `array_unique( array_merge( $ignored, $existing ) )` of the wrapper's
+    // list and the post's meta: the keys of the first of each kept.
     let ignored = root_ignored(root).map(|list| {
-        let items = list.as_array().unwrap_or_default().iter().enumerate();
-        let numbered = items
-            .map(|(n, (_, item))| (Key::Int(i64::try_from(n).unwrap_or_default()), item.clone()));
-        Value::Array(numbered.collect())
+        match ignored_meta(existing).as_ref().and_then(Value::as_array) {
+            Some(before) => unique_merge(list.as_array().unwrap_or_default(), before),
+            None => list,
+        }
     });
     Saved {
         content: remove_parent(&serialized),

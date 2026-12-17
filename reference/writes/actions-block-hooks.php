@@ -48,6 +48,10 @@ $hooks_content = "<!-- wp:post-title /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p
 // hooks algorithm with no block hooked.
 $hooks_plain = "<!-- wp:paragraph {\"b\":1,\"align\":\"left\"} -->\n<p class=\"has-text-align-left\">Plain</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:template-part {\"slug\":\"x\"} /-->";
 
+// Lists that repeat a type before another: `array_unique()` keeps the keys of
+// the first of each, so the anchor's list has a gap and is an object in JSON.
+$hooks_repeats = "<!-- wp:post-title {\"metadata\":{\"ignoredHookedBlocks\":[\"hyscribe-test/hooked\",\"hyscribe-test/hooked\",\"hyscribe-test/other\"]}} /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->";
+
 return array(
 	'rest-posts-update-hooked'          => array(
 		'setup'  => $hooks_state( null, true ),
@@ -72,5 +76,13 @@ return array(
 	'rest-posts-create-canonical'       => array(
 		'setup'  => $hooks_state( null, false ),
 		'action' => $hooks_save( false, $hooks_plain, '/wp/v2/posts' ),
+	),
+	'rest-posts-update-ignored-gap'     => array(
+		'setup'  => $hooks_state( null, true ),
+		'action' => $hooks_save( true, $hooks_repeats ),
+	),
+	'rest-posts-update-ignored-gap-meta' => array(
+		'setup'  => $hooks_state( '["hyscribe-test\/hooked","hyscribe-test\/hooked","hyscribe-test\/other"]', true ),
+		'action' => $hooks_save( true, $hooks_content ),
 	),
 );

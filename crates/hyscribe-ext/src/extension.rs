@@ -161,7 +161,7 @@ pub struct Block {
 const MAX_BLOCK_TYPES: usize = 512;
 
 /// The most a `block.json` may hold.
-const MAX_BLOCK_JSON: u64 = 256 << 10;
+pub(crate) const MAX_BLOCK_JSON: u64 = 256 << 10;
 
 /// A block `register_block_type()` registered from a `block.json` of the
 /// package that names it.

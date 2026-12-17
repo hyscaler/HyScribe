@@ -198,10 +198,14 @@ impl Renderer<'_> {
     }
 
     /// `apply_filters( 'render_block_context', $context, $parsed_block,
-    /// $parent_block )` of a block, its parent given by name.
+    /// $parent_block )` of a block, its parent given by its name and
+    /// attributes.
     fn filter_context(&mut self, context: Vec<(Key, Value)>, block: &Block) -> Vec<(Key, Value)> {
         let parent = match self.block_parents.last() {
-            Some(name) => Value::Array(vec![(key("name"), text(name))]),
+            Some((name, attributes)) => Value::Array(vec![
+                (key("name"), text(name)),
+                (key("attributes"), Value::Array(attributes.clone())),
+            ]),
             None => Value::Null,
         };
         let parsed = crossing(block).to_php();
@@ -326,7 +330,11 @@ impl Renderer<'_> {
             }
         }
         self.filtered = Some(context);
-        self.block_parents.push(name);
+        // The attributes go to the filters of the block's children unless the
+        // block weighs more than a block may when it crosses.
+        let heavy = weight(block) > MAX_BLOCK_ARG;
+        let attributes = block.attrs.clone().filter(|_| !heavy).unwrap_or_default();
+        self.block_parents.push((name, attributes));
         let html = self.render_block(block);
         self.block_parents.pop();
         self.filtered = None;

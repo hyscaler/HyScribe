@@ -921,3 +921,31 @@ fn an_answer_keeps_a_name_once_and_drops_a_size_past_the_bound() {
     let named: Vec<(&str, u32)> = sizes.iter().map(|s| (s.name.as_str(), s.width)).collect();
     assert_eq!(named, [("a", 2), ("b", 3)]);
 }
+
+/// A side an extension answers as text is read as PHP's `(int)` reads it.
+#[test]
+fn text_sides_and_positions_survive_an_answer() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let key = |s: &str| Key::String(s.as_bytes().to_vec());
+    let corner = Value::Array(vec![
+        (Key::Int(0), text("left")),
+        (Key::Int(1), text("top")),
+    ]);
+    let entry = Value::Array(vec![
+        (key("width"), text(" 70 ")),
+        (key("height"), text("x")),
+        (key("crop"), corner),
+    ]);
+    let answer = Value::Array(vec![(key("t"), entry)]);
+    let sizes = sizes_from_value(&answer, 9);
+    assert_eq!(
+        sizes,
+        [SubSize {
+            name: "t".into(),
+            width: 70,
+            height: 0,
+            crop: Crop::At("left".into(), "top".into())
+        }]
+    );
+    assert_eq!(sizes_from_value(&sizes_value(&sizes), 9), sizes);
+}

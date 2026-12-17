@@ -139,6 +139,13 @@ fn plans_turns_as_rotate_image_does() {
     for degrees in [360.0 + 1e-9, 361.0, 405.0, 330.0, -45.0, 90.00001, 1e18] {
         assert_eq!(plan_turn(degrees), Ok(Turn::Free), "{degrees}");
     }
+    // The shears decide, each under EPSILON: an angle of 1e-12 radians is
+    // none (the shear of x, half of it, alone would take 1.5e-12), and one
+    // 0.02% under 1e-12 stays none whether or not 360 degrees were added to
+    // it on the way, which costs the last bits.
+    assert_eq!(plan_turn(4.0107e-11), Ok(Turn::Quarters(0)));
+    assert_eq!(plan_turn(5.728e-11), Ok(Turn::Quarters(0)));
+    assert_eq!(plan_turn(8.594e-11), Ok(Turn::Free));
     for degrees in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(plan_turn(degrees), Err(Error::Rotate), "{degrees}");
     }

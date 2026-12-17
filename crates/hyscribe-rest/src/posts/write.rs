@@ -552,7 +552,7 @@ fn older_modifiers(params: &Params) -> Vec<Modifier> {
 /// metadata's `original_image` beside the attached file where it names
 /// one, else the attached file. `None` for an attachment that is not an
 /// image or has no file; 501 for a path that leaves the uploads folder.
-fn original_image_path(context: &Context, id: u64) -> Result<Option<String>, RestError> {
+pub(crate) fn original_image_path(context: &Context, id: u64) -> Result<Option<String>, RestError> {
     let attached = context.site.post_meta(id, "_wp_attached_file");
     let attached = attached.unwrap_or_default();
     let post = context.site.post(id).unwrap_or_default();

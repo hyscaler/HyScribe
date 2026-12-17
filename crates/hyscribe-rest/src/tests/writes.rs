@@ -2627,6 +2627,15 @@ fn an_edit_stops_at_text_it_cannot_read() {
         "{}",
         text_of(&served)
     );
+    // Without one it answers in `view`, which holds no `raw`.
+    let asked = Asked::new("administrator", "POST", "/wp/v2/media/9131/edit", &body);
+    let (plan, served) = on(&media("administrator"), &asked, Outcome::Written(9133));
+    assert!(plan.is_some());
+    assert!(
+        !text_of(&served).contains(r#""raw""#),
+        "{}",
+        text_of(&served)
+    );
 }
 
 /// An edit of more modifiers than the image pool is asked to work is

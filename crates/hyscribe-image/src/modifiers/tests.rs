@@ -276,6 +276,9 @@ fn cuts_crops_before_the_first_pixel() {
     // Negative infinity is no number either.
     let low = f64::NEG_INFINITY;
     assert_eq!(cropped(low, 0.0, 50.0, 50.0), Err(Error::OutOfBounds));
+    // A side of 1e18 pixels is no number to cast, one below it is.
+    assert_eq!(cropped(0.0, 0.0, 1.5625e17, 100.0), Err(Error::OutOfBounds));
+    assert!(cropped(0.0, 0.0, 1.4e17, 100.0).is_ok());
     // The negative before the cut: a half pixel before the start is a pixel.
     assert_eq!(
         resolve(&[crop(-0.5, 0.0, 50.0, 50.0)], (100, 50)).map(|ops| ops.len()),
@@ -420,6 +423,9 @@ fn the_work_of_one_edit_is_bounded() {
     let large = (16_000, 16_000);
     assert!(resolve(&[flip; 16], large).is_ok());
     assert!(resolve(&[flip; 17], large).is_err());
+    // An operation that changes nothing costs nothing.
+    let none = [Modifier::Rotate { angle: 0.0 }; 32];
+    assert!(resolve(&none, large).is_ok());
     // Crops count the pixels they make, not the image's.
     let half = crop(0.0, 0.0, 50.0, 50.0);
     let crops = [flip, flip, half].repeat(10);

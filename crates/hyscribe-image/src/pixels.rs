@@ -285,10 +285,10 @@ impl Pixels {
                     let Some(pixel) = self.pixel(left + nx, top + ny) else {
                         continue;
                     };
-                    let alpha = match pixel.get(colours) {
-                        Some(&alpha) if self.has_alpha() => f64::from(alpha) / 255.0,
-                        _ => 1.0,
-                    };
+                    // The sample past the colours is alpha where the source has one.
+                    let alpha = pixel
+                        .get(colours)
+                        .map_or(1.0, |&alpha| f64::from(alpha) / 255.0);
                     covered += weight * alpha;
                     for (total, &value) in sum.iter_mut().zip(pixel.iter().take(colours)) {
                         *total += weight * alpha * f64::from(value);

@@ -10,6 +10,16 @@ exclude_re = [
     "text_diff\\.rs:.*(in up$|replace up )",
     # hyscribe-image: a resampling window's edges hold weights of 0 (searched).
     "pixels\\.rs:.*(in window$|replace window )",
+    # hyscribe-image plan_turn: the angle held to 45 degrees of upright, so -45 and 45 are free turns whichever side they fall on.
+    "pixels\\.rs:(65:14|69:17):.* in plan_turn",
+    # hyscribe-image plan_turn: the sign of a shear and `tan(x % 2)` of a tiny angle `x` change no absolute value that matters (x under 2).
+    "pixels\\.rs:(73:19|73:36): (delete -|replace / with %) in plan_turn",
+    # hyscribe-image plan_turn: an f64 shear is never exactly EPSILON.
+    "pixels\\.rs:75:(22|49): replace < with <= in plan_turn",
+    # hyscribe-image Pixels::turn: a pixel covered by exactly 1e-9 of the weights is none in f64.
+    "pixels\\.rs:.*replace > with >= in Pixels::turn",
+    # hyscribe-image turned_size: a rectangle is as wide turned either way and through its centre, so mirroring its corners leaves the span.
+    "pixels\\.rs:91:.* in turned_size",
     # getid3: no header's bitrate lies exactly one percent from its frames'.
     "getid3/mp3\\.rs:.*replace < with <= in within_a_percent",
     # render Site: the default user is a visitor, which is Viewer's default.

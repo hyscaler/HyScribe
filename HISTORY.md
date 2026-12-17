@@ -2,6 +2,18 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
+
+- An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names
+- A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
+- The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
+- A stylesheet that needs a style no extension registered is left out, as PHP leaves it
+
+## 2026-12-17: Page views at once with an extension active no longer hang
+
+- A page view that loads the active extensions holds their lock while its `init` reads the database; views that arrived meanwhile waited for that lock on the runtime's worker threads, and once they held every worker, the database read they were waiting behind could never finish, so the site stopped answering. A page view now waits for the extensions off the worker threads, as their callbacks already do
+- A test serves rounds of three page views at once with the test extension active on a runtime of one worker, and fails the test run when they hang
+
 ## 2026-12-17: Theme packages install and delete from the command line
 
 - `hyscribe theme install <file>` and `hyscribe theme delete <id>` are the theme side of the plugin commands of ADR 0024: the same signature rules (`<file>.minisig` against the registry's key list or `EXTENSION_TRUSTED_KEYS`, `--unsigned` without one, the claim's id, version and SDK as the manifest's), the same staging folder and swap, the same kept packages, now under `packages/themes/` so a plugin and a theme of one id each keep their own, and the same approval and fault record across an update. Install and delete share one code path with the plugins'

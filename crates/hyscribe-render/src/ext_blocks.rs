@@ -164,7 +164,7 @@ impl Renderer<'_> {
             }
             put("enhancedPagination", Value::Bool(query.enhanced_pagination));
         }
-        for (name, value) in &self.provided[from..] {
+        for (name, value) in self.provided.get(from..).unwrap_or_default() {
             put(name, value.clone());
         }
         available
@@ -191,7 +191,20 @@ impl Renderer<'_> {
             Some(name) => Value::Array(vec![(key("name"), text(name))]),
             None => Value::Null,
         };
-        let parsed = block.to_php();
+        // A block that weighs too much crosses without its inner blocks.
+        let parsed = if weight(block) > MAX_BLOCK_ARG {
+            let attrs = block.attrs.clone();
+            let bare = Block {
+                inner_blocks: Vec::new(),
+                inner_html: Vec::new(),
+                inner_content: Vec::new(),
+                name: block.name.clone(),
+                attrs,
+            };
+            bare.to_php()
+        } else {
+            block.to_php()
+        };
         let answer = hooks::apply_filters_taking_any(
             "render_block_context",
             Value::Array(context.clone()),
@@ -215,19 +228,29 @@ impl Renderer<'_> {
                 .map(|ty| ty.uses_context.clone())
                 .unwrap_or_default(),
         };
-        let context = self.block_context(&uses);
-        let context = self.filter_context(context, block);
+        // The filter is handed all the context available to the block, and
+        // what it answers is what the block and those below it have.
+        let available = self.available_context();
+        let answered = self.filter_context(available.clone(), block);
         let provided = self.provided.len();
         let outer = self.context.post_id;
-        for (name, value) in &context {
-            if let Key::String(name) = name {
+        for (name, value) in &answered {
+            let same = available.iter().any(|(k, v)| k == name && v == value);
+            if let (Key::String(name), false) = (name, same) {
                 self.provided
                     .push((String::from_utf8_lossy(name).into_owned(), value.clone()));
             }
         }
-        if let Some(Value::Int(id)) = context_value(&context, "postId") {
+        if let Some(Value::Int(id)) = context_value(&answered, "postId") {
             self.context.post_id = u64::try_from(*id).ok().filter(|id| *id > 0).or(outer);
         }
+        let context: Vec<(Key, Value)> = uses
+            .iter()
+            .filter_map(|name| {
+                let name = key(name);
+                answered.iter().find(|(k, _)| *k == name).cloned()
+            })
+            .collect();
         self.filtered = Some(context);
         self.block_parents.push(name);
         let html = self.render_block(block);

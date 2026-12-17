@@ -2789,3 +2789,77 @@ fn dropping_the_host_stops_its_ticker() -> Result<(), Fault> {
 mod admin;
 mod database;
 mod theme;
+
+/// The block types an extension registers come from the `block.json` in its
+/// folders: a name that is not one, a file that is not JSON and one over
+/// the cap leave the folder as a block with nothing to render, and the
+/// hooks of `blockHooks` are those of `register_block_type_from_metadata()`.
+#[test]
+fn block_types_come_from_block_json() -> Result<(), Fault> {
+    use hyscribe_model::hooks::Dispatch;
+    let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
+    let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before"}"#;
+    let card = format!(
+        r#"{{"name":"hyscribe-test/card","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
+    );
+    let files = [
+        ("blocks/card", card.as_str()),
+        ("blocks/static", r#"{"name":"BAD name"}"#),
+        ("blocks/ctx", "not json"),
+        ("blocks/hooked", r#"{"name":"hyscribe-test/card"}"#),
+    ];
+    for (path, json) in files {
+        let at = folder.path().join(path);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("block.json"), json).unwrap();
+    }
+    let host = Host::new()?;
+    let extension = Arc::new(host.load(Package {
+        kind: manifest::Kind::Plugin,
+        sdk: "0.8",
+        slug: "ext",
+        wasm: guest::component(),
+        grants: grants(),
+        limits: Limits::default(),
+        folder: folder.path(),
+    })?);
+    let extensions = Arc::new(Extensions::new(vec![extension.clone()]));
+    let site: Arc<dyn Site> = TestSite::new();
+    let request = Request::new(&host, &extensions, site);
+    let found = request.block_type("hyscribe-test/card").unwrap();
+    assert!(found.dynamic);
+    assert_eq!(found.name, "hyscribe-test/card");
+    assert!(found.metadata.get_str("usesContext").is_some());
+    for name in ["BAD name", "core/paragraph", ""] {
+        assert!(request.block_type(name).is_none(), "{name}");
+    }
+    // The type of the first folder that names it wins; a self hook, a
+    // position that does not exist and a hook onto a hidden type are left out.
+    let card = "hyscribe-test/card".to_string();
+    assert_eq!(
+        request.block_hooks(),
+        [
+            ("core/post-title".into(), "after".into(), card.clone()),
+            (
+                "core/post-content".into(),
+                "last_child".into(),
+                card.clone()
+            ),
+            ("core/y".into(), "first_child".into(), card.clone()),
+            ("core/z".into(), "before".into(), card),
+        ]
+    );
+    let args = || [Value::Null, text("inner"), Value::Null];
+    let rendered = request.render_block("hyscribe-test/card", args());
+    assert!(rendered.is_some_and(|html| {
+        let html = String::from_utf8_lossy(html.as_bytes().unwrap_or_default()).into_owned();
+        html.starts_with("<div>") && html.contains("inner")
+    }));
+    assert!(request.render_block("core/paragraph", args()).is_none());
+    extension
+        .disabled
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(request.block_type("hyscribe-test/card").is_none());
+    assert!(request.block_hooks().is_empty());
+    Ok(())
+}

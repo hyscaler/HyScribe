@@ -298,10 +298,8 @@ impl Run<'_> {
             };
             let skipped =
                 ignored(anchor).is_some_and(|list| list.contains(&hooked.clone().into_bytes()));
-            if !skipped {
-                if let Some(block) = from_php(&parsed) {
-                    markup.extend(serialize_blocks(&[block]));
-                }
+            if let (false, Some(block)) = (skipped, from_php(&parsed)) {
+                markup.extend(serialize_blocks(&[block]));
             }
         }
         markup
@@ -586,10 +584,12 @@ pub fn from_post_object(
 }
 
 fn replace_first(subject: &[u8], search: &[u8], with: &[u8]) -> Vec<u8> {
-    match find(subject, search) {
-        Some(at) => [&subject[..at], with, &subject[at + search.len()..]].concat(),
-        None => subject.to_vec(),
-    }
+    let Some(at) = find(subject, search) else {
+        return subject.to_vec();
+    };
+    let head = subject.get(..at).unwrap_or_default();
+    let tail = subject.get(at + search.len()..).unwrap_or_default();
+    [head, with, tail].concat()
 }
 
 /// `json_encode()` of the ignored blocks, as the post meta holds them (and

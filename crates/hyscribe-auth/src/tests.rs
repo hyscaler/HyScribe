@@ -327,11 +327,14 @@ fn random_values_match_php() {
 #[test]
 fn uuids_take_their_bits_from_the_source() {
     let failing = |_: &mut [u8]| Err(io::Error::other("no entropy"));
-    assert_eq!(uuid4_from(failing).unwrap_err().to_string(), "no entropy");
+    assert_eq!(
+        uuid4_from(&mut { failing }).unwrap_err().to_string(),
+        "no entropy"
+    );
     let zeros = |bytes: &mut [u8]| {
         bytes.fill(0);
         Ok(())
     };
-    let uuid = uuid4_from(zeros).unwrap();
+    let uuid = uuid4_from(&mut { zeros }).unwrap();
     assert_eq!(uuid, "00000000-0000-4000-8000-000000000000");
 }

@@ -988,10 +988,10 @@ impl Uploads {
         let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
         let opened = folder.open(name)?;
         // A folder, or what cannot be told one, is not read.
-        let meta = opened.metadata()?;
-        if !meta.is_file() {
+        let meta = opened.metadata().ok().filter(std::fs::Metadata::is_file);
+        let Some(meta) = meta else {
             return Err(std::io::Error::other(format!("{file} is not a file")));
-        }
+        };
         if meta.len() > self.max_size {
             return Err(std::io::Error::other(format!(
                 "{file} is larger than an upload may be"

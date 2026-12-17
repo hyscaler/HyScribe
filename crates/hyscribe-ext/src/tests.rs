@@ -772,6 +772,9 @@ impl Site for TestSite {
 
     fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
         held(&self.log).push(format!("generate {id} {file}"));
+        if self.option("ext_generate_fails").is_some() {
+            return Err(FAIL.into());
+        }
         Ok(Value::Int(1))
     }
 
@@ -2887,6 +2890,28 @@ fn constants_take_php_types() {
     for (given, value) in cases {
         assert_eq!(crate::calls::constant_value(given.into()), value, "{given}");
     }
+}
+
+/// An activation whose attachment's metadata the site cannot make fails.
+#[test]
+fn an_activation_stops_where_the_metadata_fails() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
+    let public = folder.join("public/assets");
+    std::fs::create_dir_all(&public).map_err(|e| Fault::Refused(e.to_string()))?;
+    let written = std::fs::write(public.join("placeholder.png"), b"PNG");
+    written.map_err(|e| Fault::Refused(e.to_string()))?;
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "uploads");
+    site.set_option("ext_generate_fails", "1");
+    let request = loaded.request(&site);
+    assert!(request.activate(0).is_err());
+    let log = held(&site.log).clone();
+    assert!(
+        !log.iter().any(|line| line.starts_with("protect ")),
+        "{log:?}"
+    );
+    Ok(())
 }
 
 /// An activation places its package's picture, its attachment and its

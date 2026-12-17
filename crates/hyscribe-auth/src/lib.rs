@@ -70,15 +70,15 @@ pub fn wp_generate_password(
 /// `wp_generate_uuid4()`: a version 4 UUID from eight `wp_rand()` draws,
 /// as PHP formats them.
 pub fn wp_generate_uuid4() -> io::Result<String> {
-    uuid4_from(random_bytes)
+    uuid4_from(&mut random_bytes)
 }
 
-fn uuid4_from(mut source: impl FnMut(&mut [u8]) -> io::Result<()>) -> io::Result<String> {
+fn uuid4_from(source: &mut dyn FnMut(&mut [u8]) -> io::Result<()>) -> io::Result<String> {
     let mut drawn = [
         0xffff, 0xffff, 0xffff, 0x0fff, 0x3fff, 0xffff, 0xffff, 0xffff,
     ];
     for max in &mut drawn {
-        *max = drawn_between(&mut source, 0, *max)?;
+        *max = drawn_between(&mut *source, 0, *max)?;
     }
     let [a, b, c, d, e, f, g, h] = drawn;
     let (d, e) = (d | 0x4000, e | 0x8000);

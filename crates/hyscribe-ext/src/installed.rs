@@ -11,6 +11,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::grants;
 use crate::hyx::{COMPONENT, Hyx};
 use crate::manifest::{self, Kind, Manifest};
 use crate::origin::{self, Origin, Signer};
@@ -317,6 +318,13 @@ pub fn install(
         if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
             return Err(format!(
                 "{name} is already {}'s own table",
+                other.manifest.id
+            ));
+        }
+        let (mine, theirs) = (&manifest.grants.options, &other.manifest.grants.options);
+        if let Some(name) = grants::option_clash(mine, theirs) {
+            return Err(format!(
+                "option {name} overlaps the options {} is granted",
                 other.manifest.id
             ));
         }

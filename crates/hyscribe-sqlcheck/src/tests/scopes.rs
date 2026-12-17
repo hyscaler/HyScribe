@@ -23,6 +23,10 @@ fn with(users: Shown, logins: bool, sql: &str) -> Result<(String, Vec<String>), 
     Ok((checked.1, checked.2))
 }
 
+fn names_of(list: &[&str]) -> std::collections::BTreeSet<String> {
+    list.iter().map(|name| (*name).to_owned()).collect()
+}
+
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
@@ -93,6 +97,60 @@ fn options_read_as_the_names_granted() {
         accepted("WITH c AS (SELECT option_name FROM wp_options) SELECT * FROM c").0,
         format!("WITH `c` AS (SELECT `option_name` FROM {scope}) SELECT * FROM `c`")
     );
+}
+
+#[test]
+fn option_prefixes_read_and_write_less_the_secrets() {
+    let granted = names_of(&["woocommerce_*", "ext"]);
+    let scopes = crate::Scopes {
+        options_read: granted.clone(),
+        options_write: granted,
+        ..scopes()
+    };
+    let read = run_scoped(
+        &Prepared::raw("SELECT option_name FROM wp_options").unwrap(),
+        false,
+        &scopes,
+    )
+    .unwrap();
+    // The exact name, then the prefix (its text and its bytes), then the
+    // secrets a prefix could reach: the keys and salts, and any user_roles.
+    let hexes = crate::SECRET_OPTIONS.map(|name| {
+        name.bytes()
+            .fold(String::new(), |all, b| format!("{all}{b:02X}"))
+    });
+    let mut expected = strings(&[
+        "ext",
+        "657874",
+        "woocommerce\\_%",
+        "776F6F636F6D6D657263655F%",
+    ]);
+    expected.extend(hexes);
+    expected.push("%757365725F726F6C6573".into());
+    assert_eq!(read.2, expected);
+    assert!(read.1.contains("(HEX(`option_name`) LIKE ?)"), "{}", read.1);
+    // Only a prefix brings the secrets' condition.
+    let exact = run_scoped(
+        &Prepared::raw("SELECT option_name FROM wp_options").unwrap(),
+        false,
+        &crate::Scopes {
+            options_read: names_of(&["ext"]),
+            ..scopes()
+        },
+    )
+    .unwrap();
+    assert!(!exact.1.contains("HEX(`option_name`) LIKE"), "{}", exact.1);
+    // A write by a literal under the prefix, but not of a secret or outside.
+    let write = |name: &str| {
+        let sql = format!("INSERT INTO wp_options (option_name) VALUES ('{name}')");
+        run_scoped(&Prepared::raw(&sql).unwrap(), false, &scopes).is_ok()
+    };
+    assert!(write("woocommerce_flat_rate_3_settings"));
+    assert!(write("woocommerce_"));
+    assert!(!write("woocommerce_wp_user_roles"));
+    assert!(!write("woocomme"));
+    assert!(!write("blogname"));
+    assert!(!write("WOOCOMMERCE_x"));
 }
 
 #[test]

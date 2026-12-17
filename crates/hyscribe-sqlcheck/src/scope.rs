@@ -16,7 +16,7 @@ use sqlparser::ast::{
     SelectItem, SetExpr, Statement, TableAlias, TableFactor, TableWithJoins, Value,
 };
 
-use crate::{Policy, Prepared, Refused, Scopes, Shown, lex, secret_option};
+use crate::{Policy, Prepared, Refused, SECRET_OPTIONS, Scopes, Shown, lex, secret_option};
 
 /// The post types whose published authors the site shows its visitors
 /// (ADR 0022), and the status they are published in.
@@ -119,7 +119,7 @@ pub(crate) fn fixed(table: &str, column: &str) -> bool {
 /// Whether a row of `table` with the key `key` is one the extension writes.
 pub(crate) fn writable(scopes: &Scopes, table: &str, key: &str) -> bool {
     match table {
-        "options" => scopes.options_write.contains(key) && !secret_option(key),
+        "options" => crate::named(&scopes.options_write, key) && !secret_option(key),
         _ => crate::named(&scopes.meta_write, key),
     }
 }
@@ -229,14 +229,31 @@ impl Template {
         self.names(column, &exact, &prefixes)
     }
 
-    /// The options `grants` names, less the secrets.
-    fn options(&mut self, column: &Expr, grants: &BTreeSet<String>) -> Expr {
-        let names: Vec<&str> = grants
+    /// The options `grants` names, `*` ending a prefix, less the secrets,
+    /// which a prefix could reach as `{prefix}user_roles` of any prefix.
+    fn options(&mut self, column: &Expr, grants: &BTreeSet<String>) -> String {
+        let exact: Vec<&str> = grants
             .iter()
+            .filter(|name| !name.ends_with('*') && !secret_option(name))
             .map(String::as_str)
-            .filter(|name| !secret_option(name))
             .collect();
-        self.names(column, &names, &[])
+        let prefixes: Vec<&str> = grants
+            .iter()
+            .filter_map(|name| name.strip_suffix('*'))
+            .collect();
+        let names = self.names(column, &exact, &prefixes);
+        if prefixes.is_empty() {
+            return names.to_string();
+        }
+        let secrets: Vec<&str> = SECRET_OPTIONS
+            .iter()
+            .map(|name| self.bind(hex(name)))
+            .collect();
+        let roles = self.bind(format!("%{}", hex("user_roles")));
+        format!(
+            "({names} AND (NOT ((HEX(`option_name`) IN ({})) OR (HEX(`option_name`) LIKE {roles}))))",
+            secrets.join(", ")
+        )
     }
 
     /// Not a user's sessions, application passwords or roles, whatever key
@@ -331,7 +348,7 @@ pub(crate) fn derived(
                         true => &scopes.options_write,
                         false => &scopes.options_read,
                     };
-                    template.options(&key("option_name"), names).to_string()
+                    template.options(&key("option_name"), names)
                 }
                 "usermeta" => {
                     let keys = template.keys(&key("meta_key"), &scopes.meta_read);

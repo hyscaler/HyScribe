@@ -559,6 +559,39 @@ fn refuses_a_plugin_owning_anothers_table() {
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
 }
 
+/// An options prefix that reaches another installed plugin's option, or
+/// another's prefix, is refused; the same exact name is not.
+#[test]
+fn refuses_an_option_prefix_over_anothers_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
+        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+    let with = |options: &str| other.replace("options = [\"ext\", ", options);
+    let refused = install(
+        (&plugins, &packages),
+        &package(&with("options = [\"ext_t*\", ")),
+        Vouch::Unsigned,
+    );
+    assert_eq!(
+        refused,
+        Err("option ext_t* overlaps the options hyscribe-test is granted".into())
+    );
+    let apart = with("options = [\"other_*\", \"ext\", ");
+    install((&plugins, &packages), &package(&apart), Vouch::Unsigned).unwrap();
+    // The first, updated, meets the second's prefix: its names stay apart.
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let under = MANIFEST.replace("options = [\"ext\", ", "options = [\"other_x\", \"ext\", ");
+    let refused = install((&plugins, &packages), &package(&under), Vouch::Unsigned);
+    assert_eq!(
+        refused,
+        Err("option other_x overlaps the options other is granted".into())
+    );
+}
+
 /// The test extension as a port renamed `id`, standing in for `file`.
 fn renamed(id: &str, file: &str) -> String {
     MANIFEST

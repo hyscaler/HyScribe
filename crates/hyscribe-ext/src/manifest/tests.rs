@@ -172,6 +172,22 @@ fn refuses_what_the_format_does_not_allow() {
             "[capabilities] hash_schemes must be a list of names without spaces",
         ),
         (
+            "[capabilities]\noptions = ['woo*']\n",
+            "option prefix woo* is under 4 bytes",
+        ),
+        (
+            "[capabilities]\noptions = ['woocommerce_*', 'blog_*']\n",
+            "option prefix blog_* is under 4 bytes, has a * inside, or reaches an option of WordPress's or HyScribe's own",
+        ),
+        (
+            "[capabilities]\noptions = ['wp_x_*']\n",
+            "option prefix wp_x_* is under 4 bytes",
+        ),
+        (
+            "[capabilities]\noptions = ['a*b']\n",
+            "option a*b: a * ends a prefix",
+        ),
+        (
             "[capabilities]\ndb_tables = []\n",
             "[capabilities] has no key db_tables",
         ),

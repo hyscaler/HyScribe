@@ -227,6 +227,123 @@ fn hash_schemes_are_a_plugin_s_own() {
 }
 
 #[test]
+fn option_prefixes_reach_only_the_extension_s_own_names() {
+    let mut grants = grants();
+    grants.options = set(&["wpcf7", "woocommerce_*", "widget_woocommerce_*"]);
+    assert_eq!(grants.check(), Ok(()));
+    for name in [
+        "wpcf7",
+        "woocommerce_",
+        "woocommerce_flat_rate_12_settings",
+        "widget_woocommerce_products",
+    ] {
+        assert_eq!(grants.option(name), Ok(()), "{name}");
+    }
+    // Neither a name outside, nor another case, nor a secret under a prefix.
+    for name in ["woocommerce", "WooCommerce_x", "wpcf7_x", "blogname"] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    for name in ["woocommerce_wp_user_roles", "woocommerce_user_roles"] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    grants.options = set(&["x_*"]);
+    grants.options.insert("auth_*".into());
+    assert!(grants.option("auth_key").is_err());
+    // A name of core's under a prefix granted by hand is refused as well.
+    grants.options = set(&["blog*"]);
+    assert!(grants.option("blogname").is_err());
+    // A prefix of an option's own sensitive hooks.
+    grants.options = set(&["woocommerce_*"]);
+    assert!(!grants.is_sensitive("option_woocommerce_api_enabled"));
+    assert!(!grants.is_sensitive("pre_update_option_woocommerce_x"));
+    assert!(grants.is_sensitive("option_woocommerce"));
+    assert!(grants.is_sensitive("option_blogname"));
+}
+
+#[test]
+fn option_prefixes_are_refused_when_short_or_overlapping_core() {
+    let refuse = |name: &str| {
+        let mut grants = grants();
+        grants.options = set(&[name]);
+        grants.check().is_err()
+    };
+    // Short, bare and misplaced stars.
+    for prefix in ["*", "a*", "ab*", "abc*", "foo*bar", "foo**", "*foo", "f*o*"] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Prefixes of core's names, of every length that reaches one.
+    for prefix in [
+        "blogn*",
+        "blog_*",
+        "siteurl*",
+        "active_*",
+        "user*",
+        "user_r*",
+        "BLOGNAME*",
+        "secre*",
+        "auth*",
+        "recovery*",
+        "mailserver*",
+        "akismet_*",
+    ] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Core's and HyScribe's families, reached from either side.
+    for prefix in [
+        "wp_*",
+        "wp_my_*",
+        "_transient_*",
+        "_transient_woocommerce_*",
+        "_site_transient_x*",
+        "theme_mods_*",
+        "theme_mods_mine*",
+        "hyscribe_*",
+        "hyscribe_mine_*",
+        "_hyscribe*",
+        "hyscr*",
+        "_tran*",
+        "theme*",
+    ] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Prefixes of the extension's own: four bytes is enough, and a name
+    // that merely starts with a core name or a family is not core's.
+    for prefix in [
+        "wpcf7*",
+        "wooc*",
+        "widget_woocommerce_*",
+        "homepage_*",
+        "wpx_*",
+        "my_blogname_*",
+    ] {
+        assert!(!refuse(prefix), "{prefix}");
+    }
+    // An exact name with a star inside is not a name.
+    assert!(refuse("foo*bar"));
+}
+
+#[test]
+fn overlapping_option_prefixes_clash_between_extensions() {
+    let (one, two) = (
+        set(&["woocommerce_*", "cf7"]),
+        set(&["woocommerce_gateway_*"]),
+    );
+    assert_eq!(option_clash(&one, &two), Some("woocommerce_*".to_string()));
+    assert_eq!(
+        option_clash(&two, &one),
+        Some("woocommerce_gateway_*".to_string())
+    );
+    assert_eq!(
+        option_clash(&set(&["woocommerce_x"]), &one),
+        Some("woocommerce_x".to_string())
+    );
+    assert_eq!(option_clash(&set(&["cf7"]), &one), None);
+    assert_eq!(option_clash(&set(&["cf8", "woo_*"]), &one), None);
+    assert_eq!(option_clash(&set(&["woocommerce"]), &one), None);
+    assert_eq!(option_clash(&set(&[]), &one), None);
+}
+
+#[test]
 fn hooks_by_kind_and_sensitivity() {
     let grants = grants();
     assert_eq!(grants.hook("init", true), Ok(()));

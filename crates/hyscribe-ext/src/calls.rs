@@ -1507,7 +1507,7 @@ fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
 /// (and the first refusal logged): far above what the largest plugins
 /// register (WooCommerce adds about 2,700 hooks), far below what would slow
 /// every request that walks the lists.
-const MAX_HOOKS: usize = 16384;
+pub(crate) const MAX_HOOKS: usize = 16384;
 const MAX_SHORTCODES: usize = 1024;
 const MAX_META: usize = 1024;
 const MAX_META_CAPS: usize = 1024;

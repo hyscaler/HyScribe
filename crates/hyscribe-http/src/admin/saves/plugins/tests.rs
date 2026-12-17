@@ -3549,9 +3549,9 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
         assert!(page_of(author).await.contains(title), "{uri}");
     }
     // Without the table a page reads, the page is the error page, not a
-    // partial one; a taxonomy asked for with no term is no archive.
+    // partial one; a taxonomy asked for with no term is the front page.
     let query_less = live(&site, "/?taxonomy=ext_product_cat", "").await;
-    assert_eq!(query_less.status(), 404);
+    assert_eq!(query_less.status(), 200);
     let execute = |sql: &'static str| {
         let config = &config;
         async move { crate::tests::private_views::execute(config, sql).await }

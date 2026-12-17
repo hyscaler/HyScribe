@@ -168,6 +168,11 @@ LIST
 if [ $# -gt 0 ]; then
   REQUESTS=$(grep -v '^#' "$1")
   OUT="$ROOT/crates/hyscribe-rest/tests/golden/$(basename "$1" .list)$([ "${HYSCRIBE_PHP_DB:-}" = wordpress_ttd ] && echo -ttd || true).tsv"
+  # The hashes hold the calendar block's today: the Rust test answers them at
+  # noon UTC of the day they were recorded.
+  case $OUT in
+    */rendered-ttd.tsv) date -u -d "$(date -u +%F) 12:00:00" +%s > "${OUT%.tsv}.clock" ;;
+  esac
   if [ -n "${HYSCRIBE_THEME:-}" ]; then
     EXTRA="${1%.list}-$HYSCRIBE_THEME.list"
     [ ! -f "$EXTRA" ] || REQUESTS=$(printf '%s\n%s' "$REQUESTS" "$(grep -v '^#' "$EXTRA")")

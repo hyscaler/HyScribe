@@ -551,7 +551,7 @@ fn filter_oembed_result(site: &dyn Site, html: Vec<u8>, url: &[u8]) -> Option<Ve
     ]
     .concat();
     if let Some((whole, q, src)) = source(&html) {
-        let secret = secret();
+        let secret = secret()?;
         let url = esc_url(&[&src[..], b"#?secret=", secret.as_bytes()].concat());
         let q = char::from(q);
         let with = format!(
@@ -602,20 +602,16 @@ fn source(html: &[u8]) -> Option<(Vec<u8>, u8, Vec<u8>)> {
     })
 }
 
-/// `wp_generate_password( 10, false )`: ten letters and digits, drawn from
-/// the standard library's randomly keyed hasher, as they only tie an
-/// iframe to its page.
-fn secret() -> String {
-    use std::hash::{BuildHasher, RandomState};
-    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let mut draw = RandomState::new().hash_one(0_u8);
-    (0..10)
-        .map(|_| {
-            let at = usize::try_from(draw % 62).unwrap_or_default();
-            draw /= 62;
-            char::from(*CHARS.get(at).unwrap_or(&b'a'))
-        })
-        .collect()
+/// `wp_generate_password( 10, false )`: ten letters and digits, each drawn
+/// from the system's secure random source without bias, as the secret is
+/// what ties an untrusted embed's iframe to its page. `None` when the
+/// source fails, so the embed is dropped.
+fn secret() -> Option<String> {
+    secret_with(hyscribe_auth::generate_password)
+}
+
+fn secret_with(draw: impl FnOnce(usize, bool) -> std::io::Result<String>) -> Option<String> {
+    draw(10, false).ok()
 }
 
 #[cfg(test)]

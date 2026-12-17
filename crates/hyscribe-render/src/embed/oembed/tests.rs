@@ -189,9 +189,25 @@ fn titles_frames_and_keeps_secrets() {
         found,
         (b" src=\"https://a\"".to_vec(), b'"', b"https://a".to_vec())
     );
-    let secret = secret();
+    let secret = secret().unwrap();
     assert_eq!(secret.len(), 10);
     assert!(secret.bytes().all(|b| b.is_ascii_alphanumeric()));
     let distinct: std::collections::HashSet<char> = secret.chars().collect();
     assert!(distinct.len() > 3, "{secret}");
+}
+
+/// The secret is ten letters and digits, new each time; a failing random
+/// source gives none.
+#[test]
+fn secrets_are_ten_letters_and_digits_and_differ() {
+    let secrets: Vec<String> = (0..20).map(|_| secret().unwrap()).collect();
+    assert!(secrets.iter().all(|s| s.len() == 10));
+    assert!(
+        secrets
+            .iter()
+            .all(|s| s.bytes().all(|b| b.is_ascii_alphanumeric()))
+    );
+    assert_ne!(secrets[0], secrets[1]);
+    let failing = |_: usize, _: bool| Err(std::io::Error::other("no source"));
+    assert!(secret_with(failing).is_none());
 }

@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: The secret of a sandboxed embed is drawn from the secure random source
+
+- The ten character secret that ties an untrusted provider's sandboxed embed to its page was made from a hash seeded once per call; it is now ten letters and digits each drawn from the system's secure random source with no bias, as WordPress's password generator draws it. If the source fails, the embed is dropped. Tests cover the alphabet, the length, that two secrets differ, the drop on a failing source, and the rejection of biased bytes
+
 ## 2026-12-17: Page views at once with an extension active no longer hang
 
 - A page view that loads the active extensions holds their lock while its `init` reads the database; views that arrived meanwhile waited for that lock on the runtime's worker threads, and once they held every worker, the database read they were waiting behind could never finish, so the site stopped answering. A page view now waits for the extensions off the worker threads, as their callbacks already do

@@ -405,6 +405,7 @@ fn loads_the_active_theme_after_the_plugins() {
         Some(Active {
             stylesheet,
             template,
+            built_in: stylesheet == "twentytwentyfive",
         })
     };
     let both = runtime.request(
@@ -424,20 +425,33 @@ fn loads_the_active_theme_after_the_plugins() {
         child.and_then(|request| request.index("hyscribe-theme")),
         Some(0)
     );
-    // A child whose parent is not installed does not run.
+    // A child whose parent is not installed does not run: the site is
+    // served with the default theme, said once.
+    let gone = || loading("hyscribe-theme", Fault::Refused(GONE.into()));
+    let orphan = runtime.request(&[], theme("hyscribe-theme", "gone"), site());
+    assert!(orphan.0.is_none());
+    assert_eq!(orphan.1, [gone()]);
     let orphan = runtime.request(&[], theme("hyscribe-theme", "gone"), site());
     assert!(orphan.0.is_none() && orphan.1.is_empty());
     // Neither does a theme that is only a manifest, nor a plugin's slug;
-    // the theme installed without its approval says why, once.
+    // the theme installed without its approval says why, once, and each
+    // theme whose folder is gone says why, once. An unnamable stylesheet
+    // stays silent, as does a theme that is built in.
+    let why = |stylesheet: &str| match stylesheet {
+        "parent" => Some(loading("parent", Fault::Refused(UNAPPROVED.into()))),
+        "hyscribe-test" => Some(loading(stylesheet, Fault::Refused(GONE.into()))),
+        _ => None,
+    };
     for stylesheet in ["parent", "hyscribe-test", "../x", "twentytwentyfive"] {
         let request = runtime.request(&[], theme(stylesheet, stylesheet), site());
         assert!(request.0.is_none(), "{stylesheet}");
-        let unapproved =
-            (stylesheet == "parent").then(|| loading("parent", Fault::Refused(UNAPPROVED.into())));
-        assert_eq!(request.1, Vec::from_iter(unapproved), "{stylesheet}");
+        assert_eq!(request.1, Vec::from_iter(why(stylesheet)), "{stylesheet}");
+        let again = runtime.request(&[], theme(stylesheet, stylesheet), site());
+        assert!(
+            again.0.is_none() && again.1.is_empty(),
+            "{stylesheet} again"
+        );
     }
-    let again = runtime.request(&[], theme("parent", "parent"), site());
-    assert!(again.0.is_none() && again.1.is_empty());
     let alone = runtime.request(&[], theme("hyscribe-theme", "hyscribe-theme"), site());
     assert_eq!(
         alone
@@ -446,6 +460,52 @@ fn loads_the_active_theme_after_the_plugins() {
         Some(7)
     );
     assert!(format!("{runtime:?}").contains("themes: "));
+}
+
+/// A theme its faults disable is served as one refused when it loads: out
+/// of the set, its reason said once, the site standing with the default
+/// theme until hs-admin's Themes screen activates it again, which clears
+/// the faults and approves it (ADR 0022).
+#[test]
+fn a_disabled_theme_falls_back_to_the_default() -> Result<(), Fault> {
+    let (dir, _, runtime) = installed();
+    let folder = themes(&dir);
+    let active = Some(Active {
+        stylesheet: "hyscribe-theme",
+        template: "hyscribe-theme",
+        built_in: false,
+    });
+    let request = runtime.request(&files(&[FILE]), active, site()).0.unwrap();
+    // A single fault stands as it is: the request answers the error.
+    assert!(matches!(request.render("trap.php"), Err(Fault::Trap(_))));
+    // Two more, each in its own request. The third disables the theme,
+    // and its own request still answers the error.
+    for _ in 1..3 {
+        let request = runtime.request(&[], active, site()).0.unwrap();
+        assert!(matches!(request.render("trap.php"), Err(Fault::Trap(_))));
+    }
+    // The next request is served without the theme, the reason said once
+    // with how the theme is enabled again, and stays silent from then on.
+    let fallback = runtime.request(&[], active, site());
+    assert!(fallback.0.is_none());
+    assert_eq!(
+        fallback.1,
+        [loading("hyscribe-theme", Fault::Refused(DISABLED.into()))]
+    );
+    for _ in 0..2 {
+        let again = runtime.request(&[], active, site());
+        assert!(again.0.is_none() && again.1.is_empty());
+    }
+    // Activation on the Themes screen: the faults go, the theme is approved
+    // again, and it runs.
+    let found = installed::theme(runtime.themes(), "hyscribe-theme", "hyscribe-theme").unwrap();
+    faults::clear(&folder.join("hyscribe-theme"))
+        .and_then(|()| installed::approve(&found))
+        .unwrap();
+    let back = runtime.request(&[], active, site());
+    assert!(back.1.is_empty());
+    assert!(back.0.unwrap().render("index.php").is_ok());
+    Ok(())
 }
 
 /// An approved extension of SDK 0.7 or later upgrades once a version: while

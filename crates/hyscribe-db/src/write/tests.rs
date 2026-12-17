@@ -2381,3 +2381,17 @@ async fn named_pages_and_posts_are_read_inside_an_action() {
     let posts = write.named_posts(&names).await.unwrap();
     assert_eq!(posts.iter().map(|p| p.id).collect::<Vec<_>>(), [1]);
 }
+
+/// The server's `VERSION()`, read inside the action, the same the reader
+/// answers, as the weekly Site Health check counts the server with it.
+#[tokio::test]
+async fn an_action_knows_the_server_version() {
+    let writer = writer().await;
+    let db = Db::connect(&fixture_config()).await.unwrap();
+    let expected = db.server().await.unwrap().0;
+    let mut write = writer.begin().await.unwrap();
+    assert_eq!(write.server_version().await.unwrap(), expected);
+    // A spent statement budget fails it, as it fails every read.
+    write.fail_after(0);
+    assert!(write.server_version().await.is_err());
+}

@@ -197,14 +197,11 @@ pub(crate) fn sql_server(server: &str) -> Check {
 /// `get_test_https_status()` for the addresses the site is set to; there is
 /// no connection to tell `is_ssl()` from, and no request to find out
 /// whether HTTPS is supported.
-pub(crate) fn https_status(site: &dyn HealthSite) -> Check {
-    let https = |url: String| url.to_ascii_lowercase().starts_with("https:");
-    let home = https(BarSite::home_url(site));
-    let address = https(Urls::site_url(site));
-    let link = |anchor: &str| {
-        let url = BarSite::admin_url(site, "options-general.php") + "#" + anchor;
-        lossy(&esc_url(url.as_bytes()))
-    };
+pub(crate) fn https_status(home_url: &str, site_url: &str, settings_url: &str) -> Check {
+    let https = |url: &str| url.to_ascii_lowercase().starts_with("https:");
+    let home = https(home_url);
+    let address = https(site_url);
+    let link = |anchor: &str| lossy(&esc_url(format!("{settings_url}#{anchor}").as_bytes()));
     let check = Check {
         actions: external(
             "https://developer.wordpress.org/advanced-administration/security/https/",
@@ -332,17 +329,62 @@ pub(crate) fn service(service_pid: Option<u32>, pid: u32) -> Check {
         .describe("<p>The pid file <code>run/hyscribe.pid</code> does not name this process, so <code>./hyscribe service stop</code> and <code>restart</code> cannot reach it. Start it with <code>./hyscribe service start</code>.</p>")
 }
 
-/// `WP_Site_Health::get_tests()`'s direct tests, in HyScribe's order.
-pub(crate) fn checks(site: &dyn HealthSite) -> Vec<Check> {
-    let env = site.environment();
+/// The direct tests of `WP_Site_Health::get_tests()`, in HyScribe's order,
+/// over the machine, the server's `VERSION()` and the three addresses.
+fn all_checks(
+    environment: Environment,
+    server: &str,
+    home_url: &str,
+    site_url: &str,
+    settings_url: &str,
+) -> Vec<Check> {
     vec![
         hyscribe_version(),
-        sql_server(&site.database_server().0),
-        https_status(site),
-        env_permissions(env.env_file),
-        disk_space(env.disk_free),
-        service(env.service_pid, env.pid),
+        sql_server(server),
+        https_status(home_url, site_url, settings_url),
+        env_permissions(environment.env_file),
+        disk_space(environment.disk_free),
+        service(environment.service_pid, environment.pid),
     ]
+}
+
+/// `WP_Site_Health::get_tests()`'s direct tests, in HyScribe's order.
+pub(crate) fn checks(site: &dyn HealthSite) -> Vec<Check> {
+    all_checks(
+        site.environment(),
+        &site.database_server().0,
+        &BarSite::home_url(site),
+        &Urls::site_url(site),
+        &BarSite::admin_url(site, "options-general.php"),
+    )
+}
+
+/// `WP_Site_Health::wp_cron_scheduled_check()`'s counts: the Status tab's
+/// checks over the cron's own `environment`, server `VERSION()` and
+/// addresses, counted into the `good`, `recommended` and `critical` the
+/// tab's own save stores. The cron has no request to build an admin URL
+/// from, so the settings link is built from `site_url`; it changes only a
+/// description, never a count.
+pub fn cron_counts(
+    environment: Environment,
+    server: &str,
+    home_url: &str,
+    site_url: &str,
+) -> Value {
+    let settings_url = format!("{site_url}/hs-admin/options-general.php");
+    let (mut good, mut recommended, mut critical) = (0i64, 0i64, 0i64);
+    for check in all_checks(environment, server, home_url, site_url, &settings_url) {
+        match check.level {
+            Level::Good => good += 1,
+            Level::Recommended => recommended += 1,
+            Level::Critical => critical += 1,
+        }
+    }
+    object(vec![
+        ("good", Value::Int(good)),
+        ("recommended", Value::Int(recommended)),
+        ("critical", Value::Int(critical)),
+    ])
 }
 
 #[cfg(test)]

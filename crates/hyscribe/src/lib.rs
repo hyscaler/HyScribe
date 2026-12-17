@@ -87,6 +87,12 @@ enum Command {
         #[command(subcommand)]
         command: StorageCommand,
     },
+    /// Themes installed from `.hyx` packages: install and delete. The
+    /// themes built into the binary take no part in these.
+    Theme {
+        #[command(subcommand)]
+        command: ThemeCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -133,6 +139,30 @@ enum PluginCommand {
         /// Keep its data: do not run its uninstall.
         #[arg(long)]
         keep_data: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ThemeCommand {
+    /// Install a `.hyx` theme package into themes/<id>/, replacing an older
+    /// one; activate it from the Themes screen. Its signature,
+    /// `<file>.minisig`, must verify against the registry's key list kept
+    /// in registry/ or a key in `EXTENSION_TRUSTED_KEYS`. A theme is never
+    /// fetched from the hosted registry, and installing one never activates
+    /// it.
+    Install {
+        /// A package's path (ending in .hyx or holding a /).
+        target: String,
+        /// Install it without a signature this site trusts.
+        #[arg(long)]
+        unsigned: bool,
+    },
+    /// Delete an installed theme package's folder and kept packages; the
+    /// active theme and its parent are refused (switch to another theme on
+    /// the Themes screen first). Nothing of the database is written.
+    Delete {
+        /// The theme's id, its folder's name in themes/.
+        id: String,
     },
 }
 
@@ -378,6 +408,16 @@ pub fn run(ctx: Context<'_>) -> u8 {
         } => refuse_root(euid)
             .and_then(|()| delete_plugin(&home, &env, &id, keep_data))
             .map(Reply::text),
+        Command::Theme {
+            command: ThemeCommand::Install { target, unsigned },
+        } => refuse_root(euid)
+            .and_then(|()| install_theme(&home, &env, Path::new(&target), unsigned))
+            .map(Reply::text),
+        Command::Theme {
+            command: ThemeCommand::Delete { id },
+        } => refuse_root(euid)
+            .and_then(|()| delete_theme(&home, &env, &id))
+            .map(Reply::text),
         Command::Cron {
             command: CronCommand::Run,
         } => refuse_root(euid)
@@ -443,6 +483,48 @@ fn installation(env: &HashMap<String, String>, binary: PathBuf) -> Result<PathBu
     }
 }
 
+/// Who signed a package, their key and the signature itself.
+type Voucher = (
+    hyscribe_ext::origin::Signer,
+    hyscribe_ext::signature::PublicKey,
+    Vec<u8>,
+);
+
+/// The bytes of a local `.hyx` package (no larger than a package may be)
+/// and what vouches for it (ADR 0024): its signature beside it, verified
+/// against the keys this site trusts, or nothing, which only the
+/// operator's `--unsigned` lets through, with the words that tell an
+/// operator which of the two it is. One code for a plugin and a theme.
+fn read_vouched(
+    home: &Path,
+    env: &HashMap<String, String>,
+    file: &Path,
+    unsigned: bool,
+) -> Result<(Vec<u8>, Option<Voucher>, String), String> {
+    let read = hyscribe_ext::installed::read_at_most(file, hyscribe_ext::hyx::MAX_TOTAL);
+    let bytes = read.map_err(|err| format!("cannot read {}: {err}", file.display()))?;
+    let mut path = file.as_os_str().to_owned();
+    path.push(".minisig");
+    match signed::vouched(home, env, &bytes, Path::new(&path), signed::now()) {
+        Ok((signer, key, signature)) => {
+            let how = signed::told(signer, &key);
+            Ok((bytes, Some((signer, key, signature)), how))
+        }
+        Err(why) if unsigned => Ok((bytes, None, format!("unsigned ({why})"))),
+        Err(why) => Err(format!(
+            "{why}; a package without a signature this site trusts installs only with --unsigned"
+        )),
+    }
+}
+
+/// What vouches for a package read by [`read_vouched`].
+fn vouch_of(signer: &Option<Voucher>) -> Vouch<'_> {
+    match signer {
+        Some((signer, key, signature)) => Vouch::Signed(*signer, key, signature),
+        None => Vouch::Unsigned,
+    }
+}
+
 /// `hyscribe plugin install <file>`: the package read (no larger than a
 /// package may be), vouched for by its signature beside it or the
 /// operator's `--unsigned` (ADR 0024), checked, its component loaded once,
@@ -453,25 +535,10 @@ fn install_plugin(
     file: &Path,
     unsigned: bool,
 ) -> Result<String, String> {
-    let read = hyscribe_ext::installed::read_at_most(file, hyscribe_ext::hyx::MAX_TOTAL);
-    let bytes = read.map_err(|err| format!("cannot read {}: {err}", file.display()))?;
-    let mut path = file.as_os_str().to_owned();
-    path.push(".minisig");
-    let vouched = signed::vouched(home, env, &bytes, Path::new(&path), signed::now());
-    let (vouch, how) = match &vouched {
-        Ok((signer, key, signature)) => (
-            Vouch::Signed(*signer, key, signature),
-            signed::told(*signer, key),
-        ),
-        Err(why) if unsigned => (Vouch::Unsigned, format!("unsigned ({why})")),
-        Err(why) => {
-            return Err(format!(
-                "{why}; a package without a signature this site trusts installs only with --unsigned"
-            ));
-        }
-    };
+    let (bytes, signer, how) = read_vouched(home, env, file, unsigned)?;
     let folders = (home.join("plugins"), home.join("packages"));
-    let manifest = hyscribe_ext::installed::install((&folders.0, &folders.1), &bytes, vouch)?;
+    let manifest =
+        hyscribe_ext::installed::install((&folders.0, &folders.1), &bytes, vouch_of(&signer))?;
     Ok(format!(
         "Installed {} {} into plugins/{}/, standing in for {}, {how}. Activate it from the Plugins screen.\n",
         manifest.name,
@@ -479,6 +546,38 @@ fn install_plugin(
         manifest.id,
         manifest.replaces.unwrap_or_default()
     ))
+}
+
+/// `hyscribe theme install <file>`: the same read and the same signature
+/// rule as [`install_plugin`] (ADR 0024), for a theme package: it goes
+/// into `themes/<id>/` and its kept package into `packages/themes/`, and
+/// it never takes the id of a theme built into the binary. A theme is
+/// never fetched from the hosted registry, and installing one never
+/// activates it: the Themes screen does.
+fn install_theme(
+    home: &Path,
+    env: &HashMap<String, String>,
+    file: &Path,
+    unsigned: bool,
+) -> Result<String, String> {
+    let (bytes, signer, how) = read_vouched(home, env, file, unsigned)?;
+    let folders = (home.join("themes"), home.join("packages"));
+    let built_in: Vec<&str> = hyscribe_render::theme::slugs().collect();
+    let manifest = hyscribe_ext::installed::install_theme(
+        (&folders.0, &folders.1),
+        &bytes,
+        vouch_of(&signer),
+        &built_in,
+    )?;
+    let mut text = format!(
+        "Installed theme {} {} into themes/{}/, {how}.\nIt asks for:\n",
+        manifest.id, manifest.version, manifest.id
+    );
+    for line in hyscribe_registry::install::asks(&manifest, None) {
+        text.push_str(&format!("  {line}\n"));
+    }
+    text.push_str("Activate it from the Themes screen, which approves what it asks for.\n");
+    Ok(text)
 }
 
 /// `hyscribe plugin delete <id>`: `plugins/<id>/` and the plugin's kept
@@ -517,6 +616,20 @@ fn delete_plugin(
     let deleted = hyscribe_ext::installed::delete((&folders.0, &folders.1), id, &active)?;
     Ok(format!(
         "Deleted plugins/{id}/ and {} kept package(s).\n",
+        deleted.len()
+    ))
+}
+
+/// `hyscribe theme delete <id>`: `themes/<id>/` and the theme's kept
+/// packages under `packages/themes/` removed, unless the options
+/// `stylesheet` and `template` name it as the active theme or its parent.
+/// A theme has no uninstall and neither command writes the database.
+fn delete_theme(home: &Path, env: &HashMap<String, String>, id: &str) -> Result<String, String> {
+    let folders = (home.join("themes"), home.join("packages"));
+    let active = || configured(home, env).and_then(|config| active_theme(&config));
+    let deleted = hyscribe_ext::installed::delete_theme((&folders.0, &folders.1), id, &active)?;
+    Ok(format!(
+        "Deleted themes/{id}/ and {} kept package(s).\n",
         deleted.len()
     ))
 }
@@ -617,6 +730,32 @@ fn active_plugins(config: &hyscribe_config::Config) -> Result<Vec<String>, Strin
             .collect()),
         _ => Err("active_plugins is not a list, so no plugin can be told inactive".into()),
     }
+}
+
+/// The options `stylesheet` and `template`: the active theme and its
+/// parent, read from the database; an unset option is empty, which no slug
+/// can be.
+fn active_theme(config: &hyscribe_config::Config) -> Result<(String, String), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(failed("cannot start the runtime".into()));
+    let read = |runtime: tokio::runtime::Runtime| {
+        let both = runtime.block_on(async {
+            let db = hyscribe_db::Db::connect(&config.database).await?;
+            let (stylesheet, template) =
+                (db.option("stylesheet").await, db.option("template").await);
+            stylesheet.and_then(|stylesheet| template.map(|template| (stylesheet, template)))
+        });
+        both.map_err(|err| format!("cannot read stylesheet and template: {err}"))
+    };
+    let stored = runtime.and_then(read)?;
+    let name = |stored: Option<Vec<u8>>| {
+        stored.map_or(String::new(), |stored| {
+            String::from_utf8_lossy(&stored).into_owned()
+        })
+    };
+    Ok((name(stored.0), name(stored.1)))
 }
 
 /// The configuration of a set up site.

@@ -1076,6 +1076,7 @@ dependencies = [
  "hyscribe-mail",
  "hyscribe-phpser",
  "hyscribe-registry",
+ "hyscribe-render",
  "hyscribe-service",
  "hyscribe-storage",
  "hyscribe-testkit",

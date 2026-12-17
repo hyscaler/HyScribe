@@ -462,6 +462,39 @@ fn loads_the_active_theme_after_the_plugins() {
     assert!(format!("{runtime:?}").contains("themes: "));
 }
 
+/// A child theme stops with its parent: one the registry revoked, or whose
+/// origin does not read, is not served under the child's name either. The
+/// reason names the parent, is said once, and goes with the revocation.
+#[test]
+fn a_child_of_a_revoked_parent_is_not_served() {
+    let (dir, _, runtime) = installed();
+    let parent = themes(&dir).join("parent");
+    let child = Some(Active {
+        stylesheet: "hyscribe-theme",
+        template: "parent",
+        built_in: false,
+    });
+    assert!(runtime.request(&[], child, site()).0.is_some());
+    let revoked = crate::origin::Origin {
+        signer: None,
+        sha256: "0".repeat(64),
+        revoked: Some((1, "CVE-1".into())),
+    };
+    let file = parent.join(crate::origin::FILE);
+    let unread = "origin.txt does not read";
+    for (origin, why) in [(revoked.text(), "CVE-1"), ("nonsense".into(), unread)] {
+        std::fs::write(&file, origin).unwrap();
+        let refused = runtime.request(&[], child, site());
+        assert!(refused.0.is_none(), "{why}");
+        let fault = Fault::Revoked(format!("its parent theme parent: {why}"));
+        assert_eq!(refused.1, [loading("hyscribe-theme", fault)]);
+        let again = runtime.request(&[], child, site());
+        assert!(again.0.is_none() && again.1.is_empty(), "{why}");
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert!(runtime.request(&[], child, site()).0.is_some());
+}
+
 /// A theme its faults disable is served as one refused when it loads: out
 /// of the set, its reason said once, the site standing with the default
 /// theme until hs-admin's Themes screen activates it again, which clears

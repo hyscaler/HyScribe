@@ -84,6 +84,16 @@ fn limits_and_a_theme() {
         assert_eq!(refused(&older), "a theme is built against SDK 0.3 or later");
     }
     assert!(refused(&format!("{theme}name = 1\n")).contains("name must be a string"));
+    // A theme has no activate, upgrade or uninstall to make or drop a
+    // table, so it owns none; it may still read or write another's.
+    let later = theme.replace("0.3", "0.8");
+    let owning = format!("{later}[database]\nown = ['t_log']\n");
+    assert_eq!(
+        refused(&owning),
+        "a theme owns no table: it has no activate, upgrade or uninstall to make or drop one"
+    );
+    let reading = format!("{later}[database]\nread = ['posts']\nwrite = ['t_log']\n");
+    assert!(Manifest::parse(reading.as_bytes()).is_ok());
 }
 
 #[test]

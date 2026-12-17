@@ -446,9 +446,13 @@ impl Taxonomy {
 /// archive: `labels->name`, `has_archive`, `hierarchical` and `public`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PostTypeObject {
+    /// `labels->name`.
     pub label: Vec<u8>,
+    /// `has_archive`: the archive's slug.
     pub has_archive: Vec<u8>,
+    /// `hierarchical`.
     pub hierarchical: bool,
+    /// `public`.
     pub public: bool,
 }
 

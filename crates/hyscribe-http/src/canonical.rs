@@ -70,7 +70,9 @@ pub(crate) async fn pretty(
         strip.push("preview");
     }
     let mut target = None;
-    if given("sitemap") {
+    // PHP's sitemap block reads the query var, which the path's own rule
+    // sets as well, so `/sitemap.xml` goes to the index's file from there.
+    if crate::sitemaps::asked(vars) {
         let var = |name: &str| vars.get(name).map_or("", String::as_str);
         let page = absint(var("paged"));
         target = links.sitemap_url(&site.home, var("sitemap"), var("sitemap-subtype"), page);

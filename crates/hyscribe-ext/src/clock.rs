@@ -24,6 +24,14 @@ impl Times {
             wall: self.wall.saturating_sub(spent.wall),
         }
     }
+
+    /// The smaller of each.
+    pub(crate) fn min(self, other: Times) -> Times {
+        Times {
+            ran: self.ran.min(other.ran),
+            wall: self.wall.min(other.wall),
+        }
+    }
 }
 
 impl AddAssign for Times {

@@ -1221,3 +1221,41 @@ fn the_admin_registers_a_screen_s_own_modules() {
     );
     assert!(printed.contains("<script id=\"wp-script-module-data-page\" type=\"application/json\">\n{\"a\":true}\n</script>"), "{printed}");
 }
+
+/// The embed card's `post_class( 'wp-embed' )` is escaped after the filter.
+#[test]
+fn an_embed_card_escapes_a_class_a_callback_adds() {
+    struct Breakout;
+    impl hyscribe_model::hooks::Dispatch for Breakout {
+        fn attached(&self, hook: &str) -> bool {
+            hook == "post_class"
+        }
+        fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
+            Value::Array(vec![(
+                hyscribe_phpser::Key::Int(0),
+                Value::String(b"x\" onmouseover=\"y".to_vec()),
+            )])
+        }
+        fn action(&self, _: &str, _: &[Value]) {}
+    }
+    let theme = crate::theme::twentytwentyfive();
+    let site = oracle_site();
+    let share = Share {
+        secret: "0123456789".into(),
+        suffix: "RAND".into(),
+    };
+    let request = Request {
+        embed: true,
+        ..site.base.request("p=1")
+    };
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(Breakout);
+    let page = hyscribe_model::hooks::scoped(&dispatch, || {
+        embed_page(&theme, &site, &request, b"t", &share)
+    });
+    let page = String::from_utf8(page).unwrap();
+    assert!(
+        page.contains("<div class=\"x&quot; onmouseover=&quot;y\">"),
+        "{page}"
+    );
+}

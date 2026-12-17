@@ -90,12 +90,17 @@ pub const SECRET_OPTIONS: [&str; 11] = [
     "mailserver_pass",
 ];
 
+/// The tails of option names WordPress builds from a table prefix or a
+/// recovery session, which no grant reads or writes whatever comes before.
+pub const SECRET_TAILS: [&str; 2] = ["user_roles", "_paused_extensions"];
+
 /// Whether no grant reads or writes the option `name`: a [`SECRET_OPTIONS`]
-/// name or the roles of any table prefix, compared without case, as the
-/// option names' collation compares them.
+/// name, the roles of any table prefix or a recovery session's paused
+/// extensions, compared without case, as the option names' collation
+/// compares them.
 pub fn secret_option(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    SECRET_OPTIONS.contains(&name.as_str()) || name.ends_with("user_roles")
+    SECRET_OPTIONS.contains(&name.as_str()) || SECRET_TAILS.iter().any(|tail| name.ends_with(tail))
 }
 
 /// User meta no grant serves: a user's sessions, application passwords and

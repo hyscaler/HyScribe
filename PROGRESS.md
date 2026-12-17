@@ -285,6 +285,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-17: extensions' options grants take a prefix ending in `*` (refused over secrets, WordPress's or HyScribe's options, and another plugin's), an extension's style with dependencies prints after them as `wp_print_styles()` orders it, and `post_class` reaches extensions (goldens `reference/inline-styles/deps-golden.php`, `reference/post-class/golden.php`).
+
 Done 2026-12-14 (ADR 0005 amendment): `DATABASE_URL` from the environment as the `DB_*` keys' fallback, a listener on `::` that takes IPv4 too, and `hyscribe install [--if-missing]`, which creates a new site from `INSTALL_*` keys with the wizard's install and leaves an existing one alone; tested against the wizard's rows over MariaDB and MySQL.
 Done 2026-12-15 (ADR 0033, proposed): extensions change the main query of list pages and feeds through `pre_get_posts`, `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses` and the typed calls of the `main-query` interface: query vars (`posts_per_page`, `orderby`, `order`, `meta_query`, `tax_query`, `post__in`), joins to granted tables as derived tables ADR 0025's checker passes, conditions with bound values and a replaced order, never SQL text. WooCommerce's orders by price, popularity and rating, its price filter and a hidden tag by `term_taxonomy_id` match PHP 7.2's pages and feeds (`reference/main-query/golden.sh`); the clause model has the fuzz target `ext_sql_clauses`.
 

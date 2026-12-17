@@ -331,3 +331,6 @@ async fn archive_of(
     let missing = page.request.not_found && Paging::of(query).is_paged();
     Ok(Served::Feed(Box::new(page), None, missing))
 }
+
+#[cfg(test)]
+mod tests;

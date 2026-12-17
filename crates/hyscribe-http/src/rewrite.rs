@@ -41,6 +41,18 @@ pub(crate) fn registered(rewritten: &[Rewritten]) -> Vec<Registered> {
         .collect()
 }
 
+#[cfg(test)]
+impl Rewriter {
+    /// A rewriter with plain permalinks and the extensions' types.
+    pub(crate) fn of_types(post_types: Vec<PostType>, taxonomies: Vec<Taxonomy>) -> Rewriter {
+        Rewriter {
+            post_types,
+            taxonomies,
+            ..Rewriter::default()
+        }
+    }
+}
+
 /// A site's rules, compiled once: each regex with its pattern and query,
 /// and whether verbose page rules apply. Empty with plain permalinks.
 #[derive(Debug, Default)]

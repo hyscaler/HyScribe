@@ -1394,11 +1394,9 @@ async fn reads_give_every_post_meta_value() {
     .unwrap();
 }
 
-/// A read that fails answers its type's default and keeps the error; the
-/// site's global styles fail to load.
-#[tokio::test(flavor = "multi_thread")]
-async fn failed_reads_answer_defaults() {
-    use hyscribe_render::site::Site as _;
+/// A site whose tables do not exist, so each of its reads fails, with
+/// `rewriter` as its rewriter.
+pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Site> {
     let mut config = fixture_config();
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
     let site = Arc::new(Site {
@@ -1412,7 +1410,7 @@ async fn failed_reads_answer_defaults() {
             None,
             Arc::new(hyscribe_render::theme::twentytwentyfive()),
         ))),
-        rewriter: Arc::default(),
+        rewriter: Arc::new(rewriter),
         compiled: Arc::default(),
         salts: Vec::new(),
         salt_warning: Arc::default(),
@@ -1444,6 +1442,15 @@ async fn failed_reads_answer_defaults() {
         cdn_ttl: None,
         waits: Arc::default(),
     });
+    site
+}
+
+/// A read that fails answers its type's default and keeps the error; the
+/// site's global styles fail to load.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_reads_answer_defaults() {
+    use hyscribe_render::site::Site as _;
+    let site = missing_tables(Default::default()).await;
     // The site's global styles, read on each reload.
     assert!(site.styled_theme("twentytwentyfive").await.is_err());
     let handle = tokio::runtime::Handle::current();

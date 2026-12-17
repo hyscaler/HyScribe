@@ -673,6 +673,7 @@ fn an_extension_s_links_without_a_query_var_or_with_a_named_feed() {
             .unwrap(),
         format!("{HOME}/items/feed/")
     );
+}
 
 #[test]
 fn numeric_slugs_read_as_dates_where_the_structure_says() {

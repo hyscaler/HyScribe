@@ -326,7 +326,7 @@ pub fn grants() -> Grants {
         shortcodes: names("ext ext_gone"),
         options: names(
             "ext ext_fail ext_bytes ext_active ext_hooks ext_title ext_locale ext_ran ext_types \
-             ext_catalog",
+             ext_catalog ext_vars",
         ),
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),

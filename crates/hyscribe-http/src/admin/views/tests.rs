@@ -899,8 +899,8 @@ async fn the_block_editor_opens_and_saves_on_a_site_with_no_theme_here() {
 }
 
 /// A site's own theme is missing when it is neither built in nor an
-/// installed theme package; the editors then name the theme the site is
-/// served with.
+/// installed, approved and enabled theme package; the editors then name
+/// the theme the site is served with.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theme_is_missing_unless_built_in_or_installed() {
     use sqlx::Connection as _;
@@ -928,6 +928,9 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
     std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
     let component = crate::extensions::tests::guest::theme();
     std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
+    let found = hyscribe_ext::installed::theme(&themes, "hyscribe-theme", "hyscribe-theme")
+        .expect("installed");
+    hyscribe_ext::installed::approve(&found).unwrap();
     let plain = Site::load(hyscribe_db::Db::connect(&db).await.unwrap(), None, None)
         .await
         .unwrap();
@@ -963,4 +966,22 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
         };
         assert_eq!(with.editor_stylesheet(), served, "{stylesheet}");
     }
+    // A theme its fault record disables is missing too: the runtime
+    // serves the site with the default theme until it is activated again.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut record = hyscribe_ext::faults::Record::default();
+    for _ in 0..3 {
+        record.count(hyscribe_ext::faults::Counted {
+            at: now,
+            kind: hyscribe_ext::faults::Kind::Trap,
+            hook: "render".into(),
+        });
+    }
+    hyscribe_ext::faults::write(&folder, &record).unwrap();
+    let with = with.reloaded().await.unwrap();
+    assert!(with.theme_fallback());
+    assert_eq!(with.editor_stylesheet(), with.theme.slug());
 }

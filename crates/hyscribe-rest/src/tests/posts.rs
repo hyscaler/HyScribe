@@ -13,7 +13,7 @@ use hyscribe_testkit::{RestCase, rest_cases, rest_headers};
 
 use super::{SITE, role, serve_with, sha256_hex, site};
 use crate::*;
-use hyscribe_model::{OrderBy, PostQuery, StatusFilter};
+use hyscribe_model::{OrderBy, Post, PostQuery, StatusFilter};
 
 /// The oracle with one user of `role`, over a fixture, without the
 /// capabilities `deny` names.
@@ -687,4 +687,54 @@ fn users_are_read_through_the_site_reads() {
         String::from_utf8_lossy(&served.body),
         r#"{"id":1,"slug":"admin"}"#
     );
+}
+
+/// The sample slug of a post whose title makes a number is the suffix
+/// `wp_unique_post_slug()` gave the saved post so the link reads no date
+/// archive, unless the post already answers to the number itself. A page's
+/// slug goes through no such check, and the link keeps its token.
+#[test]
+fn numeric_sample_slugs_keep_their_suffix() {
+    let oracle = Oracle {
+        role: "administrator",
+        fixture: site::Fixture {
+            ttd: false,
+            pretty: true,
+            extra: false,
+            state: None,
+        },
+        deny: &[],
+    };
+    let context = Context {
+        site: &oracle,
+        user: 1,
+        head: false,
+        uri: b"/",
+        parameters: false,
+        remote_addr: b"",
+        postpass: false,
+        user_agent: None,
+        host: b"",
+        now: 0,
+        given: (None, b""),
+    };
+    let post = |title: &str, name: &str, post_type: &str| Post {
+        id: 1169,
+        title: title.as_bytes().to_vec(),
+        name: name.as_bytes().to_vec(),
+        status: "publish".into(),
+        post_type: post_type.into(),
+        ..Post::default()
+    };
+    let slug = |post: &Post| crate::posts::prepare::sample_permalink(&context, post).1;
+    // The stored name is another one, so the number would read as a year
+    // in the first position of `/%postname%/` and gets its suffix back.
+    assert_eq!(slug(&post("1169", "1169-2", "post")), b"1169-2");
+    // The post already answers to the number, so nothing changes.
+    assert_eq!(slug(&post("1169", "1169", "post")), b"1169");
+    // A page's number only reads as a page number, which the check of
+    // a date archive leaves out.
+    assert_eq!(slug(&post("1169", "1169-2", "page")), b"1169");
+    let link = crate::posts::prepare::sample_permalink(&context, &post("1169", "1169-2", "post")).0;
+    assert_eq!(link, b"http://127.0.0.1:8081/%postname%/");
 }

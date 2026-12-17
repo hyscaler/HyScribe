@@ -57,6 +57,8 @@ pub use extensions::{Cron, cron_extensions, uninstall};
 mod feed;
 mod files;
 mod front;
+mod health;
+pub use health::HealthCron;
 mod loaders;
 mod login;
 mod mail;
@@ -171,6 +173,9 @@ pub struct Site {
     compiled: Arc<rewrite::Compiled>,
     /// The keys and salts set in the configuration.
     salts: Vec<(&'static str, hyscribe_config::Secret)>,
+    /// Whether the reason of a login refused for want of a salt was
+    /// already printed, so it prints once and not on every try.
+    salt_warning: Arc<std::sync::atomic::AtomicBool>,
     /// The login sessions, in primary mode only.
     sessions: Option<Arc<hyscribe_auth::sessions::Sessions>>,
     /// The gated writer, in primary mode only (ADR 0010).
@@ -278,6 +283,17 @@ pub fn secret_key(
     Some(hyscribe_config::Secret::new(String::from_utf8_lossy(key)))
 }
 
+/// The log line naming the missing keys and salts, `None` when nothing is
+/// missing. It names them and never prints a value of any of them.
+pub fn missing_salts_warning(names: &[&str]) -> Option<String> {
+    (!names.is_empty()).then(|| {
+        format!(
+            "warning: these keys and salts are missing or unusable, in .env and in the site's options: {}. Nobody can log in until they are set in .env.",
+            names.join(", ")
+        )
+    })
+}
+
 /// An installation before [`Site::with_install`]: `.env`'s defaults.
 pub(crate) fn unconfigured() -> Arc<Install> {
     Arc::new(Install {
@@ -313,6 +329,7 @@ impl Site {
             rewriter: Arc::default(),
             compiled: Arc::default(),
             salts: Vec::new(),
+            salt_warning: Arc::default(),
             sessions: None,
             writer: None,
             accounts: None,
@@ -375,6 +392,7 @@ impl Site {
             rewriter: Arc::default(),
             compiled: Arc::clone(&self.compiled),
             salts: self.salts.clone(),
+            salt_warning: Arc::clone(&self.salt_warning),
             sessions: self.sessions.clone(),
             writer: self.writer.clone(),
             accounts: self.accounts.clone(),
@@ -680,6 +698,30 @@ impl Site {
     /// The configured `SECRET_KEY` where `wp_salt()` takes it.
     fn secret_key(&self) -> Option<hyscribe_config::Secret> {
         secret_key(&self.salts)
+    }
+
+    /// The keys and salts `wp_salt()` can find neither in the configuration
+    /// nor in the loaded options: the names, never a value.
+    pub fn missing_salts(&self) -> Vec<&'static str> {
+        hyscribe_auth::missing_salts(&self.salt_constants(), |name| {
+            self.options.get(name).cloned()
+        })
+    }
+
+    /// [`missing_salts`] with `option` answering the stored options, for a
+    /// login refused for want of one: [`missing_salts_warning`]'s line the
+    /// first time, then `None`, so the reason prints once and not on every
+    /// try.
+    pub(crate) fn missing_salts_once(
+        &self,
+        option: impl Fn(&str) -> Option<Vec<u8>>,
+    ) -> Option<String> {
+        let names = hyscribe_auth::missing_salts(&self.salt_constants(), option);
+        missing_salts_warning(&names).filter(|_| {
+            !self
+                .salt_warning
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        })
     }
 
     /// The permalink options.
@@ -1465,7 +1507,11 @@ async fn page(
         let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
         let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
-            .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now));
+            .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now))
+            .or_else(|| {
+                let active = site.options.get("active_plugins").map(Vec::as_slice);
+                files::installed_plugin_file(&site, active, inner.path(), &headers, now)
+            });
         if let Some(response) = file {
             return response;
         }
@@ -2574,8 +2620,10 @@ async fn route(
     if reserved(path) {
         return Ok(Outcome::Page(Box::new(not_found(site, false))));
     }
-    if let Some(location) =
-        canonical_path(site, path, raw_query).filter(|_| quiet(query, raw_query).is_none())
+    // A sitemap ask is redirected by `redirect_canonical()`'s own sitemap
+    // block, which runs before its trailing slash.
+    if let Some(location) = canonical_path(site, path, raw_query)
+        .filter(|_| quiet(query, raw_query).is_none() && !sitemaps::asked(query))
     {
         return Ok(Outcome::Redirect(location));
     }

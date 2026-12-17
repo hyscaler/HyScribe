@@ -551,7 +551,8 @@ async fn media_edit_matches_php() {
 
 /// An edit of an image the site holds is refused where it cannot write it:
 /// without an uploads folder it is not ported, without a writer (shadow
-/// mode) it is not allowed.
+/// mode) it is not allowed, and a database that refuses the new attachment
+/// answers the error page.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -590,6 +591,16 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     shadow.writer = None;
     let shadow = Arc::new(shadow);
     assert_eq!(edit(shadow).await, StatusCode::FORBIDDEN);
+    // An attachment the database refuses to insert answers the error page.
+    run(
+        "CREATE TRIGGER hyscribe_refuse BEFORE INSERT ON wp_posts FOR EACH ROW \
+         IF NEW.post_type = 'attachment' THEN SIGNAL SQLSTATE '45000' \
+         SET MESSAGE_TEXT = 'refused'; END IF",
+    )
+    .await;
+    let status = edit(Arc::clone(&site)).await;
+    run("DROP TRIGGER hyscribe_refuse").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     emptied(uploads.path());
     reset().await;
 }

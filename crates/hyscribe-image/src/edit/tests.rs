@@ -235,6 +235,8 @@ fn an_xp_tag_beside_the_orientation_does_not_stop_the_edit() {
     // that is no number of its own: none rotates.
     let before = with_exif(&plain, &[(0x010E, 2, *b"ab\0\0"), (0x0112, 3, sideways)]);
     assert_eq!(size(&before), (45, 120));
+    let only_xp = with_exif(&plain, &[(0x9C9C, 1, xp)]);
+    assert_eq!(size(&only_xp), (60, 90));
     let none = with_exif(&plain, &[(0x0112, 3, [0, 0, 0, 0])]);
     assert_eq!(size(&none), (60, 90));
     let text = with_exif(&plain, &[(0x0112, 2, *b"6\0\0\0")]);

@@ -129,10 +129,9 @@ fn crop_of(crop: &Value) -> Crop {
         return Crop::No;
     }
     match crop.as_array() {
-        Some(positions) if positions.len() == 2 => {
-            let at =
-                |n: usize| String::from_utf8_lossy(&positions[n].1.to_php_string()).into_owned();
-            Crop::At(at(0), at(1))
+        Some([(_, x), (_, y)]) => {
+            let at = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
+            Crop::At(at(x), at(y))
         }
         Some(_) => Crop::Other(crop.clone()),
         None => Crop::centre(),
@@ -185,8 +184,7 @@ pub fn sizes_from_value(value: &Value, limit: usize) -> Vec<SubSize> {
             .ok()
             .filter(|side| *side <= MAX_SIDE)
     };
-    let mut sizes: Vec<Option<SubSize>> = Vec::new();
-    let mut names: Vec<&[u8]> = Vec::new();
+    let mut sizes: Vec<(&[u8], Option<SubSize>)> = Vec::new();
     for (key, entry) in value.as_array().unwrap_or_default() {
         let Key::String(name) = key else { continue };
         if entry.as_array().is_none() {
@@ -200,15 +198,16 @@ pub fn sizes_from_value(value: &Value, limit: usize) -> Vec<SubSize> {
                 height,
                 crop: entry.get_str("crop").map_or(Crop::No, crop_of),
             });
-        match names.iter().position(|known| known == name) {
-            Some(place) => sizes[place] = size,
-            None => {
-                names.push(name);
-                sizes.push(size);
-            }
+        match sizes.iter_mut().find(|(known, _)| known == name) {
+            Some((_, held)) => *held = size,
+            None => sizes.push((name, size)),
         }
     }
-    sizes.into_iter().flatten().take(limit).collect()
+    sizes
+        .into_iter()
+        .filter_map(|(_, size)| size)
+        .take(limit)
+        .collect()
 }
 
 /// `(int) round()` as PHP rounds, half away from zero.

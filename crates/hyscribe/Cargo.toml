@@ -27,6 +27,7 @@ hyscribe-http.workspace = true
 hyscribe-mail.workspace = true
 hyscribe-phpser.workspace = true
 hyscribe-registry.workspace = true
+hyscribe-render.workspace = true
 hyscribe-service.workspace = true
 hyscribe-storage.workspace = true
 hyscribe-write.workspace = true

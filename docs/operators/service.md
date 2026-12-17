@@ -21,6 +21,8 @@ Run them from the `hyscribe/` folder, as the user that owns it.
 | `./hyscribe plugin install <file>` | Checks a local `.hyx` extension package and its signature `<file>.minisig` against `EXTENSION_TRUSTED_KEYS` (the project key of the published ports is in [configuration.md](configuration.md)) (or `--unsigned`), keeps it in `packages/` and unpacks it into `plugins/<id>/`; activate it from the Plugins screen. Given a name, `<name>[@<version>]`, it installs from the hosted registry at `EXTENSION_REGISTRY` (see [configuration.md](configuration.md)) |
 | `./hyscribe plugin update --check \| <id>... \| --all` | Lists or installs the updates the hosted registry offers for extensions installed from it |
 | `./hyscribe plugin delete <id> [--keep-data]` | Removes `plugins/<id>/` and its kept packages; refused while the extension is active. An extension of SDK 0.7 or later first runs its `uninstall`, which may delete its settings and tables; `--keep-data` skips that |
+| `./hyscribe theme install <file>` | Checks a local `.hyx` theme package and its signature `<file>.minisig` against `EXTENSION_TRUSTED_KEYS` (or `--unsigned`), keeps it in `packages/themes/` and unpacks it into `themes/<id>/`; installing never activates, so activate it from the Themes screen. A theme is never fetched from the hosted registry and nothing is written to the database |
+| `./hyscribe theme delete <id>` | Removes `themes/<id>/` and its kept packages under `packages/themes/`; refused for the active theme and its parent (switch on the Themes screen first). Nothing of the database is written |
 | `./hyscribe version` | Version, license and source location |
 | `./hyscribe help [command]` | Help for every command |
 

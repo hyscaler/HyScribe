@@ -73,7 +73,7 @@ A built in `hyscribe update` command does not exist yet.
 
 ## Scheduled jobs
 
-In primary mode the service runs WordPress's scheduled core jobs and the events of active HyScribe extensions once a minute, taking the same `doing_cron` lock PHP WordPress takes, so the two never run them at once. Events of PHP plugins and of WordPress's update checks stay in the `cron` option for PHP WordPress. To run them from the system's cron instead, set `DISABLE_WP_CRON=true` and add a line such as:
+In primary mode the service runs WordPress's scheduled core jobs and the events of active HyScribe extensions once a minute, taking the same `doing_cron` lock PHP WordPress takes, so the two never run them at once. The weekly Site Health check is one of them: it runs HyScribe's own Status tab checks and stores their counts, so the Dashboard widget has an answer before anyone opens Site Health. Events of PHP plugins and of WordPress's update checks stay in the `cron` option for PHP WordPress. To run them from the system's cron instead, set `DISABLE_WP_CRON=true` and add a line such as:
 
 ```
 * * * * * /srv/hyscribe/hyscribe cron run

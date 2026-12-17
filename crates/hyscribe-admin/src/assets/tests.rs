@@ -490,3 +490,27 @@ fn entity_modules_join_a_script_s_module_dependencies() {
             .is_none()
     );
 }
+
+/// A chain of thousands of scripts is left out past [`MAX_DEPTH`] instead of
+/// overflowing the stack, and the one within it prints with what it needs.
+#[test]
+fn a_long_chain_of_scripts_is_bounded() {
+    let mut assets = Assets::default();
+    assets.register_script("s0", "/s0.js", &[], "");
+    for i in 1..5000 {
+        let deps = [format!("s{}", i - 1)];
+        assets.register_script(&format!("s{i}"), "/s.js", &deps, "");
+    }
+    assets.enqueue_script("s4999");
+    let printed = assets.print_head_scripts(&Oracle::default());
+    assert!(printed.is_empty());
+    let mut assets = Assets::default();
+    assets.register_script("s0", "/s0.js", &[], "");
+    for i in 1..100 {
+        let deps = [format!("s{}", i - 1)];
+        assets.register_script(&format!("s{i}"), "/s.js", &deps, "");
+    }
+    assets.enqueue_script("s99");
+    let printed = String::from_utf8(assets.print_head_scripts(&Oracle::default())).unwrap();
+    assert_eq!(printed.matches("<script").count(), 100, "{printed}");
+}

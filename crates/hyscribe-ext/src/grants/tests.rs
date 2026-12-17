@@ -388,6 +388,9 @@ fn option_prefixes_are_refused_when_short_or_overlapping_core() {
         "term_split*",
         "update_comment*",
         "plugin_paused*",
+        "foo_paused_extensions*",
+        "foo_user_roles*",
+        "x_paused_extensions_y*",
     ] {
         assert!(refuse(prefix), "{prefix}");
     }
@@ -397,6 +400,14 @@ fn option_prefixes_are_refused_when_short_or_overlapping_core() {
         grants.options = set(&["wpcf7", prefix]);
         assert_eq!(grants.check(), Ok(()), "{prefix}");
     }
+    // A read names an option: a prefix under it grants nothing.
+    let mut reads = grants();
+    reads.read_options = set(&["woocommerce_*"]);
+    let refused = reads.check().unwrap_err();
+    assert!(
+        refused.starts_with("option woocommerce_* under [options] read"),
+        "{refused}"
+    );
     // An exact name with a star inside is not a name.
     assert!(refuse("foo*bar"));
 }

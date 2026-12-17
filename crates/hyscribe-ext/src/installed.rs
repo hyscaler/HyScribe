@@ -4,7 +4,7 @@
 //! what `hyscribe plugin install` unpacks there, and what the Plugins
 //! screen lists, activates and deactivates.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
@@ -321,8 +321,15 @@ pub fn install(
                 other.manifest.id
             ));
         }
-        let (mine, theirs) = (&manifest.grants.options, &other.manifest.grants.options);
-        if let Some(name) = grants::option_clash(mine, theirs) {
+        let (mine, theirs) = (&manifest.grants, &other.manifest.grants);
+        let theirs_any: BTreeSet<String> = theirs
+            .options
+            .union(&theirs.read_options)
+            .cloned()
+            .collect();
+        let clash = grants::option_clash(&mine.options, &theirs_any)
+            .or_else(|| grants::option_clash(&mine.read_options, &theirs.options));
+        if let Some(name) = clash {
             return Err(format!(
                 "option {name} overlaps the options {} is granted",
                 other.manifest.id

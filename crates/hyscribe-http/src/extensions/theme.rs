@@ -8,6 +8,7 @@
 //! the page as it was before the tag. A block theme's page is kept too,
 //! for the extensions' `context` calls (SDK 0.6).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use hyscribe_admin::assets::{Assets, without_tags};
@@ -1334,39 +1335,56 @@ impl Theme {
 
 /// The styles `handle` brings to the queue, each with the slug of its
 /// extension, as `WP_Dependencies::all_deps()` orders them: what a style
-/// needs before it, depth first, each once; none for a handle no extension
-/// registered. A dependency no extension registered, which may be one of
-/// core's, is not served, and neither is a style that needs itself.
+/// needs before it, depth first, each once, on a stack of its own so a long
+/// chain cannot overflow the thread's. A style that needs a handle no
+/// extension registered (core's included, which are not served) stops the
+/// walk: it and what needs it are left out, but those already placed stay,
+/// as in PHP. A handle no extension registered brings none, and a style that
+/// needs itself is refused.
 fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, Asset)>, String> {
-    fn visit(
-        assets: &[(String, Asset)],
-        handle: &str,
-        (path, chain): (&mut Vec<String>, &mut Vec<(String, Asset)>),
-    ) -> Result<(), String> {
-        if chain.iter().any(|(_, asset)| asset.handle == handle) {
-            return Ok(());
-        }
-        if path.iter().any(|seen| seen == handle) {
-            return Err(format!("{handle} would need itself"));
-        }
-        let found = assets
+    let mut latest: HashMap<&str, &(String, Asset)> = HashMap::new();
+    for entry in assets {
+        latest.insert(&entry.1.handle, entry);
+    }
+    let complete = |entry: &(String, Asset)| {
+        entry
+            .1
+            .deps
             .iter()
-            .rev()
-            .find(|(_, asset)| asset.handle == handle);
-        let (slug, asset) = found.ok_or(UNSERVED.to_string())?;
-        path.push(handle.into());
-        for dep in &asset.deps {
-            visit(assets, dep, (path, chain))?;
+            .all(|dep| latest.contains_key(dep.as_str()))
+    };
+    let mut chain: Vec<(String, Asset)> = Vec::new();
+    let Some(first) = latest.get(handle).filter(|entry| complete(entry)) else {
+        return Ok(chain);
+    };
+    let mut done: HashSet<&str> = HashSet::new();
+    let mut open: HashSet<&str> = HashSet::from([handle]);
+    let mut stack = vec![(*first, 0)];
+    while let Some((entry, next)) = stack.last_mut() {
+        let entry = *entry;
+        let Some(dep) = entry.1.deps.get(*next) else {
+            let (slug, asset) = entry;
+            done.insert(&asset.handle);
+            open.remove(asset.handle.as_str());
+            chain.push((slug.clone(), asset.clone()));
+            stack.pop();
+            continue;
+        };
+        *next += 1;
+        if done.contains(dep.as_str()) {
+            continue;
         }
-        path.pop();
-        chain.push((slug.clone(), asset.clone()));
-        Ok(())
+        if open.contains(dep.as_str()) {
+            return Err(format!("{dep} would need itself"));
+        }
+        // Every dependency of a style on the stack is registered, by `complete`.
+        let needed = latest[dep.as_str()];
+        if !complete(needed) {
+            break;
+        }
+        open.insert(dep);
+        stack.push((needed, 0));
     }
-    if !assets.iter().any(|(_, asset)| asset.handle == handle) {
-        return Ok(Vec::new());
-    }
-    let mut chain = Vec::new();
-    visit(assets, handle, (&mut Vec::new(), &mut chain))?;
     Ok(chain)
 }
 

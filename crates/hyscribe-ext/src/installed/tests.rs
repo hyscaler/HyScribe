@@ -592,6 +592,44 @@ fn refuses_an_option_prefix_over_anothers_options() {
     );
 }
 
+/// An option prefix may not cover an option another extension only reads,
+/// nor a read the prefix another writes under.
+#[test]
+fn refuses_an_option_prefix_over_anothers_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let reading = MANIFEST.replace("read = [\"users_can_register\"]", "read = [\"ext_ro\"]");
+    install((&plugins, &packages), &package(&reading), Vouch::Unsigned).unwrap();
+    let other = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
+        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
+        .replace("read = [\"users_can_register\"]", "read = [\"other_ro\"]");
+    let writes = |options: &str| other.replace("options = [\"ext\", ", options);
+    let refused = install(
+        (&plugins, &packages),
+        &package(&writes("options = [\"ext_r*\", ")),
+        Vouch::Unsigned,
+    );
+    assert_eq!(
+        refused,
+        Err("option ext_r* overlaps the options hyscribe-test is granted".into())
+    );
+    // The other way: the new extension reads what an installed prefix writes.
+    install(
+        (&plugins, &packages),
+        &package(&writes("options = [\"other_*\", \"ext\", ")),
+        Vouch::Unsigned,
+    )
+    .unwrap();
+    let reads = reading.replace("ext_ro", "other_ro");
+    let refused = install((&plugins, &packages), &package(&reads), Vouch::Unsigned);
+    assert_eq!(
+        refused,
+        Err("option other_ro overlaps the options other is granted".into())
+    );
+}
+
 /// The test extension as a port renamed `id`, standing in for `file`.
 fn renamed(id: &str, file: &str) -> String {
     MANIFEST

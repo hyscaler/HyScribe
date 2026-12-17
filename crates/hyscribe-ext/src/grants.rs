@@ -309,9 +309,6 @@ const RESERVED_OPTIONS: [&str; 12] = [
     "_hyscribe",
 ];
 
-/// Names core builds as `{prefix or session}{tail}`.
-const BUILT_SUFFIXES: [&str; 2] = ["user_roles", "_paused_extensions"];
-
 /// The shortest prefix an options grant may end in `*`.
 const SHORTEST_PREFIX: usize = 4;
 
@@ -322,7 +319,9 @@ fn core_option(name: &str) -> bool {
     RESERVED_OPTIONS
         .iter()
         .any(|family| name.starts_with(family))
-        || BUILT_SUFFIXES.iter().any(|tail| name.ends_with(tail))
+        || hyscribe_sqlcheck::SECRET_TAILS
+            .iter()
+            .any(|tail| name.ends_with(tail))
         || core_names().any(|core| core == name)
 }
 
@@ -338,6 +337,9 @@ fn option_prefix_refusal(grant: &str) -> Option<String> {
     let covers = |name: &str| name.starts_with(&lower);
     let reaches = lower.len() < SHORTEST_PREFIX
         || prefix.contains('*')
+        || hyscribe_sqlcheck::SECRET_TAILS
+            .iter()
+            .any(|tail| lower.contains(tail))
         || RESERVED_OPTIONS
             .iter()
             .any(|family| covers(family) || lower.starts_with(family))
@@ -365,12 +367,12 @@ pub(crate) fn option_clash(ours: &BTreeSet<String>, theirs: &BTreeSet<String>) -
         .cloned()
 }
 
-/// The names [`secret_option`] refuses outright, and `user_roles`, whose
-/// table prefix any name may precede.
+/// The names [`secret_option`] refuses outright and the tails it refuses
+/// after any prefix.
 fn sqlcheck_secrets() -> impl Iterator<Item = &'static str> {
     hyscribe_sqlcheck::SECRET_OPTIONS
         .into_iter()
-        .chain(["user_roles"])
+        .chain(hyscribe_sqlcheck::SECRET_TAILS)
 }
 
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
@@ -526,6 +528,11 @@ impl Grants {
             .find_map(option_prefix_refusal)
         {
             return Err(prefix);
+        }
+        if let Some(option) = self.read_options.iter().find(|option| option.contains('*')) {
+            return Err(format!(
+                "option {option} under [options] read: a read names an option, a prefix is granted to write in [capabilities] options"
+            ));
         }
         let options = self.options.iter().chain(&self.read_options);
         if let Some(option) = options.clone().find(|option| !plain(option)) {

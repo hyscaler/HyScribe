@@ -23,6 +23,8 @@ $cases = array(
 	'twice'     => array( 'a=;b=a', 'b,b,a' ),
 	'missing'   => array( 'a=nobody', 'a' ),
 	'unlisted'  => array( 'a=', 'nobody' ),
+	'partial'   => array( 'c=;b=nobody;a=c,b', 'a' ),
+	'nested'    => array( 'x=;y=nobody;m=x;n=m,y;z=n', 'z' ),
 );
 foreach ( $cases as $name => list( $registered, $queue ) ) {
 	global $wp_styles;

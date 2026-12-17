@@ -1988,14 +1988,6 @@ async fn styles_with_dependencies_print_as_php_prints_them() {
                 .split(',')
                 .map(|handle| theme.enqueue(AssetKind::Style, handle))
                 .collect();
-            if name == "missing" {
-                // PHP prints nothing for a style that needs what no one
-                // registered, which may be core's: not served here.
-                assert_eq!(queued, [Err(UNSERVED.to_string())], "{name}");
-                assert_eq!(php, "");
-                cases += 1;
-                continue;
-            }
             assert!(queued.iter().all(Result::is_ok), "{name}: {queued:?}");
             let head = ThemeCall::Print("wp_head".into(), Vec::new());
             let Ok(Value::String(printed)) = theme.answer(&head) else {
@@ -2012,7 +2004,7 @@ async fn styles_with_dependencies_print_as_php_prints_them() {
             assert_eq!(theirs, links(&php), "{name}: {printed}");
             cases += 1;
         }
-        assert_eq!(cases, 10);
+        assert_eq!(cases, 12);
         // A style that needs itself, through any, is refused.
         let theme = Theme::default();
         theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
@@ -2034,6 +2026,28 @@ async fn styles_with_dependencies_print_as_php_prints_them() {
             theme.enqueue(AssetKind::Style, "c1"),
             Err("c1 would need itself".into())
         );
+        // A chain of many thousands is walked on the heap, not the stack.
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+        theme
+            .register_asset("a-plugin", &needs("l0", "nobody"))
+            .unwrap();
+        for i in 1..30_000 {
+            let style = needs(&format!("l{i}"), &format!("l{}", i - 1));
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        assert_eq!(theme.enqueue(AssetKind::Style, "l29999"), Ok(()));
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global)));
+        let mut first = needs("l0", "x");
+        first.deps.clear();
+        theme.register_asset("a-plugin", &first).unwrap();
+        for i in 1..30_000 {
+            let style = needs(&format!("l{i}"), &format!("l{}", i - 1));
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        assert_eq!(theme.enqueue(AssetKind::Style, "l29999"), Ok(()));
+        assert_eq!(theme.styles().len(), 30_000);
     })
     .await
     .unwrap();

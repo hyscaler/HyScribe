@@ -95,7 +95,9 @@ pub(crate) fn turned_size((width, height): (u32, u32), degrees: f64) -> Option<(
         let most = corners.iter().map(axis).fold(f64::NEG_INFINITY, f64::max);
         let pixels = (most + 0.5).floor() - (least - 0.5).floor() + 1.0;
         // At least 2 whatever the angle; not a number past what a size holds.
-        (pixels <= f64::from(u32::MAX)).then_some(pixels as u32)
+        (0.0..=f64::from(u32::MAX))
+            .contains(&pixels)
+            .then_some(pixels as u32)
     };
     Some((span(|c| c.0)?, span(|c| c.1)?))
 }

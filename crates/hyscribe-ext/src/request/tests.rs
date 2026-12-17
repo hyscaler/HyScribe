@@ -255,9 +255,9 @@ fn an_answer_s_bytes_are_shared_by_the_extensions() -> Result<(), Fault> {
         scripts: false,
     };
     assert_eq!(request.0.send(1, "x", &long), Ok(()));
-    assert_eq!(request.0.send(1, "x", &long[..976]), full);
+    assert_eq!(request.0.send(1, "x", &"v".repeat(976)), full);
     assert_eq!(request.0.set_cookie(1, cookie(851)), full);
-    assert_eq!(request.0.send(1, "x", &long[..975]), Ok(()));
+    assert_eq!(request.0.send(1, "x", &"v".repeat(975)), Ok(()));
     assert_eq!(request.0.nocache(1), full);
     assert_eq!(request.0.set_cookie(1, cookie(0)), full);
     let request = loaded.request(&site);

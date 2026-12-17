@@ -502,13 +502,16 @@ fn a_long_chain_of_scripts_is_bounded() {
     assets.enqueue_script("s4999");
     let printed = assets.print_head_scripts(&Oracle::default());
     assert!(printed.is_empty());
-    let mut assets = Assets::default();
-    assets.register_script("s0", "/s0.js", &[], "");
-    for i in 1..100 {
-        let deps = [format!("s{}", i - 1)];
-        assets.register_script(&format!("s{i}"), "/s.js", &deps, "");
+    // The longest chain served has MAX_DEPTH scripts; one more is left out.
+    for (length, served) in [(100, 100), (MAX_DEPTH, MAX_DEPTH), (MAX_DEPTH + 1, 0)] {
+        let mut assets = Assets::default();
+        assets.register_script("s0", "/s0.js", &[], "");
+        for i in 1..length {
+            let deps = [format!("s{}", i - 1)];
+            assets.register_script(&format!("s{i}"), "/s.js", &deps, "");
+        }
+        assets.enqueue_script(&format!("s{}", length - 1));
+        let printed = String::from_utf8(assets.print_head_scripts(&Oracle::default())).unwrap();
+        assert_eq!(printed.matches("<script").count(), served, "{length}");
     }
-    assets.enqueue_script("s99");
-    let printed = String::from_utf8(assets.print_head_scripts(&Oracle::default())).unwrap();
-    assert_eq!(printed.matches("<script").count(), 100, "{printed}");
 }

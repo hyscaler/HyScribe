@@ -23,6 +23,10 @@ impl Site for Posts {
     }
 
     fn post(&self, id: u64) -> Option<Post> {
+        // Post 404 is gone by the time its item renders.
+        if id == 404 {
+            return None;
+        }
         // Posts from 100 on are synced patterns of a paragraph.
         let pattern = id >= 100;
         Some(Post {
@@ -48,7 +52,13 @@ impl Site for Posts {
     }
 
     fn query(&self, _: &PostQuery) -> Vec<Post> {
-        vec![self.post(11).unwrap_or_default()]
+        vec![
+            self.post(11).unwrap_or_default(),
+            Post {
+                id: 404,
+                ..Post::default()
+            },
+        ]
     }
 }
 
@@ -301,6 +311,11 @@ fn a_post_template_item_has_the_post_alone() {
         );
         assert!(
             html.contains("<i>postId=11;postType=post</i><b>1</b><u>item</u>"),
+            "{html}"
+        );
+        // A post gone by the time its item renders has an ID and no type.
+        assert!(
+            html.contains("<i>postId=404</i><b>1</b><u>item</u>"),
             "{html}"
         );
         assert!(

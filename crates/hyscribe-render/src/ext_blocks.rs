@@ -200,9 +200,6 @@ impl Renderer<'_> {
     /// `apply_filters( 'render_block_context', $context, $parsed_block,
     /// $parent_block )` of a block, its parent given by name.
     fn filter_context(&mut self, context: Vec<(Key, Value)>, block: &Block) -> Vec<(Key, Value)> {
-        if !self.context_filtered() {
-            return context;
-        }
         let parent = match self.block_parents.last() {
             Some(name) => Value::Array(vec![(key("name"), text(name))]),
             None => Value::Null,
@@ -261,9 +258,7 @@ impl Renderer<'_> {
     /// `postType` and `postId` of the item's post, as the post template's
     /// filter sets them, `postType` first.
     fn with_post(&self, context: &mut Vec<(Key, Value)>) {
-        let Some(id) = self.context.post_id else {
-            return;
-        };
+        let id = self.context.post_id.unwrap_or_default();
         let post_type = self.context.site.post(id).map(|post| text(&post.post_type));
         let id = Value::Int(i64::try_from(id).unwrap_or_default());
         for (name, value) in [("postType", post_type), ("postId", Some(id))] {

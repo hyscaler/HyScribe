@@ -606,7 +606,7 @@ impl BarSite for Admin<'_> {
             .login_url(&format!("?action=logout&amp;_wpnonce={nonce}"))
     }
     fn names(&self) -> (String, String) {
-        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let text = saves::text;
         (text(&self.user.display_name), text(&self.user.login))
     }
     fn avatar(&self, size: i64) -> String {
@@ -2271,7 +2271,7 @@ fn action_request<'a>(
 }
 
 /// `admin-ajax.php`'s own actions, which a plugin's hooks never answer.
-const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview oembed-cache \
+const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview \
     autocomplete-user dashboard-widgets logged-in rest-nonce oembed-cache delete-comment delete-tag \
     delete-link delete-meta delete-post trash-post untrash-post delete-page dim-comment add-link-category \
     add-tag get-tagcloud get-comments replyto-comment edit-comment add-menu-item add-meta add-user \
@@ -2283,7 +2283,7 @@ const CORE_AJAX: &str = "fetch-list ajax-tag-search imgedit-preview oembed-cache
     save-attachment-order media-create-image-subsizes heartbeat get-revision-diffs save-user-color-scheme \
     update-widget query-themes parse-embed set-attachment-thumbnail parse-media-shortcode \
     destroy-sessions install-plugin activate-plugin update-plugin crop-image generate-password \
-    save-wporg-username delete-plugin search-plugins search-install-plugins activate-plugin \
+    save-wporg-username delete-plugin search-plugins search-install-plugins \
     update-theme delete-theme install-theme get-post-thumbnail-html get-community-events \
     edit-theme-plugin-file wp-privacy-export-personal-data wp-privacy-erase-personal-data \
     health-check-site-status-result health-check-get-sizes toggle-auto-updates send-password-reset \
@@ -2388,10 +2388,7 @@ fn ajax_answer(
                     let base = path.map_or("", |(base, _)| base);
                     return install::live_search(&admin, &asked, (&origin, base));
                 }
-                Ok(())
-                    if hyscribe_admin::actions::action("admin-ajax", &asked)
-                        == b"generate-password" =>
-                {
+                Ok(()) if action == b"generate-password" => {
                     return generated_password();
                 }
                 Ok(()) => {
@@ -2520,7 +2517,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                     mobile_hint: header("sec-ch-ua-mobile"),
                     isolated: false,
                 };
-                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                let text = saves::text;
                 let url = text(&[scheme, &here].concat());
                 let origin = text(&[scheme, host].concat());
                 if let Some(install) = site.browser_install.as_deref().filter(|_| installs) {

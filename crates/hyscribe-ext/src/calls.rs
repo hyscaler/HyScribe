@@ -1346,9 +1346,8 @@ fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
     }
 }
 
-/// `work`'s answer, the time it took counted as the call's, which ends as a
-/// timeout when that was the last of it: the epoch ticker may lag the
-/// database (on macOS it does).
+/// `work`'s answer, its time counted as the call's, which ends here when that
+/// was the last of it: the epoch ticker may lag (on macOS it does).
 fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
     let began = state.meter.wall();
     let answer = work(state);

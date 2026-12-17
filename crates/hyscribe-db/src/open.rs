@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A transaction an extension opened in a page view (ADR 0025), held
-//! between its host calls: an action that ends at its time whatever it is
-//! doing, so its locks and its connection are never kept from others longer.
+//! between its host calls and ended at its time whatever it is doing.
 
 use std::sync::Arc;
 use std::time::Duration;

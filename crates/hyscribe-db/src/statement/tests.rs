@@ -631,9 +631,7 @@ async fn the_commerce_corpus_gives_php_s_rows() {
 }
 
 /// Two orders reserving the last of a product's stock at once: the second
-/// waits for the first one's lock on the stock and then sees its
-/// reservation, so only one has it. At the writer's isolation level a read
-/// without the lock would give the stock to both.
+/// waits for the first one's lock and then sees its reservation.
 #[tokio::test]
 async fn stock_is_never_reserved_twice() {
     let _one = ONE_AT_A_TIME.lock().await;

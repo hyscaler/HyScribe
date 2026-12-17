@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The extra indexes an extension declares on WordPress's tables (the
-//! exception of ADR 0003): read here so that only names made of letters,
-//! digits and `_` ever reach the DDL the host writes for them.
+//! The indexes an extension declares on WordPress's tables (ADR 0003), read
+//! so that only letters, digits and `_` reach the DDL the host writes.
 
 use crate::{SCOPED_CORE, WHOLE_CORE};
 

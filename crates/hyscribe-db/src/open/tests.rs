@@ -100,8 +100,7 @@ async fn no_transaction_is_left_on_a_pooled_connection() {
 }
 
 /// A statement that waits for another's lock past the transaction's time is
-/// killed and everything before it undone, long before the server's own
-/// lock wait ends.
+/// killed and everything before it undone.
 #[tokio::test]
 async fn a_transaction_ends_at_its_time() {
     let _one = ONE_AT_A_TIME.lock().await;

@@ -16,8 +16,7 @@ const BUILD: Duration = Duration::from_secs(30);
 
 impl Writer {
     /// Adds `index` to its table, or drops it, on a connection of its own:
-    /// false when an index of its name is there already, or is not there to
-    /// drop, as plugins ask `SHOW INDEX` first.
+    /// false when `SHOW INDEX` finds nothing to do.
     pub async fn core_index(&self, index: &CoreIndex, add: bool) -> Result<bool, DbError> {
         self.core_index_within(index, add, BUILD).await
     }

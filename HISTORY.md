@@ -11,6 +11,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An answer for which an extension read a cookie or a request header, or set a cookie, is sent `private, no-store`, and the page cache keeps no answer with a caching header of its own or a `Vary` but the encoding (ADR 0027)
 - A password protected post and a 404 page are sent with `nocache_headers()`, as PHP sends them
 
+## 2026-12-17: Page views at once with an extension active no longer hang
+
+- A page view that loads the active extensions holds their lock while its `init` reads the database; views that arrived meanwhile waited for that lock on the runtime's worker threads, and once they held every worker, the database read they were waiting behind could never finish, so the site stopped answering. A page view now waits for the extensions off the worker threads, as their callbacks already do
+- A test serves rounds of three page views at once with the test extension active on a runtime of one worker, and fails the test run when they hang
+
 ## 2026-12-17: Theme packages install and delete from the command line
 
 - `hyscribe theme install <file>` and `hyscribe theme delete <id>` are the theme side of the plugin commands of ADR 0024: the same signature rules (`<file>.minisig` against the registry's key list or `EXTENSION_TRUSTED_KEYS`, `--unsigned` without one, the claim's id, version and SDK as the manifest's), the same staging folder and swap, the same kept packages, now under `packages/themes/` so a plugin and a theme of one id each keep their own, and the same approval and fault record across an update. Install and delete share one code path with the plugins'

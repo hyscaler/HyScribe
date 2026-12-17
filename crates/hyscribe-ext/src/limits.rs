@@ -30,7 +30,7 @@ pub const DEFAULT: Limits = Limits {
 };
 
 /// The most a manifest may ask for: a constant of the host, not a setting.
-pub const CEILING: Limits = Limits {
+pub(crate) const CEILING: Limits = Limits {
     call_ms: 500,
     request_ms: 2_000,
     memory_mib: 64,
@@ -40,7 +40,7 @@ pub const CEILING: Limits = Limits {
 
 /// Wall time bounds a budget at this many times it, so a call a busy
 /// machine keeps waiting ends too: a constant of the host, not a setting.
-pub const BACKSTOP: u32 = 10;
+pub(crate) const BACKSTOP: u32 = 10;
 
 /// A budget of `ran` with its wall time ceiling.
 pub(crate) fn bounded(ran: Duration) -> Times {

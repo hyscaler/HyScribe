@@ -2847,7 +2847,7 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let load = |slug, root: &tempfile::TempDir| {
         host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.8",
+            sdk: "0.9",
             slug,
             wasm: guest::component(),
             grants: grants(),

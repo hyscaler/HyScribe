@@ -551,8 +551,8 @@ async fn media_edit_matches_php() {
 
 /// An edit of an image the site holds is refused where it cannot write it:
 /// without an uploads folder it is not ported, without a writer (shadow
-/// mode) it is not allowed, and a database that refuses the new attachment
-/// answers the error page.
+/// mode) it is not allowed, and sizes that cannot be written answer the error
+/// page.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     let _saves = crate::admin::tests::SAVES.lock().await;
@@ -563,8 +563,8 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     let admin = &logins[0].1;
     let form = multipart(
         ("file", "image/jpeg"),
-        b"small.jpg",
-        &source("small.jpg"),
+        b"photo.jpg",
+        &source("photo.jpg"),
         &[],
     );
     let upload = request(
@@ -591,16 +591,27 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     shadow.writer = None;
     let shadow = Arc::new(shadow);
     assert_eq!(edit(shadow).await, StatusCode::FORBIDDEN);
-    // An attachment the database refuses to insert answers the error page.
-    run(
-        "CREATE TRIGGER hyscribe_refuse BEFORE INSERT ON wp_posts FOR EACH ROW \
-         IF NEW.post_type = 'attachment' THEN SIGNAL SQLSTATE '45000' \
-         SET MESSAGE_TEXT = 'refused'; END IF",
-    )
-    .await;
-    let status = edit(Arc::clone(&site)).await;
-    run("DROP TRIGGER hyscribe_refuse").await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    // Sizes that cannot be written, the folder locked once the attachment
+    // is in, answer the error page.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = uploads.path().join(hyscribe_render::date::format_unix(
+            "Y/m",
+            now(),
+            hyscribe_render::date::Zone::Utc,
+        ));
+        let locking = crate::Uploads::new(
+            uploads.path().into(),
+            2 << 20,
+            hyscribe_config::ImageLimits::default(),
+        )
+        .with_hooks(Arc::new(super::uploads::Locks(folder.clone())));
+        let locked = Arc::into_inner(site_in(sessions.path(), uploads.path()).await).unwrap();
+        let status = edit(Arc::new(locked.with_uploads(locking))).await;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
     emptied(uploads.path());
     reset().await;
 }

@@ -578,7 +578,7 @@ async fn uploads_and_forms_are_read_from_posts_only() {
 /// Hooks that lock `0`, the folder of the month, once an attachment is
 /// inserted, so its sizes cannot be written.
 #[cfg(unix)]
-struct Locks(std::path::PathBuf);
+pub(super) struct Locks(pub(super) std::path::PathBuf);
 
 #[cfg(unix)]
 impl hyscribe_image::hooks::Hooks for Locks {}

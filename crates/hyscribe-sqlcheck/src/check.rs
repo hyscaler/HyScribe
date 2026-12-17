@@ -19,14 +19,14 @@ use sqlparser::ast::{
     CharacterLength, Cte, DataType, DateTimeField, Delete, Distinct, DuplicateTreatment,
     ExactNumberInfo, Expr, FromTable, Function, FunctionArg, FunctionArgExpr,
     FunctionArgumentClause, FunctionArgumentList, FunctionArguments, GroupByExpr, Ident, InTarget,
-    Insert, Interval, Join, JoinConstraint, JoinOperator, LimitClause, ObjectName, ObjectNamePart,
-    Offset, OffsetRows, OnInsert, OrderBy, OrderByExpr, OrderByKind, OrderByOptions, OrderBySort,
-    Query, SearchModifier, Select, SelectFlavor, SelectItem, SelectItemQualifiedWildcardKind,
-    SelectModifiers, SetExpr, SetOperator, SetQuantifier, Statement, TableAlias, TableFactor,
-    TableIndexDirective, TableIndexHintForClause, TableIndexHintType, TableIndexHints,
-    TableIndexType, TableObject, TableWithJoins, TimezoneInfo, TrimWhereField, Truncate,
-    TruncateTableTarget, UnaryOperator, Update, Value, ValueWithSpan, Values,
-    WildcardAdditionalOptions, With,
+    Insert, Interval, Join, JoinConstraint, JoinOperator, LimitClause, LockClause, LockType,
+    NonBlock, ObjectName, ObjectNamePart, Offset, OffsetRows, OnInsert, OrderBy, OrderByExpr,
+    OrderByKind, OrderByOptions, OrderBySort, Query, SearchModifier, Select, SelectFlavor,
+    SelectItem, SelectItemQualifiedWildcardKind, SelectModifiers, SetExpr, SetOperator,
+    SetQuantifier, Statement, TableAlias, TableFactor, TableIndexDirective,
+    TableIndexHintForClause, TableIndexHintType, TableIndexHints, TableIndexType, TableObject,
+    TableWithJoins, TimezoneInfo, TrimWhereField, Truncate, TruncateTableTarget, UnaryOperator,
+    Update, Value, ValueWithSpan, Values, WildcardAdditionalOptions, With,
 };
 
 use crate::{Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CORE, scope};
@@ -35,7 +35,7 @@ use crate::{Kind, NETWORK_CORE, PERSONAL, Policy, Refused, SCOPED_CORE, WHOLE_CO
 pub(crate) const PARAM: char = '\u{E001}';
 
 /// Functions an extension may call, the constant ADR 0025 reviews.
-const FUNCTIONS: [&str; 68] = [
+const FUNCTIONS: [&str; 71] = [
     "IF",
     "IFNULL",
     "NULLIF",
@@ -82,6 +82,9 @@ const FUNCTIONS: [&str; 68] = [
     "MONTH",
     "DAY",
     "DAYOFMONTH",
+    "DAYOFYEAR",
+    "MAKEDATE",
+    "QUARTER",
     "HOUR",
     "MINUTE",
     "SECOND",
@@ -225,6 +228,10 @@ struct Walk<'a> {
     /// The extension's conditions a scoped table of the `FROM` list being
     /// walked takes into its derived table, by the relation's visible name.
     copies: Vec<(String, scope::Copied)>,
+    /// The locking clause of the query whose `FROM` list is being walked.
+    lock: Option<LockClause>,
+    /// Whether any query of the statement locks the rows it reads.
+    locking: bool,
 }
 
 fn not_allowed(what: &str) -> Refused {
@@ -269,15 +276,25 @@ pub(crate) fn statement(
     statement: &mut Statement,
     values: Option<&mut Vec<String>>,
 ) -> R<(Kind, String)> {
-    walked(policy, statement, values).map(|(kind, sql, _)| (kind, sql))
+    walked(policy, statement, values).map(|walked| (walked.kind, walked.sql))
 }
 
-/// [`statement`], and whether the statement names a row scoped table.
+/// A statement the walk took: its text, its placeholders marked.
+pub(crate) struct Walked {
+    pub(crate) kind: Kind,
+    pub(crate) sql: String,
+    /// Whether it names a row scoped table.
+    pub(crate) scoped: bool,
+    /// Whether it locks rows it reads.
+    pub(crate) locking: bool,
+}
+
+/// [`statement`], and what the host must know to run it.
 pub(crate) fn walked(
     policy: Policy<'_>,
     statement: &mut Statement,
     values: Option<&mut Vec<String>>,
-) -> R<(Kind, String, bool)> {
+) -> R<Walked> {
     let mut walk = Walk {
         policy,
         values,
@@ -293,6 +310,8 @@ pub(crate) fn walked(
         targets: Vec::new(),
         writing: false,
         copies: Vec::new(),
+        lock: None,
+        locking: false,
     };
     let (kind, sql) = match statement {
         Statement::Query(query) => (Kind::Select, walk.query(query)?),
@@ -325,7 +344,12 @@ pub(crate) fn walked(
         .find(|column| scope::hidden_user_column(column, logins))
     {
         Some(column) if users => Err(Refused::Secret(column.clone())),
-        _ => Ok((kind, sql, scoped)),
+        _ => Ok(Walked {
+            kind,
+            sql,
+            scoped,
+            locking: walk.locking,
+        }),
     }
 }
 
@@ -445,6 +469,36 @@ fn wildcard(options: &WildcardAdditionalOptions) -> R<()> {
         ],
         "a wildcard option",
     )
+}
+
+/// The locking clause of a query: `FOR UPDATE`, `FOR UPDATE SKIP LOCKED` or
+/// `LOCK IN SHARE MODE`, which [`crate::lex`] reads as `FOR SHARE`.
+fn locked(locks: &[LockClause]) -> R<Option<LockClause>> {
+    match locks {
+        [] => Ok(None),
+        [
+            lock @ LockClause {
+                lock_type: LockType::Update,
+                of: None,
+                nonblock: None | Some(NonBlock::SkipLocked),
+            }
+            | lock @ LockClause {
+                lock_type: LockType::Share,
+                of: None,
+                nonblock: None,
+            },
+        ] => Ok(Some(lock.clone())),
+        _ => Err(not_allowed("this locking clause")),
+    }
+}
+
+/// A clause [`locked`] took, as both engines read it.
+fn lock_text(lock: &LockClause) -> &'static str {
+    match (&lock.lock_type, &lock.nonblock) {
+        (LockType::Share, _) => " LOCK IN SHARE MODE",
+        (LockType::Update, None) => " FOR UPDATE",
+        (LockType::Update, Some(_)) => " FOR UPDATE SKIP LOCKED",
+    }
 }
 
 /// The columns `*` shows of `table` without `[database] personal`.
@@ -681,7 +735,12 @@ impl Walk<'_> {
             format_clause,
             pipe_operators,
         } = query;
-        need(locks.is_empty(), "a locking clause")?;
+        let lock = locked(locks)?;
+        let plain = with.is_none() && matches!(body.as_ref(), SetExpr::Select(_));
+        need(
+            lock.is_none() || plain,
+            "a locking clause on a UNION or a WITH",
+        )?;
         need_all(
             &[
                 fetch.is_none(),
@@ -694,6 +753,9 @@ impl Walk<'_> {
         )?;
         let scope = self.ctes.len();
         self.level += 1;
+        self.locking |= lock.is_some();
+        let clause = lock.as_ref().map(lock_text).unwrap_or_default();
+        let outer = std::mem::replace(&mut self.lock, lock);
         let mut sql = match with {
             Some(with) => self.with(with)?,
             None => String::new(),
@@ -707,7 +769,8 @@ impl Walk<'_> {
         }
         self.ctes.truncate(scope);
         self.level -= 1;
-        Ok(sql)
+        self.lock = outer;
+        Ok(sql + clause)
     }
 
     fn with(&mut self, with: &mut With) -> R {
@@ -1021,9 +1084,23 @@ impl Walk<'_> {
                 )?;
                 let ident = single(name)?;
                 let table = ident.value.clone();
+                // Unquoted, `DUAL` is no table: a `FROM` of no rows to read.
+                if ident.quote_style.is_none() && table.eq_ignore_ascii_case("DUAL") {
+                    need_all(
+                        &[alias.is_none(), index_directives.is_empty()],
+                        "DUAL's alias",
+                    )?;
+                    ident.value = "DUAL".into();
+                    return Ok("DUAL".into());
+                }
                 let cte = self.ctes.contains(&table);
                 if !cte && !self.scoping {
-                    self.grant(&table, Access::Read)?;
+                    // A lock keeps others from the rows, as a write does.
+                    let access = match self.lock {
+                        Some(_) => Access::Write,
+                        None => Access::Read,
+                    };
+                    self.grant(&table, access)?;
                 }
                 let visible = alias.as_ref().map_or(&table, |alias| &alias.name.value);
                 let target = self.level == 0 && self.targets.contains(visible);
@@ -1066,6 +1143,10 @@ impl Walk<'_> {
                 sample,
             } => {
                 need_all(&[!*lateral, sample.is_none()], "LATERAL")?;
+                need(
+                    self.lock.is_none() || !self.checking(),
+                    "a locking clause over a derived table",
+                )?;
                 let Some(alias) = alias else {
                     return Err(not_allowed("a derived table without an alias"));
                 };
@@ -1102,7 +1183,10 @@ impl Walk<'_> {
             .filter(|(name, _)| name == visible)
             .map(|(_, condition)| condition.clone())
             .collect();
-        let (mut subquery, values) = scope::derived(self.policy, scoped, writing, copied)?;
+        // An outer clause locks no row of a derived table, so the scope's has it.
+        let (mut subquery, values) =
+            scope::derived(self.policy, scoped, writing || self.lock.is_some(), copied)?;
+        subquery.locks.extend(self.lock.clone());
         self.pending.extend(values);
         self.scoping = true;
         let body = self.query(&mut subquery);
@@ -1301,9 +1385,13 @@ impl Walk<'_> {
                 global,
             } => {
                 need(!*global, "GLOBAL IN")?;
-                let left = self.expr(expr)?;
+                let left = self.row(expr)?;
                 let right = match target {
-                    InTarget::List(items) => self.list(items)?,
+                    InTarget::List(items) => {
+                        let items: R<Vec<String>> =
+                            items.iter_mut().map(|item| self.row(item)).collect();
+                        items?.join(", ")
+                    }
                     InTarget::Subquery(query) => self.query(query)?,
                     _ => return Err(not_allowed("IN of a table or array")),
                 };
@@ -1475,6 +1563,14 @@ impl Walk<'_> {
             }
             other => return refuse(other),
         })
+    }
+
+    /// A side of `IN`: an expression, or a row of them.
+    fn row(&mut self, expr: &mut Expr) -> R {
+        match expr {
+            Expr::Tuple(items) => Ok(format!("({})", self.list(items)?)),
+            other => self.expr(other),
+        }
     }
 
     fn interval(&mut self, interval: &mut Interval) -> R {
@@ -1762,7 +1858,7 @@ impl Walk<'_> {
 
     /// The rows an `INSERT` adds to the row scoped table `table`: each with
     /// its key a literal the grants cover, none with its id, which could name
-    /// another row, and none from a query.
+    /// another row. A query's rows all have the key its `SELECT` list gives.
     fn scoped_rows(
         &self,
         table: &str,
@@ -1796,9 +1892,6 @@ impl Walk<'_> {
                 .map(|assignment| &assignment.value);
             return granted(value);
         };
-        let SetExpr::Values(values) = source.body.as_ref() else {
-            return Err(not_allowed("INSERT ... SELECT into a row scoped table"));
-        };
         let names: Vec<&str> = columns
             .iter()
             .filter_map(|name| name.0.last().and_then(ObjectNamePart::as_ident))
@@ -1808,10 +1901,28 @@ impl Walk<'_> {
             set(name)?;
         }
         let at = names.iter().position(|name| name.eq_ignore_ascii_case(key));
-        for row in &values.rows {
-            granted(at.and_then(|at| row.content.get(at)))?;
+        match source.body.as_ref() {
+            SetExpr::Values(values) => values
+                .rows
+                .iter()
+                .try_for_each(|row| granted(at.and_then(|at| row.content.get(at)))),
+            SetExpr::Select(select) => {
+                // `*` would move the key from its place in the list.
+                let items: Option<Vec<&Expr>> = select
+                    .projection
+                    .iter()
+                    .map(|item| match item {
+                        SelectItem::UnnamedExpr(expr) | SelectItem::ExprWithAlias { expr, .. } => {
+                            Some(expr)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let items = items.filter(|items| items.len() == names.len());
+                granted(at.zip(items).and_then(|(at, items)| items.get(at).copied()))
+            }
+            _ => Err(not_allowed("INSERT ... UNION into a row scoped table")),
         }
-        Ok(())
     }
 
     fn insert_source(&mut self, query: &mut Query) -> R {

@@ -700,16 +700,41 @@ fn inserts_take_rows_of_granted_keys() {
         assert_eq!(run(sql, false), Err(replaced.clone()), "{sql}");
     }
     assert_eq!(
+        accepted("INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' AS k FROM wp_posts"),
+        (
+            "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`) SELECT `ID`, ? AS `k` FROM `wp_posts`".into(),
+            strings(&["_ext"]),
+        )
+    );
+    for sql in [
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_seen' FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, post_title FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT '_ext', post_title FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT *, '_ext' FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT p.*, '_ext' FROM wp_posts p",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext', 1 FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_value) SELECT ID, '_ext' FROM wp_posts",
+        "INSERT INTO wp_postmeta SELECT 1, ID, '_ext', 'x' FROM wp_posts",
+    ] {
+        assert_eq!(run(sql, false), Err(ungranted.clone()), "{sql}");
+    }
+    assert_eq!(
         run(
-            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
+            "INSERT INTO wp_postmeta (meta_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
             false
         ),
-        Err(not_allowed("INSERT ... SELECT into a row scoped table"))
+        Err(id)
+    );
+    assert_eq!(
+        run(
+            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT 1, '_ext' UNION SELECT 2, '_seen'",
+            false
+        ),
+        Err(not_allowed("INSERT ... UNION into a row scoped table"))
     );
 }
 
-/// A checked statement says whether it names a row scoped table, at any
-/// depth, so the host keeps it off an extension's own database account.
 #[test]
 fn statements_tell_whether_they_name_a_row_scoped_table() {
     let none = std::collections::BTreeSet::new();

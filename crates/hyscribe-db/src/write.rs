@@ -230,7 +230,7 @@ pub struct Write<'w> {
     posts: Cached,
     /// The post cache as each open savepoint of an extension's found it,
     /// the innermost last.
-    savepoints: Vec<Cached>,
+    pub(crate) savepoints: Vec<Cached>,
     /// What the action's statements wrote, which its commit announces.
     pub(crate) changes: Changes,
     /// Whether the action is a savepoint in the caller's transaction, whose

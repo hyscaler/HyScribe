@@ -4,12 +4,19 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 ## 2026-12-17: Extensions set cookies and send headers
 
-- SDK 0.8 gains `headers`: cookies set and cleared, request headers read in REST routes, response headers and `nocache_headers()`, each cookie and header by a name the manifest lists (`[request] set_cookies` and `script_cookies`, `[headers] read` and `send`; ADR 0022). WordPress's and HyScribe's own cookies, credentials and security headers can never be listed
+- SDK 0.9 gains `headers`: cookies set and cleared, request headers read in REST routes, response headers and `nocache_headers()`, each cookie and header by a name the manifest lists (`[request] set_cookies` and `script_cookies`, `[headers] read` and `send`; ADR 0022). WordPress's and HyScribe's own cookies, credentials and security headers can never be listed
 - `wp_headers` and `send_headers` fire on page views, feeds, random content redirects and `wp-trackback.php`, and extensions add names to the REST API's CORS headers; a header or a name goes out by the grant of the extension that set it, never another's on the same filter
 - All the extensions of a request send at most 12 KiB of cookies and headers together
 - An extension's cookie replaces only its own of that name, so two extensions with overlapping grants each send theirs, as PHP sends each `setcookie()`; a random content redirect goes out after the extensions' `template_redirect` callbacks up to priority 100, as core adds its own at 100 after them
 - An answer for which an extension read a cookie or a request header, or set a cookie, is sent `private, no-store`, and the page cache keeps no answer with a caching header of its own or a `Vary` but the encoding (ADR 0027)
 - A password protected post and a 404 page are sent with `nocache_headers()`, as PHP sends them
+
+## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
+
+- An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names
+- A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
+- The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
+- A stylesheet that needs a style no extension registered is left out, as PHP leaves it
 
 ## 2026-12-17: Page views at once with an extension active no longer hang
 

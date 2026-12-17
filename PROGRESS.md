@@ -287,6 +287,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-17: extensions' options grants take a prefix ending in `*` (refused over secrets, WordPress's or HyScribe's options, and another plugin's), an extension's style with dependencies prints after them as `wp_print_styles()` orders it, and `post_class` reaches extensions (goldens `reference/inline-styles/deps-golden.php`, `reference/post-class/golden.php`).
+
 Done 2026-12-14 (ADR 0005 amendment): `DATABASE_URL` from the environment as the `DB_*` keys' fallback, a listener on `::` that takes IPv4 too, and `hyscribe install [--if-missing]`, which creates a new site from `INSTALL_*` keys with the wizard's install and leaves an existing one alone; tested against the wizard's rows over MariaDB and MySQL.
 
 Done 2026-12-11 (WordPress 7.2): the REST API's changes in existing routes (comment reactions and `reaction_summary`, the status list, the trash and front page action links, attachments' edit root, the privacy policy page setting, revisions' meta, CORS methods) and the REST route data exported from the 7.2 oracle. The `reference/rest` lists are re-recorded on a 7.2 default install.

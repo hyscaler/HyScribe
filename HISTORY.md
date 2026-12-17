@@ -5,7 +5,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-17: Deleting an attachment's files cannot be steered out of the uploads
 
 - On Unix, deleting an attachment's files and reading a file's size opened each folder on the way from the one above it without following a link, and unlink the file from its open parent. A folder swapped for a link between the check and the delete used to lead the delete outside the uploads (the check resolved the paths, the delete resolved them again); now the open of that folder fails and the file is left
-- A link to a folder inside the uploads is no longer followed to delete a file, where PHP resolves it; a file name that is not UTF-8 is left alone. Windows keeps the path-based delete
+- A link to a folder inside the uploads is no longer followed to delete a file, where PHP resolves it, and a link as the file itself is left alone; a file name that is not UTF-8 is left alone. Windows keeps the path-based delete
 - Serving an upload opens the file the same way (no link followed at any step) and reads from the open file, so a file swapped for a link after the checks is not served. The body is no longer read whole into memory: it is streamed in chunks as the client takes them, under the same reading permits and idle cutoff as the bucket's, `Range` and `If-Range` are honoured as for a bucket, and a HEAD is answered from the file's size and time without reading it
 
 ## 2026-12-17: Theme packages install and delete from the command line

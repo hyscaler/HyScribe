@@ -505,6 +505,15 @@ impl Folder {
         meta.ok().map(|meta| meta.len())
     }
 
+    /// Deletes the file `name` unless it is a link, which is left as it is.
+    pub(crate) fn delete_unless_link(&self, name: &str) {
+        use rustix::fs::{AtFlags, FileType, statat};
+        let stat = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW);
+        if stat.is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) != FileType::Symlink) {
+            self.delete(name);
+        }
+    }
+
     /// Deletes the file `name`.
     pub(crate) fn delete(&self, name: &str) {
         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());

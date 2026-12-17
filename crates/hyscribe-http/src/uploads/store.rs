@@ -207,7 +207,7 @@ impl Store for Local {
             #[cfg(test)]
             super::tests::before_unlinking(&self.dir.join(file.parent().unwrap_or(file)));
             if let Some((parent, name)) = in_folder(&self.dir, file) {
-                parent.delete(name);
+                parent.delete_unless_link(name);
             }
         }
     }

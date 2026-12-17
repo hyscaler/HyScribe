@@ -923,7 +923,7 @@ async fn an_upload_waits_for_its_turn_within_the_time_limit() {
 
 /// An attachment's files are read and deleted only inside the uploads
 /// folder, each below its own folder, as `wp_delete_file_from_directory()`
-/// resolves them; a link is deleted, not what it points to.
+/// resolves them; a link is left, and so is what it points to.
 #[cfg(unix)]
 #[test]
 fn files_stay_inside_the_folder() {

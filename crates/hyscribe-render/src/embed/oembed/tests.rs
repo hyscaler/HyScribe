@@ -206,7 +206,7 @@ fn secrets_are_ten_letters_and_digits_and_differ() {
         let out = filter_oembed_result(&site, html.to_vec(), b"u").unwrap();
         let text = String::from_utf8(out).unwrap();
         let at = text.find("data-secret=\"").unwrap() + 13;
-        text[at..at + 10].to_string()
+        text.get(at..at + 10).unwrap().to_string()
     };
     let secrets: Vec<String> = (0..20).map(|_| secret_of()).collect();
     assert!(

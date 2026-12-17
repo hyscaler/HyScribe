@@ -191,6 +191,12 @@ async fn an_extension_s_option_writes_are_sanitized() {
         live.update_option("home", array, None)
     });
     assert!(array.await.is_err());
+    let array = asked(&live, |live| {
+        let array = Value::Array(vec![(Key::Int(0), text("http://x"))]);
+        live.add_option("ext_array", array.clone(), None)
+            .and_then(|_| live.add_option("home", array, None))
+    });
+    assert!(array.await.is_err());
     // An option of the extension's own is stored as given.
     assert!(update("ext_own", " -5 ").await);
     assert_eq!(read("ext_own").await, b" -5 ");

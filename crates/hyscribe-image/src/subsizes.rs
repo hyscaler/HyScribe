@@ -93,32 +93,25 @@ pub fn registered_image_subsizes(
     let core = ["thumbnail", "medium", "medium_large", "large"].map(from_options);
     let wider = [side("1536x1536", 1536), side("2048x2048", 2048)];
     let known: Vec<SubSize> = core.into_iter().chain(wider).collect();
+    let from_added = |added: &AddedSize| SubSize {
+        name: added.name.clone(),
+        width: added.width,
+        height: added.height,
+        crop: crop_of(&added.crop),
+    };
     let extra = added
         .iter()
         .filter(|size| known.iter().all(|core| core.name != size.name))
-        .map(|size| (size.name.clone(), size));
-    let mut names: Vec<(String, Option<&AddedSize>)> = known
-        .iter()
-        .map(|size| {
-            (
-                size.name.clone(),
-                added.iter().find(|a| a.name == size.name),
-            )
-        })
-        .collect();
-    names.extend(extra.map(|(name, size)| (name, Some(size))));
-    let sizes = names.into_iter().filter_map(|(name, added)| {
-        let size = match added {
-            Some(added) => SubSize {
-                name,
-                width: added.width,
-                height: added.height,
-                crop: crop_of(&added.crop),
-            },
-            None => known.iter().find(|size| size.name == name)?.clone(),
-        };
-        (size.width != 0 || size.height != 0).then_some(size)
+        .map(from_added);
+    let replaced = known.iter().map(|core| {
+        added
+            .iter()
+            .find(|size| size.name == core.name)
+            .map_or_else(|| core.clone(), from_added)
     });
+    let sizes = replaced
+        .chain(extra)
+        .filter(|size| size.width != 0 || size.height != 0);
     sizes.collect()
 }
 

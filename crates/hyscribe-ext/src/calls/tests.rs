@@ -538,6 +538,12 @@ fn image_sizes_are_granted_and_bounded() {
     let size = |name: &str, side: u32| (name.to_string(), side, side, crop());
     let denied = add_image_size(state, size("other", 1));
     assert!(matches!(denied, Err(SdkError::Denied(_))), "{denied:?}");
+    let bad = (crate::value::Kind::Json, 0, 0.0, "{".to_string());
+    let undecoded = add_image_size(state, ("ok".into(), 1, 1, bad));
+    assert!(
+        matches!(undecoded, Err(SdkError::Invalid(_))),
+        "{undecoded:?}"
+    );
     let huge = add_image_size(state, size("huge", 4097));
     assert_eq!(
         huge,

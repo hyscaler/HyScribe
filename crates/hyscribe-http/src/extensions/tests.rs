@@ -1854,7 +1854,9 @@ async fn an_action_s_uploads_are_its_site_s() {
     );
     assert_eq!(
         attached("a.mp4").await,
-        Err(failed(std::io::Error::other("no metadata was made")))
+        Err(failed(crate::uploads::Refused::Failed(
+            "no metadata was made".into()
+        )))
     );
     assert!(attached("gone.png").await.is_err());
     // An action of no uploads folder, and calls outside an action, place nothing.

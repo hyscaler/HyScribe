@@ -745,3 +745,73 @@ fn numeric_slugs_read_as_dates_where_the_structure_says() {
         "/%year%/%postname%/"
     ));
 }
+
+/// An extension's links by its structure, its query var or its plain form,
+/// as the permalink structure and what the type or taxonomy registers say.
+#[test]
+fn an_extension_s_links_follow_the_structure_and_the_registration() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |structure, feeds| Shop {
+        readable: true,
+        structure,
+        types: vec![PostType::registered(
+            "ext_item",
+            &json(&format!(
+                r#"{{"public":true,"has_archive":true,"query_var":"item","rewrite":{{"slug":"items","feeds":{feeds}}}}}"#
+            )),
+        )],
+        taxonomies: vec![Taxonomy::registered(
+            "ext_group",
+            &["ext_item".to_string()],
+            &json(r#"{"public":true,"query_var":"grp","rewrite":{"slug":"groups"}}"#),
+        )],
+    };
+    let published = post(5, "ext_item", "publish", "one", "");
+    let red = term(1, "red", 0);
+    let pretty = site("/%postname%/", true);
+    let plain = site("", true);
+    let url = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    assert_eq!(
+        url(permalink(&pretty, &published)),
+        format!("{HOME}/items/one/")
+    );
+    assert_eq!(
+        url(permalink(&plain, &published)),
+        format!("{HOME}/?item=one")
+    );
+    assert_eq!(
+        url(term_link(&pretty, "ext_group", &red)),
+        format!("{HOME}/groups/red/")
+    );
+    assert_eq!(
+        url(term_link(&plain, "ext_group", &red)),
+        format!("{HOME}/?grp=red")
+    );
+    assert_eq!(
+        url(post_type_archive_link(&pretty, "ext_item").unwrap()),
+        format!("{HOME}/items/")
+    );
+    assert_eq!(
+        url(post_type_archive_link(&plain, "ext_item").unwrap()),
+        format!("{HOME}/?post_type=ext_item")
+    );
+    let feed = |site: &Shop| url(post_type_archive_feed_link(site, "ext_item", "rss2").unwrap());
+    assert_eq!(feed(&pretty), format!("{HOME}/items/feed/"));
+    assert_eq!(
+        feed(&plain),
+        format!("{HOME}/?post_type=ext_item&feed=rss2")
+    );
+    assert_eq!(
+        feed(&site("/%postname%/", false)),
+        format!("{HOME}/?post_type=ext_item&feed=rss2")
+    );
+    // A core taxonomy's feed link is core's, beside the extension's.
+    assert_eq!(
+        url(term_feed_link(&plain, "genre", &red, "rss2")),
+        format!("{HOME}/?feed=rss2&amp;genre=red")
+    );
+    assert_eq!(
+        url(term_feed_link(&plain, "ext_group", &red, "rss2")),
+        format!("{HOME}/?feed=rss2&amp;grp=red")
+    );
+}

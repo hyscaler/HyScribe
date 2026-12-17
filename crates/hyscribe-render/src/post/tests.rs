@@ -428,3 +428,46 @@ fn a_password_given_changes_the_class() {
     assert!(class("x", false).contains("post-password-protected"));
     assert!(!class("", false).contains("post-password"));
 }
+
+/// A paged post type archive is `post-type-paged-N`, and the class of its
+/// kind, `post-type-archive`, is its own.
+#[test]
+fn a_paged_post_type_archive_has_its_class() {
+    use crate::site::PostTypeObject;
+    struct Bare;
+    impl Site for Bare {
+        fn option(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn home_url(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn post(&self, _: u64) -> Option<Post> {
+            None
+        }
+        fn post_terms(&self, _: u64, _: &str) -> Vec<Term> {
+            Vec::new()
+        }
+        fn post_meta(&self, _: u64, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn query(&self, _: &PostQuery) -> Vec<Post> {
+            Vec::new()
+        }
+    }
+    let request = Request {
+        archive: Some(Archive::PostType(
+            "ext_item".into(),
+            PostTypeObject {
+                label: "Items".into(),
+                has_archive: b"items".to_vec(),
+                hierarchical: false,
+                public: true,
+            },
+        )),
+        paged: 2,
+        ..Request::default()
+    };
+    let class = String::from_utf8(body_class(&Bare, &request, ("t", "t"))).unwrap();
+    assert!(class.contains(" paged-2 post-type-paged-2 "), "{class}");
+}

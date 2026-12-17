@@ -386,8 +386,11 @@ impl Head<'_> {
             // no search feed either.
             term.as_ref()
                 .map(|term| self.term_feed_link(&name, *taxonomy, term))
-        } else if let Some(Archive::PostType(kind, label)) = &self.request.archive {
-            let title = format!("{name} &raquo; {} Feed", String::from_utf8_lossy(label));
+        } else if let Some(Archive::PostType(kind, object)) = &self.request.archive {
+            let title = format!(
+                "{name} &raquo; {} Feed",
+                String::from_utf8_lossy(&object.label)
+            );
             permalinks::post_type_archive_feed_link(self.site, kind, "rss2")
                 .map(|href| (title, href))
         } else if let Some(Archive::Custom(taxonomy, singular, term)) = &self.request.archive {

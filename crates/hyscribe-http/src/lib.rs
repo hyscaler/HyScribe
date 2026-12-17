@@ -3463,8 +3463,8 @@ async fn list(
             user.as_ref()
                 .map_or_else(String::new, |user| esc_html(&user.display_name)),
         )
-    } else if let Some(Archive::PostType(_, label)) = &term_archive {
-        Some(term_title(label))
+    } else if let Some(Archive::PostType(_, object)) = &term_archive {
+        Some(term_title(&object.label))
     } else if let Some(Archive::Custom(_, _, term)) = &term_archive {
         Some(term_title(&term.name))
     } else if term_archive.is_some() {

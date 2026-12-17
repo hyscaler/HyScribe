@@ -442,6 +442,16 @@ impl Taxonomy {
     }
 }
 
+/// What the post type object of an extension's type answers on its
+/// archive: `labels->name`, `has_archive`, `hierarchical` and `public`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostTypeObject {
+    pub label: Vec<u8>,
+    pub has_archive: Vec<u8>,
+    pub hierarchical: bool,
+    pub public: bool,
+}
+
 /// The archives the default install has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Archive {
@@ -460,8 +470,8 @@ pub enum Archive {
     /// `(int) get_query_var( 'author' )` gives, and that user, if any.
     Author(i64, Option<User>),
     /// An extension's post type's (`is_post_type_archive()`): its name and
-    /// `labels->name`.
-    PostType(String, Vec<u8>),
+    /// its object.
+    PostType(String, PostTypeObject),
     /// A term of an extension's taxonomy (`is_tax()`): the taxonomy, its
     /// `labels->singular_name`, and the term.
     Custom(String, Vec<u8>, Term),

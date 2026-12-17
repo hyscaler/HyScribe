@@ -123,6 +123,63 @@ fn truthy(args: &[(Key, Value)], key: &str, default: bool) -> bool {
 /// A `query_var` as `set_props()` makes it of `given`: `true` is `name`,
 /// text is sanitized, `false` none.
 fn query_var(given: Option<&Value>, name: &str) -> Option<String> {
+    let var = taken_var(given, name)?;
+    // `WP::add_query_var()` leaves core's own variables to core.
+    (!CORE_QUERY_VARS.contains(&var.as_str())).then_some(var)
+}
+
+/// The variables `WP::$public_query_vars` starts with.
+const CORE_QUERY_VARS: &[&str] = &[
+    "m",
+    "p",
+    "posts",
+    "w",
+    "cat",
+    "withcomments",
+    "withoutcomments",
+    "s",
+    "search",
+    "exact",
+    "sentence",
+    "calendar",
+    "page",
+    "paged",
+    "more",
+    "tb",
+    "pb",
+    "author",
+    "order",
+    "orderby",
+    "year",
+    "monthnum",
+    "day",
+    "hour",
+    "minute",
+    "second",
+    "name",
+    "category_name",
+    "tag",
+    "feed",
+    "author_name",
+    "pagename",
+    "page_id",
+    "error",
+    "attachment",
+    "attachment_id",
+    "subpost",
+    "subpost_id",
+    "preview",
+    "robots",
+    "favicon",
+    "taxonomy",
+    "term",
+    "cpage",
+    "post_type",
+    "embed",
+];
+
+/// The variable `given` asks for before core's own are left out.
+fn taken_var(given: Option<&Value>, name: &str) -> Option<String> {
     match given {
         Some(Value::Bool(false)) => None,
         None | Some(Value::Bool(true)) => Some(name.to_string()),

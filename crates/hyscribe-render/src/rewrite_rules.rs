@@ -892,6 +892,28 @@ mod tests {
         assert!(made.iter().all(|(_, q)| !q.contains("ext_off")));
     }
 
+    /// A query var core owns is left to core, one of its own kept.
+    #[test]
+    fn a_core_query_var_is_not_an_extension_s() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let object = ["ext_item".to_string()];
+        for var in [
+            "name", "pagename", "p", "page_id", "cat", "tag", "feed", "paged", "s",
+        ] {
+            let args = json(&format!(r#"{{"public":true,"query_var":"{var}"}}"#));
+            assert_eq!(
+                PostType::registered("ext_item", &args).query_var,
+                None,
+                "{var}"
+            );
+            let taxonomy = Taxonomy::registered("ext_group", &object, &args);
+            assert_eq!(taxonomy.query_var, None, "{var}");
+        }
+        let args = json(r#"{"public":true,"query_var":"item"}"#);
+        let kept = PostType::registered("ext_item", &args).query_var;
+        assert_eq!(kept.as_deref(), Some("item"));
+    }
+
     /// An archive's feed and page rules follow its `feeds` and `pages`.
     #[test]
     fn an_archive_without_feeds_or_pages_has_the_one_rule() {

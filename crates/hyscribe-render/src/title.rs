@@ -50,7 +50,7 @@ pub fn archive_title(
                 .map_or_else(Vec::new, |user| ent2ncr(&user.display_name)),
         ),
         // post_type_archive_title() of the type's `labels->name`.
-        Archive::PostType(_, label) => (b"Archives:", label.clone()),
+        Archive::PostType(_, object) => (b"Archives:", object.label.clone()),
         Archive::Custom(_, singular, term) => {
             let prefix = [&singular[..], b":"].concat();
             let title = name(&Some(term.clone()));

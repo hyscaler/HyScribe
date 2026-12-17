@@ -11,7 +11,7 @@ use hyscribe_model::{PostQuery, TermFilter};
 use hyscribe_phpser::{Value, decode, wp_basename};
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 use hyscribe_render::rewrite_rules::{page_by_path_of, page_path};
-use hyscribe_render::site::Archive;
+use hyscribe_render::site::{Archive, PostTypeObject};
 use hyscribe_render::types::{PostType, Taxonomy};
 
 use crate::query::{Resolved, absint, with_children};
@@ -77,7 +77,7 @@ fn asked<'a>(site: &'a Site, query: &HashMap<String, String>) -> Option<Asked<'a
         if let Some(name) = value("name") {
             return Some(Asked::Post(kind, Lookup::Name(name.clone())));
         }
-        return kind.archive.is_some().then_some(Asked::Archive(kind));
+        return Some(Asked::Archive(kind));
     }
     for taxonomy in &rewriter.taxonomies {
         if let Some(slug) = taxonomy.query_var.as_deref().and_then(value) {
@@ -117,7 +117,17 @@ pub(crate) async fn outcome(
             single(site, (kind, lookup), asked, (viewer, current), feed).await?
         }
         Asked::Archive(kind) => {
-            let archive = Archive::PostType(kind.name.clone(), kind.label.clone());
+            // Without `has_archive` the type's posts are listed, as the
+            // blog is, not as an archive.
+            let archive = kind.archive.as_ref().map(|slug| {
+                let object = PostTypeObject {
+                    label: kind.label.clone(),
+                    has_archive: slug.clone().into_bytes(),
+                    hierarchical: kind.hierarchical,
+                    public: kind.public,
+                };
+                Archive::PostType(kind.name.clone(), object)
+            });
             let listing = (vec![kind.name.clone()], Vec::new(), archive);
             archive_of(site, query, viewer, listing, feed).await?
         }
@@ -295,7 +305,7 @@ async fn term_archive(
     };
     let types = taxonomy.object_types.iter().filter(|name| searched(name));
     let archive = Archive::Custom(taxonomy.name.clone(), taxonomy.singular.clone(), term);
-    let listing = (types.cloned().collect(), filters, archive);
+    let listing = (types.cloned().collect(), filters, Some(archive));
     archive_of(site, query, viewer, listing, feed).await
 }
 
@@ -305,7 +315,7 @@ async fn archive_of(
     site: &Arc<Site>,
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
-    (post_types, filters, archive): (Vec<String>, Vec<TermFilter>, Archive),
+    (post_types, filters, archive): (Vec<String>, Vec<TermFilter>, Option<Archive>),
     feed: bool,
 ) -> Result<Served, DbError> {
     let listed = PostQuery {
@@ -313,7 +323,7 @@ async fn archive_of(
         ..post_query(site, query, feed, filters, true)
     };
     let resolved = Resolved {
-        archive: Some(archive),
+        archive,
         ..Resolved::default()
     };
     let main = (viewer::listing(listed, viewer), resolved);

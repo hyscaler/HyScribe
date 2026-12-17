@@ -9,6 +9,7 @@ use hyscribe_model::{Post, PostQuery, Term};
 use hyscribe_phpser::{Key, parse_str};
 
 use super::*;
+use crate::site::PostTypeObject;
 
 /// Options, the template of post 2 and an edit link for every post.
 #[derive(Default)]
@@ -831,7 +832,12 @@ fn an_extension_s_archives_answer_their_tags() {
     let custom = archive(Archive::Custom("ext_cat".into(), b"Cat".to_vec(), term));
     let kind = archive(Archive::PostType(
         "ext_product".into(),
-        b"Products".to_vec(),
+        PostTypeObject {
+            label: b"Products".to_vec(),
+            has_archive: b"shop".to_vec(),
+            hierarchical: false,
+            public: true,
+        },
     ));
     let format = archive(Archive::Term(Taxonomy::Format, None));
     let is =
@@ -844,7 +850,7 @@ fn an_extension_s_archives_answer_their_tags() {
         Err(Unserved)
     );
     assert_eq!(is(&format, "is_tax", &[]), Ok(true));
-    assert_eq!(is(&format, "is_tax", &[text("post_format")]), Err(Unserved));
+    assert_eq!(is(&format, "is_tax", &[text("post_format")]), Ok(false));
     assert_eq!(is(&kind, "is_tax", &[]), Ok(false));
     assert_eq!(is(&kind, "is_post_type_archive", &[]), Ok(true));
     assert_eq!(
@@ -863,7 +869,23 @@ fn an_extension_s_archives_answer_their_tags() {
             value,
         )]))
     };
-    assert_eq!(queried(&kind), named("name", text("ext_product")));
+    let object = queried(&kind).unwrap();
+    let Value::Array(fields) = &object else {
+        panic!("{object:?}")
+    };
+    let field = |key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| *k == Key::String(key.as_bytes().to_vec()))
+    };
+    assert_eq!(field("name").map(|f| &f.1), Some(&text("ext_product")));
+    assert_eq!(field("label").map(|f| &f.1), Some(&text("Products")));
+    assert_eq!(field("has_archive").map(|f| &f.1), Some(&text("shop")));
+    assert_eq!(
+        field("hierarchical").map(|f| &f.1),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(field("public").map(|f| &f.1), Some(&Value::Bool(true)));
     let fields = queried(&custom).unwrap();
     assert!(matches!(&fields, Value::Array(f) if f.len() == 2));
 }

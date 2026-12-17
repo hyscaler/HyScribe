@@ -164,14 +164,14 @@ impl Classic {
             "is_archive" => request.archive.is_some(),
             "is_category" => term(Taxonomy::Category),
             "is_tag" => term(Taxonomy::Tag),
-            // A term named is not ported.
-            "is_tax" if args.get(1).is_some_and(|term| !term.is_empty()) => return Err(Unserved),
+            // A term named of an extension's taxonomy is not ported; a post
+            // format archive answers only to no arguments.
             "is_tax" => match &request.archive {
-                Some(Archive::Custom(taxonomy, ..)) => named(args.first(), taxonomy.as_bytes()),
-                Some(Archive::Term(Taxonomy::Format, _)) if args.iter().all(Value::is_empty) => {
-                    true
+                Some(Archive::Custom(..)) if args.get(1).is_some_and(|term| !term.is_empty()) => {
+                    return Err(Unserved);
                 }
-                Some(Archive::Term(Taxonomy::Format, _)) => return Err(Unserved),
+                Some(Archive::Custom(taxonomy, ..)) => named(args.first(), taxonomy.as_bytes()),
+                Some(Archive::Term(Taxonomy::Format, _)) => args.iter().all(Value::is_empty),
                 _ => false,
             },
             "is_post_type_archive" => match &request.archive {
@@ -369,9 +369,13 @@ fn queried_object(request: &Request) -> Result<Value, Unserved> {
             field("taxonomy", Value::String(taxonomy.clone().into_bytes())),
         ],
         // The post type object, by its name.
-        (Some(Archive::PostType(kind, _)), _) => {
-            vec![field("name", Value::String(kind.clone().into_bytes()))]
-        }
+        (Some(Archive::PostType(kind, object)), _) => vec![
+            field("name", Value::String(kind.clone().into_bytes())),
+            field("label", Value::String(object.label.clone())),
+            field("has_archive", Value::String(object.has_archive.clone())),
+            field("hierarchical", Value::Bool(object.hierarchical)),
+            field("public", Value::Bool(object.public)),
+        ],
         (Some(Archive::Author(_, Some(user))), _) => vec![field("ID", id(user.id))],
         _ => return Ok(Value::Null),
     };

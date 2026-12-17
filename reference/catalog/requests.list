@@ -108,3 +108,12 @@ pretty	/ext-product/blue-shirt/feed/atom/
 plain	/?ext_product=nothing-here&feed=rss2
 plain	/?post_type=ext_product&name=nothing-here&feed=rss2
 pretty	/ext-product/nothing-here/feed/
+plain	/?post_type=ext_doc
+plain	/?post_type=ext_doc&paged=2
+plain	/?post_type=ext_doc&feed=rss2
+pretty	/?post_type=ext_doc
+pretty	/?post_type=ext_doc&paged=2
+pretty	/?post_type=ext_doc&feed=rss2
+front	/?post_type=ext_doc
+front	/?post_type=ext_doc&paged=2
+front	/?post_type=ext_doc&feed=rss2

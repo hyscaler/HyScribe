@@ -726,8 +726,8 @@ pub fn post_type_archive_link(site: &dyn Site, name: &str) -> Option<Vec<u8>> {
 
 /// `get_post_type_archive_feed_link( $post_type, $feed )`.
 pub fn post_type_archive_feed_link(site: &dyn Site, name: &str, feed: &str) -> Option<Vec<u8>> {
-    let link = String::from_utf8_lossy(&post_type_archive_link(site, name)?).into_owned();
     let kind = registered_type(site, name)?;
+    let link = String::from_utf8_lossy(&post_type_archive_link(site, name)?).into_owned();
     let pretty = Permalinks::of(site).pretty() && kind.rewrite.is_some() && kind.archive_feeds;
     let link = if pretty {
         let named = if feed == "rss2" {

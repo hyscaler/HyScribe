@@ -604,6 +604,7 @@ struct Shop {
     structure: &'static str,
     types: Vec<PostType>,
     taxonomies: Vec<Taxonomy>,
+    readable: bool,
 }
 
 impl Site for Shop {
@@ -631,6 +632,10 @@ impl Site for Shop {
         Vec::new()
     }
 
+    fn can_read_post(&self, _: u64) -> bool {
+        self.readable
+    }
+
     fn post_types(&self) -> &[PostType] {
         &self.types
     }
@@ -646,6 +651,7 @@ impl Site for Shop {
 fn an_extension_s_links_without_a_query_var_or_with_a_named_feed() {
     let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
     let site = |structure| Shop {
+        readable: false,
         structure,
         types: vec![PostType::registered(
             "ext_item",
@@ -673,6 +679,38 @@ fn an_extension_s_links_without_a_query_var_or_with_a_named_feed() {
             .unwrap(),
         format!("{HOME}/items/feed/")
     );
+}
+
+/// A private post of an extension's type has its link for a user who may
+/// read it, and the plain one for the rest; a type with no archive, or none
+/// registered, has no archive link or feed.
+#[test]
+fn an_extension_s_private_posts_and_archives_without_links() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |readable| Shop {
+        readable,
+        structure: "/%postname%/",
+        types: vec![PostType::registered(
+            "ext_item",
+            &json(r#"{"public":true,"rewrite":{"slug":"items"}}"#),
+        )],
+        taxonomies: Vec::new(),
+    };
+    let private = post(5, "ext_item", "private", "mine", "");
+    let link = |site: &Shop| String::from_utf8(permalink(site, &private)).unwrap();
+    assert_eq!(link(&site(true)), format!("{HOME}/items/mine/"));
+    assert_eq!(
+        link(&site(false)),
+        format!("{HOME}/?post_type=ext_item&p=5")
+    );
+    let pretty = site(true);
+    assert_eq!(post_type_archive_link(&pretty, "ext_item"), None);
+    assert_eq!(post_type_archive_link(&pretty, "other"), None);
+    assert_eq!(
+        post_type_archive_feed_link(&pretty, "ext_item", "rss2"),
+        None
+    );
+    assert_eq!(post_type_archive_feed_link(&pretty, "other", "rss2"), None);
 }
 
 #[test]

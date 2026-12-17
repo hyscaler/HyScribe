@@ -99,29 +99,49 @@ pub(crate) async fn outcome(
     site: &Arc<Site>,
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
     viewer: Option<&Arc<viewer::Viewer>>,
-    (format, redirect): (Option<feed::Format>, Option<String>),
+    (format, mut redirect): (Option<feed::Format>, Option<String>),
     current: &str,
 ) -> Result<Option<Outcome>, DbError> {
     let Some(asked) = asked(site, query) else {
         return Ok(None);
     };
-    let outcome = match asked {
+    let feed = format.is_some();
+    let served = match asked {
         Asked::Post(kind, lookup) => {
+            // Asked by ID, `feed=rss` goes to `feed=rss2` first among the
+            // other arguments, without the type.
+            if let (Lookup::Id(_), Some(_)) = (&lookup, &redirect) {
+                redirect = Some(rss2_by_id(current, raw_query));
+            }
             let asked = (query, raw_query);
-            let feeds = (format, redirect);
-            single(site, (kind, lookup), asked, (viewer, current), feeds).await?
+            single(site, (kind, lookup), asked, (viewer, current), feed).await?
         }
         Asked::Archive(kind) => {
             let archive = Archive::PostType(kind.name.clone(), kind.label.clone());
             let listing = (vec![kind.name.clone()], Vec::new(), archive);
-            archive_of(site, query, viewer, listing, (format, redirect)).await?
+            archive_of(site, query, viewer, listing, feed).await?
         }
         Asked::Term(taxonomy, slug, by_var) => {
             let term = (taxonomy, &slug[..], by_var);
-            term_archive(site, term, query, viewer, (format, redirect)).await?
+            term_archive(site, term, query, viewer, feed).await?
         }
     };
-    Ok(Some(outcome))
+    Ok(Some(match (served, format) {
+        (Served::Feed(page, comments, missing), Some(format)) => {
+            let page = std::future::ready(Ok(page));
+            feed::outcome(site, page, comments, format, redirect, missing).await?
+        }
+        (Served::Feed(page, ..), None) => Outcome::Page(Box::new(page)),
+        (Served::Done(outcome), _) => outcome,
+    }))
+}
+
+/// What a request for a type's page has made: an answer, or a page that
+/// is its feed when one was asked for, with the comments it lists and
+/// whether it is a 404's.
+enum Served {
+    Done(Outcome),
+    Feed(Page, Option<feed::CommentsOf>, bool),
 }
 
 /// The request's address with `feed=rss2` ahead of its other arguments but
@@ -142,15 +162,9 @@ async fn single(
     (kind, lookup): (&PostType, Lookup),
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
     (viewer, current): (Option<&Arc<viewer::Viewer>>, &str),
-    (format, redirect): (Option<feed::Format>, Option<String>),
-) -> Result<Outcome, DbError> {
+    feed: bool,
+) -> Result<Served, DbError> {
     let guessed = lookup.guessed();
-    // Asked by ID, `feed=rss` goes to `feed=rss2` first among the other
-    // arguments, without the type.
-    let redirect = match (&lookup, redirect) {
-        (Lookup::Id(_), Some(_)) => Some(rss2_by_id(current, raw_query)),
-        (_, redirect) => redirect,
-    };
     let (names, include) = match lookup {
         Lookup::Path(path) => (Vec::new(), Some(vec![by_path(site, kind, &path).await?])),
         Lookup::Name(name) => {
@@ -175,57 +189,52 @@ async fn single(
         None => None,
     };
     let Some((post, preview)) = found else {
-        return Ok(match format {
-            Some(format) => {
-                let page = std::future::ready(Ok(missing_single(site)));
-                let comments = Some(feed::CommentsOf::Post(0, true));
-                feed::outcome(site, page, comments, format, redirect, false).await?
-            }
-            None => match guess(site, kind, &guessed, raw_query).await? {
+        if feed {
+            let comments = Some(feed::CommentsOf::Post(0, true));
+            return Ok(Served::Feed(missing_single(site), comments, false));
+        }
+        return Ok(Served::Done(
+            match guess(site, kind, &guessed, raw_query).await {
                 // Where the request already is, there is nowhere to go.
                 Some(location) if location != current => Outcome::Redirect(location),
                 _ => Outcome::Page(Box::new(not_found(site, false))),
             },
-        });
+        ));
     };
     let id = post.id;
     let mut page = single_page(site, post, Paging::of(query));
     page.request.preview = preview;
-    Ok(match format {
-        Some(format) => {
-            let comments = Some(feed::CommentsOf::Post(id, true));
-            let page = std::future::ready(Ok(page));
-            feed::outcome(site, page, comments, format, redirect, false).await?
-        }
-        None => Outcome::Page(Box::new(page)),
-    })
+    Ok(Served::Feed(
+        page,
+        Some(feed::CommentsOf::Post(id, true)),
+        false,
+    ))
 }
 
 /// `redirect_guess_404_permalink()` of a miss: the first published post of
 /// the type whose name starts with `name`, and where it is, the request's
-/// arguments kept as `redirect_canonical()` keeps them.
+/// arguments kept as `redirect_canonical()` keeps them. A read that fails
+/// finds none, as `$wpdb` answers a failed query with nothing.
 async fn guess(
     site: &Arc<Site>,
     kind: &PostType,
     name: &[u8],
     raw_query: Option<&str>,
-) -> Result<Option<String>, DbError> {
+) -> Option<String> {
     if name.is_empty() {
-        return Ok(None);
+        return None;
     }
     let name = String::from_utf8_lossy(name);
     let found = site
         .db
         .guess_post(&name, &[&kind.name], (None, None, None))
-        .await?;
-    let Some(post) = found else {
-        return Ok(None);
-    };
+        .await;
+    let post = found.ok().flatten()?;
     let link = site.permalink(&post).await;
     // `page` and `feed` go first, as `redirect_canonical()` drops them.
     let mut drop = vec!["page", "feed"];
     drop.extend(singular_args_but(id_var(&post)));
-    Ok(Some(tack(&link, raw_query, &drop)))
+    Some(tack(&link, raw_query, &drop))
 }
 
 /// `get_page_by_path( $path, OBJECT, $kind )`: the id of the post of a
@@ -244,8 +253,8 @@ async fn term_archive(
     (taxonomy, slug, by_var): (&Taxonomy, &[u8], bool),
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
-    (format, redirect): (Option<feed::Format>, Option<String>),
-) -> Result<Outcome, DbError> {
+    feed: bool,
+) -> Result<Served, DbError> {
     // `parse_tax_query()` takes the path a query var holds by its last slug
     // where the rewrite is hierarchical, whatever the taxonomy is.
     let slug = if by_var && taxonomy.rewrite_hierarchical {
@@ -256,7 +265,7 @@ async fn term_archive(
     let lookup = [(taxonomy.name.clone(), sanitize_title(&slug))];
     let found = site.db.find_terms(&lookup, &[]).await?;
     let Some((_, term)) = found.into_iter().next() else {
-        return Ok(Outcome::Page(Box::new(not_found(site, format.is_some()))));
+        return Ok(Served::Done(Outcome::Page(Box::new(not_found(site, feed)))));
     };
     let mut ids = vec![term.id];
     if taxonomy.hierarchical {
@@ -283,7 +292,7 @@ async fn term_archive(
     let types = taxonomy.object_types.iter().filter(|name| searched(name));
     let archive = Archive::Custom(taxonomy.name.clone(), taxonomy.singular.clone(), term);
     let listing = (types.cloned().collect(), filters, archive);
-    archive_of(site, query, viewer, listing, (format, redirect)).await
+    archive_of(site, query, viewer, listing, feed).await
 }
 
 /// A list of `post_types`' posts with the term `filters`, as `archive`,
@@ -293,9 +302,8 @@ async fn archive_of(
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
     (post_types, filters, archive): (Vec<String>, Vec<TermFilter>, Archive),
-    (format, redirect): (Option<feed::Format>, Option<String>),
-) -> Result<Outcome, DbError> {
-    let feed = format.is_some();
+    feed: bool,
+) -> Result<Served, DbError> {
     let listed = PostQuery {
         post_types,
         ..post_query(site, query, feed, filters, true)
@@ -306,12 +314,6 @@ async fn archive_of(
     };
     let main = (viewer::listing(listed, viewer), resolved);
     let (page, _) = list(site, query, feed, main, None).await?;
-    Ok(match format {
-        Some(format) => {
-            let missing = page.request.not_found && Paging::of(query).is_paged();
-            let page = std::future::ready(Ok(page));
-            feed::outcome(site, page, None, format, redirect, missing).await?
-        }
-        None => Outcome::Page(Box::new(page)),
-    })
+    let missing = page.request.not_found && Paging::of(query).is_paged();
+    Ok(Served::Feed(page, None, missing))
 }

@@ -3548,5 +3548,52 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
         assert_eq!(author.status(), 200, "{uri}");
         assert!(page_of(author).await.contains(title), "{uri}");
     }
+    // Without the table a page reads, the page is the error page, not a
+    // partial one; a taxonomy asked for with no term is no archive.
+    let query_less = live(&site, "/?taxonomy=ext_product_cat", "").await;
+    assert_eq!(query_less.status(), 404);
+    let execute = |sql: &'static str| {
+        let config = &config;
+        async move { crate::tests::private_views::execute(config, sql).await }
+    };
+    for (table, uris) in [
+        (
+            "posts",
+            [
+                "/?ext_doc=guide/intro",
+                "/?ext_product=blue-shirt",
+                "/?post_type=ext_product",
+                "/?ext_product_cat=clothing",
+            ]
+            .as_slice(),
+        ),
+        ("terms", ["/?ext_product_cat=clothing"].as_slice()),
+        (
+            "comments",
+            [
+                "/?ext_product=blue-shirt&feed=rss2",
+                "/?ext_product=nothing-here&feed=rss2",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        execute(match table {
+            "posts" => "RENAME TABLE wp_posts TO wp_posts_away",
+            "terms" => "RENAME TABLE wp_terms TO wp_terms_away",
+            _ => "RENAME TABLE wp_comments TO wp_comments_away",
+        })
+        .await;
+        hyscribe_db::cache::flush(&config);
+        for uri in uris {
+            assert_eq!(live(&site, uri, "").await.status(), 500, "{table} {uri}");
+        }
+        execute(match table {
+            "posts" => "RENAME TABLE wp_posts_away TO wp_posts",
+            "terms" => "RENAME TABLE wp_terms_away TO wp_terms",
+            _ => "RENAME TABLE wp_comments_away TO wp_comments",
+        })
+        .await;
+        hyscribe_db::cache::flush(&config);
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -892,6 +892,24 @@ mod tests {
         assert!(made.iter().all(|(_, q)| !q.contains("ext_off")));
     }
 
+    /// An archive's feed and page rules follow its `feeds` and `pages`.
+    #[test]
+    fn an_archive_without_feeds_or_pages_has_the_one_rule() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let archive = |rewrite: &str| {
+            let args = format!(r#"{{"public":true,"has_archive":true,"rewrite":{rewrite}}}"#);
+            PostType::registered("ext_item", &json(&args))
+        };
+        let count = |rewrite: &str| {
+            let kind = archive(rewrite);
+            archive_rules(&kind, "", "").len()
+        };
+        assert_eq!(count(r#"{"feeds":false,"pages":false}"#), 1);
+        assert_eq!(count(r#"{"feeds":true,"pages":false}"#), 3);
+        assert_eq!(count(r#"{"feeds":false,"pages":true}"#), 2);
+        assert_eq!(count(r#"{"feeds":true,"pages":true}"#), 4);
+    }
+
     #[test]
     fn a_randomable_post_type_has_a_rule_under_the_base() {
         let types = [("rnd_note".to_string(), "notes".to_string())];

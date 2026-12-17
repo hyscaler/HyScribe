@@ -1000,6 +1000,15 @@ fn an_extension_s_copies_stay_within_the_uploads() {
         outside.to_string(),
         "the folder is not one in the uploads folder"
     );
+    std::fs::write(dir.path().join("logs/big.png"), vec![0u8; (1 << 20) + 1]).unwrap();
+    let big = uploads.read_upload("logs/big.png").map(|_| ()).unwrap_err();
+    assert_eq!(
+        big.to_string(),
+        "logs/big.png is larger than an upload may be"
+    );
+    std::fs::write(dir.path().join("logs/edge.png"), vec![0u8; 1 << 20]).unwrap();
+    let edge = uploads.read_upload("logs/edge.png").unwrap();
+    assert_eq!(edge.bytes.len(), 1 << 20);
     let gone = uploads.read_upload("logs/b.png").map(|_| ()).unwrap_err();
     assert_eq!(gone.kind(), std::io::ErrorKind::NotFound);
     let outside = uploads.protect("../logs", b"deny from all").unwrap_err();

@@ -27,6 +27,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 use crate::Site;
 
 pub(crate) mod attach;
+mod htaccess;
 pub(crate) mod range;
 mod remote;
 pub(crate) mod serve;
@@ -980,17 +981,24 @@ impl Uploads {
     }
 
     /// The upload `file` as `wp_generate_attachment_metadata()` reads it:
-    /// its bytes, up to the image byte limit, and its type by its name.
+    /// all its bytes and its type by its name. A file over the size an
+    /// upload may have is refused, as an upload of it is, never read cut.
     pub(crate) fn read_upload(&self, file: &str) -> std::io::Result<Handled> {
         use std::io::Read as _;
         let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
         let opened = folder.open(name)?;
         // A folder, or what cannot be told one, is not read.
-        if !opened.metadata().is_ok_and(|meta| meta.is_file()) {
+        let meta = opened.metadata()?;
+        if !meta.is_file() {
             return Err(std::io::Error::other(format!("{file} is not a file")));
         }
+        if meta.len() > self.max_size {
+            return Err(std::io::Error::other(format!(
+                "{file} is larger than an upload may be"
+            )));
+        }
         let mut bytes = Vec::new();
-        let read = opened.take(self.limits.bytes).read_to_end(&mut bytes);
+        let read = opened.take(self.max_size).read_to_end(&mut bytes);
         let mime = hyscribe_image::upload::wp_check_filetype(name, false);
         read.map(|_| Handled {
             file: file.to_string(),

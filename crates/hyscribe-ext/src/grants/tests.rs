@@ -619,6 +619,17 @@ fn constants_are_read_as_granted() {
         grants.constant("WP_DEBUG"),
         Err("constant WP_DEBUG is not in the manifest's [constants] read".into())
     );
+    // A secret is refused at the read even where a manifest got past its load.
+    let grants = Grants {
+        constants: set(&["DATABASE_URL", "AUTH_KEY", "REDIS_PASS"]),
+        ..Grants::default()
+    };
+    for name in ["DATABASE_URL", "AUTH_KEY", "REDIS_PASS"] {
+        assert_eq!(
+            grants.constant(name),
+            Err(format!("{name} is a secret: no extension reads it"))
+        );
+    }
 }
 
 /// A file it places is one `[uploads] files` names or one right inside one

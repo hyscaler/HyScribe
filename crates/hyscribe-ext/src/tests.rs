@@ -2854,6 +2854,22 @@ fn constants_cross_as_php_holds_them() -> Result<(), Fault> {
     Ok(())
 }
 
+/// A configured value with a login in it is never given, whatever its name.
+#[test]
+fn a_constant_with_a_login_is_not_given() -> Result<(), Fault> {
+    let mut host = Host::new()?;
+    let set = [
+        ("WC_REMOVE_ALL_DATA", "redis://u:p@cache/0"),
+        ("EXT_LIMIT", "41"),
+    ];
+    let set = set.map(|(name, value)| (name.to_string(), value.to_string()));
+    host.constants = Arc::new(set.into_iter().collect());
+    let loaded = load_on(host, &["ext"], Limits::default())?;
+    let request = loaded.request(&TestSite::new());
+    assert!(round(&request, "ext_constants").starts_with("Ok(None) Ok(Some(Int(41)))"));
+    Ok(())
+}
+
 /// A constant's text as `wp-config.php` would define it.
 #[test]
 fn constants_take_php_types() {

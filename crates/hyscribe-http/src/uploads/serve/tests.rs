@@ -592,3 +592,31 @@ async fn a_denied_file_is_never_sent() {
         }
     }
 }
+
+/// The uploads folder's own `.htaccess` counts, a deny of everything beside
+/// other directives counts, and a deny of some files, as security plugins
+/// write for scripts, keeps no image from being served.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_uploads_own_htaccess_is_read_as_apache_reads_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("2026/12")).unwrap();
+    std::fs::write(dir.path().join("2026/12/a.png"), b"PNG").unwrap();
+    let site = serving(dir.path()).await;
+    let status = async |path: &str| get(&site, path, None).await.status();
+    let image = "/wp-content/uploads/2026/12/a.png";
+    let only_scripts = "<Files *.php>\ndeny from all\n</Files>\n";
+    std::fs::write(dir.path().join(".htaccess"), only_scripts).unwrap();
+    assert_eq!(status(image).await, StatusCode::OK);
+    for denying in [
+        "Order deny,allow\nDeny from all\n",
+        "# no\nRequire all denied\n",
+        "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n",
+    ] {
+        std::fs::write(dir.path().join(".htaccess"), denying).unwrap();
+        assert_eq!(status(image).await, StatusCode::FORBIDDEN, "{denying}");
+    }
+    // One too long to read whole is not served.
+    let long = "# x\n".repeat(30_000);
+    std::fs::write(dir.path().join(".htaccess"), long).unwrap();
+    assert_eq!(status(image).await, StatusCode::FORBIDDEN);
+}

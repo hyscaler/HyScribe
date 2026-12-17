@@ -1340,7 +1340,12 @@ fn protect_folder(state: &State, folder: &str, htaccess: &str) -> Result<(), Sdk
 /// `constant( $name )` of a constant the manifest names, as configured.
 fn constant(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
     state.grants.constant(name).map_err(denied)?;
-    let text = state.constants.get(name).cloned();
+    // A value with a login is never given, whatever its name.
+    let text = state
+        .constants
+        .get(name)
+        .filter(|text| !hyscribe_config::secret_value(text))
+        .cloned();
     text.map(|text| crossed(&constant_value(text))).transpose()
 }
 

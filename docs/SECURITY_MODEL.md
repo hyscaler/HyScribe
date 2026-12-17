@@ -109,7 +109,7 @@ Where HyScribe matches PHP and keeps it (ADR 0003): the post-nonce redirects to 
 | Uploads | Image headers, IPTC, EXIF, decoding and resizing, file names and types, the `fileinfo` reader of non-image uploads, the audio and video metadata readers | `image_header`, `image_iptc`, `image_pipeline`, `upload_name`, `upload_filetype`, `upload_fileinfo`, `upload_getid3`, `upload_quicktime` |
 | Remote pages | The link preview parser, URLs made absolute | `url_details` |
 | Extensions | Components loaded by the host (wasmtime's parser and compiler, the host's linking and grant checks, ADR 0022), the fault record `faults.txt` | `ext_load`, `ext_faults` |
-| Configuration and mail | `wp-config.php`, the setup form, the new site's answers and site address (ADR 0021), `wp_specialchars_decode()`, the headers `wp_mail()` is given | `wpconfig_parse`, `config_host_lists`, `trusted_proxies`, `setup_form`, `install_answers`, `mail_decode`, `mail_headers` |
+| Configuration and mail | `wp-config.php`, the setup form, the new site's answers and site address (ADR 0021), `wp_specialchars_decode()`, the headers `wp_mail()` is given | `wpconfig_parse`, `config_host_lists`, `config_constants`, `trusted_proxies`, `setup_form`, `install_answers`, `mail_decode`, `mail_headers` |
 
 What is not fuzzed on its own is glue over these parsers, reached only through a site and its database: the rewrite rules' matching of a request path (`parse_request()`), the comment checks of `hyscribe-write` (`check_comment()`, the disallowed words), hs-admin's screen arguments and the handlers' writes. Their parsing is the primitives' above; their tests run against the fixture.
 

@@ -9,9 +9,9 @@
 //! link leading out) is not found. Images, audio, video, PDFs and plain
 //! text are shown in the browser with their type; any other file, HTML and
 //! SVG among them, is sent as a download, so nothing uploaded runs as the
-//! site's own page. A file in a folder whose `.htaccess` is `deny from
-//! all`, as WooCommerce keeps its downloads and logs, is forbidden, as
-//! Apache forbids it.
+//! site's own page. A file in a folder whose `.htaccess` denies
+//! everything, as WooCommerce keeps its downloads and logs, is forbidden, as
+//! Apache forbids it (see `htaccess`).
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -43,17 +43,17 @@ fn shown(name: &str) -> Option<&'static str> {
     (shown || kind == "application/pdf" || kind == "text/plain").then_some(kind)
 }
 
-/// Whether a folder of `path` below `dir` has a `.htaccess` of `deny from
-/// all`, the one `.htaccess` HyScribe reads.
+/// Whether a folder on the way to `path` below `dir`, the uploads folder
+/// itself included, has an `.htaccess` that denies every request.
 fn denied(dir: &std::path::Path, path: &str) -> bool {
     let mut folder = dir.to_path_buf();
     let mut steps = path.split('/');
     steps.next_back();
-    steps.any(|step| {
-        folder.push(step);
-        let htaccess = super::read_plain(&folder.join(".htaccess"), 64);
-        htaccess.is_some_and(|(bytes, _)| bytes.trim_ascii().eq_ignore_ascii_case(b"deny from all"))
-    })
+    super::htaccess::denies(&folder)
+        || steps.any(|step| {
+            folder.push(step);
+            super::htaccess::denies(&folder)
+        })
 }
 
 /// How many reads from a bucket run at once. A permit is held only while

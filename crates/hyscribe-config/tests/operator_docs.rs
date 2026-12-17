@@ -106,12 +106,7 @@ fn documented_defaults_are_the_loaders() {
                     .and_then(|v| v.strip_suffix('`'))
                     .unwrap_or_else(|| panic!("{key}: default {literal} is not `value`"));
                 values.insert(key.clone(), value.to_string());
-                // The key itself is a constant extensions may read.
-                let read = from_map(&values).map(|config| hyscribe_config::Config {
-                    extension_constants: base.extension_constants.clone(),
-                    ..config
-                });
-                assert_eq!(read.as_ref(), Ok(&base), "{key}={value}");
+                assert_eq!(from_map(&values).as_ref(), Ok(&base), "{key}={value}");
             }
         }
     }
@@ -148,4 +143,21 @@ fn read_example() -> BTreeSet<String> {
 /// `ConfigError::Missing` holds a `&'static str`.
 fn leak(key: &str) -> &'static str {
     Box::leak(key.to_string().into_boxed_str())
+}
+
+/// Every key the loader reads is decided for extensions' constants: refused
+/// as a secret or a service, or plain. A new setting fails here until it is.
+#[test]
+fn every_key_the_loader_reads_is_decided_for_extension_constants() {
+    for key in loader_keys() {
+        let refused = hyscribe_config::REFUSED_SETTINGS.contains(&key.as_str());
+        let plain = hyscribe_config::PLAIN_SETTINGS.contains(&key.as_str());
+        let secret = hyscribe_config::secret_constant(&key);
+        assert!(
+            refused || plain || secret,
+            "{key}: add it to REFUSED_SETTINGS or PLAIN_SETTINGS in constants.rs"
+        );
+        assert!(!(plain && secret), "{key} is plain and refused");
+        assert!(!(refused && plain), "{key} is in both lists");
+    }
 }

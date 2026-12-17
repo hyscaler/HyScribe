@@ -457,6 +457,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
         ("post_content_filtered", &mut args.content_filtered),
         ("post_excerpt", &mut args.excerpt),
         ("post_password", &mut args.password),
+        ("guid", &mut args.guid),
     ];
     for (key, slot) in bytes {
         if let Some(value) = field(key) {
@@ -470,6 +471,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
         ("ping_status", &mut args.ping_status),
         ("post_date", &mut args.date),
         ("post_date_gmt", &mut args.date_gmt),
+        ("post_mime_type", &mut args.mime_type),
     ];
     for (key, slot) in texts {
         if let Some(value) = text(key) {
@@ -1508,11 +1510,6 @@ impl hyscribe_ext::Site for Live {
         self.uploads()?;
         let mut args = PostArgs::default();
         given(attachment, &mut args);
-        let entries = attachment.as_array().unwrap_or_default();
-        let field = |key| lookup(entries, key).map(|value| stripslashes(&value.to_php_string()));
-        args.guid = field("guid").unwrap_or_default();
-        let mime = field("post_mime_type").unwrap_or_default();
-        args.mime_type = String::from_utf8_lossy(&mime).into_owned();
         let file = file.to_string();
         self.ask(Box::new(move |write| {
             Box::pin(async move {

@@ -424,6 +424,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "config_constants"
+path = "fuzz_targets/config_constants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "config_host_lists"
 path = "fuzz_targets/config_host_lists.rs"
 test = false

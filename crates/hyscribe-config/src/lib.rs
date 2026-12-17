@@ -20,7 +20,10 @@ pub mod setup;
 pub mod storage;
 pub mod wpconfig;
 
-pub use constants::{constant_name, secret_constant};
+pub use constants::{
+    PLAIN_SETTINGS, REFUSED_SETTINGS, constant_name, extension_constants, secret_constant,
+    secret_value,
+};
 
 /// The file name looked up next to the binary.
 pub const ENV_FILE: &str = ".env";
@@ -365,9 +368,9 @@ pub struct Config {
     pub page_cache: PageCache,
     /// The object cache of database reads (ADR 0026).
     pub object_cache: ObjectCache,
-    /// The keys named as constants are, secrets left out, by name: what an
-    /// extension reads of the constants its manifest's `[constants] read`
-    /// names, as `wp-config.php` would define them.
+    /// What an extension reads of the constants its manifest's `[constants]
+    /// read` names: the site's `.env` file's own keys, secrets left out
+    /// (empty from `from_map`, which does not know the file).
     pub extension_constants: BTreeMap<String, String>,
     /// Where uploads are kept (ADR 0029).
     pub storage: storage::Storage,
@@ -507,9 +510,12 @@ impl std::error::Error for ConfigError {}
 ///
 /// Returns `Ok(None)` when the site has not been set up yet.
 pub fn load(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Config>, ConfigError> {
-    load_values(dir, env)?
-        .map(|values| from_map(&values))
-        .transpose()
+    let Some((file, values)) = load_both(dir, env)? else {
+        return Ok(None);
+    };
+    let mut config = from_map(&values)?;
+    config.extension_constants = extension_constants(&file);
+    Ok(Some(config))
 }
 
 /// The keys and values [`load`] builds the configuration from: `.env`, the
@@ -519,6 +525,14 @@ pub fn load_values(
     dir: &Path,
     env: &HashMap<String, String>,
 ) -> Result<Option<HashMap<String, String>>, ConfigError> {
+    Ok(load_both(dir, env)?.map(|(_, values)| values))
+}
+
+/// [`load_values`] with the keys of the `.env` file alone beside them.
+fn load_both(
+    dir: &Path,
+    env: &HashMap<String, String>,
+) -> Result<Option<(HashMap<String, String>, HashMap<String, String>)>, ConfigError> {
     let path = dir.join(ENV_FILE);
     let url = env.get("DATABASE_URL").filter(|url| !url.is_empty());
     let mut values = HashMap::new();
@@ -535,11 +549,12 @@ pub fn load_values(
     } else if !env.contains_key("DB_NAME") && url.is_none() {
         return Ok(None);
     }
+    let file = values.clone();
     values.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
     if let Some(url) = url {
         database_url::apply(&mut values, url)?;
     }
-    Ok(Some(values))
+    Ok(Some((file, values)))
 }
 
 /// Builds a configuration from key and value pairs.
@@ -753,13 +768,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
         image_limits,
         page_cache,
         object_cache: object_cache(values)?,
-        extension_constants: values
-            .iter()
-            .filter(|(name, value)| {
-                constant_name(name) && !secret_constant(name) && !value.is_empty()
-            })
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect(),
+        extension_constants: BTreeMap::new(),
         storage: storage::storage(values)?,
     })
 }

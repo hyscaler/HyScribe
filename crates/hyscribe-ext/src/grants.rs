@@ -701,6 +701,10 @@ impl Grants {
     pub(crate) fn constant(&self, name: &str) -> Result<(), String> {
         allow(self.constants.contains(name), || {
             format!("constant {name} is not in the manifest's [constants] read")
+        })?;
+        // The refusal of the manifest holds again at the read.
+        allow(!hyscribe_config::secret_constant(name), || {
+            format!("{name} is a secret: no extension reads it")
         })
     }
 

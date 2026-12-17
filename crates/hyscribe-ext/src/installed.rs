@@ -4,13 +4,14 @@
 //! what `hyscribe plugin install` unpacks there, and what the Plugins
 //! screen lists, activates and deactivates.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::grants;
 use crate::hyx::{COMPONENT, Hyx};
 use crate::manifest::{self, Kind, Manifest};
 use crate::origin::{self, Origin, Signer};
@@ -315,28 +316,52 @@ pub fn install(
         vouch,
         Kind::Plugin,
         THEME_PACKAGE,
-        &|manifest, plugins| {
-            // Held until the package is swapped in, so the plugins checked
-            // against are those it is installed beside: no two installs
-            // claim one folder or own one table.
-            let others = list(plugins)
-                .into_iter()
-                .filter(|other| other.manifest.id != manifest.id);
-            for other in others {
-                if let Some(why) = claimed(manifest, &other.manifest) {
-                    return Err(why);
-                }
-                let tables = &manifest.grants.database;
-                if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
-                    return Err(format!(
-                        "{name} is already {}'s own table",
-                        other.manifest.id
-                    ));
-                }
-            }
-            Ok(())
-        },
+        &|manifest, plugins| overlaps(manifest, plugins),
     )
+}
+
+/// Why `manifest`, going into `folder` (`plugins/` or `themes/`), cannot be
+/// installed beside what is installed in either: a plugin's file claimed
+/// twice, a table or an option name two packages could both write.
+fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
+    let root = folder.parent().unwrap_or(folder);
+    let beside = [
+        (Kind::Plugin, root.join("plugins")),
+        (Kind::Theme, root.join("themes")),
+    ];
+    for (kind, at) in beside {
+        let others = listed(&at, kind)
+            .into_iter()
+            .filter(|other| (kind, &other.manifest.id) != (manifest.kind, &manifest.id));
+        for other in others {
+            // A theme stands in for no plugin file, so it claims none.
+            let files = kind == Kind::Plugin;
+            if let (true, Some(why)) = (files, claimed(manifest, &other.manifest)) {
+                return Err(why);
+            }
+            let (mine, theirs) = (&manifest.grants, &other.manifest.grants);
+            if let Some(name) = mine.database.clashes(&theirs.database).next() {
+                return Err(format!(
+                    "{name} is already {}'s own table",
+                    other.manifest.id
+                ));
+            }
+            let theirs_any: BTreeSet<String> = theirs
+                .options
+                .union(&theirs.read_options)
+                .cloned()
+                .collect();
+            let clash = grants::option_clash(&mine.options, &theirs_any)
+                .or_else(|| grants::option_clash(&mine.read_options, &theirs.options));
+            if let Some(name) = clash {
+                return Err(format!(
+                    "option {name} overlaps the options {} is granted",
+                    other.manifest.id
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `hyscribe theme install`: the same checks, the same swap and the same kept
@@ -361,14 +386,14 @@ pub fn install_theme(
         vouch,
         Kind::Theme,
         PLUGIN_PACKAGE,
-        &|manifest, _| {
+        &|manifest, themes| {
             if built_in.contains(&manifest.id.as_str()) {
                 return Err(format!(
                     "{} is a theme built into the binary: a theme package does not take its id",
                     manifest.id
                 ));
             }
-            Ok(())
+            overlaps(manifest, themes)
         },
     )
 }

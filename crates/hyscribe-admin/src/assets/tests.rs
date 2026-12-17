@@ -302,9 +302,7 @@ fn helpers_answer_over_the_screen_s_queues() {
     assets.dequeue(false, "plain");
     assert_eq!(assets.is(false, "plain", "enqueued"), Some(false));
     assert_eq!(assets.is(false, "plain", "unknown"), None);
-    assets
-        .scripts
-        .all_deps(&["jquery".to_string()], false, None);
+    assets.scripts.all_deps(&["jquery".to_string()], 0, None);
     assert_eq!(assets.is(true, "jquery", "to_do"), Some(true));
     assert_eq!(assets.is(true, "jquery", "done"), Some(false));
     assets.scripts_done(&["jquery".to_string()]);
@@ -326,7 +324,7 @@ fn a_status_is_the_handle_s_own() {
     assert_eq!(assets.is(true, "dep", "enqueued"), Some(true));
     assert_eq!(assets.is(true, "absent", "enqueued"), Some(false));
     assert_eq!(assets.is(true, "absent", "queue"), Some(false));
-    assets.scripts.all_deps(&["top".to_string()], false, None);
+    assets.scripts.all_deps(&["top".to_string()], 0, None);
     assert_eq!(assets.is(true, "dep", "to_do"), Some(true));
     assert_eq!(assets.is(true, "absent", "to_do"), Some(false));
     assets.scripts_done(&["top".to_string()]);
@@ -489,4 +487,31 @@ fn entity_modules_join_a_script_s_module_dependencies() {
             .data("other", "module_dependencies")
             .is_none()
     );
+}
+
+/// A chain of thousands of scripts is left out past [`MAX_DEPTH`] instead of
+/// overflowing the stack, and the one within it prints with what it needs.
+#[test]
+fn a_long_chain_of_scripts_is_bounded() {
+    let mut assets = Assets::default();
+    assets.register_script("s0", "/s0.js", &[], "");
+    for i in 1..5000 {
+        let deps = [format!("s{}", i - 1)];
+        assets.register_script(&format!("s{i}"), "/s.js", &deps, "");
+    }
+    assets.enqueue_script("s4999");
+    let printed = assets.print_head_scripts(&Oracle::default());
+    assert!(printed.is_empty());
+    // The longest chain served has MAX_DEPTH scripts; one more is left out.
+    for (length, served) in [(100, 100), (MAX_DEPTH, MAX_DEPTH), (MAX_DEPTH + 1, 0)] {
+        let mut assets = Assets::default();
+        assets.register_script("s0", "/s0.js", &[], "");
+        for i in 1..length {
+            let deps = [format!("s{}", i - 1)];
+            assets.register_script(&format!("s{i}"), "/s.js", &deps, "");
+        }
+        assets.enqueue_script(&format!("s{}", length - 1));
+        let printed = String::from_utf8(assets.print_head_scripts(&Oracle::default())).unwrap();
+        assert_eq!(printed.matches("<script").count(), served, "{length}");
+    }
 }

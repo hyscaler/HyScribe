@@ -1,0 +1,2036 @@
+diff --git a/crates/hyscribe-auth/src/lib.rs b/crates/hyscribe-auth/src/lib.rs
+index 8fb64977..672fe094 100644
+--- a/crates/hyscribe-auth/src/lib.rs
++++ b/crates/hyscribe-auth/src/lib.rs
+@@ -38,20 +38,53 @@ pub fn hash_password(password: &[u8]) -> io::Result<String> {
+ /// `wp_generate_password( $length, $special_chars )`, drawn from the
+ /// kernel: letters, digits and, when asked, the special characters.
+ pub fn generate_password(length: usize, special_chars: bool) -> io::Result<String> {
+-    let chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()";
+-    let chars = if special_chars {
+-        &chars[..]
+-    } else {
+-        &chars[..62]
+-    };
+-    sessions::generated(random_bytes, length, chars)
++    wp_generate_password(length, special_chars, false)
+ }
+ 
+ /// `wp_generate_password( 64, true, true )`, as `wp_salt()` draws a key it
+ /// stores: the extra special characters too.
+ pub fn generate_key() -> io::Result<String> {
++    wp_generate_password(64, true, true)
++}
++
++/// `wp_generate_password( $length, $special_chars, $extra_special_chars )`
++/// before its `random_password` filter, drawn from the kernel.
++pub fn wp_generate_password(
++    length: usize,
++    special_chars: bool,
++    extra_special_chars: bool,
++) -> io::Result<String> {
+     let chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_ []{}<>~`+=,.;:/?|";
+-    sessions::generated(random_bytes, 64, chars)
++    let (letters, special) = chars.split_at(62);
++    let (special, extra) = special.split_at(10);
++    let mut alphabet = letters.to_vec();
++    if special_chars {
++        alphabet.extend_from_slice(special);
++    }
++    if extra_special_chars {
++        alphabet.extend_from_slice(extra);
++    }
++    sessions::generated(random_bytes, length, &alphabet)
++}
++
++/// `wp_generate_uuid4()`: a version 4 UUID from eight `wp_rand()` draws,
++/// as PHP formats them.
++pub fn wp_generate_uuid4() -> io::Result<String> {
++    uuid4_from(&mut random_bytes)
++}
++
++fn uuid4_from(source: &mut dyn FnMut(&mut [u8]) -> io::Result<()>) -> io::Result<String> {
++    let mut drawn = [
++        0xffff, 0xffff, 0xffff, 0x0fff, 0x3fff, 0xffff, 0xffff, 0xffff,
++    ];
++    for max in &mut drawn {
++        *max = drawn_between(&mut *source, 0, *max)?;
++    }
++    let [a, b, c, d, e, f, g, h] = drawn;
++    let (d, e) = (d | 0x4000, e | 0x8000);
++    Ok(format!(
++        "{a:04x}{b:04x}-{c:04x}-{d:04x}-{e:04x}-{f:04x}{g:04x}{h:04x}"
++    ))
+ }
+ 
+ /// `wp_rand( $min, $max )`: a number from the smaller to the larger, both
+@@ -82,14 +115,14 @@ fn drawn_between(
+ 
+ /// Fills `buf` from the kernel's random source.
+ #[cfg(unix)]
+-pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
++pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+     use std::io::Read as _;
+     std::fs::File::open("/dev/urandom").and_then(|mut random| random.read_exact(buf))
+ }
+ 
+ /// Fills `buf` from Windows's random source, which has no device file.
+ #[cfg(windows)]
+-pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
++pub fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+     getrandom::getrandom(buf).map_err(|err| io::Error::other(err.to_string()))
+ }
+ 
+diff --git a/crates/hyscribe-config/src/constants.rs b/crates/hyscribe-config/src/constants.rs
+new file mode 100644
+index 00000000..d04b9230
+--- /dev/null
++++ b/crates/hyscribe-config/src/constants.rs
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++
++//! The constants extensions may read: a constant's name, never a secret.
++
++use std::collections::{BTreeMap, HashMap};
++
++use crate::SALT_KEYS;
++
++/// Whether `name` reads as a PHP constant's: an uppercase letter or `_`
++/// first, then uppercase letters, digits and `_`, at most 255.
++pub fn constant_name(name: &str) -> bool {
++    let mut bytes = name.bytes();
++    let first = bytes
++        .next()
++        .is_some_and(|b| b.is_ascii_uppercase() || b == b'_');
++    first
++        && name.len() <= 255
++        && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
++}
++
++/// The settings HyScribe reads itself that can hold a secret, or the address
++/// of a service (the database, the object cache, the object store, mail, the
++/// registry), or name an account: no extension reads a constant of their
++/// names. Each documented setting is here or in [`PLAIN_SETTINGS`].
++pub const REFUSED_SETTINGS: &[&str] = &[
++    "AUTHOR_ARCHIVES",
++    "BIND_HOST",
++    "DATABASE_URL",
++    "EXTENSION_REGISTRY",
++    "EXTENSION_TRUSTED_KEYS",
++    "INSTALL_ADMIN_EMAIL",
++    "INSTALL_ADMIN_PASSWORD",
++    "INSTALL_ADMIN_USER",
++    "MAIL_FROM",
++    "OBJECT_CACHE",
++    "OBJECT_CACHE_SIZE",
++    "OBJECT_CACHE_TTL",
++    "PORT",
++    "S3_UPLOADS_BUCKET",
++    "S3_UPLOADS_BUCKET_URL",
++    "S3_UPLOADS_KEY",
++    "S3_UPLOADS_REGION",
++    "STORAGE",
++    "STORAGE_ACCESS_KEY_ID",
++    "STORAGE_ACL",
++    "STORAGE_ALLOW_PRIVATE_ENDPOINT",
++    "STORAGE_BUCKET",
++    "STORAGE_CACHE_CONTROL",
++    "STORAGE_CREDENTIALS",
++    "STORAGE_ENDPOINT",
++    "STORAGE_PATH_STYLE",
++    "STORAGE_PREFIX",
++    "STORAGE_PUBLIC_URL",
++    "STORAGE_REGION",
++    "STORAGE_SECRET_ACCESS_KEY",
++    "STORAGE_SESSION_TOKEN",
++    "TRUSTED_PROXIES",
++];
++
++/// The settings HyScribe reads itself that hold no secret and no address of
++/// a service, which an extension may read as constants. Anything else a
++/// setting reads must be decided: here, or in [`REFUSED_SETTINGS`].
++pub const PLAIN_SETTINGS: &[&str] = &[
++    "ALLOW_UNFILTERED_UPLOADS",
++    "ALTERNATE_WP_CRON",
++    "BEHIND_PROXY",
++    "CDN_CACHE_TTL",
++    "DISABLE_WP_CRON",
++    "DISALLOW_UNFILTERED_HTML",
++    "EMBED_ALLOWED_HOSTS",
++    "EMPTY_TRASH_DAYS",
++    "EXTENSION_BROWSER_INSTALL",
++    "EXTENSION_UPDATE_CHECK",
++    "HTTP_OUTBOUND",
++    "IMAGE_MAX_AREA",
++    "IMAGE_MAX_BYTES",
++    "IMAGE_MAX_HEIGHT",
++    "IMAGE_MAX_MEMORY",
++    "IMAGE_MAX_WIDTH",
++    "INSTALL_SITE_PUBLIC",
++    "INSTALL_SITE_TITLE",
++    "LOGIN_LIMIT_ACCOUNT",
++    "LOGIN_LIMIT_ADDRESS",
++    "LOGIN_LIMIT_WINDOW",
++    "MEDIA_TRASH",
++    "MODE",
++    "MULTISITE",
++    "PAGE_CACHE",
++    "PAGE_CACHE_MAX_SIZE",
++    "PAGE_CACHE_TTL",
++    "REGISTRATION_LIMIT_ADDRESS",
++    "REQUEST_TIME_LIMIT",
++    "REST_PUBLIC_USERS",
++    "RSS_ALLOWED_HOSTS",
++    "UPLOAD_MAX_SIZE",
++    "UPLOADS_DIR",
++    "WP_HOME",
++    "WP_SITEURL",
++];
++
++/// Whether the constant `name` is one no extension reads: a setting HyScribe
++/// reads for a secret or a service, the keys and salts, and any name of a
++/// password, secret, token, key, salt, credential, authentication, database,
++/// access key or DSN.
++pub fn secret_constant(name: &str) -> bool {
++    let words = [
++        "PASS",
++        "SECRET",
++        "TOKEN",
++        "PRIVATE",
++        "CREDENTIAL",
++        "AUTH",
++        "DATABASE",
++        "DSN",
++        "ACCESS_KEY",
++    ];
++    let ends = ["_KEY", "_KEYS", "_SALT"];
++    let starts = ["DB_", "SMTP_", "HYSCRIBE_"];
++    SALT_KEYS.contains(&name)
++        || REFUSED_SETTINGS.contains(&name)
++        || words.iter().any(|word| name.contains(word))
++        || ends.iter().any(|end| name.ends_with(end))
++        || starts.iter().any(|start| name.starts_with(start))
++}
++
++/// Whether `value` carries a login: a URL with user info, as
++/// `scheme://user:password@host/`, or a DSN of `user:password@host`. Such a
++/// value is never given to an extension, whatever its name. The user info is
++/// everything before the last `@`, a password holding `/`, `?` or `#`
++/// included, so a value that holds an `@` after a scheme is one too.
++pub fn secret_value(value: &str) -> bool {
++    let rest = value.split_once("://").map_or(value, |(_, rest)| rest);
++    match rest.rsplit_once('@') {
++        Some((user, _)) => rest.len() != value.len() || user.contains(':'),
++        None => false,
++    }
++}
++
++/// The constants extensions may read of `file`, the keys and values of the
++/// site's `.env` (never the process's environment, which holds the platform's
++/// own variables): names PHP could define, no secret by name or by value.
++/// An empty value is a constant defined as `''`, as `define()` does.
++pub fn extension_constants(file: &HashMap<String, String>) -> BTreeMap<String, String> {
++    file.iter()
++        .filter(|(name, value)| {
++            constant_name(name) && !secret_constant(name) && !secret_value(value)
++        })
++        .map(|(name, value)| (name.clone(), value.clone()))
++        .collect()
++}
+diff --git a/crates/hyscribe-config/src/lib.rs b/crates/hyscribe-config/src/lib.rs
+index 6c19a1b6..5e677fe9 100644
+--- a/crates/hyscribe-config/src/lib.rs
++++ b/crates/hyscribe-config/src/lib.rs
+@@ -7,11 +7,12 @@
+ //! `DATABASE_URL` in the environment means the site is not set up yet, and
+ //! the binary starts in setup mode.
+ 
+-use std::collections::HashMap;
++use std::collections::{BTreeMap, HashMap};
+ use std::fmt;
+ use std::net::IpAddr;
+ use std::path::{Path, PathBuf};
+ 
++mod constants;
+ mod database_url;
+ pub mod new_site;
+ pub mod proxies;
+@@ -19,6 +20,11 @@ pub mod setup;
+ pub mod storage;
+ pub mod wpconfig;
+ 
++pub use constants::{
++    PLAIN_SETTINGS, REFUSED_SETTINGS, constant_name, extension_constants, secret_constant,
++    secret_value,
++};
++
+ /// The file name looked up next to the binary.
+ pub const ENV_FILE: &str = ".env";
+ 
+@@ -362,6 +368,10 @@ pub struct Config {
+     pub page_cache: PageCache,
+     /// The object cache of database reads (ADR 0026).
+     pub object_cache: ObjectCache,
++    /// What an extension reads of the constants its manifest's `[constants]
++    /// read` names: the site's `.env` file's own keys, secrets left out
++    /// (empty from `from_map`, which does not know the file).
++    pub extension_constants: BTreeMap<String, String>,
+     /// Where uploads are kept (ADR 0029).
+     pub storage: storage::Storage,
+ }
+@@ -500,9 +510,12 @@ impl std::error::Error for ConfigError {}
+ ///
+ /// Returns `Ok(None)` when the site has not been set up yet.
+ pub fn load(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Config>, ConfigError> {
+-    load_values(dir, env)?
+-        .map(|values| from_map(&values))
+-        .transpose()
++    let Some((file, values)) = load_both(dir, env)? else {
++        return Ok(None);
++    };
++    let mut config = from_map(&values)?;
++    config.extension_constants = extension_constants(&file);
++    Ok(Some(config))
+ }
+ 
+ /// The keys and values [`load`] builds the configuration from: `.env`, the
+@@ -512,6 +525,14 @@ pub fn load_values(
+     dir: &Path,
+     env: &HashMap<String, String>,
+ ) -> Result<Option<HashMap<String, String>>, ConfigError> {
++    Ok(load_both(dir, env)?.map(|(_, values)| values))
++}
++
++/// The keys of the `.env` file alone, and with the environment over them.
++type Loaded = (HashMap<String, String>, HashMap<String, String>);
++
++/// [`load_values`] with the keys of the `.env` file alone beside them.
++fn load_both(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Loaded>, ConfigError> {
+     let path = dir.join(ENV_FILE);
+     let url = env.get("DATABASE_URL").filter(|url| !url.is_empty());
+     let mut values = HashMap::new();
+@@ -528,11 +549,12 @@ pub fn load_values(
+     } else if !env.contains_key("DB_NAME") && url.is_none() {
+         return Ok(None);
+     }
++    let file = values.clone();
+     values.extend(env.iter().map(|(k, v)| (k.clone(), v.clone())));
+     if let Some(url) = url {
+         database_url::apply(&mut values, url)?;
+     }
+-    Ok(Some(values))
++    Ok(Some((file, values)))
+ }
+ 
+ /// Builds a configuration from key and value pairs.
+@@ -746,6 +768,7 @@ pub fn from_map(values: &HashMap<String, String>) -> Result<Config, ConfigError>
+         image_limits,
+         page_cache,
+         object_cache: object_cache(values)?,
++        extension_constants: BTreeMap::new(),
+         storage: storage::storage(values)?,
+     })
+ }
+diff --git a/crates/hyscribe-ext/src/calls.rs b/crates/hyscribe-ext/src/calls.rs
+index 30331d64..8004baad 100644
+--- a/crates/hyscribe-ext/src/calls.rs
++++ b/crates/hyscribe-ext/src/calls.rs
+@@ -22,6 +22,7 @@ use crate::extension::{
+ };
+ use crate::grants::{relative, secret_user_meta};
+ use crate::host::{Chain, Lifecycle, Phase, State};
++use crate::random;
+ use crate::request::{Answer as Reply, Fired, Shared};
+ use crate::value::{Lifted, lift, lift_all, lower};
+ use crate::{
+@@ -1243,6 +1244,125 @@ fn current_time(state: &State, (kind, gmt): (String, bool)) -> Result<Lifted, Sd
+     crossed(&value)
+ }
+ 
++/// The most a file copied from the package into the uploads folder holds.
++const MAX_COPY: u64 = 16 << 20;
++
++/// The fields an extension's attachment takes, as WooCommerce gives its
++/// placeholder image's.
++const ATTACHMENT: [&str; 6] = [
++    "guid",
++    "post_mime_type",
++    "post_title",
++    "post_content",
++    "post_excerpt",
++    "post_status",
++];
++
++/// `copy()` of the package's `public/<source>` to `target` within the
++/// uploads folder, where no file is there yet: whether it was written.
++fn copy_file(state: &State, source: &str, target: &str) -> Result<bool, SdkError> {
++    state.grants.upload(target).map_err(denied)?;
++    let bytes = package_file(&state.folder.join("public"), source)?;
++    state.site()?.place_upload(target, &bytes).map_err(failed)
++}
++
++/// The plain file `source` within the package's `public` folder, no link
++/// leading out of it, of at most [`MAX_COPY`] bytes.
++fn package_file(public: &std::path::Path, source: &str) -> Result<Vec<u8>, SdkError> {
++    use std::io::Read as _;
++    let unread = || SdkError::Invalid(format!("{source} is not a file of the package"));
++    if !crate::grants::relative(source) {
++        return Err(unread());
++    }
++    let path = public.join(source).canonicalize().map_err(|_| unread())?;
++    let within = public
++        .canonicalize()
++        .is_ok_and(|public| path.starts_with(public));
++    let file = std::fs::File::open(&path).ok().filter(|_| within);
++    let file = file.filter(|file| file.metadata().is_ok_and(|meta| meta.is_file()));
++    let mut bytes = Vec::new();
++    let read = file.map(|file| file.take(MAX_COPY + 1).read_to_end(&mut bytes));
++    read.and_then(Result::ok).ok_or_else(unread)?;
++    if bytes.len() as u64 > MAX_COPY {
++        return Err(SdkError::Invalid(format!("{source} is larger than 16 MiB")));
++    }
++    Ok(bytes)
++}
++
++/// `wp_insert_attachment( $attachment, $file )` of a file the manifest
++/// grants, `$attachment` of the fields an extension's attachment takes.
++fn insert_attachment(state: &State, attachment: &str, file: &str) -> Result<u64, SdkError> {
++    state.grants.upload(file).map_err(denied)?;
++    let attachment = json(attachment)?;
++    let Value::Array(entries) = &attachment else {
++        return Err(SdkError::Invalid("$attachment is an object".into()));
++    };
++    for (key, value) in entries {
++        let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
++        if !ATTACHMENT.contains(&key.as_str()) {
++            return Err(SdkError::Invalid(format!("{key} is not served")));
++        }
++        if matches!(value, Value::Array(_)) {
++            return Err(SdkError::Invalid(format!("{key} is a string or a number")));
++        }
++    }
++    state
++        .site()?
++        .insert_attachment(&attachment, file)
++        .map_err(failed)
++}
++
++/// `wp_generate_attachment_metadata()` of attachment `id` of a file the
++/// manifest grants, saved: the metadata.
++fn generate_metadata(state: &State, id: u64, file: &str) -> Result<Lifted, SdkError> {
++    state.grants.upload(file).map_err(denied)?;
++    let meta = state
++        .site()?
++        .attachment_metadata(id, file)
++        .map_err(failed)?;
++    crossed(&meta)
++}
++
++/// A folder of the extension's own made and kept from the web as
++/// WooCommerce keeps its uploads and logs.
++fn protect_folder(state: &State, folder: &str, htaccess: &str) -> Result<(), SdkError> {
++    state.grants.upload_folder(folder).map_err(denied)?;
++    if !matches!(htaccess, "deny from all" | "Options -Indexes") {
++        let why = ".htaccess is deny from all or Options -Indexes";
++        return Err(SdkError::Invalid(why.into()));
++    }
++    state
++        .site()?
++        .protect_folder(folder, htaccess)
++        .map_err(failed)
++}
++
++/// `constant( $name )` of a constant the manifest names, as configured.
++fn constant(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
++    state.grants.constant(name).map_err(denied)?;
++    // A value with a login is never given, whatever its name. The loader
++    // keeps such values out already; this guards a `Runtime::with_constants`
++    // caller that passes a map it has not filtered.
++    let text = state
++        .constants
++        .get(name)
++        .filter(|text| !hyscribe_config::secret_value(text))
++        .cloned();
++    text.map(|text| crossed(&constant_value(text))).transpose()
++}
++
++/// A configured constant's text as PHP would hold it written in
++/// `wp-config.php`: `true` and `false` as booleans, an integer as a number.
++pub(crate) fn constant_value(text: String) -> Value {
++    let number = text.parse::<i64>().ok().filter(|n| n.to_string() == text);
++    match (text.to_ascii_lowercase().as_str(), number) {
++        ("true", _) => Value::Bool(true),
++        ("false", _) => Value::Bool(false),
++        (_, Some(n)) => Value::Int(n),
++        _ => Value::String(text.into_bytes()),
++    }
++}
++
+ /// `$wpdb->prefix` and `$wpdb->get_charset_collate()` (SDK 0.7).
+ fn database(state: &State) -> Result<(String, String), SdkError> {
+     state
+@@ -2838,6 +2958,33 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
+             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+         }),
++        interface!(linker, "random", 7, {
++            func_wrap "random-bytes" => |_: Cx<'_>, (length,): (u32,)| answer(random::random_bytes(length)),
++            func_wrap "wp-rand" => |_: Cx<'_>, (min, max): (i64, i64)| answer(random::wp_rand(min, max)),
++            func_wrap "wp-generate-password" => |_: Cx<'_>, (length, special, extra): (u32, bool, bool)| {
++                answer(random::wp_generate_password(length, special, extra))
++            },
++            func_wrap "wp-generate-uuid4" => |_: Cx<'_>, (): ()| answer(random::wp_generate_uuid4()),
++            func_wrap "microtime" => |_: Cx<'_>, (): ()| Ok((random::microtime(std::time::SystemTime::now()),)),
++            func_wrap "hrtime" => |cx: Cx<'_>, (): ()| Ok((random::hrtime(cx.data().meter.wall()),)),
++        }),
++        interface!(linker, "uploads", 7, {
++            func_wrap "copy-file" => |cx: Cx<'_>, (source, target): (String, String)| {
++                answer(copy_file(cx.data(), &source, &target))
++            },
++            func_wrap "insert-attachment" => |cx: Cx<'_>, (attachment, file): (String, String)| {
++                answer(insert_attachment(cx.data(), &attachment, &file))
++            },
++            func_wrap "generate-attachment-metadata" => |cx: Cx<'_>, (id, file): (u64, String)| {
++                answer(generate_metadata(cx.data(), id, &file))
++            },
++            func_wrap "protect-folder" => |cx: Cx<'_>, (folder, htaccess): (String, String)| {
++                answer(protect_folder(cx.data(), &folder, &htaccess))
++            },
++        }),
++        interface!(linker, "constants", 7, {
++            func_wrap "get" => |cx: Cx<'_>, (name,): (String,)| answer(constant(cx.data(), &name)),
++        }),
+         interface!(linker, "superglobals", 5, {
+             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),
+             func_wrap "post" => |cx: Cx<'_>, (): ()| answer(superglobal(cx.data(), Global::Post)),
+diff --git a/crates/hyscribe-ext/src/extension.rs b/crates/hyscribe-ext/src/extension.rs
+index b60c3fca..8792d7b9 100644
+--- a/crates/hyscribe-ext/src/extension.rs
++++ b/crates/hyscribe-ext/src/extension.rs
+@@ -259,6 +259,7 @@ pub(crate) struct Exports {
+ pub(crate) struct Prepared {
+     engine: Engine,
+     clock: Arc<dyn Clock>,
++    constants: Arc<BTreeMap<String, String>>,
+     slug: Arc<str>,
+     grants: Arc<Grants>,
+     limits: Limits,
+@@ -275,6 +276,7 @@ pub struct Extension {
+     pub(crate) grants: Arc<Grants>,
+     pub(crate) limits: Limits,
+     clock: Arc<dyn Clock>,
++    constants: Arc<BTreeMap<String, String>>,
+     folder: PathBuf,
+     pre: InstancePre<State>,
+     pub(crate) exports: Exports,
+@@ -360,6 +362,7 @@ impl Host {
+         Ok(Prepared {
+             engine: self.engine.clone(),
+             clock: self.clock.clone(),
++            constants: self.constants.clone(),
+             slug: Arc::from(package.slug),
+             grants: Arc::new(package.grants),
+             limits: package.limits,
+@@ -390,6 +393,8 @@ impl Prepared {
+             &self.clock,
+         );
+         store.data_mut().init_site = site.cloned();
++        store.data_mut().constants = self.constants.clone();
++        store.data_mut().folder = self.folder.clone();
+         begin(&mut store, bounded(self.limits.call()));
+         let answer = self
+             .pre
+@@ -435,6 +440,7 @@ impl Prepared {
+             grants: self.grants.clone(),
+             limits: self.limits,
+             clock: self.clock.clone(),
++            constants: self.constants.clone(),
+             folder: self.folder.clone(),
+             pre: self.pre.clone(),
+             exports,
+@@ -559,6 +565,8 @@ impl Extension {
+             &self.clock,
+         );
+         store.data_mut().answers = (self.limits.db_rows(), self.limits.db_bytes());
++        store.data_mut().constants = self.constants.clone();
++        store.data_mut().folder = self.folder.clone();
+         begin(&mut store, budget);
+         let instance = self.pre.instantiate(&mut store);
+         (store, instance)
+diff --git a/crates/hyscribe-ext/src/grants.rs b/crates/hyscribe-ext/src/grants.rs
+index 24f3256c..77552baa 100644
+--- a/crates/hyscribe-ext/src/grants.rs
++++ b/crates/hyscribe-ext/src/grants.rs
+@@ -78,6 +78,14 @@ pub struct Grants {
+     /// `[request] cookies`: the cookies it reads, a name or a prefix ending
+     /// in `*`, never WordPress's own (SDK 0.8).
+     pub cookies: BTreeSet<String>,
++    /// `[constants] read`: the constants it reads, never a secret.
++    pub constants: BTreeSet<String>,
++    /// `[uploads] files`: files it places in the uploads folder, as paths
++    /// within it.
++    pub upload_files: BTreeSet<String>,
++    /// `[uploads] folders`: folders of its own in the uploads folder, which
++    /// it makes, keeps from the web and places files in.
++    pub upload_folders: BTreeSet<String>,
+     /// The plugin file it stands in for, `replaces`, which
+     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
+     pub plugin_file: Option<String>,
+@@ -347,6 +355,18 @@ impl Grants {
+             ("Sends requests to", self.hosts.iter().cloned().collect()),
+             ("Reads of the request", client.into_iter().collect()),
+             ("Cookies it reads", self.cookies.iter().cloned().collect()),
++            (
++                "Constants it reads",
++                self.constants.iter().cloned().collect(),
++            ),
++            (
++                "Files it places in the uploads folder",
++                self.upload_files.iter().cloned().collect(),
++            ),
++            (
++                "Its folders in the uploads folder",
++                self.upload_folders.iter().cloned().collect(),
++            ),
+             (
+                 "Reads of users",
+                 profiles.into_iter().chain(logins).collect(),
+@@ -400,6 +420,25 @@ impl Grants {
+                 "{cookie} is WordPress's own cookie: no extension reads it"
+             ));
+         }
++        let constants = self.constants.iter();
++        if let Some(name) = constants
++            .clone()
++            .find(|name| !hyscribe_config::constant_name(name))
++        {
++            return Err(format!("[constants] read {name} is not a constant's name"));
++        }
++        if let Some(name) = constants
++            .clone()
++            .find(|name| hyscribe_config::secret_constant(name))
++        {
++            return Err(format!("{name} is a secret: no extension reads it"));
++        }
++        let mut uploads = self.upload_files.iter().chain(&self.upload_folders);
++        if let Some(path) = uploads.find(|path| !uploaded(path)) {
++            return Err(format!(
++                "[uploads] {path} is not a path within the uploads folder"
++            ));
++        }
+         if self.transients.contains("*") || self.site_transients.contains("*") {
+             return Err("a transient grant names its transients or their prefix".into());
+         }
+@@ -665,6 +704,39 @@ impl Grants {
+         })
+     }
+ 
++    /// `constant( $name )`: a constant the manifest names.
++    pub(crate) fn constant(&self, name: &str) -> Result<(), String> {
++        allow(self.constants.contains(name), || {
++            format!("constant {name} is not in the manifest's [constants] read")
++        })?;
++        // The refusal of the manifest holds again at the read.
++        allow(!hyscribe_config::secret_constant(name), || {
++            format!("{name} is a secret: no extension reads it")
++        })
++    }
++
++    /// A file `path` within the uploads folder it places: one `[uploads]
++    /// files` names, or a file right inside one of its `folders`.
++    pub(crate) fn upload(&self, path: &str) -> Result<(), String> {
++        let inside = |folder: &String| {
++            let name = path
++                .strip_prefix(folder.as_str())
++                .and_then(|rest| rest.strip_prefix('/'));
++            name.is_some_and(|name| !name.contains('/'))
++        };
++        let granted = self.upload_files.contains(path) || self.upload_folders.iter().any(inside);
++        allow(granted && uploaded(path), || {
++            format!("{path} is not a file the manifest's [uploads] grants")
++        })
++    }
++
++    /// A folder of its own, `[uploads] folders`.
++    pub(crate) fn upload_folder(&self, folder: &str) -> Result<(), String> {
++        allow(self.upload_folders.contains(folder), || {
++            format!("{folder} is not a folder the manifest's [uploads] grants")
++        })
++    }
++
+     /// `wp_mail()` with `attachments`, each a path under a granted folder.
+     pub(crate) fn mail(&self, attachments: &[String]) -> Result<(), String> {
+         allow(self.mail, || "mail is not in the manifest".into())?;
+@@ -697,6 +769,12 @@ pub(crate) fn relative(path: &str) -> bool {
+         && path.split('/').all(|step| !matches!(step, "" | "." | ".."))
+ }
+ 
++/// A path within the uploads folder an extension may name: relative, no
++/// hidden step, so `.htaccess` stays the host's.
++fn uploaded(path: &str) -> bool {
++    relative(path) && path.split('/').all(|step| !step.starts_with('.'))
++}
++
+ fn allow(granted: bool, why: impl FnOnce() -> String) -> Result<(), String> {
+     if granted { Ok(()) } else { Err(why()) }
+ }
+diff --git a/crates/hyscribe-ext/src/host.rs b/crates/hyscribe-ext/src/host.rs
+index 4d749441..a41159c7 100644
+--- a/crates/hyscribe-ext/src/host.rs
++++ b/crates/hyscribe-ext/src/host.rs
+@@ -3,7 +3,8 @@
+ //! The engine, the SDK's host functions, the epoch ticker and the state
+ //! each store carries.
+ 
+-use std::collections::BTreeSet;
++use std::collections::{BTreeMap, BTreeSet};
++use std::path::PathBuf;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Weak};
+ use std::thread::{self, JoinHandle};
+@@ -40,6 +41,9 @@ pub struct Host {
+     pub(crate) engine: Engine,
+     pub(crate) linker: Linker<State>,
+     pub(crate) clock: Arc<dyn Clock>,
++    /// The constants configured for extensions, each read where its
++    /// manifest names it.
++    pub(crate) constants: Arc<BTreeMap<String, String>>,
+     pub(crate) stop: Arc<AtomicBool>,
+     ticker: Option<JoinHandle<()>>,
+ }
+@@ -68,6 +72,7 @@ impl Host {
+                 engine,
+                 linker,
+                 clock: clock::machine(),
++                constants: Arc::default(),
+                 stop,
+                 ticker: Some(ticker),
+             }
+@@ -161,6 +166,10 @@ pub(crate) struct State {
+     stalled: bool,
+     /// The site `init` reads options from, if any.
+     pub(crate) init_site: Option<Arc<dyn Site>>,
++    /// The constants configured for extensions.
++    pub(crate) constants: Arc<BTreeMap<String, String>>,
++    /// The extension's installed folder, its package's files.
++    pub(crate) folder: PathBuf,
+     /// The options `init` read and what each was.
+     pub(crate) init_reads: Vec<(String, Option<hyscribe_phpser::Value>)>,
+ }
+@@ -195,6 +204,8 @@ impl State {
+             queried: false,
+             stalled: false,
+             init_site: None,
++            constants: Arc::default(),
++            folder: PathBuf::new(),
+             init_reads: Vec::new(),
+         };
+         let mut store = Store::new(engine, state);
+diff --git a/crates/hyscribe-ext/src/items.rs b/crates/hyscribe-ext/src/items.rs
+index 59db1b16..46bdc654 100644
+--- a/crates/hyscribe-ext/src/items.rs
++++ b/crates/hyscribe-ext/src/items.rs
+@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
+ type Flag = fn(&mut Grants) -> &mut bool;
+ 
+ /// Each list of names an item can be, by the manifest's table and key.
+-const LISTS: [(&str, List); 21] = [
++const LISTS: [(&str, List); 24] = [
+     ("capabilities.options", |g| &mut g.options),
+     ("capabilities.post_types", |g| &mut g.post_types),
+     ("capabilities.filesystem", |g| &mut g.filesystem),
+@@ -46,6 +46,9 @@ const LISTS: [(&str, List); 21] = [
+     ("request.cookies", |g| &mut g.cookies),
+     ("options.read", |g| &mut g.read_options),
+     ("users.meta", |g| &mut g.user_meta),
++    ("constants.read", |g| &mut g.constants),
++    ("uploads.files", |g| &mut g.upload_files),
++    ("uploads.folders", |g| &mut g.upload_folders),
+     ("database.own", |g| &mut g.database.own),
+     ("database.read", |g| &mut g.database.read),
+     ("database.write", |g| &mut g.database.write),
+@@ -185,6 +188,9 @@ fn every_field(grants: Grants, tables: Tables) {
+         database: _,
+         read_options: _,
+         cookies: _,
++        constants: _,
++        upload_files: _,
++        upload_folders: _,
+         plugin_file: _,
+     } = grants;
+     let Tables {
+diff --git a/crates/hyscribe-ext/src/lib.rs b/crates/hyscribe-ext/src/lib.rs
+index 1fc934f9..3a8834cc 100644
+--- a/crates/hyscribe-ext/src/lib.rs
++++ b/crates/hyscribe-ext/src/lib.rs
+@@ -31,6 +31,8 @@ pub mod items;
+ mod limits;
+ pub mod manifest;
+ pub mod origin;
++mod random;
++pub use random::wp_rand_text;
+ mod request;
+ mod runtime;
+ pub mod signature;
+diff --git a/crates/hyscribe-ext/src/manifest.rs b/crates/hyscribe-ext/src/manifest.rs
+index 4148ba62..a081400e 100644
+--- a/crates/hyscribe-ext/src/manifest.rs
++++ b/crates/hyscribe-ext/src/manifest.rs
+@@ -90,7 +90,7 @@ pub struct Manifest {
+     pub requires: BTreeSet<String>,
+     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
+     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
+-    /// `[request]`, `[users]` and `[database]`.
++    /// `[request]`, `[users]`, `[database]` and `[constants]`.
+     pub grants: Grants,
+     /// `[limits]`.
+     pub limits: Limits,
+@@ -123,6 +123,8 @@ impl Manifest {
+         let mut users = taken("users");
+         let mut database = taken("database");
+         let mut options = taken("options");
++        let mut constants = taken("constants");
++        let mut uploads = taken("uploads");
+         let limits = taken("limits");
+         if let Some((table, _)) = tables.first() {
+             return Err(format!("{FILE} has no table [{table}]"));
+@@ -174,6 +176,9 @@ impl Manifest {
+                 hosts: http.names("hosts"),
+                 client: request.flag("client"),
+                 cookies: request.names("cookies"),
++                constants: constants.names("read"),
++                upload_files: uploads.names("files"),
++                upload_folders: uploads.names("folders"),
+                 read_options: options.names("read"),
+                 profiles: users.flag("profiles"),
+                 logins: users.flag("logins"),
+@@ -214,6 +219,8 @@ impl Manifest {
+             users,
+             database,
+             options,
++            constants,
++            uploads,
+         ] {
+             keys.done()?;
+         }
+@@ -277,6 +284,13 @@ impl Manifest {
+         if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
+             return Err(format!("[options] read needs SDK {BASICS} or later"));
+         }
++        if !self.grants.constants.is_empty() && !since(&self.sdk, BASICS) {
++            return Err(format!("[constants] read needs SDK {BASICS} or later"));
++        }
++        let uploads = self.grants.upload_files.len() + self.grants.upload_folders.len();
++        if uploads > 0 && !since(&self.sdk, BASICS) {
++            return Err(format!("[uploads] needs SDK {BASICS} or later"));
++        }
+         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
+             return Err(format!(
+                 "[extension] requires needs SDK {REQUIRES} or later"
+diff --git a/crates/hyscribe-ext/src/random.rs b/crates/hyscribe-ext/src/random.rs
+new file mode 100644
+index 00000000..702ec0cb
+--- /dev/null
++++ b/crates/hyscribe-ext/src/random.rs
+@@ -0,0 +1,82 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++
++//! The `random` interface: values from the host's CSPRNG, as WordPress
++//! draws them, and the machine's clock. No grant guards them: they read
++//! nothing of the site.
++
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
++
++use crate::calls::SdkError;
++
++/// The most bytes, or password characters, one call draws.
++pub(crate) const MAX_DRAW: u32 = 65_536;
++
++fn drawn<T>(drawn: std::io::Result<T>) -> Result<T, SdkError> {
++    drawn.map_err(|e| SdkError::Failed(format!("the random source failed: {e}")))
++}
++
++fn bounded(length: u32) -> Result<usize, SdkError> {
++    match length <= MAX_DRAW {
++        true => Ok(length as usize),
++        false => Err(SdkError::Invalid(format!("at most {MAX_DRAW} at once"))),
++    }
++}
++
++/// `random_bytes( $length )`.
++pub(crate) fn random_bytes(length: u32) -> Result<Vec<u8>, SdkError> {
++    let mut bytes = vec![0; bounded(length)?];
++    drawn(hyscribe_auth::random_bytes(&mut bytes)).map(|()| bytes)
++}
++
++/// `wp_rand( $min, $max )`.
++pub(crate) fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
++    drawn(hyscribe_auth::wp_rand(min, max))
++}
++
++/// `wp_rand( $min, $max )` for a host's own call of it, the reason a draw
++/// failed as text: the one draw behind `random.wp-rand` and the page
++/// context's `wp_rand`, so the two answer alike.
++pub fn wp_rand_text(min: i64, max: i64) -> Result<i64, String> {
++    as_text(wp_rand(min, max))
++}
++
++fn as_text<T>(drawn: Result<T, SdkError>) -> Result<T, String> {
++    drawn.map_err(|why| format!("{why:?}"))
++}
++
++/// `wp_generate_password()`, its `random_password` filter run over the
++/// other extensions' callbacks.
++pub(crate) fn wp_generate_password(
++    length: u32,
++    special: bool,
++    extra: bool,
++) -> Result<String, SdkError> {
++    let password = hyscribe_auth::wp_generate_password(bounded(length)?, special, extra);
++    let args: [&dyn std::any::Any; 3] = [&i64::from(length), &special, &extra];
++    let filter =
++        |password| hyscribe_model::hooks::apply_filters("random_password", password, &args);
++    drawn(password).map(filter)
++}
++
++/// `wp_generate_uuid4()`.
++pub(crate) fn wp_generate_uuid4() -> Result<String, SdkError> {
++    drawn(hyscribe_auth::wp_generate_uuid4())
++}
++
++/// `microtime( true )` at `now`: whole seconds and microseconds since the
++/// epoch, nothing for a clock set before it.
++pub(crate) fn microtime(now: SystemTime) -> (i64, u32) {
++    let since = now.duration_since(UNIX_EPOCH).unwrap_or_default();
++    let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
++    (seconds, since.subsec_micros())
++}
++
++/// `hrtime( true )` of a monotonic clock read as `elapsed`, in whole
++/// microseconds.
++pub(crate) fn hrtime(elapsed: Duration) -> u64 {
++    let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX / 1000);
++    micros.saturating_mul(1000)
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/hyscribe-ext/src/runtime.rs b/crates/hyscribe-ext/src/runtime.rs
+index b5db9c65..de5d249c 100644
+--- a/crates/hyscribe-ext/src/runtime.rs
++++ b/crates/hyscribe-ext/src/runtime.rs
+@@ -96,6 +96,8 @@ pub struct Runtime {
+     /// plugin alone claims with its id, read again when the folder changes
+     /// (an install or a deletion renames a folder in it).
+     claims: Mutex<(Version, BTreeMap<String, String>)>,
++    /// The constants configured for extensions.
++    constants: Arc<BTreeMap<String, String>>,
+ }
+ 
+ impl std::fmt::Debug for Runtime {
+@@ -199,9 +201,17 @@ impl Runtime {
+             cache: Mutex::default(),
+             upgraded: Mutex::default(),
+             claims: Mutex::default(),
++            constants: Arc::default(),
+         }
+     }
+ 
++    /// The runtime with the constants configured for extensions, each read
++    /// by an extension whose manifest names it.
++    pub fn with_constants(self, constants: BTreeMap<String, String>) -> Runtime {
++        let constants = Arc::new(constants);
++        Runtime { constants, ..self }
++    }
++
+     /// The plugins folder, `hyscribe/plugins/`.
+     pub fn plugins(&self) -> &Path {
+         &self.plugins
+@@ -223,7 +233,13 @@ impl Runtime {
+         let path = installed.folder.join(COMPONENT);
+         let wasm = installed::read_at_most(&path, MAX_ENTRY);
+         let wasm = wasm.map_err(|e| Fault::Refused(format!("{}: {e}", path.display())))?;
+-        let host = self.host.get_or_init(Host::new).as_ref();
++        let made = || {
++            Host::new().map(|mut host| {
++                host.constants = self.constants.clone();
++                host
++            })
++        };
++        let host = self.host.get_or_init(made).as_ref();
+         host.map_err(Clone::clone).and_then(|host| {
+             let package = Package {
+                 kind: manifest.kind,
+diff --git a/crates/hyscribe-ext/src/site.rs b/crates/hyscribe-ext/src/site.rs
+index 17349a37..137ad0d6 100644
+--- a/crates/hyscribe-ext/src/site.rs
++++ b/crates/hyscribe-ext/src/site.rs
+@@ -549,6 +549,19 @@ pub trait Site: Send + Sync {
+     /// A read of an attachment, or a post's thumbnail, as a visitor sees
+     /// it, answered as PHP answers it.
+     fn attachment(&self, call: &AttachmentCall) -> Result<Value, Unread>;
++    /// `bytes`, a file of the extension's package, written as `target`
++    /// within the uploads folder where no file is there: whether it was.
++    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String>;
++    /// `wp_insert_attachment( $attachment, $file )` of `file` within the
++    /// uploads folder, the fields checked: the attachment's ID.
++    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String>;
++    /// `wp_generate_attachment_metadata()` of the attachment `id` of `file`,
++    /// saved by `wp_update_attachment_metadata()`: the metadata.
++    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String>;
++    /// `wp_mkdir_p()` of `folder` within the uploads folder, then its
++    /// `index.html`, empty, and its `.htaccess` of `htaccess`, each where
++    /// missing.
++    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String>;
+ }
+ 
+ /// A call of the `attachments` interface, its arguments checked.
+diff --git a/crates/hyscribe-http/src/admin/saves.rs b/crates/hyscribe-http/src/admin/saves.rs
+index f0fbd9a0..4a3405fa 100644
+--- a/crates/hyscribe-http/src/admin/saves.rs
++++ b/crates/hyscribe-http/src/admin/saves.rs
+@@ -98,6 +98,8 @@ pub(super) trait Acting: ActionSite {
+     fn settle_files(&self, _committed: bool) {}
+     /// The extensions installed in `hyscribe/plugins/`, if the site has them.
+     fn extensions(&self) -> Option<&hyscribe_ext::Runtime>;
++    /// The uploads folder, where an activation's extensions place files.
++    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>>;
+     /// The extensions' database accounts, where the site makes them.
+     fn accounts(&self) -> Option<&hyscribe_db::Accounts>;
+     /// Notes that the action made the extension `id`'s account.
+@@ -162,6 +164,9 @@ impl Acting for Admin<'_> {
+     fn extensions(&self) -> Option<&hyscribe_ext::Runtime> {
+         self.site.extensions.as_deref()
+     }
++    fn uploads(&self) -> Option<std::sync::Arc<crate::Uploads>> {
++        self.site.uploads.clone()
++    }
+     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
+         self.site.accounts.as_deref()
+     }
+diff --git a/crates/hyscribe-http/src/admin/saves/plugins.rs b/crates/hyscribe-http/src/admin/saves/plugins.rs
+index c11df9cf..66c67835 100644
+--- a/crates/hyscribe-http/src/admin/saves/plugins.rs
++++ b/crates/hyscribe-http/src/admin/saves/plugins.rs
+@@ -53,6 +53,7 @@ fn posting(asked: &Asked, site: &dyn Acting) -> Posting {
+         constants: site.constants(),
+         secret: site.secret_key(),
+         shown: site.shown(),
++        uploads: site.uploads(),
+     }
+ }
+ 
+diff --git a/crates/hyscribe-http/src/extensions.rs b/crates/hyscribe-http/src/extensions.rs
+index 2414313c..6839caad 100644
+--- a/crates/hyscribe-http/src/extensions.rs
++++ b/crates/hyscribe-http/src/extensions.rs
+@@ -37,7 +37,7 @@ use hyscribe_write::options::{
+     update_option, update_user_option,
+ };
+ use hyscribe_write::posts::{
+-    Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
++    Context, PostArgs, PostType, Removal as Removed, wp_insert_attachment, wp_insert_post_data,
+     wp_insert_registered_post, wp_remove_registered_post, wp_update_post_data,
+ };
+ use hyscribe_write::roles::{add_role, add_role_from, get_role, remove_role, set_cap, sync_role};
+@@ -45,6 +45,7 @@ use tokio::runtime::Handle;
+ use tokio::sync::{mpsc, oneshot};
+ 
+ use crate::Site;
++use crate::uploads::attach::save;
+ 
+ mod attachments;
+ mod dates;
+@@ -266,6 +267,8 @@ pub(crate) struct Posting {
+     pub(crate) secret: Option<Secret>,
+     /// Which users the site shows its visitors.
+     pub(crate) shown: Shown,
++    /// The uploads folder, where its files are placed.
++    pub(crate) uploads: Option<Arc<crate::Uploads>>,
+ }
+ 
+ impl Posting {
+@@ -454,6 +457,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
+         ("post_content_filtered", &mut args.content_filtered),
+         ("post_excerpt", &mut args.excerpt),
+         ("post_password", &mut args.password),
++        ("guid", &mut args.guid),
+     ];
+     for (key, slot) in bytes {
+         if let Some(value) = field(key) {
+@@ -467,6 +471,7 @@ fn given(postarr: &Value, args: &mut PostArgs) {
+         ("ping_status", &mut args.ping_status),
+         ("post_date", &mut args.date),
+         ("post_date_gmt", &mut args.date_gmt),
++        ("post_mime_type", &mut args.mime_type),
+     ];
+     for (key, slot) in texts {
+         if let Some(value) = text(key) {
+@@ -1244,6 +1249,12 @@ impl hyscribe_ext::Site for Live {
+                     current_user(&site, user, shown)
+                 }))
+             }
++            Get(name, args) if name == "wp_upload_dir" && self.2.site().is_none() => {
++                let uploads = self.uploads()?;
++                let time = args.first().cloned().unwrap_or_default();
++                let dir = self.read_options(|option| urls::upload_dir_in(&uploads, option, &time));
++                dir?.map_err(String::from)
++            }
+             Get(name, args) if name == "wp_rand" => {
+                 let bound = |at: usize, default| match args.get(at) {
+                     None | Some(Value::Null) => Ok(default),
+@@ -1251,9 +1262,9 @@ impl hyscribe_ext::Site for Live {
+                     _ => Err(String::from(UNSERVED)),
+                 };
+                 let (min, max) = (bound(0, 0)?, bound(1, MAX_RAND as i64)?);
+-                hyscribe_auth::wp_rand(min, max)
+-                    .map(Value::Int)
+-                    .map_err(failed)
++                // Its arguments are the older interface's; the draw is the
++                // one `random.wp-rand` makes.
++                hyscribe_ext::wp_rand_text(min, max).map(Value::Int)
+             }
+             Get(name, args) => match (name.as_str(), args.as_slice()) {
+                 ("determine_locale", []) => self.determine_locale().map(Value::String),
+@@ -1488,6 +1499,93 @@ impl hyscribe_ext::Site for Live {
+     ) -> Result<Value, hyscribe_ext::Unread> {
+         self.2.attachment(call)
+     }
++
++    /// Served where `insert_post` is, with an uploads folder.
++    fn place_upload(&self, target: &str, bytes: &[u8]) -> Result<bool, String> {
++        self.uploads()?.copy_new(target, bytes).map_err(failed)
++    }
++
++    fn insert_attachment(&self, attachment: &Value, file: &str) -> Result<u64, String> {
++        let posting = self.6.clone().ok_or(UNSERVED.to_string())?;
++        self.uploads()?;
++        let mut args = PostArgs::default();
++        given(attachment, &mut args);
++        let file = file.to_string();
++        self.ask(Box::new(move |write| {
++            Box::pin(async move {
++                let ctx = posting.context(write).await?;
++                wp_insert_attachment(write, &ctx, args, &file).await
++            })
++        }))
++    }
++
++    /// Of an attachment whose `_wp_attached_file` is `file`, the metadata
++    /// saved in the action, its sizes written as the uploads write them.
++    fn attachment_metadata(&self, id: u64, file: &str) -> Result<Value, String> {
++        let uploads = self.uploads()?;
++        let attached: Work<_, DbError> = Box::new(move |write| {
++            Box::pin(async move { write.meta_value(Meta::Post, id, "_wp_attached_file").await })
++        });
++        if self.ask(attached)?.as_deref() != Some(file.as_bytes()) {
++            return Err(format!("{id} is not an attachment of {file}"));
++        }
++        let handled = uploads.read_upload(file).map_err(failed)?;
++        let sized = self.read_options(|option| crate::uploads::sized(option))?;
++        let generated = uploads.generate_with(sized, &handled, id).map_err(failed)?;
++        let meta = generated.meta.clone();
++        self.ask(Box::new(move |write| {
++            Box::pin(async move { save(write, id, &generated).await })
++        }))?;
++        Ok(meta)
++    }
++
++    fn protect_folder(&self, folder: &str, htaccess: &str) -> Result<(), String> {
++        self.uploads()?
++            .protect(folder, htaccess.as_bytes())
++            .map_err(failed)
++    }
++}
++
++impl Live {
++    /// The uploads folder of an action's extensions: `failed` elsewhere,
++    /// as `insert_post` is, and without one.
++    fn uploads(&self) -> Result<Arc<crate::Uploads>, String> {
++        let posting = self.6.as_ref().ok_or(UNSERVED.to_string())?;
++        posting
++            .uploads
++            .clone()
++            .ok_or("the site has no uploads folder".to_string())
++    }
++
++    /// The option `name` as PHP reads it as a string, empty when not set;
++    /// `siteurl` is the one `admin_url()` is under, as `WP_SITEURL` sets it.
++    fn option_bytes(&self, name: &str) -> Result<Vec<u8>, String> {
++        let admin = self.6.as_ref().map(|posting| posting.admin.as_str());
++        let site_url = admin.and_then(|admin| admin.strip_suffix("/hs-admin/"));
++        if name == "siteurl"
++            && let Some(url) = site_url
++        {
++            return Ok(url.as_bytes().to_vec());
++        }
++        let value = hyscribe_ext::Site::get_option(self, name)?;
++        Ok(value.map(|value| value.to_php_string()).unwrap_or_default())
++    }
++
++    /// `with` over the options it reads, failed when one of the reads fails.
++    fn read_options<T>(
++        &self,
++        with: impl FnOnce(&dyn Fn(&str) -> Vec<u8>) -> T,
++    ) -> Result<T, String> {
++        let fault = std::cell::RefCell::new(None);
++        let option = |name: &str| {
++            self.option_bytes(name).unwrap_or_else(|why| {
++                fault.borrow_mut().get_or_insert(why);
++                Vec::new()
++            })
++        };
++        let answer = with(&option);
++        fault.into_inner().map_or(Ok(answer), Err)
++    }
+ }
+ 
+ /// Makes the extension `id`'s database account for what `tables` grants,
+@@ -1676,6 +1774,7 @@ async fn upgrading(
+         constants: site.constants,
+         secret: site.secret_key(),
+         shown: site.shown(),
++        uploads: site.uploads.clone(),
+     };
+     let made = Acted::new(
+         &mut write,
+@@ -1727,6 +1826,7 @@ pub async fn uninstall(
+         constants,
+         secret: None,
+         shown: Shown::default(),
++        uploads: None,
+     };
+     let made = Acted::new(
+         &mut write,
+@@ -1780,6 +1880,7 @@ pub async fn cron_extensions(
+         constants,
+         secret,
+         shown: Shown::default(),
++        uploads: None,
+     };
+     Ok(Cron {
+         hooks: runtime.cron_hooks(&active),
+diff --git a/crates/hyscribe-http/src/extensions/urls.rs b/crates/hyscribe-http/src/extensions/urls.rs
+index 8ff32fe7..96bd809b 100644
+--- a/crates/hyscribe-http/src/extensions/urls.rs
++++ b/crates/hyscribe-http/src/extensions/urls.rs
+@@ -7,7 +7,7 @@
+ use hyscribe_model::hooks::apply_filters;
+ use hyscribe_phpser::{Key, Value, add_query_arg, is_empty_string, php_trim, urlencode};
+ use hyscribe_render::attachment::upload_baseurl;
+-use hyscribe_render::date::format_unix;
++use hyscribe_render::date::{format_unix, site_zone};
+ use hyscribe_render::link::rest_url;
+ 
+ use super::UNSERVED;
+@@ -232,7 +232,16 @@ pub(super) fn answer(site: &Site, name: &str, args: &[Value]) -> Result<Value, &
+ /// the default folder only, no folder made and its `upload_dir` filter not fired.
+ fn upload_dir(site: &Site, time: &Value) -> Result<Value, &'static str> {
+     let uploads = site.uploads.as_ref().ok_or(UNSERVED)?;
+-    let option = |name: &str| site.raw_option(name).to_vec();
++    upload_dir_in(uploads, &|name| site.raw_option(name).to_vec(), time)
++}
++
++/// `wp_upload_dir( $time )` of `uploads` with the options `option` reads,
++/// as an action answers it without a site.
++pub(super) fn upload_dir_in(
++    uploads: &crate::Uploads,
++    option: &dyn Fn(&str) -> Vec<u8>,
++    time: &Value,
++) -> Result<Value, &'static str> {
+     let path = option("upload_path");
+     let path = php_trim(&path);
+     let default = is_empty_string(path) || path == b"wp-content/uploads";
+@@ -243,7 +252,10 @@ fn upload_dir(site: &Site, time: &Value) -> Result<Value, &'static str> {
+         true => Vec::new(),
+         false => {
+             let time = match time.is_empty() {
+-                true => format_unix("Y-m-d H:i:s", crate::now(), site.zone()).into_bytes(),
++                true => {
++                    let zone = site_zone(&option("timezone_string"), &option("gmt_offset"));
++                    format_unix("Y-m-d H:i:s", crate::now(), zone).into_bytes()
++                }
+                 false => time.to_php_string(),
+             };
+             let part = |range: std::ops::Range<usize>| {
+diff --git a/crates/hyscribe-http/src/lib.rs b/crates/hyscribe-http/src/lib.rs
+index c60982aa..0916fa3e 100644
+--- a/crates/hyscribe-http/src/lib.rs
++++ b/crates/hyscribe-http/src/lib.rs
+@@ -106,6 +106,7 @@ pub mod fuzzing {
+     };
+     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
+     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
++    pub use crate::uploads::htaccess::denies_all as htaccess_denies_all;
+     pub use crate::uploads::range::fuzz as upload_range;
+ }
+ 
+@@ -529,9 +530,19 @@ impl Site {
+     }
+ 
+     /// The site whose plugins are installed in `plugins` and whose themes
+-    /// are installed in `themes`.
+-    pub fn with_extensions(self, plugins: &std::path::Path, themes: &std::path::Path) -> Site {
+-        let runtime = hyscribe_ext::Runtime::new(plugins, themes);
++    /// are installed in `themes`, its extensions given no constants: for
++    /// tests, the service builds its runtime with [`Site::with_runtime`].
++    #[cfg(test)]
++    pub(crate) fn with_extensions(
++        self,
++        plugins: &std::path::Path,
++        themes: &std::path::Path,
++    ) -> Site {
++        self.with_runtime(hyscribe_ext::Runtime::new(plugins, themes))
++    }
++
++    /// The site whose extensions `runtime` runs.
++    pub fn with_runtime(self, runtime: hyscribe_ext::Runtime) -> Site {
+         Site {
+             extensions: Some(Arc::new(runtime)),
+             ..self
+diff --git a/crates/hyscribe-http/src/uploads.rs b/crates/hyscribe-http/src/uploads.rs
+index ce7ccbba..fb4cd72f 100644
+--- a/crates/hyscribe-http/src/uploads.rs
++++ b/crates/hyscribe-http/src/uploads.rs
+@@ -18,13 +18,16 @@ use axum::body::Bytes;
+ use hyscribe_image::codec::{Error, Limits};
+ use hyscribe_image::hooks::Hooks;
+ use hyscribe_image::pool::Pool;
+-use hyscribe_image::subsizes::{Generated, Upload, wp_generate_attachment_metadata};
++use hyscribe_image::subsizes::{
++    Generated, SubSize, Upload, wp_generate_attachment_metadata, wp_get_registered_image_subsizes,
++};
+ use hyscribe_image::upload::{wp_check_filetype_and_ext, wp_unique_filename};
+ use hyscribe_phpser::{Key, Value, is_empty_string};
+ 
+ use crate::Site;
+ 
+ pub(crate) mod attach;
++pub(crate) mod htaccess;
+ pub(crate) mod range;
+ mod remote;
+ pub(crate) mod serve;
+@@ -492,6 +495,13 @@ impl Folder {
+         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());
+     }
+ 
++    /// The file `name` open to read, never through a link.
++    fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
++        let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
++        let file = rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty());
++        file.map(std::fs::File::from).map_err(std::io::Error::from)
++    }
++
+     /// `_wp_handle_upload()`'s mode for `file`: the folder's own without
+     /// execute bits, whatever the umask.
+     fn give_mode(&self, file: &std::fs::File) -> std::io::Result<()> {
+@@ -533,6 +543,10 @@ impl ByPath {
+         let _ = std::fs::remove_file(self.0.join(name));
+     }
+ 
++    fn open(&self, name: &str) -> std::io::Result<std::fs::File> {
++        std::fs::File::open(self.0.join(name))
++    }
++
+     /// Windows keeps the folder's permissions.
+     fn give_mode(&self, _: &std::fs::File) -> std::io::Result<()> {
+         Ok(())
+@@ -545,6 +559,21 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
+     if !stays(name) {
+         return Err(std::io::ErrorKind::InvalidInput.into());
+     }
++    placed(folder, name, bytes, replace)
++}
++
++/// `folder/name` with `bytes` where no file is there: whether it was
++/// written. `name` may be the host's own hidden one, `.htaccess`.
++fn place_new(folder: &Folder, name: &str, bytes: &[u8]) -> std::io::Result<bool> {
++    match placed(folder, name, bytes, false) {
++        Ok(()) => Ok(true),
++        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
++        Err(e) => Err(e),
++    }
++}
++
++/// [`place`] of any name.
++fn placed(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::Result<()> {
+     // Random, so no other writer of the folder picks it, not even one with
+     // the same process id in another container.
+     let made = hyscribe_auth::generate_password(16, false).and_then(|random| {
+@@ -564,6 +593,11 @@ fn place(folder: &Folder, name: &str, bytes: &[u8], replace: bool) -> std::io::R
+     placed
+ }
+ 
++/// The error of a folder `folder()` refuses or cannot make.
++fn not_a_folder() -> std::io::Error {
++    std::io::Error::other("the folder is not one in the uploads folder")
++}
++
+ /// `wp_upload_dir()`'s folder for `subdir`, made if missing and opened for
+ /// the writes into it. `None`, with nothing made, for a `..`, a root or a
+ /// name the system cannot keep in `subdir` or in the part of `base` not
+@@ -843,10 +877,17 @@ impl Uploads {
+         handled: &Handled,
+         id: u64,
+     ) -> Result<Generated, Refused> {
+-        let sizes = hyscribe_image::subsizes::wp_get_registered_image_subsizes(&|name| {
+-            site.raw_option(name).to_vec()
+-        });
+-        let host = hyscribe_render::link::host(site.raw_option("siteurl"));
++        self.generate_with(sized(&|name| site.raw_option(name).to_vec()), handled, id)
++    }
++
++    /// [`Uploads::generate`] with the registered `sizes` and the uploads
++    /// URL's `host`, as [`sized`] reads them.
++    pub(crate) fn generate_with(
++        &self,
++        (sizes, host): (Vec<SubSize>, Vec<u8>),
++        handled: &Handled,
++        id: u64,
++    ) -> Result<Generated, Refused> {
+         let (bytes, file, mime) = (
+             handled.bytes.clone(),
+             handled.file.clone(),
+@@ -921,12 +962,82 @@ impl Uploads {
+         }
+     }
+ 
++    /// The folder of `file`, a path within the uploads folder of the
++    /// installation, walked and checked as when the file was written, and
++    /// the file's name. Uploads kept in a bucket have no such folder.
++    fn upload_folder<'a>(&self, file: &'a str) -> Option<(Folder, &'a str)> {
++        let Place::Folder(local) = &self.place else {
++            return None;
++        };
++        let (subdir, name) = file.rsplit_once('/').unwrap_or(("", file));
++        folder(local.dir(), subdir).map(|folder| (folder, name))
++    }
++
++    /// `copy()` of `bytes` to `file`, a path within the uploads folder,
++    /// where no file is there yet: whether it was written. Its folder is
++    /// made as `wp_mkdir_p()` makes it, never through a link.
++    pub(crate) fn copy_new(&self, file: &str, bytes: &[u8]) -> std::io::Result<bool> {
++        let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
++        if !stays(name) {
++            return Err(std::io::ErrorKind::InvalidInput.into());
++        }
++        place_new(&folder, name, bytes)
++    }
++
++    /// The upload `file` as `wp_generate_attachment_metadata()` reads it:
++    /// all its bytes and its type by its name. A file over the size an
++    /// upload may have is refused, as an upload of it is, never read cut.
++    pub(crate) fn read_upload(&self, file: &str) -> std::io::Result<Handled> {
++        use std::io::Read as _;
++        let (folder, name) = self.upload_folder(file).ok_or_else(not_a_folder)?;
++        let opened = folder.open(name)?;
++        // A folder, or what cannot be told one, is not read.
++        let meta = opened.metadata().ok().filter(std::fs::Metadata::is_file);
++        let Some(meta) = meta else {
++            return Err(std::io::Error::other(format!("{file} is not a file")));
++        };
++        if meta.len() > self.max_size {
++            return Err(std::io::Error::other(format!(
++                "{file} is larger than an upload may be"
++            )));
++        }
++        let mut bytes = Vec::new();
++        let read = opened.take(self.max_size).read_to_end(&mut bytes);
++        let mime = hyscribe_image::upload::wp_check_filetype(name, false);
++        read.map(|_| Handled {
++            file: file.to_string(),
++            url: Vec::new(),
++            mime: mime.map(|(_, kind)| kind.to_string()).unwrap_or_default(),
++            name: name.as_bytes().to_vec(),
++            bytes: bytes.into(),
++        })
++    }
++
++    /// `wp_mkdir_p()` of `folder` within the uploads folder, then its
++    /// `index.html`, empty, and `.htaccess` of `htaccess`, each where
++    /// missing, as WooCommerce keeps its uploads and logs from the web.
++    pub(crate) fn protect(&self, folder: &str, htaccess: &[u8]) -> std::io::Result<()> {
++        let Place::Folder(local) = &self.place else {
++            return Err(not_a_folder());
++        };
++        let made = self::folder(local.dir(), folder).ok_or_else(not_a_folder)?;
++        place_new(&made, "index.html", b"")?;
++        place_new(&made, ".htaccess", htaccess).map(drop)
++    }
++
+     /// `add_attachment`, once the attachment's action is committed.
+     pub(crate) fn added(&self, id: u64) {
+         self.hooks.add_attachment(id);
+     }
+ }
+ 
++/// The registered image sizes and the uploads URL's host, from the options
++/// `option` reads.
++pub(crate) fn sized(option: &dyn Fn(&str) -> Vec<u8>) -> (Vec<SubSize>, Vec<u8>) {
++    let sizes = wp_get_registered_image_subsizes(option);
++    (sizes, hyscribe_render::link::host(&option("siteurl")))
++}
++
+ /// `meta` without the size whose file is `name`.
+ fn leave_out(meta: &mut Value, name: &str) {
+     let Value::Array(entries) = meta else {
+diff --git a/crates/hyscribe-http/src/uploads/htaccess.rs b/crates/hyscribe-http/src/uploads/htaccess.rs
+new file mode 100644
+index 00000000..1bdf2b60
+--- /dev/null
++++ b/crates/hyscribe-http/src/uploads/htaccess.rs
+@@ -0,0 +1,188 @@
++// SPDX-License-Identifier: AGPL-3.0-or-later
++
++//! Whether a folder's `.htaccess` keeps everything in it from the web, as
++//! Apache would: the one thing of an `.htaccess` HyScribe reads. Any
++//! `Require` but `all granted`, any `Deny from`, and an `Order Allow,Deny`
++//! with no `Allow from all` (which refuses what nothing allows), at the top
++//! or inside sections that apply to every request (`<IfModule>`, `<RequireAll>`,
++//! `<RequireAny>`, `<Limit GET>`, a `<FilesMatch>` of every file) denies. A
++//! deny that holds only for some files (inside `<Files *.php>`, as security
++//! plugins write it) keeps nothing else from being served. A file that
++//! cannot be read whole is taken as denying, so what cannot be understood
++//! is never served. A link in place of the file is never followed: it denies.
++
++use std::path::Path;
++
++/// The longest `.htaccess` that is read; a longer one denies.
++const LIMIT: u64 = 65_536;
++
++/// Whether `folder` has an `.htaccess` that denies every request.
++pub(super) fn denies(folder: &Path) -> bool {
++    let path = folder.join(".htaccess");
++    match std::fs::symlink_metadata(&path) {
++        Err(_) => return false,
++        // A link is never followed, to a file outside the uploads folder
++        // or to one Apache would not read as this one.
++        Ok(meta) if meta.file_type().is_symlink() => return true,
++        Ok(_) => {}
++    }
++    match super::read_plain(&path, LIMIT) {
++        Some((bytes, meta)) => meta.len() > LIMIT || denies_all(&bytes),
++        // There, and not a file that can be read: not served.
++        None => true,
++    }
++}
++
++/// Whether the `.htaccess` `text` denies everything at its top level, past
++/// comments and the sections of single files. What it cannot tell is a
++/// denial: a folder is served only where Apache plainly would.
++pub fn denies_all(text: &[u8]) -> bool {
++    let text = String::from_utf8_lossy(text)
++        .replace("\\\r\n", " ")
++        .replace("\\\n", " ");
++    // Each open section: whether what it holds applies to every request,
++    // and whether it is a `<RequireAll>`.
++    let mut open: Vec<(bool, bool)> = Vec::new();
++    // `Order Allow,Deny` refuses what no `Allow` names; an `Allow from all`
++    // at the top level names every request.
++    let (mut refuses_unless_allowed, mut allowed) = (false, false);
++    for line in text.lines() {
++        // A comment or a blank line begins with nothing a directive does.
++        let line = line.trim();
++        if line.starts_with("</") {
++            open.pop();
++        } else if let Some(rest) = line.strip_prefix('<') {
++            // A section opened and closed on one line is not Apache's
++            // syntax (it denies or fails): not understood, so not served.
++            if line.contains("</") {
++                return true;
++            }
++            let (name, _) = section(rest);
++            let all = open.iter().all(|(all, _)| *all);
++            // Apache answers 500 for a `<RequireNone>` that negates
++            // nothing: it is made to sit in a `<RequireAll>`.
++            let alone = !open.last().is_some_and(|(_, require_all)| *require_all);
++            if all && alone && name == "requirenone" {
++                return true;
++            }
++            open.push((applies_to_all(rest), name == "requireall"));
++        } else if open.iter().all(|(all, _)| *all) {
++            if denies_line(line) {
++                return true;
++            }
++            match access(line) {
++                Access::Refusing => refuses_unless_allowed = true,
++                Access::Allowing => allowed = true,
++                Access::Other => {}
++            }
++        }
++    }
++    refuses_unless_allowed && !allowed
++}
++
++/// What a directive says of the requests nothing else names, as Apache's
++/// mod_access_compat documents `Order` (httpd.apache.org/docs/2.4/mod/
++/// mod_access_compat.html#order): `Allow,Deny` evaluates the `Allow` lines
++/// first, refuses by default, and refuses a client that matches no `Allow` or
++/// matches a `Deny`, so a `Deny` wins; `Mutual-Failure` admits only a client
++/// on the `Allow` list and not on the `Deny` list, refusing by default;
++/// `Deny,Allow` admits by default and lets a matching `Allow` win over a
++/// `Deny`, which this reader does not weigh: any `Deny from` denies (see
++/// [`denies_line`]), the safe side.
++enum Access {
++    /// `Order Allow,Deny` or `Order Mutual-Failure`: refused unless allowed.
++    Refusing,
++    /// `Allow from all`.
++    Allowing,
++    Other,
++}
++
++fn access(line: &str) -> Access {
++    let line = line.to_ascii_lowercase();
++    let words: Vec<&str> = line.split_whitespace().collect();
++    match words[..] {
++        ["allow", "from", "all", ..] => Access::Allowing,
++        ["order", ref rest @ ..] => match rest.concat().as_str() {
++            "allow,deny" | "mutual-failure" => Access::Refusing,
++            _ => Access::Other,
++        },
++        _ => Access::Other,
++    }
++}
++
++/// A section's name and its arguments, the quotes of each taken off and a
++/// quoted argument kept whole.
++fn section(tag: &str) -> (String, Vec<String>) {
++    let tag = tag.trim_end().trim_end_matches('>');
++    let mut words: Vec<String> = Vec::new();
++    let (mut word, mut quote, mut started) = (String::new(), None, false);
++    for c in tag.chars() {
++        match (c, quote) {
++            ('"' | '\'', None) => (quote, started) = (Some(c), true),
++            (c, Some(open)) if c == open => quote = None,
++            (c, None) if c.is_whitespace() => {
++                if started {
++                    words.push(std::mem::take(&mut word));
++                }
++                started = false;
++            }
++            (c, _) => {
++                word.push(c);
++                started = true;
++            }
++        }
++    }
++    if started {
++        words.push(word);
++    }
++    let mut words = words.into_iter();
++    let name = words.next().unwrap_or_default().to_ascii_lowercase();
++    (name, words.collect())
++}
++
++/// Whether what a section holds applies to every request: a section that
++/// only depends on a module or a version, that combines requirements, that
++/// limits the method GET, or that names every file.
++fn applies_to_all(tag: &str) -> bool {
++    let (name, args) = section(tag);
++    let names_get = args.iter().any(|arg| arg.eq_ignore_ascii_case("get"));
++    match name.as_str() {
++        "ifmodule" | "ifversion" | "ifdefine" | "ifdirective" | "ifsection" | "requireall"
++        | "requireany" => true,
++        "limit" => names_get,
++        "limitexcept" => !names_get,
++        // A section that is not given its one argument is a 500 in Apache.
++        "files" => match args.as_slice() {
++            [name] => name.is_empty() || name == "*",
++            _ => true,
++        },
++        "filesmatch" => match args.as_slice() {
++            [pattern] => matches!(
++                pattern.as_str(),
++                "" | "." | ".*" | ".+" | "^" | "^.*" | "^.+" | ".*$" | "^.*$" | "(.*)" | "^(.*)$"
++            ),
++            _ => true,
++        },
++        _ => false,
++    }
++}
++
++/// Whether one directive refuses a request: any `Require` but `all granted`,
++/// and any `Deny from`. Whatever follows, Apache answers 500 or denies,
++/// never serves.
++fn denies_line(line: &str) -> bool {
++    let words: Vec<String> = line
++        .split_whitespace()
++        .map(str::to_ascii_lowercase)
++        .collect();
++    let words: Vec<&str> = words.iter().map(String::as_str).collect();
++    match words[..] {
++        ["deny", "from", ..] => true,
++        ["require", "all", "granted"] => false,
++        ["require", ..] => true,
++        _ => false,
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/hyscribe-http/src/uploads/serve.rs b/crates/hyscribe-http/src/uploads/serve.rs
+index e51a6296..b2be1b79 100644
+--- a/crates/hyscribe-http/src/uploads/serve.rs
++++ b/crates/hyscribe-http/src/uploads/serve.rs
+@@ -9,7 +9,9 @@
+ //! link leading out) is not found. Images, audio, video, PDFs and plain
+ //! text are shown in the browser with their type; any other file, HTML and
+ //! SVG among them, is sent as a download, so nothing uploaded runs as the
+-//! site's own page.
++//! site's own page. A file in a folder whose `.htaccess` denies
++//! everything, as WooCommerce keeps its downloads and logs, is forbidden, as
++//! Apache forbids it (see `htaccess`).
+ 
+ use std::pin::Pin;
+ use std::sync::Arc;
+@@ -41,6 +43,28 @@ fn shown(name: &str) -> Option<&'static str> {
+     (shown || kind == "application/pdf" || kind == "text/plain").then_some(kind)
+ }
+ 
++/// Whether a folder on the way to `path` below `dir`, the uploads folder
++/// itself included, has an `.htaccess` that denies every request. The walk
++/// ends at the first folder that is not there: nothing below it is.
++fn denied(dir: &std::path::Path, path: &str) -> bool {
++    let mut folder = dir.to_path_buf();
++    if super::htaccess::denies(&folder) {
++        return true;
++    }
++    let mut steps = path.split('/');
++    steps.next_back();
++    for step in steps {
++        folder.push(step);
++        if !folder.is_dir() {
++            return false;
++        }
++        if super::htaccess::denies(&folder) {
++            return true;
++        }
++    }
++    false
++}
++
+ /// How many reads from a bucket run at once. A permit is held only while
+ /// one read is in flight (the stat, or one chunk), never while a client
+ /// takes its time, so slow clients cannot starve the others.
+@@ -108,6 +132,11 @@ fn download(response: &mut Response, kind: Option<&str>) {
+ 
+ /// `decoded` from the uploads folder.
+ fn folder(local: &Local, decoded: &str, headers: &HeaderMap, now: u64) -> Option<Response> {
++    // Apache checks access before it looks for the file, so a file that is
++    // not there is forbidden too, and no body is read for a denied one.
++    if denied(local.dir(), decoded) {
++        return Some(StatusCode::FORBIDDEN.into_response());
++    }
+     let object = local.object(decoded)?;
+     let modified = object.modified;
+     let etag = format!("\"{:x}-{:x}\"", object.bytes.len(), modified);
+diff --git a/crates/hyscribe-http/src/uploads/store.rs b/crates/hyscribe-http/src/uploads/store.rs
+index 7884068a..844e91ae 100644
+--- a/crates/hyscribe-http/src/uploads/store.rs
++++ b/crates/hyscribe-http/src/uploads/store.rs
+@@ -88,6 +88,11 @@ impl Local {
+         Local { dir }
+     }
+ 
++    /// The uploads folder.
++    pub(super) fn dir(&self) -> &Path {
++        &self.dir
++    }
++
+     /// The uploads folder's path of `file`, an attachment's
+     /// `_wp_attached_file`: `None` for one that leaves the folder, as an
+     /// absolute path or `..` would.
+diff --git a/crates/hyscribe-sdk/src/api.rs b/crates/hyscribe-sdk/src/api.rs
+index 4b42c851..3a634654 100644
+--- a/crates/hyscribe-sdk/src/api.rs
++++ b/crates/hyscribe-sdk/src/api.rs
+@@ -1559,6 +1559,96 @@ pub mod widgets {
+     }
+ }
+ 
++/// Random values from the host's CSPRNG and the machine's clock, served in
++/// `init` too: a plugin never seeds randomness of its own.
++pub mod random {
++    use alloc::string::String;
++    use alloc::vec::Vec;
++
++    use super::SdkError;
++    use crate::sys::random as wit;
++
++    /// `random_bytes( $length )`: at most 65536 bytes.
++    pub fn random_bytes(length: u32) -> Result<Vec<u8>, SdkError> {
++        wit::random_bytes(length)
++    }
++
++    /// `wp_rand( $min, $max )`; `wp_rand()` is `wp_rand( 0, 4294967295 )`.
++    pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
++        wit::wp_rand(min, max)
++    }
++
++    /// `wp_generate_password( $length, $special_chars, $extra_special_chars )`,
++    /// through other plugins' `random_password` callbacks: at most 65536.
++    pub fn wp_generate_password(
++        length: u32,
++        special_chars: bool,
++        extra_special_chars: bool,
++    ) -> Result<String, SdkError> {
++        wit::wp_generate_password(length, special_chars, extra_special_chars)
++    }
++
++    /// `wp_generate_uuid4()`.
++    pub fn wp_generate_uuid4() -> Result<String, SdkError> {
++        wit::wp_generate_uuid4()
++    }
++
++    /// `microtime( true )`: whole seconds and microseconds since the epoch,
++    /// the machine's clock now, where `clock::time` is the request's.
++    pub fn microtime() -> (i64, u32) {
++        wit::microtime()
++    }
++
++    /// `hrtime( true )`: a monotonic clock's nanoseconds, in whole microseconds.
++    pub fn hrtime() -> u64 {
++        wit::hrtime()
++    }
++}
++
++/// Files placed in the uploads folder, as `[uploads]` grants them.
++pub mod uploads {
++    use super::SdkError;
++    use crate::Value;
++    use crate::sys::uploads as wit;
++
++    /// `copy( <package>/public/<source>, <uploads>/<target> )` where no file
++    /// is at the target yet: whether it was written.
++    pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
++        wit::copy_file(source, target)
++    }
++
++    /// `wp_insert_attachment( $attachment, <uploads>/<file> )`, `$attachment`
++    /// as JSON: its ID.
++    pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
++        wit::insert_attachment(attachment, file)
++    }
++
++    /// `wp_update_attachment_metadata( $id, wp_generate_attachment_metadata(
++    /// $id, <uploads>/<file> ) )`: the metadata.
++    pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Value, SdkError> {
++        wit::generate_attachment_metadata(id, file).map(Value::__from_wit)
++    }
++
++    /// `wp_mkdir_p( <uploads>/<folder> )` with its `index.html` and its
++    /// `.htaccess` of `htaccess`, `deny from all` or `Options -Indexes`.
++    pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
++        wit::protect_folder(folder, htaccess)
++    }
++}
++
++/// The `wp-config.php` constants the manifest's `[constants] read` names.
++pub mod constants {
++    use super::SdkError;
++    use crate::Value;
++    use crate::sys::constants as wit;
++
++    /// `defined( $name ) ? constant( $name ) : null`: `true` and `false` as
++    /// booleans, an integer as a number, else text; none when not defined.
++    pub fn get(name: &str) -> Result<Option<Value>, SdkError> {
++        wit::get(name).map(|value| value.map(Value::__from_wit))
++    }
++}
++
+ /// `$wpdb` (SDK 0.7, ADR 0025): the extension's own tables, named under
+ /// the manifest's `[database] own` without the prefix, and the tables it
+ /// reads or writes, by `$wpdb`'s names.
+diff --git a/crates/hyscribe-sdk/src/sys.rs b/crates/hyscribe-sdk/src/sys.rs
+index 48cf8713..f79e58b6 100644
+--- a/crates/hyscribe-sdk/src/sys.rs
++++ b/crates/hyscribe-sdk/src/sys.rs
+@@ -1736,3 +1736,115 @@ pub mod widgets {
+         })
+     }
+ }
++
++pub mod random {
++    //! `random`: served while registering too. Bytes count up from
++    //! `State::drawn`, a draw is its lower bound, a password `x`s.
++
++    use alloc::string::String;
++    use alloc::vec::Vec;
++
++    use super::types::SdkError;
++    use super::{failing, with};
++
++    fn served<T>(
++        call: &str,
++        run: impl FnOnce(&mut crate::test::State) -> T,
++    ) -> Result<T, SdkError> {
++        with(|state| failing(state, call).map(|()| run(state)))
++    }
++
++    fn bounded(length: u32) -> Result<usize, SdkError> {
++        match length <= 65_536 {
++            true => Ok(length as usize),
++            false => Err(SdkError::Invalid("at most 65536 at once".into())),
++        }
++    }
++
++    pub fn random_bytes(length: u32) -> Result<Vec<u8>, SdkError> {
++        let length = bounded(length)?;
++        served("random.random-bytes", |state| {
++            let bytes = (0..length).map(|at| state.drawn.wrapping_add(at as u8));
++            let bytes: Vec<u8> = bytes.collect();
++            state.drawn = state.drawn.wrapping_add(length as u8);
++            bytes
++        })
++    }
++
++    pub fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
++        served("random.wp-rand", |_| min.min(max).saturating_abs())
++    }
++
++    pub fn wp_generate_password(length: u32, _: bool, _: bool) -> Result<String, SdkError> {
++        let length = bounded(length)?;
++        served("random.wp-generate-password", |_| "x".repeat(length))
++    }
++
++    pub fn wp_generate_uuid4() -> Result<String, SdkError> {
++        served("random.wp-generate-uuid4", |_| {
++            "00000000-0000-4000-8000-000000000000".into()
++        })
++    }
++
++    pub fn microtime() -> (i64, u32) {
++        with(|state| (state.now, 0))
++    }
++
++    pub fn hrtime() -> u64 {
++        with(|state| u64::try_from(state.now).unwrap_or_default() * 1_000_000_000)
++    }
++}
++
++pub mod constants {
++    //! `constants`: from `State::values`' `constant[<name>]`, served while
++    //! registering too.
++
++    use alloc::format;
++
++    use super::types::{SdkError, Value as Wire};
++    use super::{failing, with};
++
++    pub fn get(name: &str) -> Result<Option<Wire>, SdkError> {
++        let key = format!("constant[{name}]");
++        with(|state| {
++            failing(state, "constants.get")?;
++            Ok(state.values.get(&key).map(crate::Value::__to_wit))
++        })
++    }
++}
++
++pub mod uploads {
++    //! `uploads`: each call kept in `State::placed`.
++
++    use alloc::format;
++
++    use super::live;
++    use super::types::{SdkError, Value as Wire};
++
++    pub fn copy_file(source: &str, target: &str) -> Result<bool, SdkError> {
++        let call = format!("copy {source} {target}");
++        live("uploads.copy-file", |state| state.placed.push(call)).map(|()| true)
++    }
++
++    /// The attachment's ID is its call's place in `State::placed`.
++    pub fn insert_attachment(attachment: &str, file: &str) -> Result<u64, SdkError> {
++        let call = format!("insert {file} {attachment}");
++        live("uploads.insert-attachment", |state| {
++            state.placed.push(call);
++            state.placed.len() as u64
++        })
++    }
++
++    pub fn generate_attachment_metadata(id: u64, file: &str) -> Result<Wire, SdkError> {
++        let call = format!("generate {id} {file}");
++        live("uploads.generate-attachment-metadata", |state| {
++            state.placed.push(call);
++            crate::Value::Int(id as i64).__to_wit()
++        })
++    }
++
++    pub fn protect_folder(folder: &str, htaccess: &str) -> Result<(), SdkError> {
++        let call = format!("protect {folder} {htaccess}");
++        live("uploads.protect-folder", |state| state.placed.push(call))
++    }
++}
+diff --git a/crates/hyscribe-sdk/src/test.rs b/crates/hyscribe-sdk/src/test.rs
+index cec1a85c..8bcf44c3 100644
+--- a/crates/hyscribe-sdk/src/test.rs
++++ b/crates/hyscribe-sdk/src/test.rs
+@@ -179,11 +179,15 @@ pub struct State {
+     /// Each `wp_insert_post()`'s `$postarr`, as JSON; a post's ID is its
+     /// place here, from 1.
+     pub inserted: Vec<String>,
++    /// Each call of the `uploads` interface, with its arguments.
++    pub placed: Vec<String>,
+     /// Each `wp_update_post()`, `wp_trash_post()`, `wp_untrash_post()` and
+     /// `wp_delete_post()`, with its arguments.
+     pub post_writes: Vec<String>,
+     /// `time()`.
+     pub now: i64,
++    /// The byte `random::random_bytes` draws next.
++    pub drawn: u8,
+     /// `gmt_offset`, in seconds, which `current_time()` adds unless in GMT.
+     pub gmt_offset: i64,
+     /// What `current_time( $type, $gmt )` answers for a format, by format
+diff --git a/crates/hyscribe/src/cron.rs b/crates/hyscribe/src/cron.rs
+index 261e634a..9969a3ab 100644
+--- a/crates/hyscribe/src/cron.rs
++++ b/crates/hyscribe/src/cron.rs
+@@ -40,10 +40,7 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
+     let settings = Settings {
+         constants: config.constants,
+         uploads: uploads.unwrap_or_else(|| home.join("uploads")),
+-        extensions: Arc::new(hyscribe_ext::Runtime::new(
+-            &home.join("plugins"),
+-            &home.join("themes"),
+-        )),
++        extensions: Arc::new(crate::extensions(config, home)),
+         secret: hyscribe_http::secret_key(&config.salts),
+         health: hyscribe_http::HealthCron {
+             home: home.to_path_buf(),
+diff --git a/crates/hyscribe/src/lib.rs b/crates/hyscribe/src/lib.rs
+index 2b32dee9..28b92ae6 100644
+--- a/crates/hyscribe/src/lib.rs
++++ b/crates/hyscribe/src/lib.rs
+@@ -650,8 +650,7 @@ fn uninstall(
+         runtime.block_on(async {
+             match hyscribe_db::Writer::open(&config.database, config.mode).await {
+                 Ok(Some(writer)) => {
+-                    let plugins = home.join("plugins");
+-                    let extensions = hyscribe_ext::Runtime::new(&plugins, &home.join("themes"));
++                    let extensions = extensions(config, home);
+                     hyscribe_http::uninstall(&writer, &extensions, found, config.constants).await
+                 }
+                 Ok(None) => Err("shadow mode writes nothing".into()),
+@@ -989,7 +988,7 @@ fn serve(site: &Site<'_>, term: &mut setup::Terminal<'_>) -> Result<Reply, Strin
+                     .with_login_limits(config.login_limits)
+                     .with_uploads(uploads)
+                     .with_install(install(&config, &site.server.0))
+-                    .with_extensions(&home.join("plugins"), &home.join("themes"))
++                    .with_runtime(extensions(&config, home))
+                     .with_registry(&home.join("registry"), signed::roots())
+                     .with_browser_install(browser)
+                     .with_writer(writer);
+@@ -1317,6 +1316,13 @@ fn service(
+     }
+ }
+ 
++/// The extensions installed in the installation's `plugins/` and `themes/`,
++/// with the constants the configuration gives them.
++fn extensions(config: &Config, home: &Path) -> hyscribe_ext::Runtime {
++    let runtime = hyscribe_ext::Runtime::new(&home.join("plugins"), &home.join("themes"));
++    runtime.with_constants(config.extension_constants.clone())
++}
++
+ /// The uploads folder: `UPLOADS_DIR`, an existing site's, else `uploads/`
+ /// in the installation's folder.
+ fn uploads_dir(config: &Config, home: &Path) -> std::path::PathBuf {

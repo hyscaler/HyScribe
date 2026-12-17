@@ -664,6 +664,10 @@ mod tests {
                 r#"{"public":true,"has_archive":"ext-shop","rewrite":{"slug":"ext-product","with_front":false,"feeds":true}}"#,
             ),
             ("ext_gadget", r#"{"public":true,"has_archive":true}"#),
+            (
+                "ext_doc",
+                r#"{"public":true,"hierarchical":true,"rewrite":{"slug":"ext-docs"}}"#,
+            ),
         ];
         let random = crate::random::rule_types(
             types
@@ -689,6 +693,7 @@ mod tests {
             ),
             kind(types[0].0, types[0].1),
             kind(types[1].0, types[1].1),
+            kind(types[2].0, types[2].1),
             rule(
                 "ext-([a-z]+?)([0-9]+)?\\.xml$",
                 "index.php?ext_map=$matches[1]&ext_n=$matches[2]",

@@ -131,7 +131,7 @@ pub(super) fn answer(
         Ok(Ok(outcome)) | Err(Some(outcome)) => Ok(outcome),
         Ok(Err(refused)) => match stopped(site, refused, "an upload") {
             Ok(outcome) => outcome,
-            Err(page) => return page,
+            Err(page) => return *page,
         },
         Err(None) => Err(Error::Unported("an upload")),
     };
@@ -145,10 +145,10 @@ fn stopped(
     site: &Site,
     refused: Refused,
     what: &'static str,
-) -> Result<Result<Outcome, Error>, Response> {
+) -> Result<Result<Outcome, Error>, Box<Response>> {
     match refused {
         Refused::Invalid(last_error) => Ok(Ok(Outcome::InvalidText(last_error))),
-        Refused::Failed(err) => Err(crate::html(crate::database_error(site, &err))),
+        Refused::Failed(err) => Err(Box::new(crate::html(crate::database_error(site, &err)))),
         _ => Ok(Err(Error::Unported(what))),
     }
 }
@@ -185,7 +185,7 @@ pub(super) fn edit_answer(
         }
         Err(refused) => match stopped(site, refused, "an image edit") {
             Ok(outcome) => outcome,
-            Err(page) => return page,
+            Err(page) => return *page,
         },
     };
     attached(site, writer, request, pending, outcome, asker)

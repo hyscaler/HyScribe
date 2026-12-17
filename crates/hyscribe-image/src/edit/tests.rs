@@ -13,7 +13,7 @@ fn pixels(bytes: &[u8]) -> Pixels {
 }
 
 fn run(bytes: &[u8], modifiers: &[Modifier]) -> Result<Edited, Stopped> {
-    edit(bytes, modifiers, &Limits::default(), &NoHooks, b"")
+    edit(bytes, modifiers, &Limits::default(), &NoHooks)
 }
 
 fn crop(left: f64, top: f64, width: f64, height: f64) -> Modifier {
@@ -99,7 +99,7 @@ fn stops_where_php_is_not_matched_or_fails() {
         bytes: 10,
         ..Limits::default()
     };
-    let loaded = edit(&jpeg, &turn, &small, &NoHooks, b"");
+    let loaded = edit(&jpeg, &turn, &small, &NoHooks);
     assert_eq!(loaded, Err(Stopped::Load));
     // Metadata PHP reads in ways not ported is not read by an edit.
     let mut xmp = jpeg.clone();
@@ -126,7 +126,7 @@ fn stops_where_php_is_not_matched_or_fails() {
     };
     let turned = [Modifier::Rotate { angle: 45.0 }];
     assert_eq!(
-        edit(&jpeg, &turned, &narrow, &NoHooks, b""),
+        edit(&jpeg, &turned, &narrow, &NoHooks),
         Err(Stopped::Rotate)
     );
     // What the format cannot hold is not saved.

@@ -153,11 +153,10 @@ impl Uploads {
             .read(&edit.file, self.limits.bytes.saturating_add(1));
         let original = read.ok_or(Refused::Unported)?;
         let (limits, hooks) = (self.limits, Arc::clone(&self.hooks));
-        let host = hyscribe_render::link::host(site.raw_option("siteurl"));
         let modifiers = modifiers(edit);
         let ran = self.pool.run(move || {
             let hooks: &dyn Hooks = &*hooks;
-            hyscribe_image::edit::edit(&original, &modifiers, &limits, hooks, &host)
+            hyscribe_image::edit::edit(&original, &modifiers, &limits, hooks)
         });
         // A job the pool drops is an editor that cannot load the image.
         let edited = ran.unwrap_or(Err(Stopped::Load)).map_err(refused_by)?;

@@ -37,17 +37,15 @@ pub struct Edited {
 }
 
 /// `bytes` edited as `edit_media_item()` edits a file: the EXIF orientation
-/// applied first, then `modifiers` in order, `upload_host` the uploads URL's
-/// host for reading the metadata.
+/// applied first, then `modifiers` in order.
 pub fn edit(
     bytes: &[u8],
     modifiers: &[Modifier],
     limits: &Limits,
     hooks: &dyn Hooks,
-    upload_host: &[u8],
 ) -> Result<Edited, Stopped> {
     let mut editor = Editor::load(bytes, "", limits, hooks).map_err(|err| match err {
-        Error::TooLarge => Stopped::Load,
+        Error::TooLarge(_) => Stopped::Load,
         _ => Stopped::Unported,
     })?;
     // The orientation alone, as `maybe_exif_rotate()` reads it: the rest of

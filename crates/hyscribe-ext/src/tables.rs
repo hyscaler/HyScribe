@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
+use hyscribe_sqlcheck::{CoreIndex, NETWORK_CORE, SCOPED_CORE, WHOLE_CORE};
 
 /// `[database]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,7 +22,14 @@ pub struct Tables {
     /// `personal`: the [`hyscribe_sqlcheck::PERSONAL`] columns of the tables
     /// it reads.
     pub personal: bool,
+    /// `indexes`: the indexes it adds to WordPress's tables, each
+    /// `table.name(column,column)` (SDK 0.8, the exception of ADR 0003).
+    pub indexes: BTreeSet<String>,
 }
+
+/// The most indexes an extension adds to WordPress's tables, each a cost to
+/// every write of its table.
+const MAX_INDEXES: usize = 8;
 
 /// The longest name, so `{prefix}{name}` fits 64 bytes with a prefix of 16.
 const MAX_NAME: usize = 48;
@@ -109,11 +116,41 @@ impl Tables {
                 "{name} is WordPress's: the [users] and meta interfaces write it"
             ));
         }
-        Ok(())
+        self.check_indexes()
+    }
+
+    /// The checks of `indexes`: each of the form the host takes, on a
+    /// core table and not named as one of WordPress's own, no name twice.
+    fn check_indexes(&self) -> Result<(), String> {
+        let mut names = BTreeSet::new();
+        for declared in &self.indexes {
+            let Some(index) = CoreIndex::read(declared) else {
+                return Err(format!(
+                    "[database] indexes {declared} is not table.name(column,column) of one of WordPress's tables, with a name that is not WordPress's"
+                ));
+            };
+            if !names.insert((index.table().to_owned(), index.name().to_owned())) {
+                return Err(format!("[database] indexes names {declared} twice"));
+            }
+        }
+        match names.len() > MAX_INDEXES {
+            true => Err(format!("[database] indexes takes at most {MAX_INDEXES}")),
+            false => Ok(()),
+        }
+    }
+
+    /// The declared index `name`, as `table.name`.
+    pub(crate) fn index(&self, name: &str) -> Result<CoreIndex, String> {
+        let mut declared = self
+            .indexes
+            .iter()
+            .filter_map(|index| CoreIndex::read(index));
+        let found = declared.find(|index| format!("{}.{}", index.table(), index.name()) == name);
+        found.ok_or_else(|| format!("{name} is not in the manifest's [database] indexes"))
     }
 
     /// What the Plugins screen lists before activation.
-    pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 4] {
+    pub(crate) fn listed(&self) -> [(&'static str, Vec<String>); 5] {
         let shown = |name: &String| match shows(name) {
             Some(words) => format!("{name}: {words}"),
             None => name.clone(),
@@ -137,6 +174,10 @@ impl Tables {
             (
                 "Personal data in the database",
                 personal.into_iter().collect(),
+            ),
+            (
+                "Indexes it adds to WordPress's tables",
+                self.indexes.iter().cloned().collect(),
             ),
         ]
     }

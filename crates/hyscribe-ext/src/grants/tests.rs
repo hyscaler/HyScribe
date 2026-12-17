@@ -36,6 +36,7 @@ fn grants() -> Grants {
             read: set(&["posts", "other_log"]),
             write: set(&["shared_log"]),
             personal: true,
+            indexes: set(&["posts.cf7_type(post_type)"]),
         },
         cookies: set(&[]),
         read_options: set(&["blog_public"]),
@@ -457,6 +458,7 @@ fn lists_what_it_asks_for() {
             "Database tables it reads",
             "Database tables it writes",
             "Personal data in the database",
+            "Indexes it adds to WordPress's tables",
         ]
     );
     assert_eq!(listed[1].1, ["blog_public"]);

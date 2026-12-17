@@ -793,6 +793,7 @@ impl Shared {
             answer.map(|answer| (func, answer))
         });
         store.data_mut().chains.clear();
+        store.data_mut().transaction = None;
         let used = store.data_mut().meter.finish();
         let ledger = self.ledgers.get(ext).into_iter();
         ledger.for_each(|ledger| lock(ledger).spent += used);

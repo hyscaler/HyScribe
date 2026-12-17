@@ -9,6 +9,8 @@ use hyscribe_testkit::fixture_database;
 
 use super::*;
 
+mod transactions;
+
 /// The test extension, built from source as `hyscribe-ext`'s tests build it.
 #[allow(dead_code, reason = "only its component is used here")]
 #[path = "../../../hyscribe-ext/tests/guest/mod.rs"]
@@ -93,6 +95,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             None,
             Arc::default(),
             None,
+            Arc::default(),
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -236,6 +239,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             Some(posting()),
             Arc::default(),
             None,
+            Arc::default(),
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
@@ -377,6 +381,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -468,6 +473,7 @@ async fn requests_go_through_the_site_s_client() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -490,6 +496,7 @@ async fn requests_go_through_the_site_s_client() {
             None,
             Arc::default(),
             None,
+            Arc::default(),
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
         (page, lost, off)
@@ -519,6 +526,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     assert_eq!(
         (live.current_user(), live.user_can("read", &[])),
@@ -554,6 +562,7 @@ async fn auth_answers_for_the_logged_in_user() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     ));
     let can = async |capability: &'static str| {
         asked(&live, move |live| live.user_can(capability, &[])).await
@@ -580,6 +589,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -603,6 +613,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
@@ -627,6 +638,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -642,6 +654,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
@@ -664,6 +677,7 @@ fn user_options_are_the_current_user_s() {
             posting,
             Arc::default(),
             None,
+            Arc::default(),
         )
     };
     assert_eq!(live(None).current(), 0);
@@ -690,6 +704,7 @@ fn what_is_not_served_yet() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let unserved = Err(UNSERVED.to_string());
     let missing = Err("settings group g is not on this page".to_string());
@@ -1024,6 +1039,7 @@ async fn a_query_fails_with_its_statement() {
             None,
             Arc::default(),
             None,
+            Arc::default(),
         );
         let answer = tokio::task::spawn_blocking(move || live.query(&asked));
         let mut write = writer.begin().await.unwrap();
@@ -1110,6 +1126,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         posting,
         Arc::default(),
         None,
+        Arc::default(),
     );
     (writer, Arc::new(live))
 }
@@ -1185,6 +1202,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
@@ -1200,6 +1218,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         Some(Secret::new("sk")),
+        Arc::default(),
     );
     assert_eq!(
         configured.context(&call, &|_| false),
@@ -1226,6 +1245,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let acting = Arc::new(acting);
     let reads_only = async {
@@ -1312,6 +1332,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
         Some(posting()),
         Arc::default(),
         None,
+        Arc::default(),
     );
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
@@ -1344,6 +1365,7 @@ async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Wr
         posting,
         Arc::default(),
         None,
+        Arc::default(),
     )
 }
 
@@ -1452,6 +1474,7 @@ async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     ));
     let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
     let drawn = rand(Vec::new()).await.unwrap();
@@ -1613,6 +1636,7 @@ async fn a_page_view_reads_on_the_read_session() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let own = BTreeSet::new();
     let read = BTreeSet::from(["options".to_string()]);
@@ -1711,6 +1735,7 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
     assert_eq!(next.await.unwrap(), None);

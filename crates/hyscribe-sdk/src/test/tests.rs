@@ -1894,3 +1894,53 @@ fn an_unheld_answer_is_an_error() {
     host.state(|state| state.fails.insert("dates"));
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
 }
+
+/// What `db::transaction()` did: its work kept or undone, refused in
+/// another of the plugin's, and told when it is a savepoint.
+#[test]
+fn transactions() {
+    let host = host();
+    let kept = db::transaction(Ok::<_, SdkError>);
+    assert_eq!(
+        kept.map(|begun| format!("{begun:?}")),
+        Ok("Begun::Transaction".into())
+    );
+    host.state(|state| state.nested = true);
+    let undone = db::transaction(|begun| {
+        assert_eq!(begun, db::Begun::Savepoint);
+        db::transaction(|_| Ok::<(), SdkError>(()))
+    });
+    assert_eq!(
+        undone,
+        Err(SdkError::Invalid("a transaction is open".into()))
+    );
+    host.state(|state| {
+        assert_eq!(state.transactions, ["begin", "commit", "begin", "rollback"]);
+        state.fails.insert("transactions.commit");
+        state.fails.insert("transactions.rollback");
+    });
+    let lost = db::transaction(|_| Ok::<_, SdkError>(1));
+    assert_eq!(lost, Err(failed("transactions.commit")));
+    host.state(|state| state.transactions.clear());
+    let lost = db::transaction(|_| Err::<(), _>(SdkError::Denied("no".into())));
+    assert_eq!(lost, Err(failed("transactions.rollback")));
+    host.state(|state| state.fails.insert("transactions.begin"));
+    let never = db::transaction(|_| Ok::<_, SdkError>(1));
+    assert_eq!(never, Err(failed("transactions.begin")));
+}
+
+/// A declared index is there once, until it is dropped.
+#[test]
+fn core_table_indexes() {
+    let host = host();
+    let index = "comments.shop_type";
+    assert_eq!(
+        [db::add_index(index), db::add_index(index)],
+        [Ok(true), Ok(false)]
+    );
+    host.state(|state| assert!(state.indexes.contains(index)));
+    assert_eq!(
+        [db::drop_index(index), db::drop_index(index)],
+        [Ok(true), Ok(false)]
+    );
+}

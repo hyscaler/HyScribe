@@ -174,6 +174,7 @@ impl Manifest {
                     read: database.names("read"),
                     write: database.names("write"),
                     personal: database.flag("personal"),
+                    indexes: database.names("indexes"),
                 },
                 plugin_file: None,
             },
@@ -253,6 +254,9 @@ impl Manifest {
         }
         if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
+        }
+        if !self.grants.database.indexes.is_empty() && !since(&self.sdk, BASICS) {
+            return Err(format!("[database] indexes needs SDK {BASICS} or later"));
         }
         if !self.grants.cookies.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[request] cookies needs SDK {BASICS} or later"));

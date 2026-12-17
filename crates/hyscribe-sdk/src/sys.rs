@@ -1736,3 +1736,69 @@ pub mod widgets {
         })
     }
 }
+
+pub mod transactions {
+    //! `transactions`: what each call did is kept in `transactions`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    /// `begun`.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Begun {
+        /// A transaction of its own.
+        Transaction,
+        /// A savepoint in one open already.
+        Savepoint,
+    }
+
+    wire_debug!(Begun {
+        Transaction,
+        Savepoint
+    });
+
+    /// A savepoint where `nested` says one is open, refused while the
+    /// plugin's own is.
+    pub fn begin() -> Result<Begun, SdkError> {
+        live("transactions.begin", |state| {
+            if state.transactions.last() == Some(&"begin") {
+                return Err(SdkError::Invalid("a transaction is open".into()));
+            }
+            state.transactions.push("begin");
+            Ok(match state.nested {
+                true => Begun::Savepoint,
+                false => Begun::Transaction,
+            })
+        })
+        .and_then(|begun| begun)
+    }
+
+    pub fn commit() -> Result<(), SdkError> {
+        live("transactions.commit", |state| {
+            state.transactions.push("commit")
+        })
+    }
+
+    pub fn rollback() -> Result<(), SdkError> {
+        live("transactions.rollback", |state| {
+            state.transactions.push("rollback")
+        })
+    }
+}
+
+pub mod core_indexes {
+    //! `core-indexes`, kept in `indexes`.
+
+    use super::live;
+    use super::types::SdkError;
+
+    pub fn add(index: &str) -> Result<bool, SdkError> {
+        live("core-indexes.add", |state| {
+            state.indexes.insert(index.into())
+        })
+    }
+
+    pub fn drop(index: &str) -> Result<bool, SdkError> {
+        live("core-indexes.drop", |state| state.indexes.remove(index))
+    }
+}

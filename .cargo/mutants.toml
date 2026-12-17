@@ -28,4 +28,6 @@ exclude_re = [
     "hyscribe-http/src/uploads/range\\.rs:.*(in fuzz$|replace fuzz )",
     # hyscribe-http Streamed: the idle cut off compares a clock's elapsed time with the limit, which no input makes equal to the nanosecond.
     "hyscribe-http/src/uploads/serve\\.rs:\\d+:41: replace > with >= in <impl hyper::body::Body for Streamed>::poll_frame",
+    # hyscribe-ext items: the field check is a build-time check, its body only names fields.
+    "hyscribe-ext/src/items\\.rs:.*replace every_field",
 ]

@@ -49,6 +49,10 @@ pub trait PostsSite: PageSite {
     fn option(&self, name: &str) -> Option<Vec<u8>>;
     /// `wp_max_upload_size()`: `UPLOAD_MAX_SIZE`, in bytes.
     fn max_upload_size(&self) -> u64;
+    /// The sizes the theme and the extensions add with `add_image_size()`.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        Vec::new()
+    }
     /// `get_post_class( $class, $post )` in the admin, joined by spaces.
     fn post_class(&self, class: &str, post: &Post) -> String;
     /// `get_the_terms( $post, $taxonomy )`.

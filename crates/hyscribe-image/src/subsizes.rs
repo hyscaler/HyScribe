@@ -8,6 +8,7 @@
 //! keeps its width and height and gets no sizes, as PHP keeps an image its
 //! editor fails on.
 
+use hyscribe_model::image_sizes::{AddedSize, MAX_SIDE};
 use hyscribe_phpser::{Key, Value, lookup};
 use hyscribe_render::attachment::constrain_dimensions;
 
@@ -49,9 +50,15 @@ pub struct SubSize {
     pub crop: Crop,
 }
 
-/// `wp_get_registered_image_subsizes()` of a site with `option` and
-/// WordPress's own two added sizes, 1536x1536 and 2048x2048.
-pub fn wp_get_registered_image_subsizes(option: &dyn Fn(&str) -> Vec<u8>) -> Vec<SubSize> {
+/// `wp_get_registered_image_subsizes()` of a site with `option`, WordPress's
+/// own two added sizes, 1536x1536 and 2048x2048, and the sizes a theme and
+/// the extensions `added`: a size of a name core has replaces core's in
+/// its place, the others follow in the order added, and a size with no
+/// width and no height is left out.
+pub fn registered_image_subsizes(
+    option: &dyn Fn(&str) -> Vec<u8>,
+    added: &[AddedSize],
+) -> Vec<SubSize> {
     let int = |name: String| {
         let text = String::from_utf8_lossy(&option(&name)).into_owned();
         let digits: String = text
@@ -61,33 +68,145 @@ pub fn wp_get_registered_image_subsizes(option: &dyn Fn(&str) -> Vec<u8>) -> Vec
             .collect();
         digits.parse::<u32>().unwrap_or(0)
     };
-    let mut sizes = Vec::new();
-    for name in ["thumbnail", "medium", "medium_large", "large"] {
-        let (width, height) = (int(format!("{name}_size_w")), int(format!("{name}_size_h")));
+    let from_options = |name: &str| {
         let crop = option(&format!("{name}_crop"));
-        let crop = if crop.is_empty() || crop == b"0" {
-            Crop::No
-        } else {
-            Crop::centre()
-        };
-        if width != 0 || height != 0 {
-            sizes.push(SubSize {
-                name: name.into(),
-                width,
-                height,
-                crop,
-            });
+        SubSize {
+            name: name.into(),
+            width: int(format!("{name}_size_w")),
+            height: int(format!("{name}_size_h")),
+            crop: if crop.is_empty() || crop == b"0" {
+                Crop::No
+            } else {
+                Crop::centre()
+            },
         }
+    };
+    let side = |name: &str, side| SubSize {
+        name: name.into(),
+        width: side,
+        height: side,
+        crop: Crop::No,
+    };
+    let core = ["thumbnail", "medium", "medium_large", "large"].map(from_options);
+    let wider = [side("1536x1536", 1536), side("2048x2048", 2048)];
+    let known: Vec<SubSize> = core.into_iter().chain(wider).collect();
+    let extra = added
+        .iter()
+        .filter(|size| known.iter().all(|core| core.name != size.name))
+        .map(|size| (size.name.clone(), size));
+    let mut names: Vec<(String, Option<&AddedSize>)> = known
+        .iter()
+        .map(|size| {
+            (
+                size.name.clone(),
+                added.iter().find(|a| a.name == size.name),
+            )
+        })
+        .collect();
+    names.extend(extra.map(|(name, size)| (name, Some(size))));
+    let sizes = names.into_iter().filter_map(|(name, added)| {
+        let size = match added {
+            Some(added) => SubSize {
+                name,
+                width: added.width,
+                height: added.height,
+                crop: crop_of(&added.crop),
+            },
+            None => known.iter().find(|size| size.name == name)?.clone(),
+        };
+        (size.width != 0 || size.height != 0).then_some(size)
+    });
+    sizes.collect()
+}
+
+/// `wp_get_registered_image_subsizes()` of a site with `option` alone.
+pub fn wp_get_registered_image_subsizes(option: &dyn Fn(&str) -> Vec<u8>) -> Vec<SubSize> {
+    registered_image_subsizes(option, &[])
+}
+
+/// A size's `$crop`: a list of two positions, else its truth.
+fn crop_of(crop: &Value) -> Crop {
+    match crop.as_array() {
+        Some(positions) => {
+            let at = |n| {
+                lookup_int(positions, n)
+                    .map(|value| String::from_utf8_lossy(&value.to_php_string()).into_owned())
+                    .unwrap_or_else(|| "center".into())
+            };
+            Crop::At(at(0), at(1))
+        }
+        None if matches!(crop, Value::Bool(false) | Value::Null | Value::Int(0)) => Crop::No,
+        None if crop
+            .as_bytes()
+            .is_some_and(|text| text.is_empty() || text == b"0") =>
+        {
+            Crop::No
+        }
+        None => Crop::centre(),
     }
-    for side in [1536, 2048] {
-        sizes.push(SubSize {
-            name: format!("{side}x{side}"),
-            width: side,
-            height: side,
-            crop: Crop::No,
+}
+
+fn lookup_int(entries: &[(Key, Value)], n: i64) -> Option<&Value> {
+    entries
+        .iter()
+        .find(|(key, _)| *key == Key::Int(n))
+        .map(|(_, value)| value)
+}
+
+/// `intermediate_image_sizes_advanced`'s array: each size's name and its
+/// `width`, `height` and `crop`.
+pub fn sizes_value(sizes: &[SubSize]) -> Value {
+    let text = |text: &str| Value::String(text.as_bytes().to_vec());
+    let entries = sizes.iter().map(|size| {
+        let crop = match &size.crop {
+            Crop::No => Value::Bool(false),
+            Crop::At(x, y) if x == "center" && y == "center" => Value::Bool(true),
+            Crop::At(x, y) => Value::Array(vec![(Key::Int(0), text(x)), (Key::Int(1), text(y))]),
+        };
+        let entry = vec![
+            (
+                Key::String(b"width".to_vec()),
+                Value::Int(size.width.into()),
+            ),
+            (
+                Key::String(b"height".to_vec()),
+                Value::Int(size.height.into()),
+            ),
+            (Key::String(b"crop".to_vec()), crop),
+        ];
+        (
+            Key::String(size.name.clone().into_bytes()),
+            Value::Array(entry),
+        )
+    });
+    Value::Array(entries.collect())
+}
+
+/// The sizes a filter answered with, at most `limit`, each side at most
+/// [`MAX_SIDE`]; an entry that is no size array is left out.
+pub fn sizes_from_value(value: &Value, limit: usize) -> Vec<SubSize> {
+    let int = |entry: &Value, name: &str| {
+        let side = entry.get_str(name).map_or(0, |side| match side {
+            Value::Int(n) => *n,
+            other => String::from_utf8_lossy(&other.to_php_string())
+                .trim()
+                .parse()
+                .unwrap_or(0),
         });
-    }
-    sizes
+        u32::try_from(side.clamp(0, i64::from(MAX_SIDE))).unwrap_or(0)
+    };
+    let entries = value.as_array().unwrap_or_default();
+    let sizes = entries.iter().filter_map(|(key, entry)| {
+        let Key::String(name) = key else { return None };
+        entry.as_array()?;
+        Some(SubSize {
+            name: String::from_utf8_lossy(name).into_owned(),
+            width: int(entry, "width"),
+            height: int(entry, "height"),
+            crop: entry.get_str("crop").map_or(Crop::No, crop_of),
+        })
+    });
+    sizes.take(limit).collect()
 }
 
 /// `(int) round()` as PHP rounds, half away from zero.

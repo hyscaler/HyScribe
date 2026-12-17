@@ -603,7 +603,10 @@ fn constrain_for_editor(site: &dyn Site, width: i64, height: i64, size: Size<'_>
         // The sizes core adds with `add_image_size()`.
         "1536x1536" => (1536, 1536),
         "2048x2048" => (2048, 2048),
-        _ => (width, height),
+        _ => hyscribe_model::image_sizes::find(&site.added_image_sizes(), size)
+            .map_or((width, height), |added| {
+                (i64::from(added.width), i64::from(added.height))
+            }),
     };
     constrain_dimensions(width, height, max_width, max_height)
 }

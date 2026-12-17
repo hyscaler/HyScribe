@@ -4,7 +4,7 @@
 //! modes, Add New Media, `media-new.php`, and an attachment's edit screen;
 //! with the media library `wp_enqueue_media()` brings to a screen.
 
-use hyscribe_image::subsizes::{Crop, wp_get_registered_image_subsizes};
+use hyscribe_image::subsizes::{Crop, registered_image_subsizes};
 use hyscribe_model::hooks::apply_filters;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::date::MONTHS;
@@ -261,7 +261,10 @@ fn crop_value(crop: Crop) -> Value {
 /// `media-upload-pipeline`: `wp_get_media_library_upload_settings()` and
 /// whether the screen is a block editor.
 pub(crate) fn upload_pipeline_script(site: &dyn PostsSite, block_editor: bool) -> String {
-    let sizes = wp_get_registered_image_subsizes(&|name| site.option(name).unwrap_or_default());
+    let sizes = registered_image_subsizes(
+        &|name| site.option(name).unwrap_or_default(),
+        &site.added_image_sizes(),
+    );
     let sizes = sizes.into_iter().map(|size| {
         let crop = crop_value(size.crop);
         let entry = object(vec![

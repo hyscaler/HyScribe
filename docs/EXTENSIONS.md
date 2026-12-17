@@ -64,6 +64,7 @@ post_types = ["wpcf7_contact_form"]
 mail = true
 filesystem = ["uploads/wpcf7_uploads"]  # folders whose files mail may attach
 hash_schemes = ["wpcf7_submission"]     # SDK 0.6: its own wp_hash() schemes, never WordPress's
+image_sizes = ["wpcf7_thumb"]           # SDK 0.8: the image sizes it adds with add_image_size()
 
 [meta]
 keys = ["_form", "_mail", "_messages"]  # a name, or a prefix ending in *
@@ -257,6 +258,14 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - On a classic theme's page, as the page's viewer sees it, the request's unique IDs counted on with the page's; `failed` off such a page (a block theme registers no sidebar), past 8 MiB, and for a widget whose output is not ported. An index that is neither a name nor a number is `invalid`
 - Checked against PHP through the plugin the test extension stands in for, whose `body_class` takes the default install's widgets with Twenty Twenty-One active, as the test theme registers its sidebar, and the sidebars registered (`reference/content-reads/golden.sh sidebar`)
 - Not yet: off a page (in a REST route or `template_redirect`), and the hooks with array arguments (`dynamic_sidebar_params`, `dynamic_sidebar`, `widget_display_callback`)
+
+### Image sizes (SDK 0.8)
+
+- `image_sizes::add( $name, $width, $height, $crop )` (the `image-sizes` interface) is `add_image_size()`, in `init`, for a name the manifest lists under `[capabilities] image_sizes` (a grant of its own, shown on the Plugins screen as "Image sizes it adds"). A classic theme adds sizes with `theme::add_image_size()` and `theme::set_post_thumbnail_size()` (`post-thumbnail`) in its setup, without a grant
+- The site registers core's sizes, then the theme's, then the extensions', as `wp_get_registered_image_subsizes()` lists them: a name added again keeps its place, a name core registers takes the added width, height and crop over the media options, and a size with no width and no height is left out. At most 32 sizes are added to a site, each side at most 4096 pixels and a name at most 64 bytes, so an upload cannot be made to cost unbounded memory, time or disk; a site with no such extension makes the files and rows it did before
+- Uploads, the REST media routes, the media screen's settings and the editor's `imageSizes` make the registered sizes and write the attachment metadata PHP writes; `wp_get_attachment_image()`, the srcset, featured images and the media widget find a size by name, and an image uploaded before the size existed answers with its full file at the size's constrained dimensions, as PHP does. `intermediate_image_sizes_advanced` reaches extensions as an array of `width`, `height` and `crop` by name, its answer held to the same bounds
+- Checked against PHP's `wp_get_registered_image_subsizes()`, `get_intermediate_image_sizes()`, `wp_get_additional_image_sizes()` and `image_constrain_size_for_editor()` after a theme's, a plugin's and the media options' changes (`reference/image-sizes/golden.sh`)
+- Not yet: generating a size for an image that has none (`WC_Regenerate_Images` resizing on first view through `image_get_intermediate_size`), the `intermediate_image_sizes` filter, and image edits that remake sizes
 
 ### REST routes (SDK 0.5)
 

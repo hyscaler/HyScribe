@@ -8,9 +8,7 @@
 
 use std::sync::LazyLock;
 
-use hyscribe_image::subsizes::{
-    SubSize, image_resize_dimensions, wp_get_registered_image_subsizes,
-};
+use hyscribe_image::subsizes::{SubSize, image_resize_dimensions, registered_image_subsizes};
 use hyscribe_model::Post;
 use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, wp_basename};
 use hyscribe_render::attachment::{attachment_url, image_downsize, is_image, metadata};
@@ -150,7 +148,10 @@ pub(crate) fn attachment_link(context: &Context, post: &Post, sample: bool) -> V
 
 /// `wp_get_registered_image_subsizes()` of the site's options.
 pub(crate) fn registered_sizes(context: &Context) -> Vec<SubSize> {
-    wp_get_registered_image_subsizes(&|name| context.option(name).unwrap_or_default())
+    registered_image_subsizes(
+        &|name| context.option(name).unwrap_or_default(),
+        &context.site.reads().added_image_sizes(),
+    )
 }
 
 /// `wp_getimagesize( wp_get_original_image_path() )` of an image with an

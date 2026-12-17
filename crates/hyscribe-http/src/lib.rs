@@ -699,6 +699,25 @@ impl Site {
             .unwrap_or(&self.home)
     }
 
+    /// The sizes `add_image_size()` added: the active theme's, from its
+    /// setup, then the extensions' from `init`, as `after_setup_theme` runs
+    /// before `init`; at most 32 among them.
+    pub(crate) fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        let Some(running) = &self.running else {
+            return Vec::new();
+        };
+        let mut sizes = Vec::new();
+        let all = running
+            .theme
+            .image_sizes()
+            .into_iter()
+            .chain(running.request.image_sizes());
+        for size in all {
+            let _ = hyscribe_model::image_sizes::add(&mut sizes, size);
+        }
+        sizes
+    }
+
     /// The rewrite rules for the permalink options as they are now, with
     /// the running extensions' own.
     fn build_rewriter(&mut self) {

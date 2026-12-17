@@ -843,9 +843,10 @@ impl Uploads {
         handled: &Handled,
         id: u64,
     ) -> Result<Generated, Refused> {
-        let sizes = hyscribe_image::subsizes::wp_get_registered_image_subsizes(&|name| {
-            site.raw_option(name).to_vec()
-        });
+        let sizes = hyscribe_image::subsizes::registered_image_subsizes(
+            &|name| site.raw_option(name).to_vec(),
+            &site.added_image_sizes(),
+        );
         let host = hyscribe_render::link::host(site.raw_option("siteurl"));
         let (bytes, file, mime) = (
             handled.bytes.clone(),

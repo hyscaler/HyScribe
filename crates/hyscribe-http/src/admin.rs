@@ -791,6 +791,9 @@ impl PostsSite for Admin<'_> {
     fn max_upload_size(&self) -> u64 {
         self.site.install.upload_max_size
     }
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        self.site.added_image_sizes()
+    }
     fn post_class(&self, class: &str, post: &Post) -> String {
         let classes = hyscribe_render::post::post_class(&self.reads.reads, None, class, post);
         String::from_utf8_lossy(&classes).into_owned()

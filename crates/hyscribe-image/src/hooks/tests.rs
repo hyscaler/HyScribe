@@ -68,3 +68,44 @@ fn the_filters_whose_values_cross_reach_the_extensions() {
     ];
     assert_eq!(fired, expected);
 }
+
+#[test]
+fn an_extension_sets_the_sizes_an_upload_makes() {
+    use crate::subsizes::{Crop, sizes_value};
+    use hyscribe_phpser::Key;
+    use hyscribe_testkit::hooks::recorded;
+    let size = |name: &str, width, height, crop| SubSize {
+        name: name.into(),
+        width,
+        height,
+        crop,
+    };
+    let given = vec![
+        size("thumbnail", 150, 150, Crop::centre()),
+        size("medium", 300, 300, Crop::No),
+    ];
+    let entry = |width: i64, height: i64| {
+        Value::Array(vec![
+            (Key::String(b"width".to_vec()), Value::Int(width)),
+            (Key::String(b"height".to_vec()), Value::Int(height)),
+            (Key::String(b"crop".to_vec()), Value::Bool(true)),
+        ])
+    };
+    let answer = Value::Array(vec![
+        (Key::String(b"huge".to_vec()), entry(1 << 40, -5)),
+        (Key::Int(3), entry(1, 1)),
+        (Key::String(b"empty".to_vec()), Value::Int(1)),
+    ]);
+    let (got, fired) = recorded(&[("intermediate_image_sizes_advanced", answer)], || {
+        NoHooks.intermediate_image_sizes_advanced(given.clone(), &Value::Null, 9)
+    });
+    assert_eq!(got, [size("huge", 4096, 0, Crop::centre())]);
+    assert_eq!(fired[0].1, sizes_value(&given));
+    assert_eq!(fired[0].2, vec![Value::Null, Value::Int(9)]);
+    // An answer that is the array it was given keeps the sizes as they are.
+    let (same, _) = recorded(
+        &[("intermediate_image_sizes_advanced", sizes_value(&given))],
+        || NoHooks.intermediate_image_sizes_advanced(given.clone(), &Value::Null, 9),
+    );
+    assert_eq!(same, given);
+}

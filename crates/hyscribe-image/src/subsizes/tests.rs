@@ -654,3 +654,144 @@ fn takes_the_cover_as_php_does() {
         assert_eq!(lookup(meta, "image"), Some(&kept));
     }
 }
+
+#[test]
+fn added_sizes_follow_core_s_and_replace_one_of_their_name() {
+    let added = |name: &str, crop: Value| AddedSize {
+        name: name.into(),
+        width: 600,
+        height: 0,
+        crop,
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let positions = Value::Array(vec![(Key::Int(0), text("left"))]);
+    let sizes = registered_image_subsizes(
+        &|_| b"1".to_vec(),
+        &[
+            added("single", Value::Bool(true)),
+            added("plain", Value::Bool(false)),
+            added("zero", text("0")),
+            added("none", Value::Null),
+            added("at", positions),
+            added("1536x1536", Value::Bool(true)),
+        ],
+    );
+    let names: Vec<&str> = sizes.iter().map(|size| size.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "thumbnail",
+            "medium",
+            "medium_large",
+            "large",
+            "1536x1536",
+            "2048x2048",
+            "single",
+            "plain",
+            "zero",
+            "none",
+            "at"
+        ]
+    );
+    assert_eq!(sizes[4].width, 600);
+    assert_eq!(sizes[6].crop, Crop::centre());
+    for plain in &sizes[7..10] {
+        assert_eq!(plain.crop, Crop::No, "{}", plain.name);
+    }
+    assert_eq!(sizes[10].crop, Crop::At("left".into(), "center".into()));
+    let round = sizes_from_value(&sizes_value(&sizes), 99);
+    assert_eq!(round, sizes);
+    assert_eq!(sizes_from_value(&sizes_value(&sizes), 2).len(), 2);
+}
+
+/// `wp_get_registered_image_subsizes()` after each step of
+/// `reference/image-sizes/golden.php`, as the theme, the plugin and the
+/// media options change the sizes.
+#[test]
+fn registered_sizes_are_php_s() {
+    let size = |name: &str, width, height, crop: Value| AddedSize {
+        name: name.into(),
+        width,
+        height,
+        crop,
+    };
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let corner = Value::Array(vec![
+        (Key::Int(0), text("left")),
+        (Key::Int(1), text("top")),
+    ]);
+    let defaults = |name: &str| match name {
+        "thumbnail_size_w" | "thumbnail_size_h" => b"150".to_vec(),
+        "thumbnail_crop" => b"1".to_vec(),
+        "medium_size_w" | "medium_size_h" => b"300".to_vec(),
+        "medium_large_size_w" => b"768".to_vec(),
+        "large_size_w" | "large_size_h" => b"1024".to_vec(),
+        _ => b"0".to_vec(),
+    };
+    let changed = |name: &str| match name {
+        "thumbnail_size_w" => b"120".to_vec(),
+        "thumbnail_size_h" => b"90".to_vec(),
+        "medium_size_w" | "medium_size_h" => b"0".to_vec(),
+        _ => defaults(name),
+    };
+    let steps: [(&str, Vec<AddedSize>, &dyn Fn(&str) -> Vec<u8>); 5] = [
+        ("core", vec![], &defaults),
+        (
+            "theme",
+            vec![
+                size("post-thumbnail", 800, 600, Value::Bool(true)),
+                size("wide", 1200, 0, Value::Bool(false)),
+            ],
+            &defaults,
+        ),
+        (
+            "plugin",
+            vec![
+                size("woocommerce_thumbnail", 300, 300, Value::Bool(true)),
+                size("woocommerce_single", 600, 0, Value::Bool(false)),
+                size("woocommerce_gallery_thumbnail", 100, 100, Value::Bool(true)),
+                size("corner", 100, 100, corner),
+            ],
+            &defaults,
+        ),
+        (
+            "again",
+            vec![
+                size("wide", 900, 450, Value::Bool(true)),
+                size("thumbnail", 5, 5, Value::Bool(true)),
+                size("zero", 0, 0, Value::Bool(false)),
+            ],
+            &defaults,
+        ),
+        ("options", vec![], &changed),
+    ];
+    let json = |sizes: &[SubSize]| {
+        let entries: Vec<String> = sizes
+            .iter()
+            .map(|size| {
+                let crop = match &size.crop {
+                    Crop::No => "false".to_string(),
+                    Crop::At(x, y) if x == "center" && y == "center" => "true".to_string(),
+                    Crop::At(x, y) => format!("[\"{x}\",\"{y}\"]"),
+                };
+                format!(
+                    "\"{}\":{{\"width\":{},\"height\":{},\"crop\":{crop}}}",
+                    size.name, size.width, size.height
+                )
+            })
+            .collect();
+        format!("{{{}}}", entries.join(","))
+    };
+    let golden = include_str!("../../tests/golden/image-sizes.tsv");
+    let mut added = Vec::new();
+    for (case, new, option) in steps {
+        for size in new {
+            hyscribe_model::image_sizes::add(&mut added, size).unwrap();
+        }
+        let line = format!(
+            "{case}\tsubsizes\t{}",
+            json(&registered_image_subsizes(option, &added))
+        );
+        assert!(golden.lines().any(|l| l == line), "{line}");
+    }
+}

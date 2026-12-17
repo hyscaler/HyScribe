@@ -312,10 +312,17 @@ async fn nothing_runs_or_commits_past_the_time() {
     let err = written().await.commit().await.unwrap_err();
     assert_eq!(err.to_string(), "the transaction ran out of time");
     assert_eq!(committed(&writer).await, 0);
-    let mut sent = false;
-    let ended = written().await.run(async |_| sent = true).await;
-    assert!(ended.is_none());
-    assert!(!sent);
+    // The same work, in time and past it.
+    for late in [false, true] {
+        let open = match late {
+            false => Open::begin(writer.clone(), LONG).await.unwrap(),
+            true => written().await,
+        };
+        let mut sent = false;
+        let ended = open.run(async |_| sent = true).await;
+        assert_eq!((ended.is_some(), sent), (!late, !late));
+        drop(ended);
+    }
     assert_eq!(committed(&writer).await, 0);
     drop_log_table(&writer).await;
 }

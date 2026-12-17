@@ -485,10 +485,17 @@ impl Grants {
                 "{scheme} is WordPress's own scheme: [capabilities] hash_schemes names its own"
             ));
         }
-        if self.database.read.contains("users") && !self.profiles {
+        if self.reads_users_unseen() {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
         self.database.check()
+    }
+
+    /// Whether `[database]` reads `users` without `[users] profiles`, the
+    /// one grant that needs another ([`Grants::check`] refuses it, and the
+    /// items of ADR 0032 never leave it standing).
+    pub(crate) fn reads_users_unseen(&self) -> bool {
+        self.database.read.contains("users") && !self.profiles
     }
 
     /// What the row scoped tables show of the options, meta and users

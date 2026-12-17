@@ -619,13 +619,11 @@ pub fn ignored_meta(meta: Option<&[u8]>) -> Option<Value> {
 /// blocks the post's meta holds.
 fn wrapper_attrs(meta: Option<&[u8]>) -> Vec<(Key, Value)> {
     match ignored_meta(meta) {
-        Some(list) if !list.is_empty() => {
-            vec![(
-                key("metadata"),
-                Value::Array(vec![(key("ignoredHookedBlocks"), list)]),
-            )]
-        }
-        _ => Vec::new(),
+        Some(list) => vec![(
+            key("metadata"),
+            Value::Array(vec![(key("ignoredHookedBlocks"), list)]),
+        )],
+        None => Vec::new(),
     }
 }
 

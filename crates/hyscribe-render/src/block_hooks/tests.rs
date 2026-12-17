@@ -646,3 +646,24 @@ fn a_save_keeps_the_gaps_of_the_merge() {
         br#"["ext\/a","ext\/c"]"#
     );
 }
+
+#[test]
+fn a_navigation_save_is_hooked_in_its_own_wrapper() {
+    let dispatch: Arc<dyn Dispatch> = Arc::new(hooked(vec![
+        ("core/navigation", "last_child", "ext/a"),
+        ("core/post-content", "last_child", "ext/b"),
+    ]));
+    let save = |post_type: &str| {
+        let saved = scoped(&dispatch, || {
+            for_save(
+                b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->",
+                (post_type, None),
+                &Value::Null,
+                b"theme",
+            )
+        });
+        json_encode(&saved.ignored.unwrap()).unwrap()
+    };
+    assert_eq!(save("wp_navigation"), br#"["ext\/a"]"#);
+    assert_eq!(save("post"), br#"["ext\/b"]"#);
+}

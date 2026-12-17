@@ -98,7 +98,7 @@ async fn limit(conn: &mut Connection, seconds: f64) {
 
 /// Stops the statement connection `id` runs, from another connection: as
 /// text, since MySQL's answer to preparing `KILL ?` is one sqlx cannot read.
-async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
+pub(crate) async fn kill(pool: &sqlx::Pool<Backend>, id: u64) {
     let kill = sqlx::AssertSqlSafe(format!("KILL QUERY {id}"));
     if let Err(err) = sqlx::raw_sql(kill).execute(pool).await {
         eprintln!("an extension's statement past its time was not killed: {err}");
@@ -373,4 +373,4 @@ impl Db {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

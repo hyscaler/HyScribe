@@ -343,7 +343,7 @@ async fn writes_are_refused_unless_db_version_is_supported() {
             .execute(&mut *tx)
             .await
             .unwrap();
-        let result = Write::start(&writer, Ok(tx), false).await;
+        let result = Write::start(Held::Borrowed(&writer), Ok(tx), false).await;
         assert_eq!(result.is_err(), refused, "{value}");
         if let Err(err) = result {
             assert_eq!(
@@ -360,9 +360,12 @@ async fn writes_are_refused_unless_db_version_is_supported() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let err = Write::start(&writer, Ok(tx), false).await.err().unwrap();
+    let err = Write::start(Held::Borrowed(&writer), Ok(tx), false)
+        .await
+        .err()
+        .unwrap();
     assert!(err.to_string().contains("(missing)"), "{err}");
-    let err = Write::start(&writer, Err(sqlx::Error::PoolClosed), false)
+    let err = Write::start(Held::Borrowed(&writer), Err(sqlx::Error::PoolClosed), false)
         .await
         .err()
         .unwrap();
@@ -1451,7 +1454,8 @@ pub(crate) async fn every_write() -> Vec<DbError> {
     let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
     let mut errors = vec![writer.begin().await.err().unwrap()];
     let mut w = Write {
-        writer: &writer,
+        writer: Held::Borrowed(&writer),
+        savepoints: Vec::new(),
         tx: writer.pool.begin().await.unwrap(),
         budget: None,
         failed: None,

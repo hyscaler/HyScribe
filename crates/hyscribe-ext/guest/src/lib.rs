@@ -3492,7 +3492,7 @@ fn admin_pages() -> Result<(), SdkError> {
 /// WooCommerce's catalogue makes, over the posts and its lookup table.
 fn catalog() -> String {
     match options::get("ext_catalog") {
-        Ok(Some(Value::Text(state))) => state,
+        Ok(Some(Value::Text(state))) => state.strip_prefix("sticky-").map_or(state.clone(), String::from),
         _ => String::new(),
     }
 }

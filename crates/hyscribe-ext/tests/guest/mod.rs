@@ -275,7 +275,12 @@ impl Site for Quiet {
         Ok(Value::Bool(false))
     }
 
-    fn main_query_var(&self, _: &str, _: &Value) -> Result<(), String> {
+    fn main_query_var(
+        &self,
+        _: &str,
+        _: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
         Ok(())
     }
 }

@@ -799,7 +799,12 @@ impl Site for TestSite {
     }
 
     /// Any var but `refused`, noted.
-    fn main_query_var(&self, name: &str, value: &Value) -> Result<(), String> {
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
         self.note(format!("main_query_var {name} {value:?}"));
         match name {
             "refused" => Err("not served".into()),

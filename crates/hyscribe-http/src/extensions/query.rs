@@ -301,6 +301,28 @@ fn default_statuses(post_types: &[String], asker: &Asker) -> Option<Vec<StatusFi
     Some(statuses)
 }
 
+/// Whether `by` leaves the database's order: `none`, `false` or an empty
+/// list.
+pub(super) fn unordered(by: &Value) -> bool {
+    matches!(by, Value::Bool(false) | Value::Array(_)) && by.is_empty()
+        || by.as_bytes() == Some(b"none")
+}
+
+/// Whether every key `by` names is one of core's, which a meta query
+/// leaves in place.
+pub(super) fn core_keys(by: &Value) -> bool {
+    let keys: Vec<Vec<u8>> = match by {
+        Value::Array(keys) => keys.iter().map(|(key, _)| key.to_php_string()).collect(),
+        by => by
+            .to_php_string()
+            .split(|&b| b == b' ')
+            .map(<[u8]>::to_vec)
+            .collect(),
+    };
+    let core = |key: &Vec<u8>| key.is_empty() || ORDER_KEYS.iter().any(|k| k.as_bytes() == key);
+    keys.iter().all(core)
+}
+
 /// The order: `none`, `false` or an empty list, which leave the database's,
 /// are not served, nor, with a meta query, a key outside core's.
 pub(super) fn order(
@@ -311,23 +333,8 @@ pub(super) fn order(
     let ascending =
         matches!(order, Some(Value::String(order)) if order.eq_ignore_ascii_case(b"asc"));
     let by = by.cloned().unwrap_or(Value::Null);
-    let unordered = matches!(by, Value::Bool(false) | Value::Array(_)) && by.is_empty();
-    if unordered || by.as_bytes() == Some(b"none") {
+    if unordered(&by) || query.meta.is_some() && !core_keys(&by) {
         return None;
-    }
-    if query.meta.is_some() {
-        let keys: Vec<Vec<u8>> = match &by {
-            Value::Array(keys) => keys.iter().map(|(key, _)| key.to_php_string()).collect(),
-            by => by
-                .to_php_string()
-                .split(|&b| b == b' ')
-                .map(<[u8]>::to_vec)
-                .collect(),
-        };
-        let core = |key: &Vec<u8>| key.is_empty() || ORDER_KEYS.iter().any(|k| k.as_bytes() == key);
-        if !keys.iter().all(core) {
-            return None;
-        }
     }
     Some(order_by(&by, ascending, query))
 }

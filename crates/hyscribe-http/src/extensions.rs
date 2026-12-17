@@ -1479,8 +1479,13 @@ impl hyscribe_ext::Site for Live {
         self.2.the_content(id)
     }
 
-    fn main_query_var(&self, name: &str, value: &Value) -> Result<(), String> {
-        main_query::served(name, value)
+    fn main_query_var(
+        &self,
+        name: &str,
+        value: &Value,
+        vars: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        main_query::served(name, value, vars)
     }
 
     fn url_to_postid(&self, url: &str) -> Result<u64, String> {

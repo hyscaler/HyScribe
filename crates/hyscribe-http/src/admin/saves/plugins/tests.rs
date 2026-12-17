@@ -2455,6 +2455,14 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         update_option(&mut write, "ext_catalog", &value, None)
             .await
             .unwrap();
+        // A state `sticky-<name>` is `<name>` with post 856 sticky.
+        let sticky = match state.starts_with("sticky-") {
+            true => vec![(Key::Int(0), Value::Int(856))],
+            false => Vec::new(),
+        };
+        update_option(&mut write, "sticky_posts", &Value::Array(sticky), None)
+            .await
+            .unwrap();
         write.commit().await.unwrap();
         let response = live(&site, row[1], "").await;
         let what = format!("{} {}", row[0], row[1]);
@@ -2470,7 +2478,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 17);
+    assert_eq!(seen, 20);
     // A var `WP_Query` reads that the site does not serve is refused.
     let mut write = writer.begin().await.unwrap();
     let probe = Value::String(b"probe".to_vec());
@@ -2492,8 +2500,40 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         .await
         .unwrap();
     write.commit().await.unwrap();
+    // The page view's own reads of the terms fail it first; the hooks' read,
+    // which a request with its extensions makes after those, fails the call
+    // and the list.
+    let now = site.reloaded().await.unwrap();
+    let running = crate::extensions::request(&now, false);
+    let per_request = crate::Site { running, ..now };
     raw_sql(&config, "RENAME TABLE wp_terms TO wp_terms_gone").await;
     assert_eq!(live(&site, "/", "").await.status(), 500);
+    let flags = crate::extensions::main_query::Flags {
+        feed: false,
+        search: false,
+        paged: false,
+        front: true,
+        date: false,
+        archive: false,
+        kinds: Vec::new(),
+    };
+    let asked = std::collections::HashMap::new();
+    let mut query = hyscribe_model::PostQuery::default();
+    let change = crate::extensions::main_query::change;
+    assert!(
+        change(&per_request, &asked, &flags, &mut query)
+            .await
+            .is_err()
+    );
+    let listed = crate::list(
+        &per_request,
+        &asked,
+        false,
+        (hyscribe_model::PostQuery::default(), Default::default()),
+        None,
+    )
+    .await;
+    assert!(listed.is_err());
     raw_sql(&config, "RENAME TABLE wp_terms_gone TO wp_terms").await;
     let dropped = "DROP TABLE wp_ext_lookup".to_string();
     hyscribe_testkit::writes::run_sql(&config, dropped)

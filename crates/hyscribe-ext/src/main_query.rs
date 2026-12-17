@@ -64,6 +64,8 @@ pub(crate) struct MainQuery {
     vars: BTreeMap<String, Value>,
     flags: BTreeSet<String>,
     set: BTreeMap<String, Value>,
+    /// The vars each extension set, by its place.
+    owned: BTreeSet<(usize, String)>,
     pub(crate) spec: Spec,
 }
 
@@ -82,15 +84,24 @@ impl MainQuery {
         value.cloned().unwrap_or(Value::String(Vec::new()))
     }
 
-    /// `$query->set( $name, $value )`.
-    pub(crate) fn set(&mut self, name: &str, value: Value) {
+    /// `$query->set( $name, $value )` by the extension at place `me`.
+    pub(crate) fn set(&mut self, me: usize, name: &str, value: Value) {
+        self.owned.insert((me, name.to_owned()));
         self.set.insert(name.to_owned(), value);
     }
 
-    /// Whether `set` may set `name`: one it set already, or a new one
-    /// while fewer than `most` are set.
-    pub(crate) fn room_for(&self, name: &str, most: usize) -> bool {
-        self.set.len() < most || self.set.contains_key(name)
+    /// Whether the extension at place `me` may set `name`: one it set
+    /// already, or a new one while it has set fewer than `most`.
+    pub(crate) fn room_for(&self, me: usize, name: &str, most: usize) -> bool {
+        let mine = self.owned.iter().filter(|(owner, _)| *owner == me);
+        mine.count() < most || self.owned.contains(&(me, name.to_owned()))
+    }
+
+    /// The vars as the hooks see them: the query's with those set.
+    pub(crate) fn current(&self) -> BTreeMap<String, Value> {
+        let mut vars = self.vars.clone();
+        vars.extend(self.set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        vars
     }
 
     /// Whether the conditional tag `flag` holds.
@@ -100,9 +111,8 @@ impl MainQuery {
 
     /// The query's vars as the hooks' argument: `$query->query_vars`.
     pub(crate) fn argument(&self) -> Value {
-        let mut vars = self.vars.clone();
-        vars.extend(self.set.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let entries = vars
+        let entries = self
+            .current()
             .into_iter()
             .map(|(name, value)| (Key::String(name.into_bytes()), value));
         Value::Array(entries.collect())

@@ -49,7 +49,9 @@ sleep 3
 : > "$OUT"
 grep -v '^#' "$ROOT/reference/main-query/requests.list" | while IFS=$'\t' read -r state url; do
   value=$([ "$state" = - ] && echo '' || echo "$state")
-  printf "DELETE FROM wp_options WHERE option_name = 'ext_catalog';\nINSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '%s', 'auto');\n" "$value" | sql
+  # A state `sticky-<name>` is `<name>` with post 856 sticky.
+  case "$state" in sticky-*) sticky='a:1:{i:0;i:856;}' ;; *) sticky='a:0:{}' ;; esac
+  printf "DELETE FROM wp_options WHERE option_name = 'ext_catalog';\nINSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_catalog', '%s', 'auto');\nUPDATE wp_options SET option_value = '%s' WHERE option_name = 'sticky_posts';\n" "$value" "$sticky" | sql
   status=$(curl -s --connect-to "127.0.0.1:8081:127.0.0.1:$PORT" -o "$TMP" -w '%{http_code}' "$BASE$url")
   case "$url" in
     *feed=*) ids=$(grep -oE '<guid[^>]*>[^<]*\?p=[0-9]+' "$TMP" | grep -oE '[0-9]+$' | paste -sd, || true) ;;

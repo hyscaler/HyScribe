@@ -101,10 +101,20 @@ enum Field {
 }
 
 /// Why `$query->set( $name, $value )` is not served, if it is not.
-pub(super) fn served(name: &str, value: &Value) -> Result<(), String> {
+/// `vars` are the query's as the hooks hold them, which an order and a meta
+/// query read each other from, whichever comes first.
+pub(super) fn served(
+    name: &str,
+    value: &Value,
+    vars: &BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let with_meta = |meta: Option<&Value>| {
+        let meta = meta.and_then(super::query::meta_query);
+        matches!(meta, Some(Some(_)))
+    };
     match name {
         "posts_per_page" => per_page(value, b"10").map(drop),
-        "orderby" => ordered(value),
+        "orderby" => ordered(value, with_meta(vars.get("meta_query"))),
         "order" => match value {
             Value::String(_) => Ok(()),
             _ => Err("order is ASC or DESC".into()),
@@ -112,6 +122,13 @@ pub(super) fn served(name: &str, value: &Value) -> Result<(), String> {
         "meta_key" if value.is_empty() => Ok(()),
         "meta_key" => Err("a meta_key order is not served on the main query".into()),
         "meta_query" => match super::query::meta_query(value) {
+            Some(Some(_))
+                if vars
+                    .get("orderby")
+                    .is_some_and(|by| !super::query::core_keys(by)) =>
+            {
+                Err("a meta_query with an orderby outside core's is not served".into())
+            }
             Some(_) => Ok(()),
             None => Err("the meta_query is not served on the main query".into()),
         },
@@ -131,15 +148,23 @@ fn per_page(value: &Value, stored: &[u8]) -> Result<u32, String> {
     }
 }
 
-/// `orderby`, but the relevance order a search keeps.
-fn ordered(value: &Value) -> Result<(), String> {
+/// `orderby`, but the relevance order a search keeps, the database's order
+/// (`none`, `false` or an empty list) and, with a meta query, a key outside
+/// core's.
+fn ordered(value: &Value, meta: bool) -> Result<(), String> {
     let keys: Vec<Vec<u8>> = match value {
         Value::Array(keys) => keys.iter().map(|(key, _)| key.to_php_string()).collect(),
         Value::String(by) => by.split(|&b| b == b' ').map(<[u8]>::to_vec).collect(),
         _ => return Err("orderby is a string or a list".into()),
     };
-    match keys.iter().any(|key| key == b"relevance") {
-        true => Err("the relevance order is not served on the main query".into()),
+    if keys.iter().any(|key| key == b"relevance") {
+        return Err("the relevance order is not served on the main query".into());
+    }
+    if super::query::unordered(value) {
+        return Err("an orderby of none is not served on the main query".into());
+    }
+    match meta && !super::query::core_keys(value) {
+        true => Err("an orderby outside core's with a meta_query is not served".into()),
         false => Ok(()),
     }
 }
@@ -297,7 +322,7 @@ pub(crate) async fn change(
         let by = get("orderby").cloned().unwrap_or(Value::Null);
         // An order the `query` call does not serve was refused when set.
         let order = super::query::order(Some(&by), get("order"), query);
-        query.order = order.unwrap_or(std::mem::take(&mut query.order));
+        query.order = order.unwrap_or_default();
     }
     if changed.refused {
         query.include = Some(Vec::new());

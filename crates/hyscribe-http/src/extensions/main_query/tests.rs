@@ -12,6 +12,47 @@ fn text(text: &str) -> Value {
     Value::String(text.as_bytes().to_vec())
 }
 
+/// Whether `$query->set( $name, $value )` is served with no var set yet.
+fn served(name: &str, value: &Value) -> Result<(), String> {
+    super::served(name, value, &BTreeMap::new())
+}
+
+#[test]
+fn an_order_and_a_meta_query_are_served_whichever_comes_first() {
+    let meta = json(r#"[{"key":"_ext","value":"a"}]"#);
+    let held = |name: &str, value: Value| BTreeMap::from([(name.to_owned(), value)]);
+    // The database's order is not served, set or already set.
+    for none in [text("none"), Value::Bool(false), json("[]")] {
+        assert!(served("orderby", &none).is_err(), "{none:?}");
+    }
+    // A key outside core's, with a meta query set before or after it.
+    let outside = text("_price");
+    assert_eq!(served("orderby", &outside), Ok(()));
+    let after = super::served("orderby", &outside, &held("meta_query", meta.clone()));
+    assert!(after.is_err());
+    let before = super::served("meta_query", &meta, &held("orderby", outside.clone()));
+    assert!(before.is_err());
+    // Core's keys stay served, and so does a meta query that names none.
+    let core = text("date title");
+    assert_eq!(
+        super::served("orderby", &core, &held("meta_query", meta.clone())),
+        Ok(())
+    );
+    assert_eq!(
+        super::served("meta_query", &meta, &held("orderby", core)),
+        Ok(())
+    );
+    let empty = json("[]");
+    assert_eq!(
+        super::served("orderby", &outside, &held("meta_query", empty)),
+        Ok(())
+    );
+    assert_eq!(
+        super::served("meta_query", &meta, &held("order", text("ASC"))),
+        Ok(())
+    );
+}
+
 #[test]
 fn the_vars_served_are_read_as_get_posts_reads_them() {
     let refused = |name: &str, value: Value| served(name, &value).unwrap_err();

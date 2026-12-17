@@ -147,23 +147,31 @@ fn the_hooks_fire_for_a_main_query_only() -> Result<(), Fault> {
     Ok(())
 }
 
-/// At most `MAX_VARS` vars are set, and one set already may be set again;
-/// the hooks' arguments are the vars with those set and the empty clauses.
+/// At most `MAX_VARS` vars are set by each extension, and one set already
+/// may be set again; the hooks' arguments are the vars with those set and
+/// the empty clauses.
 #[test]
 fn the_query_holds_its_vars_and_its_hooks_arguments() {
     use crate::main_query::MainQuery;
     let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
     let mut query = MainQuery::new(vars, BTreeSet::new());
-    assert!(query.room_for("a", 1));
-    query.set("a", Value::Int(1));
-    query.set("paged", Value::Int(3));
-    assert!(query.room_for("a", 2) && query.room_for("paged", 2));
-    assert!(!query.room_for("b", 2) && query.room_for("b", 3));
+    assert!(query.room_for(0, "a", 1));
+    query.set(0, "a", Value::Int(1));
+    query.set(0, "paged", Value::Int(3));
+    assert!(query.room_for(0, "a", 2) && query.room_for(0, "paged", 2));
+    assert!(!query.room_for(0, "b", 2) && query.room_for(0, "b", 3));
+    // One extension's vars do not use up another's.
+    assert!(query.room_for(1, "b", 1));
+    query.set(1, "b", Value::Int(1));
+    assert!(!query.room_for(1, "c", 1) && query.room_for(1, "b", 1));
+    assert!(query.room_for(0, "c", 3));
+    assert_eq!(query.current().len(), 3);
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
     assert_eq!(
         query.argument(),
         Value::Array(vec![
             (key("a"), Value::Int(1)),
+            (key("b"), Value::Int(1)),
             (key("paged"), Value::Int(3))
         ])
     );

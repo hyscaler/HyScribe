@@ -2342,7 +2342,9 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 // them, over reference/main-query/content.sql: `ext_catalog` names the state.
 // The extension makes the same changes through typed calls (ADR 0032).
 function hyscribe_test_catalog( $query ) {
-	return $query->is_main_query() ? (string) get_option( 'ext_catalog' ) : '';
+	// A state `sticky-<name>` is `<name>` with a sticky post; see main-query/golden.sh.
+	$state = (string) get_option( 'ext_catalog' );
+	return $query->is_main_query() ? preg_replace( '/^sticky-/', '', $state ) : '';
 }
 
 add_action(

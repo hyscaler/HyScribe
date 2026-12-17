@@ -17,3 +17,6 @@ per-page	/?paged=3
 per-page	/?feed=rss2
 terms	/
 dangling	/
+sticky-per-page	/
+sticky-per-page	/?paged=2
+sticky-dangling	/

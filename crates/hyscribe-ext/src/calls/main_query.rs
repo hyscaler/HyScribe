@@ -37,12 +37,12 @@ const MAX_NAME: usize = 64;
 const MAX_VALUE: usize = 64 << 10;
 
 /// Runs `run` on the main query while one of `hooks` runs, with the
-/// extension's place.
-fn on<R>(
+/// extension's place. Not generic, so each of its refusals counts once.
+fn on(
     state: &State,
     hooks: &[&str],
-    run: impl FnOnce(&mut MainQuery, usize) -> Result<R, SdkError>,
-) -> Result<R, SdkError> {
+    run: &mut dyn FnMut(&mut MainQuery, usize) -> Result<(), SdkError>,
+) -> Result<(), SdkError> {
     let (_, _, me) = state.live()?;
     let shared: Arc<Shared> = answering(state, hooks)?;
     let mut main = shared
@@ -56,7 +56,12 @@ fn on<R>(
 }
 
 pub(super) fn get(state: &State, name: &str) -> Result<Lifted, SdkError> {
-    on(state, &ALL, |main, _| crossed(&main.get(name)))
+    let mut got = Err(SdkError::Failed(String::new()));
+    on(state, &ALL, &mut |main, _| {
+        got = crossed(&main.get(name));
+        Ok(())
+    })?;
+    got
 }
 
 pub(super) fn is(state: &State, name: &str) -> Result<bool, SdkError> {
@@ -65,7 +70,12 @@ pub(super) fn is(state: &State, name: &str) -> Result<bool, SdkError> {
             "{name} is not a conditional tag served"
         )));
     }
-    on(state, &ALL, |main, _| Ok(main.is(name)))
+    let mut held = false;
+    on(state, &ALL, &mut |main, _| {
+        held = main.is(name);
+        Ok(())
+    })?;
+    Ok(held)
 }
 
 /// `$query->set( $name, $value )`: a var the site serves, any meta key or
@@ -82,13 +92,13 @@ pub(super) fn set(state: &State, name: &str, value: Lifted) -> Result<(), SdkErr
         taxonomies(state, &value)?;
     }
     let site = state.site()?.clone();
-    on(state, &[PRE_GET_POSTS], |main, _| {
-        if !main.room_for(name, MAX_VARS) {
+    on(state, &[PRE_GET_POSTS], &mut |main, me| {
+        if !main.room_for(me, name, MAX_VARS) {
             return Err(SdkError::Invalid("at most 64 vars are set".into()));
         }
-        site.main_query_var(name, &value)
+        site.main_query_var(name, &value, &main.current())
             .map_err(SdkError::Invalid)?;
-        main.set(name, value);
+        main.set(me, name, value.clone());
         Ok(())
     })
 }
@@ -134,7 +144,8 @@ pub(super) fn add_join(
         )));
     }
     let (derived, _) = granted(state, || join.derived(&prefix).map_err(refused))?;
-    on(state, &[POSTS_JOIN, POSTS_CLAUSES], |main, me| {
+    on(state, &[POSTS_JOIN, POSTS_CLAUSES], &mut |main, me| {
+        let (join, derived) = (join.clone(), derived.clone());
         main.spec.join(me, join, derived).map_err(refused)
     })
 }
@@ -155,8 +166,8 @@ pub(super) fn add_where(
         compare,
         operand,
     };
-    on(state, &[POSTS_WHERE, POSTS_CLAUSES], |main, me| {
-        main.spec.condition(me, condition).map_err(refused)
+    on(state, &[POSTS_WHERE, POSTS_CLAUSES], &mut |main, me| {
+        main.spec.condition(me, condition.clone()).map_err(refused)
     })
 }
 
@@ -168,8 +179,8 @@ pub(super) fn set_orderby(state: &mut State, sorts: Vec<(String, bool)>) -> Resu
         let column = Column::parse(text, &prefix).map_err(refused)?;
         Ok((column, *ascending))
     });
-    let order = order.collect::<Result<_, SdkError>>()?;
-    on(state, &[POSTS_ORDERBY, POSTS_CLAUSES], |main, me| {
-        main.spec.order(me, order).map_err(refused)
+    let order = order.collect::<Result<Vec<_>, SdkError>>()?;
+    on(state, &[POSTS_ORDERBY, POSTS_CLAUSES], &mut |main, me| {
+        main.spec.order(me, order.clone()).map_err(refused)
     })
 }

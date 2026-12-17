@@ -2775,14 +2775,13 @@ impl Sql {
         self.binds.push(value);
     }
 
-    /// Appends a statement the extension SQL checker passed, with its
-    /// values (ADR 0025's printer, the reviewed exception to fixed fragments).
+    /// Appends a statement the extension SQL checker passed (ADR 0025's
+    /// printer, the reviewed exception to fixed fragments). A join's derived
+    /// table holds no value, so none is bound.
     fn checked(&mut self, statement: &CheckedStatement) {
         self.text.push_str(statement.sql());
         #[cfg(test)]
         self.portable.push_str("/* checked */");
-        let values = statement.params().iter().cloned();
-        self.binds.extend(values.map(Bind::Text));
     }
 
     /// Appends `n` in decimal: digits only.

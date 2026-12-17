@@ -9,6 +9,9 @@ ids	wordpress	content=posts&post_start_date=2026-12
 ids	wordpress	content=posts&post_end_date=2000-06		
 ids	wordpress	content=posts&post_start_date=2009-03-15&post_end_date=2009-03-20		
 ids	wordpress	content=posts&cat=1&post_author=1&post_status=publish		1
+ids	wordpress	content=posts&post_start_date=2009-00-10&post_end_date=2009-05-00		
+ids	wordpress	content=posts&post_start_date=2009-05-00&post_end_date=2009-00-00		
+ids	wordpress	content=posts&post_start_date=2009-02-30&post_end_date=2009-02-30		
 ids	wordpress	content=pages		2,3
 ids	wordpress	content=pages&page_author=1&page_status=publish		2
 ids	wordpress	content=pages&page_status=draft		3
@@ -44,6 +47,9 @@ ids	wordpress_ttd	content=posts&post_start_date=2026-12		1153
 ids	wordpress_ttd	content=posts&post_end_date=2000-06		
 ids	wordpress_ttd	content=posts&post_start_date=2009-03-15&post_end_date=2009-03-20		
 ids	wordpress_ttd	content=posts&cat=1&post_author=1&post_status=publish		1
+ids	wordpress_ttd	content=posts&post_start_date=2009-00-10&post_end_date=2009-05-00		1000
+ids	wordpress_ttd	content=posts&post_start_date=2009-05-00&post_end_date=2009-00-00		
+ids	wordpress_ttd	content=posts&post_start_date=2009-02-30&post_end_date=2009-02-30		
 ids	wordpress_ttd	content=pages		3,146,155,156,172,173,174,501,701,703,733,735,742,744,746,748,1133,1134,1725,1809,2,827,1692,1811,1813
 ids	wordpress_ttd	content=pages&page_author=1&page_status=publish		2
 ids	wordpress_ttd	content=pages&page_status=draft		3

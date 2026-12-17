@@ -4777,7 +4777,9 @@ async fn export_matches_php() {
                     end_date: None,
                 },
                 b"en_US",
+                &[],
             )
+            .unwrap()
         })
         .await
         .unwrap();

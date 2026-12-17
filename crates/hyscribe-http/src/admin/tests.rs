@@ -3804,7 +3804,7 @@ async fn export_ids_match_php() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(checked, 60);
+    assert_eq!(checked, 66);
 }
 
 /// The language the file names: the user's own locale, else the site's
@@ -3857,4 +3857,61 @@ async fn export_language_matches_php() {
         seen += 1;
     }
     assert_eq!(seen, 5);
+}
+
+/// A read that fails is no file: a database that lacks the table the
+/// posts' meta is read from answers the 500 page, not a file without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_stops_at_a_failed_read() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let whole = export_file(&site, &cookies, "content=all").await;
+    assert!(export_ids(&whole).contains('1'));
+    hyscribe_testkit::writes::run_sql(&db, "RENAME TABLE wp_postmeta TO wp_postmeta_gone".into())
+        .await
+        .unwrap();
+    let path = "/hs-admin/export?download=true&content=all";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    let status = response.status();
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+/// The meta of terms and comments is in the file as stored.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_holds_term_and_comment_meta() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    hyscribe_testkit::writes::run_sql(
+        &db,
+        "INSERT INTO wp_termmeta (term_id, meta_key, meta_value) VALUES (1, 'term_key', 'term_value'); \
+         INSERT INTO wp_commentmeta (comment_id, meta_key, meta_value) VALUES (1, 'comment_key', 'comment_value');"
+            .into(),
+    )
+    .await
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let file = export_file(&site, &cookies, "content=all").await;
+    let text = String::from_utf8_lossy(&file);
+    for stored in ["term_key", "term_value", "comment_key", "comment_value"] {
+        assert!(text.contains(stored), "{stored}");
+    }
+    assert!(text.contains("<wp:termmeta>") && text.contains("<wp:commentmeta>"));
 }

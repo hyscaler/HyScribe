@@ -1796,7 +1796,20 @@ fn export_download(admin: &Admin, query: &str) -> Option<Response> {
     };
     let handle = Handle::current();
     let locale = admin.reads.locale(admin.user.id);
-    let body = export::export(admin.site, &handle, &args, &locale);
+    let registered = admin
+        .site
+        .running
+        .as_ref()
+        .map(|running| running.request.post_types())
+        .unwrap_or_default();
+    let Ok(body) = export::export(admin.site, &handle, &args, &locale, &registered) else {
+        // As the admin's other screens: no detail of the error is shown.
+        return Some(died(
+            admin,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database error.",
+        ));
+    };
     let charset =
         String::from_utf8_lossy(&admin.reads.reads.option("blog_charset").unwrap_or_default())
             .into_owned();

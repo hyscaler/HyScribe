@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use hyscribe_phpser::Value;
 use hyscribe_render::export::{self, Export};
 use tokio::runtime::Handle;
 
@@ -72,6 +73,44 @@ const NOT_EXPORTABLE: &[&str] = &[
     "user_request",
 ];
 
+/// A post type an extension registered: `can_export` is on unless the
+/// arguments turn it off.
+fn can_export(args: &Value) -> bool {
+    args.as_array()
+        .unwrap_or_default()
+        .iter()
+        .find(|(key, _)| key.to_php_string() == b"can_export")
+        .is_none_or(|(_, value)| *value == Value::Null || !value.is_empty())
+}
+
+/// What `export_wp()` exports for `content` and the post types extensions
+/// registered (`registered`, with their arguments): a type that exists but
+/// cannot be exported is exported as the posts; a name that is no type, and
+/// `all`, export every type that can be, an extension's after core's.
+fn export_types<'a>(
+    content: &'a str,
+    registered: &'a [(String, Value)],
+) -> (&'a str, Vec<&'a str>) {
+    let own = |name: &str| registered.iter().find(|(own, _)| own == name);
+    let mut exportable: Vec<&str> = EXPORTABLE.to_vec();
+    exportable.extend(
+        registered
+            .iter()
+            .filter(|(_, args)| can_export(args))
+            .map(|(name, _)| name.as_str()),
+    );
+    let content = if NOT_EXPORTABLE.contains(&content)
+        || own(content).is_some_and(|(_, args)| !can_export(args))
+    {
+        "post"
+    } else {
+        content
+    };
+    let single = content != "all" && exportable.contains(&content);
+    let types = if single { vec![content] } else { exportable };
+    (content, types)
+}
+
 /// `get_object_taxonomies( $post_type )` of core's post types.
 fn object_taxonomies(post_type: &str) -> &'static [&'static str] {
     match post_type {
@@ -112,9 +151,11 @@ fn civil(text: &str) -> Option<(i64, i64, i64)> {
             .flatten()
     };
     let year = number(parts.next().filter(|part| part.len() == 4), 4)?;
-    let month = number(parts.next(), 2).filter(|month| (1..=12).contains(month))?;
+    // `strtotime()` reads month 0 as the December before and day 0 as the
+    // last day of the month before, so both stay in the range.
+    let month = number(parts.next(), 2).filter(|month| (0..=12).contains(month))?;
     let day = match parts.next() {
-        Some(part) => number(Some(part), 2).filter(|day| (1..=31).contains(day))?,
+        Some(part) => number(Some(part), 2).filter(|day| (0..=31).contains(day))?,
         None => 1,
     };
     parts.next().is_none().then_some((year, month, day))
@@ -125,19 +166,50 @@ fn civil(text: &str) -> Option<(i64, i64, i64)> {
 /// does not read is `false` there, the epoch.
 fn day(text: &str, month_on: bool) -> String {
     let days = match civil(text) {
-        Some((year, month, day)) if month_on => {
-            let (year, month) = if month == 12 {
-                (year + 1, 1)
+        Some((year, month, day)) => {
+            let (year, month) = if month == 0 {
+                (year - 1, 12)
             } else {
-                (year, month + 1)
+                (year, month)
             };
-            days_from_civil(year, month, day)
+            let days = days_from_civil(year, month, day);
+            if month_on {
+                // A month on from the real date, a zero day or month already
+                // settled: April 30th and not "May 0th" gives May 30th.
+                let (year, month, day) = civil_from_days(days);
+                let (year, month) = if month == 12 {
+                    (year + 1, 1)
+                } else {
+                    (year, month + 1)
+                };
+                days_from_civil(year, month, day)
+            } else {
+                days
+            }
         }
-        Some((year, month, day)) => days_from_civil(year, month, day),
         None if month_on => days_from_civil(1970, 2, 1),
         None => 0,
     };
     hyscribe_render::date::format_unix("Y-m-d", days * 86_400, hyscribe_render::date::Zone::Utc)
+}
+
+/// The civil date of the days since 1970-01-01, the inverse of
+/// [`days_from_civil`].
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let of_era = days - era * 146_097;
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 /// The download's name, `sanitize_key( get_bloginfo( 'name' ) )` and a dot,
@@ -157,8 +229,15 @@ pub(crate) fn file_name(site: &Site, handle: &Handle, now: i64) -> String {
 /// The whole file's bytes as `export_wp()` would echo them, with the
 /// site's name, description and charset, the `locale` as its language, its clock as the
 /// export's moment. The posts are read twenty at a time and each one's
-/// item is appended as soon as it is made, so only the file is held.
-pub(crate) fn export(site: &Site, handle: &Handle, args: &Args, locale: &[u8]) -> Vec<u8> {
+/// item is appended as soon as it is made, so only the file is held. A
+/// database error in any read is the answer, not a file without its rows.
+pub(crate) fn export(
+    site: &Site,
+    handle: &Handle,
+    args: &Args,
+    locale: &[u8],
+    registered: &[(String, Value)],
+) -> Result<Vec<u8>, hyscribe_db::DbError> {
     let reads = Reads::new(site, handle.clone());
     let option = |name: &str| {
         String::from_utf8_lossy(&reads.wait(site.db.option(name)).unwrap_or_default()).into_owned()
@@ -174,18 +253,7 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args, locale: &[u8]) -
         charset: option("blog_charset").into_bytes(),
         now: utc_now(),
     };
-    // A post type that exists but cannot be exported is exported as the
-    // posts; one that does not exist exports every type, and keeps its
-    // name where the arguments are read below.
-    let content = if NOT_EXPORTABLE.contains(&args.content) {
-        "post"
-    } else {
-        args.content
-    };
-    let types: Vec<&str> = match content {
-        content if content != "all" && EXPORTABLE.contains(&content) => vec![content],
-        _ => EXPORTABLE.to_vec(),
-    };
+    let (content, types) = export_types(args.content, registered);
     let status = args
         .status
         .filter(|status| truthy(status) && matches!(content, "post" | "page"));
@@ -303,7 +371,9 @@ pub(crate) fn export(site: &Site, handle: &Handle, args: &Args, locale: &[u8]) -
         }
     }
     out.extend_from_slice(export::wxr_end());
-    out
+    // A read that failed left its default in the file, which would look
+    // complete but for the rows it lacks: there is no file then.
+    reads.finish().map(|()| out)
 }
 
 /// A term's block, with its meta when `meta` asks for it.
@@ -475,22 +545,68 @@ mod tests {
         );
         assert_eq!(day("2021-01-31", true), "2021-03-03");
         assert_eq!(day("2020-12-31", true), "2021-01-31");
+        // The zeros `strtotime()` reads as the day or month before.
+        assert_eq!(day("2020-05-00", false), "2020-04-30");
+        assert_eq!(day("2020-05-00", true), "2020-05-30");
+        assert_eq!(day("2020-00-10", false), "2019-12-10");
+        assert_eq!(day("2020-00-10", true), "2020-01-10");
+        assert_eq!(day("2020-00-00", false), "2019-11-30");
+        assert_eq!(day("2020-00-00", true), "2019-12-30");
+        assert_eq!(day("2020-00", false), "2019-12-01");
+        assert_eq!(day("2020-00", true), "2020-01-01");
+        assert_eq!(day("2020-12-00", true), "2020-12-30");
+        assert_eq!(day("2020-02-30", false), "2020-03-01");
+        assert_eq!(day("2020-02-30", true), "2020-04-01");
         for unread in [
             "",
             "junk",
             "2020",
             "20-05",
             "2020-13",
-            "2020-00",
             "2020-05-32",
             "2020-05-1-1",
             "2020--5",
-            "2020-05-0",
             "2020-123",
         ] {
             assert_eq!(day(unread, false), "1970-01-01", "{unread}");
             assert_eq!(day(unread, true), "1970-02-01", "{unread}");
         }
+    }
+
+    /// The types a download exports: core's and the extensions', one type
+    /// alone, a type that cannot be exported as the posts, a name that is
+    /// no type as every type.
+    #[test]
+    fn extension_types_are_exported() {
+        let args = |can_export: Option<bool>| match can_export {
+            None => Value::Array(Vec::new()),
+            Some(on) => Value::Array(vec![(
+                hyscribe_phpser::Key::String(b"can_export".to_vec()),
+                Value::Bool(on),
+            )]),
+        };
+        let registered = vec![
+            ("ext_item".to_string(), args(None)),
+            ("ext_off".to_string(), args(Some(false))),
+            ("ext_on".to_string(), args(Some(true))),
+        ];
+        assert_eq!(
+            export_types("ext_item", &registered),
+            ("ext_item", vec!["ext_item"])
+        );
+        assert_eq!(export_types("ext_on", &registered).1, ["ext_on"]);
+        assert_eq!(export_types("ext_off", &registered), ("post", vec!["post"]));
+        assert_eq!(
+            export_types("revision", &registered),
+            ("post", vec!["post"])
+        );
+        let every = export_types("all", &registered).1;
+        assert_eq!(every.len(), EXPORTABLE.len() + 2);
+        assert!(every.contains(&"ext_item") && every.contains(&"ext_on"));
+        assert!(!every.contains(&"ext_off"));
+        assert_eq!(export_types("nothing", &registered), ("nothing", every));
+        assert_eq!(export_types("all", &[]).1, EXPORTABLE);
+        assert_eq!(export_types("ext_item", &[]).1, EXPORTABLE);
     }
 
     /// No term comes before its parent, and the rest keep their order;

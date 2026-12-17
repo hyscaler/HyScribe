@@ -103,6 +103,7 @@ async fn export_reads() {
         .unwrap()
         .unwrap();
     assert_eq!(db.category_taxonomy_id(9999).await.unwrap(), None);
+    assert!(db.export_thumbnail_ids(&[]).await.unwrap().is_empty());
     assert_eq!(
         db.export_ids(&["post"], None, None, None, None, Some(category))
             .await

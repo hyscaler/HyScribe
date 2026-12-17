@@ -11,6 +11,9 @@ ids - content=posts&post_start_date=2026-12
 ids - content=posts&post_end_date=2000-06
 ids - content=posts&post_start_date=2009-03-15&post_end_date=2009-03-20
 ids - content=posts&cat=1&post_author=1&post_status=publish
+ids - content=posts&post_start_date=2009-00-10&post_end_date=2009-05-00
+ids - content=posts&post_start_date=2009-05-00&post_end_date=2009-00-00
+ids - content=posts&post_start_date=2009-02-30&post_end_date=2009-02-30
 ids - content=pages
 ids - content=pages&page_author=1&page_status=publish
 ids - content=pages&page_status=draft

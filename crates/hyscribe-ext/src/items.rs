@@ -150,7 +150,8 @@ pub fn granted(
 /// `..`: a field added to either stops the build here until it is made an
 /// item in the tables above, as a grant no item names is never given
 /// ([`granted`] starts from nothing).
-const _: fn(Grants, Tables) = |grants, tables| {
+#[cfg_attr(not(test), allow(dead_code))]
+fn every_field(grants: Grants, tables: Tables) {
     let Grants {
         actions: _,
         filters: _,
@@ -186,7 +187,7 @@ const _: fn(Grants, Tables) = |grants, tables| {
         write: _,
         personal: _,
     } = tables;
-};
+}
 
 /// Whether `manifest` asks for more than the default limits.
 fn asks_limits(manifest: &Manifest) -> bool {

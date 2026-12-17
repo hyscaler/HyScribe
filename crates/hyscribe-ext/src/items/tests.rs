@@ -213,6 +213,7 @@ fn each_field_is_reached_by_one_entry_of_the_tables() {
         touch(&|g| *flag(g) = true);
     }
     assert_eq!(all, marked());
+    every_field(all.clone(), all.database);
     assert_eq!(seen.len(), LISTS.len() + FLAGS.len() + PLAIN.len());
 }
 

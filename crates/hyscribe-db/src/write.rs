@@ -545,6 +545,16 @@ impl<'w> Write<'w> {
         crate::integer(&Record::of(&row), 0).map_err(db_error)
     }
 
+    /// The database server's `VERSION()`, read inside the action, as the
+    /// Site Health check of the server reads it.
+    pub async fn server_version(&mut self) -> Result<String, DbError> {
+        let query = self.sql("SELECT VERSION() AS version");
+        let row = self
+            .statement(async |conn| query.fetch_one(conn).await.map_err(db_error))
+            .await?;
+        Ok(text(&Record::of(&row), "version"))
+    }
+
     // Posts.
 
     /// `wp_insert_post()`'s `INSERT`: the new post's ID.

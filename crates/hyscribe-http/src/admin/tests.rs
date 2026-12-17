@@ -315,14 +315,33 @@ async fn logged_in_users_are_let_in() {
             .replace("%ymd%", &today("Y/m/d"))
             .replace("%ym%", &today("Y/m"));
         assert_eq!(with_values(&php, &page), page, "{file}");
-        let response = get(
-            &site,
-            &format!("{path}?tab=policyguide"),
-            "127.0.0.1:8081",
-            &auth,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{file}");
+        if file == "options-privacy" {
+            // The Privacy screen's Policy Guide tab is ported.
+            let page = page_of(
+                get(
+                    &site,
+                    &format!("{path}?tab=policyguide"),
+                    "127.0.0.1:8081",
+                    &cookies,
+                )
+                .await,
+            )
+            .await;
+            assert!(page.contains("<title>Privacy Policy Guide"), "{file}");
+            assert!(
+                page.contains("Copy suggested policy text from WordPress."),
+                "{file}"
+            );
+        } else {
+            let response = get(
+                &site,
+                &format!("{path}?tab=policyguide"),
+                "127.0.0.1:8081",
+                &auth,
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED, "{file}");
+        }
         let form = axum::http::Request::builder()
             .method("POST")
             .uri(&path)

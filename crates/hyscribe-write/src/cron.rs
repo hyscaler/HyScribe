@@ -49,16 +49,19 @@ pub enum Job {
     DeleteOldExportFiles,
     /// `wp_privacy_personal_data_cleanup_requests`: [`wp_privacy_personal_data_cleanup_requests`].
     CleanupRequests,
+    /// `wp_site_health_scheduled_check`: the host's [`SiteHealth::check`].
+    SiteHealthCheck,
 }
 
 impl Job {
-    const ALL: [Job; 6] = [
+    const ALL: [Job; 7] = [
         Job::PublishFuturePost,
         Job::ScheduledDelete,
         Job::DeleteExpiredTransients,
         Job::AutoDraftDelete,
         Job::DeleteOldExportFiles,
         Job::CleanupRequests,
+        Job::SiteHealthCheck,
     ];
 
     /// The job of the hook `hook`, if HyScribe runs it.
@@ -78,6 +81,7 @@ impl Job {
             Job::AutoDraftDelete => "wp_scheduled_auto_draft_delete",
             Job::DeleteOldExportFiles => "wp_privacy_delete_old_export_files",
             Job::CleanupRequests => "wp_privacy_personal_data_cleanup_requests",
+            Job::SiteHealthCheck => "wp_site_health_scheduled_check",
         }
     }
 }
@@ -113,6 +117,19 @@ pub trait Extensions {
         write: &'a mut Write<'_>,
         hook: &'a str,
         args: Vec<Value>,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
+}
+
+/// The host's Site Health checks, which read the machine HyScribe runs on
+/// and so cannot run in the write crate alone: the weekly
+/// `wp_site_health_scheduled_check` (ADR 0017).
+pub trait SiteHealth {
+    /// `WP_Site_Health::wp_cron_scheduled_check()`: run the Status tab's
+    /// checks and store its counts as the tab's own save stores them, in
+    /// the event's action `write`.
+    fn check<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 }
 
@@ -460,7 +477,7 @@ fn reschedule(crons: &mut Crons, now: i64, event: &Event) {
 pub async fn wp_get_ready_cron_jobs(
     write: &mut Write<'_>,
     now: i64,
-    extensions: Option<&dyn Extensions>,
+    (extensions, host): (Option<&dyn Extensions>, Option<&dyn SiteHealth>),
 ) -> Result<Vec<Event>> {
     let schedules = wp_get_schedules();
     let mut due = Vec::new();
@@ -471,7 +488,7 @@ pub async fn wp_get_ready_cron_jobs(
             break;
         }
         for (hook, events) in hooks.as_array().unwrap_or_default() {
-            let Some(hook) = runs(hook, extensions) else {
+            let Some(hook) = runs(hook, extensions, host) else {
                 continue;
             };
             for (_, event) in events.as_array().unwrap_or_default() {
@@ -505,9 +522,17 @@ pub async fn wp_get_ready_cron_jobs(
 }
 
 /// The hook HyScribe runs of a stored hook name: core's job, else an
-/// extension's that `extensions` answers.
-fn runs(hook: &Key, extensions: Option<&dyn Extensions>) -> Option<Hook> {
+/// extension's that `extensions` answers. The Site Health check without a
+/// `host` to read the machine stays PHP's, as any other PHP-only hook.
+fn runs(
+    hook: &Key,
+    extensions: Option<&dyn Extensions>,
+    host: Option<&dyn SiteHealth>,
+) -> Option<Hook> {
     if let Some(job) = Job::of(hook) {
+        if job == Job::SiteHealthCheck && host.is_none() {
+            return None;
+        }
         return Some(Hook::Core(job));
     }
     let name = String::from_utf8(hook.to_php_string()).ok()?;
@@ -519,11 +544,13 @@ fn runs(hook: &Key, extensions: Option<&dyn Extensions>) -> Option<Hook> {
 /// when recurring, unscheduled, then its job or `extensions`' callbacks,
 /// all in the one action, so a job that fails leaves its event as it was.
 /// `uploads` is the uploads folder, which holds the personal data exports.
+/// `host` runs the Site Health check, which reads the machine; with none the
+/// job is an error, as [`wp_get_ready_cron_jobs`] never lists it without one.
 pub async fn run(
     write: &mut Write<'_>,
     (ctx, uploads): (&Context, &Path),
     event: &Event,
-    extensions: Option<&dyn Extensions>,
+    (extensions, host): (Option<&dyn Extensions>, Option<&dyn SiteHealth>),
 ) -> Result<()> {
     let mut crons = _get_cron_array(write).await?;
     reschedule(&mut crons, ctx.now, event);
@@ -558,6 +585,10 @@ pub async fn run(
             Ok(())
         }
         Job::CleanupRequests => wp_privacy_personal_data_cleanup_requests(write, ctx).await,
+        Job::SiteHealthCheck => match host {
+            Some(host) => host.check(write).await,
+            None => Err(Error::Unported("the Site Health check with no host")),
+        },
     }
 }
 

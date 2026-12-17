@@ -2,8 +2,10 @@
 
 //! The dashboard's writes: the Quick Draft form's auto-draft and
 //! its save (`post.php`'s `post-quickdraft-save`), and the welcome panel's
-//! state (`?welcome=` and `update-welcome-panel`), and the Status tab's counts
-//! (`health-check-site-status-result`).
+//! state (`?welcome=` and `update-welcome-panel`), the Status tab's counts
+//! (`health-check-site-status-result`), and the Events and News widget's
+//! two feed requests, which HyScribe answers without fetching anything
+//! (`dashboard-widgets` and `get-community-events`).
 
 use hyscribe_admin::actions::{Asked, quickdraft_field};
 use hyscribe_admin::posts::Answer;
@@ -172,6 +174,54 @@ pub(super) fn site_status_result<'a>(
         let name = "health-check-site-status-result";
         set_transient(write, name, &Value::String(json), 0).await?;
         Ok(Ajax::Json("{\"success\":true}".into()))
+    })
+}
+
+/// The feeds of `wp_dashboard_primary()`: the news and the planet.
+const FEEDS: [&str; 2] = [
+    "https://wordpress.org/news/feed/",
+    "https://planet.wordpress.org/feed/",
+];
+
+/// `WP_Http::request()`'s error for a `url` `WP_HTTP_BLOCK_EXTERNAL` keeps
+/// it from, as HyScribe asks wordpress.org for nothing.
+fn blocked(url: &str) -> String {
+    format!("User has blocked requests through HTTP to the URL: {url}.")
+}
+
+/// `wp_ajax_dashboard_widgets()`'s `dashboard_primary` as PHP prints it
+/// when both feeds are blocked; another widget prints nothing. PHP keeps
+/// the markup in the `dash_v2_` transient; nothing is stored here.
+pub(super) fn primary_widget<'a>(
+    _: &'a mut Write<'_>,
+    asked: &'a Asked<'_>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let primary = asked
+            .get("widget")
+            .is_some_and(|widget| widget.as_bytes() == Some(b"dashboard_primary".as_slice()));
+        let feeds = FEEDS.iter().filter(|_| primary).map(|feed| {
+            let error = blocked(feed);
+            format!(
+                "<div class=\"rss-widget\"><p><strong>RSS Error:</strong> WP HTTP Error: {error}</p></div>"
+            )
+        });
+        Ok(Ajax::Text(feeds.collect()))
+    })
+}
+
+/// `wp_ajax_get_community_events()` past its nonce, as PHP answers when
+/// api.wordpress.org is blocked; PHP stores nothing then either.
+pub(super) fn community_events<'a>(
+    _: &'a mut Write<'_>,
+    _: &'a Asked<'_>,
+    _: &'a dyn Acting,
+) -> Saving<'a, Ajax> {
+    Box::pin(async move {
+        let error = blocked("https://api.wordpress.org/events/1.0/").replace('/', "\\/");
+        let answer = format!("{{\"success\":false,\"data\":{{\"error\":\"{error}\"}}}}");
+        Ok(Ajax::Json(answer))
     })
 }
 

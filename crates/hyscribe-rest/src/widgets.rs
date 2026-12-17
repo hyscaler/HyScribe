@@ -7,8 +7,10 @@
 //! sidebars or widgets runs `retrieve_widgets()`, which stores the widgets
 //! of a classic theme's sidebars as inactive; a site whose widgets it would
 //! store, or whose widget settings `WP_Widget::get_settings()` would, is
-//! answered 501 on those routes. Only the block widget's form and instance
-//! are ported. A HEAD request is answered as a GET, whose body is not sent.
+//! answered 501 on those routes to a user who passes the permission check;
+//! one who does not gets PHP's 401 or 403, without PHP's store.
+//! Only the block widget's form and instance are ported. A HEAD request is
+//! answered as a GET, whose body is not sent.
 
 use std::sync::OnceLock;
 
@@ -108,7 +110,9 @@ fn can_manage(context: &Context, _: &Params) -> Result<(), RestError> {
 
 /// Whether a request to the route `regex` would store the widgets, which
 /// is not ported: the sidebars' and widgets' permission checks all run
-/// `retrieve_widgets()`, for the `Allow` header too.
+/// `retrieve_widgets()`, for the `Allow` header too. Dispatch
+/// answers a refusal before this, without PHP's store, and only a request
+/// that passes is answered 501 by it.
 pub(crate) fn would_write(context: &Context, regex: &str) -> bool {
     [SIDEBARS, SIDEBAR, WIDGETS, WIDGET].contains(&regex) && retrieved(context).is_none()
 }

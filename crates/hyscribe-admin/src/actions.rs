@@ -1481,6 +1481,8 @@ fn ajax_action(site: &dyn ActionSite, asked: &Asked, action: &str) -> Checked {
             ajax_referer(site, asked, nonce, None)?;
             Err(site_health_error())
         }
+        // `wp_ajax_get_community_events()` checks only `community_events`.
+        "get-community-events" => ajax_referer(site, asked, "community_events", None),
         "search-install-plugins" => ajax_referer(site, asked, "updates", None),
         "health-check-site-status-result" => {
             ajax_referer(site, asked, "health-check-site-status-result", None)?;

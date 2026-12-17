@@ -942,12 +942,35 @@ fn every_kind_of_value_crosses_both_ways() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An extension at the hook cap still runs every hook it holds, the
+/// callbacks past the cap refused.
+#[test]
+fn an_extension_at_its_hook_cap_runs_its_hooks() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
+    let many = extension.hooks().iter().filter(|h| h.hook == "ext_many").count();
+    let others = extension.hooks().len() - many;
+    assert_eq!(others + many, 16384);
+    let request = loaded.request(&TestSite::new());
+    assert_eq!(
+        request.filter("ext_many", Value::Int(0), &[]),
+        Value::Int(many as i64)
+    );
+    assert_eq!(
+        request.filter("the_content", text("<p>Hi</p>"), &[]),
+        text("<p>Hi</p><!-- ext -->")
+    );
+    assert_eq!(request.reports(), Vec::new());
+    Ok(())
+}
+
 #[test]
 fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 114);
+    // `init` tries more `ext_many` hooks than the cap, which stops at it.
+    assert_eq!(extension.hooks().len(), 16384);
     assert_eq!(
         extension.hooks().get(76),
         Some(&Hook {

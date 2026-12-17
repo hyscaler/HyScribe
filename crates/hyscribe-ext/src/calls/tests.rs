@@ -513,3 +513,151 @@ fn init_reads_granted_options_and_keeps_each_read() {
     assert_eq!(get_option(state, "o_fail"), Err(ended));
     assert_eq!(state.init_reads, Vec::new());
 }
+
+/// A store in `init` whose manifest grants every name the cap tests use.
+fn capped_in_init() -> wasmtime::Store<State> {
+    let engine = wasmtime::Engine::default();
+    let names = |prefix: &str| -> std::collections::BTreeSet<String> {
+        (0..=MAX_HOOKS).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let grants = crate::Grants {
+        actions: ["h".to_string()].into(),
+        shortcodes: names("t"),
+        options: names("o"),
+        meta: ["m*".to_string()].into(),
+        capabilities: ["own_*".to_string()].into(),
+        ..crate::Grants::default()
+    };
+    let (grants, slug) = (Arc::new(grants), Arc::from("ext"));
+    let clock = crate::clock::machine();
+    State::store(&engine, (&grants, &slug), Phase::Init, 1 << 20, &clock)
+}
+
+fn too_many(max: usize, what: &str) -> Result<(), SdkError> {
+    Err(SdkError::Invalid(format!(
+        "an extension registers at most {max} {what}"
+    )))
+}
+
+/// Each registration list takes its cap and refuses the one past it, the
+/// reason logged once for the extension.
+#[test]
+fn registration_lists_are_capped() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let hook = |n: usize| ("h".to_string(), HookKind::Action, n as u32, 10, 1);
+    for n in 0..MAX_HOOKS {
+        assert_eq!(add(state, hook(n)), Ok(()));
+    }
+    assert!(!state.registered.capped);
+    assert_eq!(add(state, hook(0)), too_many(MAX_HOOKS, "hooks"));
+    assert!(state.registered.capped);
+    assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
+    // A setting's sanitize filter is a hook too.
+    let setting = |n: usize, sanitize| {
+        ("g".to_string(), format!("o{n}"), "{}".to_string(), sanitize)
+    };
+    assert_eq!(
+        register_setting(state, setting(0, Some(1))),
+        too_many(MAX_HOOKS, "hooks")
+    );
+    assert_eq!(register_setting(state, setting(0, None)), Ok(()));
+    assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
+
+    for n in 0..MAX_SHORTCODES {
+        assert_eq!(add_shortcode(state, (format!("t{n}"), 1)), Ok(()));
+    }
+    let past = add_shortcode(state, (format!("t{MAX_SHORTCODES}"), 1));
+    assert_eq!(past, too_many(MAX_SHORTCODES, "shortcodes"));
+    assert_eq!(state.registered.shortcodes.len(), MAX_SHORTCODES);
+
+    let meta = |n: usize| (ObjectKind::Post, "p".to_string(), format!("m{n}"), "{}".to_string());
+    for n in 0..MAX_META {
+        assert_eq!(register_meta(state, meta(n)), Ok(()));
+    }
+    assert_eq!(register_meta(state, meta(0)), too_many(MAX_META, "meta keys"));
+    assert_eq!(state.registered.meta.len(), MAX_META);
+
+    for n in 1..MAX_SETTINGS {
+        assert_eq!(register_setting(state, setting(n, None)), Ok(()));
+    }
+    assert_eq!(state.registered.settings.len(), MAX_SETTINGS);
+    let past = register_setting(state, setting(MAX_SETTINGS, None));
+    assert_eq!(past, too_many(MAX_SETTINGS, "settings"));
+}
+
+/// A capability mapped again, a section or a field added again take their
+/// place and count once, at the cap as before it.
+#[test]
+fn registration_lists_at_their_caps_take_replacements() {
+    let mut store = capped_in_init();
+    let state = store.data_mut();
+    let map = |n: usize| (format!("own_{n}"), vec!["read".to_string()]);
+    for n in 0..MAX_META_CAPS {
+        assert_eq!(map_meta_cap(state, map(n)), Ok(()));
+    }
+    assert_eq!(map_meta_cap(state, map(0)), Ok(()));
+    let past = map_meta_cap(state, map(MAX_META_CAPS));
+    assert_eq!(past, too_many(MAX_META_CAPS, "mapped capabilities"));
+    assert_eq!(state.registered.meta_caps.len(), MAX_META_CAPS);
+
+    let section = |n: usize| (format!("s{n}"), "T".to_string(), None, "p".to_string());
+    for n in 0..MAX_SECTIONS {
+        assert_eq!(add_section(state, section(n)), Ok(()));
+    }
+    assert_eq!(add_section(state, section(0)), Ok(()));
+    let past = add_section(state, section(MAX_SECTIONS));
+    assert_eq!(past, too_many(MAX_SECTIONS, "settings sections"));
+    assert_eq!(state.registered.sections.len(), MAX_SECTIONS);
+
+    let field = |n: usize| {
+        (format!("f{n}"), "F".to_string(), 1, "p".to_string(), "s".to_string(), "{}".to_string())
+    };
+    for n in 0..MAX_FIELDS {
+        assert_eq!(add_field(state, field(n)), Ok(()));
+    }
+    assert_eq!(add_field(state, field(0)), Ok(()));
+    let past = add_field(state, field(MAX_FIELDS));
+    assert_eq!(past, too_many(MAX_FIELDS, "settings fields"));
+    assert_eq!(state.registered.fields.len(), MAX_FIELDS);
+}
+
+/// An admin page's titles, slug and icon are at most `MAX_TEXT` bytes, and
+/// an extension adds at most `MAX_PAGES` pages.
+#[test]
+fn admin_pages_are_capped() {
+    let mut store = in_init();
+    let state = store.data_mut();
+    let page = |slug: &str, title: &str| AdminPage {
+        parent: None,
+        page_title: title.into(),
+        menu_title: "P".into(),
+        capability: "read".into(),
+        slug: slug.into(),
+        callback: 1,
+        icon: String::new(),
+        position: None,
+    };
+    let long = Err(SdkError::Invalid(format!(
+        "a page's titles, slug and icon are at most {MAX_TEXT} bytes"
+    )));
+    assert_eq!(add_page(state, page("a", &"x".repeat(MAX_TEXT + 1))), long);
+    assert_eq!(add_page(state, page(&"a".repeat(MAX_TEXT + 1), "P")), long);
+    let icon = AdminPage {
+        icon: format!("dashicons-{}", "a".repeat(MAX_TEXT)),
+        ..page("b", "P")
+    };
+    assert_eq!(add_page(state, icon), long);
+    let menu = AdminPage {
+        menu_title: "x".repeat(MAX_TEXT + 1),
+        ..page("c", "P")
+    };
+    assert_eq!(add_page(state, menu), long);
+    assert_eq!(add_page(state, page("d", &"x".repeat(MAX_TEXT))), Ok(()));
+    for n in 1..MAX_PAGES {
+        assert_eq!(add_page(state, page(&format!("p{n}"), "P")), Ok(()));
+    }
+    let past = add_page(state, page("last", "P"));
+    assert_eq!(past, too_many(MAX_PAGES, "admin pages"));
+    assert_eq!(state.registered.pages.len(), MAX_PAGES);
+}

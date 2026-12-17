@@ -241,6 +241,8 @@ pub(crate) struct Registrations {
     pub(crate) query_vars: Vec<String>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
+    /// A registration list reached its cap, and the log says so.
+    pub(crate) capped: bool,
 }
 
 /// The guest's exports beside `init`, SDK 0.7's `upgrade` and

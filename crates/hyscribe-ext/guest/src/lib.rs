@@ -64,6 +64,7 @@ hyscribe_sdk::callbacks! {
         Refuse => refuse,
         Deep => deep,
         Count => count,
+        Many => many,
         Nest => nest,
         BodyClass => body_class,
         Footer => footer,
@@ -269,6 +270,14 @@ fn answers(_: Vec<Value>) -> Answer {
 
 fn count(args: Vec<Value>) -> Answer {
     Ok(Value::Int(args.len() as i64))
+}
+
+/// `ext_many`: its argument, one more.
+fn many(args: Vec<Value>) -> Answer {
+    match args.first() {
+        Some(Value::Int(n)) => Ok(Value::Int(n + 1)),
+        _ => Ok(Value::Int(1)),
+    }
 }
 
 fn link_one(args: Vec<Value>) -> Answer {
@@ -3563,6 +3572,10 @@ impl Plugin for Guest {
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;
         admin_pages().map_err(why)?;
+        // Last, more than any extension may register: the host refuses past its cap.
+        for _ in 0..16_500 {
+            let _ = hooks::on_filter("ext_many", Cb::Many, 10, 1);
+        }
         let answered = in_init();
         if answered == IN_INIT {
             Ok(())

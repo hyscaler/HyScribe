@@ -1005,3 +1005,26 @@ fn text_sides_and_positions_survive_an_answer() {
     );
     assert_eq!(sizes_from_value(&sizes_value(&sizes), 9), sizes);
 }
+
+/// Only a crop from the centre both ways is shown as `true`.
+#[test]
+fn only_a_centred_crop_is_true() {
+    let size = |crop| SubSize {
+        name: "s".into(),
+        width: 1,
+        height: 1,
+        crop,
+    };
+    let shown = |crop| {
+        sizes_value(&[size(crop)])
+            .get_str("s")
+            .unwrap()
+            .get_str("crop")
+            .cloned()
+    };
+    assert_eq!(shown(Crop::centre()), Some(Value::Bool(true)));
+    for (x, y) in [("center", "top"), ("left", "center"), ("left", "top")] {
+        let crop = shown(Crop::At(x.into(), y.into())).unwrap();
+        assert_eq!(crop.as_array().map(<[_]>::len), Some(2), "{x} {y}");
+    }
+}

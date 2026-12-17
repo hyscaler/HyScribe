@@ -123,3 +123,24 @@ fn a_size_named_twice_in_an_answer_is_one_size() {
     let named: Vec<(&str, u32)> = sizes.iter().map(|s| (s.name.as_str(), s.width)).collect();
     assert_eq!(named, [("a", 2), ("b", 3)]);
 }
+
+/// An answer may hold the sizes given and the 32 an extension can add: no
+/// more.
+#[test]
+fn an_answer_keeps_at_most_the_core_sizes_and_the_added_ones() {
+    use hyscribe_phpser::Key;
+    let entry = |n: i64| {
+        Value::Array(vec![
+            (Key::String(b"width".to_vec()), Value::Int(n)),
+            (Key::String(b"height".to_vec()), Value::Int(n)),
+        ])
+    };
+    let many: Vec<(Key, Value)> = (1..=60)
+        .map(|n| (Key::String(format!("s{n}").into_bytes()), entry(n)))
+        .collect();
+    let (got, _) = hyscribe_testkit::hooks::recorded(
+        &[("intermediate_image_sizes_advanced", Value::Array(many))],
+        || NoHooks.intermediate_image_sizes_advanced(Vec::new(), &Value::Null, 9),
+    );
+    assert_eq!(got.len(), 6 + 32);
+}

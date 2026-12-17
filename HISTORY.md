@@ -6,7 +6,9 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names
 - A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
-- The `post_class` filter reaches extensions wherever `get_post_class()` runs
+- The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
+- A stylesheet that needs a style no extension registered is left out, as PHP leaves it
+
 ## 2026-12-17: The users sitemap, where author archives are on
 
 - With `AUTHOR_ARCHIVES=on` the sitemap index lists the users sitemap and `/wp-sitemap-users-1.xml` answers, with the authors of published posts in PHP's order; with it off, the default, the sitemap stays out, as its addresses give away login names

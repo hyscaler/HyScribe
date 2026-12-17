@@ -320,11 +320,6 @@ impl State {
         self.live().map(|(site, _, _)| site)
     }
 
-    /// Marks the request's answer as one visitor's, so no shared cache keeps it.
-    fn personal(&self) -> Result<(), SdkError> {
-        self.live().map(|(_, shared, _)| shared.personal())
-    }
-
     fn registering(&mut self) -> Result<&mut Registrations, SdkError> {
         match self.phase {
             Phase::Init => Ok(&mut self.registered),
@@ -2449,7 +2444,7 @@ const CLIENT: [&str; 3] = ["REMOTE_ADDR", "HTTP_USER_AGENT", "HTTP_REFERER"];
 /// agent and referer are personal data: `[request] client` grants them, and
 /// the site's host and `HTTPS` with them; `REQUEST_URI` (SDK 0.8) needs none.
 fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     if !SERVER.contains(&name) {
         return Err(SdkError::Invalid(format!(
             "$_SERVER['{name}'] is not served"
@@ -2459,7 +2454,7 @@ fn server(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
         state.grants.client().map_err(denied)?;
     }
     if CLIENT.contains(&name) {
-        state.personal()?;
+        shared.personal();
     }
     let superglobals = site.superglobals();
     let set = superglobals.server.iter().find(|(key, _)| key == name);
@@ -2491,9 +2486,9 @@ fn superglobal(state: &State, global: Global) -> Result<String, SdkError> {
 /// `$_COOKIE[ $name ]` of a cookie the manifest names (SDK 0.8): none when
 /// it is not set.
 fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     state.grants.cookie(name).map_err(denied)?;
-    state.personal()?;
+    shared.personal();
     let superglobals = site.superglobals();
     let set = superglobals
         .cookies
@@ -2505,13 +2500,13 @@ fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
 /// `$_SERVER`'s `HTTP_*` of the request header `name` in a REST request
 /// (SDK 0.8), one the manifest names: none when it is not sent.
 fn request_header(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
-    let site = state.site()?;
+    let (site, shared, _) = state.live()?;
     state.grants.read_header(name).map_err(denied)?;
     let superglobals = site.superglobals();
     let why = "request headers are read in REST requests only";
     let headers = superglobals.headers.as_ref();
     let headers = headers.ok_or(SdkError::Denied(why.into()))?;
-    state.personal()?;
+    shared.personal();
     let mut sent = headers.iter();
     let sent = sent.find(|(key, _)| key.eq_ignore_ascii_case(name));
     Ok(sent.map(|(_, value)| value.clone()))

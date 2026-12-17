@@ -42,10 +42,10 @@ fn nocache(headers: &mut HeaderMap) {
 /// The headers `nocache_headers()` sends, over `headers`, a feed's
 /// `Last-Modified` left as `WP::send_headers()` leaves it.
 pub(crate) fn close(headers: &mut HeaderMap) {
+    // Every value is ASCII text, so none is the empty stand-in.
     for (name, value) in login::nocache() {
-        if let Ok(value) = HeaderValue::try_from(value) {
-            headers.insert(name, value);
-        }
+        let value = HeaderValue::try_from(value).unwrap_or(HeaderValue::from_static(""));
+        headers.insert(name, value);
     }
 }
 
@@ -169,7 +169,8 @@ pub(crate) fn cors_names(
     let names = running.request.credited(hook, given).into_iter();
     names
         .filter_map(|entry| {
-            let name = String::from_utf8(entry.value).ok()?;
+            // A name not UTF-8 is empty, which no grant names.
+            let name = String::from_utf8(entry.value).unwrap_or_default();
             let grants = entry.by.and_then(|by| running.request.grants(by));
             let may = entry.by.is_none() || grants.is_some_and(|grants| granted(grants, &name));
             if entry.by.is_some() {

@@ -807,11 +807,14 @@ async fn malformed_boxes_are_not_images() {
     let rest = "POST\t/?rest_route=/wp/v2/media";
     let send = |name: &str| format!("{rest}\traw,type=image/jpeg\t{name}\t-");
     let (status, expected) = sent_case(&site, &send("fake.jpg"), admin).await;
-    assert!(status.is_client_error(), "{status} {expected}");
+    assert!(
+        expected.contains("rest_upload_sideload_error"),
+        "{status} {expected}"
+    );
     for name in ["ftyp-size4.jpg", "avif-short-box.jpg"] {
         let (got, body) = sent_case(&site, &send(name), admin).await;
         assert_eq!(got, status, "{name} {body}");
-        assert!(!body.contains("\"id\""), "{name} {body}");
+        assert!(body.contains("rest_upload_sideload_error"), "{name} {body}");
         assert!(files(uploads.path()).is_empty(), "{name}");
     }
     emptied(uploads.path());

@@ -185,7 +185,7 @@ async fn the_cookies_and_headers_are_php_s() {
         assert!(!cookies.iter().any(core), "{line}");
         seen += 1;
     }
-    assert_eq!(seen, 67);
+    assert_eq!(seen, 70);
 }
 
 /// Whether `headers` let a shared cache keep the answer.

@@ -48,6 +48,9 @@ headers	GET	/?cat=999999&random=1&error=403		403	cache-control: no-cache, must-r
 headers	GET	/?cat=1&random=1		302	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | location: http://127.0.0.1:8081/?p=1 | x-ext-count: 7 | x-ext-given: Content-Type | x-ext-page: list | x-ext-sent: yes | x-robots-tag: noindex, follow
 headers	GET	/?cat=1&random=1&error=403		403	x-ext-count: 7 | x-ext-given:  | x-ext-page: list | x-robots-tag: noindex, nofollow
 headers	GET	/?feed=rss2&error=404		404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | x-ext-count: 7 | x-ext-given: Cache-Control Content-Type Expires Last-Modified | x-ext-page: list | x-ext-sent: yes | x-robots-tag: noindex, nofollow
+headers	GET	/?feed=rss2&error=404	If-None-Match: "81601312338381e8273cf19aa0af5168"	404	cache-control: no-cache, must-revalidate, max-age=0, no-store, private | expires: Wed, 11 Jan 1984 05:00:00 GMT | x-ext-count: 7 | x-ext-given: Cache-Control Content-Type Expires Last-Modified | x-ext-page: list | x-ext-sent: yes | x-robots-tag: noindex, nofollow
+headers	GET	/?feed=rss2&error=410	If-None-Match: "81601312338381e8273cf19aa0af5168"	410	x-ext-count: 7 | x-ext-page: list | x-ext-sent: yes | x-robots-tag: noindex, nofollow
+headers	GET	/?feed=rss2&p=999999	If-None-Match: "81601312338381e8273cf19aa0af5168"	304	x-ext-count: 7 | x-ext-given: Content-Type ETag Last-Modified | x-ext-page: singular | x-robots-tag: noindex, nofollow
 headers	GET	/?error=410		410	x-ext-count: 7 | x-ext-given:  | x-ext-page: list | x-ext-sent: yes | x-robots-tag: noindex, nofollow
 visit	GET	/		200	set-cookie: ext_pref=new; path=/; HttpOnly; SameSite=Lax | vary: Accept-Encoding
 visit	GET	/	Cookie: ext_pref=ann	200	vary: Accept-Encoding | x-ext-visit: ann

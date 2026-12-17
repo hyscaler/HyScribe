@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use hyscribe_model::{PostQuery, TermFilter};
-use hyscribe_phpser::{Value, decode, wp_basename};
+use hyscribe_phpser::{decode, wp_basename};
 use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
 use hyscribe_render::rewrite_rules::{page_by_path_of, page_path};
 use hyscribe_render::site::{Archive, PostTypeObject};

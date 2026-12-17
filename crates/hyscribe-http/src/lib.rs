@@ -3595,8 +3595,10 @@ fn list_templates(
         match term_archive {
             Some(Archive::PostType(kind, _)) => templates.push(format!("archive-{kind}")),
             Some(Archive::Custom(taxonomy, _, term)) => {
-                templates
-                    .extend(term.map(|term| format!("taxonomy-{taxonomy}-{}", lossy(&term.slug))));
+                templates.extend(
+                    term.as_ref()
+                        .map(|term| format!("taxonomy-{taxonomy}-{}", lossy(&term.slug))),
+                );
                 templates.extend([format!("taxonomy-{taxonomy}"), "taxonomy".into()]);
             }
             _ => {}

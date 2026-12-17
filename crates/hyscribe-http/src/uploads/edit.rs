@@ -152,6 +152,11 @@ impl Uploads {
             .store
             .read(&edit.file, self.limits.bytes.saturating_add(1));
         let original = read.ok_or(Refused::Unported)?;
+        // One byte past the limit is read to tell: that image is not loaded, as
+        // an image over a limit is not, whatever its truncated header says.
+        if original.len() as u64 > self.limits.bytes {
+            return Err(refused_by(Stopped::Load));
+        }
         let (limits, hooks) = (self.limits, Arc::clone(&self.hooks));
         let modifiers = modifiers(edit);
         let ran = self.pool.run(move || {

@@ -264,14 +264,43 @@ fn an_answer_s_bytes_are_shared_by_the_extensions() -> Result<(), Fault> {
     for _ in 0..8 {
         assert_eq!(request.0.send(0, "x", &long), Ok(()));
     }
+    // A cookie set again by its own extension counts once.
     for _ in 0..2 {
         assert_eq!(request.0.set_cookie(1, cookie(3934)), Ok(()));
     }
     assert_eq!(request.0.nocache(0), full);
-    assert_eq!(request.0.set_cookie(0, cookie(3806)), Ok(()));
+    assert_eq!(request.0.set_cookie(1, cookie(3806)), Ok(()));
     assert_eq!(request.0.nocache(0), Ok(()));
+    // Another extension's of the same name is a cookie of its own.
+    assert_eq!(request.0.set_cookie(0, cookie(0)), full);
     let sending = request.sending();
     assert_eq!((sending.cookies.len(), sending.headers.len()), (1, 9));
+    Ok(())
+}
+
+/// Two extensions set one name, as overlapping grants (`ext_*` and
+/// `ext_a_*`) let them: neither replaces the other's, each its own.
+#[test]
+fn a_cookie_of_another_extension_stays() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let cookie = |value: &[u8]| Cookie {
+        name: "ext_a_1".into(),
+        value: value.to_vec(),
+        expires: 0,
+        scripts: false,
+    };
+    assert_eq!(request.0.set_cookie(0, cookie(b"first")), Ok(()));
+    assert_eq!(request.0.set_cookie(1, cookie(b"second")), Ok(()));
+    assert_eq!(request.0.set_cookie(1, cookie(b"third")), Ok(()));
+    let values: Vec<Vec<u8>> = request
+        .sending()
+        .cookies
+        .into_iter()
+        .map(|c| c.value)
+        .collect();
+    assert_eq!(values, [b"first".to_vec(), b"third".to_vec()]);
     Ok(())
 }
 

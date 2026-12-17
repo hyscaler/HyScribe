@@ -1495,18 +1495,23 @@ add_action(
 	1
 );
 
-// After redirect_canonical(): ext_late.
-add_action(
-	'template_redirect',
-	function () {
-		if ( get_query_var( 'ext_late' ) ) {
-			header( 'Content-Type: text/plain; charset=UTF-8' );
-			echo 'late';
-			exit;
-		}
-	},
-	20
-);
+// After redirect_canonical(): ext_late, but for the values answered at 99,
+// at 100, before core's random redirect WP::main() adds at 100, and at 101.
+foreach ( array( 20 => 'late', 99 => '99', 100 => '100', 101 => '101' ) as $priority => $body ) {
+	add_action(
+		'template_redirect',
+		function () use ( $priority, $body ) {
+			$late = (string) get_query_var( 'ext_late' );
+			$at   = in_array( $late, array( '99', '100', '101' ), true ) ? $late === $body : 20 === $priority;
+			if ( $late && $at ) {
+				header( 'Content-Type: text/plain; charset=UTF-8' );
+				echo $body;
+				exit;
+			}
+		},
+		$priority
+	);
+}
 
 // The links and the reads of posts, terms and users the extension answers
 // (SDK 0.6), a line each, over reference/reads/content.sql: `ext_reads`

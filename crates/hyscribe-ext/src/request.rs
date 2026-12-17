@@ -84,7 +84,7 @@ pub enum Header {
 /// What the extensions send with the request's answer, whatever it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sending {
-    /// The cookies set, each name once, the last one set.
+    /// The cookies set, an extension's name once, the last it set.
     pub cookies: Vec<Cookie>,
     /// The headers, in the order sent.
     pub headers: Vec<Header>,
@@ -799,7 +799,7 @@ impl Shared {
         self.personal.store(true, Ordering::Relaxed);
     }
 
-    /// Sets `cookie` for extension `ext`, over one of its name.
+    /// Sets `cookie` for extension `ext`, over its own of the name.
     pub(crate) fn set_cookie(&self, ext: usize, cookie: Cookie) -> Result<(), String> {
         if size(&cookie) > MAX_COOKIE {
             return Err("a cookie is at most 4096 bytes as sent".into());
@@ -815,14 +815,17 @@ impl Shared {
         if count >= MAX_COOKIES || bytes + size(&cookie) > MAX_COOKIE_BYTES {
             return Err("an extension sets at most 16 cookies of 8192 bytes".into());
         }
-        let rest = cookies.iter().map(|(_, set)| set);
-        let rest = rest.filter(|set| set.name != cookie.name);
+        // Its own cookie of the name is replaced; another extension's stays,
+        // as PHP sends each `setcookie()` line.
+        let replaced = |(by, set): &(usize, Cookie)| *by == ext && set.name == cookie.name;
+        let rest = cookies.iter().filter(|entry| !replaced(entry));
+        let rest = rest.map(|(_, set)| set);
         let headers = lock(&self.headers);
         if !fits(rest.chain([&cookie]), headers.iter().map(|(_, h)| h)) {
             return Err(FULL.into());
         }
         drop(headers);
-        cookies.retain(|(_, set)| set.name != cookie.name);
+        cookies.retain(|entry| !replaced(entry));
         cookies.push((ext, cookie));
         drop(cookies);
         self.personal();

@@ -1887,6 +1887,9 @@ async fn outcome(
         ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
         ControlFlow::Continue(begun) => begun,
     };
+    // Core adds its random redirect at 100 in `WP::main()`, after the
+    // extensions' callbacks of that priority, and exits.
+    let last = if random.is_some() { 100 } else { i32::MAX };
     let outcome = random.map_or(outcome, Outcome::Answered);
     let sent = || match closed {
         true => login::nocache(),
@@ -1925,7 +1928,7 @@ async fn outcome(
     let outcome = if moved {
         outcome
     } else {
-        match redirected(site, outcome, (10, i32::MAX), (sent(), &asked)) {
+        match redirected(site, outcome, (10, last), (sent(), &asked)) {
             ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }

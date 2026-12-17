@@ -91,6 +91,9 @@ hyscribe_sdk::callbacks! {
         ParseRequest => parse_request,
         Front => front,
         LateFront => late_front,
+        Front99 => front_99,
+        Front100 => front_100,
+        Front101 => front_101,
         RewriteRound => rewrite_round,
         HeadZero => head_zero,
         HeadOne => head_one,
@@ -2633,11 +2636,35 @@ fn reads_round(_: Vec<Value>) -> Answer {
     ])
 }
 
-/// `template_redirect` at 20, after `redirect_canonical()`: `ext_late`.
+/// `template_redirect` at 20, after `redirect_canonical()`: `ext_late`,
+/// but for the values the callbacks at 99, 100 and 101 answer.
 fn late_front(_: Vec<Value>) -> Answer {
-    if truthy(&var("ext_late")) {
+    let late = var("ext_late");
+    let later = ["99", "100", "101"].contains(&late.as_str());
+    late_answer(truthy(&late) && !later, b"late")
+}
+
+/// `template_redirect` at 99: `ext_late=99`.
+fn front_99(_: Vec<Value>) -> Answer {
+    late_answer(var("ext_late") == "99", b"99")
+}
+
+/// `template_redirect` at 100, before core's random redirect of the same
+/// priority, which `WP::main()` adds later: `ext_late=100`.
+fn front_100(_: Vec<Value>) -> Answer {
+    late_answer(var("ext_late") == "100", b"100")
+}
+
+/// `template_redirect` at 101, after core's random redirect: `ext_late=101`.
+fn front_101(_: Vec<Value>) -> Answer {
+    late_answer(var("ext_late") == "101", b"101")
+}
+
+/// Answers `body` as text when `answer`.
+fn late_answer(answer: bool, body: &[u8]) -> Answer {
+    if answer {
         let plain = [("Content-Type", "text/plain; charset=UTF-8")];
-        rewrite::respond(200, &plain, b"late").map_err(why)?;
+        rewrite::respond(200, &plain, body).map_err(why)?;
     }
     Ok(Value::Null)
 }
@@ -2688,6 +2715,9 @@ fn front_hooks() -> Result<(), SdkError> {
     hooks::on_action("parse_request", Cb::Parsed, 20, 0)?;
     hooks::on_action("template_redirect", Cb::Front, 1, 0)?;
     hooks::on_action("template_redirect", Cb::LateFront, 20, 0)?;
+    hooks::on_action("template_redirect", Cb::Front99, 99, 0)?;
+    hooks::on_action("template_redirect", Cb::Front100, 100, 0)?;
+    hooks::on_action("template_redirect", Cb::Front101, 101, 0)?;
     hooks::on_action("template_redirect", Cb::ReadsFront, 1, 0)
 }
 

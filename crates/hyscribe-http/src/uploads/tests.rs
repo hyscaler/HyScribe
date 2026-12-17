@@ -232,6 +232,7 @@ thread_local! {
     static BEFORE_MAKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static BEFORE_WRITING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static BEFORE_UNLINKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_OPENING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static AFTER_PLACING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -263,6 +264,19 @@ pub(super) fn before_writing(path: &Path) {
 #[cfg(unix)]
 pub(super) fn before_unlinking(path: &Path) {
     run(&BEFORE_UNLINKING, path);
+}
+
+/// Runs the hook a test set, if any, once a request's file `path` was
+/// checked and before it is opened.
+#[cfg(unix)]
+pub(super) fn before_opening(path: &Path) {
+    run(&BEFORE_OPENING, path);
+}
+
+/// Sets the hook of [`before_opening`], or takes it off.
+#[cfg(unix)]
+pub(crate) fn on_opening(hook: Option<Box<dyn Fn(&Path)>>) {
+    BEFORE_OPENING.set(hook);
 }
 
 /// Runs the hook a test set, if any, once `place()` put its file in place,

@@ -490,14 +490,19 @@ impl Folder {
         }
     }
 
-    /// The size of the file `name` in the folder, `None` unless it opens
-    /// there as a file or folder and not as a link, or a FIFO waited on.
-    pub(crate) fn size(&self, name: &str) -> Option<u64> {
+    /// The file `name` in the folder opened for reading, `None` unless it
+    /// opens there and is not a link; a FIFO is opened without waiting on it.
+    pub(crate) fn open_file(&self, name: &str) -> Option<std::fs::File> {
         let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
-        let file = rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty()).ok()?;
-        rustix::fs::fstat(file)
+        rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty())
             .ok()
-            .map(|stat| stat.st_size.unsigned_abs())
+            .map(std::fs::File::from)
+    }
+
+    /// The size of the file `name` in the folder, as `open_file()` opens it.
+    pub(crate) fn size(&self, name: &str) -> Option<u64> {
+        let meta = self.open_file(name)?.metadata();
+        meta.ok().map(|meta| meta.len())
     }
 
     /// Deletes the file `name`.
@@ -626,6 +631,18 @@ pub(crate) fn read_plain(path: &Path, limit: u64) -> Option<(Vec<u8>, std::fs::M
     let mut bytes = Vec::new();
     let read = file.take(limit).read_to_end(&mut bytes);
     read.ok().map(|_| (bytes, meta))
+}
+
+/// Reads into `bytes` from `file` at `offset`, not moving its position.
+#[cfg(unix)]
+fn read_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, bytes, offset)
+}
+
+/// Reads into `bytes` from `file` at `offset`.
+#[cfg(windows)]
+fn read_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, bytes, offset)
 }
 
 /// Flags that open a file to read without waiting on a FIFO.

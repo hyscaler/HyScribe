@@ -59,10 +59,12 @@ impl Fault {
     }
 }
 
-/// A stored file as a request for it reads it.
-pub(crate) struct Object {
-    /// The file's bytes.
-    pub bytes: Vec<u8>,
+/// A stored file as a request for it reads it: open, with its size and time.
+pub(crate) struct Opened {
+    /// The file, opened for reading.
+    pub file: std::fs::File,
+    /// Its size in bytes.
+    pub size: u64,
     /// Its last change, in seconds since the epoch.
     pub modified: u64,
 }
@@ -109,25 +111,49 @@ impl Local {
     /// The uploads folder's path of `file`, an attachment's
     /// `_wp_attached_file`: `None` for one that leaves the folder, as an
     /// absolute path or `..` would.
-    #[cfg(not(unix))]
+    #[cfg(any(test, not(unix)))]
     pub(crate) fn path(&self, file: &[u8]) -> Option<PathBuf> {
         inner(file).map(|relative| self.dir.join(relative))
     }
 
-    /// The file at the already checked path `file`, `None` unless it is a
-    /// plain file inside the uploads.
-    pub(crate) fn object(&self, file: &str) -> Option<Object> {
+    /// The plain file at the already checked path `file`, opened. On Unix
+    /// each folder on the way and the file itself are opened without
+    /// following a link, so a file or folder swapped for one after the
+    /// checks is not found; `None` unless it is a plain file inside the
+    /// uploads.
+    #[cfg(unix)]
+    pub(crate) fn open(&self, file: &str) -> Option<Opened> {
+        let file = inner(file.as_bytes())?;
+        #[cfg(test)]
+        super::tests::before_opening(&self.dir.join(file));
+        let (folder, name) = in_folder(&self.dir, file)?;
+        opened(folder.open_file(name)?)
+    }
+
+    /// The plain file at the already checked path `file`, opened, `None`
+    /// unless it is inside the uploads.
+    #[cfg(not(unix))]
+    pub(crate) fn open(&self, file: &str) -> Option<Opened> {
         let dir = self.dir.canonicalize().ok()?;
         let file = dir.join(file).canonicalize().ok();
         let file = file.filter(|file| file.starts_with(&dir))?;
-        let (bytes, meta) = read_plain(&file, u64::MAX)?;
-        let since = meta
-            .modified()
-            .ok()
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-        let modified = since.unwrap_or_default().as_secs();
-        Some(Object { bytes, modified })
+        opened(std::fs::File::open(file).ok()?)
     }
+}
+
+/// `file` with its size and time, `None` unless it is a regular file.
+fn opened(file: std::fs::File) -> Option<Opened> {
+    let meta = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    let since = meta
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    let modified = since.unwrap_or_default().as_secs();
+    Some(Opened {
+        file,
+        size: meta.len(),
+        modified,
+    })
 }
 
 /// The open parent folder of `file` below `dir` and the file's name: `None`

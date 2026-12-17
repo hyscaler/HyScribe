@@ -1485,7 +1485,7 @@ async fn page(
     let page_method = method == Method::GET || head || post;
     if !post && page_method {
         let now = now() as u64;
-        let upload = uploads::serve::serve(&site, inner.path(), &headers, now).await;
+        let upload = uploads::serve::serve(&site, inner.path(), &headers, (now, head)).await;
         let file = upload
             .or_else(|| files::static_file(inner.path(), &headers, now))
             .or_else(|| files::installed_theme_file(&site, inner.path(), &headers, now))

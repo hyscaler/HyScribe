@@ -579,6 +579,13 @@ fn refuses_a_plugin_owning_anothers_table() {
         Err("ext_log is already hyscribe-test's own table".into())
     );
     let unowned = other.replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+    // A core index of another's, of whatever columns, is refused as well.
+    let clashing = unowned.replace("(comment_type)", "(comment_post_ID)");
+    assert_eq!(
+        install((&plugins, &packages), &package(&clashing), Vouch::Unsigned),
+        Err("comments.ext_idx_approved_type is already hyscribe-test's core index".into())
+    );
+    let unowned = unowned.replace("ext_idx_", "other_idx_");
     install((&plugins, &packages), &package(&unowned), Vouch::Unsigned).unwrap();
     // Its own update clashes with nothing.
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();

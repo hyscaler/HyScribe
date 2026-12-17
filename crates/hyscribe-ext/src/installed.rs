@@ -333,6 +333,12 @@ pub fn install(
                         other.manifest.id
                     ));
                 }
+                if let Some(index) = tables.core_index_clashes(&other.manifest.grants.database) {
+                    return Err(format!(
+                        "{index} is already {}'s core index",
+                        other.manifest.id
+                    ));
+                }
             }
             Ok(())
         },

@@ -281,6 +281,19 @@ impl Tables {
         }
     }
 
+    /// The `table.name` of a core index it declares that `other` declares
+    /// too, whatever its columns: one extension's drop would be the other's.
+    pub fn core_index_clashes(&self, other: &Tables) -> Option<String> {
+        let named = |tables: &Tables| -> Vec<(String, String)> {
+            let indexes = tables.core_indexes().unwrap_or_default();
+            indexes.into_iter().map(|i| (i.table, i.name)).collect()
+        };
+        let theirs = named(other);
+        let ours = named(self);
+        let shared = ours.into_iter().find(|index| theirs.contains(index));
+        shared.map(|(table, name)| format!("{table}.{name}"))
+    }
+
     /// The own names it shares with `other`'s.
     pub fn clashes<'a>(&'a self, other: &'a Tables) -> impl Iterator<Item = &'a String> {
         self.own.intersection(&other.own)

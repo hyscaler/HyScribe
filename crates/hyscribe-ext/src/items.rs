@@ -132,6 +132,16 @@ pub fn granted(
             list(&mut grants).extend(all);
         }
     }
+    // A hook is plain only while the options that exempt it are granted
+    // (`pre_option_ext` with `capabilities.options:ext`), so withholding
+    // the option takes the hook with it, never the extension.
+    let sensitive = grants.clone();
+    for list in [
+        |g: &mut Grants| &mut g.actions,
+        |g: &mut Grants| &mut g.filters,
+    ] {
+        list(&mut grants).retain(|hook| !sensitive.is_sensitive(hook));
+    }
     // The one grant that needs another: what `Grants::check` refuses is
     // never left standing, so reading `users` goes with `[users] profiles`.
     if grants.reads_users_unseen() {

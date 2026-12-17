@@ -12,7 +12,9 @@ fn full(limits: bool) -> Manifest {
     } else {
         ""
     };
-    let text = format!("{GUEST}personal = true\n{limits}");
+    // A plain hook that is plain only for the option `ext` it is named after.
+    let guest = GUEST.replacen("actions = [", "actions = [\n\"pre_option_ext\",", 1);
+    let text = format!("{guest}personal = true\n{limits}");
     Manifest::parse(text.as_bytes()).unwrap()
 }
 
@@ -289,4 +291,19 @@ fn no_withheld_item_leaves_grants_the_checks_refuse() {
         let (grants, _) = granted(&manifest, &less).unwrap();
         assert_eq!(grants.check(), Ok(()), "{item}");
     }
+}
+
+#[test]
+fn a_hook_exempt_by_a_refused_option_is_dropped() {
+    let manifest = full(false);
+    assert!(manifest.grants.actions.contains("pre_option_ext"));
+    let mut items = of(&manifest);
+    items.remove("capabilities.options:ext");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(!grants.actions.contains("pre_option_ext"));
+    assert!(!grants.actions.is_empty());
+    assert_eq!(grants.check(), Ok(()));
+    // With the option approved it stays.
+    let (grants, _) = granted(&manifest, &of(&manifest)).unwrap();
+    assert!(grants.actions.contains("pre_option_ext"));
 }

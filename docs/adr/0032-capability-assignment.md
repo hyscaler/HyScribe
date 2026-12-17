@@ -26,7 +26,7 @@ A grant item is one entry of what the Plugins screen lists: one name of a list, 
 - `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
 - `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `database.personal`
 - `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
-- `limits` for the `[limits]` table as one item
+- `limits` for the `[limits]` table as one item (it asks for something only when it sets a limit other than its default)
 
 Plain hooks are one item (owner, 2026-12-15): a port's actions, filters and shortcodes work together, refusing one of them (an `init` action, say) usually leaves the port doing nothing, and a port may hold dozens. Sensitive hooks stay one item each, as each changes who is logged in, what they may do or what is filtered.
 
@@ -34,7 +34,7 @@ Plain hooks are one item (owner, 2026-12-15): a port's actions, filters and shor
 
 An item is mandatory when refusing it refuses the plugin: the screens show it checked and disabled, and refusing it on the command line is refused with the reason.
 
-- **`limits`** is always mandatory when the manifest has a `[limits]` table: ADR 0022 lets an extension never run with less than it was built to expect without saying so, and a limit cut back would turn into timeouts that disable the extension
+- **`limits`** is always mandatory when the manifest asks for limits other than the defaults (a `[limits]` table of default values asks nothing): ADR 0022 lets an extension never run with less than it was built to expect without saying so, and a limit cut back would turn into timeouts that disable the extension
 - **`[extension] requires`**, a new manifest key (SDK 0.9): an array of item names the author declares the port cannot work without, for example the option that holds its settings or the own table its data lives in. Every name must be an item of the same manifest, else the package is refused at install. The registry's review checks that `requires` is no longer than the port needs
 - Nothing else is mandatory. A plugin with every optional item refused still activates and loads, and does what its mandatory items let it do
 - A package built for an SDK before 0.9 has no `requires`, and every item of it but `limits` is optional (owner, 2026-12-15): ports already meet `denied` and `failed` wherever a host call fails, as with `HTTP_OUTBOUND` off
@@ -74,7 +74,7 @@ Each item, refused:
 
 The effective grants are built from nothing, not cut down from the manifest: only what an approved item names is copied over (and `plugin_file`, which is no grant). A grant that no item names is therefore refused, so a grant added to the manifest format cannot be given by oversight; the build stops until the new grant is made an item.
 
-A grant that needs another goes with it: the effective grants never hold what the manifest checks refuse at install, and those checks are the rules used, not a second list. Today the one such rule is that `database.read:users` needs `users.profiles`, so with `users.profiles` refused the read of `users` is dropped too (and the Plugins screen says so next to the item), and when `database.read:users` is mandatory the plugin is refused with that reason instead. A new rule of that kind is added in the grants' check and reaches the items with it.
+A grant that needs another goes with it: the effective grants never hold what the manifest checks refuse at install, and those checks are the rules used, not a second list. Today the one such rule is that `database.read:users` needs `users.profiles`, so with `users.profiles` refused the read of `users` is dropped too (and the Plugins screen says so next to the item), and when `database.read:users` is mandatory the plugin is refused with that reason instead. The same holds for a plain hook that is plain only because an option is granted (`pre_option_ext` with `capabilities.options:ext`): refusing the option drops the hook, as the checks would otherwise refuse the plugin. A new rule of that kind is added in the grants' check and reaches the items with it.
 
 A refused item never makes the host write anything of its own: the only data written is what the port writes through its approved items, which is data the PHP plugin writes when the same calls fail in PHP. The test plan below checks this against PHP.
 

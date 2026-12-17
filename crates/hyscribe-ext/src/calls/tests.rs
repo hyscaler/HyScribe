@@ -630,6 +630,20 @@ fn a_term_answer_of_another_kind_is_a_failure() {
         Err(SdkError::Failed("Set([3]) does not answer the call".into()))
     );
     assert_eq!(termed(ids_given, ids), Ok(Ok((1, 2))));
+    assert_eq!(termed(Termed::Deleted(false), deleted), Ok(Ok(false)));
+    assert_eq!(termed(Termed::Set(vec![4]), set), Ok(Ok(vec![4])));
+    assert_eq!(
+        termed(Termed::Ids(1, 2), deleted),
+        Err(SdkError::Failed(
+            "Ids(1, 2) does not answer the call".into()
+        ))
+    );
+    assert_eq!(
+        termed(Termed::Ids(1, 2), set),
+        Err(SdkError::Failed(
+            "Ids(1, 2) does not answer the call".into()
+        ))
+    );
     let error = Termed::Error("term_exists".into(), 5);
     let refused = || ("term_exists".to_string(), 5);
     assert_eq!(termed(error.clone(), deleted), Ok(Err(refused())));

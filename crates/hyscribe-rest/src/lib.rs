@@ -1048,9 +1048,6 @@ fn dispatch(
         return Ok(RestError::status("rest_no_route", message, 404).into_response());
     };
     let (permissions, endpoint) = ported(&matched).ok_or(Halt::NotPorted)?;
-    if widgets::would_write(context, matched.regex) {
-        return Err(Halt::NotPorted);
-    }
     // The link previews fetch, which waits on ADR 0019.
     if matched.regex == url_details::ROUTE && !context.site.outbound() {
         return Err(Halt::NotPorted);
@@ -1070,6 +1067,12 @@ fn dispatch(
         },
         None => {
             let checked = checked(context, &matched, &endpoint, params, refused)?;
+            // PHP's check stores the widgets (`retrieve_widgets()`) before it
+            // refuses too. A refusal is answered here without storing, and
+            // one that passes is not ported where PHP would store.
+            if checked.2.is_ok() && widgets::would_write(context, matched.regex) {
+                return Err(Halt::NotPorted);
+            }
             if matched.regex == batch::ROUTE {
                 let (params, _, passed) = checked;
                 let answered = match passed {

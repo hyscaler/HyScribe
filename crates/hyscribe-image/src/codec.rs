@@ -46,17 +46,33 @@ impl Default for Limits {
 }
 
 impl Limits {
-    /// Whether an image `width` by `height`, `depth` bytes a pixel at its
-    /// source's bit depth, may be decoded: its source buffer and what the
-    /// editor works with fit the memory limit, [`WORKING`] bytes a pixel.
-    fn allows(&self, width: u32, height: u32, depth: u64) -> bool {
+    /// The limit an image `width` by `height`, `depth` bytes a pixel at its
+    /// source's bit depth, is over, if any: its source buffer and what the
+    /// editor works with must fit the memory limit, [`WORKING`] bytes a
+    /// pixel on top of the source's depth. The first limit it is over.
+    fn refuses(&self, width: u32, height: u32, depth: u64) -> Option<Limit> {
         let area = u64::from(width) * u64::from(height);
-        width <= self.width
-            && height <= self.height
-            && area <= self.area
-            && area
-                .checked_mul(depth + WORKING)
-                .is_some_and(|bytes| bytes <= self.memory)
+        if width > self.width {
+            return Some(Limit::Width { in_use: self.width });
+        }
+        if height > self.height {
+            return Some(Limit::Height {
+                in_use: self.height,
+            });
+        }
+        if area > self.area {
+            return Some(Limit::Area { in_use: self.area });
+        }
+        let needed = area.checked_mul(depth + WORKING);
+        if needed.is_none_or(|bytes| bytes > self.memory) {
+            // Past any memory there is: no value of the key would do.
+            let needed = needed.unwrap_or(u64::MAX);
+            return Some(Limit::Memory {
+                in_use: self.memory,
+                needed,
+            });
+        }
+        None
     }
 }
 
@@ -90,8 +106,9 @@ pub const METADATA: usize = 16 << 20;
 /// Why an image is not edited.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// Over a limit.
-    TooLarge,
+    /// Over a limit: the [`Refusal`] names the picture and the limit, for
+    /// the log.
+    TooLarge(Refusal),
     /// No codec for its type here (AVIF, BMP, HEIC), or its decoder
     /// rejects it.
     Undecodable,
@@ -104,6 +121,92 @@ pub enum Error {
     /// More work than one edit may ask: too many modifiers, or too many
     /// pixels made by them in all.
     Budget,
+}
+
+/// The limit that refused a picture, with what the log line needs: the
+/// size it was checked at and the limit, its value in use and, for the
+/// memory limit, the value that would have been enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The width it was checked at: its header's, or a frame's.
+    pub width: u32,
+    /// The height it was checked at.
+    pub height: u32,
+    /// The limit that stopped it.
+    pub limit: Limit,
+}
+
+/// Which [`Limits`] field refused a picture, with its value in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// `IMAGE_MAX_BYTES`.
+    Bytes {
+        /// The value in use.
+        in_use: u64,
+    },
+    /// `IMAGE_MAX_WIDTH`.
+    Width {
+        /// The value in use, in pixels.
+        in_use: u32,
+    },
+    /// `IMAGE_MAX_HEIGHT`.
+    Height {
+        /// The value in use, in pixels.
+        in_use: u32,
+    },
+    /// `IMAGE_MAX_AREA`.
+    Area {
+        /// The value in use, in pixels.
+        in_use: u64,
+    },
+    /// `IMAGE_MAX_MEMORY`.
+    Memory {
+        /// The value in use.
+        in_use: u64,
+        /// The bytes a job of this picture would have needed.
+        needed: u64,
+    },
+}
+
+/// The line for the log: the picture has no sizes, what it measures and
+/// which limit stopped it; for the memory limit, the value in use and the
+/// one that would have been enough are whole megabytes rounded up, as the
+/// operator sets the key.
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mb = |bytes: u64| bytes.div_ceil(1 << 20);
+        let Refusal {
+            width,
+            height,
+            limit,
+        } = self;
+        match limit {
+            Limit::Bytes { in_use } => {
+                write!(
+                    f,
+                    "a {width}x{height} picture gets no sizes: IMAGE_MAX_BYTES is {in_use} bytes"
+                )
+            }
+            Limit::Width { in_use } => write!(
+                f,
+                "a {width}x{height} picture gets no sizes: IMAGE_MAX_WIDTH is {in_use} pixels"
+            ),
+            Limit::Height { in_use } => write!(
+                f,
+                "a {width}x{height} picture gets no sizes: IMAGE_MAX_HEIGHT is {in_use} pixels"
+            ),
+            Limit::Area { in_use } => write!(
+                f,
+                "a {width}x{height} picture gets no sizes: IMAGE_MAX_AREA is {in_use} pixels"
+            ),
+            Limit::Memory { in_use, needed } => write!(
+                f,
+                "a {width}x{height} picture gets no sizes: IMAGE_MAX_MEMORY is {} MB, {} MB would be enough",
+                mb(*in_use),
+                mb(*needed)
+            ),
+        }
+    }
 }
 
 /// A decoded image.
@@ -127,10 +230,17 @@ pub struct Kept {
 /// Decodes the first frame of `bytes` of `kind` within `limits`, checked
 /// against the size in the header before the decoder starts.
 pub fn decode(bytes: &[u8], kind: ImageType, limits: &Limits) -> Result<Decoded, Error> {
-    if bytes.len() as u64 > limits.bytes {
-        return Err(Error::TooLarge);
-    }
     let size = crate::header::getimagesize(bytes).ok_or(Error::Undecodable)?;
+    if bytes.len() as u64 > limits.bytes {
+        let limit = Limit::Bytes {
+            in_use: limits.bytes,
+        };
+        return Err(Error::TooLarge(Refusal {
+            width: size.width,
+            height: size.height,
+            limit,
+        }));
+    }
     // The decoded source's bytes a pixel: 16 bit PNGs' twice, a GIF's RGBA.
     let depth = match kind {
         ImageType::Png => 8,
@@ -153,9 +263,14 @@ pub fn decode(bytes: &[u8], kind: ImageType, limits: &Limits) -> Result<Decoded,
 
 fn check(limits: &Limits, width: u32, height: u32, depth: u64) -> Result<(), Error> {
     limits
-        .allows(width, height, depth)
-        .then_some(())
-        .ok_or(Error::TooLarge)
+        .refuses(width, height, depth)
+        .map_or(Ok(()), |limit| {
+            Err(Error::TooLarge(Refusal {
+                width,
+                height,
+                limit,
+            }))
+        })
 }
 
 /// The header's size, checked, which a decoder's reading must match.

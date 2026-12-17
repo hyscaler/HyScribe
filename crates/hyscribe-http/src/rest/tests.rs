@@ -222,7 +222,8 @@ async fn answers_match_php() {
     let golden = include_str!("../../../hyscribe-rest/tests/golden/namespaces.tsv");
     assert_eq!(replay(&sites, golden, false).await, (2 * 33, 2));
     let golden = include_str!("../../../hyscribe-rest/tests/golden/widgets-default.tsv");
-    assert_eq!(replay(&sites, golden, false).await, (2 * 2, 2 * 4));
+    // PHP's 401 to the visitor; the administrator's four would store.
+    assert_eq!(replay(&sites, golden, false).await, (2 * 2 + 4, 4));
 }
 
 /// The API signs with the site's `wp_hash()` and draws an embed's secret

@@ -473,20 +473,32 @@ fn keeps_what_no_editor_opens_without_sizes() {
     }
     // Over the limits: the size from the header and no sizes, as PHP keeps
     // huge.png; a JPEG to turn that is over them is not turned.
-    assert_eq!(generated("huge.png").unedited, Some(Error::TooLarge));
+    assert!(matches!(
+        generated("huge.png").unedited,
+        Some(Error::TooLarge(_))
+    ));
     let small = Limits {
         area: 100,
         ..Limits::default()
     };
+    let refused = |name: &str| {
+        let bytes = corpus(name);
+        let size = crate::header::getimagesize(&bytes).unwrap();
+        Some(Error::TooLarge(crate::codec::Refusal {
+            width: size.width,
+            height: size.height,
+            limit: crate::codec::Limit::Area { in_use: 100 },
+        }))
+    };
     let turned = with("orient-6.jpg", "image/jpeg", &small, &NoHooks);
     assert_eq!(
         (turned.files.len(), turned.attached_file, turned.unedited),
-        (0, None, Some(Error::TooLarge))
+        (0, None, refused("orient-6.jpg"))
     );
     let sized = with("photo.jpg", "image/jpeg", &small, &NoHooks);
     assert_eq!(
         (sized.files.len(), sized.unedited),
-        (0, Some(Error::TooLarge))
+        (0, refused("photo.jpg"))
     );
     // A TIFF, which WordPress does not display, and what is no image, have
     // their size in bytes alone; a HEIC is kept as its header says.

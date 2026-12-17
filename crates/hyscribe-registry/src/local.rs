@@ -50,7 +50,12 @@ fn registry_key(
         "no key list is kept in registry/ to check its signature against: copy the registry's v1/keys.json and its signatures there",
     )?;
     let index = kept::index(&folder, &keys, now)?;
-    revoke::revoke(&home.join("plugins"), &keys, index.as_ref(), now)?;
+    revoke::revoke(
+        (&home.join("plugins"), &home.join("themes")),
+        &keys,
+        index.as_ref(),
+        now,
+    )?;
     package_key(&keys, index.as_ref(), read)
 }
 

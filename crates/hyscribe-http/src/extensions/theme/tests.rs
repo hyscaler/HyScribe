@@ -2004,7 +2004,7 @@ async fn styles_with_dependencies_print_as_php_prints_them() {
             assert_eq!(theirs, links(&php), "{name}: {printed}");
             cases += 1;
         }
-        assert_eq!(cases, 12);
+        assert_eq!(cases, 14);
         // A style that needs itself, through any, is refused.
         let theme = Theme::default();
         theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));

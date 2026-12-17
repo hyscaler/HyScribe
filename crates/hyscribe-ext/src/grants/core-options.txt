@@ -1,3 +1,4 @@
+activated_akismet
 active_plugins
 active_sitewide_plugins
 add_new_users
@@ -215,6 +216,7 @@ upload_space_check_disabled
 uploads_use_yearmonth_folders
 upload_url_path
 url
+use_balancetags
 user_count
 users_can_register
 use_smilies
@@ -230,6 +232,7 @@ wordpress_api_key
 wp_attachment_pages_enabled
 wp_calendar_block_has_published_posts
 wp_force_deactivated_plugins
+wplang
 wpmu_sitewide_plugins
 wpmu_upgrade_site
 wp_notes_notify

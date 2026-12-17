@@ -23,6 +23,8 @@ $cases = array(
 	'twice'     => array( 'a=;b=a', 'b,b,a' ),
 	'missing'   => array( 'a=nobody', 'a' ),
 	'unlisted'  => array( 'a=', 'nobody' ),
+	'again'     => array( 'a=;a=@print', 'a' ),
+	'againdeps' => array( 'a=;a=nobody;b=a', 'b' ),
 	'partial'   => array( 'c=;b=nobody;a=c,b', 'a' ),
 	'nested'    => array( 'x=;y=nobody;m=x;n=m,y;z=n', 'z' ),
 );

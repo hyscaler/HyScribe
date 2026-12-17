@@ -1339,22 +1339,23 @@ impl Theme {
 /// chain cannot overflow the thread's. A style that needs a handle no
 /// extension registered (core's included, which are not served) stops the
 /// walk: it and what needs it are left out, but those already placed stay,
-/// as in PHP. A handle no extension registered brings none, and a style that
-/// needs itself is refused.
+/// as in PHP. A handle registered twice is its first, as `add()` keeps it. A
+/// handle no extension registered brings none, and a style that needs itself
+/// is refused.
 fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, Asset)>, String> {
-    let mut latest: HashMap<&str, &(String, Asset)> = HashMap::new();
+    let mut registered: HashMap<&str, &(String, Asset)> = HashMap::new();
     for entry in assets {
-        latest.insert(&entry.1.handle, entry);
+        registered.entry(&entry.1.handle).or_insert(entry);
     }
     let complete = |entry: &(String, Asset)| {
         entry
             .1
             .deps
             .iter()
-            .all(|dep| latest.contains_key(dep.as_str()))
+            .all(|dep| registered.contains_key(dep.as_str()))
     };
     let mut chain: Vec<(String, Asset)> = Vec::new();
-    let Some(first) = latest.get(handle).filter(|entry| complete(entry)) else {
+    let Some(first) = registered.get(handle).filter(|entry| complete(entry)) else {
         return Ok(chain);
     };
     let mut done: HashSet<&str> = HashSet::new();
@@ -1378,7 +1379,7 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
             return Err(format!("{dep} would need itself"));
         }
         // Every dependency of a style on the stack is registered, by `complete`.
-        let needed = latest[dep.as_str()];
+        let needed = registered[dep.as_str()];
         if !complete(needed) {
             break;
         }

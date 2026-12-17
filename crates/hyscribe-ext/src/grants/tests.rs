@@ -811,3 +811,31 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         Err("_application_passwords is user meta no extension reads".into())
     );
 }
+
+/// Every option core's installer writes and every one the manifest needs no
+/// grant to read is an option of WordPress's own, so no prefix reaches one.
+#[test]
+fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
+    for name in OPEN_OPTIONS {
+        assert!(core_option(name), "{name}");
+        let prefix = &name[..4];
+        assert!(
+            option_prefix_refusal(&format!("{prefix}*")).is_some(),
+            "{name}"
+        );
+    }
+    let rows = include_str!("../../../hyscribe-write/src/install/rows.tsv");
+    let options = rows
+        .lines()
+        .skip_while(|line| !line.starts_with("@options"))
+        .skip(1)
+        .take_while(|line| !line.starts_with('@'));
+    let mut count = 0;
+    for line in options {
+        let name = line.split('\t').nth(1).unwrap();
+        let name = name.replace("%prefix%", "wp_");
+        assert!(core_option(&name), "{name}");
+        count += 1;
+    }
+    assert!(count > 100, "{count}");
+}

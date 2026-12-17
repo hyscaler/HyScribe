@@ -610,9 +610,10 @@ impl Grants {
         })
     }
 
-    /// Whether `[capabilities] options` names `name`: exactly, or under a
-    /// prefix ending in `*`, which never reaches a secret or an option of
-    /// WordPress's or HyScribe's own, whatever the manifest says.
+    /// Whether `[capabilities] options` names `name`: exactly, as the
+    /// administrator approves it by name even when it is WordPress's own, or
+    /// under a prefix ending in `*`, which never reaches a secret or an option
+    /// of WordPress's or HyScribe's own, whatever the manifest says.
     fn option_granted(&self, name: &str) -> bool {
         self.options.contains(name)
             || named(&self.options, name) && !secret_option(name) && !core_option(name)

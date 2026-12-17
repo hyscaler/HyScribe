@@ -612,3 +612,24 @@ fn taxonomies_whose_term_writes_are_ported() {
         unported("a taxonomy of post types the extension did not register")
     );
 }
+
+/// A site that answers a term write with another kind of answer than the
+/// call asks for is a failure, not a guess.
+#[test]
+fn a_term_answer_of_another_kind_is_a_failure() {
+    let ids_given = Termed::Ids(1, 2);
+    let (deleted_given, set_given) = (Termed::Deleted(true), Termed::Set(vec![3]));
+    assert_eq!(ids(ids_given.clone()), Some((1, 2)));
+    assert_eq!(deleted(deleted_given.clone()), Some(true));
+    assert_eq!(set(set_given.clone()), Some(vec![3]));
+    assert_eq!(ids(set_given.clone()), None);
+    assert_eq!(deleted(ids_given.clone()), None);
+    assert_eq!(set(deleted_given), None);
+    assert_eq!(
+        termed(set_given, ids),
+        Err(SdkError::Failed("Set([3]) does not answer the call".into()))
+    );
+    assert_eq!(termed(ids_given, ids), Ok(Ok((1, 2))));
+    let error = Termed::Error("term_exists".into(), 5);
+    assert_eq!(termed(error, ids), Ok(Err(("term_exists".into(), 5))));
+}

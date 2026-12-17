@@ -1405,6 +1405,20 @@ fn ids(termed: Termed) -> Option<(u64, u64)> {
     }
 }
 
+fn deleted(termed: Termed) -> Option<bool> {
+    match termed {
+        Termed::Deleted(deleted) => Some(deleted),
+        _ => None,
+    }
+}
+
+fn set(termed: Termed) -> Option<Vec<u64>> {
+    match termed {
+        Termed::Set(tt_ids) => Some(tt_ids),
+        _ => None,
+    }
+}
+
 /// `wp_insert_term( $term, $taxonomy, $args )`.
 fn insert_term(
     state: &State,
@@ -1434,11 +1448,7 @@ fn update_term(
 /// `wp_delete_term( $term_id, $taxonomy )`.
 fn delete_term(state: &State, (taxonomy, id): (String, u64)) -> Result<bool, SdkError> {
     let deleted = write_terms(state, &taxonomy, Box::new(|own| TermCall::Delete(own, id)))?;
-    let deleted = termed(deleted, |termed| match termed {
-        Termed::Deleted(deleted) => Some(deleted),
-        _ => None,
-    })?;
-    deleted.map_err(|(code, _)| SdkError::Failed(code))
+    termed(deleted, self::deleted)?.map_err(|(code, _)| SdkError::Failed(code))
 }
 
 /// `wp_set_object_terms( $object_id, $terms, $taxonomy, $append )` of a
@@ -1463,13 +1473,7 @@ fn set_object_terms(
     ))?;
     own_type(state, (&shared, me), &post.post_type)?;
     let call = Box::new(move |own| TermCall::SetObject(own, object, given, append));
-    termed(
-        write_terms(state, &taxonomy, call)?,
-        |termed| match termed {
-            Termed::Set(tt_ids) => Some(tt_ids),
-            _ => None,
-        },
-    )
+    termed(write_terms(state, &taxonomy, call)?, set)
 }
 
 /// `ALTER TABLE` of an index `[database] core_indexes` declares: added in

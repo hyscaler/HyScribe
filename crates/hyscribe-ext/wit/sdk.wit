@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-/// HyScribe's extension SDK 0.8 (ADR 0022): what a plugin or theme component
+/// HyScribe's extension SDK 0.9 (ADR 0022): what a plugin or theme component
 /// imports from the host and exports to it. Every import is checked against
 /// the extension's manifest on every call; nothing is granted by default.
 /// Each minor version only adds to the one before, whose interfaces the
@@ -14,8 +14,10 @@
 /// plugins call most (the site's URLs and the plugin's own by name in
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
 /// `urls`, `attachments` and `widgets`, a transaction across statements
-/// (`transactions`) and declared indexes on core tables (`core-indexes`).
-package hyscribe:sdk@0.8.0;
+/// (`transactions`) and declared indexes on core tables (`core-indexes`),
+/// and 0.9 no interface: its manifest names the grant items it cannot run
+/// without, `[extension] requires` (ADR 0032).
+package hyscribe:sdk@0.9.0;
 
 interface types {
     /// The kind of a PHP value.

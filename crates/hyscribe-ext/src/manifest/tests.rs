@@ -25,7 +25,7 @@ fn reads_the_test_extensions_manifest() {
     assert_eq!(manifest.kind, Kind::Plugin);
     assert_eq!(manifest.id, "hyscribe-test");
     assert_eq!(manifest.version, "0.1.0");
-    assert_eq!(manifest.sdk, "0.8");
+    assert_eq!(manifest.sdk, "0.9");
     assert_eq!(
         manifest.replaces.as_deref(),
         Some("hyscribe-test/hyscribe-test.php")
@@ -122,7 +122,7 @@ fn refuses_what_the_format_does_not_allow() {
             "version must be a valid",
         ),
         (
-            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.9'\n",
+            "[extension]\nkind = 'plugin'\nid = 'd'\nversion = '1'\nsdk = '0.10'\n",
             "sdk must be",
         ),
     ];
@@ -442,4 +442,56 @@ fn cookies_and_option_reads_need_sdk_0_8() {
         refused(&own),
         "wordpress_logged_in_x is WordPress's own cookie: no extension reads it"
     );
+}
+
+/// `[extension] requires` (SDK 0.9, ADR 0032) names items the manifest
+/// asks for, and nothing else.
+#[test]
+fn requires_names_what_it_asks_for_from_sdk_0_9() {
+    let asks = "[capabilities]\noptions = ['demo']\nmail = true\n[hooks]\nactions = ['init']\n";
+    let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
+    let with = |requires: &str| {
+        sdk(
+            &plugin(&format!("requires = {requires}\n{asks}")),
+            "sdk = \"0.9\"",
+        )
+    };
+    let manifest =
+        Manifest::parse(with("['capabilities.options:demo', 'hooks']").as_bytes()).unwrap();
+    let required: BTreeSet<String> = ["capabilities.options:demo", "hooks"]
+        .map(String::from)
+        .into();
+    assert_eq!(manifest.requires, required);
+    assert!(
+        Manifest::parse(plugin(asks).as_bytes())
+            .unwrap()
+            .requires
+            .is_empty()
+    );
+    let old = sdk(
+        &plugin(&format!("requires = ['hooks']\n{asks}")),
+        "sdk = \"0.8\"",
+    );
+    assert_eq!(refused(&old), "[extension] requires needs SDK 0.9 or later");
+    for (requires, why) in [
+        (
+            "['capabilities.options:other']",
+            "[extension] requires capabilities.options:other, which this manifest does not ask for",
+        ),
+        (
+            "['limits']",
+            "[extension] requires limits, which this manifest does not ask for",
+        ),
+        (
+            "['hooks.actions:init']",
+            "[extension] requires hooks.actions:init, which this manifest does not ask for",
+        ),
+        (
+            "'hooks'",
+            "[extension] requires must be a list of names without spaces",
+        ),
+    ] {
+        assert_eq!(refused(&with(requires)), why, "{requires}");
+    }
+    assert!(since("0.9", REQUIRES) && !since("0.8", REQUIRES));
 }

@@ -156,7 +156,12 @@ fn read(folder: &Path, id: &str, kind: Kind) -> Option<Installed> {
         return None;
     }
     let approved = manifest_in(&folder, APPROVED).is_some_and(|approved| {
-        (approved.grants, approved.limits) == (manifest.grants.clone(), manifest.limits)
+        (approved.grants, approved.limits, approved.requires)
+            == (
+                manifest.grants.clone(),
+                manifest.limits,
+                manifest.requires.clone(),
+            )
     });
     let disabled = faults::read(&folder).is_none_or(|record| record.disabled().is_some());
     Some(Installed {

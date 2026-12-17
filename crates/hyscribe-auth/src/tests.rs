@@ -337,6 +337,7 @@ fn uuids_take_their_bits_from_the_source() {
     };
     let uuid = uuid4_from(&mut { zeros }).unwrap();
     assert_eq!(uuid, "00000000-0000-4000-8000-000000000000");
+}
 
 /// A `constants` list of the named keys and salts, each valued `name value`.
 fn keyed(names: &[&'static str]) -> Vec<(&'static str, Vec<u8>)> {

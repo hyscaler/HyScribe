@@ -209,7 +209,7 @@ async fn single(
     let mut page = single_page(site, post, Paging::of(query));
     page.request.preview = preview;
     Ok(Served::Feed(
-        page,
+        Box::new(page),
         Some(feed::CommentsOf::Post(id, true)),
         false,
     ))
@@ -319,5 +319,5 @@ async fn archive_of(
     let main = (viewer::listing(listed, viewer), resolved);
     let (page, _) = list(site, query, feed, main, None).await?;
     let missing = page.request.not_found && Paging::of(query).is_paged();
-    Ok(Served::Feed(page, None, missing))
+    Ok(Served::Feed(Box::new(page), None, missing))
 }

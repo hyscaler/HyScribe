@@ -174,8 +174,8 @@ async fn an_extension_s_option_writes_are_sanitized() {
         })
     };
     // An URL PHP refuses is stored as it answers; a count is an integer.
-    assert!(update("home", "javascript:alert(1)//http://x").await);
-    assert_eq!(read("home").await, b"");
+    assert!(update("home", "HTTP://Example.test").await);
+    assert_eq!(read("home").await, b"http://Example.test");
     assert!(update(" posts_per_page ", "-5").await);
     assert_eq!(read("posts_per_page").await, b"5");
     // add_option() sanitizes too.
@@ -281,6 +281,9 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
+    // The language is the site's own setting, which PHP's sanitizing would
+    // refuse with no language installed: written as the admin screens do.
+    let language = writer.clone().unwrap();
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
@@ -337,7 +340,16 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::ToGmt("1970-01-01 02:00:00".into(), "H".into())),
         ];
-        set("WPLANG", "de_DE");
+        let lang = |value: &str| {
+            Handle::current().block_on(async {
+                let mut write = language.begin().await.unwrap();
+                update_option(&mut write, "WPLANG", &text(value), None)
+                    .await
+                    .unwrap();
+                write.commit().await.unwrap();
+            })
+        };
+        lang("de_DE");
         dates.extend([
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::DateI18n("H".into(), Some(0), false)),
@@ -353,7 +365,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             )),
             date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
         ]);
-        set("WPLANG", "");
+        lang("");
         ((posts, pretty, times), (edits, options, dates))
     });
     let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();

@@ -591,6 +591,22 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     shadow.writer = None;
     let shadow = Arc::new(shadow);
     assert_eq!(edit(shadow).await, StatusCode::FORBIDDEN);
+    // A file the uploads do not hold is read by its URL by PHP: not ported.
+    let held = std::fs::read_dir(uploads.path().join(hyscribe_render::date::format_unix(
+        "Y/m",
+        now(),
+        hyscribe_render::date::Zone::Utc,
+    )))
+    .unwrap()
+    .map(|entry| entry.unwrap().path())
+    .collect::<Vec<_>>();
+    for file in &held {
+        std::fs::rename(file, file.with_extension("kept")).unwrap();
+    }
+    assert_eq!(edit(Arc::clone(&site)).await, StatusCode::NOT_IMPLEMENTED);
+    for file in &held {
+        std::fs::rename(file.with_extension("kept"), file).unwrap();
+    }
     // Sizes that cannot be written, the folder locked once the attachment
     // is in, answer the error page.
     #[cfg(unix)]

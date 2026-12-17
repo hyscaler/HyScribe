@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: Only who may switch themes switches them
+
+- Security fix: a user who could edit theme options but not switch themes (an editor given `edit_theme_options`, for example) could switch the active theme through `themes.php?action=activate`, and without the switch's nonce, so another site could also make such a user's browser do it. The Themes screen now runs its actions only for who may switch themes, as PHP does, and shows anyone else the screen; the switch itself also checks `switch_themes` before it writes
+- Tests: an editor and an author are refused as PHP refuses them, one who may only edit theme options is shown the screen with the theme unchanged, an administrator without the nonce or with another action's is refused, and with it the theme switches. The other screen actions the admin saves were checked for the same flaw: each checks the capability its write needs, or its write refuses what it does not handle, before anything is written
+
 ## 2026-12-17: v0.2.7
 
 - The hosting release: uploads in an S3 or Azure bucket (ADR 0029), `Cache-Control` and `CDN-Cache-Control` for a CDN in front, trusted proxies on managed platforms (ADR 0031), the database from `DATABASE_URL`, and `hyscribe install` for a site without a browser

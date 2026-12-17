@@ -1050,17 +1050,21 @@ fn privacy(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     Some(referer(site, asked, &String::from_utf8_lossy(&action)))
 }
 
-/// `themes.php`'s actions: only the nonce of a theme's activation is
-/// checked; which themes exist is not ported.
+/// `themes.php`'s actions, which PHP runs only for who may switch themes:
+/// only the nonce of a theme's activation is checked; which themes exist
+/// is not ported.
 fn themes(site: &dyn ActionSite, asked: &Asked) -> Option<Checked> {
     let action = asked.get("action")?;
+    let switches = site.current_user_can("switch_themes", &[]);
     // The menu offers the screen to who may do either.
-    if !site.current_user_can("switch_themes", &[])
-        && !site.current_user_can("edit_theme_options", &[])
-    {
+    if !switches && !site.current_user_can("edit_theme_options", &[]) {
         return Some(Err(no_access()));
     }
-    if !site.current_user_can("switch_themes", &[]) || action.as_bytes() != Some(b"activate") {
+    // Anyone else is shown the screen, whatever the action.
+    if !switches {
+        return None;
+    }
+    if action.as_bytes() != Some(b"activate") {
         return Some(Ok(()));
     }
     let stylesheet = asked.get("stylesheet").map(Value::to_php_string);

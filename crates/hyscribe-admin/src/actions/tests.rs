@@ -683,9 +683,31 @@ fn locks_and_roles() {
     let untrash = format!("post.php?action=untrash&post=1&{}", nonce("untrash-post_1"));
     assert_eq!(outcome(&locked, &untrash, None), Some(500));
     let activate = "themes.php?action=activate";
-    let options = role("editor+edit_theme_options");
-    assert_eq!(outcome(&options, activate, None), Some(501));
     assert_eq!(outcome(&role("subscriber"), activate, None), Some(403));
+}
+
+/// Who may edit theme options but not switch themes is shown the Themes
+/// screen for any of its actions, a valid nonce or not, as PHP shows it:
+/// nothing goes on to a write.
+#[test]
+fn only_who_may_switch_themes_acts_on_them() {
+    let options = role("editor+edit_theme_options");
+    let switch = nonce("switch-theme_twentytwentyfour");
+    for target in [
+        "themes.php?action=activate&stylesheet=twentytwentyfour".to_string(),
+        format!("themes.php?action=activate&stylesheet=twentytwentyfour&{switch}"),
+        "themes.php?action=delete&stylesheet=twentytwentyfour".to_string(),
+    ] {
+        assert_eq!(outcome(&options, &target, None), None, "{target}");
+    }
+    let admin = role("administrator");
+    let target = format!("themes.php?action=activate&stylesheet=twentytwentyfour&{switch}");
+    assert_eq!(outcome(&admin, &target, None), Some(501));
+    let other = format!(
+        "themes.php?action=activate&stylesheet=twentytwentyfour&{}",
+        nonce("switch-theme_twentytwentythree")
+    );
+    assert_eq!(outcome(&admin, &other, None), Some(403));
 }
 
 /// `wp_get_referer()` prefers `_wp_http_referer`, and gives nothing for the

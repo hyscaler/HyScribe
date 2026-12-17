@@ -20,3 +20,14 @@ dangling	/
 sticky-per-page	/
 sticky-per-page	/?paged=2
 sticky-dangling	/
+vars	/
+vars	/?paged=2
+vars	/?s=Item
+vars	/?cat=1
+vars	/?post_type=post
+vars	/?post_type=page
+vars	/?m=202412
+vars	/?year=2024&monthnum=12
+vars	/?feed=rss2
+vars	/?author=1
+vars	/?tag=none

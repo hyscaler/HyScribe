@@ -107,13 +107,14 @@ pub(super) fn served(
     name: &str,
     value: &Value,
     vars: &BTreeMap<String, Value>,
+    stored: &[u8],
 ) -> Result<(), String> {
     let with_meta = |meta: Option<&Value>| {
         let meta = meta.and_then(super::query::meta_query);
         matches!(meta, Some(Some(_)))
     };
     match name {
-        "posts_per_page" => per_page(value, b"10").map(drop),
+        "posts_per_page" => per_page(value, stored).map(drop),
         "orderby" => ordered(value, with_meta(vars.get("meta_query"))),
         "order" => match value {
             Value::String(_) => Ok(()),

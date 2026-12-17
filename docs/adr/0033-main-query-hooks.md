@@ -41,4 +41,4 @@ The test extension and the plugin it stands in for make WooCommerce's changes in
 
 - WooCommerce's catalogue orders, its price filter and its visibility and stock exclusions can be ported without SQL text
 - Not served: `GROUP BY`, `DISTINCT`, `fields` and `LIMIT` clauses, `OR` between conditions or conditions across joins, joins on anything but the post ID, `posts_search` and the other query filters, `the_posts`, the relevance order, nested or `OR` tax queries, a hierarchical taxonomy's children but a category's, `posts_per_page` above 100 or `-1`, and singular pages, which the hooks do not reach
-- The SDK's `main-query` interface is added at the end of the 0.8 world; earlier extensions are unchanged
+- The SDK's `main-query` interface is added at the end of the 0.9 world; earlier extensions are unchanged

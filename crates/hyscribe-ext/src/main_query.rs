@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The main query of a list page or a feed as extensions change it (SDK
-//! 0.8, ADR 0033): `pre_get_posts` with the query's vars, then
+//! 0.9, ADR 0033): `pre_get_posts` with the query's vars, then
 //! `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses` in
 //! `WP_Query::get_posts()`'s order. The `main-query` interface reads and
 //! sets the vars and adds typed clauses while they run; no SQL text an
 //! extension writes is ever run.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hyscribe_phpser::{Key, Value};
-use hyscribe_sqlcheck::clauses::{Clauses, Spec};
+use hyscribe_sqlcheck::clauses::{Clauses, MAX_QUERY_CONDITIONS, MAX_REQUEST_CONDITIONS, Spec};
 
 /// The hooks, in the order they fire.
 pub(crate) const PRE_GET_POSTS: &str = "pre_get_posts";
@@ -66,16 +68,41 @@ pub(crate) struct MainQuery {
     set: BTreeMap<String, Value>,
     /// The vars each extension set, by its place.
     owned: BTreeSet<(usize, String)>,
+    /// The conditions added to this query so far, typed ones and the
+    /// clauses of the queries set.
+    spent: usize,
+    /// The conditions of every main query of the request so far.
+    request: Arc<AtomicUsize>,
     pub(crate) spec: Spec,
 }
 
 impl MainQuery {
-    pub(crate) fn new(vars: BTreeMap<String, Value>, flags: BTreeSet<String>) -> MainQuery {
+    pub(crate) fn new(
+        vars: BTreeMap<String, Value>,
+        flags: BTreeSet<String>,
+        request: Arc<AtomicUsize>,
+    ) -> MainQuery {
         MainQuery {
             vars,
             flags,
+            request,
             ..MainQuery::default()
         }
+    }
+
+    /// Takes `n` conditions from the query's budget and the request's, or
+    /// says which one has none left.
+    pub(crate) fn spend(&mut self, n: usize) -> Result<(), &'static str> {
+        if self.spent.saturating_add(n) > MAX_QUERY_CONDITIONS {
+            return Err("at most 256 conditions are added to a query");
+        }
+        let taken = self.request.fetch_add(n, Ordering::Relaxed);
+        if taken.saturating_add(n) > MAX_REQUEST_CONDITIONS {
+            self.request.fetch_sub(n, Ordering::Relaxed);
+            return Err("at most 1024 conditions are added in a request");
+        }
+        self.spent += n;
+        Ok(())
     }
 
     /// `$query->get( $name )`: '' for a var not set.

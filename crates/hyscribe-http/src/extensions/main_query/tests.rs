@@ -14,7 +14,25 @@ fn text(text: &str) -> Value {
 
 /// Whether `$query->set( $name, $value )` is served with no var set yet.
 fn served(name: &str, value: &Value) -> Result<(), String> {
-    super::served(name, value, &BTreeMap::new())
+    served_with(name, value, &BTreeMap::new())
+}
+
+/// [`served`] with the vars the query holds already, the page size 10.
+fn served_with(name: &str, value: &Value, vars: &BTreeMap<String, Value>) -> Result<(), String> {
+    super::served(name, value, vars, b"10")
+}
+
+#[test]
+fn a_page_size_is_read_against_the_stored_option() {
+    let size = |value: Value, stored: &[u8]| {
+        super::served("posts_per_page", &value, &BTreeMap::new(), stored)
+    };
+    assert_eq!(size(text(""), b"10"), Ok(()));
+    assert_eq!(size(text(""), b"5"), Ok(()));
+    assert_eq!(size(text(""), b"0"), Ok(()));
+    assert!(size(text(""), b"-1").is_err());
+    assert!(size(text(""), b"500").is_err());
+    assert_eq!(size(Value::Int(3), b"500"), Ok(()));
 }
 
 #[test]
@@ -28,27 +46,27 @@ fn an_order_and_a_meta_query_are_served_whichever_comes_first() {
     // A key outside core's, with a meta query set before or after it.
     let outside = text("_price");
     assert_eq!(served("orderby", &outside), Ok(()));
-    let after = super::served("orderby", &outside, &held("meta_query", meta.clone()));
+    let after = served_with("orderby", &outside, &held("meta_query", meta.clone()));
     assert!(after.is_err());
-    let before = super::served("meta_query", &meta, &held("orderby", outside.clone()));
+    let before = served_with("meta_query", &meta, &held("orderby", outside.clone()));
     assert!(before.is_err());
     // Core's keys stay served, and so does a meta query that names none.
     let core = text("date title");
     assert_eq!(
-        super::served("orderby", &core, &held("meta_query", meta.clone())),
+        served_with("orderby", &core, &held("meta_query", meta.clone())),
         Ok(())
     );
     assert_eq!(
-        super::served("meta_query", &meta, &held("orderby", core)),
+        served_with("meta_query", &meta, &held("orderby", core)),
         Ok(())
     );
     let empty = json("[]");
     assert_eq!(
-        super::served("orderby", &outside, &held("meta_query", empty)),
+        served_with("orderby", &outside, &held("meta_query", empty)),
         Ok(())
     );
     assert_eq!(
-        super::served("meta_query", &meta, &held("order", text("ASC"))),
+        served_with("meta_query", &meta, &held("order", text("ASC"))),
         Ok(())
     );
 }

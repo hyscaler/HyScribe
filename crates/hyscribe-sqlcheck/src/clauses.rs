@@ -22,6 +22,26 @@ pub const MAX_SORTS: usize = 16;
 pub const MAX_ITEMS: usize = 1000;
 /// The most bytes of a text value.
 pub const MAX_VALUE: usize = 4096;
+/// The most conditions of a main query that the extensions add, typed
+/// ones and the clauses of the `meta_query` and `tax_query` they set.
+pub const MAX_QUERY_CONDITIONS: usize = 256;
+/// The most in a request, over every main query it runs.
+pub const MAX_REQUEST_CONDITIONS: usize = 1024;
+
+/// The clauses a `meta_query` or a `tax_query` holds: each array in it, at
+/// any depth, a clause or a group of them. Counted without recursion, so a
+/// deeply nested value costs no stack.
+pub fn clause_count(query: &Value) -> usize {
+    let mut count = 0;
+    let mut pending = vec![query];
+    while let Some(value) = pending.pop() {
+        if let Value::Array(entries) = value {
+            pending.extend(entries.iter().map(|(_, entry)| entry));
+            count += usize::from(!std::ptr::eq(value, query));
+        }
+    }
+    count
+}
 
 /// The columns of the posts table a condition or an order may name.
 const POST_COLUMNS: [&str; 14] = [

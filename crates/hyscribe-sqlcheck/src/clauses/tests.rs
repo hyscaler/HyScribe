@@ -347,3 +347,17 @@ fn the_checker_refuses_what_the_grants_do_not_cover() {
     assert!(spec.join(0, lookup("l", JoinKind::Inner), written).is_err());
     assert!(spec.is_empty());
 }
+
+#[test]
+fn a_query_s_clauses_are_counted_at_any_depth() {
+    let count = |json: &str| clause_count(&hyscribe_phpser::json_decode(json.as_bytes()).unwrap());
+    assert_eq!(count("1"), 0);
+    assert_eq!(count("[]"), 0);
+    assert_eq!(count(r#"[{"taxonomy":"a"},{"taxonomy":"b"}]"#), 2);
+    assert_eq!(
+        count(r#"{"relation":"OR","x":[{"k":1},[{"k":2},{"k":3}]]}"#),
+        5
+    );
+    let deep = format!("{}1{}", "[".repeat(100), "]".repeat(100));
+    assert_eq!(count(&deep), 99);
+}

@@ -3550,6 +3550,18 @@ fn catalog_query(_: Vec<Value>) -> Answer {
         ran(&[&kept, &main_query::set("ext_0", &Value::Int(2))])?;
         return first;
     }
+    if state == "vars" {
+        return answer_vars();
+    }
+    if state == "caps" {
+        // 250 clauses fit a query's 256; ten more do not.
+        let clause = r#"{"taxonomy":"category","field":"term_id","terms":[1]}"#;
+        let many = |n: usize| Value::Json(format!("[{}]", vec![clause; n].join(",")));
+        return ran(&[
+            &main_query::set("tax_query", &many(250)),
+            &main_query::set("tax_query", &many(10)),
+        ]);
+    }
     if !main_query::is("is_main_query").map_err(why)? {
         return Ok(Value::Null);
     }
@@ -3588,6 +3600,44 @@ fn catalog_query(_: Vec<Value>) -> Answer {
     Ok(Value::Null)
 }
 
+/// `get()`'s answers and the conditional tags that hold, as JSON in
+/// `ext_vars`, in the shape the PHP plugin sends in `X-Mq-Vars`.
+fn answer_vars() -> Answer {
+    const NAMES: [&str; 24] = [
+        "paged", "posts_per_page", "orderby", "order", "s", "cat", "p", "page_id", "year",
+        "monthnum", "m", "post_type", "post_status", "nopaging", "offset", "meta_key", "author",
+        "name", "tag", "category_name", "feed", "ignore_sticky_posts", "no_found_rows",
+        "unset_var",
+    ];
+    const TAGS: [&str; 16] = [
+        "is_home", "is_front_page", "is_archive", "is_search", "is_feed", "is_paged",
+        "is_category", "is_tag", "is_tax", "is_author", "is_date", "is_year", "is_month",
+        "is_day", "is_post_type_archive", "is_singular",
+    ];
+    let quoted = |text: &str| json::string(text);
+    let mut vars = Vec::new();
+    for name in NAMES {
+        let value = match main_query::get(name).map_err(why)? {
+            Value::Null => "null".to_string(),
+            Value::Bool(on) => on.to_string(),
+            Value::Int(n) => n.to_string(),
+            Value::Float(n) => n.to_string(),
+            Value::Text(text) => quoted(&text),
+            Value::Json(json) => json,
+        };
+        vars.push(format!("{}:{value}", quoted(name)));
+    }
+    let mut held = Vec::new();
+    for tag in TAGS {
+        if main_query::is(tag).map_err(why)? {
+            held.push(quoted(tag));
+        }
+    }
+    let json = format!("{{\"vars\":{{{}}},\"flags\":[{}]}}", vars.join(","), held.join(","));
+    options::set("ext_vars", &Value::Text(json), None).map_err(why)?;
+    Ok(Value::Null)
+}
+
 /// `posts_where`: the price filter's range, in `filter`.
 fn catalog_where(args: Vec<Value>) -> Answer {
     let value = args.into_iter().next().unwrap_or(Value::Null);
@@ -3603,6 +3653,11 @@ fn catalog_where(args: Vec<Value>) -> Answer {
                 &main_query::add_where("ID", "=", &Value::Json("{".into())),
                 &main_query::set("paged", &Value::Int(1)),
             ])?;
+        }
+        // Six more conditions fit the query's 256, the seventh does not.
+        "caps" => {
+            let one = || main_query::add_where("ID", ">", &Value::Int(0));
+            ran(&[&one(), &one(), &one(), &one(), &one(), &one(), &one()])?;
         }
         // A join that never comes: the query finds nothing.
         "dangling" => main_query::add_where("gone.x", "=", &Value::Int(1)).map_err(why)?,

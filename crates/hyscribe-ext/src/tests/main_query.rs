@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The `main-query` interface (SDK 0.8, ADR 0033) over the test extension:
+//! The `main-query` interface (SDK 0.9, ADR 0033) over the test extension:
 //! `pre_get_posts` and the clause filters fire in `WP_Query`'s order, and
 //! each call is served on its own hooks, its grants and the checker first.
 
@@ -154,7 +154,7 @@ fn the_hooks_fire_for_a_main_query_only() -> Result<(), Fault> {
 fn the_query_holds_its_vars_and_its_hooks_arguments() {
     use crate::main_query::MainQuery;
     let vars = BTreeMap::from([("paged".to_owned(), Value::Int(2))]);
-    let mut query = MainQuery::new(vars, BTreeSet::new());
+    let mut query = MainQuery::new(vars, BTreeSet::new(), Default::default());
     assert!(query.room_for(0, "a", 1));
     query.set(0, "a", Value::Int(1));
     query.set(0, "paged", Value::Int(3));
@@ -181,4 +181,53 @@ fn the_query_holds_its_vars_and_its_hooks_arguments() {
     ];
     let empty = names.map(|name| (key(name), Value::String(Vec::new())));
     assert_eq!(clauses, Value::Array(empty.to_vec()));
+}
+
+/// A query takes at most 256 conditions, typed ones and the clauses of the
+/// queries it sets, and a request at most 1024 over its main queries.
+#[test]
+fn conditions_are_capped_for_a_query_and_for_a_request() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    site.set_option("ext_catalog", "caps");
+    let request = loaded.request(&site);
+    let clean = |text: &str| text.replace("Ok(())", "ok");
+    for _ in 0..4 {
+        request.main_query(BTreeMap::new(), BTreeSet::new());
+    }
+    let ran = ran(&site);
+    // Each of the four runs: 250 clauses, then ten more refused; one of
+    // the seven conditions after them is refused too.
+    let query = "Err(SdkError::Invalid(\"at most 256 conditions are added to a query\"))";
+    for run in 0..4 {
+        let (set, add) = (&ran[run * 2], &ran[run * 2 + 1]);
+        assert_eq!(clean(set), format!("ok {query}"), "{ran:?}");
+        assert_eq!(clean(add), format!("ok ok ok ok ok ok {query}"), "{ran:?}");
+    }
+    // The request's 1024 are spent: the fifth query takes none.
+    request.main_query(BTreeMap::new(), BTreeSet::new());
+    let ran = super::ran(&site);
+    let request_cap = "Err(SdkError::Invalid(\"at most 1024 conditions are added in a request\"))";
+    assert!(ran[8].starts_with(request_cap), "{ran:?}");
+    Ok(())
+}
+
+#[test]
+fn a_query_s_budget_is_taken_from_the_request_s() {
+    use crate::main_query::MainQuery;
+    let request = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+    let mut first = MainQuery::new(BTreeMap::new(), BTreeSet::new(), request.clone());
+    assert_eq!(first.spend(256), Ok(()));
+    assert!(first.spend(1).is_err());
+    for _ in 0..3 {
+        let mut next = MainQuery::new(BTreeMap::new(), BTreeSet::new(), request.clone());
+        assert_eq!(next.spend(256), Ok(()));
+    }
+    let mut last = MainQuery::new(BTreeMap::new(), BTreeSet::new(), request.clone());
+    assert_eq!(
+        last.spend(1),
+        Err("at most 1024 conditions are added in a request")
+    );
+    // A refusal takes nothing from the request.
+    assert_eq!(request.load(std::sync::atomic::Ordering::Relaxed), 1024);
 }

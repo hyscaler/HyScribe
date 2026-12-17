@@ -8,7 +8,7 @@
 //! hooks the theme's callbacks answer; both share its budget.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use hyscribe_phpser::{Key, Value};
@@ -122,6 +122,8 @@ pub(crate) struct Shared {
     rendering: AtomicBool,
     /// The main query while its hooks run (ADR 0033).
     pub(crate) main_query: Mutex<Option<MainQuery>>,
+    /// The conditions the main queries of the request took so far.
+    main_conditions: Arc<AtomicUsize>,
 }
 
 /// The filter core fires with the capabilities a check asks for.
@@ -164,6 +166,7 @@ impl Request {
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
             main_query: Mutex::default(),
+            main_conditions: Arc::default(),
         }))
     }
 
@@ -367,7 +370,8 @@ impl Request {
         if !hooks.iter().any(|hook| self.attached(hook)) {
             return Changed::default();
         }
-        *lock(&self.0.main_query) = Some(MainQuery::new(vars, flags));
+        *lock(&self.0.main_query) =
+            Some(MainQuery::new(vars, flags, self.0.main_conditions.clone()));
         let argument = || {
             let main = lock(&self.0.main_query);
             main.as_ref().map_or(Value::Null, MainQuery::argument)

@@ -43,11 +43,16 @@ fn weight(block: &Block) -> usize {
     own + block.inner_blocks.iter().map(weight).sum::<usize>()
 }
 
+/// Whether a block weighs more than a block may when it crosses.
+fn heavy(block: &Block) -> bool {
+    weight(block) > MAX_BLOCK_ARG
+}
+
 /// A block as it crosses to an extension: without its inner blocks where
 /// it weighs too much.
 fn crossing(block: &Block) -> Block {
     Block {
-        inner_blocks: if weight(block) > MAX_BLOCK_ARG {
+        inner_blocks: if heavy(block) {
             Vec::new()
         } else {
             block.inner_blocks.clone()
@@ -280,8 +285,7 @@ impl Renderer<'_> {
         let uses = self.uses_of(&name);
         let root = self.block_parents.is_empty();
         let input = self.filter_input(&uses);
-        let answered = self.filter_context(input.clone(), block);
-        let unchanged = !root && answered == input;
+        let answered = self.filter_context(input, block);
         // What the ancestors provide, which a root block has none of; the
         // blocks of a post template's item start from nothing.
         let parent = if root {
@@ -300,16 +304,15 @@ impl Renderer<'_> {
                 }
             }
         }
-        if !unchanged {
-            for (name, value) in &answered {
-                if let Key::String(name) = name {
-                    self.provided
-                        .push((String::from_utf8_lossy(name).into_owned(), value.clone()));
-                }
+        for (name, value) in &answered {
+            if let Key::String(name) = name {
+                self.provided
+                    .push((String::from_utf8_lossy(name).into_owned(), value.clone()));
             }
         }
         if let Some(Value::Int(id)) = context_value(&answered, "postId") {
-            self.context.post_id = u64::try_from(*id).ok().filter(|id| *id > 0).or(outer);
+            let id = u64::try_from(*id).ok().and_then(std::num::NonZeroU64::new);
+            self.context.post_id = id.map(std::num::NonZeroU64::get).or(outer);
         }
         let mut context: Vec<(Key, Value)> = if root { Vec::new() } else { answered.clone() };
         // `refresh_context_dependents()`: what the block uses, of what its
@@ -326,8 +329,11 @@ impl Renderer<'_> {
         self.filtered = Some(context);
         // The attributes go to the filters of the block's children unless the
         // block weighs more than a block may when it crosses.
-        let heavy = weight(block) > MAX_BLOCK_ARG;
-        let attributes = block.attrs.clone().filter(|_| !heavy).unwrap_or_default();
+        let attributes = block
+            .attrs
+            .clone()
+            .filter(|_| !heavy(block))
+            .unwrap_or_default();
         self.block_parents.push((name, attributes));
         let html = self.render_block(block);
         self.block_parents.pop();

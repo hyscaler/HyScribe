@@ -9,7 +9,7 @@ use hyscribe_phpser::{Key, Value, json_decode};
 use crate::blocks::Block;
 use crate::site::{Request, Site};
 
-use super::{MAX_BLOCK_ARG, crossing, weight};
+use super::{MAX_BLOCK_ARG, crossing, heavy, weight};
 use crate::template::render_content;
 use crate::theme::twentytwentyfive;
 
@@ -427,4 +427,12 @@ fn inner_blocks_cross_up_to_the_limit() {
     let over = block_of(at.inner_html.len() + 1, 0, vec![child]);
     assert_eq!(weight(&over), MAX_BLOCK_ARG + 1);
     assert!(crossing(&over).inner_blocks.is_empty());
+}
+
+#[test]
+fn a_block_is_heavy_past_the_limit_only() {
+    let child = block_of(0, 0, Vec::new());
+    let at = block_of(MAX_BLOCK_ARG - 64 - weight(&child), 0, vec![child.clone()]);
+    assert!(!heavy(&at));
+    assert!(heavy(&block_of(at.inner_html.len() + 1, 0, vec![child])));
 }

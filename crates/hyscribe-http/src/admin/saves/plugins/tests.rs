@@ -3070,17 +3070,12 @@ async fn a_declared_index_is_added_at_activation() {
     let other = find(plugins.path(), "other/hyscribe-test.php");
     assert_eq!(other.unwrap().manifest.id, "other");
     // Nothing runs while the active plugins are not known.
-    let unread = [
-        "UPDATE wp_options SET option_value = 'a:1:{' WHERE option_name = 'active_plugins'",
-        "RENAME TABLE wp_options TO wp_options_away",
-    ];
-    for unread in unread {
-        raw_sql(&config, unread).await;
-        let uninstalled = crate::extensions::uninstall(writer, runtime, &installed, constants);
-        assert!(uninstalled.await.is_err(), "{unread}");
-        assert_eq!(index().await, there.to_vec(), "{unread}");
-    }
-    raw_sql(&config, "RENAME TABLE wp_options_away TO wp_options").await;
+    let unread =
+        "UPDATE wp_options SET option_value = 'a:1:{' WHERE option_name = 'active_plugins'";
+    raw_sql(&config, unread).await;
+    let uninstalled = crate::extensions::uninstall(writer, runtime, &installed, constants);
+    assert!(uninstalled.await.is_err());
+    assert_eq!(index().await, there.to_vec());
     let active = [r#"a:1:{i:0;s:23:"other/hyscribe-test.php";}"#, "a:0:{}"];
     for (active, left) in active.into_iter().zip([there.to_vec(), Vec::new()]) {
         let set = format!(

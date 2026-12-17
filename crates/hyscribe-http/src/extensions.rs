@@ -1892,8 +1892,8 @@ pub async fn uninstall(
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
     // The indexes other active plugins declare stay, so not knowing them
     // stops the uninstall: its drops run on connections of their own.
-    let active = write.option_value("active_plugins").await.map_err(failed)?;
-    let active = hyscribe_admin::plugins::option_array(active.as_deref());
+    let active = write.option_value("active_plugins").await.ok();
+    let active = active.and_then(|active| hyscribe_admin::plugins::option_array(active.as_deref()));
     let active = files(&active.ok_or("active_plugins does not read")?);
     let posting = Posting {
         user: 0,

@@ -150,3 +150,142 @@ fn mandatory_items_are_the_limits_and_what_it_requires() {
     assert_eq!(grants.hosts, set(&["api.test"]));
     assert!(!grants.mail);
 }
+
+/// Grants with every field holding one name or set, no `..`, so a field
+/// added to [`Grants`] stops this test's build too.
+fn marked() -> Grants {
+    let one = || BTreeSet::from(["x".to_owned()]);
+    Grants {
+        actions: one(),
+        filters: one(),
+        shortcodes: one(),
+        sensitive: one(),
+        options: one(),
+        meta: one(),
+        read_meta: one(),
+        post_types: one(),
+        taxonomies: one(),
+        read_taxonomies: one(),
+        rest: one(),
+        mail: true,
+        filesystem: one(),
+        transients: one(),
+        site_transients: one(),
+        roles: one(),
+        capabilities: one(),
+        hosts: one(),
+        client: true,
+        profiles: true,
+        logins: true,
+        user_meta: one(),
+        hash_schemes: one(),
+        database: Tables {
+            own: one(),
+            read: one(),
+            write: one(),
+            personal: true,
+        },
+        read_options: one(),
+        cookies: one(),
+        plugin_file: None,
+    }
+}
+
+#[test]
+fn each_field_is_reached_by_one_entry_of_the_tables() {
+    let mut all = Grants::default();
+    let mut seen = Vec::new();
+    let mut touch = |change: &dyn Fn(&mut Grants)| {
+        let mut alone = Grants::default();
+        change(&mut alone);
+        assert_ne!(alone, Grants::default());
+        assert!(!seen.contains(&alone), "two entries reach one field");
+        change(&mut all);
+        seen.push(alone);
+    };
+    let lists = LISTS.iter().map(|(_, list)| *list).chain(PLAIN);
+    for list in lists {
+        touch(&|g| {
+            list(g).insert("x".to_owned());
+        });
+    }
+    for (_, flag) in FLAGS {
+        touch(&|g| *flag(g) = true);
+    }
+    assert_eq!(all, marked());
+    assert_eq!(seen.len(), LISTS.len() + FLAGS.len() + PLAIN.len());
+}
+
+#[test]
+fn everything_approved_gives_exactly_the_manifest() {
+    let mut manifest = full(false);
+    manifest.grants = marked();
+    manifest.grants.plugin_file = Some("demo/demo.php".into());
+    let mut items = BTreeSet::new();
+    for (key, _) in LISTS {
+        items.insert(format!("{key}:x"));
+    }
+    items.extend(FLAGS.iter().map(|(key, _)| (*key).to_owned()));
+    items.insert(HOOKS.to_owned());
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert_eq!(grants, manifest.grants);
+    let (none, _) = granted(&manifest, &BTreeSet::new()).unwrap();
+    assert_eq!(
+        none,
+        Grants {
+            plugin_file: Some("demo/demo.php".into()),
+            ..Grants::default()
+        }
+    );
+}
+
+#[test]
+fn reading_users_goes_with_the_profiles() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("users.profiles");
+    assert!(items.contains("database.read:users"));
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(!grants.profiles);
+    assert!(!grants.database.read.contains("users"));
+    assert_eq!(grants.check(), Ok(()));
+    // The other reads stay.
+    assert_eq!(
+        grants.database.read.len() + 1,
+        manifest.grants.database.read.len()
+    );
+    // With both approved nothing is dropped.
+    let (grants, _) = granted(&manifest, &of(&manifest)).unwrap();
+    assert!(grants.database.read.contains("users"));
+}
+
+#[test]
+fn a_required_read_of_users_needs_the_profiles() {
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['database.read:users']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    let mut items = of(&manifest);
+    items.remove("users.profiles");
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(
+            "database.read:users is required but needs users.profiles, which is not approved"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn no_withheld_item_leaves_grants_the_checks_refuse() {
+    let manifest = full(false);
+    let items = of(&manifest);
+    for item in &items {
+        let mut less = items.clone();
+        less.remove(item);
+        let (grants, _) = granted(&manifest, &less).unwrap();
+        assert_eq!(grants.check(), Ok(()), "{item}");
+    }
+}

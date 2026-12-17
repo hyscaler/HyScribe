@@ -3,12 +3,14 @@
 //! Grant items (ADR 0032): what the site's owner approves or refuses one by
 //! one. An item is one name of a grant's list (`http.hosts:www.google.com`),
 //! one flag (`capabilities.mail`), the plain hooks as a whole (`hooks`) or
-//! the limits as a whole (`limits`). What runs is the manifest's grants less
-//! every item not approved.
+//! the limits as a whole (`limits`). What runs is what the approved items name,
+//! of what the manifest asks for: a grant no item names is never given, and one whose dependency is not
+//! approved goes with it. The runtime does not use [`granted`] yet: the work
+//! item that stores the decisions wires it in.
 
 use std::collections::BTreeSet;
 
-use crate::{Grants, Limits, Manifest};
+use crate::{Grants, Limits, Manifest, Tables};
 
 /// The plain hooks, `[hooks] actions`, `filters` and `shortcodes`, as one
 /// item; sensitive hooks are an item each.
@@ -108,20 +110,83 @@ pub fn granted(
             "{item} is required: the extension does not run without it"
         ));
     }
-    let mut grants = manifest.grants.clone();
+    let mut source = manifest.grants.clone();
+    let mut grants = Grants {
+        plugin_file: source.plugin_file.clone(),
+        ..Grants::default()
+    };
     for (key, list) in LISTS {
-        list(&mut grants).retain(|name| approved.contains(&format!("{key}:{name}")));
+        let kept = list(&mut source)
+            .iter()
+            .filter(|name| approved.contains(&format!("{key}:{name}")))
+            .cloned()
+            .collect::<Vec<_>>();
+        list(&mut grants).extend(kept);
     }
     for (key, flag) in FLAGS {
-        *flag(&mut grants) &= approved.contains(key);
+        *flag(&mut grants) = *flag(&mut source) && approved.contains(key);
     }
-    if !approved.contains(HOOKS) {
+    if approved.contains(HOOKS) {
         for list in PLAIN {
-            list(&mut grants).clear();
+            let all = list(&mut source).clone();
+            list(&mut grants).extend(all);
         }
+    }
+    // The one grant that needs another: what `Grants::check` refuses is
+    // never left standing, so reading `users` goes with `[users] profiles`.
+    if grants.reads_users_unseen() {
+        let item = "database.read:users";
+        if mandatory(manifest).contains(item) {
+            return Err(format!(
+                "{item} is required but needs users.profiles, which is not approved"
+            ));
+        }
+        grants.database.read.remove("users");
     }
     Ok((grants, manifest.limits))
 }
+
+/// Every field of the grants and of the `[database]` tables, named without
+/// `..`: a field added to either stops the build here until it is made an
+/// item in the tables above, as a grant no item names is never given
+/// ([`granted`] starts from nothing).
+const _: fn(Grants, Tables) = |grants, tables| {
+    let Grants {
+        actions: _,
+        filters: _,
+        shortcodes: _,
+        sensitive: _,
+        options: _,
+        meta: _,
+        read_meta: _,
+        post_types: _,
+        taxonomies: _,
+        read_taxonomies: _,
+        rest: _,
+        mail: _,
+        filesystem: _,
+        transients: _,
+        site_transients: _,
+        roles: _,
+        capabilities: _,
+        hosts: _,
+        client: _,
+        profiles: _,
+        logins: _,
+        user_meta: _,
+        hash_schemes: _,
+        database: _,
+        read_options: _,
+        cookies: _,
+        plugin_file: _,
+    } = grants;
+    let Tables {
+        own: _,
+        read: _,
+        write: _,
+        personal: _,
+    } = tables;
+};
 
 /// Whether `manifest` asks for more than the default limits.
 fn asks_limits(manifest: &Manifest) -> bool {

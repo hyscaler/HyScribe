@@ -72,6 +72,10 @@ Each item, refused:
 | `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |
 | `database.personal` | the personal columns are left out of the derived tables, as without the grant today |
 
+The effective grants are built from nothing, not cut down from the manifest: only what an approved item names is copied over (and `plugin_file`, which is no grant). A grant that no item names is therefore refused, so a grant added to the manifest format cannot be given by oversight; the build stops until the new grant is made an item.
+
+A grant that needs another goes with it: the effective grants never hold what the manifest checks refuse at install, and those checks are the rules used, not a second list. Today the one such rule is that `database.read:users` needs `users.profiles`, so with `users.profiles` refused the read of `users` is dropped too (and the Plugins screen says so next to the item), and when `database.read:users` is mandatory the plugin is refused with that reason instead. A new rule of that kind is added in the grants' check and reaches the items with it.
+
 A refused item never makes the host write anything of its own: the only data written is what the port writes through its approved items, which is data the PHP plugin writes when the same calls fail in PHP. The test plan below checks this against PHP.
 
 ### Where decisions are stored

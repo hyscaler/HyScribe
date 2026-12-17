@@ -130,23 +130,13 @@ fn crop_of(crop: &Value) -> Crop {
     }
     match crop.as_array() {
         Some(positions) if positions.len() == 2 => {
-            let at = |n| {
-                lookup_int(positions, n)
-                    .map(|value| String::from_utf8_lossy(&value.to_php_string()).into_owned())
-                    .unwrap_or_else(|| "center".into())
-            };
+            let at =
+                |n: usize| String::from_utf8_lossy(&positions[n].1.to_php_string()).into_owned();
             Crop::At(at(0), at(1))
         }
         Some(_) => Crop::Other(crop.clone()),
         None => Crop::centre(),
     }
-}
-
-fn lookup_int(entries: &[(Key, Value)], n: i64) -> Option<&Value> {
-    entries
-        .iter()
-        .find(|(key, _)| *key == Key::Int(n))
-        .map(|(_, value)| value)
 }
 
 /// `intermediate_image_sizes_advanced`'s array: each size's name and its
@@ -179,8 +169,9 @@ pub fn sizes_value(sizes: &[SubSize]) -> Value {
     Value::Array(entries.collect())
 }
 
-/// The sizes a filter answered with, at most `limit`, each side at most
-/// [`MAX_SIDE`]; an entry that is no size array is left out.
+/// The sizes a filter answered with, at most `limit`; a name is kept once,
+/// its last value at its first place, and an entry that is no size array or
+/// has a side past [`MAX_SIDE`] is left out.
 pub fn sizes_from_value(value: &Value, limit: usize) -> Vec<SubSize> {
     let int = |entry: &Value, name: &str| {
         let side = entry.get_str(name).map_or(0, |side| match side {
@@ -190,20 +181,34 @@ pub fn sizes_from_value(value: &Value, limit: usize) -> Vec<SubSize> {
                 .parse()
                 .unwrap_or(0),
         });
-        u32::try_from(side.clamp(0, i64::from(MAX_SIDE))).unwrap_or(0)
+        u32::try_from(side.max(0))
+            .ok()
+            .filter(|side| *side <= MAX_SIDE)
     };
-    let entries = value.as_array().unwrap_or_default();
-    let sizes = entries.iter().filter_map(|(key, entry)| {
-        let Key::String(name) = key else { return None };
-        entry.as_array()?;
-        Some(SubSize {
-            name: String::from_utf8_lossy(name).into_owned(),
-            width: int(entry, "width"),
-            height: int(entry, "height"),
-            crop: entry.get_str("crop").map_or(Crop::No, crop_of),
-        })
-    });
-    sizes.take(limit).collect()
+    let mut sizes: Vec<Option<SubSize>> = Vec::new();
+    let mut names: Vec<&[u8]> = Vec::new();
+    for (key, entry) in value.as_array().unwrap_or_default() {
+        let Key::String(name) = key else { continue };
+        if entry.as_array().is_none() {
+            continue;
+        }
+        let size = int(entry, "width")
+            .zip(int(entry, "height"))
+            .map(|(width, height)| SubSize {
+                name: String::from_utf8_lossy(name).into_owned(),
+                width,
+                height,
+                crop: entry.get_str("crop").map_or(Crop::No, crop_of),
+            });
+        match names.iter().position(|known| known == name) {
+            Some(place) => sizes[place] = size,
+            None => {
+                names.push(name);
+                sizes.push(size);
+            }
+        }
+    }
+    sizes.into_iter().flatten().take(limit).collect()
 }
 
 /// `(int) round()` as PHP rounds, half away from zero.
@@ -221,16 +226,16 @@ pub fn image_resize_dimensions(
     if orig_w == 0 || orig_h == 0 || (dest_w == 0 && dest_h == 0) {
         return None;
     }
-    let centre = Crop::centre();
-    let crop = if matches!(crop, Crop::Other(_)) {
-        &centre
-    } else {
-        crop
-    };
     // PHP's refusal of a size larger than the image is left to the check of
     // the same size below, which gives the same answer.
-    let (s_x, s_y, new_w, new_h, crop_w, crop_h) = match crop {
-        Crop::At(x, y) => {
+    // A list of other than two positions crops from the centre.
+    let at = match crop {
+        Crop::No => None,
+        Crop::At(x, y) => Some((x.as_str(), y.as_str())),
+        Crop::Other(_) => Some(("center", "center")),
+    };
+    let (s_x, s_y, new_w, new_h, crop_w, crop_h) = match at {
+        Some((x, y)) => {
             let aspect = f64::from(orig_w) / f64::from(orig_h);
             let mut new_w = dest_w.min(orig_w);
             let mut new_h = dest_h.min(orig_h);
@@ -258,7 +263,7 @@ pub fn image_resize_dimensions(
                 crop_h,
             )
         }
-        Crop::No | Crop::Other(_) => {
+        None => {
             let (new_w, new_h) =
                 constrain_dimensions(orig_w.into(), orig_h.into(), dest_w.into(), dest_h.into());
             let (new_w, new_h) = (new_w as u32, new_h as u32);

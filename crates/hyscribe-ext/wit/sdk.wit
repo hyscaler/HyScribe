@@ -882,8 +882,8 @@ interface widgets {
 /// upload makes each one, and `wp_get_attachment_image()` and the srcset
 /// find it by name. Each name must be one of the manifest's `[capabilities]
 /// image_sizes`; a site holds at most 32 added sizes, each side at most
-/// 4096 pixels, and a name core registers from the media options changes
-/// nothing.
+/// 4096 pixels, and a name core registers from the media options takes the
+/// extension's size instead, as in PHP.
 interface image-sizes {
     use types.{value, sdk-error};
 

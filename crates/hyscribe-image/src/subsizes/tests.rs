@@ -870,3 +870,42 @@ fn crops_resize_as_php_resizes() {
     let golden = include_str!("../../tests/golden/image-sizes.tsv");
     assert!(golden.lines().any(|l| l == line), "{line}");
 }
+
+/// A list of two positions is read in order whatever its keys
+/// (`list( $x, $y ) = $crop`), as PHP's `image_resize_dimensions()` takes them.
+#[test]
+fn a_crop_with_named_keys_is_read_in_order() {
+    let at = |a: &str, b: &str| {
+        let text = |s: &str| Value::String(s.as_bytes().to_vec());
+        Value::Array(vec![
+            (Key::String(b"x".to_vec()), text(a)),
+            (Key::String(b"y".to_vec()), text(b)),
+        ])
+    };
+    assert_eq!(
+        crop_of(&at("right", "bottom")),
+        Crop::At("right".into(), "bottom".into())
+    );
+}
+
+/// An answer holds a name once, the last value at the first one's place,
+/// and leaves out a size past the bound instead of making a smaller one.
+#[test]
+fn an_answer_keeps_a_name_once_and_drops_a_size_past_the_bound() {
+    let size = |n: i64| {
+        Value::Array(vec![
+            (Key::String(b"width".to_vec()), Value::Int(n)),
+            (Key::String(b"height".to_vec()), Value::Int(n)),
+        ])
+    };
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let answer = Value::Array(vec![
+        (key("a"), size(1)),
+        (key("huge"), size(i64::from(MAX_SIDE) + 1)),
+        (key("b"), size(3)),
+        (key("a"), size(2)),
+    ]);
+    let sizes = sizes_from_value(&answer, 9);
+    let named: Vec<(&str, u32)> = sizes.iter().map(|s| (s.name.as_str(), s.width)).collect();
+    assert_eq!(named, [("a", 2), ("b", 3)]);
+}

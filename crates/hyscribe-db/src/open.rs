@@ -43,16 +43,19 @@ impl Open {
 
     /// Runs `work` in the transaction and gives it back, or rolls it back
     /// once its time has passed, killing the statement `work` waits for.
-    pub async fn run(mut self, work: impl AsyncFnOnce(&mut Write<'_>)) -> Option<Open> {
-        if self.over() {
-            self.rollback().await;
-            return None;
-        }
-        let ran = tokio::time::timeout_at(self.until, work(&mut self.write)).await;
+    pub async fn run(self, work: impl AsyncFnOnce(&mut Write<'_>)) -> Option<Open> {
+        let mut open = self.in_time().await?;
+        let ran = tokio::time::timeout_at(open.until, work(&mut open.write)).await;
         if ran.is_err() {
-            kill(&self.write.writer.pool, self.id).await;
+            kill(&open.write.writer.pool, open.id).await;
         }
-        if ran.is_err() || self.over() {
+        open.in_time().await
+    }
+
+    /// Itself while its time lasts; else rolled back, before anything more
+    /// is sent in it.
+    async fn in_time(self) -> Option<Open> {
+        if self.over() {
             self.rollback().await;
             return None;
         }

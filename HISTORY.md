@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: Extensions set cookies and send headers
+
+- SDK 0.8 gains `headers`: cookies set and cleared, request headers read in REST routes, response headers and `nocache_headers()`, each cookie and header by a name the manifest lists (`[request] set_cookies` and `script_cookies`, `[headers] read` and `send`; ADR 0022). WordPress's and HyScribe's own cookies, credentials and security headers can never be listed
+- `wp_headers` and `send_headers` fire on page views and feeds, and extensions add names to the REST API's CORS headers
+- An answer for which an extension read a cookie or a request header, or set a cookie, is sent `private, no-store`, and the page cache keeps no answer with a caching header of its own or a `Vary` but the encoding (ADR 0027)
+- A password protected post and a 404 page are sent with `nocache_headers()`, as PHP sends them
+
 ## 2026-12-17: v0.2.7
 
 - The hosting release: uploads in an S3 or Azure bucket (ADR 0029), `Cache-Control` and `CDN-Cache-Control` for a CDN in front, trusted proxies on managed platforms (ADR 0031), the database from `DATABASE_URL`, and `hyscribe install` for a site without a browser

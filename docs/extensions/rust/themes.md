@@ -521,7 +521,7 @@ hyscribe-hello-classic = { path = "../hyscribe-hello-classic", default-features 
 ```
 
 - `default-features = false` leaves out the parent's `component` feature, so only the child exports the component. A dependency that is a `cdylib` would also need an allocator of its own, which is why the parent has no `crate-type`
-- The child's `public/style.css` names the parent: `Template: hyscribe-hello-classic`. The package of the parent must be installed too, as the parent's files are served at the parent's URL. A child does not run without it
+- The child's `public/style.css` names the parent: `Template: hyscribe-hello-classic`. The package of the parent must be installed too, as the parent's files are served at the parent's URL. A child does not run without it, nor over a parent the registry revoked
 - The child has its own `theme_mods_<child>`, never the parent's
 - The manifest names the child's id and lists the hooks and options of both, since one component runs both:
 

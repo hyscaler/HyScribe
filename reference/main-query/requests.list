@@ -31,3 +31,9 @@ vars	/?year=2024&monthnum=12
 vars	/?feed=rss2
 vars	/?author=1
 vars	/?tag=none
+vars	/?year=2024&monthnum=12&day=3
+vars	/?m=2024&hour=5&minute=7&second=9
+vars	/?paged=abc
+vars	/?cat=abc
+vars	/?paged=-3&year=-2024
+vars	/?w=7

@@ -2354,7 +2354,7 @@ add_action(
 		switch ( $state ) {
 			case 'vars':
 				// What `get()` answers and which conditional tags hold, in a header.
-				$names = array( 'paged', 'posts_per_page', 'orderby', 'order', 's', 'cat', 'p', 'page_id', 'year', 'monthnum', 'm', 'post_type', 'post_status', 'nopaging', 'offset', 'meta_key', 'author', 'name', 'tag', 'category_name', 'feed', 'ignore_sticky_posts', 'no_found_rows', 'unset_var' );
+				$names = array( 'paged', 'posts_per_page', 'orderby', 'order', 's', 'cat', 'p', 'page_id', 'year', 'monthnum', 'm', 'post_type', 'post_status', 'nopaging', 'offset', 'meta_key', 'author', 'name', 'tag', 'category_name', 'feed', 'ignore_sticky_posts', 'no_found_rows', 'unset_var', 'day', 'w', 'hour', 'minute', 'second', 'menu_order', 'attachment_id', 'post_parent', 'fields', 'error', 'preview', 'embed', 'tag_id', 'author_name', 'category__in', 'post__in', 'tag__in', 'author__in', 'post__not_in' );
 				$got   = array();
 				foreach ( $names as $name ) {
 					$got[ $name ] = $query->get( $name );

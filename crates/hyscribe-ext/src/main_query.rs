@@ -76,6 +76,69 @@ pub(crate) struct MainQuery {
     pub(crate) spec: Spec,
 }
 
+/// The vars `WP_Query` holds as integers, 0 when not given.
+const INTS: [&str; 8] = [
+    "p",
+    "page_id",
+    "year",
+    "monthnum",
+    "day",
+    "w",
+    "paged",
+    "attachment_id",
+];
+/// The vars it holds as integers when given, else ''.
+const INTS_WHEN_GIVEN: [&str; 4] = ["hour", "minute", "second", "menu_order"];
+/// The vars it holds as arrays, empty when not given.
+const LISTS: [&str; 15] = [
+    "category__in",
+    "category__not_in",
+    "category__and",
+    "tag__in",
+    "tag__not_in",
+    "tag__and",
+    "tag_slug__in",
+    "tag_slug__and",
+    "post__in",
+    "post__not_in",
+    "post_name__in",
+    "post_parent__in",
+    "post_parent__not_in",
+    "author__in",
+    "author__not_in",
+];
+
+/// The request's vars, text from the URL, as `WP_Query` holds them: what
+/// `get()` answers, as PHP's recorded answers show (`main-query.tsv`).
+fn typed(mut vars: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    for name in INTS {
+        let given = vars.get(name).map_or(0, hyscribe_phpser::absint);
+        vars.insert(name.to_owned(), int(given));
+    }
+    for name in INTS_WHEN_GIVEN {
+        if let Some(given) = vars
+            .get(name)
+            .filter(|given| !matches!(given, Value::String(text) if text.is_empty()))
+        {
+            let given = int(hyscribe_phpser::absint(given));
+            vars.insert(name.to_owned(), given);
+        }
+    }
+    for name in LISTS {
+        vars.entry(name.to_owned())
+            .or_insert_with(|| Value::Array(Vec::new()));
+    }
+    // `cat` keeps only digits, commas and minus signs.
+    if let Some(Value::String(cat)) = vars.get_mut("cat") {
+        cat.retain(|byte| byte.is_ascii_digit() || matches!(byte, b',' | b'-'));
+    }
+    vars
+}
+
+fn int(value: u64) -> Value {
+    Value::Int(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
 impl MainQuery {
     pub(crate) fn new(
         vars: BTreeMap<String, Value>,
@@ -83,7 +146,7 @@ impl MainQuery {
         request: Arc<AtomicUsize>,
     ) -> MainQuery {
         MainQuery {
-            vars,
+            vars: typed(vars),
             flags,
             request,
             ..MainQuery::default()

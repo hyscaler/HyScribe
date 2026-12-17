@@ -3603,11 +3603,13 @@ fn catalog_query(_: Vec<Value>) -> Answer {
 /// `get()`'s answers and the conditional tags that hold, as JSON in
 /// `ext_vars`, in the shape the PHP plugin sends in `X-Mq-Vars`.
 fn answer_vars() -> Answer {
-    const NAMES: [&str; 24] = [
+    const NAMES: [&str; 43] = [
         "paged", "posts_per_page", "orderby", "order", "s", "cat", "p", "page_id", "year",
         "monthnum", "m", "post_type", "post_status", "nopaging", "offset", "meta_key", "author",
         "name", "tag", "category_name", "feed", "ignore_sticky_posts", "no_found_rows",
-        "unset_var",
+        "unset_var", "day", "w", "hour", "minute", "second", "menu_order", "attachment_id",
+        "post_parent", "fields", "error", "preview", "embed", "tag_id", "author_name",
+        "category__in", "post__in", "tag__in", "author__in", "post__not_in",
     ];
     const TAGS: [&str; 16] = [
         "is_home", "is_front_page", "is_archive", "is_search", "is_feed", "is_paged",

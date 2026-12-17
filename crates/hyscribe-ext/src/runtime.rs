@@ -410,14 +410,17 @@ impl Runtime {
     }
 
     /// The request running the `uninstall` export of `installed`, which is
-    /// inactive, alone, with the grants of its manifest.
+    /// inactive, alone, with the grants of its manifest. The plugins active
+    /// for `files` keep the indexes they declare too.
     pub fn uninstalling(
         &self,
+        files: &[String],
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
         let others = installed::list(&self.plugins).into_iter();
-        let others = others.filter(|other| other.manifest.id != installed.manifest.id);
+        let active = |file: &String| files.contains(file);
+        let others = others.filter(|other| other.manifest.replaces.as_ref().is_some_and(active));
         let others = others.map(|other| other.manifest.grants.database);
         self.with(Vec::new(), others.collect(), installed, site)
     }

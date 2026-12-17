@@ -1844,6 +1844,10 @@ pub async fn uninstall(
     // A failed read fails the action's next statement.
     let home = write.option_value("home").await.unwrap_or_default();
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
+    let active = write.option_value("active_plugins").await;
+    let active = active.unwrap_or_default();
+    let active = hyscribe_admin::plugins::option_array(active.as_deref()).unwrap_or_default();
+    let active = files(&active);
     let posting = Posting {
         user: 0,
         admin: format!("{home}/hs-admin/"),
@@ -1854,7 +1858,7 @@ pub async fn uninstall(
     };
     let made = Acted::new(
         &mut write,
-        |live| runtime.uninstalling(installed, live),
+        |live| runtime.uninstalling(&active, installed, live),
         posting,
     );
     let made = made.await;

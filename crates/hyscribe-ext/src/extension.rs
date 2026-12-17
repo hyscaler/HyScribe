@@ -604,7 +604,7 @@ impl Extension {
 pub struct Extensions {
     pub(crate) list: Vec<Arc<Extension>>,
     pub(crate) chains: BTreeMap<String, Vec<(usize, usize)>>,
-    /// The tables of the other plugins installed, whose indexes one that is
+    /// The tables of the active plugins, whose indexes one that is
     /// uninstalled leaves.
     pub(crate) others: Vec<Tables>,
 }

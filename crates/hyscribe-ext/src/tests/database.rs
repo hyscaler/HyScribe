@@ -651,6 +651,13 @@ fn declared_indexes_follow_the_lifecycle() -> Result<(), Fault> {
         );
         assert!(!site.logged().iter().any(|line| line.starts_with("index")));
     }
+    // A transaction that did not open holds nothing.
+    let site = TestSite::new();
+    site.set_option("ext_hooks", "index-unopened");
+    site.set_option("ext_sql", "begin");
+    let request = loaded.request(&site);
+    assert_eq!(request.activate(0), Ok(()));
+    assert_eq!(site.logged(), ["begin ext".into(), format!("{call} true")]);
     let site = TestSite::new();
     site.set_option("ext_hooks", "held");
     let request = loaded.request(&site);

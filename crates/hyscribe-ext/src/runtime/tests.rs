@@ -501,13 +501,13 @@ fn earlier_sdks_never_upgrade() {
 fn uninstalling_loads_the_extension_alone() {
     let (_dir, _, runtime) = installed();
     let found = installed::find(runtime.plugins(), FILE).unwrap();
-    let request = runtime.uninstalling(&found, site()).unwrap();
+    let request = runtime.uninstalling(&[], &found, site()).unwrap();
     assert_eq!(request.index("hyscribe-test"), Some(0));
     assert_eq!(request.uninstall(0), Ok(()));
 }
 
-/// An index another installed plugin declares too stays in `uninstall`,
-/// until that one is gone.
+/// An index another active plugin declares too stays in `uninstall`; one
+/// that is only installed holds none.
 #[test]
 fn uninstalling_keeps_an_index_another_declares() {
     let (dir, _, runtime) = installed();
@@ -519,17 +519,17 @@ fn uninstalling_keeps_an_index_another_declares() {
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/");
     std::fs::write(other.join(manifest::FILE), renamed).unwrap();
     let found = installed::find(runtime.plugins(), FILE).unwrap();
-    let drops = || {
+    let drops = |active: &[&str]| {
         let site = TestSite::new();
         site.set_option("ext_hooks", "index");
-        let request = runtime.uninstalling(&found, site.clone()).unwrap();
+        let request = runtime.uninstalling(&files(active), &found, site.clone());
+        let request = request.unwrap();
         assert_eq!(request.uninstall(0), Ok(()));
         let logged = site.logged().into_iter();
         logged.filter(|line| line.starts_with("index")).count()
     };
-    assert_eq!(drops(), 0);
-    std::fs::remove_dir_all(&other).unwrap();
-    assert_eq!(drops(), 1);
+    assert_eq!(drops(&["third/third.php", "other/hyscribe-test.php"]), 0);
+    assert_eq!(drops(&["third/third.php"]), 1);
 }
 
 /// A port renamed for HyScribe runs for the original plugin's file in

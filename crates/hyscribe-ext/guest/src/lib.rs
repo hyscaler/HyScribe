@@ -3630,6 +3630,10 @@ impl Plugin for Guest {
                         db::begin().and_then(|_| db::rollback()).map_err(why)?;
                         index_round(db::add_index(INDEX))
                     }
+                    Some("index-unopened") => {
+                        let _ = db::begin();
+                        index_round(db::add_index(INDEX))
+                    }
                     Some("index-early") => index_round(db::drop_index(INDEX)),
                     Some("edits") => edit_posts().map_err(why),
                     Some("user-options") => edit_user_options().map_err(why),

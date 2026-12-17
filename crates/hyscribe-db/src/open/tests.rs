@@ -281,3 +281,29 @@ async fn a_failed_release_fails_the_action() {
     assert_eq!(committed(&writer).await, 0);
     drop_log_table(&writer).await;
 }
+
+/// Past its time, before anything has ended it, nothing more is sent in it
+/// and nothing of it is kept.
+#[tokio::test]
+async fn nothing_runs_or_commits_past_the_time() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = Arc::new(writer().await);
+    log_table(&writer, 0).await;
+    let add = "INSERT INTO wp_hss_log (n, message) VALUES (1, 'one')";
+    let time = Duration::from_millis(400);
+    let written = async || {
+        let open = Open::begin(writer.clone(), time).await.unwrap();
+        let open = open.run(async |write| drop(ran(write, add).await)).await;
+        tokio::time::sleep(time).await;
+        open.unwrap()
+    };
+    let err = written().await.commit().await.unwrap_err();
+    assert_eq!(err.to_string(), "the transaction ran out of time");
+    assert_eq!(committed(&writer).await, 0);
+    let mut sent = false;
+    let ended = written().await.run(async |_| sent = true).await;
+    assert!(ended.is_none());
+    assert!(!sent);
+    assert_eq!(committed(&writer).await, 0);
+    drop_log_table(&writer).await;
+}

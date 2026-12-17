@@ -1298,7 +1298,7 @@ fn no_transaction(state: &State) -> Result<(), SdkError> {
 
 /// `ALTER TABLE` adding an index `[database] indexes` declares, in
 /// `activate` and `upgrade`, or dropping it, in `uninstall`, unless another
-/// installed plugin declares it too (ADR 0003).
+/// active plugin declares it too (ADR 0003).
 fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
     let served = match add {
         true => [Lifecycle::Activate, Lifecycle::Upgrade].as_slice(),
@@ -1338,8 +1338,8 @@ fn begin(state: &mut State) -> Result<Begun, SdkError> {
         let begun = site.begin(&state.slug).map_err(failed);
         begun.map(|begun| (site, begun))
     });
-    state.queried = true;
     let (site, begun) = opened?;
+    state.queried = true;
     state.transaction = Some(Transaction::new(site, begun));
     Ok(begun)
 }

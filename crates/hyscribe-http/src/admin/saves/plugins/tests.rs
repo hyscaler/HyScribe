@@ -3054,12 +3054,29 @@ async fn a_declared_index_is_added_at_activation() {
     }
     act("deactivate").await;
     let runtime = site.extensions.as_ref().unwrap();
-    let installed = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
+    let find = hyscribe_ext::installed::find;
+    let installed = find(plugins.path(), FILE).unwrap();
     let writer = site.writer.as_ref().unwrap();
     let constants = site.constants;
-    let uninstalled = crate::extensions::uninstall(writer, runtime, &installed, constants);
-    assert_eq!(uninstalled.await, Ok(()));
-    assert_eq!(index().await, Vec::<Vec<_>>::new());
+    // Another plugin declares it too: kept while that one is active.
+    let other = plugins.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let renamed = manifest
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/");
+    std::fs::write(other.join("hyscribe.ext.toml"), renamed).unwrap();
+    let other = find(plugins.path(), "other/hyscribe-test.php");
+    assert_eq!(other.unwrap().manifest.id, "other");
+    let active = [r#"a:1:{i:0;s:23:"other/hyscribe-test.php";}"#, "a:0:{}"];
+    for (active, left) in active.into_iter().zip([there.to_vec(), Vec::new()]) {
+        let set = format!(
+            "UPDATE wp_options SET option_value = '{active}' WHERE option_name = 'active_plugins'"
+        );
+        raw_sql(&config, &set).await;
+        let uninstalled = crate::extensions::uninstall(writer, runtime, &installed, constants);
+        assert_eq!(uninstalled.await, Ok(()));
+        assert_eq!(index().await, left, "{active}");
+    }
 }
 
 /// ADR 0025 end to end, through the test extension: activated in the `rows`

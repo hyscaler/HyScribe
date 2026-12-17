@@ -920,6 +920,6 @@ interface core-indexes {
     /// index of its name is there.
     add: func(index: string) -> result<bool, sdk-error>;
     /// `ALTER TABLE ... DROP INDEX`, in `uninstall` only: false when it is not
-    /// there, or another installed plugin declares it too.
+    /// there, or another active plugin declares it too.
     drop: func(index: string) -> result<bool, sdk-error>;
 }

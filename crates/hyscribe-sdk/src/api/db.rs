@@ -58,7 +58,7 @@ pub fn add_index(name: &str) -> Result<bool, SdkError> {
 }
 
 /// Drops a declared index, in `uninstall` only: false when it is not there, or
-/// another installed plugin declares it too.
+/// another active plugin declares it too.
 pub fn drop_index(name: &str) -> Result<bool, SdkError> {
     crate::sys::core_indexes::drop(name)
 }

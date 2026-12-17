@@ -37,24 +37,35 @@ impl Open {
         self.until
     }
 
+    fn over(&self) -> bool {
+        Instant::now() >= self.until
+    }
+
     /// Runs `work` in the transaction and gives it back, or rolls it back
     /// once its time has passed, killing the statement `work` waits for.
     pub async fn run(mut self, work: impl AsyncFnOnce(&mut Write<'_>)) -> Option<Open> {
+        if self.over() {
+            self.rollback().await;
+            return None;
+        }
         let ran = tokio::time::timeout_at(self.until, work(&mut self.write)).await;
         if ran.is_err() {
             kill(&self.write.writer.pool, self.id).await;
         }
-        if ran.is_err() || Instant::now() >= self.until {
+        if ran.is_err() || self.over() {
             self.rollback().await;
             return None;
         }
         Some(self)
     }
 
-    /// Commits the transaction; rolled back when a statement of it failed
-    /// the whole, as a deadlock does.
+    /// Commits the transaction; rolled back past its time, and when a
+    /// statement of it failed the whole, as a deadlock does.
     pub async fn commit(self) -> Result<(), DbError> {
-        let failed = self.write.failure();
+        let failed = match self.over() {
+            true => Err(DbError("the transaction ran out of time".into())),
+            false => self.write.failure(),
+        };
         if failed.is_err() {
             self.rollback().await;
             return failed;

@@ -1312,6 +1312,46 @@ fn a_package_of_another_kind_is_not_owned() {
     assert!(theme_in_place.is_file() && plugin_in_place.is_file());
 }
 
+/// What a theme's install or delete cannot prepare stops it before anything
+/// is installed or deleted: a packages folder that is a file, what an
+/// interrupted install left and cannot be removed, and a lock that is a link.
+#[cfg(unix)]
+#[test]
+fn a_theme_command_that_cannot_prepare_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let bytes = theme_package(THEME);
+    let install = || install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &[]);
+    fs::write(&packages, "a file").unwrap();
+    let error = install().unwrap_err();
+    let names = format!("cannot install into {}: ", packages.display());
+    assert!(error.starts_with(&names), "{error}");
+    assert!(!themes.exists());
+    fs::remove_file(&packages).unwrap();
+
+    let stuck = themes.join(".hyscribe-theme.new/stuck");
+    fs::create_dir_all(&stuck).unwrap();
+    fs::write(stuck.join("file"), "left").unwrap();
+    let mode = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let error = install().unwrap_err();
+    mode(0o700);
+    let names = format!("cannot install into {}: ", themes.display());
+    assert!(error.starts_with(&names), "{error}");
+    assert!(!themes.join("hyscribe-theme").exists() && stuck.join("file").exists());
+    install().unwrap();
+    assert!(!stuck.exists());
+
+    let lock = themes.join(LOCK);
+    let _ = fs::remove_file(&lock);
+    std::os::unix::fs::symlink(dir.path().join("target"), &lock).unwrap();
+    let idle = || theme_active("", "");
+    let error = delete_theme((&themes, &packages), "hyscribe-theme", &idle).unwrap_err();
+    let names = format!("cannot lock {}: ", themes.display());
+    assert!(error.starts_with(&names), "{error}");
+    assert!(themes.join("hyscribe-theme").is_dir() && !dir.path().join("target").exists());
+}
+
 /// The registry's revocation of an installed extension stops it loading,
 /// and `revoked` says so, also of an origin that does not read.
 #[test]

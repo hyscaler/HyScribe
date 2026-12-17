@@ -744,10 +744,9 @@ fn active_theme(config: &hyscribe_config::Config) -> Result<(String, String), St
     let read = |runtime: tokio::runtime::Runtime| {
         let both = runtime.block_on(async {
             let db = hyscribe_db::Db::connect(&config.database).await?;
-            Ok::<_, hyscribe_db::DbError>((
-                db.option("stylesheet").await?,
-                db.option("template").await?,
-            ))
+            let (stylesheet, template) =
+                (db.option("stylesheet").await, db.option("template").await);
+            stylesheet.and_then(|stylesheet| template.map(|template| (stylesheet, template)))
         });
         both.map_err(|err| format!("cannot read stylesheet and template: {err}"))
     };

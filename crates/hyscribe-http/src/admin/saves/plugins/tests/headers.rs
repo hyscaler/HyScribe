@@ -199,8 +199,8 @@ fn public(headers: &HeaderMap) -> bool {
 
 /// Two visitors with a cookie of the extension's each, and one without: no
 /// answer made from a cookie, or setting one, is kept or told to a shared
-/// cache, on any route. What is the same for
-/// everyone is kept, with the headers the extension sent.
+/// cache, on any route. What is the same for everyone is kept, with the
+/// headers the extension sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_visitor_is_sent_another_s_answer() {
     let _saves = SAVES.lock().await;

@@ -818,7 +818,7 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
 fn the_lists_hold_every_option_the_installer_and_the_open_ones_name() {
     for name in OPEN_OPTIONS {
         assert!(core_option(name), "{name}");
-        let prefix = &name[..4];
+        let prefix: String = name.chars().take(4).collect();
         assert!(
             option_prefix_refusal(&format!("{prefix}*")).is_some(),
             "{name}"

@@ -1378,13 +1378,12 @@ fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, 
         if open.contains(dep.as_str()) {
             return Err(format!("{dep} would need itself"));
         }
-        // Every dependency of a style on the stack is registered, by `complete`.
-        let needed = registered[dep.as_str()];
-        if !complete(needed) {
+        // A style on the stack has every dependency registered, by `complete`.
+        let Some(needed) = registered.get(dep.as_str()).filter(|n| complete(n)) else {
             break;
-        }
+        };
         open.insert(dep);
-        stack.push((needed, 0));
+        stack.push((*needed, 0));
     }
     Ok(chain)
 }

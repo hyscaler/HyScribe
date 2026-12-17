@@ -324,9 +324,7 @@ pub fn install(
 /// installed beside what is installed in either: a plugin's file claimed
 /// twice, a table or an option name two packages could both write.
 fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
-    let Some(root) = folder.parent() else {
-        return Ok(());
-    };
+    let root = folder.parent().unwrap_or(folder);
     let beside = [
         (Kind::Plugin, root.join("plugins")),
         (Kind::Theme, root.join("themes")),
@@ -336,9 +334,8 @@ fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
             .into_iter()
             .filter(|other| (kind, &other.manifest.id) != (manifest.kind, &manifest.id));
         for other in others {
-            if let Some(why) = claimed(manifest, &other.manifest)
-                .filter(|_| kind == Kind::Plugin && manifest.kind == Kind::Plugin)
-            {
+            let files = kind == Kind::Plugin && manifest.kind == Kind::Plugin;
+            if let (true, Some(why)) = (files, claimed(manifest, &other.manifest)) {
                 return Err(why);
             }
             let (mine, theirs) = (&manifest.grants, &other.manifest.grants);

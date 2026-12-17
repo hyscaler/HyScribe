@@ -44,6 +44,10 @@ pub struct Active<'a> {
     pub built_in: bool,
 }
 
+/// Looks an active extension up: none when it is not installed, a fault when
+/// what it needs beside it is refused.
+type Find<'a> = dyn Fn() -> Result<Option<Installed>, Fault> + 'a;
+
 /// What is said of a theme the default one stands in for.
 struct Missing {
     /// When it is not installed, unless it is built in.
@@ -249,7 +253,7 @@ impl Runtime {
         cache: &mut Cache,
         (key, id): (&str, &str),
         (now, site): (Option<Version>, &Arc<dyn Site>),
-        (find, served): (&dyn Fn() -> Option<Installed>, Option<Missing>),
+        (find, served): (&Find<'_>, Option<Missing>),
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let cached = cache.loaded.get(key);
         match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
@@ -283,14 +287,13 @@ impl Runtime {
                 (Some(Ok(prepared)), WAIT)
             }
             _ => {
-                let prepared = find().map_or_else(
-                    || {
-                        served
-                            .as_ref()?
-                            .gone
-                            .map(|why| Err(Fault::Refused(why.into())))
-                    },
-                    |found| match installed::approval(&found) {
+                let prepared = match find() {
+                    Err(fault) => Some(Err(fault)),
+                    Ok(None) => served
+                        .as_ref()
+                        .and_then(|why| why.gone)
+                        .map(|why| Err(Fault::Refused(why.into()))),
+                    Ok(Some(found)) => match installed::approval(&found) {
                         Some(approved) => Some(
                             self.prepare(&found, approved)
                                 .map(|(prepared, _)| Box::new(prepared)),
@@ -299,7 +302,7 @@ impl Runtime {
                             .as_ref()
                             .map(|why| Err(Fault::Refused(why.unapproved.into()))),
                     },
-                );
+                };
                 (prepared, WAIT)
             }
         };
@@ -355,7 +358,7 @@ impl Runtime {
         let now = id
             .as_ref()
             .map_or(unclaimed, |id| version(&self.plugins.join(id)));
-        let find = || installed::find(&self.plugins, file);
+        let find = || Ok(installed::find(&self.plugins, file));
         let named = (file, id.as_deref().unwrap_or(file));
         self.active(cache, named, (Some(now), site), (&find, None))
     }
@@ -375,7 +378,17 @@ impl Runtime {
             now.extend(parent.into_iter().flatten());
             now
         });
-        let find = || installed::theme(&self.themes, stylesheet, template);
+        let find = || {
+            let revoked = installed::parent_revoked(&self.themes, stylesheet, template);
+            revoked.map_or_else(
+                || Ok(installed::theme(&self.themes, stylesheet, template)),
+                |why| {
+                    Err(Fault::Revoked(format!(
+                        "its parent theme {template}: {why}"
+                    )))
+                },
+            )
+        };
         let key = format!("{stylesheet}:{template}");
         // Only a theme with a name can be said to be gone or unapproved;
         // an unnamable stylesheet is answered without a word, as before.

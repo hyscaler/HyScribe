@@ -7,7 +7,7 @@ use hyscribe_testkit::hyx::zip;
 use hyscribe_testkit::minisign::Key;
 
 use super::*;
-use crate::tests::component;
+use crate::tests::{component, theme_component};
 
 const MANIFEST: &str = include_str!("../../guest/hyscribe.ext.toml");
 
@@ -304,11 +304,7 @@ fn deletes_a_plugin_and_its_packages_only() {
     assert!(packages.join("hyscribe-test-9.hyx").is_file());
     assert!(packages.join("hyscribe-test-9.hyx.new").is_file());
     assert!(packages.join("stray.hyx").is_file());
-    let names: Vec<_> = fs::read_dir(&plugins)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["hyscribe-test-more"]);
+    assert_eq!(entries(&plugins), [LOCK, "hyscribe-test-more"]);
     let again = delete((&plugins, &packages), "hyscribe-test", &idle).unwrap_err();
     assert_eq!(again, "hyscribe-test is not installed");
 }
@@ -381,7 +377,7 @@ fn finishes_what_a_crash_left_and_reports_a_failure() {
     fs::remove_file(&package).unwrap();
     let done = delete((&plugins, &packages), "hyscribe-test", &idle).unwrap();
     assert!(done.is_empty());
-    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 0);
+    assert_eq!(entries(&plugins), [LOCK]);
     // Folders that cannot be changed keep the plugin whole and its packages.
     let package = kept(dir.path(), "hyscribe-test", "0.1.0");
     let mode = |folder: &Path, mode| {
@@ -894,4 +890,516 @@ fn the_install_lock_does_not_follow_a_link() {
     assert!(install((&plugins, &packages), &port, Vouch::Unsigned).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"kept");
     assert_eq!(entries(&plugins), [LOCK]);
+}
+
+/// The test theme's manifest, whose component `guest/build.sh theme` built,
+/// and the claim its signature carries.
+const THEME: &str = include_str!("../../guest/theme/hyscribe.ext.toml");
+
+const THEME_CLAIM: &str =
+    "hyscribe-package id=hyscribe-theme version=0.1.0 sdk=0.8 sha256=%sha% signed=1";
+
+fn theme_package(manifest: &str) -> Vec<u8> {
+    zip(&[
+        (manifest::FILE, manifest.as_bytes(), true),
+        (COMPONENT, theme_component(), true),
+        ("public/", b"", false),
+        ("public/style.css", b"/* Theme Test */\n", false),
+    ])
+}
+
+fn theme_folders(dir: &Path) -> (PathBuf, PathBuf) {
+    (dir.join("themes"), dir.join("packages"))
+}
+
+/// A theme's package kept under `packages/themes/`, as `install_theme`
+/// leaves it.
+fn kept_theme_package(packages: &Path, id: &str, version: &str) -> PathBuf {
+    let folder = packages.join(THEME_PACKAGES);
+    fs::create_dir_all(&folder).unwrap();
+    let text = THEME
+        .replace("hyscribe-theme", id)
+        .replace("0.1.0", version);
+    let file = folder.join(format!("{id}-{version}.hyx"));
+    fs::write(&file, zip(&[(manifest::FILE, text.as_bytes(), false)])).unwrap();
+    file
+}
+
+fn theme_active(stylesheet: &str, template: &str) -> Result<(String, String), String> {
+    Ok((stylesheet.into(), template.into()))
+}
+
+#[test]
+fn installs_a_theme_like_a_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let built_in = ["ipsum", "twentytwentyfive"];
+    let bytes = theme_package(THEME);
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let file = signed(&bytes, 7, THEME_CLAIM);
+    let manifest = install_theme(
+        (&themes, &packages),
+        &bytes,
+        Vouch::Signed(Signer::Trusted, &key, &file),
+        &built_in,
+    )
+    .unwrap();
+    assert_eq!(manifest.id, "hyscribe-theme");
+    let folder = themes.join("hyscribe-theme");
+    assert_eq!(
+        fs::read(folder.join("public/style.css")).unwrap(),
+        b"/* Theme Test */\n"
+    );
+    assert_eq!(fs::read(folder.join(COMPONENT)).unwrap(), theme_component());
+    let kept = packages
+        .join(THEME_PACKAGES)
+        .join("hyscribe-theme-0.1.0.hyx");
+    assert_eq!(fs::read(kept.with_extension("hyx.minisig")).unwrap(), file);
+    let sha256 = signature::sha256(&bytes);
+    assert_eq!(
+        fs::read_to_string(folder.join(origin::FILE)).unwrap(),
+        format!("trusted {} {sha256}\n", Key(7).id())
+    );
+    let installed = super::themes(&themes);
+    assert_eq!(installed.len(), 1);
+    approve(&installed[0]).unwrap();
+    // An update keeps the approval file and the fault record, and a theme
+    // asking for more than was approved is not approved.
+    faults::write(&folder, &crate::faults::Record::default()).unwrap();
+    let more = THEME
+        .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
+        .replace(
+            "actions = [\"wp_enqueue_scripts\"",
+            "actions = [\"wp_enqueue_scripts\", \"wp_footer_extra\"",
+        );
+    install_theme(
+        (&themes, &packages),
+        &theme_package(&more),
+        Vouch::Unsigned,
+        &built_in,
+    )
+    .unwrap();
+    let updated = &super::themes(&themes)[0];
+    assert_eq!(updated.manifest.version, "0.2.0");
+    assert!(!updated.approved && updated.disabled);
+    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    // `--unsigned` says so in the origin, and takes the kept signature off.
+    install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &built_in).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join(origin::FILE)).unwrap(),
+        format!("unsigned {sha256}\n")
+    );
+    assert!(!kept.with_extension("hyx.minisig").exists());
+    assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+}
+
+#[test]
+fn a_theme_install_refuses_what_it_may_not_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    // A plugin package, which the other command installs.
+    let error = install_theme(
+        (&themes, &packages),
+        &package(MANIFEST),
+        Vouch::Unsigned,
+        &["ipsum"],
+    )
+    .unwrap_err();
+    assert_eq!(error, PLUGIN_PACKAGE);
+    // A component that does not load leaves everything as it was.
+    let broken = zip(&[
+        (manifest::FILE, THEME.as_bytes(), false),
+        (COMPONENT, b"\0asm", false),
+    ]);
+    let error =
+        install_theme((&themes, &packages), &broken, Vouch::Unsigned, &["ipsum"]).unwrap_err();
+    assert!(error.contains("the component does not load"), "{error}");
+    // The id of a theme built into the binary is refused by name.
+    let taken = THEME.replace("id = \"hyscribe-theme\"", "id = \"ipsum\"");
+    let error = install_theme(
+        (&themes, &packages),
+        &theme_package(&taken),
+        Vouch::Unsigned,
+        &["ipsum", "twentytwentyfive"],
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        "ipsum is a theme built into the binary: a theme package does not take its id"
+    );
+    // A signature for another package is refused as a plugin's is.
+    let bytes = theme_package(THEME);
+    let key = PublicKey::parse(&Key(7).public()).unwrap();
+    let file = signed(&bytes, 7, CLAIM);
+    let error = install_theme(
+        (&themes, &packages),
+        &bytes,
+        Vouch::Signed(Signer::Trusted, &key, &file),
+        &["ipsum"],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("its signature is for hyscribe-test"),
+        "{error}"
+    );
+    assert_eq!(entries(&themes), [LOCK]);
+    assert!(!packages.join(THEME_PACKAGES).exists());
+}
+
+#[test]
+fn deletes_a_theme_and_its_kept_packages_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    fs::create_dir_all(themes.join("hyscribe-theme")).unwrap();
+    let first = kept_theme_package(&packages, "hyscribe-theme", "0.1.0");
+    let second = kept_theme_package(&packages, "hyscribe-theme", "0.2.0");
+    let more = kept_theme_package(&packages, "hyscribe-theme-more", "0.1.0");
+    fs::write(first.with_extension("hyx.minisig"), "sig").unwrap();
+    // A plugin of the same id keeps its own package, in `packages/` alone.
+    let plugin = kept(dir.path(), "hyscribe-theme", "0.1.0");
+    // A name of the same prefix that is no package is none.
+    let stray = packages.join(THEME_PACKAGES).join("hyscribe-theme-9.hyx");
+    fs::write(&stray, "not a package").unwrap();
+    let deleted = delete_theme((&themes, &packages), "hyscribe-theme", &|| {
+        theme_active("twentytwentyfive", "")
+    })
+    .unwrap();
+    assert_eq!(
+        deleted,
+        ["hyscribe-theme-0.1.0.hyx", "hyscribe-theme-0.2.0.hyx"]
+    );
+    assert!(!themes.join("hyscribe-theme").exists());
+    assert!(!first.exists() && !first.with_extension("hyx.minisig").exists());
+    assert!(!second.exists());
+    assert!(more.is_file() && plugin.is_file() && stray.is_file());
+    // The active theme and its parent are refused, nothing changed.
+    fs::create_dir_all(themes.join("hyscribe-theme")).unwrap();
+    for state in [
+        || theme_active("hyscribe-theme", ""),
+        || theme_active("other", "hyscribe-theme"),
+    ] {
+        let error = delete_theme((&themes, &packages), "hyscribe-theme", &state).unwrap_err();
+        assert!(
+            error.contains("is the active theme or its parent"),
+            "{error}"
+        );
+        assert!(error.ends_with("nothing was changed"), "{error}");
+        assert!(themes.join("hyscribe-theme").is_dir());
+    }
+    // What cannot be read deletes nothing.
+    let error = delete_theme((&themes, &packages), "hyscribe-theme", &|| {
+        Err("cannot read stylesheet and template: down".into())
+    })
+    .unwrap_err();
+    assert_eq!(error, "cannot read stylesheet and template: down");
+    assert!(themes.join("hyscribe-theme").is_dir());
+    // Not a slug, and not installed.
+    let never = || theme_active("", "");
+    let error = delete_theme((&themes, &packages), "Bad", &never).unwrap_err();
+    assert!(error.contains("is not a theme id"), "{error}");
+    let error = delete_theme((&themes, &packages), "nothing", &never).unwrap_err();
+    assert_eq!(error, "nothing is not installed");
+}
+
+/// A link in a theme folder's place is removed itself, and what it points
+/// at stays.
+#[cfg(unix)]
+#[test]
+fn a_theme_link_is_removed_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    fs::create_dir_all(&themes).unwrap();
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, themes.join("linked")).unwrap();
+    let deleted = delete_theme((&themes, &packages), "linked", &|| theme_active("", "")).unwrap();
+    assert!(deleted.is_empty());
+    assert!(themes.join("linked").symlink_metadata().is_err());
+    assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"keep");
+}
+
+/// A delete takes the lock an install holds, before it reads what is
+/// installed or active, and so waits for an install in progress.
+#[test]
+fn a_delete_waits_for_the_install_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    kept(dir.path(), "hyscribe-test", "0.1.0");
+    let (themes, _) = theme_folders(dir.path());
+    fs::create_dir_all(themes.join("hyscribe-theme")).unwrap();
+    for locked in [&plugins, &themes] {
+        let held = fs::File::create(locked.join(LOCK)).unwrap();
+        held.lock().unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        let waiting = {
+            let (plugins, themes, packages) = (plugins.clone(), themes.clone(), packages.clone());
+            let theme = locked == &themes;
+            std::thread::spawn(move || {
+                let deleted = if theme {
+                    delete_theme((&themes, &packages), "hyscribe-theme", &|| {
+                        theme_active("", "")
+                    })
+                } else {
+                    delete((&plugins, &packages), "hyscribe-test", &idle)
+                };
+                done.send(()).unwrap();
+                deleted
+            })
+        };
+        let wait = std::time::Duration::from_millis(500);
+        assert!(finished.recv_timeout(wait).is_err(), "deleted while locked");
+        held.unlock().unwrap();
+        waiting.join().unwrap().unwrap();
+    }
+    assert!(!plugins.join("hyscribe-test").exists());
+    assert!(!themes.join("hyscribe-theme").exists());
+    // A lock that cannot be taken deletes nothing.
+    kept(dir.path(), "hyscribe-test", "0.1.0");
+    fs::remove_file(plugins.join(LOCK)).unwrap();
+    fs::create_dir(plugins.join(LOCK)).unwrap();
+    let error = delete((&plugins, &packages), "hyscribe-test", &idle).unwrap_err();
+    assert!(error.starts_with("cannot lock"), "{error}");
+    assert!(plugins.join("hyscribe-test").is_dir());
+}
+
+/// What an interrupted install left, `.<id>.new` and `.<id>.old`, does not
+/// block the next one, and is removed by a delete.
+#[test]
+fn a_leftover_staging_folder_blocks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let revoked = format!("unsigned {}\nrevoked 1 CVE-1\n", "0".repeat(64));
+    let stale = themes.join(".hyscribe-theme.new");
+    fs::create_dir_all(&stale).unwrap();
+    fs::write(stale.join(origin::FILE), &revoked).unwrap();
+    let install = || {
+        install_theme(
+            (&themes, &packages),
+            &theme_package(THEME),
+            Vouch::Unsigned,
+            &[],
+        )
+    };
+    install().unwrap();
+    assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+    assert!(!super::revoked(&super::themes(&themes)[0]));
+    // A file or a link in the staging folder's place goes as well.
+    fs::write(&stale, "a file").unwrap();
+    install().unwrap();
+    assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+    // A delete takes both leftovers with the theme, and finds a theme
+    // that only they remain of.
+    for name in [".hyscribe-theme.new", ".hyscribe-theme.old"] {
+        fs::create_dir_all(themes.join(name).join("public")).unwrap();
+    }
+    let gone = || theme_active("", "");
+    delete_theme((&themes, &packages), "hyscribe-theme", &gone).unwrap();
+    assert_eq!(entries(&themes), [LOCK]);
+    fs::create_dir_all(themes.join(".hyscribe-theme.old")).unwrap();
+    delete_theme((&themes, &packages), "hyscribe-theme", &gone).unwrap();
+    assert_eq!(entries(&themes), [LOCK]);
+    // The same for a plugin.
+    let (plugins, packages) = folders(dir.path());
+    for name in [".hyscribe-test.new", ".hyscribe-test.old"] {
+        fs::create_dir_all(plugins.join(name)).unwrap();
+    }
+    delete((&plugins, &packages), "hyscribe-test", &idle).unwrap();
+    assert!(entries(&plugins).iter().all(|name| name == LOCK));
+}
+
+/// A swap that stopped after moving the approval and the fault record into
+/// the staging folder, or after renaming the folder aside, leaves them to
+/// the next install: an approved extension is not made unapproved.
+#[test]
+fn an_interrupted_swap_keeps_the_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let built_in: [&str; 0] = [];
+    let install = |version: &str| {
+        let text = THEME.replace("0.1.0", version);
+        install_theme(
+            (&themes, &packages),
+            &theme_package(&text),
+            Vouch::Unsigned,
+            &built_in,
+        )
+    };
+    install("0.1.0").unwrap();
+    let folder = themes.join("hyscribe-theme");
+    let installed = &super::themes(&themes)[0];
+    approve(installed).unwrap();
+    faults::write(&folder, &crate::faults::Record::default()).unwrap();
+    let (staging, old) = (
+        themes.join(".hyscribe-theme.new"),
+        themes.join(".hyscribe-theme.old"),
+    );
+    // Stopped after the records moved, before the folder went aside.
+    fs::create_dir(&staging).unwrap();
+    for name in [APPROVED, faults::FILE] {
+        fs::rename(folder.join(name), staging.join(name)).unwrap();
+    }
+    install("0.2.0").unwrap();
+    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert!(!staging.exists() && !old.exists());
+    // Stopped after the folder went aside, before the new one was in.
+    fs::create_dir(&staging).unwrap();
+    for name in [APPROVED, faults::FILE] {
+        fs::rename(folder.join(name), staging.join(name)).unwrap();
+    }
+    fs::rename(&folder, &old).unwrap();
+    install("0.3.0").unwrap();
+    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert_eq!(super::themes(&themes)[0].manifest.version, "0.3.0");
+    assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+}
+
+/// A swap that fails changes nothing: the old folder, its records and no
+/// staging folder are left.
+#[test]
+fn a_failed_swap_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let install = |version: &str| {
+        let text = THEME.replace("0.1.0", version);
+        install_theme(
+            (&themes, &packages),
+            &theme_package(&text),
+            Vouch::Unsigned,
+            &[],
+        )
+    };
+    install("0.1.0").unwrap();
+    let folder = themes.join("hyscribe-theme");
+    approve(&super::themes(&themes)[0]).unwrap();
+    faults::write(&folder, &crate::faults::Record::default()).unwrap();
+    // The kept package cannot be written over a folder of its name.
+    let kept = packages
+        .join(THEME_PACKAGES)
+        .join("hyscribe-theme-0.2.0.hyx");
+    fs::create_dir_all(kept.join("in")).unwrap();
+    assert!(install("0.2.0").is_err());
+    assert!(folder.join(APPROVED).is_file() && folder.join(faults::FILE).is_file());
+    assert_eq!(super::themes(&themes)[0].manifest.version, "0.1.0");
+    assert_eq!(entries(&themes), [LOCK, "hyscribe-theme"]);
+}
+
+/// A theme's packages are in `packages/themes/`, never behind a link, and
+/// the folder above them is made private as the new one is.
+#[cfg(unix)]
+#[test]
+fn a_theme_package_folder_is_private_and_no_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    fs::create_dir_all(&packages).unwrap();
+    fs::set_permissions(&packages, fs::Permissions::from_mode(0o755)).unwrap();
+    let bytes = theme_package(THEME);
+    install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &[]).unwrap();
+    assert_eq!(mode(&packages), 0o700);
+    assert_eq!(mode(&packages.join(THEME_PACKAGES)), 0o700);
+    // A link in its place is followed by neither command.
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("hyscribe-theme-0.1.0.hyx"), &bytes).unwrap();
+    fs::remove_dir_all(packages.join(THEME_PACKAGES)).unwrap();
+    std::os::unix::fs::symlink(&outside, packages.join(THEME_PACKAGES)).unwrap();
+    let error = install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &[]).unwrap_err();
+    assert!(error.contains("is a link"), "{error}");
+    let error = delete_theme((&themes, &packages), "hyscribe-theme", &|| {
+        theme_active("", "")
+    })
+    .unwrap_err();
+    assert!(error.contains("is a link"), "{error}");
+    assert_eq!(entries(&outside), ["hyscribe-theme-0.1.0.hyx"]);
+    assert!(themes.join("hyscribe-theme").is_dir());
+}
+
+/// A kept package of the other kind is not the extension's own, though it
+/// has its id.
+#[test]
+fn a_package_of_another_kind_is_not_owned() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    let (themes, _) = theme_folders(dir.path());
+    // A theme's package among the plugins', and a plugin's among the themes'.
+    let theme = kept_theme_package(&packages, "hyscribe-test", "0.1.0");
+    let theme_in_place = packages.join("hyscribe-test-0.1.0.hyx");
+    fs::rename(&theme, &theme_in_place).unwrap();
+    let plugin = kept(dir.path(), "hyscribe-test", "0.2.0");
+    let plugin_in_place = packages
+        .join(THEME_PACKAGES)
+        .join("hyscribe-test-0.2.0.hyx");
+    fs::rename(&plugin, &plugin_in_place).unwrap();
+    let deleted = delete((&plugins, &packages), "hyscribe-test", &idle).unwrap();
+    assert!(deleted.is_empty(), "{deleted:?}");
+    let error = delete_theme((&themes, &packages), "hyscribe-test", &|| {
+        theme_active("", "")
+    })
+    .unwrap_err();
+    assert_eq!(error, "hyscribe-test is not installed");
+    assert!(theme_in_place.is_file() && plugin_in_place.is_file());
+}
+
+/// What a theme's install or delete cannot prepare stops it before anything
+/// is installed or deleted: a packages folder that is a file, what an
+/// interrupted install left and cannot be removed, and a lock that is a link.
+#[cfg(unix)]
+#[test]
+fn a_theme_command_that_cannot_prepare_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    let bytes = theme_package(THEME);
+    let install = || install_theme((&themes, &packages), &bytes, Vouch::Unsigned, &[]);
+    fs::write(&packages, "a file").unwrap();
+    let error = install().unwrap_err();
+    let names = format!("cannot install into {}: ", packages.display());
+    assert!(error.starts_with(&names), "{error}");
+    assert!(!themes.exists());
+    fs::remove_file(&packages).unwrap();
+
+    let stuck = themes.join(".hyscribe-theme.new/stuck");
+    fs::create_dir_all(&stuck).unwrap();
+    fs::write(stuck.join("file"), "left").unwrap();
+    let mode = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let error = install().unwrap_err();
+    mode(0o700);
+    let names = format!("cannot install into {}: ", themes.display());
+    assert!(error.starts_with(&names), "{error}");
+    assert!(!themes.join("hyscribe-theme").exists() && stuck.join("file").exists());
+    install().unwrap();
+    assert!(!stuck.exists());
+
+    let lock = themes.join(LOCK);
+    let _ = fs::remove_file(&lock);
+    std::os::unix::fs::symlink(dir.path().join("target"), &lock).unwrap();
+    let idle = || theme_active("", "");
+    let error = delete_theme((&themes, &packages), "hyscribe-theme", &idle).unwrap_err();
+    let names = format!("cannot lock {}: ", themes.display());
+    assert!(error.starts_with(&names), "{error}");
+    assert!(themes.join("hyscribe-theme").is_dir() && !dir.path().join("target").exists());
+}
+
+/// The registry's revocation of an installed extension stops it loading,
+/// and `revoked` says so, also of an origin that does not read.
+#[test]
+fn revoked_is_what_the_loader_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let (themes, packages) = theme_folders(dir.path());
+    install_theme(
+        (&themes, &packages),
+        &theme_package(THEME),
+        Vouch::Unsigned,
+        &[],
+    )
+    .unwrap();
+    let installed = &super::themes(&themes)[0];
+    assert!(!super::revoked(installed));
+    let origin = installed.folder.join(origin::FILE);
+    let mut was = Origin::parse(&fs::read(&origin).unwrap()).unwrap();
+    was.revoked = Some((1, "CVE-1".into()));
+    fs::write(&origin, was.text()).unwrap();
+    assert!(super::revoked(installed));
+    fs::write(&origin, "nonsense").unwrap();
+    assert!(super::revoked(installed));
 }

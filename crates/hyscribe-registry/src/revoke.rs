@@ -11,17 +11,20 @@ use hyscribe_ext::origin::{self, Signer};
 use crate::index::Index;
 use crate::keys::KeyList;
 
-/// Marks revoked at `now` each plugin in `plugins` that `keys` or `index`
-/// revokes and is not marked yet; it answers what it marked, as `<id>:
-/// <reason>`, or what it could not write.
+/// Marks revoked at `now` each plugin in `plugins` and each theme in
+/// `themes` that `keys` or `index` revokes and is not marked yet; it answers
+/// what it marked, as `<id>: <reason>`, or what it could not write.
 pub fn revoke(
-    plugins: &Path,
+    (plugins, themes): (&Path, &Path),
     keys: &KeyList,
     index: Option<&Index>,
     now: u64,
 ) -> Result<Vec<String>, String> {
     let mut marked = Vec::new();
-    for plugin in installed::list(plugins) {
+    let found = installed::list(plugins)
+        .into_iter()
+        .chain(installed::themes(themes));
+    for plugin in found {
         let Ok(Some(mut origin)) = origin::read(&plugin.folder) else {
             continue;
         };

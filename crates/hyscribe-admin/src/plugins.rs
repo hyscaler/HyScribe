@@ -852,19 +852,23 @@ fn update_row(plugin: &Plugin, name: &str, active: bool, shown: usize) -> String
     )
 }
 
+/// Where a package came from, when it is not the registry.
+fn origin_line(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Unremarked => "",
+        Origin::Trusted => "<p>Signed by a key this site trusts.</p>",
+        Origin::Unsigned => {
+            "<p>Unsigned package, installed from a local file by the server&#8217;s operator.</p>"
+        }
+    }
+}
+
 /// HyScribe's own part of a row, where `after_plugin_row_meta` prints:
 /// where an unsigned or operator-signed package came from, what an
 /// extension asks for until its activation approves it, and why HyScribe
 /// stopped one. Nothing more for an active, approved extension.
 pub fn grants(plugin: &Plugin, active: bool) -> String {
-    let mut out = match plugin.origin {
-        Origin::Unremarked => String::new(),
-        Origin::Trusted => "<p>Signed by a key this site trusts.</p>".into(),
-        Origin::Unsigned => {
-            "<p>Unsigned package, installed from a local file by the server&#8217;s operator.</p>"
-                .into()
-        }
-    };
+    let mut out = origin_line(plugin.origin).to_string();
     if plugin.disabled {
         out.push_str("<p><strong>HyScribe stopped running this plugin after repeated faults.</strong> Deactivate and activate it again to run it.</p>");
     }
@@ -897,6 +901,18 @@ pub fn theme_grants(name: &str, package: &Plugin, again: Option<&str>) -> String
             "<p><a class=\"button\" href=\"{url}\">Activate {name} again</a></p>"
         ));
     }
+    wrap(out)
+}
+
+/// The notice of an installed theme `name` (HTML) that is not active and
+/// waits for approval: where its package came from and what activating it
+/// allows, as the Plugins screen says it of a plugin.
+pub fn theme_pending(name: &str, package: &Plugin) -> String {
+    let mut out = origin_line(package.origin).to_string();
+    out.push_str(&format!(
+        "<p><strong>Activating the theme {name} allows it:</strong></p>"
+    ));
+    out.push_str(&asked(package));
     wrap(out)
 }
 

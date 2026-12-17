@@ -11,6 +11,7 @@ use super::*;
 use crate::tests::NOW;
 
 const MANIFEST: &str = include_str!("../../../hyscribe-ext/guest/hyscribe.ext.toml");
+const THEME: &str = include_str!("../../../hyscribe-ext/guest/theme/hyscribe.ext.toml");
 const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 /// A plugin `id` whose `origin.txt` says `origin`, none for no file.
@@ -25,6 +26,18 @@ fn plugin(plugins: &Path, id: &str, origin: Option<String>) {
     if let Some(origin) = origin {
         fs::write(folder.join(origin::FILE), origin).unwrap();
     }
+}
+
+/// A theme `id` in `themes` whose `origin.txt` says `origin`.
+fn theme(themes: &Path, id: &str, origin: String) {
+    let folder = themes.join(id);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("hyscribe.ext.toml"),
+        THEME.replace("hyscribe-theme", id),
+    )
+    .unwrap();
+    fs::write(folder.join(origin::FILE), origin).unwrap();
 }
 
 fn origin_of(plugins: &Path, id: &str) -> Origin {
@@ -49,6 +62,7 @@ fn index() -> Index {
 fn marks_what_the_registry_revokes_only() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = dir.path();
+    let themes = dir.path().join("themes");
     let (ten, eleven) = (Key(10).id(), Key(11).id());
     plugin(plugins, "a", Some(format!("signed {ten} {HASH}\n")));
     plugin(plugins, "b", Some(format!("signed {eleven} {HASH}\n")));
@@ -59,9 +73,24 @@ fn marks_what_the_registry_revokes_only() {
     plugin(plugins, "f", None);
     plugin(plugins, "g", Some("nonsense".into()));
     plugin(plugins, "h", Some(format!("signed {ten} {HASH}\n")));
-    let marked = revoke(plugins, &keys(), Some(&index()), NOW).unwrap();
+    theme(&themes, "a", format!("signed {ten} {HASH}\n"));
+    theme(&themes, "t1", format!("signed {eleven} {HASH}\n"));
+    theme(&themes, "t2", format!("signed {ten} {HASH}\n"));
+    theme(&themes, "t3", format!("unsigned {HASH}\n"));
+    let marked = revoke((plugins, &themes), &keys(), Some(&index()), NOW).unwrap();
     let key = format!("its signing key {eleven} was revoked");
-    assert_eq!(marked, ["a: CVE-1".to_string(), format!("b: {key}")]);
+    let marks = [
+        "a: CVE-1",
+        &format!("b: {key}"),
+        "a: CVE-1",
+        &format!("t1: {key}"),
+    ];
+    assert_eq!(marked, marks);
+    assert_eq!(origin_of(&themes, "a").revoked, Some((NOW, "CVE-1".into())));
+    assert_eq!(origin_of(&themes, "t1").revoked, Some((NOW, key.clone())));
+    for id in ["t2", "t3"] {
+        assert_eq!(origin_of(&themes, id).revoked, None, "{id}");
+    }
     assert_eq!(origin_of(plugins, "a").revoked, Some((NOW, "CVE-1".into())));
     assert_eq!(origin_of(plugins, "b").revoked, Some((NOW, key)));
     for id in ["c", "d", "h"] {
@@ -73,7 +102,7 @@ fn marks_what_the_registry_revokes_only() {
     );
     assert!(!plugins.join("f").join(origin::FILE).exists());
     assert_eq!(
-        revoke(plugins, &keys(), Some(&index()), NOW + 1),
+        revoke((plugins, &themes), &keys(), Some(&index()), NOW + 1),
         Ok(vec![])
     );
 }
@@ -83,15 +112,16 @@ fn marks_what_the_registry_revokes_only() {
 fn needs_the_index_for_a_revoked_version() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = dir.path();
+    let themes = dir.path().join("themes");
     plugin(
         plugins,
         "a",
         Some(format!("signed {} {HASH}\n", Key(10).id())),
     );
-    assert_eq!(revoke(plugins, &keys(), None, NOW), Ok(vec![]));
+    assert_eq!(revoke((plugins, &themes), &keys(), None, NOW), Ok(vec![]));
     let folder = plugins.join("a");
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
-    let refused = revoke(plugins, &keys(), Some(&index()), NOW);
+    let refused = revoke((plugins, &themes), &keys(), Some(&index()), NOW);
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
     let refused = refused.unwrap_err();
     assert!(refused.starts_with("cannot mark a revoked: "), "{refused}");

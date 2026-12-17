@@ -105,6 +105,18 @@ fn a_folder_is_read_whole_or_denied() {
     let padded = format!("Options -Indexes\n{}", "# x\n".repeat(20_000));
     std::fs::write(&file, &padded).unwrap();
     assert!(denies(dir.path()), "longer than is read");
+    // The longest one that is read is read whole, a byte more is not.
+    let limit = LIMIT as usize;
+    let fill =
+        |tail: &str, extra: usize| format!("{}{tail}", "#".repeat(limit + extra - tail.len()));
+    std::fs::write(&file, fill("\nOptions -Indexes", 0)).unwrap();
+    assert!(!denies(dir.path()), "at the limit");
+    std::fs::write(&file, fill("\nDeny from all", 0)).unwrap();
+    assert!(denies(dir.path()), "its last line is read");
+    std::fs::write(&file, fill("\nOptions -Indexes", 1)).unwrap();
+    assert!(denies(dir.path()), "a byte past the limit");
+    std::fs::write(&file, format!("{}\nOptions -Indexes", "#".repeat(2_000))).unwrap();
+    assert!(!denies(dir.path()), "a few kilobytes");
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(denies(dir.path()), "not a file");

@@ -14,7 +14,7 @@
 use std::path::Path;
 
 /// The longest `.htaccess` that is read; a longer one denies.
-const LIMIT: u64 = 64 * 1024;
+const LIMIT: u64 = 65_536;
 
 /// Whether `folder` has an `.htaccess` that denies every request.
 pub(super) fn denies(folder: &Path) -> bool {
@@ -26,7 +26,7 @@ pub(super) fn denies(folder: &Path) -> bool {
         Ok(meta) if meta.file_type().is_symlink() => return true,
         Ok(_) => {}
     }
-    match super::read_plain(&path, LIMIT + 1) {
+    match super::read_plain(&path, LIMIT) {
         Some((bytes, meta)) => meta.len() > LIMIT || denies_all(&bytes),
         // There, and not a file that can be read: not served.
         None => true,
@@ -47,10 +47,8 @@ pub fn denies_all(text: &[u8]) -> bool {
     // at the top level names every request.
     let (mut refuses_unless_allowed, mut allowed) = (false, false);
     for line in text.lines() {
+        // A comment or a blank line begins with nothing a directive does.
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
         if line.starts_with("</") {
             open.pop();
         } else if let Some(rest) = line.strip_prefix('<') {

@@ -78,7 +78,15 @@ pub fn denies_all(text: &[u8]) -> bool {
     refuses_unless_allowed && !allowed
 }
 
-/// What a directive says of the requests nothing else names.
+/// What a directive says of the requests nothing else names, as Apache's
+/// mod_access_compat documents `Order` (httpd.apache.org/docs/2.4/mod/
+/// mod_access_compat.html#order): `Allow,Deny` evaluates the `Allow` lines
+/// first, refuses by default, and refuses a client that matches no `Allow` or
+/// matches a `Deny`, so a `Deny` wins; `Mutual-Failure` admits only a client
+/// on the `Allow` list and not on the `Deny` list, refusing by default;
+/// `Deny,Allow` admits by default and lets a matching `Allow` win over a
+/// `Deny`, which this reader does not weigh: any `Deny from` denies (see
+/// [`denies_line`]), the safe side.
 enum Access {
     /// `Order Allow,Deny` or `Order Mutual-Failure`: refused unless allowed.
     Refusing,

@@ -43,6 +43,19 @@ fn weight(block: &Block) -> usize {
     own + block.inner_blocks.iter().map(weight).sum::<usize>()
 }
 
+/// A block as it crosses to an extension: without its inner blocks where
+/// it weighs too much.
+fn crossing(block: &Block) -> Block {
+    Block {
+        inner_blocks: if weight(block) > MAX_BLOCK_ARG {
+            Vec::new()
+        } else {
+            block.inner_blocks.clone()
+        },
+        ..block.clone()
+    }
+}
+
 /// `block.json`'s metadata as `register_block_type_from_metadata()` leaves
 /// it: after `block_type_metadata`, and the settings it makes of it after
 /// `block_type_metadata_settings` (the attributes, supports and context of
@@ -194,20 +207,7 @@ impl Renderer<'_> {
             Some(name) => Value::Array(vec![(key("name"), text(name))]),
             None => Value::Null,
         };
-        // A block that weighs too much crosses without its inner blocks.
-        let parsed = if weight(block) > MAX_BLOCK_ARG {
-            let attrs = block.attrs.clone();
-            let bare = Block {
-                inner_blocks: Vec::new(),
-                inner_html: Vec::new(),
-                inner_content: Vec::new(),
-                name: block.name.clone(),
-                attrs,
-            };
-            bare.to_php()
-        } else {
-            block.to_php()
-        };
+        let parsed = crossing(block).to_php();
         let answer = hooks::apply_filters_taking_any(
             "render_block_context",
             Value::Array(context.clone()),
@@ -369,15 +369,7 @@ impl Renderer<'_> {
         if !ty.dynamic {
             return Some(content);
         }
-        let heavy = weight(block) > MAX_BLOCK_ARG;
-        let given = Block {
-            inner_blocks: if heavy {
-                Vec::new()
-            } else {
-                block.inner_blocks.clone()
-            },
-            ..block.clone()
-        };
+        let given = crossing(block);
         let arg = Value::Array(vec![
             (key("name"), text(&ty.name)),
             (key("attributes"), attributes.clone()),
@@ -389,3 +381,6 @@ impl Renderer<'_> {
         Some(answer.map(|html| html.to_php_string()).unwrap_or_default())
     }
 }
+
+#[cfg(test)]
+mod tests;

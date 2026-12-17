@@ -495,11 +495,14 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn block_type(&self, name: &str) -> Option<ExtBlock> {
-        let (ext, n) = *self.0.extensions.block_names.get(name)?;
-        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled())?;
-        let block = extension.block_types.get(n)?;
-        let render = extension.registered.blocks.get(block.index)?.render;
-        Some(ExtBlock {
+        let &(ext, n) = self.0.extensions.block_names.get(name)?;
+        let extension = self.0.extensions.list.get(ext).filter(|e| !e.disabled());
+        let block = extension.and_then(|e| e.block_types.get(n));
+        let render = extension
+            .zip(block)
+            .and_then(|(e, block)| e.registered.blocks.get(block.index))
+            .map(|registered| registered.render);
+        block.zip(render).map(|(block, render)| ExtBlock {
             name: block.name.clone(),
             metadata: block.metadata.clone(),
             dynamic: render.is_some(),
@@ -517,8 +520,12 @@ impl hyscribe_model::hooks::Dispatch for Request {
     }
 
     fn render_block(&self, name: &str, args: [Value; 3]) -> Option<Value> {
-        let (ext, n) = *self.0.extensions.block_names.get(name)?;
-        let index = self.0.extensions.list.get(ext)?.block_types.get(n)?.index;
+        let extensions = &self.0.extensions;
+        let (ext, index) = extensions.block_names.get(name).and_then(|&(ext, n)| {
+            let extension = extensions.list.get(ext);
+            let block = extension.and_then(|e| e.block_types.get(n));
+            block.map(|block| (ext, block.index))
+        })?;
         Request::block(self, ext, index, args)
     }
 }

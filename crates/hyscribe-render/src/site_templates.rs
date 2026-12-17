@@ -5,10 +5,10 @@
 //! extensions hooked into them.
 
 use hyscribe_model::{Post, PostQuery, Term};
-use hyscribe_phpser::{is_empty_string, json_decode};
+use hyscribe_phpser::is_empty_string;
 
 use crate::block_hooks::{
-    Callback, apply_block_hooks_to_content, in_template_part, template_context,
+    Callback, apply_block_hooks_to_content, ignored_meta, in_template_part, template_context,
 };
 
 use crate::formatting::sanitize_title_for_query;
@@ -119,10 +119,8 @@ pub(crate) fn template_part(
         .into_iter()
         .next()
         .map_or_else(|| b"uncategorized".to_vec(), |term| term.name);
-    let ignored = site
-        .post_meta(post.id, "_wp_ignored_hooked_blocks")
-        .filter(|meta| !is_empty_string(meta))
-        .and_then(|meta| json_decode(&meta));
+    let meta = site.post_meta(post.id, "_wp_ignored_hooked_blocks");
+    let ignored = ignored_meta(meta.as_deref());
     let context = template_context(
         theme.slug().as_bytes(),
         slug,

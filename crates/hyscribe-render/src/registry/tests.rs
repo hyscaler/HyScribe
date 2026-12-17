@@ -96,3 +96,18 @@ fn floats_compare_by_value_not_text() {
     assert!(equal(&float("2.0"), &float("2")));
     assert!(!equal(&float("2.5"), &float("2")));
 }
+
+/// A block type of a `block.json` keeps the context names that are strings
+/// and the attributes that are an array.
+#[test]
+fn a_block_json_makes_a_block_type() {
+    let metadata =
+        json_decode(br#"{"usesContext":["a",5],"providesContext":{"b":"c","d":5,"0":"e"}}"#)
+            .unwrap();
+    let block = BlockType::from_metadata(&metadata);
+    assert!(block.attributes.is_empty());
+    assert_eq!(block.uses_context, ["a"]);
+    assert_eq!(block.provides_context, [("b".to_string(), "c".to_string())]);
+    let metadata = json_decode(br#"{"attributes":{"x":{"type":"string"}}}"#).unwrap();
+    assert_eq!(BlockType::from_metadata(&metadata).attributes.len(), 1);
+}

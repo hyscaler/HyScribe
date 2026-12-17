@@ -2798,7 +2798,7 @@ mod theme;
 fn block_types_come_from_block_json() -> Result<(), Fault> {
     use hyscribe_model::hooks::Dispatch;
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
-    let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before"}"#;
+    let hooks = r#"{"core/post-title":"after","core/post-content":"lastChild","hyscribe-test/card":"before","core/x":"sideways","core/y":"firstChild","core/z":"before","core/n":5,"7":"before"}"#;
     let card = format!(
         r#"{{"name":"hyscribe-test/card","attributes":{{"label":{{"type":"string"}}}},"usesContext":["postId"],"blockHooks":{hooks}}}"#
     );
@@ -2808,22 +2808,30 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
         ("blocks/ctx", "not json"),
         ("blocks/hooked", r#"{"name":"hyscribe-test/card"}"#),
     ];
+    // A second extension holds the same files: its types are the first's.
+    let second = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     for (path, json) in files {
-        let at = folder.path().join(path);
-        std::fs::create_dir_all(&at).unwrap();
-        std::fs::write(at.join("block.json"), json).unwrap();
+        for root in [&folder, &second] {
+            let at = root.path().join(path);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("block.json"), json).unwrap();
+        }
     }
     let host = Host::new()?;
-    let extension = Arc::new(host.load(Package {
-        kind: manifest::Kind::Plugin,
-        sdk: "0.8",
-        slug: "ext",
-        wasm: guest::component(),
-        grants: grants(),
-        limits: Limits::default(),
-        folder: folder.path(),
-    })?);
-    let extensions = Arc::new(Extensions::new(vec![extension.clone()]));
+    let load = |slug, root: &tempfile::TempDir| {
+        host.load(Package {
+            kind: manifest::Kind::Plugin,
+            sdk: "0.8",
+            slug,
+            wasm: guest::component(),
+            grants: grants(),
+            limits: Limits::default(),
+            folder: root.path(),
+        })
+    };
+    let extension = Arc::new(load("ext", &folder)?);
+    let other = Arc::new(load("other", &second)?);
+    let extensions = Arc::new(Extensions::new(vec![extension.clone(), other]));
     let site: Arc<dyn Site> = TestSite::new();
     let request = Request::new(&host, &extensions, site);
     let found = request.block_type("hyscribe-test/card").unwrap();

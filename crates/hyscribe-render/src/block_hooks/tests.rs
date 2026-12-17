@@ -16,6 +16,12 @@ struct Hooked {
     null_multiple: Vec<&'static str>,
     adds: bool,
     suppresses: bool,
+    /// `hooked_block_types` also answers what is no name and a type no
+    /// extension hooked.
+    odd: bool,
+    /// What the `hooked_block_ext/weird` filter answers: 1 a block with its
+    /// name alone, 2 one whose parts are no arrays.
+    weird: u8,
 }
 
 impl Dispatch for Hooked {
@@ -23,6 +29,7 @@ impl Dispatch for Hooked {
         match hook {
             "hooked_block_types" => self.adds,
             "hooked_block_ext/gone" => self.suppresses,
+            "hooked_block_ext/weird" => self.weird > 0,
             _ => false,
         }
     }
@@ -37,10 +44,27 @@ impl Dispatch for Hooked {
                     Key::Int(types.len() as i64),
                     Value::String(b"ext/late".to_vec()),
                 ));
+                if self.odd {
+                    types.push((Key::Int(8), Value::Int(7)));
+                    types.push((Key::Int(9), Value::String(b"ext/unknown".to_vec())));
+                }
                 return Value::Array(types);
             }
         }
-        value
+        let named = |name: &str| Key::String(name.as_bytes().to_vec());
+        match (hook, self.weird) {
+            ("hooked_block_ext/gone", _) => Value::Null,
+            ("hooked_block_ext/weird", 1) => {
+                Value::Array(vec![(named("blockName"), Value::String(b"ext/w".to_vec()))])
+            }
+            ("hooked_block_ext/weird", _) => Value::Array(vec![
+                (named("blockName"), Value::Null),
+                (named("attrs"), Value::String(b"x".to_vec())),
+                (named("innerBlocks"), Value::String(b"y".to_vec())),
+                (named("innerContent"), Value::String(b"z".to_vec())),
+            ]),
+            _ => value,
+        }
     }
 
     fn action(&self, _hook: &str, _args: &[Value]) {}
@@ -76,6 +100,8 @@ fn hooked(hooks: Vec<(&'static str, &'static str, &'static str)>) -> Hooked {
         null_multiple: Vec::new(),
         adds: false,
         suppresses: false,
+        odd: false,
+        weird: 0,
     }
 }
 
@@ -334,4 +360,88 @@ fn an_edit_read_with_nothing_hooked_serializes_too() {
         encode_ignored(&from.root_ignored.unwrap_or(Value::Null)),
         br#"["ext\/a"]"#
     );
+}
+
+#[test]
+fn several_blocks_hooked_in_one_place_keep_their_order() {
+    let dispatch = hooked(vec![
+        ("core/post-title", "after", "ext/a"),
+        ("core/post-title", "after", "ext/b"),
+    ]);
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert_eq!(
+        out,
+        "<!-- wp:post-title /--><!-- wp:ext/a /--><!-- wp:ext/b /-->"
+    );
+}
+
+#[test]
+fn a_block_a_filter_answers_oddly_is_taken_as_far_as_it_goes() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/weird")]);
+    dispatch.weird = 1;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert_eq!(out, "<!-- wp:post-title /--><!-- wp:ext/w /-->");
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/weird")]);
+    dispatch.weird = 2;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert!(out.starts_with("<!-- wp:post-title /-->"), "{out}");
+}
+
+#[test]
+fn what_the_types_filter_answers_that_is_no_name_is_left_out() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/late")]);
+    dispatch.adds = true;
+    dispatch.odd = true;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert!(out.contains("<!-- wp:ext/late /-->"), "{out}");
+    assert!(out.contains("<!-- wp:ext/unknown /-->"), "{out}");
+}
+
+#[test]
+fn a_block_a_filter_takes_out_is_not_inserted_or_ignored() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/gone")]);
+    dispatch.suppresses = true;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert_eq!(out, "<!-- wp:post-title /-->");
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/gone")]);
+    dispatch.suppresses = true;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::InsertAndSet);
+    assert_eq!(
+        out,
+        r#"<!-- wp:post-title {"metadata":{"ignoredHookedBlocks":[]}} /-->"#
+    );
+}
+
+#[test]
+fn a_template_part_keeps_what_it_ignored() {
+    let dispatch: Arc<dyn Dispatch> =
+        Arc::new(hooked(vec![("core/template-part", "last_child", "ext/l")]));
+    let ignored = json_decode(br#"["ext\/old"]"#);
+    let out = scoped(&dispatch, || {
+        in_template_part(
+            b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->",
+            ignored.as_ref(),
+            &Value::Null,
+            Callback::InsertAndSet,
+            b"theme",
+        )
+    });
+    assert!(
+        out.ends_with(b"<!-- wp:ext/l /-->"),
+        "{}",
+        String::from_utf8_lossy(&out)
+    );
+}
+
+#[test]
+fn a_post_is_left_as_it_is_while_nothing_is_hooked() {
+    let from = from_post_object(
+        b"<p>x</p>",
+        ("post", None),
+        &Value::Null,
+        Callback::Insert,
+        b"theme",
+    );
+    assert_eq!(from.content, b"<p>x</p>");
+    assert!(from.root_ignored.is_none());
 }

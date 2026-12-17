@@ -1238,7 +1238,7 @@ async fn a_save_hands_the_hooks_the_merged_post() {
     let site = saves_site(dir.path()).await;
     let hooks = Arc::new(HookedBlocks::default());
     let dispatch: Arc<dyn Dispatch> = hooks.clone();
-    let body = r#"{"title":"Merged title","status":"draft","content":"<!-- wp:post-title /-->"}"#;
+    let body = r#"{"title":"Merged title","status":"draft","author":1,"content":"<!-- wp:post-title /-->"}"#;
     let then = move |rest: &Rest, request: &hyscribe_rest::Request| match scoped(&dispatch, || {
         hyscribe_rest::answer(rest, request)
     }) {
@@ -1261,6 +1261,7 @@ async fn a_save_hands_the_hooks_the_merged_post() {
         let field = |name| hyscribe_phpser::lookup(properties, name).map(Value::to_php_string);
         assert_eq!(field("post_title"), Some(b"Merged title".to_vec()));
         assert_eq!(field("post_status"), Some(b"draft".to_vec()));
+        assert_eq!(field("post_author"), Some(b"1".to_vec()));
         assert_eq!(
             field("post_content"),
             Some(b"<!-- wp:post-title /-->".to_vec())

@@ -210,3 +210,50 @@ fn a_pattern_resolves_its_theme_urls_under_the_site() {
     assert!(resolved.contains(image), "{resolved}");
     assert!(!resolved.contains("127.0.0.1:8081"));
 }
+
+/// Hooked types of an extension: a filter of `hooked_block_types` adds a
+/// block after the title of a template, and last in a template part.
+struct AfterTitle;
+
+impl hyscribe_model::hooks::Dispatch for AfterTitle {
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked_block_types"
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        args: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        let anchor = args.get(1).and_then(hyscribe_phpser::Value::as_bytes);
+        let mut types = value.as_array().unwrap_or_default().to_vec();
+        if anchor == Some(&b"core/post-title"[..]) || anchor == Some(&b"core/template-part"[..]) {
+            types.push((
+                hyscribe_phpser::Key::Int(0),
+                hyscribe_phpser::Value::String(b"ext/late".to_vec()),
+            ));
+        }
+        hyscribe_phpser::Value::Array(types)
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+}
+
+#[test]
+fn a_template_is_hooked_by_extensions() {
+    use super::content::extension_hooked;
+    let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
+        std::sync::Arc::new(AfterTitle);
+    let content = b"<!-- wp:post-title /-->";
+    assert!(extension_hooked(content, (false, b"theme", b"index"), None).is_none());
+    let (template, part) = hyscribe_model::hooks::scoped(&dispatch, || {
+        (
+            extension_hooked(content, (false, b"theme", b"index"), None),
+            extension_hooked(content, (true, b"theme", b"header"), None),
+        )
+    });
+    let template = String::from_utf8(template.unwrap()).unwrap();
+    assert!(template.contains("<!-- wp:ext/late /-->"), "{template}");
+    assert!(part.is_some());
+}

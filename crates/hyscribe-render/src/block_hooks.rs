@@ -63,14 +63,16 @@ pub fn active() -> bool {
     hooks::has_dispatch() && (hooks::has_block_hooks() || hooks::has_filter("hooked_block_types"))
 }
 
-fn get<'a>(attrs: &'a [(Key, Value)], path: &[&str]) -> Option<&'a Value> {
-    let (first, rest) = path.split_first()?;
-    let value = lookup(attrs, first)?;
-    if rest.is_empty() {
-        Some(value)
-    } else {
-        value.get_path(rest)
-    }
+/// `$attrs['metadata']['ignoredHookedBlocks']`.
+fn ignored_list(attrs: &[(Key, Value)]) -> Option<&Value> {
+    lookup(attrs, "metadata")?.get_str("ignoredHookedBlocks")
+}
+
+/// The ignored blocks of a parsed wrapper block, when it has any.
+fn root_ignored(root: Option<Block>) -> Option<Value> {
+    let attrs = root.and_then(|block| block.attrs);
+    let list = attrs.as_deref().and_then(ignored_list);
+    list.filter(|list| !list.is_empty()).cloned()
 }
 
 /// `$attrs[ $name ] = $value`, an array made of what is not one.
@@ -101,13 +103,10 @@ fn set_ignored(block: &mut Block, list: Value) {
 
 /// The names `ignoredHookedBlocks` holds.
 fn ignored(block: &Block) -> Option<Vec<Vec<u8>>> {
-    let list = get(
-        block.attrs.as_deref()?,
-        &["metadata", "ignoredHookedBlocks"],
-    )?;
+    let list = block.attrs.as_deref().and_then(ignored_list)?;
+    let names = list.as_array().unwrap_or_default().iter();
     Some(
-        list.as_array()?
-            .iter()
+        names
             .filter_map(|(_, item)| item.as_bytes().map(<[u8]>::to_vec))
             .collect(),
     )
@@ -204,10 +203,7 @@ impl Run<'_> {
         };
         let answer =
             apply_filters_among_with("hooked_block_types", strings(&types), args, Vec::new());
-        let answered = match &answer {
-            Value::Array(items) => items.as_slice(),
-            _ => &[],
-        };
+        let answered = answer.as_array().unwrap_or_default();
         let mut out = Vec::new();
         let wrapped = self.wrapper.is_some_and(|w| name.as_deref() == Some(w))
             && matches!(position, "before" | "after");
@@ -376,24 +372,22 @@ impl Run<'_> {
     /// `traverse_and_serialize_block()`.
     fn traverse(&mut self, mut block: Block) -> Vec<u8> {
         let mut content = Vec::new();
-        let mut index = 0;
         let chunks = block.inner_content.clone();
         let count = block.inner_blocks.len();
+        let mut inner_blocks = block.inner_blocks.clone().into_iter().enumerate();
         for chunk in chunks {
-            match chunk {
-                Some(html) => content.extend(html),
-                None => {
-                    let Some(mut inner) = block.inner_blocks.get(index).cloned() else {
-                        continue;
-                    };
-                    let before = self.before(&mut inner, Some(&mut block), index > 0);
-                    let after = self.after(&mut inner, Some(&mut block), index + 1 < count);
-                    content.extend(before);
-                    content.extend(self.traverse(inner));
-                    content.extend(after);
-                    index += 1;
-                }
-            }
+            let part = match chunk {
+                Some(html) => html,
+                None => inner_blocks
+                    .next()
+                    .map(|(index, mut inner)| {
+                        let before = self.before(&mut inner, Some(&mut block), index > 0);
+                        let after = self.after(&mut inner, Some(&mut block), index + 1 < count);
+                        [before, self.traverse(inner), after].concat()
+                    })
+                    .unwrap_or_default(),
+            };
+            content.extend(part);
         }
         let attrs = block.attrs.as_deref().unwrap_or_default();
         delimited(block.name.as_deref(), attrs, &content)
@@ -560,18 +554,7 @@ pub fn from_post_object_always(
     let freeform = !content.windows(8).any(|w| w == b"<!-- wp:");
     let classic = freeform.then(|| delimited(Some("core/freeform"), &[], content));
     let inner = classic.as_deref().unwrap_or(content);
-    let attrs = match ignored_meta
-        .filter(|m| !is_empty_string(m))
-        .and_then(json_decode)
-    {
-        Some(list) if !list.is_empty() => {
-            vec![(
-                key("metadata"),
-                Value::Array(vec![(key("ignoredHookedBlocks"), list)]),
-            )]
-        }
-        _ => Vec::new(),
-    };
+    let attrs = wrapper_attrs(ignored_meta);
     let wrapper = match post_type {
         "wp_navigation" => "core/navigation",
         "wp_block" => "core/block",
@@ -585,9 +568,7 @@ pub fn from_post_object_always(
         true,
     );
     let root = parse_blocks(&extract_parent(&hooked)).into_iter().next();
-    let root_ignored = root
-        .and_then(|b| get(b.attrs.as_deref()?, &["metadata", "ignoredHookedBlocks"]).cloned())
-        .filter(|list| !list.is_empty());
+    let root_ignored = root_ignored(root);
     let mut out = remove_parent(&hooked);
     if let Some(classic) = classic {
         out = replace_first(&out, &classic, content);
@@ -629,6 +610,27 @@ pub fn template_context(theme: &[u8], slug: &[u8], kind: &str, area: Option<&[u8
     Value::Array(fields)
 }
 
+/// The list a post's meta `_wp_ignored_hooked_blocks` holds: none for a
+/// meta that is empty or not JSON.
+pub fn ignored_meta(meta: Option<&[u8]>) -> Option<Value> {
+    meta.filter(|meta| !is_empty_string(meta))
+        .and_then(json_decode)
+}
+
+/// The attributes of the temporary wrapper block, which carry the ignored
+/// blocks the post's meta holds.
+fn wrapper_attrs(meta: Option<&[u8]>) -> Vec<(Key, Value)> {
+    match ignored_meta(meta) {
+        Some(list) if !list.is_empty() => {
+            vec![(
+                key("metadata"),
+                Value::Array(vec![(key("ignoredHookedBlocks"), list)]),
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// What `update_ignored_hooked_blocks_postmeta()` makes of a post.
 pub struct Saved {
     /// The content to store, the temporary wrapper block taken off.
@@ -653,36 +655,18 @@ pub fn for_save(
         "wp_block" => "core/block",
         _ => "core/post-content",
     };
-    let attrs = match existing
-        .filter(|m| !is_empty_string(m))
-        .and_then(json_decode)
-    {
-        Some(list) if !list.is_empty() => {
-            vec![(
-                key("metadata"),
-                Value::Array(vec![(key("ignoredHookedBlocks"), list)]),
-            )]
-        }
-        _ => Vec::new(),
-    };
+    let attrs = wrapper_attrs(existing);
     let markup = delimited(Some(wrapper), &attrs, content);
     let serialized = apply(&markup, (context, Callback::Set, stylesheet), None, true);
     let root = parse_blocks(&serialized).into_iter().next();
     // `array_unique( array_merge( $ignored, $existing ) )`: the list of the
     // wrapper's, which holds what the post's meta held, numbered again.
-    let ignored = root
-        .and_then(|b| get(b.attrs.as_deref()?, &["metadata", "ignoredHookedBlocks"]).cloned())
-        .filter(|list| !list.is_empty())
-        .map(|list| match list {
-            Value::Array(items) => Value::Array(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, (_, item))| (Key::Int(i64::try_from(n).unwrap_or_default()), item))
-                    .collect(),
-            ),
-            other => other,
-        });
+    let ignored = root_ignored(root).map(|list| {
+        let items = list.as_array().unwrap_or_default().iter().enumerate();
+        let numbered = items
+            .map(|(n, (_, item))| (Key::Int(i64::try_from(n).unwrap_or_default()), item.clone()));
+        Value::Array(numbered.collect())
+    });
     Saved {
         content: remove_parent(&serialized),
         ignored,

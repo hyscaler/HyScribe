@@ -293,8 +293,8 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
         content: {
             let theme = stylesheet(context);
             let part = kind == Kind::Part;
-            let ignored =
-                meta("_wp_ignored_hooked_blocks").and_then(|m| hyscribe_phpser::json_decode(&m));
+            let ignored = meta("_wp_ignored_hooked_blocks");
+            let ignored = hyscribe_render::block_hooks::ignored_meta(ignored.as_deref());
             let ignored = ignored.filter(|_| part);
             extension_hooked(&post.content, (part, &theme, &post.name), ignored.as_ref())
                 .unwrap_or_else(|| hooked(&post.content, part, &theme))

@@ -652,3 +652,19 @@ fn has_action_follows_the_dispatcher() {
         assert!(!has_action("unattached"));
     });
 }
+
+/// A dispatcher that does not run extensions' blocks answers nothing for
+/// them.
+#[test]
+fn a_dispatcher_runs_no_blocks_by_default() {
+    let bare = Fixed {
+        answer: Value::Null,
+        seen: Mutex::new(Vec::new()),
+    };
+    assert!(
+        bare.render_block("ext/card", [Value::Null, Value::Null, Value::Null])
+            .is_none()
+    );
+    assert!(bare.block_type("ext/card").is_none());
+    assert!(bare.block_hooks().is_empty());
+}

@@ -528,11 +528,11 @@ pub fn load_values(
     Ok(load_both(dir, env)?.map(|(_, values)| values))
 }
 
+/// The keys of the `.env` file alone, and with the environment over them.
+type Loaded = (HashMap<String, String>, HashMap<String, String>);
+
 /// [`load_values`] with the keys of the `.env` file alone beside them.
-fn load_both(
-    dir: &Path,
-    env: &HashMap<String, String>,
-) -> Result<Option<(HashMap<String, String>, HashMap<String, String>)>, ConfigError> {
+fn load_both(dir: &Path, env: &HashMap<String, String>) -> Result<Option<Loaded>, ConfigError> {
     let path = dir.join(ENV_FILE);
     let url = env.get("DATABASE_URL").filter(|url| !url.is_empty());
     let mut values = HashMap::new();

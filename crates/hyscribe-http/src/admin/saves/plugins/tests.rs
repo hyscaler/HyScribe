@@ -3518,20 +3518,33 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     let dir = tempfile::tempdir().unwrap();
     // The extension reads its options through the writer's database.
     let ours = writer().await;
+    // The fixture's options are written by other tests too: a deadlock is tried again.
     let hooks = async |value: Option<&str>| {
-        let mut write = ours.begin().await.unwrap();
-        match value {
-            Some(value) => {
-                let value = Value::String(value.as_bytes().to_vec());
-                update_option(&mut write, "ext_hooks", &value, None)
-                    .await
-                    .unwrap();
-            }
-            None => {
-                delete_option(&mut write, "ext_hooks").await.unwrap();
+        for attempt in 0..5 {
+            let tried = async {
+                let fail = |error: &dyn std::fmt::Debug| format!("{error:?}");
+                let mut write = ours.begin().await.map_err(|e| fail(&e))?;
+                match value {
+                    Some(value) => {
+                        let value = Value::String(value.as_bytes().to_vec());
+                        update_option(&mut write, "ext_hooks", &value, None)
+                            .await
+                            .map_err(|e| fail(&e))?;
+                    }
+                    None => {
+                        delete_option(&mut write, "ext_hooks")
+                            .await
+                            .map_err(|e| fail(&e))?;
+                    }
+                }
+                write.commit().await.map_err(|e| fail(&e))
+            };
+            match tried.await {
+                Ok(()) => return,
+                Err(error) if attempt == 4 => panic!("{error}"),
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(200)).await,
             }
         }
-        write.commit().await.unwrap();
     };
     hooks(Some("blocks")).await;
     let (site, _, plugins) = served_full(

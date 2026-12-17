@@ -224,7 +224,7 @@ fn a_save_keeps_what_was_ignored() {
     );
     assert_eq!(
         encode_ignored(&saved.ignored.unwrap_or(Value::Null)),
-        br#"["ext/l"]"#
+        br#"["ext\/l"]"#
     );
 }
 

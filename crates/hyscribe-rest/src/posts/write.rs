@@ -524,9 +524,10 @@ pub(crate) fn planned_save(
                 theme,
             );
             if let Some(list) = &saved.ignored {
+                // `meta_input` is slashed, as `wp_update_post()` takes it.
                 let json = hyscribe_render::block_hooks::encode_ignored(list);
-                save.meta_input
-                    .push(("_wp_ignored_hooked_blocks", Value::String(json)));
+                let slashed = hyscribe_phpser::wp_slash(Value::String(json));
+                save.meta_input.push(("_wp_ignored_hooked_blocks", slashed));
             }
             save.content = Some(saved.content);
         } else {

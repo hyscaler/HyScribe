@@ -1,6 +1,6 @@
 # The rows PHP WordPress writes for the action rest-posts-update-ignored-kept (reference/writes/golden.sh).
-# %now% and %unix% stand for times from 2026-12-17 01:16:53 to 2026-12-17 01:16:53 UTC.
-# %wp_posts:1% is 7.
+# %now% and %unix% stand for times from 2026-12-17 01:56:04 to 2026-12-17 01:56:04 UTC.
+# %wp_posts:1% is 6.
 # %wp_postmeta:1% is 9.
 # %wp_postmeta:2% is 10.
 # %wp_postmeta:3% is 11.
@@ -17,7 +17,7 @@ wp_postmeta	%wp_postmeta:3%	+	post_id	1
 wp_posts	%wp_posts:1%	+	ID	%wp_posts:1%
 wp_posts	%wp_posts:1%	+	comment_count	0
 wp_posts	%wp_posts:1%	+	comment_status	closed
-wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8154/?p=%wp_posts:1%
+wp_posts	%wp_posts:1%	+	guid	http://127.0.0.1:8081/?p=%wp_posts:1%
 wp_posts	%wp_posts:1%	+	menu_order	0
 wp_posts	%wp_posts:1%	+	ping_status	closed
 wp_posts	%wp_posts:1%	+	pinged	

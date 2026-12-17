@@ -343,11 +343,15 @@ fn blocks_are_filtered_with_their_parsed_block() {
         "{html}"
     );
     let hooks: Vec<&str> = fired.iter().map(|(hook, ..)| hook.as_str()).collect();
+    // `render_block_context` runs for every block, before its filters.
     let expected = [
+        "render_block_context",
+        "render_block_context",
         "render_block",
         "render_block_core/paragraph",
         "render_block",
         "render_block_core/group",
+        "render_block_context",
         "render_block",
         "render_block_",
     ];

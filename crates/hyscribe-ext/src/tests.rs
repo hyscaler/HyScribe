@@ -947,7 +947,7 @@ fn registers_in_init_only() -> Result<(), Fault> {
     let loaded = load(&["ext"], Limits::default())?;
     let extension = loaded.extensions.list().first().ok_or(Fault::Disabled)?;
     assert_eq!(extension.slug(), "ext");
-    assert_eq!(extension.hooks().len(), 114);
+    assert_eq!(extension.hooks().len(), 117);
     assert_eq!(
         extension.hooks().get(76),
         Some(&Hook {
@@ -1039,6 +1039,14 @@ fn registers_in_init_only() -> Result<(), Fault> {
             Block {
                 path: "blocks/static".into(),
                 render: None
+            },
+            Block {
+                path: "blocks/ctx".into(),
+                render: Some(80)
+            },
+            Block {
+                path: "blocks/hooked".into(),
+                render: Some(80)
             },
         ]
     );
@@ -1485,7 +1493,7 @@ fn serves_shortcodes_blocks_and_routes() -> Result<(), Fault> {
         None
     );
     assert_eq!(
-        request.block(0, 2, [Value::Null, Value::Null, Value::Null]),
+        request.block(0, 4, [Value::Null, Value::Null, Value::Null]),
         None
     );
     assert_eq!(

@@ -668,6 +668,11 @@ fn an_extension_s_links_without_a_query_var_or_with_a_named_feed() {
         String::from_utf8(term_link(&plain, "ext_group", &term(1, "red", 0))).unwrap(),
         format!("{HOME}/?taxonomy=ext_group&term=red")
     );
+    // A core taxonomy's link is core's, beside the extension's.
+    assert_eq!(
+        String::from_utf8(term_link(&plain, "category", &term(1, "red", 0))).unwrap(),
+        format!("{HOME}/?cat=1")
+    );
     let pretty = site("/%postname%/");
     assert_eq!(
         String::from_utf8(post_type_archive_feed_link(&pretty, "ext_item", "atom").unwrap())

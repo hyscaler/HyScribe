@@ -42,12 +42,19 @@ fn nocache(headers: &mut HeaderMap) {
     }
 }
 
+/// The headers of an extension's own answer, sent after `send_headers`'s,
+/// so they stand.
+#[derive(Clone, Default)]
+struct Own(Vec<HeaderName>);
+
 /// `response`, an extension's own answer, not cached when the request is
 /// `identified` by a cookie of WordPress's, unless it says so itself.
 pub(crate) fn answered(mut response: Response, identified: bool) -> Response {
     if identified && !kept(response.headers()) {
         nocache(response.headers_mut());
     }
+    let own = Own(response.headers().keys().cloned().collect());
+    response.extensions_mut().insert(own);
     response
 }
 
@@ -60,10 +67,12 @@ pub(crate) fn finished(
     mut response: Response,
 ) -> Response {
     let sending = running.request.sending();
+    let own = response.extensions_mut().remove().unwrap_or(Own::default());
     let headers = response.headers_mut();
     for header in sending.headers {
         match header {
             Header::Nocache => nocache(headers),
+            Header::Named(name, _) if own.0.iter().any(|known| *known == name) => {}
             Header::Named(name, value) => put(headers, (&name, value), identified),
         }
     }

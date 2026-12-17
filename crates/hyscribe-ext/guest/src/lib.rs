@@ -512,6 +512,8 @@ fn body_class(args: Vec<Value>) -> Answer {
     let classes = args.into_iter().next().unwrap_or(Value::Null);
     match (switched().as_deref(), classes) {
         (Some("trap"), _) => trap(Vec::new()),
+        // Pages the page cache keeps: nothing of the request read.
+        (Some("headers" | "nocache" | "public" | "vary"), classes) => Ok(classes),
         (Some(on), Value::Json(list)) => {
             let added = if on == "context" {
                 context_classes()

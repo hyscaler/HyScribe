@@ -1,0 +1,37 @@
+# state	method	path	request headers, | between them
+-	GET	/	
+-	GET	/?p=1	
+-	GET	/?p=999999	
+-	GET	/?p=7501	
+-	GET	/?ext_map=list&ext_n=1	
+headers	GET	/	
+headers	HEAD	/	
+headers	GET	/?p=1	
+headers	GET	/?p=999999	
+headers	GET	/?p=7501	
+headers	GET	/?feed=rss2	
+headers	GET	/?ext_map=list&ext_n=1	
+headers	GET	/?ext_map=list&ext_n=2	
+nocache	GET	/	
+nocache	GET	/?feed=rss2	
+cookies	GET	/	
+cookies	GET	/?p=999999	
+cookies	GET	/?feed=rss2	
+cookies	GET	/?ext_map=list&ext_n=1	
+cookies	GET	/?ext_map=list&ext_n=2	
+visit	GET	/	
+visit	GET	/	Cookie: ext_pref=ann
+visit	GET	/	Cookie: ext_pref=bob
+public	GET	/	
+vary	GET	/	
+-	GET	/?rest_route=/ext/v1/basics/headers	
+-	GET	/?rest_route=/ext/v1/basics/headers	Nonce: n1|Cart-Token: t1
+-	POST	/?rest_route=/ext/v1/basics/headers	Nonce: n1|Cart-Token: t2
+-	GET	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test
+-	GET	/?rest_route=/ext/v1/basics/urls	Origin: http://shop.test
+-	OPTIONS	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test|Access-Control-Request-Method: POST
+headers	GET	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test
+headers	OPTIONS	/?rest_route=/ext/v1/basics/headers	Origin: http://shop.test|Access-Control-Request-Method: POST
+headers	GET	/?rest_route=/wp/v2/posts	Origin: null
+-	GET	/wp-admin/admin-ajax.php?action=ext_cookie	
+-	POST	/wp-admin/admin-ajax.php?action=ext_cookie	

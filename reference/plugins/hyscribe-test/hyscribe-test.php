@@ -65,6 +65,9 @@
  * - while `ext_hooks` is `saves` as it loads, each save action of posts,
  *   terms, users, comments, meta and options with its arguments, as a row of
  *   its own table (reference/save-hooks)
+ * - while `ext_hooks` is `headers`, `nocache`, `cookies`, `visit`, `public`
+ *   or `vary`, `wp_headers` and `send_headers` send headers and cookies of
+ *   its own, and `headers` adds names to the REST API's CORS headers
  * - while `ext_hooks` is `cron`, activation schedules and clears `ext_event`
  *   events and keeps what clearing and `wp_next_scheduled()` answered in
  *   `ext_locale`; `ext_event` keeps its argument, or `none`, in `ext_ran`
@@ -614,6 +617,9 @@ add_filter(
 	function ( $classes ) use ( $hyscribe_test_calls, $hyscribe_test_context, &$hyscribe_test_parsed ) {
 		if ( 'context' === get_option( 'ext_hooks' ) ) {
 			return array_merge( $classes, $hyscribe_test_context() );
+		}
+		if ( in_array( get_option( 'ext_hooks' ), array( 'headers', 'nocache', 'public', 'vary' ), true ) ) {
+			return $classes;
 		}
 		if ( 'usermeta' === get_option( 'ext_hooks' ) ) {
 			$classes[] = 'ext-bios-' . hyscribe_test_bios();
@@ -2238,9 +2244,112 @@ function hyscribe_test_basics( $part ) {
 			);
 		case 'uploads':
 			return array( 'month' => wp_upload_dir( '2026/05' ) );
+		case 'headers':
+			return hyscribe_test_headers_route();
 	}
 	return new WP_Error( 'ext_part', 'No such part.', array( 'status' => 404 ) );
 }
+
+// Cookies and headers (the SDK's headers). A cookie as the host sends an
+// extension's: on the site's path, SameSite, and HttpOnly unless scripts read it.
+function hyscribe_test_cookie( $name, $value, $expires, $http_only ) {
+	setcookie(
+		$name,
+		$value,
+		array(
+			'expires'  => $expires,
+			'path'     => COOKIEPATH ? COOKIEPATH : '/',
+			'secure'   => is_ssl(),
+			'httponly' => $http_only,
+			'samesite' => 'Lax',
+		)
+	);
+}
+
+// The basics route's part `headers`: two request headers read and sent back.
+function hyscribe_test_headers_route() {
+	$token = $_SERVER['HTTP_CART_TOKEN'] ?? null;
+	$nonce = $_SERVER['HTTP_NONCE'] ?? null;
+	hyscribe_test_cookie( 'ext_c_1', $token ?? 'none', 0, false );
+	header( 'X-Ext-Sent: rest' );
+	return new WP_REST_Response(
+		array(
+			'nonce' => $nonce,
+			'token' => $token,
+		),
+		201,
+		array(
+			'Cart-Token'  => $token ?? 'none',
+			'Nonce'       => 'n2',
+			'X-Ext-Route' => '1',
+		)
+	);
+}
+
+// While `ext_hooks` is `headers`: headers of its own on a page and names of
+// its own in the REST API's CORS headers.
+add_filter(
+	'wp_headers',
+	function ( $headers ) {
+		if ( 'headers' === get_option( 'ext_hooks' ) ) {
+			$headers['X-Robots-Tag'] = 'noindex, nofollow';
+			$headers['X-Ext-Count']  = 7;
+			$headers['X-Ext-Page']   = is_singular() ? 'singular' : 'list';
+		}
+		return $headers;
+	}
+);
+foreach ( array( 'rest_exposed_cors_headers', 'rest_allowed_cors_headers' ) as $hyscribe_test_hook ) {
+	add_filter(
+		$hyscribe_test_hook,
+		function ( $names ) {
+			$own = 'headers' === get_option( 'ext_hooks' ) ? array( 'Cart-Token', 'Nonce' ) : array();
+			return array_merge( $names, $own );
+		}
+	);
+}
+
+// What it sends once WordPress sent its headers, as `ext_hooks` says.
+add_action(
+	'send_headers',
+	function () {
+		switch ( get_option( 'ext_hooks' ) ) {
+			case 'headers':
+				header( 'X-Ext-Sent: yes' );
+				break;
+			case 'nocache':
+				nocache_headers();
+				break;
+			case 'cookies':
+				hyscribe_test_cookie( 'ext_pref', 'dark blue;=é', 2000000000, true );
+				hyscribe_test_cookie( 'ext_c_1', '1', 0, false );
+				hyscribe_test_cookie( 'ext_c_2', '', 0, false );
+				break;
+			case 'visit':
+				if ( isset( $_COOKIE['ext_pref'] ) ) {
+					header( 'X-Ext-Visit: ' . wp_unslash( $_COOKIE['ext_pref'] ) );
+				} else {
+					hyscribe_test_cookie( 'ext_pref', 'new', 0, true );
+				}
+				break;
+			case 'public':
+				header( 'Cache-Control: public, max-age=600' );
+				break;
+			case 'vary':
+				header( 'Vary: Cookie' );
+				break;
+		}
+	}
+);
+
+// An Ajax answer with a cookie and a header.
+$hyscribe_test_cookie_ajax = function () {
+	hyscribe_test_cookie( 'ext_c_1', 'ajax', 0, false );
+	header( 'X-Ext-Sent: ajax' );
+	wp_send_json( array( 'ok' => 1 ) );
+};
+add_action( 'wp_ajax_ext_cookie', $hyscribe_test_cookie_ajax );
+add_action( 'wp_ajax_nopriv_ext_cookie', $hyscribe_test_cookie_ajax );
 
 // The save actions of posts, terms, users, comments, meta and options, with
 // the post types, statuses and taxonomies their dynamic names take.

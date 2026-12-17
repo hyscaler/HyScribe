@@ -1412,3 +1412,23 @@ async fn a_hit_tells_what_its_miss_told() {
     let cookie = [("cookie", "wordpress_logged_in_abc=x")];
     assert!(!told(&get(&app, "GET", "/?p=1", &cookie).await));
 }
+
+/// The mark [`shared`] leaves lets only its own `Cache-Control` by: an
+/// answer that gained a cookie or a `Vary` since is not kept.
+#[test]
+fn a_told_answer_is_still_checked() {
+    let told = |pairs: &[(&str, &str)]| {
+        let mut response = Response::new(Body::empty());
+        *response.headers_mut() = headers(pairs);
+        response.extensions_mut().insert(Cacheable);
+        response.extensions_mut().insert(Told);
+        response
+    };
+    let control = ("cache-control", "public, max-age=0, s-maxage=300");
+    assert!(keepable(&told(&[control])));
+    assert!(!keepable(&told(&[control, ("set-cookie", "a=b")])));
+    assert!(!keepable(&told(&[control, ("vary", "Cookie")])));
+    let mut missing = told(&[control]);
+    *missing.status_mut() = StatusCode::NOT_FOUND;
+    assert!(!keepable(&missing));
+}

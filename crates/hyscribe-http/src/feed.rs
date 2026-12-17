@@ -56,6 +56,12 @@ impl Feed {
         ]
     }
 
+    /// Whether the client's copy, as `asked` names it, is the current one.
+    pub(crate) fn current(&self, now: i64, asked: &HeaderMap) -> bool {
+        let [_, (_, last_modified), (_, etag)] = self.headers("", now);
+        not_modified(asked, &last_modified, &etag)
+    }
+
     /// A comment feed, which names commenters and is never cached (ADR 0027).
     pub(crate) fn lists_comments(&self) -> bool {
         self.comments.is_some()

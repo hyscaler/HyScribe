@@ -126,34 +126,34 @@ fn set(site: &Site, cookie: &Cookie) -> String {
 }
 
 /// `apply_filters( 'wp_headers', $headers )` over the headers `core` sends
-/// for a page, then `do_action( 'send_headers' )`, as `WP::send_headers()`
-/// fires them. A header the filter adds or changes is sent when an
-/// extension on it may send it; one it takes away stays.
-pub(crate) fn fire(running: &Running, core: Vec<(&str, Value)>) {
-    const FILTER: &str = "wp_headers";
-    if running.request.attached(FILTER) {
-        let given = core
-            .into_iter()
-            .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value));
-        let given: Vec<(Key, Value)> = given.collect();
-        let answer = running
-            .request
-            .filter(FILTER, Value::Array(given.clone()), &[]);
-        for header in answer.as_array().unwrap_or_default() {
-            if let (false, (Key::String(name), Value::String(_) | Value::Int(_))) =
-                (given.contains(header), header)
-            {
-                let (name, value) = (String::from_utf8_lossy(name), header.1.to_php_string());
-                let value = String::from_utf8_lossy(&value);
-                running.request.send_filtered(FILTER, &name, &value);
-            }
+/// for a page, then `do_action( 'send_headers' )` unless the answer `ends`
+/// there, as `WP::send_headers()` fires them. A header the filter sets goes
+/// out by the grants of the extension that set it; one taken away stays.
+pub(crate) fn fire(running: &Running, core: Vec<(&str, Value)>, ends: bool) {
+    let given = core
+        .into_iter()
+        .map(|(name, value)| (Key::String(name.as_bytes().to_vec()), value));
+    let given = Value::Array(given.collect());
+    for header in running.request.credited("wp_headers", given) {
+        if let (Some(name), Some(by)) = (header.name, header.by) {
+            let (name, value) = (
+                String::from_utf8_lossy(&name),
+                String::from_utf8_lossy(&header.value),
+            );
+            running.request.send_filtered(by, &name, &value);
         }
     }
-    running.request.action("send_headers", &[]);
+    if !ends {
+        running.request.action("send_headers", &[]);
+    }
 }
 
+/// The bytes of names the extensions add to a CORS header.
+const MAX_NAMES: usize = 1024;
+
 /// The names the filter `hook` answers over `core`, which WordPress lists
-/// in a CORS header of a REST answer: core's, and those `granted`.
+/// in a CORS header of a REST answer: core's, and those `granted` to the
+/// extension that added them.
 pub(crate) fn cors_names(
     running: &Running,
     hook: &str,
@@ -161,22 +161,21 @@ pub(crate) fn cors_names(
     granted: &dyn Fn(&hyscribe_ext::Grants, &str) -> bool,
 ) -> Vec<String> {
     let named = (0..).map(Key::Int);
-    let given = named.zip(
-        core.iter()
-            .map(|name| Value::String(name.as_bytes().to_vec())),
-    );
-    let answer = running
-        .request
-        .filter(hook, Value::Array(given.collect()), &[]);
-    let names = answer.as_array().unwrap_or_default().iter();
-    let names = names.filter_map(|(_, name)| match name {
-        Value::String(name) => String::from_utf8(name.clone()).ok(),
-        _ => None,
-    });
+    let names = core
+        .iter()
+        .map(|name| Value::String(name.as_bytes().to_vec()));
+    let given = Value::Array(named.zip(names).collect());
+    let mut left = MAX_NAMES;
+    let names = running.request.credited(hook, given).into_iter();
     names
-        .filter(|name| {
-            let may = |grants: &hyscribe_ext::Grants| granted(grants, name);
-            core.contains(&name.as_str()) || running.request.granted(hook, &may)
+        .filter_map(|entry| {
+            let name = String::from_utf8(entry.value).ok()?;
+            let grants = entry.by.and_then(|by| running.request.grants(by));
+            let may = entry.by.is_none() || grants.is_some_and(|grants| granted(grants, &name));
+            if entry.by.is_some() {
+                left = left.checked_sub(name.len()).filter(|_| may)?;
+            }
+            Some(name)
         })
         .collect()
 }

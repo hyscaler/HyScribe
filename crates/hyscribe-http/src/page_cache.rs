@@ -211,18 +211,18 @@ fn admitted(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
 
 /// Whether a shared cache may keep `response`: one its route marked, a 200
 /// that sets no cookie, varies on no header but the encoding and does not
-/// say itself how caches keep it, as an extension's may.
+/// say itself how caches keep it, as an extension's may; [`Told`] says
+/// HyScribe did.
 fn keepable(response: &Response) -> bool {
     let headers = response.headers();
-    if response.extensions().get::<Told>().is_some() {
-        return true;
-    }
+    let told = response.extensions().get::<Told>().is_some();
     response.extensions().get::<Cacheable>().is_some()
         && response.status() == StatusCode::OK
         && !headers.contains_key(header::SET_COOKIE)
-        && !crate::sending::CACHING
-            .iter()
-            .any(|name| headers.contains_key(name))
+        && (told
+            || !crate::sending::CACHING
+                .iter()
+                .any(|name| headers.contains_key(name)))
         && headers.get_all(header::VARY).iter().all(encoding)
 }
 

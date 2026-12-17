@@ -1615,7 +1615,14 @@ async fn page(
             .await
             .map(|outcome| (outcome, Vec::new(), false))
     } else {
-        outcome(&site, (&uri, &original), &query, viewer.as_ref(), read).await
+        outcome(
+            &site,
+            (&uri, &original),
+            (&query, &headers),
+            viewer.as_ref(),
+            read,
+        )
+        .await
     };
     let (outcome, links, closed) = match routed {
         Ok(routed) => routed,
@@ -1807,7 +1814,7 @@ async fn pretty_request(
 async fn outcome(
     site: &Arc<Site>,
     (uri, original): (&Uri, &Uri),
-    query: &HashMap<String, String>,
+    (query, headers): (&HashMap<String, String>, &HeaderMap),
     viewer: Option<&Arc<viewer::Viewer>>,
     read: bool,
 ) -> Result<(Outcome, Vec<String>, bool), DbError> {
@@ -1836,7 +1843,13 @@ async fn outcome(
     };
     // A random redirect ends the request before either.
     if !moved {
-        headers_sent(site, &outcome, &asked);
+        // `WP::send_headers()` ends a feed's 304 between its two hooks.
+        let current = matches!(&outcome, Outcome::Feed(page, feed)
+            if feed.current(page.request.now, headers));
+        headers_sent(site, &outcome, &asked, current);
+        if current {
+            return Ok((outcome, Vec::new(), closed));
+        }
     }
     let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
@@ -1932,8 +1945,9 @@ fn over<T>(
 
 /// `WP::send_headers()` for the extensions: the `wp_headers` filter over
 /// the headers of `outcome` WordPress sends there, but the `X-Pingback`
-/// HyScribe has no server for, then the `send_headers` action.
-fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>) {
+/// HyScribe has no server for, then the `send_headers` action unless the
+/// answer `ends` before it.
+fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>, ends: bool) {
     let attached = |r: &&extensions::Running| {
         r.request.attached("wp_headers") || r.request.attached("send_headers")
     };
@@ -1966,7 +1980,7 @@ fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>) {
         }
     }
     over((site, running), outcome, asked, || {
-        tokio::task::block_in_place(|| sending::fire(running, core))
+        tokio::task::block_in_place(|| sending::fire(running, core, ends))
     });
 }
 

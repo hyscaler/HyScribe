@@ -292,8 +292,23 @@ fn seen(args: Vec<Value>) -> Answer {
 /// `ext_event`, which the cron fires: its argument, or `none`, kept in `ext_ran`.
 fn event(args: Vec<Value>) -> Answer {
     let ran = args.into_iter().next().unwrap_or(Value::Text("none".into()));
+    let ran = match switched().as_deref() {
+        Some("unsent") => unsent(),
+        _ => ran,
+    };
     options::set("ext_ran", &ran, None).map_err(why)?;
     Ok(Value::Null)
+}
+
+/// What a cookie, a header and `nocache_headers()` answer where no answer
+/// is sent, a line each.
+fn unsent() -> Value {
+    let sent = [
+        headers::set_cookie("ext_c_1", b"1", 0),
+        headers::header("X-Ext-Sent", "1"),
+        headers::nocache_headers(),
+    ];
+    Value::Text(sent.map(|sent| format!("{sent:?}\n")).concat())
 }
 
 /// The events activation schedules while `ext_hooks` is `cron`, as the PHP
@@ -1368,10 +1383,36 @@ fn headers_route() -> Answer {
     Ok(Value::Json(json::object(&[("status", "201"), ("headers", &sent), ("data", &data)])))
 }
 
+/// Where the extension is, which it puts in the header `name` of `value`:
+/// always while `ext_hooks` is `by-each`, over another extension's too, and
+/// while it is `by-first` where none did.
+fn by(name: &str, value: &Value) -> Result<Option<String>, String> {
+    let there = matches!(value, Value::Json(json) if json.contains(&json::string(name)));
+    let adds = match switched().as_deref() {
+        Some("by-each") => true,
+        Some("by-first") => !there,
+        _ => return Ok(None),
+    };
+    adds.then(|| urls::plugin_basename().map_err(why)).transpose()
+}
+
 /// `wp_headers` while `ext_hooks` is `headers`: robots and the page's kind
 /// added, and a header the manifest does not name.
 fn wp_headers(args: Vec<Value>) -> Answer {
     let value = args.into_iter().next().unwrap_or(Value::Null);
+    if let Some(mine) = by("X-Ext-Page", &value)? {
+        // `array_merge()` with a header of its own over any there.
+        let Value::Json(json) = &value else {
+            return Ok(value);
+        };
+        let set = member(json, "X-Ext-Page");
+        let old = format!("\"X-Ext-Page\":{set}");
+        let new = format!("\"X-Ext-Page\":{}", json::string(&mine));
+        return match json.contains(&old) {
+            true => Ok(Value::Json(json.replacen(&old, &new, 1))),
+            false => with_members(value, &new),
+        };
+    }
     if switched().as_deref() != Some("headers") {
         return Ok(value);
     }
@@ -1409,7 +1450,17 @@ fn send_headers(_: Vec<Value>) -> Answer {
 /// `ext_hooks` is `headers`: two names of its own added.
 fn cors_headers(args: Vec<Value>) -> Answer {
     let value = args.into_iter().next().unwrap_or(Value::Null);
+    let mine = by("Nonce", &value)?.is_some();
     match (switched().as_deref(), value) {
+        (_, Value::Json(list)) if mine => {
+            let open = list.strip_suffix(']').unwrap_or("[");
+            Ok(Value::Json(format!("{open},\"Nonce\"]")))
+        }
+        // More names than a header carries.
+        (Some("by-long"), Value::Json(list)) => {
+            let open = list.strip_suffix(']').unwrap_or("[");
+            Ok(Value::Json(format!("{open}{}]", ",\"Nonce\"".repeat(300))))
+        }
         (Some("headers"), Value::Json(list)) => {
             let open = list.strip_suffix(']').unwrap_or("[");
             Ok(Value::Json(format!("{open},\"Cart-Token\",\"Nonce\"]")))
@@ -3737,6 +3788,7 @@ impl Plugin for Guest {
                         options::add("ext_locale", &answered, None).map(drop).map_err(why)
                     }
                     Some("usermeta-write") => write_user_meta().map_err(why),
+                    Some("unsent") => options::set("ext_ran", &unsent(), None).map(drop).map_err(why),
                     Some("cron") => schedule_events().map_err(why),
                     Some("roles") => add_roles().map_err(why),
                     Some("table") => log_table().map(drop).map_err(why),

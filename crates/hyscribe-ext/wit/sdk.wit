@@ -892,7 +892,8 @@ interface headers {
     /// in Unix time, 0 for the browser's session; an empty value clears it.
     /// The host sets the site's path, `SameSite=Lax`, `Secure` on an HTTPS
     /// site and `HttpOnly` unless `script_cookies` names it. At most 16
-    /// cookies of 4096 bytes each as sent, 8192 together.
+    /// cookies of 4096 bytes each as sent, 8192 together, and 12288 bytes
+    /// of cookies and headers from all the extensions of the request.
     set-cookie: func(name: string, value: list<u8>, expires: s64) -> result<_, sdk-error>;
     /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
     /// a REST request only: none when it is not sent. Never a credential,

@@ -169,7 +169,8 @@ async fn the_cookies_and_headers_are_php_s() {
         assert_eq!(ours.as_str(), status, "{line}");
         let mut php: Vec<String> = php.split(" | ").map(String::from).collect();
         let route = path.ends_with("basics/headers") && method != "OPTIONS";
-        let personal = route || ["cookies", "visit"].contains(&state);
+        // A 304 ends before `send_headers`.
+        let personal = route || ["cookies", "visit"].contains(&state) && status != "304";
         if personal && !php.iter().any(|line| line.starts_with("cache-control")) {
             php.extend(NOCACHE.map(String::from));
         }
@@ -183,7 +184,7 @@ async fn the_cookies_and_headers_are_php_s() {
         assert!(!cookies.iter().any(core), "{line}");
         seen += 1;
     }
-    assert_eq!(seen, 36);
+    assert_eq!(seen, 42);
 }
 
 /// Whether `headers` let a shared cache keep the answer.
@@ -292,4 +293,119 @@ async fn no_visitor_is_sent_another_s_answer() {
         assert_eq!(hit.get("x-robots-tag").unwrap(), "noindex, nofollow");
         assert!(public(&hit), "{uri}");
     }
+}
+
+/// A second extension beside the first, the same but for its grants, which
+/// name neither `X-Ext-Page` nor `Nonce`: active in the order `first`
+/// says, the one with the grants first or last.
+async fn beside(plugins: &Path, config: &Database, first: bool) {
+    let folder = plugins.join("hyscribe-second");
+    std::fs::create_dir_all(&folder).unwrap();
+    let manifest = MANIFEST
+        .replace("id = \"hyscribe-test\"", "id = \"hyscribe-second\"")
+        .replace(
+            &format!("replaces = \"{FILE}\""),
+            &format!("replaces = \"{SECOND}\""),
+        )
+        .replace("\"X-Ext-Page\", ", "")
+        .replace("\"Nonce\", ", "");
+    std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    let component = plugins.join("hyscribe-test/extension.wasm");
+    std::fs::copy(component, folder.join("extension.wasm")).unwrap();
+    let found = hyscribe_ext::installed::find(plugins, SECOND).unwrap();
+    hyscribe_ext::installed::approve(&found).unwrap();
+    let order = if first {
+        [FILE, SECOND]
+    } else {
+        [SECOND, FILE]
+    };
+    let writer = Writer::open(config, Mode::Primary).await.unwrap().unwrap();
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "active_plugins", &list(&order), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+}
+
+const SECOND: &str = "hyscribe-second/hyscribe-second.php";
+
+/// A header or a CORS name goes out under the grant of the extension that
+/// set it last, never another's on the same filter, in either order and
+/// when the one with the grant only passes the other's on.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_header_goes_under_its_own_extension_s_grant() {
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, _, plugins, config) = active(dir.path(), false).await;
+    for (state, first, page, exposed) in [
+        // Each sets it over the other's: the last one's grant counts.
+        ("by-each", true, None, 1),
+        ("by-each", false, Some(FILE), 1),
+        // The first sets it, and the second passes it on.
+        ("by-first", true, Some(FILE), 1),
+        ("by-first", false, None, 0),
+        // 1 KiB of names the one with the grant added, none of the other's.
+        ("by-long", false, None, 204),
+    ] {
+        beside(plugins.path(), &config, first).await;
+        hooks(&config, state).await;
+        let what = format!("{state}, the grant first: {first}");
+        let (_, headers, _) = asked_with(&site, "GET", "/", &[]).await;
+        let sent = headers.get("x-ext-page").map(|v| v.to_str().unwrap());
+        assert_eq!(sent, page, "{what}");
+        let (_, headers, _) = asked_with(&site, "GET", "/?rest_route=/", &[]).await;
+        for name in ["expose", "allow"] {
+            let listed = headers.get(format!("access-control-{name}-headers"));
+            let listed = listed.unwrap().to_str().unwrap().split(", ");
+            let nonces = listed.filter(|name| *name == "Nonce").count();
+            assert_eq!(nonces, exposed, "{name}, {what}");
+        }
+    }
+}
+
+/// An activation and a cron event send no answer of their extension's:
+/// its cookies, headers and `nocache_headers()` are denied there.
+#[tokio::test(flavor = "multi_thread")]
+async fn actions_and_events_send_nothing() {
+    use hyscribe_write::cron::Extensions;
+    let _saves = SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies, plugins, config) = active(dir.path(), false).await;
+    hooks(&config, "unsent").await;
+    let denied = "Err(SdkError::Denied(\"no answer is sent from here\"))\n".repeat(3);
+    let writer = Writer::open(&config, Mode::Primary).await.unwrap().unwrap();
+    let ran = async || {
+        let mut write = writer.begin().await.unwrap();
+        let ran = write.option_value("ext_ran").await.unwrap();
+        delete_option(&mut write, "ext_ran").await.unwrap();
+        write.commit().await.unwrap();
+        ran.map(|ran| String::from_utf8(ran).unwrap())
+    };
+    for action in ["deactivate", "activate"] {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        let (status, headers, _) = asked_with(&site, "GET", &uri, &[("cookie", &cookies)]).await;
+        assert_eq!(status, 302, "{action}");
+        assert!(!headers.contains_key("x-ext-sent"), "{action}");
+        let set = headers.get_all(header::SET_COOKIE).iter();
+        assert!(!set.into_iter().any(|v| v.as_bytes().starts_with(b"ext_")));
+    }
+    assert_eq!(ran().await.as_deref(), Some(denied.as_str()), "activation");
+    let folder = plugins.path();
+    let runtime = Arc::new(Runtime::new(folder, folder));
+    let mut write = writer.begin().await.unwrap();
+    let given = (hyscribe_config::Constants::default(), None);
+    let cron = crate::extensions::cron_extensions(&mut write, runtime, given);
+    let cron = cron.await.unwrap();
+    cron.fire(&mut write, "ext_event", Vec::new())
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
+    assert_eq!(
+        ran().await.as_deref(),
+        Some(denied.as_str()),
+        "a cron event"
+    );
 }

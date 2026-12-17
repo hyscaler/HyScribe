@@ -235,3 +235,87 @@ fn map_meta_cap_callbacks_map_to_core_s() {
     assert!(!core_caps(Some(&Value::Null)));
     assert!(!core_caps(None));
 }
+
+/// An answer carries 12288 bytes of cookies and headers from all the
+/// extensions, whoever sent them; a cookie set again counts once.
+#[test]
+fn an_answer_s_bytes_are_shared_by_the_extensions() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let full = Err(FULL.to_string());
+    let request = loaded.request(&site);
+    let long = "v".repeat(1023);
+    for _ in 0..10 {
+        assert_eq!(request.0.send(0, "x", &long), Ok(()));
+    }
+    let cookie = |len: usize| Cookie {
+        name: "a".into(),
+        value: vec![b'c'; len],
+        expires: 0,
+        scripts: false,
+    };
+    assert_eq!(request.0.send(1, "x", &long), Ok(()));
+    assert_eq!(request.0.send(1, "x", &long[..976]), full);
+    assert_eq!(request.0.set_cookie(1, cookie(851)), full);
+    assert_eq!(request.0.send(1, "x", &long[..975]), Ok(()));
+    assert_eq!(request.0.nocache(1), full);
+    assert_eq!(request.0.set_cookie(1, cookie(0)), full);
+    let request = loaded.request(&site);
+    for _ in 0..8 {
+        assert_eq!(request.0.send(0, "x", &long), Ok(()));
+    }
+    for _ in 0..2 {
+        assert_eq!(request.0.set_cookie(1, cookie(3934)), Ok(()));
+    }
+    assert_eq!(request.0.nocache(0), full);
+    assert_eq!(request.0.set_cookie(0, cookie(3806)), Ok(()));
+    assert_eq!(request.0.nocache(0), Ok(()));
+    let sending = request.sending();
+    assert_eq!((sending.cookies.len(), sending.headers.len()), (1, 9));
+    Ok(())
+}
+
+/// A filtered array's entries go with the extension that set each, core's
+/// and one only passed on as they were, and the same name added twice apart.
+#[test]
+fn entries_are_credited_to_who_set_them() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let name = |name: &str| Some(name.as_bytes().to_vec());
+    let entry = |name, value: &str, by| Credited {
+        name,
+        value: value.into(),
+        by,
+    };
+    let string = |text: &str| Value::String(text.into());
+    let core = || {
+        Value::Array(vec![
+            (Key::String(b"X-A".to_vec()), string("1")),
+            (Key::String(b"X-N".to_vec()), Value::Int(2)),
+            (Key::String(b"X-F".to_vec()), Value::Bool(false)),
+        ])
+    };
+    let page = |request: &Request| -> Vec<Credited> {
+        let all = request.credited("wp_headers", core()).into_iter();
+        all.filter(|e| e.name == name("X-Ext-Page")).collect()
+    };
+    let request = loaded.request(&site);
+    let given = [entry(name("X-A"), "1", None), entry(name("X-N"), "2", None)];
+    assert_eq!(request.credited("wp_headers", core()), given);
+    assert_eq!(request.credited("ext_missing", core()), given);
+    assert_eq!(request.credited("ext_missing", Value::Null), []);
+    // Both answer the same value here, so it stays the first one's.
+    for (state, twice) in [("by-each", true), ("by-first", false)] {
+        site.set_option("ext_hooks", state);
+        let request = loaded.request(&site);
+        let set = page(&request);
+        assert_eq!(set.iter().map(|e| e.by).collect::<Vec<_>>(), [Some(0)]);
+        let link = Value::Array(vec![(Key::Int(0), string("Link"))]);
+        let mut names = vec![entry(None, "Link", None), entry(None, "Nonce", Some(0))];
+        if twice {
+            names.push(entry(None, "Nonce", Some(1)));
+        }
+        assert_eq!(request.credited("rest_exposed_cors_headers", link), names);
+    }
+    Ok(())
+}

@@ -147,7 +147,7 @@ const CORE_COOKIES: [&str; 8] = [
 const HIDDEN_PARTS: [&str; 8] = [
     "authorization",
     "cookie",
-    "forwarded",
+    "forward",
     "client-ip",
     "connecting-ip",
     "real-ip",

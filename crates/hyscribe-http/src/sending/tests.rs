@@ -88,25 +88,12 @@ fn headers_never_open_an_answer() {
     assert_eq!(put(&own, "Expires", date, false), closed);
 }
 
-/// An extension's own answer to a request with a cookie of WordPress's is
-/// kept to its visitor, unless it already is.
+/// An extension's own answer names its headers, which stand over those
+/// its `send_headers` sent before.
 #[test]
-fn an_own_answer_to_a_known_visitor_is_closed() {
-    let answer = |control: &str| {
-        let mut response = Response::new(axum::body::Body::empty());
-        *response.headers_mut() = headers(&[("cache-control", control)]);
-        response
-    };
-    let told = |response: &Response| {
-        let control = response.headers().get(header::CACHE_CONTROL).unwrap();
-        control.to_str().unwrap().to_string()
-    };
-    assert_eq!(told(&answered(answer("public"), false)), "public");
-    assert!(kept(answered(answer("public"), true).headers()));
-    assert_eq!(told(&answered(answer("private"), true)), "private");
-    let own: Own = answered(answer("public"), false)
-        .extensions_mut()
-        .remove()
-        .unwrap();
-    assert_eq!(own.0, [header::CACHE_CONTROL]);
+fn an_own_answer_names_its_headers() {
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.headers_mut() = headers(&[("x-robots-tag", "noindex")]);
+    let own: Own = answered(response).extensions_mut().remove().unwrap();
+    assert_eq!(own.0, ["x-robots-tag"]);
 }

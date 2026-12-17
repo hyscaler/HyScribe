@@ -54,19 +54,15 @@ pub(crate) fn close(headers: &mut HeaderMap) {
 #[derive(Clone, Default)]
 struct Own(Vec<HeaderName>);
 
-/// `response`, an extension's own answer, not cached when the request is
-/// `identified` by a cookie of WordPress's, unless it says so itself.
-pub(crate) fn answered(mut response: Response, identified: bool) -> Response {
-    if identified && !kept(response.headers()) {
-        nocache(response.headers_mut());
-    }
+/// `response`, an extension's own answer, its headers marked [`Own`].
+pub(crate) fn answered(mut response: Response) -> Response {
     let own = Own(response.headers().keys().cloned().collect());
     response.extensions_mut().insert(own);
     response
 }
 
 /// `response` with the cookies and headers the request's extensions send;
-/// `identified` as [`answered`] takes it.
+/// `identified` when a cookie of WordPress's came with the request.
 pub(crate) fn finished(
     site: &Site,
     running: &Running,

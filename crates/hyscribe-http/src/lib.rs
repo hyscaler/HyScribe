@@ -1589,7 +1589,7 @@ async fn page(
         .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
         .flatten();
     if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
-        return sending::answered(answered, page_cache::identified(&headers));
+        return sending::answered(answered);
     }
     // A PHP file of WordPress's other than `index.php` serves no page to post to.
     let handled = site
@@ -1633,7 +1633,7 @@ async fn page(
     let mut response = match outcome {
         // Its own headers stand over `WP::send_headers()`'s, and its status.
         Outcome::Answered(response) => {
-            return sending::answered(response, page_cache::identified(&headers));
+            return sending::answered(response);
         }
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {

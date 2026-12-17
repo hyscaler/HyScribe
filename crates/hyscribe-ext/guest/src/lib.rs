@@ -473,12 +473,21 @@ fn switched() -> Option<String> {
     }
 }
 
+/// Whether `ext_hooks` asks for pages nothing of the request is read for,
+/// which only their headers keep out of the page cache.
+fn unread() -> bool {
+    matches!(switched().as_deref(), Some("headers" | "nocache" | "public" | "vary"))
+}
+
 /// What `parse_request` read in this instance: the length of `$_POST`'s
 /// JSON and one, 0 before it ran.
 static PARSED: AtomicU32 = AtomicU32::new(0);
 
 /// `parse_request`, where a plugin handles a form posted to the front end.
 fn parsed(_: Vec<Value>) -> Answer {
+    if unread() {
+        return Ok(Value::Null);
+    }
     let post = superglobals::post().unwrap_or_default();
     PARSED.store(post.len() as u32 + 1, Ordering::Relaxed);
     Ok(Value::Null)
@@ -512,8 +521,7 @@ fn body_class(args: Vec<Value>) -> Answer {
     let classes = args.into_iter().next().unwrap_or(Value::Null);
     match (switched().as_deref(), classes) {
         (Some("trap"), _) => trap(Vec::new()),
-        // Pages the page cache keeps: nothing of the request read.
-        (Some("headers" | "nocache" | "public" | "vary"), classes) => Ok(classes),
+        (_, classes) if unread() => Ok(classes),
         (Some(on), Value::Json(list)) => {
             let added = if on == "context" {
                 context_classes()

@@ -577,7 +577,7 @@ end
 
 ### Build, install and activate
 
-The theme folder holds `runtime/`, `wit/` and `build.sh` copied from the plugin, unchanged, and `PREINIT=1` works for it as for the plugin: `theme.rb` runs at build time and the template list is handed to the host at load. Its component is 6,531,399 bytes, 7,411,422 pre-initialized. As in the C guide, `hyscribe plugin install` refuses a theme package (`error: not a plugin package`) and the Themes screen does not list an installed theme of its own, so the steps the Rust theme guide gives for that case were used by hand, on a development site:
+The theme folder holds `runtime/`, `wit/` and `build.sh` copied from the plugin, unchanged, and `PREINIT=1` works for it as for the plugin: `theme.rb` runs at build time and the template list is handed to the host at load. Its component is 6,531,399 bytes, 7,411,422 pre-initialized. It was tested before `hyscribe theme install` existed, so the steps below put it in place by hand, on a development site:
 
 ```
 unzip -oq out/hyscribe-hello-classic-ruby-0.1.0.hyx -d themes/hyscribe-hello-classic-ruby
@@ -622,7 +622,7 @@ $ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18471/wp-content/the
 | `PREINIT=1 ./build.sh` stops with `unknown import: ... has not been defined` | `plugin.rb` calls the host at its top level, where the pre-initializer has none. Move the call into a block (section 5) |
 | `preinit: not found` | Build the tool and put its folder on `PATH` (section 11) |
 | `NOTICE is not a name a package may hold` | A package's top level holds only the manifest, the component and `LICENSE`. Append notices to `LICENSE` (section 16) |
-| `error: not a plugin package` | A theme package given to `hyscribe plugin install`; install a theme by hand (section 17) |
+| `error: a theme package: install it with hyscribe theme install` | A theme package given to `hyscribe plugin install`; install it with `hyscribe theme install` (section 17) |
 | A callback answers nothing and the log shows `failed: no page is being rendered` | A conditional tag or template call outside a page view, as `the_content` during a REST request. `conditional` answers `false` there; handle it for other calls |
 | The plugin is active but its routes answer `rest_no_route` after an update | The new manifest is not approved yet. Deactivate and activate it (section 13) |
 | The first request takes seconds | The host compiles the 6 MiB component at the first request after each start; later requests do not |

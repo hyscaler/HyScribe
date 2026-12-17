@@ -1423,22 +1423,26 @@ impl crate::Site {
     /// neither built in nor installed, approved and enabled, so that
     /// [`Site::reloaded`] serves the site with the default theme. A theme
     /// its fault record disables counts as absent: the runtime falls back
-    /// to the default theme for it exactly as for a missing one.
+    /// to the default theme for it exactly as for a missing one, as does one
+    /// the registry revoked and a child whose parent is gone or revoked.
     pub(crate) fn theme_fallback(&self) -> bool {
         let stylesheet = self.option("stylesheet");
         if stylesheet == self.theme.slug() {
             return false;
         }
-        let installed = self
-            .extensions
-            .as_deref()
-            .map(|runtime| hyscribe_ext::installed::themes(runtime.themes()));
-        let has = |installed: Vec<hyscribe_ext::installed::Installed>| {
-            installed.iter().any(|installed| {
-                installed.manifest.id == stylesheet && installed.approved && !installed.disabled
+        let template = self.option("template");
+        let served = self.extensions.as_deref().and_then(|runtime| {
+            let themes = runtime.themes();
+            hyscribe_ext::installed::theme(themes, &stylesheet, &template).filter(|installed| {
+                let parent =
+                    hyscribe_ext::installed::parent_revoked(themes, &stylesheet, &template);
+                installed.approved
+                    && !installed.disabled
+                    && !hyscribe_ext::installed::revoked(installed)
+                    && parent.is_none()
             })
-        };
-        !installed.is_some_and(has)
+        });
+        served.is_none()
     }
 
     /// The stylesheet the block editor's preloads name: the site's own, or

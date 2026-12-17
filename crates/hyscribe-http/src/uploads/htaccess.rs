@@ -94,7 +94,7 @@ fn access(line: &str) -> Access {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words[..] {
         ["allow", "from", "all", ..] => Access::Allowing,
-        ["order", ..] => match words[1..].concat().as_str() {
+        ["order", ref rest @ ..] => match rest.concat().as_str() {
             "allow,deny" | "mutual-failure" => Access::Refusing,
             _ => Access::Other,
         },

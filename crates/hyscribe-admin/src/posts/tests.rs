@@ -75,6 +75,27 @@ fn rows_are_php_s() {
     );
 }
 
+/// A class a `post_class` callback adds cannot leave the row's attribute.
+#[test]
+fn a_row_escapes_the_classes_a_filter_gives() {
+    let post = Post {
+        status: "x\" onmouseover=\"y".into(),
+        ..hello()
+    };
+    let columns = columns(POST, "", false);
+    let row = row(
+        &Role("administrator"),
+        &post,
+        &columns,
+        &[],
+        "",
+        false,
+        Level::Flat(0),
+    );
+    assert!(row.contains("status-x&quot; onmouseover=&quot;y"), "{row}");
+    assert!(!row.contains("onmouseover=\"y"));
+}
+
 #[test]
 fn inline_editors_are_php_s() {
     for role in ["administrator", "editor", "author", "contributor"] {

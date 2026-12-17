@@ -1737,7 +1737,11 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             template: &template,
             built_in: stylesheet == site.theme.slug(),
         };
-        let (request, reports) = runtime.request(&files(&listed), Some(active), Arc::new(live));
+        // The view loading the extensions holds their lock while it waits on
+        // the database, which needs the workers the views queued behind it hold.
+        let (request, reports) = tokio::task::block_in_place(|| {
+            runtime.request(&files(&listed), Some(active), Arc::new(live))
+        });
         log(&reports, &mut std::io::stderr());
         if request
             .as_ref()

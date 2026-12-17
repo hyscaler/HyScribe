@@ -295,7 +295,7 @@ impl Permalinks {
 
     /// A feed under a link: `get_post_comments_feed_link()`,
     /// `get_term_feed_link()` and `get_author_feed_link()`.
-    pub fn feed_under(&self, link: &str, feed: &str) -> String {
+    pub(crate) fn feed_under(&self, link: &str, feed: &str) -> String {
         if feed == "rss2" {
             self.under(link, "feed")
         } else {

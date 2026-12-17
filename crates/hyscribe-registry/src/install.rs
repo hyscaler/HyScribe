@@ -67,7 +67,12 @@ async fn refresh(remote: &Remote<'_>, site: &Site<'_>) -> Result<(KeyList, Index
     let (keys, index) = remote
         .refresh(&site.home.join("registry"), site.roots, site.now)
         .await?;
-    let marked = revoke((&site.plugins(), &site.themes()), &keys, Some(&index), site.now)?;
+    let marked = revoke(
+        (&site.plugins(), &site.themes()),
+        &keys,
+        Some(&index),
+        site.now,
+    )?;
     let lines = marked.iter().map(|line| format!("Revoked {line}\n"));
     Ok((keys, index, lines.collect()))
 }

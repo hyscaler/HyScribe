@@ -1978,15 +1978,18 @@ fn theme_install() {
     let done = install(&["theme", "install", "--unsigned", path]);
     assert_eq!(done.code, 0, "{}", done.err);
     assert!(
-        done.out
-            .starts_with("Installed theme hyscribe-theme 0.1.0 into themes/hyscribe-theme/, unsigned ("),
+        done.out.starts_with(
+            "Installed theme hyscribe-theme 0.1.0 into themes/hyscribe-theme/, unsigned ("
+        ),
         "{}",
         done.out
     );
     // What it asks for is told as the registry's plugin install tells it.
     assert!(
         done.out.contains("\nIt asks for:\n  Actions: ")
-            && done.out.contains("\n  Filters: ext_theme, ext_theme_head\n"),
+            && done
+                .out
+                .contains("\n  Filters: ext_theme, ext_theme_head\n"),
         "{}",
         done.out
     );
@@ -2007,7 +2010,11 @@ fn theme_install() {
     std::fs::write(
         &plugin,
         hyscribe_testkit::hyx::zip(&[
-            ("hyscribe.ext.toml", include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml"), true),
+            (
+                "hyscribe.ext.toml",
+                include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml"),
+                true,
+            ),
             ("extension.wasm", guest::component(), true),
         ]),
     )
@@ -2015,13 +2022,17 @@ fn theme_install() {
     let plugin = plugin.to_str().unwrap();
     let wrong = install(&["theme", "install", "--unsigned", plugin]);
     assert!(
-        wrong.err.contains("a plugin package: install it with hyscribe plugin install"),
+        wrong
+            .err
+            .contains("a plugin package: install it with hyscribe plugin install"),
         "{}",
         wrong.err
     );
     let wrong = install(&["plugin", "install", "--unsigned", path]);
     assert!(
-        wrong.err.contains("a theme package: install it with hyscribe theme install"),
+        wrong
+            .err
+            .contains("a theme package: install it with hyscribe theme install"),
         "{}",
         wrong.err
     );

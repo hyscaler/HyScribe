@@ -939,7 +939,8 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
         .await
         .unwrap()
         .with_extensions(&plugins, &themes);
-    let update = "UPDATE wp_options SET option_value = ? WHERE option_name = 'stylesheet'";
+    let update =
+        "UPDATE wp_options SET option_value = ? WHERE option_name IN ('stylesheet', 'template')";
     // The built-in theme is its own; a folder's installed theme and any
     // other, without or with the folder, are not.
     for (stylesheet, missing, missing_with) in [
@@ -979,6 +980,19 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
     assert!(with.reloaded().await.unwrap().theme_fallback());
     std::fs::remove_file(folder.join(hyscribe_ext::origin::FILE)).unwrap();
     assert!(!with.reloaded().await.unwrap().theme_fallback());
+    // A child is missing with its parent: one not installed, or revoked.
+    let parent = themes.join("parent");
+    let template = "UPDATE wp_options SET option_value = 'parent' WHERE option_name = 'template'";
+    sqlx::query(template).execute(&mut conn).await.unwrap();
+    hyscribe_db::cache::flush(&db);
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::create_dir_all(&parent).unwrap();
+    let named = manifest.replace("hyscribe-theme", "parent");
+    std::fs::write(parent.join(hyscribe_ext::manifest::FILE), named).unwrap();
+    assert!(!with.reloaded().await.unwrap().theme_fallback());
+    hyscribe_ext::origin::write(&parent, &revoked).unwrap();
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::remove_file(parent.join(hyscribe_ext::origin::FILE)).unwrap();
     // A theme its fault record disables is missing too: the runtime
     // serves the site with the default theme until it is activated again.
     let now = std::time::SystemTime::now()

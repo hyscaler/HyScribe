@@ -219,10 +219,22 @@ pub fn mark_upgraded(folder: &Path, version: &str) -> std::io::Result<()> {
 /// does not read: what [`Host::load`] refuses, so a caller deciding whether
 /// one is served answers as the loader does.
 pub fn revoked(installed: &Installed) -> bool {
+    revocation(installed).is_some()
+}
+
+/// Why the installed extension is [`revoked`], if it is.
+fn revocation(installed: &Installed) -> Option<String> {
     match origin::read(&installed.folder) {
-        Ok(origin) => origin.is_some_and(|origin| origin.revoked.is_some()),
-        Err(_) => true,
+        Ok(origin) => origin?.revoked.map(|(_, reason)| reason),
+        Err(unread) => Some(unread),
     }
+}
+
+/// Why the theme `stylesheet` is not served for its parent `template`: the
+/// registry revoked the parent, whose files a child's pages are made of.
+pub fn parent_revoked(themes: &Path, stylesheet: &str, template: &str) -> Option<String> {
+    let parent = (template != stylesheet).then(|| read(themes, template, Kind::Theme));
+    revocation(&parent??)
 }
 
 /// Takes the approval back, once the plugin is deactivated.

@@ -113,7 +113,10 @@ fn an_unapproved_theme_says_what_activating_it_allows() {
     else {
         panic!("no page");
     };
-    for name in ["HyScribe <em>Classic</em> Fixture", "HyScribe Classic Fixture Child"] {
+    for name in [
+        "HyScribe <em>Classic</em> Fixture",
+        "HyScribe Classic Fixture Child",
+    ] {
         let notice = format!(
             "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>Unsigned package, installed from a local file by the server&#8217;s operator.</p><p><strong>Activating the theme {name} allows it:</strong></p><ul class=\"ul-disc\"><li>Options: <code>theme_mods_hyscribe-classic-fixture-child</code></li></ul></div>"
         );

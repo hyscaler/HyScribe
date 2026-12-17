@@ -534,7 +534,7 @@ fn filter_with(
     site: &dyn Site,
     html: Vec<u8>,
     url: &[u8],
-    draw: impl FnOnce(usize, bool) -> std::io::Result<String>,
+    draw: fn(usize, bool) -> std::io::Result<String>,
 ) -> Option<Vec<u8>> {
     if get_provider(site, url).is_some() {
         return Some(html);

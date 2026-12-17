@@ -28,7 +28,8 @@
 # takes one job at a time, and what a job starts on its machine is its own
 # by name: its containers and network carry the run's id and the job's own
 # name (a coverage shard's number too), and no two jobs (or workflows)
-# share a fixture port (coverage shards 28981 to 28984, 28989 and 28990, mysql shards 28985 to 28988, package 28992,
+# share a fixture port (coverage shards 28981 to 28984, 28989 and 28990, with
+# their object stores on 28961 to 28966 and 28971 to 28976, mysql shards 28985 to 28988, package 28992,
 # release 28993, switch-back 28994 with PHP on 8094, screenshots 28995 and 28996,
 # switch-back-ttd 28997 with PHP on 8097, the image job 28998), so only a
 # leftover could collide, and every job removes its containers when it ends,
@@ -91,12 +92,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { shard: 1, port: 28981 }
-          - { shard: 2, port: 28982 }
-          - { shard: 3, port: 28983 }
-          - { shard: 4, port: 28984 }
-          - { shard: 5, port: 28989 }
-          - { shard: 6, port: 28990 }
+          - { shard: 1, port: 28981, minio: 28971, azurite: 28961 }
+          - { shard: 2, port: 28982, minio: 28972, azurite: 28962 }
+          - { shard: 3, port: 28983, minio: 28973, azurite: 28963 }
+          - { shard: 4, port: 28984, minio: 28974, azurite: 28964 }
+          - { shard: 5, port: 28989, minio: 28975, azurite: 28965 }
+          - { shard: 6, port: 28990, minio: 28976, azurite: 28966 }
     container:
       image: rust@sha256:223cc32ddca8f3ee90c436dbc94b6b5f052ea7f9653c5201e9612f08ad7d21b8 # rust:1-trixie, rustc 1.100
       env:
@@ -148,8 +149,11 @@ jobs:
       - name: Default install fixture in MariaDB (hyscribe-db tests)
         env:
           HYSCRIBE_MINIO: on
+          HYSCRIBE_MINIO_PORT: ${{ matrix.minio }}
+          HYSCRIBE_AZURITE_PORT: ${{ matrix.azurite }}
         run: |
-          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" "$HYSCRIBE_DB_PORT=db:3306"
+          scripts/ci-net.sh up "$HYSCRIBE_REF_NETWORK" "$HYSCRIBE_DB_PORT=db:3306" \
+            "$HYSCRIBE_MINIO_PORT=minio:9000" "$HYSCRIBE_AZURITE_PORT=azurite:10000"
           reference/default-install/db.sh up
       - name: This shard's tests, profiles kept (ADR 0007)
         run: scripts/ci-as-user.sh scripts/ci-coverage.sh shard ${{ matrix.shard }} ${{ env.COVERAGE_SHARDS }}

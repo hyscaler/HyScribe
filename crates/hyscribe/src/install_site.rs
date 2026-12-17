@@ -73,4 +73,5 @@ pub(crate) fn run(
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests;

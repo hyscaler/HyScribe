@@ -1129,7 +1129,7 @@ impl HealthSite for Admin<'_> {
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the
 /// binary at `binary` is in.
-fn environment(binary: &str) -> Environment {
+pub(crate) fn environment(binary: &str) -> Environment {
     let home = std::path::Path::new(binary)
         .parent()
         .filter(|home| !home.as_os_str().is_empty())
@@ -1844,6 +1844,13 @@ fn screen(
                 "/hs-admin/options-writing" => writing(admin, &request),
                 _ => reading(admin, &request)?,
             }
+        }
+        // The Policy Guide tab is PHP's own file, `privacy-policy-guide.php`.
+        "/hs-admin/options-privacy"
+            if lookup(&query_pairs(query), "tab").and_then(Value::as_bytes)
+                == Some(b"policyguide") =>
+        {
+            settings_more::privacy_policy_guide(admin, &request)
         }
         "/hs-admin/options-discussion"
         | "/hs-admin/options-media"

@@ -500,7 +500,7 @@ fn term_writes_pages_and_indexes_outside_the_lifecycle() -> Result<(), Fault> {
         invalid("a term is an ID or a text"),
         invalid("a term is an ID or a text"),
         invalid("tax_input is an object"),
-        denied("taxonomy category is not in the manifest"),
+        "Ok(7)".into(),
         invalid("post_author is not served"),
         failed("a page is inserted in activate and upgrade only"),
         failed("an index is added in activate and upgrade only"),

@@ -974,16 +974,16 @@ async fn store(
         wp_set_post_terms(write, id, TermList::Text(terms), *taxonomy, false).await?;
     }
     for (taxonomy, terms) in &args.registered_terms {
-        let text = terms.to_php_string();
-        let list: Vec<TermRef<'_>> = match terms {
-            Value::Array(list) => list.iter().map(|(_, term)| term_ref(term)).collect(),
-            _ => Vec::new(),
-        };
-        let terms = match terms {
-            Value::Array(_) => TermList::List(&list),
-            _ => TermList::Text(&text),
-        };
-        wp_set_post_terms(write, id, terms, taxonomy, false).await?;
+        match terms {
+            Value::Array(list) => {
+                let list: Vec<TermRef<'_>> = list.iter().map(|(_, term)| term_ref(term)).collect();
+                wp_set_post_terms(write, id, TermList::List(&list), taxonomy, false).await?;
+            }
+            _ => {
+                let text = terms.to_php_string();
+                wp_set_post_terms(write, id, TermList::Text(&text), taxonomy, false).await?;
+            }
+        }
     }
     let given = args.meta_input.iter().map(|(key, value)| (*key, value));
     let more = meta.iter().map(|(key, value)| (key.as_str(), value));

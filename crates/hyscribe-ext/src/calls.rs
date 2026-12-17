@@ -1275,7 +1275,13 @@ fn tax_input(
     let mut kept = Vec::new();
     for (name, terms) in given {
         let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
-        let (own, assign) = own_taxonomy(state, (shared, me), &name)?;
+        // PHP leaves out a taxonomy it does not know and saves the post; so
+        // does an entry the extension may not write or did not register.
+        let (own, assign) = match own_taxonomy(state, (shared, me), &name) {
+            Err(SdkError::Failed(why)) => return Err(SdkError::Failed(why)),
+            Err(_) => continue,
+            Ok(taxonomy) => taxonomy,
+        };
         let terms = match terms {
             Value::Array(list) => {
                 let mut filtered = Vec::new();

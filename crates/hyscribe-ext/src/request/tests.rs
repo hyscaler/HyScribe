@@ -275,6 +275,29 @@ fn an_answer_s_bytes_are_shared_by_the_extensions() -> Result<(), Fault> {
     Ok(())
 }
 
+/// An extension's 16 cookies are its own count: another extension of the
+/// request still sets its own.
+#[test]
+fn each_extension_counts_its_own_cookies() -> Result<(), Fault> {
+    let loaded = load(&["ext", "ext-b"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    let cookie = |name: String| Cookie {
+        name,
+        value: Vec::new(),
+        expires: 0,
+        scripts: false,
+    };
+    for n in 0..16 {
+        assert_eq!(request.0.set_cookie(1, cookie(format!("c{n}"))), Ok(()));
+    }
+    let many = Err("an extension sets at most 16 cookies of 8192 bytes".to_string());
+    assert_eq!(request.0.set_cookie(1, cookie("e".into())), many);
+    assert_eq!(request.0.set_cookie(0, cookie("d".into())), Ok(()));
+    assert_eq!(request.sending().cookies.len(), 17);
+    Ok(())
+}
+
 /// A filtered array's entries go with the extension that set each, core's
 /// and one only passed on as they were, and the same name added twice apart.
 #[test]

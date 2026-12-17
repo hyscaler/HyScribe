@@ -336,10 +336,10 @@ fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
             .into_iter()
             .filter(|other| (kind, &other.manifest.id) != (manifest.kind, &manifest.id));
         for other in others {
-            if kind == Kind::Plugin && manifest.kind == Kind::Plugin {
-                if let Some(why) = claimed(manifest, &other.manifest) {
-                    return Err(why);
-                }
+            if let Some(why) = claimed(manifest, &other.manifest)
+                .filter(|_| kind == Kind::Plugin && manifest.kind == Kind::Plugin)
+            {
+                return Err(why);
             }
             let (mine, theirs) = (&manifest.grants, &other.manifest.grants);
             if let Some(name) = mine.database.clashes(&theirs.database).next() {

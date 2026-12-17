@@ -1779,15 +1779,15 @@ async fn styles_are_served_as_far_as_ported() {
         );
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
-        // One that needs what no extension registered is not served.
-        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Err(UNSERVED.into()));
+        // One that needs what no extension registered is left out, as in PHP.
+        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Ok(()));
         let Ok(Value::String(printed)) = theme.answer(&head) else {
             panic!("no head");
         };
         let printed = String::from_utf8(printed).unwrap();
         let href = "href='http://127.0.0.1:8081/wp-content/plugins/a-plugin/a.css?ver=7.2'";
         assert!(printed.contains(href), "{printed}");
-        assert!(!printed.contains("unknown"));
+        assert!(!printed.contains("unknown") && !printed.contains("d.css"));
         // Core's styles the head enqueued are not the extensions'.
         let handles: Vec<String> = theme.styles().into_iter().map(|link| link.handle).collect();
         assert_eq!(handles, ["a"]);

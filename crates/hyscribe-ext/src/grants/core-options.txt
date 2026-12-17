@@ -35,7 +35,7 @@ auto_update_core_dev
 auto_update_core_major
 auto_update_core_minor
 auto_update_plugins
-auto_updater
+auto_updater.lock
 auto_update_themes
 avatar_default
 avatar_rating
@@ -59,7 +59,7 @@ comment_registration
 comments_notify
 comments_per_page
 comment_whitelist
-core_updater
+core_updater.lock
 cron
 current_theme
 customize_stashed_theme_mods

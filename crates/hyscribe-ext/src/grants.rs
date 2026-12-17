@@ -284,16 +284,40 @@ const PROFILE_META: [&str; 11] = [
 /// (`reference/options/core-names.sh`), one per line.
 const CORE_OPTIONS: &str = include_str!("grants/core-options.txt");
 
-/// Option families no prefix grant may reach: transients, theme mods,
-/// whatever starts with `wp_` and HyScribe's own.
-const RESERVED_OPTIONS: [&str; 6] = [
+/// The names it builds at run time for what core registers: its widgets'
+/// options, each taxonomy's `_children` and default terms, a few locks
+/// (`reference/options/built-names.php`).
+const BUILT_OPTIONS: &str = include_str!("grants/built-options.txt");
+
+/// Every option name of WordPress's own that is fixed, in lines.
+fn core_names() -> impl Iterator<Item = &'static str> {
+    CORE_OPTIONS.lines().chain(BUILT_OPTIONS.lines())
+}
+
+/// Option families no prefix grant may reach, whose names carry a key, an
+/// ID, a theme or a taxonomy WordPress only learns at run time: transients,
+/// theme mods (and the old `mods_`), default terms, a new user's key, a
+/// plugin deletion's result, a revision upgrade's lock, the connectors'
+/// settings, whatever starts with `wp_` and HyScribe's own.
+const RESERVED_OPTIONS: [&str; 12] = [
     "_transient_",
     "_site_transient_",
     "theme_mods_",
+    "mods_",
+    "default_term_",
+    "new_user_",
+    "plugins_delete_result_",
+    "revision-upgrade-",
+    "connectors_",
     "wp_",
     "hyscribe_",
     "_hyscribe",
 ];
+
+/// Option names WordPress builds that end alike whatever comes before: the
+/// roles of any table prefix (a secret) and a recovery session's paused
+/// extensions.
+const BUILT_SUFFIXES: [&str; 2] = ["user_roles", "_paused_extensions"];
 
 /// The shortest prefix an options grant may end in `*`.
 const SHORTEST_PREFIX: usize = 4;
@@ -325,7 +349,7 @@ fn option_prefix_refusal(grant: &str) -> Option<String> {
         || RESERVED_OPTIONS
             .iter()
             .any(|family| covers(family) || lower.starts_with(family))
-        || CORE_OPTIONS.lines().any(covers)
+        || core_names().any(covers)
         || sqlcheck_secrets().any(covers);
     reaches.then(|| {
         format!(

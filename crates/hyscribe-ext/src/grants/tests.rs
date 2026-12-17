@@ -246,6 +246,46 @@ fn option_prefixes_reach_only_the_extension_s_own_names() {
     for name in ["woocommerce_wp_user_roles", "woocommerce_user_roles"] {
         assert!(grants.option(name).is_err(), "{name}");
     }
+    for name in [
+        "woocommerce_abc_paused_extensions",
+        "woocommerce_widget_block_user_roles",
+    ] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    grants.options = set(&["widget_woocommerce_*", "wpcf7", "woocommerce_*"]);
+    assert_eq!(grants.option("widget_woocommerce_products"), Ok(()));
+    // Under a prefix granted by hand, what WordPress builds is out of reach
+    // too: the widgets, the taxonomies' options, themes and transients.
+    grants.options = set(&["widget_*", "category_*", "default_*", "theme_*", "_trans*"]);
+    for name in [
+        "widget_block",
+        "widget_recent-posts",
+        "category_children",
+        "default_term_category",
+        "default_category",
+        "theme_mods_twentytwentyfive",
+        "_transient_x",
+        "core_updater.lock",
+    ] {
+        assert!(core_option(name), "{name}");
+    }
+    for name in [
+        "widget_block",
+        "category_children",
+        "theme_mods_x",
+        "_transient_x",
+    ] {
+        assert!(grants.option(name).is_err(), "{name}");
+    }
+    // Neighbours of those names are not core's.
+    for name in [
+        "widget_woocommerce_x",
+        "category_childrens",
+        "xwidget_block",
+    ] {
+        assert!(!core_option(name), "{name}");
+    }
+    assert_eq!(grants.option("widget_woocommerce_x"), Ok(()));
     grants.options = set(&["x_*"]);
     grants.options.insert("auth_*".into());
     assert!(grants.option("auth_key").is_err());
@@ -316,6 +356,43 @@ fn option_prefixes_are_refused_when_short_or_overlapping_core() {
         "wpx_*",
         "my_blogname_*",
     ] {
+        let mut grants = grants();
+        grants.options = set(&["wpcf7", prefix]);
+        assert_eq!(grants.check(), Ok(()), "{prefix}");
+    }
+    // The names WordPress builds at run time: a core widget's option, a
+    // taxonomy's children and default term, and the families that carry an
+    // ID, a key or a theme.
+    for prefix in [
+        "widget_b*",
+        "widget_*",
+        "widget_c*",
+        "widget_calendar*",
+        "widget_media_*",
+        "widget_nav*",
+        "widget_re*",
+        "widget_tag*",
+        "category_c*",
+        "post_tag_*",
+        "nav_menu_*",
+        "wp_theme_*",
+        "default_*",
+        "default_term_x*",
+        "default_cat*",
+        "mods_mine*",
+        "new_user_*",
+        "plugins_delete_*",
+        "revision-upgrade-*",
+        "connectors_ai_x*",
+        "core_updater*",
+        "term_split*",
+        "update_comment*",
+        "plugin_paused*",
+    ] {
+        assert!(refuse(prefix), "{prefix}");
+    }
+    // Another widget's option is the extension's own.
+    for prefix in ["widget_woocommerce_*", "widget_w3_*", "widget_wc*"] {
         let mut grants = grants();
         grants.options = set(&["wpcf7", prefix]);
         assert_eq!(grants.check(), Ok(()), "{prefix}");

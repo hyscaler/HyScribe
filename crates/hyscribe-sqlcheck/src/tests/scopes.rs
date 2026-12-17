@@ -127,6 +127,7 @@ fn option_prefixes_read_and_write_less_the_secrets() {
     ]);
     expected.extend(hexes);
     expected.push("%757365725F726F6C6573".into());
+    expected.push("%5F7061757365645F657874656E73696F6E73".into());
     assert_eq!(read.2, expected);
     assert!(read.1.contains("(HEX(`option_name`) LIKE ?)"), "{}", read.1);
     // Only a prefix brings the secrets' condition.
@@ -148,6 +149,7 @@ fn option_prefixes_read_and_write_less_the_secrets() {
     assert!(write("woocommerce_flat_rate_3_settings"));
     assert!(write("woocommerce_"));
     assert!(!write("woocommerce_wp_user_roles"));
+    assert!(!write("woocommerce_abc123_paused_extensions"));
     assert!(!write("woocomme"));
     assert!(!write("blogname"));
     assert!(!write("WOOCOMMERCE_x"));

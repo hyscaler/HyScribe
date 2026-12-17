@@ -16,7 +16,9 @@ use sqlparser::ast::{
     SelectItem, SetExpr, Statement, TableAlias, TableFactor, TableWithJoins, Value,
 };
 
-use crate::{Policy, Prepared, Refused, SECRET_OPTIONS, Scopes, Shown, lex, secret_option};
+use crate::{
+    Policy, Prepared, Refused, SECRET_OPTIONS, SECRET_TAILS, Scopes, Shown, lex, secret_option,
+};
 
 /// The post types whose published authors the site shows its visitors
 /// (ADR 0022), and the status they are published in.
@@ -249,9 +251,17 @@ impl Template {
             .iter()
             .map(|name| self.bind(hex(name)))
             .collect();
-        let roles = self.bind(format!("%{}", hex("user_roles")));
+        let tails: Vec<&str> = SECRET_TAILS
+            .iter()
+            .map(|tail| self.bind(format!("%{}", hex(tail))))
+            .collect();
+        let tails = tails
+            .iter()
+            .map(|mark| format!("(HEX(`option_name`) LIKE {mark})"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
         format!(
-            "({names} AND (NOT ((HEX(`option_name`) IN ({})) OR (HEX(`option_name`) LIKE {roles}))))",
+            "({names} AND (NOT ((HEX(`option_name`) IN ({})) OR {tails})))",
             secrets.join(", ")
         )
     }

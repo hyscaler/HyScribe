@@ -267,11 +267,12 @@ impl Renderer<'_> {
         let post_type = self.context.site.post(id).map(|post| text(&post.post_type));
         let id = Value::Int(i64::try_from(id).unwrap_or_default());
         for (name, value) in [("postType", post_type), ("postId", Some(id))] {
-            let present = context.iter().position(|(k, _)| *k == key(name));
-            match (value, present) {
-                (Some(value), Some(at)) => context[at].1 = value,
-                (Some(value), None) => context.push((key(name), value)),
-                _ => {}
+            let Some(value) = value else {
+                continue;
+            };
+            match context.iter_mut().find(|(k, _)| *k == key(name)) {
+                Some((_, old)) => *old = value,
+                None => context.push((key(name), value)),
             }
         }
     }

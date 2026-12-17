@@ -12,6 +12,8 @@ use super::*;
 struct Hooked {
     hooks: Vec<(&'static str, &'static str, &'static str)>,
     single: Vec<&'static str>,
+    /// Types whose `multiple` is `null`, which PHP's `isset()` reads as unset.
+    null_multiple: Vec<&'static str>,
     adds: bool,
     suppresses: bool,
 }
@@ -47,6 +49,8 @@ impl Dispatch for Hooked {
         let hooked = self.hooks.iter().any(|(_, _, hooked)| *hooked == name);
         let supports = if self.single.contains(&name) {
             r#"{"multiple":false}"#
+        } else if self.null_multiple.contains(&name) {
+            r#"{"multiple":null}"#
         } else {
             "{}"
         };
@@ -69,6 +73,7 @@ fn hooked(hooks: Vec<(&'static str, &'static str, &'static str)>) -> Hooked {
     Hooked {
         hooks,
         single: Vec::new(),
+        null_multiple: Vec::new(),
         adds: false,
         suppresses: false,
     }
@@ -262,5 +267,71 @@ fn a_save_adds_to_what_the_post_ignored() {
     assert_eq!(
         encode_ignored(&saved.ignored.unwrap_or(Value::Null)),
         br#"["ext\/old","ext\/l"]"#
+    );
+}
+
+#[test]
+fn a_null_multiple_allows_several() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/late")]);
+    dispatch.null_multiple = vec!["ext/late"];
+    let out = run(
+        dispatch,
+        "<!-- wp:post-title /--><!-- wp:post-title /-->",
+        Callback::Insert,
+    );
+    assert_eq!(out.matches("<!-- wp:ext/late /-->").count(), 2, "{out}");
+}
+
+#[test]
+fn a_save_with_nothing_hooked_still_serializes() {
+    // No extension: the algorithm still gives the theme to a template part
+    // and writes the markup in its canonical form.
+    let saved = for_save(
+        br#"<!-- wp:template-part {"slug":"x"} /-->"#,
+        ("post", None),
+        &Value::Null,
+        b"theme",
+    );
+    assert_eq!(
+        saved.content,
+        br#"<!-- wp:template-part {"slug":"x","theme":"theme"} /-->"#
+    );
+    assert!(saved.ignored.is_none());
+}
+
+#[test]
+fn a_save_with_nothing_hooked_keeps_the_ignored_list() {
+    let saved = for_save(
+        b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->",
+        ("post", Some(br#"{"1":"ext\/a","3":"ext\/b"}"#)),
+        &Value::Null,
+        b"theme",
+    );
+    assert_eq!(
+        saved.content,
+        b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->"
+    );
+    assert_eq!(
+        encode_ignored(&saved.ignored.unwrap_or(Value::Null)),
+        br#"["ext\/a","ext\/b"]"#
+    );
+}
+
+#[test]
+fn an_edit_read_with_nothing_hooked_serializes_too() {
+    let from = from_post_object_always(
+        br#"<!-- wp:template-part {"slug":"x"} /-->"#,
+        ("post", Some(br#"["ext\/a"]"#)),
+        &Value::Null,
+        Callback::InsertAndSet,
+        b"theme",
+    );
+    assert_eq!(
+        from.content,
+        br#"<!-- wp:template-part {"slug":"x","theme":"theme"} /-->"#
+    );
+    assert_eq!(
+        encode_ignored(&from.root_ignored.unwrap_or(Value::Null)),
+        br#"["ext\/a"]"#
     );
 }

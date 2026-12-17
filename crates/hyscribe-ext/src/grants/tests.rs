@@ -264,8 +264,8 @@ fn option_prefixes_reach_only_the_extension_s_own_names() {
 fn option_prefixes_are_refused_when_short_or_overlapping_core() {
     let refuse = |name: &str| {
         let mut grants = grants();
-        grants.options = set(&[name]);
-        grants.check().is_err()
+        grants.options = set(&["wpcf7", name]);
+        grants.check().is_err_and(|why| why.starts_with("option"))
     };
     // Short, bare and misplaced stars.
     for prefix in ["*", "a*", "ab*", "abc*", "foo*bar", "foo**", "*foo", "f*o*"] {
@@ -317,7 +317,7 @@ fn option_prefixes_are_refused_when_short_or_overlapping_core() {
         "my_blogname_*",
     ] {
         let mut grants = grants();
-        grants.options = set(&[prefix]);
+        grants.options = set(&["wpcf7", prefix]);
         assert_eq!(grants.check(), Ok(()), "{prefix}");
     }
     // An exact name with a star inside is not a name.

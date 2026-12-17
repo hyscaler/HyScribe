@@ -284,9 +284,7 @@ const PROFILE_META: [&str; 11] = [
 /// (`reference/options/core-names.sh`), one per line.
 const CORE_OPTIONS: &str = include_str!("grants/core-options.txt");
 
-/// The names it builds at run time for what core registers: its widgets'
-/// options, each taxonomy's `_children` and default terms, a few locks
-/// (`reference/options/built-names.php`).
+/// The names core builds for what it registers (`reference/options/built-names.php`).
 const BUILT_OPTIONS: &str = include_str!("grants/built-options.txt");
 
 /// Every option name of WordPress's own that is fixed, in lines.
@@ -294,11 +292,8 @@ fn core_names() -> impl Iterator<Item = &'static str> {
     CORE_OPTIONS.lines().chain(BUILT_OPTIONS.lines())
 }
 
-/// Option families no prefix grant may reach, whose names carry a key, an
-/// ID, a theme or a taxonomy WordPress only learns at run time: transients,
-/// theme mods (and the old `mods_`), default terms, a new user's key, a
-/// plugin deletion's result, a revision upgrade's lock, the connectors'
-/// settings, whatever starts with `wp_` and HyScribe's own.
+/// Families no prefix may reach: core builds their names from a key, an ID,
+/// a theme or a taxonomy at run time, and `wp_` and HyScribe's own are reserved.
 const RESERVED_OPTIONS: [&str; 12] = [
     "_transient_",
     "_site_transient_",
@@ -314,9 +309,7 @@ const RESERVED_OPTIONS: [&str; 12] = [
     "_hyscribe",
 ];
 
-/// Option names WordPress builds that end alike whatever comes before: the
-/// roles of any table prefix (a secret) and a recovery session's paused
-/// extensions.
+/// Names core builds as `{prefix or session}{tail}`.
 const BUILT_SUFFIXES: [&str; 2] = ["user_roles", "_paused_extensions"];
 
 /// The shortest prefix an options grant may end in `*`.
@@ -332,10 +325,8 @@ fn core_option(name: &str) -> bool {
         || CORE_OPTIONS.lines().any(|core| core == name)
 }
 
-/// Why `grant`, an entry of `[capabilities] options` ending in `*`, may not
-/// stand: it must be a prefix of at least [`SHORTEST_PREFIX`] bytes that
-/// no secret, option of WordPress's or HyScribe's own starts with, and that
-/// starts with no reserved family. Other `*`s are refused.
+/// Why the options entry `grant` may not stand: a `*` only ends a prefix, and
+/// a prefix is long enough and reaches no secret, core option or reserved family.
 fn option_prefix_refusal(grant: &str) -> Option<String> {
     let Some(prefix) = grant.strip_suffix('*') else {
         return grant

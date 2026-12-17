@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! `WP_Sitemaps::render_sitemaps()` of WordPress 7.2, which has no
-//! stylesheets, with its posts and taxonomies
-//! providers. The users provider is left out: it lists author archives,
-//! which give away login names (docs/SECURITY_MODEL.md).
+//! stylesheets, with its posts, taxonomies and users providers. The users
+//! provider lists author archives, which give away login names
+//! (docs/SECURITY_MODEL.md), so its sitemaps are served only where
+//! AUTHOR_ARCHIVES allows author archives.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,8 +12,8 @@ use std::sync::Arc;
 use hyscribe_db::DbError;
 use hyscribe_kses::esc_url;
 use hyscribe_model::hooks::apply_filters;
-use hyscribe_model::{OrderBy, PostQuery};
-use hyscribe_phpser::is_empty_string;
+use hyscribe_model::{OrderBy, PostQuery, UserQuery};
+use hyscribe_phpser::{Value, is_empty_string, lookup};
 use hyscribe_render::date::{self, Zone};
 use hyscribe_render::formatting;
 use hyscribe_render::sitemap::{self, Entry};
@@ -94,6 +95,9 @@ async fn route(
     let entries = match map {
         "posts" if POST_TYPES.contains(&subtype) => posts(site, subtype, paged).await?,
         "taxonomies" if TAXONOMIES.contains(&subtype) => terms(site, subtype, paged).await?,
+        // Author archives name logins, so only where they are allowed. The
+        // provider has no subtypes: PHP answers 404 for one.
+        "users" if site.author_archives && subtype.is_empty() => users(site, paged).await?,
         _ => Vec::new(),
     };
     Ok(if entries.is_empty() {
@@ -143,6 +147,21 @@ async fn index(site: &Site) -> Result<Vec<Vec<u8>>, DbError> {
         let pages = found.div_ceil(u64::from(MAX_URLS)).max(least);
         locs.extend((1..=pages).map(|page| sitemap_url(site, map, subtype, page).into_bytes()));
     }
+    // `WP_Sitemaps_Users` comes last, and only where author archives are
+    // allowed: with no such user PHP lists no page of it.
+    if site.author_archives {
+        let found = site
+            .db
+            .count_user_query(&UserQuery {
+                published: Some(post_types(site)),
+                ..UserQuery::default()
+            })
+            .await?;
+        locs.extend(
+            (1..=found.div_ceil(u64::from(MAX_URLS)))
+                .map(|page| sitemap_url(site, "users", "", page).into_bytes()),
+        );
+    }
     Ok(locs)
 }
 
@@ -150,8 +169,10 @@ async fn index(site: &Site) -> Result<Vec<Vec<u8>>, DbError> {
 fn sitemap_url(site: &Site, map: &str, subtype: &str, page: u64) -> String {
     site.permalinks()
         .sitemap_url(&site.home, map, subtype, page)
-        .unwrap_or_else(|| match map {
-            "index" => format!("{}/?sitemap=index", site.home),
+        .unwrap_or_else(|| match (map, subtype) {
+            ("index", _) => format!("{}/?sitemap=index", site.home),
+            // `get_sitemap_url()` adds the subtype only when it has one.
+            (_, "") => format!("{}/?sitemap={map}&paged={page}", site.home),
             _ => format!(
                 "{}/?sitemap={map}&sitemap-subtype={subtype}&paged={page}",
                 site.home
@@ -227,3 +248,60 @@ async fn terms(site: &Arc<Site>, taxonomy: &str, paged: u64) -> Result<Vec<Entry
         })
         .collect())
 }
+
+/// `WP_Sitemaps_Users::get_url_list()`: the users with a published post of
+/// a public post type, in `WP_User_Query`'s default order by login, linked
+/// as `get_author_posts_url()` links them, with no lastmod, which PHP
+/// leaves out.
+async fn users(site: &Arc<Site>, paged: u64) -> Result<Vec<Entry>, DbError> {
+    let offset = (paged - 1).saturating_mul(u64::from(MAX_URLS));
+    let found = site
+        .db
+        .user_query(&UserQuery {
+            published: Some(post_types(site)),
+            limit: Some(u64::from(MAX_URLS)),
+            offset,
+            ..UserQuery::default()
+        })
+        .await?;
+    Ok(found
+        .into_iter()
+        .map(|user| {
+            let nicename = String::from_utf8_lossy(&user.nicename);
+            let link = site
+                .permalinks()
+                .author_link(&site.home, &nicename)
+                .unwrap_or_else(|| format!("{}/?author={}", site.home, user.id));
+            Entry {
+                loc: link.into_bytes(),
+                lastmod: None,
+            }
+        })
+        .collect())
+}
+
+/// The types of the users provider's `has_published_posts`.
+fn post_types(site: &Site) -> Vec<String> {
+    public_types(
+        site.running
+            .as_ref()
+            .map_or_else(Vec::new, |running| running.request.post_types()),
+    )
+}
+
+/// `get_post_types( array( 'public' => true ) )` without the attachment and
+/// the page, which the provider leaves out: the core's post, and an
+/// extension's type registered public. A user who published pages alone has
+/// an empty author archive, so their login name stays out of the sitemap.
+pub(crate) fn public_types(registered: Vec<(String, Value)>) -> Vec<String> {
+    let mut types = vec!["post".to_string()];
+    types.extend(registered.into_iter().filter_map(|(name, args)| {
+        lookup(args.as_array().unwrap_or_default(), "public")
+            .is_some_and(|public| !public.is_empty())
+            .then_some(name)
+    }));
+    types
+}
+
+#[cfg(test)]
+mod tests;

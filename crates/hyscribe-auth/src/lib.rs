@@ -400,6 +400,44 @@ pub fn secret_key<'a>(constants: &[(&str, &'a [u8])]) -> Option<&'a [u8]> {
     usable(constants, "SECRET_KEY")
 }
 
+/// The eight keys and salts of `wp_salt()`'s core schemes, each with the
+/// option that stands in for it, in the order its parts are taken.
+const SALT_NAMES: [(&str, &str); 8] = [
+    ("AUTH_KEY", "auth_key"),
+    ("SECURE_AUTH_KEY", "secure_auth_key"),
+    ("LOGGED_IN_KEY", "logged_in_key"),
+    ("NONCE_KEY", "nonce_key"),
+    ("AUTH_SALT", "auth_salt"),
+    ("SECURE_AUTH_SALT", "secure_auth_salt"),
+    ("LOGGED_IN_SALT", "logged_in_salt"),
+    ("NONCE_SALT", "nonce_salt"),
+];
+
+/// The names among [`SALT_NAMES`] for which [`wp_salt`] would find nothing:
+/// no usable constant, no `SECRET_KEY` for a key or `SECRET_SALT` for the
+/// `auth` salt, no true option under the stored name. The names only, never
+/// a value. Empty when every scheme can be signed.
+pub fn missing_salts(
+    constants: &[(&str, &[u8])],
+    option: impl Fn(&str) -> Option<Vec<u8>>,
+) -> Vec<&'static str> {
+    SALT_NAMES
+        .into_iter()
+        .filter(|(name, stored)| {
+            let stand_in = if name.ends_with("_KEY") {
+                secret_key(constants)
+            } else if *name == "AUTH_SALT" {
+                usable(constants, "SECRET_SALT")
+            } else {
+                None
+            };
+            let stored = option(stored).is_some_and(|v| truthy(&v));
+            usable(constants, name).is_none() && stand_in.is_none() && !stored
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// The schemes whose salts sign the login cookies and the nonces.
 pub const CORE_SCHEMES: [&str; 4] = ["auth", "secure_auth", "logged_in", "nonce"];
 

@@ -277,6 +277,8 @@ pub(super) fn ajax_handler(action: &[u8]) -> Option<Handler<Ajax>> {
         b"save-attachment-compat" => Some(media::save_attachment_compat),
         b"delete-post" => Some(media::delete_post),
         b"wp-remove-post-lock" => Some(post_lock::remove_post_lock),
+        b"dashboard-widgets" => Some(dashboard::primary_widget),
+        b"get-community-events" => Some(dashboard::community_events),
         _ => None,
     }
 }

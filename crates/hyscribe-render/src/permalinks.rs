@@ -400,6 +400,35 @@ impl Permalinks {
     }
 }
 
+/// Whether `slug` of a post with stored `name` reads as a date archive under
+/// `structure`, the last part of `wp_unique_post_slug()`'s flat check: a
+/// number that the structure would answer as a year, month or day.
+pub fn conflicts_with_date_archive(slug: &[u8], name: &[u8], structure: &[u8]) -> bool {
+    let numeric = !slug.is_empty() && slug.iter().all(u8::is_ascii_digit);
+    if !numeric || slug.iter().all(|&b| b == b'0') || name == slug {
+        return false;
+    }
+    // `(int)` of a number past `PHP_INT_MAX` is `PHP_INT_MAX`.
+    let number = std::str::from_utf8(slug)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(u64::MAX);
+    // `array_filter()` drops empty parts, and "0".
+    let parts: Vec<&[u8]> = structure
+        .split(|&b| b == b'/')
+        .filter(|part| !part.is_empty() && *part != b"0")
+        .collect();
+    match parts.iter().position(|part| *part == b"%postname%") {
+        Some(0) => true,
+        Some(at) => match parts.get(at - 1).copied() {
+            Some(b"%year%") => number < 13,
+            Some(b"%monthnum%") => number < 32,
+            _ => false,
+        },
+        None => false,
+    }
+}
+
 /// `get_permalink( $post )` on `site`, pretty or plain: an attachment's
 /// is `get_attachment_link()`.
 pub fn permalink(site: &dyn Site, post: &Post) -> Vec<u8> {

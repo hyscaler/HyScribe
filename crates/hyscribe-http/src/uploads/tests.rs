@@ -452,6 +452,44 @@ async fn no_size_is_written_through_a_link_put_in_later() {
     assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 1);
 }
 
+/// A picture over a limit is kept with no sizes, and the line naming the
+/// limit and its value is the operator's only sign of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_over_a_memory_limit_gets_no_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = Uploads::new(
+        dir.path().into(),
+        1 << 20,
+        ImageLimits {
+            memory: 1 << 12,
+            ..ImageLimits::default()
+        },
+    );
+    let site = site_with(&[]).await;
+    let time = ("2026-11-17 00:00:00", WHO);
+    let bytes = corpus("photo.jpg");
+    let size = hyscribe_image::header::getimagesize(&bytes).unwrap();
+    let (width, height) = (size.width, size.height);
+    let handled = uploads
+        .handle(&site, sent("photo.jpg", bytes), time, false)
+        .unwrap();
+    let generated = uploads.generate(&site, &handled, 5).unwrap();
+    assert_eq!(generated.files.len(), 0);
+    let refusal = match generated.unedited {
+        Some(Error::TooLarge(refusal)) => refusal,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!((refusal.width, refusal.height), (width, height));
+    assert!(
+        refusal.to_string().starts_with(&format!(
+            "a {width}x{height} picture gets no sizes: IMAGE_MAX_MEMORY is 1 MB"
+        )),
+        "{refusal}"
+    );
+    // The upload itself is kept, as PHP keeps it.
+    assert!(dir.path().join("2026/11/photo.jpg").is_file());
+}
+
 /// The uploads folder may itself be a link, as may a folder above it: the
 /// upload and its sizes are written where the link leads.
 #[cfg(unix)]

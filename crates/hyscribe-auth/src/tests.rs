@@ -337,4 +337,76 @@ fn uuids_take_their_bits_from_the_source() {
     };
     let uuid = uuid4_from(&mut { zeros }).unwrap();
     assert_eq!(uuid, "00000000-0000-4000-8000-000000000000");
+
+/// A `constants` list of the named keys and salts, each valued `name value`.
+fn keyed(names: &[&'static str]) -> Vec<(&'static str, Vec<u8>)> {
+    names
+        .iter()
+        .map(|name| (*name, format!("{name} value").into_bytes()))
+        .collect()
+}
+
+/// `missing_salts()` names none when the eight are there, and every one of
+/// them in `wp_salt()`'s order when neither the constants nor the options
+/// hold one; `SECRET_KEY` stands for the keys and `SECRET_SALT` for the
+/// `auth` salt, as in `wp_salt()`; a shared or empty value is no value.
+#[test]
+fn missing_salts_names_the_keys_and_salts_with_no_source() {
+    let all = [
+        "AUTH_KEY",
+        "SECURE_AUTH_KEY",
+        "LOGGED_IN_KEY",
+        "NONCE_KEY",
+        "AUTH_SALT",
+        "SECURE_AUTH_SALT",
+        "LOGGED_IN_SALT",
+        "NONCE_SALT",
+    ];
+    let values = keyed(&all);
+    let set: Vec<(&str, &[u8])> = values
+        .iter()
+        .map(|(name, value)| (*name, value.as_slice()))
+        .collect();
+    let none = |_: &str| None;
+    assert!(missing_salts(&set, none).is_empty());
+    let empty: [(&str, &[u8]); 0] = [];
+    assert_eq!(missing_salts(&empty, none), all);
+    // The options answer for the keys and salts they name, empty and "0"
+    // for nothing as PHP's truth gives them.
+    let option = |name: &str| match name {
+        "auth_key" | "auth_salt" => Some(b"stored".to_vec()),
+        "secure_auth_key" => Some(b"0".to_vec()),
+        _ => None,
+    };
+    assert_eq!(
+        missing_salts(&empty, option),
+        [
+            "SECURE_AUTH_KEY",
+            "LOGGED_IN_KEY",
+            "NONCE_KEY",
+            "SECURE_AUTH_SALT",
+            "LOGGED_IN_SALT",
+            "NONCE_SALT"
+        ]
+    );
+    // `SECRET_KEY` stands for every key and `SECRET_SALT` for the auth
+    // salt; the other salts have no stand in.
+    let secrets = keyed(&["SECRET_KEY", "SECRET_SALT"]);
+    let secret: Vec<(&str, &[u8])> = secrets
+        .iter()
+        .map(|(name, value)| (*name, value.as_slice()))
+        .collect();
+    assert_eq!(
+        missing_salts(&secret, none),
+        ["SECURE_AUTH_SALT", "LOGGED_IN_SALT", "NONCE_SALT"]
+    );
+    // A value two names share is a duplicated key, which `wp_salt()` takes
+    // for none, and an empty one is no value either way.
+    let shared = [("AUTH_KEY", &b"same"[..]), ("AUTH_SALT", &b"same"[..])];
+    assert_eq!(missing_salts(&shared, none), all);
+    let blank = [("AUTH_KEY", &b""[..]), ("AUTH_SALT", &b"x"[..])];
+    let missing = missing_salts(&blank, none);
+    assert!(missing.contains(&"AUTH_KEY"));
+    assert!(!missing.contains(&"AUTH_SALT"));
+    assert_eq!(missing.len(), 7);
 }

@@ -15,7 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use hyscribe_image::codec::Limits;
+use hyscribe_image::codec::{Error, Limits};
 use hyscribe_image::hooks::Hooks;
 use hyscribe_image::pool::Pool;
 use hyscribe_image::subsizes::{
@@ -908,6 +908,10 @@ impl Uploads {
         let Some(Ok(mut generated)) = generated else {
             return Err(Refused::Failed("no metadata was made".into()));
         };
+        // The upload is kept, so only the log tells why it has no sizes.
+        if let Some(Error::TooLarge(refusal)) = generated.unedited {
+            eprintln!("uploads: {refusal}");
+        }
         let subdir = handled
             .file
             .rsplit_once('/')

@@ -1792,9 +1792,9 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
             now,
         };
         let uploads = dir.path().join("uploads");
-        let due = wp_get_ready_cron_jobs(&mut write, now, Some(&cron)).await;
+        let due = wp_get_ready_cron_jobs(&mut write, now, (Some(&cron), None)).await;
         for event in due.unwrap() {
-            run(&mut write, (&ctx, &uploads), &event, Some(&cron))
+            run(&mut write, (&ctx, &uploads), &event, (Some(&cron), None))
                 .await
                 .unwrap();
         }

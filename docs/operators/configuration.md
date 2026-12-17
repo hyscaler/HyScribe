@@ -84,7 +84,7 @@ HyScribe uses TLS to the database server when the server offers it (`DB_SSL_MODE
 | `IMAGE_MAX_WIDTH` | `32000` | The widest image whose sizes are made, in pixels, from 1 to 4294967295 |
 | `IMAGE_MAX_HEIGHT` | `32000` | The tallest image whose sizes are made, in pixels, from 1 to 4294967295 |
 | `IMAGE_MAX_AREA` | `256000000` | The most pixels an image whose sizes are made may have |
-| `IMAGE_MAX_MEMORY` | `1G` | The most memory decoding one image may take, as a size. The defaults are the PHP oracle's ImageMagick policy |
+| `IMAGE_MAX_MEMORY` | `1G` | The most memory decoding one image may take, as a size. A job counts 36 working bytes a pixel on top of the source's depth (4 for a JPEG, GIF or WebP, 8 for a PNG), so the default 1G makes sizes up to about 26 megapixels, about 53 at 2G, and about 24 and 48 for a PNG. The defaults are the PHP oracle's ImageMagick policy. A picture over any of these limits is kept with no sizes and the log says which limit stopped it, its value and, for the memory, the value that would have been enough |
 
 ### Object cache
 

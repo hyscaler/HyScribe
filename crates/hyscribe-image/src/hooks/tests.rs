@@ -93,13 +93,15 @@ fn an_extension_sets_the_sizes_an_upload_makes() {
     };
     let answer = Value::Array(vec![
         (Key::String(b"huge".to_vec()), entry(1 << 40, -5)),
+        (Key::String(b"kept".to_vec()), entry(10, -5)),
         (Key::Int(3), entry(1, 1)),
         (Key::String(b"empty".to_vec()), Value::Int(1)),
     ]);
     let (got, fired) = recorded(&[("intermediate_image_sizes_advanced", answer)], || {
         NoHooks.intermediate_image_sizes_advanced(given.clone(), &Value::Null, 9)
     });
-    assert_eq!(got, [size("huge", 4096, 0, Crop::centre())]);
+    // A side past the bound leaves its size out; a negative one is 0.
+    assert_eq!(got, [size("kept", 10, 0, Crop::centre())]);
     assert_eq!(fired[0].1, sizes_value(&given));
     assert_eq!(fired[0].2, vec![Value::Null, Value::Int(9)]);
     // An answer that is the array it was given keeps the sizes as they are.

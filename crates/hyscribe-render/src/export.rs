@@ -391,19 +391,14 @@ fn cdata(text: &[u8]) -> Vec<u8> {
     };
     let mut out = Vec::with_capacity(fixed.len() + 12);
     out.extend_from_slice(b"<![CDATA[");
-    let mut start = 0;
-    let mut at = 0;
-    while at < fixed.len() {
-        if fixed.get(at..at + 3).is_some_and(|word| word == *b"]]>") {
-            out.extend(fixed.get(start..at).into_iter().flatten());
-            out.extend_from_slice(b"]]]]><![CDATA[>");
-            at += 3;
-            start = at;
-        } else {
-            at += 1;
-        }
+    let mut rest: &[u8] = &fixed;
+    while let Some(at) = rest.windows(3).position(|word| word == b"]]>") {
+        let (head, tail) = rest.split_at(at);
+        out.extend_from_slice(head);
+        out.extend_from_slice(b"]]]]><![CDATA[>");
+        rest = tail.get(3..).unwrap_or_default();
     }
-    out.extend(fixed.get(start..).into_iter().flatten());
+    out.extend_from_slice(rest);
     out.extend_from_slice(b"]]>");
     out
 }

@@ -886,19 +886,11 @@ impl Db {
                  ON ({prefix}posts.ID = {prefix}term_relationships.object_id)",
             );
         }
-        match types {
-            [only] => {
-                sql.push(" WHERE {prefix}posts.post_type = ?");
-                sql.bind(Bind::Bytes(only.as_bytes().to_vec()));
-            }
-            _ => {
-                sql.push(" WHERE {prefix}posts.post_type IN (");
-                list(
-                    &mut sql,
-                    types.iter().map(|ty| Bind::Bytes(ty.as_bytes().to_vec())),
-                );
-            }
-        }
+        sql.push(" WHERE {prefix}posts.post_type IN (");
+        list(
+            &mut sql,
+            types.iter().map(|ty| Bind::Bytes(ty.as_bytes().to_vec())),
+        );
         match status {
             Some(status) => {
                 sql.push(" AND {prefix}posts.post_status = ?");

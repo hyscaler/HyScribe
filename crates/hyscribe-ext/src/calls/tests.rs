@@ -650,3 +650,19 @@ fn a_term_answer_of_another_kind_is_a_failure() {
     assert_eq!(termed(error.clone(), set), Ok(Err(refused())));
     assert_eq!(termed(error, ids), Ok(Err(refused())));
 }
+
+/// A taxonomy of `tax_input` the extension may not write or did not register
+/// is left out; one that is not ported fails the insert.
+#[test]
+fn tax_input_leaves_out_what_php_leaves_out() {
+    assert_eq!(left_out(Ok(1)), Ok(Some(1)));
+    assert_eq!(left_out::<u8>(Err(SdkError::Denied("no".into()))), Ok(None));
+    assert_eq!(
+        left_out::<u8>(Err(SdkError::Invalid("no".into()))),
+        Ok(None)
+    );
+    assert_eq!(
+        left_out::<u8>(Err(SdkError::Failed("not ported".into()))),
+        Err(SdkError::Failed("not ported".into()))
+    );
+}

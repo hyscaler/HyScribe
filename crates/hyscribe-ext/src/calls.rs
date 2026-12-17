@@ -1249,6 +1249,17 @@ fn ported(taxonomy: &Taxonomy, types: &[&str]) -> Result<(OwnTaxonomy, String), 
     Ok((own, String::from_utf8_lossy(&assign).into_owned()))
 }
 
+/// A taxonomy of `tax_input` that is left out, as PHP leaves out one it does
+/// not know, when the extension may not write it or did not register it; one
+/// whose term writes are not ported stays a failure.
+fn left_out<T>(found: Result<T, SdkError>) -> Result<Option<T>, SdkError> {
+    match found {
+        Ok(taxonomy) => Ok(Some(taxonomy)),
+        Err(SdkError::Failed(why)) => Err(SdkError::Failed(why)),
+        Err(_) => Ok(None),
+    }
+}
+
 /// A term `wp_set_object_terms()` takes: a text, or an ID; a negative ID
 /// names no term, as PHP finds none.
 fn term_given(term: &Value) -> Result<Option<Value>, SdkError> {
@@ -1277,11 +1288,8 @@ fn tax_input(
         let name = String::from_utf8_lossy(&name.to_php_string()).into_owned();
         // PHP leaves out a taxonomy it does not know and saves the post; so
         // does an entry the extension may not write or did not register.
-        let (own, assign) = match own_taxonomy(state, (shared, me), &name) {
-            Err(SdkError::Failed(why)) => return Err(SdkError::Failed(why)),
-            Err(_) => continue,
-            Ok(taxonomy) => taxonomy,
-        };
+        let found = left_out(own_taxonomy(state, (shared, me), &name))?;
+        let Some((own, assign)) = found else { continue };
         let terms = match terms {
             Value::Array(list) => {
                 let mut filtered = Vec::new();

@@ -3,8 +3,8 @@
 use super::*;
 use std::time::Duration;
 
-use crate::{Limits, Rewritten};
 use crate::tests::{TestSite, load, load_stepping};
+use crate::{Limits, Rewritten};
 
 fn ms(ran: u64, wall: u64) -> Times {
     Times {

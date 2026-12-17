@@ -76,7 +76,7 @@ pub(crate) fn hooked(content: &[u8], part: bool, theme: &[u8]) -> Vec<u8> {
 
 /// `apply_block_hooks_to_content()` of `content` in a `parent` block, which
 /// `remove_serialized_parent_block()` takes off again.
-pub(crate) fn in_parent(content: &[u8], parent: &[u8], theme: &[u8]) -> Vec<u8> {
+fn in_parent(content: &[u8], parent: &[u8], theme: &[u8]) -> Vec<u8> {
     let wrapped = if is_empty_string(content) {
         [&b"<!-- wp:"[..], parent, b" /-->"].concat()
     } else {

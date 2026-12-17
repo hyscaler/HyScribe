@@ -347,16 +347,6 @@ fn field(kind: Kind, name: &str) -> bool {
     super::args::save(kind).iter().any(|arg| arg.name == name)
 }
 
-/// The block `update_ignored_hooked_blocks_postmeta()` wraps the type's
-/// content in.
-fn wrapper(kind: Kind) -> &'static [u8] {
-    match kind {
-        Kind::Navigation => b"navigation",
-        Kind::Block => b"block",
-        _ => b"post-content",
-    }
-}
-
 /// `WP_Error( $code, $message, array( 'status' => 400 ) )`.
 pub(crate) fn invalid(code: &'static str, message: &str) -> RestError {
     RestError::status(code, message, 400)

@@ -551,35 +551,39 @@ fn lists_what_it_asks_for() {
     assert_eq!(listed[4].1, ["_thumbnail_id"]);
     assert_eq!(listed[11].1, ["wp_mail()"]);
     assert_eq!(
-        listed[20].1,
+        listed[21].1,
         ["the client's address, user agent and referer"]
     );
     assert_eq!(
-        listed[21].1,
+        listed[22].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[22].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[23].1, ["wpcf7_submission"]);
-    assert_eq!(listed[24].1, ["cf7_log"]);
+    assert_eq!(listed[23].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[24].1, ["wpcf7_submission"]);
+    assert_eq!(listed[25].1, ["cf7_log"]);
     assert_eq!(
-        listed[25].1,
+        listed[26].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[26].1, ["shared_log"]);
+    assert_eq!(listed[27].1, ["shared_log"]);
     assert_eq!(
-        listed[27].1,
+        listed[28].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(listed[17].1, ["edit_pages", "level_9"]);
-    assert_eq!(listed[18].1, ["page"]);
     assert_eq!(
-        listed[28].1,
+        listed[18].1,
+        ["level_9: ranks the role above an editor for plugins that test user levels"]
+    );
+    assert_eq!(listed[19].1, ["page"]);
+    assert_eq!(
+        listed[29].1,
         ["comments.cf7_idx (comment_type, comment_post_ID)"]
     );
     assert_eq!(Grants::default().listed(), []);

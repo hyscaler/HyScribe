@@ -793,11 +793,12 @@ async fn the_old_uploaders_forms_answer_501() {
     }
 }
 
-/// Bytes that once panicked the image header reader answer as any file that
-/// is not a picture does: the same refusal as `fake.jpg`, nothing written.
+/// Boxes smaller than their own headers, sent as a JPEG's bytes, answer as
+/// PHP does (the golden's cases): a box of 4 bytes first is not an image, a
+/// later one leaves an AVIF file the upload renames and keeps.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
-async fn malformed_boxes_are_not_images() {
+async fn boxes_smaller_than_their_headers_answer_as_php() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     reset().await;
     let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -806,17 +807,13 @@ async fn malformed_boxes_are_not_images() {
     let admin = &logins[0].1;
     let rest = "POST\t/?rest_route=/wp/v2/media";
     let send = |name: &str| format!("{rest}\traw,type=image/jpeg\t{name}\t-");
-    let (status, expected) = sent_case(&site, &send("fake.jpg"), admin).await;
-    assert!(
-        expected.contains("rest_upload_sideload_error"),
-        "{status} {expected}"
-    );
-    for name in ["ftyp-size4.jpg", "avif-short-box.jpg"] {
-        let (got, body) = sent_case(&site, &send(name), admin).await;
-        assert_eq!(got, status, "{name} {body}");
-        assert!(body.contains("rest_upload_sideload_error"), "{name} {body}");
-        assert!(files(uploads.path()).is_empty(), "{name}");
-    }
+    let (status, body) = sent_case(&site, &send("ftyp-size4.jpg"), admin).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(body.contains("rest_upload_sideload_error"), "{body}");
+    assert!(files(uploads.path()).is_empty());
+    let (status, body) = sent_case(&site, &send("avif-short-box.jpg"), admin).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body.contains("avif-short-box.avif"), "{body}");
     emptied(uploads.path());
     reset().await;
 }

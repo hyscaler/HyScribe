@@ -29,15 +29,22 @@ pub const MAX_QUERY_CONDITIONS: usize = 256;
 pub const MAX_REQUEST_CONDITIONS: usize = 1024;
 
 /// The clauses a `meta_query` or a `tax_query` holds: each array in it, at
-/// any depth, a clause or a group of them. Counted without recursion, so a
+/// any depth, that is a clause or a group of them, not a plain list of
+/// values such as a clause's `terms`. Counted without recursion, so a
 /// deeply nested value costs no stack.
 pub fn clause_count(query: &Value) -> usize {
     let mut count = 0;
     let mut pending = vec![query];
     while let Some(value) = pending.pop() {
         if let Value::Array(entries) = value {
+            let nested = entries
+                .iter()
+                .any(|(_, entry)| matches!(entry, Value::Array(_)));
+            let list = entries
+                .iter()
+                .all(|(key, _)| matches!(key, hyscribe_phpser::Key::Int(_)));
             pending.extend(entries.iter().map(|(_, entry)| entry));
-            count += usize::from(!std::ptr::eq(value, query));
+            count += usize::from(!std::ptr::eq(value, query) && (nested || !list));
         }
     }
     count

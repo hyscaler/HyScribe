@@ -359,5 +359,6 @@ fn a_query_s_clauses_are_counted_at_any_depth() {
         5
     );
     let deep = format!("{}1{}", "[".repeat(100), "]".repeat(100));
-    assert_eq!(count(&deep), 99);
+    assert_eq!(count(&deep), 98);
+    assert_eq!(count(r#"[{"taxonomy":"a","terms":[1,2]}]"#), 1);
 }

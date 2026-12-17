@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: Page views at once with an extension active no longer hang
+
+- A page view that loads the active extensions holds their lock while its `init` reads the database; views that arrived meanwhile waited for that lock on the runtime's worker threads, and once they held every worker, the database read they were waiting behind could never finish, so the site stopped answering. A page view now waits for the extensions off the worker threads, as their callbacks already do
+- A test serves rounds of three page views at once with the test extension active on a runtime of one worker, and fails the test run when they hang
+
 ## 2026-12-17: The users sitemap, where author archives are on
 
 - With `AUTHOR_ARCHIVES=on` the sitemap index lists the users sitemap and `/wp-sitemap-users-1.xml` answers, with the authors of published posts in PHP's order; with it off, the default, the sitemap stays out, as its addresses give away login names

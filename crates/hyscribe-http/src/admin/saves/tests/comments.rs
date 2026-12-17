@@ -382,7 +382,7 @@ async fn a_reply_of_a_refused_type_is_refused() {
         "REACTION",
         "a+b",
         "n%C3%B6te",
-        "x%0A",
+        "x%0Ay",
         "+",
         "",
     ] {

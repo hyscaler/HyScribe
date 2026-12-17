@@ -261,6 +261,10 @@ Built natively rather than for `wasm32`, the SDK's functions answer from the tes
 - Checked against PHP through the plugin the test extension stands in for, whose `body_class` takes the default install's widgets with Twenty Twenty-One active, as the test theme registers its sidebar, and the sidebars registered (`reference/content-reads/golden.sh sidebar`)
 - Not yet: off a page (in a REST route or `template_redirect`), and the hooks with array arguments (`dynamic_sidebar_params`, `dynamic_sidebar`, `widget_display_callback`)
 
+### Registration caps
+
+- **Registration caps.** An extension registers in `init` at most 16384 hooks (the sanitize filter of a setting counts as one), 1024 shortcodes, 1024 meta keys, 1024 mapped capabilities, 1024 settings, 256 settings sections, 4096 settings fields and 256 admin pages, and an admin page's titles, slug and icon are at most 1024 bytes each. A section, a field or a capability added again takes its place and counts once. The call past a cap answers invalid ("an extension registers at most N ...") and the first refusal of each extension is logged once; what was registered stays and runs. The hook cap is well above what the largest plugins add (WooCommerce adds about 2,700), so a plugin that keeps within it is never cut, and what every request walks stays bounded
+
 ### REST routes (SDK 0.5)
 
 - An extension registers its routes in `init` with `rest::route`, in a namespace its manifest's `[rest] namespaces` grants and that is not core's (`wp/v2`, `oembed/1.0`, `batch/v1` and the others), the route a regex of the syntax WordPress's routes use, at most 256 routes an extension. The REST API serves them at `/wp-json/<namespace>/<route>` and `?rest_route=` as WordPress serves a plugin's `register_rest_route()`, after core's routes, which an extension's never take a path from; its namespace has an index (`/wp-json/<namespace>`), and `OPTIONS` describes its routes

@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: An extension's registrations are capped
+
+- An extension registers at most 16384 hooks, 1024 shortcodes, meta keys, mapped capabilities and settings, 256 settings sections and admin pages and 4096 settings fields, and an admin page's titles, slug and icon at most 1024 bytes each; the call past a cap is refused and logged once, so an `init` loop can no longer fill the lists every request walks
+- An extension at the hook cap still runs every hook it holds; a test extension that tries more hooks than the cap checks it
+
 ## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
 
 - An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names

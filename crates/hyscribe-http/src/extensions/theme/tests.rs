@@ -1758,7 +1758,7 @@ async fn styles_are_served_as_far_as_ported() {
         };
         assert_eq!(theme.register_asset("x", &script), Err(UNSERVED.into()));
         let needs = Asset {
-            deps: vec!["a".into()],
+            deps: vec!["nobody".into()],
             ..style("d")
         };
         theme.register_asset("x", &needs).unwrap();
@@ -1779,7 +1779,7 @@ async fn styles_are_served_as_far_as_ported() {
         );
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
-        // One that needs another is not served yet.
+        // One that needs what no extension registered is not served.
         assert_eq!(theme.enqueue(AssetKind::Style, "d"), Err(UNSERVED.into()));
         let Ok(Value::String(printed)) = theme.answer(&head) else {
             panic!("no head");

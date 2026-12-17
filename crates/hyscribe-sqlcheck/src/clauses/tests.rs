@@ -362,3 +362,32 @@ fn a_query_s_clauses_are_counted_at_any_depth() {
     assert_eq!(count(&deep), 98);
     assert_eq!(count(r#"[{"taxonomy":"a","terms":[1,2]}]"#), 1);
 }
+
+#[test]
+fn orders_of_two_owners_follow_each_other_and_an_owner_s_own_is_replaced() {
+    let mut spec = Spec::default();
+    let by = |name: &'static str, up| vec![(Column::Post(name), up)];
+    spec.order(0, by("post_title", true)).unwrap();
+    spec.order(1, by("menu_order", false)).unwrap();
+    let order = |spec: &Spec| spec.clone().clauses().unwrap().order().unwrap().to_vec();
+    assert_eq!(
+        order(&spec),
+        [
+            (Ref::Post("post_title"), true),
+            (Ref::Post("menu_order"), false)
+        ]
+    );
+    // The first owner sets its own again: it replaces its own, after the other's.
+    spec.order(0, by("post_date", false)).unwrap();
+    assert_eq!(
+        order(&spec),
+        [
+            (Ref::Post("menu_order"), false),
+            (Ref::Post("post_date"), false)
+        ]
+    );
+    // Together the orders sort by at most 16 columns.
+    let many: Vec<_> = (0..MAX_SORTS).map(|_| (Column::Post("ID"), true)).collect();
+    assert!(spec.order(2, many).is_err());
+    assert_eq!(order(&spec).len(), 2);
+}

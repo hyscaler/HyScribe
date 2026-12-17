@@ -37,3 +37,4 @@ vars	/?paged=abc
 vars	/?cat=abc
 vars	/?paged=-3&year=-2024
 vars	/?w=7
+vars	/?m=20241340

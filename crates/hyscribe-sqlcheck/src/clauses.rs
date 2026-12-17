@@ -307,7 +307,8 @@ pub struct Condition {
 pub struct Spec {
     joins: Vec<(usize, Join, CheckedStatement)>,
     conditions: Vec<(usize, Condition)>,
-    order: Option<(usize, Vec<(Column, bool)>)>,
+    /// The columns sorted by, each with its owner.
+    order: Vec<(usize, Column, bool)>,
 }
 
 impl Spec {
@@ -351,8 +352,10 @@ impl Spec {
         Ok(())
     }
 
-    /// Replaces the order with `owner`'s: columns, each ascending when its
-    /// flag is set.
+    /// Sets `owner`'s order, columns each ascending when its flag is set:
+    /// it replaces the owner's earlier one and follows the other owners',
+    /// as each `posts_orderby` callback in turn prepends or appends to the
+    /// text before it.
     pub fn order(&mut self, owner: usize, order: Vec<(Column, bool)>) -> Result<(), Refused> {
         if order.is_empty() || order.len() > MAX_SORTS {
             return invalid("an order sorts by 1 to 16 columns");
@@ -360,7 +363,14 @@ impl Spec {
         for (column, _) in &order {
             self.early(owner, column)?;
         }
-        self.order = Some((owner, order));
+        let others = self.order.iter().filter(|(by, ..)| *by != owner).count();
+        if others + order.len() > MAX_SORTS {
+            return invalid("an order sorts by 1 to 16 columns");
+        }
+        self.order.retain(|(by, ..)| *by != owner);
+        let order = order.into_iter();
+        self.order
+            .extend(order.map(|(column, ascending)| (owner, column, ascending)));
         Ok(())
     }
 
@@ -393,7 +403,7 @@ impl Spec {
 
     /// Whether nothing was added.
     pub fn is_empty(&self) -> bool {
-        self.joins.is_empty() && self.conditions.is_empty() && self.order.is_none()
+        self.joins.is_empty() && self.conditions.is_empty() && self.order.is_empty()
     }
 
     /// The clauses the main query runs with; a column naming no join of
@@ -406,20 +416,12 @@ impl Spec {
             Ok((column, condition.compare, condition.operand.clone()))
         });
         let conditions = conditions.collect::<Result<_, _>>()?;
-        let order = match &self.order {
-            Some((owner, order)) => {
-                let known = order.iter().map(|(column, ascending)| {
-                    self.known(*owner, column)
-                        .map(|column| (column, *ascending))
-                });
-                Some(
-                    known
-                        .collect::<Result<_, _>>()
-                        .map_err(|why| (*owner, why))?,
-                )
-            }
-            None => None,
-        };
+        let known = self.order.iter().map(|(owner, column, ascending)| {
+            let column = self.known(*owner, column).map_err(|why| (*owner, why))?;
+            Ok((column, *ascending))
+        });
+        let order = known.collect::<Result<Vec<_>, _>>()?;
+        let order = (!order.is_empty()).then_some(order);
         let joins = self.joins.into_iter();
         Ok(Clauses {
             joins: joins

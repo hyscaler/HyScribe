@@ -2488,7 +2488,7 @@ async fn the_extension_s_main_query_changes_are_php_s() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 37);
+    assert_eq!(seen, 38);
     // A var `WP_Query` reads that the site does not serve is refused.
     let mut write = writer.begin().await.unwrap();
     let probe = Value::String(b"probe".to_vec());

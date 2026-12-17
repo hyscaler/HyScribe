@@ -434,11 +434,13 @@ async fn database_errors_show_no_details() {
     let reply = trackback::respond(&site, 1, StatusCode::OK, &Value::Array(Vec::new())).await;
     assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let uri = Uri::from_static("/wp-trackback.php");
-    assert!(
-        trackback::outcome(&site, &uri, &HashMap::new())
-            .await
-            .is_err()
-    );
+    let asked = Asked {
+        uri: (&uri, &uri),
+        query: &HashMap::new(),
+        viewer: None,
+    };
+    let headers = HeaderMap::new();
+    assert!(trackback::outcome(&site, &asked, &headers).await.is_err());
     // With author archives on, the author archive's own queries fail first.
     let site = Arc::new(Arc::into_inner(site).unwrap().with_author_archives(true));
     for uri in ["/?author=1", "/?author_name=admin"] {

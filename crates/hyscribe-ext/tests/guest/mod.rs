@@ -342,7 +342,7 @@ pub fn grants() -> Grants {
         script_cookies: names("ext_c_*"),
         read_headers: names("Nonce Cart-Token"),
         send_headers: names(
-            "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
+            "Cache-Control Cart-Token Nonce Vary X-Ext-Count X-Ext-Given X-Ext-Page X-Ext-Sent X-Ext-Visit X-Robots-Tag",
         ),
         read_options: names("users_can_register"),
         profiles: true,

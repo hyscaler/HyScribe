@@ -1804,3 +1804,17 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
         .await
         .unwrap();
 }
+
+/// A request header sent twice is listed once, its values joined as PHP's
+/// server interface joins them.
+#[test]
+fn a_header_sent_twice_is_listed_once() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [("nonce", "a"), ("cart-token", "t"), ("nonce", "b")] {
+        headers.append(name, HeaderValue::from_static(value));
+    }
+    let mut sent = sent_headers(&headers);
+    sent.sort();
+    let nonce = ("nonce".to_string(), b"a, b".to_vec());
+    assert_eq!(sent, [("cart-token".to_string(), b"t".to_vec()), nonce]);
+}

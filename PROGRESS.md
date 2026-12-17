@@ -39,7 +39,7 @@ Last updated: 2026-12-17
 
 **Trusted proxies on managed platforms (2026-12-14, ADR 0031).** `TRUSTED_PROXIES=private` believes `X-Forwarded-For` from every loopback and private peer (link-local excluded) for a proxy with no fixed address, with a warning in the start log and `config check`; the address is still the believed peer's last entry, and a public peer is always its own address.
 
-**Cookies and headers of extensions (2026-12-17).** An extension sets and clears cookies, reads request headers in its REST routes and sends response headers, each by a name its manifest lists, with `wp_headers`, `send_headers`, `nocache_headers()` and the REST API's CORS name filters, against PHP over 42 requests. An answer made for one visitor is never kept by the page cache or told to a shared one, tested with two visitors on every route.
+**Cookies and headers of extensions (2026-12-17).** An extension sets and clears cookies, reads request headers in its REST routes and sends response headers, each by a name its manifest lists, with `wp_headers`, `send_headers`, `nocache_headers()` and the REST API's CORS name filters, against PHP over 67 requests. An answer made for one visitor is never kept by the page cache or told to a shared one, tested with two visitors on every route.
 
 **Known limits.** plugins that need their own arbitrary SQL beyond those grants, signed macOS archives and an external security audit.
 

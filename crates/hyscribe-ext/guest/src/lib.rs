@@ -1396,8 +1396,8 @@ fn by(name: &str, value: &Value) -> Result<Option<String>, String> {
     adds.then(|| urls::plugin_basename().map_err(why)).transpose()
 }
 
-/// `wp_headers` while `ext_hooks` is `headers`: robots and the page's kind
-/// added, and a header the manifest does not name.
+/// `wp_headers` while `ext_hooks` is `headers`: robots, the page's kind and
+/// the names core gives added, and a header the manifest does not name.
 fn wp_headers(args: Vec<Value>) -> Answer {
     let value = args.into_iter().next().unwrap_or(Value::Null);
     if let Some(mine) = by("X-Ext-Page", &value)? {
@@ -1417,8 +1417,11 @@ fn wp_headers(args: Vec<Value>) -> Answer {
         return Ok(value);
     }
     let page = if context::is_singular(&[]).map_err(why)? { "singular" } else { "list" };
+    let core = |name: &&str| matches!(&value, Value::Json(json) if json.contains(&json::string(name)));
+    let given = ["Cache-Control", "Content-Type", "ETag", "Expires", "Last-Modified"].into_iter().filter(core);
+    let given = given.collect::<Vec<_>>().join(" ");
     let more = format!(
-        "\"X-Robots-Tag\":\"noindex, nofollow\",\"X-Ext-Count\":7,\"X-Frame-Options\":\"ALLOWALL\",\"X-Ext-Page\":\"{page}\""
+        "\"X-Ext-Given\":\"{given}\",\"X-Robots-Tag\":\"noindex, nofollow\",\"X-Ext-Count\":7,\"X-Frame-Options\":\"ALLOWALL\",\"X-Ext-Page\":\"{page}\""
     );
     with_members(value, &more)
 }

@@ -2292,6 +2292,11 @@ add_filter(
 	'wp_headers',
 	function ( $headers ) {
 		if ( 'headers' === get_option( 'ext_hooks' ) ) {
+			// The names core gives, but `X-Pingback`, which HyScribe never sends.
+			$given = array( 'Cache-Control', 'Content-Type', 'ETag', 'Expires', 'Last-Modified' );
+			$given = array_filter( $given, fn( $name ) => isset( $headers[ $name ] ) );
+
+			$headers['X-Ext-Given']  = implode( ' ', $given );
 			$headers['X-Robots-Tag'] = 'noindex, nofollow';
 			$headers['X-Ext-Count']  = 7;
 			$headers['X-Ext-Page']   = is_singular() ? 'singular' : 'list';

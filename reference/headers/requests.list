@@ -25,6 +25,31 @@ nocache	GET	/?feed=rss2	If-None-Match: "81601312338381e8273cf19aa0af5168"
 cookies	GET	/?feed=rss2	If-Modified-Since: Thu, 01 Jan 2037 00:00:00 GMT
 cookies	GET	/?feed=rss2	If-None-Match: "other"
 cookies	GET	/	If-None-Match: "81601312338381e8273cf19aa0af5168"
+headers	GET	/?error=403	
+headers	GET	/?error=500	
+headers	GET	/?error=502	
+headers	GET	/?error=503	
+headers	GET	/?error=404	
+headers	GET	/?p=1&error=403	
+headers	GET	/?p=999999&error=403	
+headers	GET	/?p=7501&error=403	
+headers	GET	/?feed=rss2&error=403	
+headers	GET	/wp-trackback.php?p=1	
+headers	GET	/wp-trackback.php?p=1&tb_id=1&error=403	
+headers	GET	/wp-trackback.php?p=999999	
+headers	GET	/wp-trackback.php?p=7501	
+cookies	GET	/?error=403	
+nocache	GET	/?error=403	
+headers	HEAD	/?error=403	
+headers	POST	/wp-trackback.php?p=1	
+cookies	GET	/wp-trackback.php?p=1	
+cookies	GET	/wp-trackback.php?p=1&error=403	
+headers	GET	/?cat=999999&random=1	
+headers	GET	/?cat=999999&random=1&error=403	
+headers	GET	/?cat=1&random=1	
+headers	GET	/?cat=1&random=1&error=403	
+headers	GET	/?feed=rss2&error=404	
+headers	GET	/?error=410	
 visit	GET	/	
 visit	GET	/	Cookie: ext_pref=ann
 visit	GET	/	Cookie: ext_pref=bob

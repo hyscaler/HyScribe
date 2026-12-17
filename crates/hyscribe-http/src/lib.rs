@@ -1447,6 +1447,8 @@ enum Outcome {
     Trackback(i64, StatusCode),
     /// What an extension answered on `template_redirect`.
     Answered(Response),
+    /// The status `error` asked for, with no body.
+    Refused(StatusCode),
 }
 
 /// One page to render: the status, the document title, and the request
@@ -1642,24 +1644,21 @@ async fn page(
         .running
         .as_ref()
         .is_some_and(|r| r.request.attached("parse_request"));
-    // `WP::send_headers()` sends the status `error` asks for; these end the
-    // request before any redirect.
     let viewer = viewer::current(&site, &headers, post).await;
     // The front end lists no users to anyone, but a user reads their own meta.
     if let (Some(running), Some(viewer)) = (&site.running, &viewer) {
         running.viewer.log_in(viewer.seen.user, false);
         running.viewer.session(&viewer.token);
     }
-    let status = error_status(&query);
-    if let Some(status) = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503)) {
-        let response = (status, [(header::CONTENT_TYPE, "text/html; charset=UTF-8")]);
-        return uncached(response.into_response(), viewer.is_some());
-    }
     let file = trackback::is_file(uri.path());
     let routed = if file {
-        trackback::outcome(&site, &uri, &query)
-            .await
-            .map(|outcome| (outcome, Vec::new(), false))
+        let asked = Asked {
+            uri: (&uri, &original),
+            query: &query,
+            viewer: viewer.as_ref(),
+        };
+        let routed = trackback::outcome(&site, &asked, &headers).await;
+        routed.map(|(outcome, closed)| (outcome, Vec::new(), closed))
     } else {
         outcome(
             &site,
@@ -1687,6 +1686,10 @@ async fn page(
         // Its own headers stand over `WP::send_headers()`'s, and its status.
         Outcome::Answered(response) => {
             return sending::answered(response);
+        }
+        Outcome::Refused(status) => {
+            let content_type = [(header::CONTENT_TYPE, "text/html; charset=UTF-8")];
+            (status, content_type).into_response()
         }
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {
@@ -1743,7 +1746,7 @@ async fn page(
     };
     // Redirects and failures keep their own.
     let own = response.status().is_redirection() || response.status().is_server_error();
-    if let Some(status) = status.filter(|_| !own) {
+    if let Some(status) = error_status(&query).filter(|_| !own) {
         *response.status_mut() = status;
     }
     for link in links
@@ -1864,39 +1867,33 @@ async fn outcome(
     viewer: Option<&Arc<viewer::Viewer>>,
     read: bool,
 ) -> Result<(Outcome, Vec<String>, bool), DbError> {
-    // `WP::handle_random()`, which runs before the main query.
+    // A redirect to random content goes out after `WP::send_headers()`,
+    // whose hooks read the main query.
     let random = random::request(site, original, query, read).await?;
-    let moved = random.is_some();
-    let outcome = match random {
+    let (found, random) = match random {
+        Some(Outcome::Answered(redirect)) => (None, Some(redirect)),
+        found => (found, None),
+    };
+    let outcome = match found {
         Some(outcome) => outcome,
         None => route(site, uri.path(), uri.query(), query, viewer).await?,
-    };
-    // `template_redirect`, the extensions' callbacks before 10 running
-    // before `redirect_canonical()`, the rest after it.
-    let missing = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
-        _ => false,
-    };
-    let closed = viewer.is_some() || missing || protected(&outcome);
-    let sent = || match closed {
-        true => login::nocache(),
-        false => Vec::new(),
     };
     let asked = Asked {
         uri: (uri, original),
         query,
         viewer,
     };
-    // A random redirect ends the request before either.
-    if !moved {
-        // `WP::send_headers()` ends a feed's 304 between its two hooks.
-        let current = matches!(&outcome, Outcome::Feed(page, feed)
-            if feed.current(page.request.now, headers));
-        headers_sent(site, &outcome, &asked, current);
-        if current {
-            return Ok((outcome, Vec::new(), closed));
-        }
-    }
+    let (outcome, closed) = match begun(site, outcome, &asked, headers) {
+        ControlFlow::Break((ended, closed)) => return Ok((ended, Vec::new(), closed)),
+        ControlFlow::Continue(begun) => begun,
+    };
+    let outcome = random.map_or(outcome, Outcome::Answered);
+    let sent = || match closed {
+        true => login::nocache(),
+        false => Vec::new(),
+    };
+    // `template_redirect`, the extensions' callbacks before 10 running
+    // before `redirect_canonical()`, the rest after it.
     let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
@@ -1940,6 +1937,34 @@ async fn outcome(
         _ => true,
     };
     Ok((outcome, if sent { links } else { Vec::new() }, closed))
+}
+
+/// `WP::send_headers()` over what the main query found: the extensions'
+/// hooks, and whether the answer carries `nocache_headers()`. It ends the
+/// request for a feed the client has, a 304, and for an `error` of 403,
+/// 500, 502 or 503.
+fn begun(
+    site: &Arc<Site>,
+    outcome: Outcome,
+    asked: &Asked<'_>,
+    headers: &HeaderMap,
+) -> ControlFlow<(Outcome, bool), (Outcome, bool)> {
+    let missing = match &outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        _ => false,
+    };
+    let status = error_status(asked.query);
+    let missing = missing || status == Some(StatusCode::NOT_FOUND);
+    let closed = asked.viewer.is_some() || missing || protected(&outcome);
+    let refused = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503));
+    let current = matches!(&outcome, Outcome::Feed(page, feed)
+        if feed.current(page.request.now, headers));
+    headers_sent(site, &outcome, asked, refused.is_some() || current);
+    match refused {
+        Some(status) => ControlFlow::Break((Outcome::Refused(status), closed)),
+        None if current => ControlFlow::Break((outcome, closed)),
+        None => ControlFlow::Continue((outcome, closed)),
+    }
 }
 
 /// Whether `outcome` is a single post behind a password.
@@ -2003,7 +2028,8 @@ fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>, ends: bo
     let text = |value: String| Value::String(value.into_bytes());
     let charset = site.option("blog_charset");
     let mut core: Vec<(&str, Value)> = Vec::new();
-    if asked.viewer.is_some() || asks_404(asked.query) || protected(outcome) {
+    let missing = error_status(asked.query) == Some(StatusCode::NOT_FOUND);
+    if asked.viewer.is_some() || missing || protected(outcome) {
         for ((_, value), name) in login::nocache()
             .into_iter()
             .zip(["Expires", "Cache-Control"])
@@ -2012,18 +2038,22 @@ fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>, ends: bo
         }
         core.push(("Last-Modified", Value::Bool(false)));
     }
+    let error = asked.query.get("error");
+    let plain = error.is_none_or(|error| is_empty_string(error.as_bytes()));
     match outcome {
-        Outcome::Feed(page, feed) => {
+        // `error` leaves a feed's headers out, and any but 404 the type.
+        Outcome::Feed(page, feed) if plain => {
             let headers = feed.headers(&charset, page.request.now);
             for (name, value) in headers {
                 core.retain(|(known, _)| *known != name);
                 core.push((name, text(value)));
             }
         }
-        _ => {
+        _ if plain || missing => {
             let kind = site.option("html_type");
             core.push(("Content-Type", text(format!("{kind}; charset={charset}"))));
         }
+        _ => {}
     }
     over((site, running), outcome, asked, || {
         tokio::task::block_in_place(|| sending::fire(running, core, ends))

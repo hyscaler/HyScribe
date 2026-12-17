@@ -502,4 +502,4 @@ Ports are renamed for trademark reasons (owner, 2026-12-06): a port's `id` is Hy
 - **A bound on the whole answer.** Each extension has its own limits, and together they send at most 12 KiB, as a server in front answers 502 to headers past its buffer
 - **Where they go.** In an activation, a deactivation or a cron job there is no answer, so the calls are `denied`. `[headers] read` answers in REST requests only
 - **Differences from PHP**, all documented in docs/EXTENSIONS.md: `nocache_headers()` on an answer made for one visitor (ADR 0027's amendment of this date), one `Set-Cookie` a name where PHP sends each, and headers `wp_headers` takes away stay
-- Checked against PHP through the plugin the test extension stands in for (`reference/headers/golden.sh`, 42 requests)
+- Checked against PHP through the plugin the test extension stands in for (`reference/headers/golden.sh`, 67 requests)

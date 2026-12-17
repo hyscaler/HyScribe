@@ -1145,7 +1145,8 @@ async fn saves_with_hooked_blocks_are_php_s() {
                 .await
                 .unwrap();
         }
-        let site = site(false, dir.path()).await;
+        hyscribe_db::cache::flush(&saves());
+        let site = saves_site(dir.path()).await;
         let dispatch: Arc<dyn Dispatch> = Arc::new(HookedBlocks);
         let then = move |rest: &Rest, request: &hyscribe_rest::Request| {
             let answer = || hyscribe_rest::answer(rest, request);

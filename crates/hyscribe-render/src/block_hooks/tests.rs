@@ -246,3 +246,21 @@ fn a_template_part_is_wrapped_for_its_children() {
         b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph --><!-- wp:ext/l /-->"
     );
 }
+
+#[test]
+fn a_save_adds_to_what_the_post_ignored() {
+    let dispatch = hooked(vec![("core/post-content", "last_child", "ext/l")]);
+    let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
+    let saved = scoped(&dispatch, || {
+        for_save(
+            b"<!-- wp:paragraph --><p>a</p><!-- /wp:paragraph -->",
+            ("post", Some(br#"["ext\/old"]"#)),
+            &Value::Null,
+            b"theme",
+        )
+    });
+    assert_eq!(
+        encode_ignored(&saved.ignored.unwrap_or(Value::Null)),
+        br#"["ext\/old","ext\/l"]"#
+    );
+}

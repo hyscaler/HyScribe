@@ -195,6 +195,9 @@ pub trait Plugins {
     /// The answer of the extension's callback `callback` of `route` over
     /// `args`, run as `user`; none where it does not answer.
     fn call(&self, route: &PluginRoute, callback: u32, args: &[Value], user: u64) -> Option<Value>;
+    /// The names the filter `hook` answers over `core`'s, which a CORS
+    /// header lists.
+    fn cors(&self, hook: &str, core: &[&str]) -> Vec<String>;
 }
 
 /// A request for the API.
@@ -704,6 +707,17 @@ fn body_params(request: &Request, method: &str) -> (Json, Entries) {
     (json, post)
 }
 
+/// The headers a page of another origin may read of an answer, and those it
+/// may send, before the filters.
+const EXPOSED: [&str; 3] = ["X-WP-Total", "X-WP-TotalPages", "Link"];
+const ALLOWED: [&str; 5] = [
+    "Authorization",
+    "X-WP-Nonce",
+    "Content-Disposition",
+    "Content-MD5",
+    "Content-Type",
+];
+
 /// [`answer`], or with `resumed` the answer once a write is made.
 fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) -> Answer {
     let get = |key| lookup(request.get, key);
@@ -750,13 +764,17 @@ fn run(site: &dyn Site, request: &Request, resumed: Option<(Pending, Outcome)>) 
         (None, None) => (request.method.as_bytes().to_vec(), false),
     };
     let method = String::from_utf8_lossy(&method).into_owned();
+    let named = |hook: &str, core: &[&str]| match site.plugins() {
+        Some(plugins) => plugins.cors(hook, core).join(", "),
+        None => core.join(", "),
+    };
     served.send(
         "Access-Control-Expose-Headers",
-        "X-WP-Total, X-WP-TotalPages, Link",
+        named("rest_exposed_cors_headers", &EXPOSED),
     );
     served.send(
         "Access-Control-Allow-Headers",
-        "Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type",
+        named("rest_allowed_cors_headers", &ALLOWED),
     );
     // `rest_cookie_check_errors()`: without a nonce the request is a
     // visitor's, and a nonce must be the user's.

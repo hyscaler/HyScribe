@@ -29,6 +29,8 @@ pub(crate) struct TestSite {
     pub(crate) now: AtomicU64,
     mods: Mutex<BTreeMap<String, Value>>,
     pub(crate) superglobals: Mutex<Arc<Superglobals>>,
+    /// An action, whose cookies and headers go nowhere.
+    pub(crate) unanswered: AtomicBool,
 }
 
 fn text(s: &str) -> Value {
@@ -638,6 +640,10 @@ impl Site for TestSite {
             return Ok(Value::String(vec![0xff]));
         }
         Ok(text(&format!("{kind} {gmt}")))
+    }
+
+    fn answers(&self) -> bool {
+        !self.unanswered.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {
@@ -2366,6 +2372,7 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
             (b"wp-settings-1".to_vec(), b"x".to_vec()),
         ],
         files: Value::Array(vec![(key("f"), file)]),
+        headers: None,
     });
     let bytes = |text: &str| format!("Ok(Some({:?}))", text.as_bytes());
     let expected = [
@@ -2443,6 +2450,149 @@ fn superglobals_are_the_request_s() -> Result<(), Fault> {
     ];
     assert_eq!(classes, Value::Array(shown.to_vec()));
     assert_eq!(request.reports(), []);
+    Ok(())
+}
+
+/// Cookies and headers go out within the manifest's names and the bounds,
+/// and mark the answer as one visitor's.
+#[test]
+fn cookies_and_headers_are_bounded() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    assert_eq!(request.sending(), Sending::default());
+    *held(&site.superglobals) = Arc::new(Superglobals {
+        headers: Some(vec![
+            ("nonce".into(), b"n1".to_vec()),
+            ("authorization".into(), b"Basic x".to_vec()),
+        ]),
+        ..Superglobals::default()
+    });
+    let invalid = |why: &str| format!("Err(SdkError::Invalid({why:?}))");
+    let denied = |why: &str| format!("Err(SdkError::Denied({why:?}))");
+    let ok = || "Ok(())".to_string();
+    let not_set = |name: &str| {
+        denied(&format!(
+            "cookie {name:?} is not in the manifest's [request] set_cookies"
+        ))
+    };
+    let not_sent = |name: &str| {
+        denied(&format!(
+            "header {name:?} is not in the manifest's [headers] send"
+        ))
+    };
+    let not_read = |name: &str| {
+        denied(&format!(
+            "header {name:?} is not in the manifest's [headers] read"
+        ))
+    };
+    let time = invalid("a time from 0 to the year 9999");
+    let unprintable = invalid("a header is printable ASCII of at most 1024 bytes");
+    let mut steps = vec![
+        ok(),
+        ok(),
+        ok(),
+        not_set("other"),
+        not_set("wordpress_x"),
+        not_set("ext_c_1; path=/"),
+        time.clone(),
+        time,
+        invalid("a cookie is at most 4096 bytes as sent"),
+        ok(),
+        ok(),
+        invalid("an extension sets at most 16 cookies of 8192 bytes"),
+        ok(),
+        not_sent("Set-Cookie"),
+        not_sent("X-Other"),
+        unprintable.clone(),
+        unprintable,
+        ok(),
+        ok(),
+    ];
+    steps.extend((0..29).map(|_| ok()));
+    steps.push(invalid("an extension sends at most 32 headers"));
+    let read = [
+        format!("Ok(Some({:?}))", b"n1"),
+        "Ok(None)".into(),
+        not_read("Authorization"),
+        not_read("X-Other"),
+    ];
+    let expected = format!("[{}] [{}]", steps.join(", "), read.join(", "));
+    assert_eq!(round(&request, "ext_headers"), expected);
+    let sending = request.sending();
+    let cookie = |name: &str, value: &[u8], scripts| Cookie {
+        name: name.into(),
+        value: value.to_vec(),
+        expires: 0,
+        scripts,
+    };
+    let long = [b'x'; 4088];
+    let cookies = [
+        cookie("ext_pref", b"c", false),
+        cookie("ext_c_9", b"", true),
+        cookie("ext_c_1", &long, true),
+        cookie("ext_c_2", &long[..4070], true),
+    ];
+    assert_eq!(sending.cookies, cookies);
+    assert_eq!(sending.headers.len(), 32);
+    let named = Header::Named("x-ext-sent".into(), "a".into());
+    assert_eq!(sending.headers.first(), Some(&named));
+    assert_eq!(sending.headers.get(2), Some(&Header::Nocache));
+    assert!(sending.personal);
+    // An extension's count, not its bytes, over another request.
+    let request = loaded.request(&site);
+    let many = request.filter("ext_headers", text("many"), &[]);
+    let full = invalid("an extension sets at most 16 cookies of 8192 bytes");
+    let all = [vec![ok(); 16], vec![full]].concat();
+    assert_eq!(many, text(&format!("[{}]", all.join(", "))));
+    // Nowhere to send them in an action, and no header read off REST.
+    site.unanswered
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    *held(&site.superglobals) = Arc::default();
+    let request = loaded.request(&site);
+    let unsent = denied("no answer is sent from here");
+    let off = denied("request headers are read in REST requests only");
+    let read = [
+        off.clone(),
+        off,
+        not_read("Authorization"),
+        not_read("X-Other"),
+    ];
+    let expected = format!("[{}] [{}]", vec![unsent; 49].join(", "), read.join(", "));
+    assert_eq!(round(&request, "ext_headers"), expected);
+    assert_eq!(request.sending(), Sending::default());
+    Ok(())
+}
+
+/// Reading a cookie, a request header or the client marks the answer as
+/// one visitor's; the site's own address and `$_GET` do not. A filter's
+/// header goes out for an extension on the filter that may send it.
+#[test]
+fn reads_mark_the_answer_personal() -> Result<(), Fault> {
+    let loaded = load(&["ext"], Limits::default())?;
+    let site = TestSite::new();
+    let request = loaded.request(&site);
+    request.filter("body_class", Value::Array(Vec::new()), &[]);
+    assert!(!request.sending().personal);
+    request.send_filtered("wp_headers", "x-ext-page", "list");
+    request.send_filtered("wp_headers", "X-Other", "1");
+    request.send_filtered("ext_missing", "X-Ext-Page", "1");
+    request.send_filtered("wp_headers", "X-Ext-Page", "a\nb");
+    let sent = Header::Named("x-ext-page".into(), "list".into());
+    let sending = request.sending();
+    assert_eq!((sending.headers, sending.personal), (vec![sent], false));
+    let sends = |grants: &Grants| grants.sends("nonce");
+    assert!(request.granted("wp_headers", &sends));
+    assert!(!request.granted("ext_missing", &sends));
+    assert!(!request.granted("wp_headers", &|grants| grants.reads("x-ext-page")));
+    assert!(request.grants(0).is_some_and(|grants| grants.sends("Vary")));
+    assert!(request.grants(1).is_none());
+    site.set_option("ext_hooks", "visit");
+    request.action("send_headers", &[]);
+    assert!(request.sending().personal);
+    let request = loaded.request(&site);
+    round(&request, "ext_superglobals");
+    assert!(request.sending().personal);
     Ok(())
 }
 

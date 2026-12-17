@@ -71,6 +71,7 @@ mod reads;
 mod redirect;
 mod rest;
 mod rewrite;
+mod sending;
 mod sitemaps;
 mod trackback;
 mod uploads;
@@ -1133,6 +1134,8 @@ async fn current(
                 running.theme.read_from(&site.0);
             }
             let setup = running.clone();
+            let identified = page_cache::identified(&headers);
+            let asked = Arc::clone(&site.0);
             let served = async move {
                 let site = match setup {
                     Some(running) => {
@@ -1146,10 +1149,13 @@ async fn current(
             let response =
                 hyscribe_model::hooks::within(running.as_ref().map(extensions::dispatch), served)
                     .await;
-            if let Some(running) = running {
-                extensions::log(&running.request.reports(), &mut std::io::stderr());
+            match running {
+                Some(running) => {
+                    extensions::log(&running.request.reports(), &mut std::io::stderr());
+                    sending::finished(&asked, &running, identified, response)
+                }
+                None => response,
             }
-            response
         }
         Err(err) => html(database_error(&site, &err)),
     }
@@ -1583,7 +1589,7 @@ async fn page(
         .then(|| front::fire(&site, "parse_request", (i32::MIN, i32::MAX)))
         .flatten();
     if let Some(answered) = parsed.and_then(|answer| front::response(&site, answer, Vec::new())) {
-        return answered;
+        return sending::answered(answered, page_cache::identified(&headers));
     }
     // A PHP file of WordPress's other than `index.php` serves no page to post to.
     let handled = site
@@ -1624,9 +1630,21 @@ async fn page(
             Outcome::Feed(_, feed) => !feed.lists_comments(),
             _ => false,
         };
+    // `WP::handle_404()` and `WP::send_headers()` for a 404 page and a post
+    // behind a password.
+    let uncacheable = match &outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => {
+            let protected = |post: &Post| !post.password.is_empty();
+            let post = page.request.posts.first();
+            page.request.not_found || page.request.singular && post.is_some_and(protected)
+        }
+        _ => false,
+    };
     let mut response = match outcome {
         // Its own headers stand over `WP::send_headers()`'s, and its status.
-        Outcome::Answered(response) => return response,
+        Outcome::Answered(response) => {
+            return sending::answered(response, page_cache::identified(&headers));
+        }
         // The template loader ends a HEAD request before either.
         Outcome::Favicon | Outcome::Trackback(..) if head && !file => {
             [(header::CONTENT_TYPE, "text/html; charset=UTF-8")].into_response()
@@ -1694,7 +1712,7 @@ async fn page(
     if cacheable && !post && !extensions::refuse_cache(&site) {
         response.extensions_mut().insert(page_cache::Cacheable);
     }
-    uncached(response, viewer.is_some())
+    uncached(response, viewer.is_some() || uncacheable)
 }
 
 /// `response` with `nocache_headers()` when a user is logged in, as
@@ -1807,7 +1825,9 @@ async fn outcome(
     read: bool,
 ) -> Result<(Outcome, Vec<String>), DbError> {
     // `WP::handle_random()`, which runs before the main query.
-    let outcome = match random::request(site, original, query, read).await? {
+    let random = random::request(site, original, query, read).await?;
+    let moved = random.is_some();
+    let outcome = match random {
         Some(outcome) => outcome,
         None => route(site, uri.path(), uri.query(), query, viewer).await?,
     };
@@ -1819,6 +1839,10 @@ async fn outcome(
         query,
         viewer,
     };
+    // A random redirect ends the request before either.
+    if !moved {
+        headers_sent(site, &outcome, &asked);
+    }
     let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
         ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
         ControlFlow::Continue(outcome) => outcome,
@@ -1872,6 +1896,74 @@ struct Asked<'a> {
     viewer: Option<&'a Arc<viewer::Viewer>>,
 }
 
+/// Runs `run` with the extensions' `context` calls answered over the main
+/// query `outcome` found.
+fn over<T>(
+    (site, running): (&Arc<Site>, &extensions::Running),
+    outcome: &Outcome,
+    asked: &Asked<'_>,
+    run: impl FnOnce() -> T,
+) -> T {
+    let found = match outcome {
+        Outcome::Page(page) => Some((false, page)),
+        Outcome::Feed(page, _) => Some((true, page)),
+        _ => None,
+    };
+    if let Some((feed, page)) = found {
+        let (routed, original) = asked.uri;
+        let request = Request {
+            feed,
+            embed: embeds(asked.query, routed, page.request.singular),
+            ..as_requested(&page.request, original, routed)
+        };
+        let viewer = asked.viewer.cloned();
+        running.theme.begin_request((site, &request), viewer);
+    }
+    let answer = run();
+    running.theme.end_request();
+    answer
+}
+
+/// `WP::send_headers()` for the extensions: the `wp_headers` filter over
+/// the headers of `outcome` WordPress sends there, but the `X-Pingback`
+/// HyScribe has no server for, then the `send_headers` action.
+fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>) {
+    let attached = |r: &&extensions::Running| {
+        r.request.attached("wp_headers") || r.request.attached("send_headers")
+    };
+    let Some(running) = site.running.as_ref().filter(attached) else {
+        return;
+    };
+    let text = |value: String| Value::String(value.into_bytes());
+    let charset = site.option("blog_charset");
+    let mut core: Vec<(&str, Value)> = Vec::new();
+    if asked.viewer.is_some() || asks_404(asked.query) {
+        for ((_, value), name) in login::nocache()
+            .into_iter()
+            .zip(["Expires", "Cache-Control"])
+        {
+            core.push((name, text(value)));
+        }
+        core.push(("Last-Modified", Value::Bool(false)));
+    }
+    match outcome {
+        Outcome::Feed(page, feed) => {
+            let headers = feed.headers(&charset, page.request.now);
+            for (name, value) in headers {
+                core.retain(|(known, _)| *known != name);
+                core.push((name, text(value)));
+            }
+        }
+        _ => {
+            let kind = site.option("html_type");
+            core.push(("Content-Type", text(format!("{kind}; charset={charset}"))));
+        }
+    }
+    over((site, running), outcome, asked, || {
+        tokio::task::block_in_place(|| sending::fire(running, core))
+    });
+}
+
 /// `template_redirect`'s extension callbacks of `priorities`, their
 /// `context` calls answered over the main query `outcome` found: an answer
 /// that ends the request, or `outcome`, the 404 page for `set-404`.
@@ -1885,26 +1977,15 @@ fn redirected(
     let Some(running) = attached.filter(|r| r.request.attached("template_redirect")) else {
         return ControlFlow::Continue(outcome);
     };
-    let (feed, page) = match &outcome {
-        Outcome::Page(page) => (false, Some(page)),
-        Outcome::Feed(page, _) => (true, Some(page)),
-        _ => (false, None),
-    };
     // `WP::handle_404()` sent `nocache_headers()` before the hook fires.
-    let missing = page.is_some_and(|page| page.request.not_found);
+    let missing = match &outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        _ => false,
+    };
     let sent = if missing { login::nocache() } else { sent };
-    if let Some(page) = page {
-        let (routed, original) = asked.uri;
-        let request = Request {
-            feed,
-            embed: embeds(asked.query, routed, page.request.singular),
-            ..as_requested(&page.request, original, routed)
-        };
-        let viewer = asked.viewer.cloned();
-        running.theme.begin_request((site, &request), viewer);
-    }
-    let answer = front::fire(site, "template_redirect", priorities);
-    running.theme.end_request();
+    let answer = over((site, running), &outcome, asked, || {
+        front::fire(site, "template_redirect", priorities)
+    });
     let Some(answer) = answer else {
         return ControlFlow::Continue(outcome);
     };

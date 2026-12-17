@@ -395,7 +395,19 @@ pub(crate) fn globals(
         request: Value::Array(request),
         cookies: crate::login::cookies(cookies.map(HeaderValue::as_bytes)),
         files,
+        headers: None,
     }
+}
+
+/// A request's headers by name, one sent more than once joined by commas,
+/// as PHP's server interface gives them.
+pub(crate) fn sent_headers(headers: &HeaderMap) -> Vec<(String, Vec<u8>)> {
+    let joined = headers.keys().map(|name| {
+        let values = headers.get_all(name).iter().map(HeaderValue::as_bytes);
+        let values: Vec<&[u8]> = values.collect();
+        (name.to_string(), values.join(&b", "[..]))
+    });
+    joined.collect()
 }
 
 /// `host` without its port, as `$_SERVER['SERVER_NAME']` names the site.
@@ -1379,6 +1391,10 @@ impl hyscribe_ext::Site for Live {
             return Err(UNSERVED.into());
         }
         dates::answer(call, self.timezone()?, crate::now())
+    }
+
+    fn answers(&self) -> bool {
+        self.6.is_none()
     }
 
     fn superglobals(&self) -> Arc<Superglobals> {

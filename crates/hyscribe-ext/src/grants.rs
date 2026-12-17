@@ -12,7 +12,7 @@ use crate::Tables;
 
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
 /// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]` and SDK
-/// 0.6's `[request]` and `[users]` and SDK 0.7's `[database]`, once the
+/// 0.8's `[headers]` and 0.6's `[request]` and `[users]` and SDK 0.7's `[database]`, once the
 /// administrator approved them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
@@ -78,6 +78,18 @@ pub struct Grants {
     /// `[request] cookies`: the cookies it reads, a name or a prefix ending
     /// in `*`, never WordPress's own (SDK 0.8).
     pub cookies: BTreeSet<String>,
+    /// `[request] set_cookies`: the cookies it sets and clears, named the
+    /// same way (SDK 0.8).
+    pub set_cookies: BTreeSet<String>,
+    /// `[request] script_cookies`: those of them a page's scripts may read;
+    /// every other is sent `HttpOnly`.
+    pub script_cookies: BTreeSet<String>,
+    /// `[headers] read`: the request headers it reads in REST requests,
+    /// never a credential, a cookie or the client's address (SDK 0.8).
+    pub read_headers: BTreeSet<String>,
+    /// `[headers] send`: the response headers it sends, never a cookie, a
+    /// security policy or one that frames the answer (SDK 0.8).
+    pub send_headers: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.
     pub plugin_file: Option<String>,
@@ -117,14 +129,99 @@ const OPEN_OPTIONS: [&str; 24] = [
     "stylesheet",
 ];
 
-/// The beginnings of WordPress's own cookies: the login cookies, the
-/// settings, a post's password and a commenter's details.
-const CORE_COOKIES: [&str; 5] = [
+/// The beginnings of WordPress's own cookies and HyScribe's: the login
+/// cookies, the settings, the passwords' and a commenter's details.
+const CORE_COOKIES: [&str; 8] = [
     "wordpress",
     "wp-settings",
     "wp-postpass",
+    "wp-resetpass",
+    "wp-saving-post",
     "wp_lang",
     "comment_author",
+    "hyscribe",
+];
+
+/// Request headers no extension reads: credentials, cookies and who the
+/// client is, by a part of the name, then by the whole name.
+const HIDDEN_PARTS: [&str; 8] = [
+    "authorization",
+    "cookie",
+    "forwarded",
+    "client-ip",
+    "connecting-ip",
+    "real-ip",
+    "proxy-",
+    "remote-",
+];
+const HIDDEN: [&str; 5] = ["host", "referer", "user-agent", "via", "x-wp-nonce"];
+
+/// Response headers no extension sends by name: those that frame, encode or
+/// type the answer, move it, set a cookie or a security policy, or that only
+/// a server or CDN in front reads; by the name's beginning, then whole.
+const KEPT_PREFIXES: [&str; 15] = [
+    "access-control-",
+    "cf-",
+    "content-security-policy",
+    "cross-origin-",
+    "proxy-",
+    "public-key-pins",
+    "sec-",
+    "set-cookie",
+    "surrogate-",
+    "x-accel-",
+    "x-content-security-policy",
+    "x-forwarded-",
+    "x-litespeed-",
+    "x-sendfile",
+    "x-webkit-csp",
+];
+const KEPT: [&str; 45] = [
+    "age",
+    "alt-svc",
+    "authentication-info",
+    "clear-site-data",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-location",
+    "content-range",
+    "content-type",
+    "date",
+    "document-policy",
+    "expect-ct",
+    "feature-policy",
+    "host",
+    "integrity-policy",
+    "keep-alive",
+    "link",
+    "location",
+    "nel",
+    "no-vary-search",
+    "origin-agent-cluster",
+    "permissions-policy",
+    "referrer-policy",
+    "refresh",
+    "report-to",
+    "reporting-endpoints",
+    "server",
+    "service-worker-allowed",
+    "sourcemap",
+    "speculation-rules",
+    "status",
+    "strict-transport-security",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "use-as-dictionary",
+    "www-authenticate",
+    "x-content-type-options",
+    "x-frame-options",
+    "x-permitted-cross-domain-policies",
+    "x-sourcemap",
+    "x-wp-nonce",
+    "x-xss-protection",
 ];
 
 /// WordPress's own roles, which no extension removes or adds anew.
@@ -348,6 +445,22 @@ impl Grants {
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
             (
+                "Cookies it sets",
+                self.set_cookies.iter().cloned().collect(),
+            ),
+            (
+                "Cookies it lets scripts read",
+                self.script_cookies.iter().cloned().collect(),
+            ),
+            (
+                "Request headers it reads",
+                self.read_headers.iter().cloned().collect(),
+            ),
+            (
+                "Response headers it sends",
+                self.send_headers.iter().cloned().collect(),
+            ),
+            (
                 "Reads of users",
                 profiles.into_iter().chain(logins).collect(),
             ),
@@ -400,6 +513,7 @@ impl Grants {
                 "{cookie} is WordPress's own cookie: no extension reads it"
             ));
         }
+        self.check_headers()?;
         if self.transients.contains("*") || self.site_transients.contains("*") {
             return Err("a transient grant names its transients or their prefix".into());
         }
@@ -450,6 +564,45 @@ impl Grants {
             return Err("[database] reads users: it needs [users] profiles".into());
         }
         self.database.check()
+    }
+
+    /// The cookies it sets and the headers it names: none of WordPress's or
+    /// HyScribe's own, and none [`hidden`] or [`kept`] keeps from extensions.
+    fn check_headers(&self) -> Result<(), String> {
+        let mut set = self.set_cookies.iter().chain(&self.script_cookies);
+        if let Some(cookie) = set.clone().find(|name| core_cookie(name)) {
+            return Err(format!(
+                "{cookie} is WordPress's or HyScribe's own cookie: no extension sets it"
+            ));
+        }
+        let spelled = |name: &str| cookie_name(name.strip_suffix('*').unwrap_or(name));
+        if let Some(cookie) = set.find(|name| !spelled(name)) {
+            return Err(format!(
+                "cookie {cookie:?} is not letters, digits, _ and -, or their beginning and *"
+            ));
+        }
+        let script = self.script_cookies.iter();
+        if let Some(cookie) = script.into_iter().find(|name| !self.sets(name)) {
+            return Err(format!(
+                "{cookie} is under [request] script_cookies: name it under set_cookies too"
+            ));
+        }
+        let named = self.read_headers.iter().chain(&self.send_headers);
+        if let Some(header) = named.into_iter().find(|name| !header_name(name)) {
+            return Err(format!("header {header:?} is not letters, digits and -"));
+        }
+        if let Some(header) = self.read_headers.iter().find(|name| hidden(name)) {
+            return Err(format!("{header} is a request header no extension reads"));
+        }
+        if let Some(header) = self.send_headers.iter().find(|name| kept(name)) {
+            return Err(format!("{header} is a response header no extension sends"));
+        }
+        Ok(())
+    }
+
+    /// Whether `[request] set_cookies` covers the cookie or prefix `name`.
+    fn sets(&self, name: &str) -> bool {
+        self.set_cookies.contains(name) || named(&self.set_cookies, name)
     }
 
     /// What the row scoped tables show of the options, meta and users
@@ -647,6 +800,32 @@ impl Grants {
         })
     }
 
+    /// Setting the cookie `name`, and whether scripts may read it.
+    pub(crate) fn set_cookie(&self, name: &str) -> Result<bool, String> {
+        allow(
+            cookie_name(name) && !core_cookie(name) && named(&self.set_cookies, name),
+            || format!("cookie {name:?} is not in the manifest's [request] set_cookies"),
+        )?;
+        Ok(named(&self.script_cookies, name))
+    }
+
+    /// The request header `name`, its case ignored.
+    pub(crate) fn read_header(&self, name: &str) -> Result<(), String> {
+        allow(self.reads(name), || {
+            format!("header {name:?} is not in the manifest's [headers] read")
+        })
+    }
+
+    /// Whether it may read the request header `name`, its case ignored.
+    pub fn reads(&self, name: &str) -> bool {
+        listed(&self.read_headers, name) && !hidden(name)
+    }
+
+    /// Whether it may send the response header `name`, its case ignored.
+    pub fn sends(&self, name: &str) -> bool {
+        listed(&self.send_headers, name) && !kept(name)
+    }
+
     /// `wp_hash()` with the scheme `name`: one the manifest names, and never
     /// WordPress's own, whatever the manifest says.
     pub(crate) fn hash_scheme(&self, name: &str) -> Result<(), String> {
@@ -681,6 +860,37 @@ fn core_cookie(name: &str) -> bool {
     CORE_COOKIES
         .iter()
         .any(|core| name.starts_with(core) || core.starts_with(name.as_str()))
+}
+
+/// Whether `name` is letters, digits, `_` and `-`: no byte of it is read
+/// back as another, as `%` is and as PHP reads a dot.
+fn cookie_name(name: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    (1..=128).contains(&name.len()) && name.bytes().all(known)
+}
+
+fn header_name(name: &str) -> bool {
+    let known = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    (1..=64).contains(&name.len()) && name.bytes().all(known)
+}
+
+/// Whether `names` holds the header `name`, its case ignored.
+fn listed(names: &BTreeSet<String>, name: &str) -> bool {
+    names.iter().any(|held| held.eq_ignore_ascii_case(name))
+}
+
+/// Whether the request header `name` is one no extension reads.
+fn hidden(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    HIDDEN.contains(&name.as_str()) || HIDDEN_PARTS.iter().any(|part| name.contains(part))
+}
+
+/// Whether the response header `name` is one no extension sends.
+fn kept(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    KEPT.contains(&name.as_str())
+        || name.ends_with("cdn-cache-control")
+        || KEPT_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// A path inside a folder: relative, no `..` or `.` step, no empty step,

@@ -114,6 +114,7 @@ impl Manifest {
         let mut users = taken("users");
         let mut database = taken("database");
         let mut options = taken("options");
+        let mut headers = taken("headers");
         let limits = taken("limits");
         if let Some((table, _)) = tables.first() {
             return Err(format!("{FILE} has no table [{table}]"));
@@ -164,6 +165,10 @@ impl Manifest {
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),
+                set_cookies: request.names("set_cookies"),
+                script_cookies: request.names("script_cookies"),
+                read_headers: headers.names("read"),
+                send_headers: headers.names("send"),
                 read_options: options.names("read"),
                 profiles: users.flag("profiles"),
                 logins: users.flag("logins"),
@@ -204,6 +209,7 @@ impl Manifest {
             users,
             database,
             options,
+            headers,
         ] {
             keys.done()?;
         }
@@ -254,11 +260,17 @@ impl Manifest {
         if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
         }
-        if !self.grants.cookies.is_empty() && !since(&self.sdk, BASICS) {
-            return Err(format!("[request] cookies needs SDK {BASICS} or later"));
-        }
-        if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
-            return Err(format!("[options] read needs SDK {BASICS} or later"));
+        let basics = [
+            ("[request] cookies", &self.grants.cookies),
+            ("[request] set_cookies", &self.grants.set_cookies),
+            ("[request] script_cookies", &self.grants.script_cookies),
+            ("[headers] read", &self.grants.read_headers),
+            ("[headers] send", &self.grants.send_headers),
+            ("[options] read", &self.grants.read_options),
+        ];
+        let early = basics.iter().find(|(_, names)| !names.is_empty());
+        if let Some((key, _)) = early.filter(|_| !since(&self.sdk, BASICS)) {
+            return Err(format!("{key} needs SDK {BASICS} or later"));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());

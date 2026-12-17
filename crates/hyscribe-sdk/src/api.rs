@@ -745,6 +745,44 @@ pub mod superglobals {
     }
 }
 
+/// The cookies and headers sent with the request's answer, and the request
+/// headers of a REST request (SDK 0.8).
+pub mod headers {
+    use alloc::vec::Vec;
+
+    use super::SdkError;
+    use crate::sys::headers as wit;
+
+    /// `setcookie( $name, $value, $expires )` of a cookie the manifest's
+    /// `[request] set_cookies` names, `expires` 0 for the browser's
+    /// session. The host decides its path, `Secure`, `SameSite` and, by
+    /// `script_cookies`, `HttpOnly`.
+    pub fn set_cookie(name: &str, value: &[u8], expires: i64) -> Result<(), SdkError> {
+        wit::set_cookie(name, value, expires)
+    }
+
+    /// `setcookie( $name, '' )`, which clears the cookie.
+    pub fn clear_cookie(name: &str) -> Result<(), SdkError> {
+        wit::set_cookie(name, b"", 0)
+    }
+
+    /// `$_SERVER['HTTP_*']` of a request header `[headers] read` names, in
+    /// a REST request: `WP_REST_Request::get_header( $name )`.
+    pub fn get_header(name: &str) -> Result<Option<Vec<u8>>, SdkError> {
+        wit::request(name)
+    }
+
+    /// `header( "$name: $value" )` of a header `[headers] send` names.
+    pub fn header(name: &str, value: &str) -> Result<(), SdkError> {
+        wit::send(name, value)
+    }
+
+    /// `nocache_headers()`.
+    pub fn nocache_headers() -> Result<(), SdkError> {
+        wit::nocache()
+    }
+}
+
 /// The loop and the template tags a classic theme's templates call (SDK
 /// 0.3, ADR 0023), by WordPress's names.
 #[cfg(any(feature = "theme", not(target_arch = "wasm32")))]

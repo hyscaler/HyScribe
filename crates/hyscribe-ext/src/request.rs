@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use hyscribe_phpser::{Key, Value};
+use hyscribe_phpser::{Key, Value, rawurlencode};
 use wasmtime::Store;
 use wasmtime::component::{ComponentExportIndex, ComponentNamedList, Func, Lift, Lower};
 
@@ -22,7 +22,8 @@ use crate::host::{Lifecycle, Phase, State, begin, classify};
 use crate::limits::bounded;
 use crate::value::{Crossing, Lowered, lift, lower_all};
 use crate::{
-    AdminPage, Extension, Extensions, Fault, Hook, Host, Route, Rule, Setting, Site, TemplateFile,
+    AdminPage, Extension, Extensions, Fault, Grants, Hook, Host, Route, Rule, Setting, Site,
+    TemplateFile,
 };
 
 /// A fault in a request, for the log and the Plugins screen.
@@ -57,6 +58,48 @@ impl Answer {
         !matches!(self, Answer::NotFound)
     }
 }
+
+/// A cookie an extension sets (`headers.set-cookie`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cookie {
+    /// Its name, one the manifest grants.
+    pub name: String,
+    /// Its value before it is encoded; an empty one clears the cookie.
+    pub value: Vec<u8>,
+    /// When it expires, 0 for the end of the browser's session.
+    pub expires: i64,
+    /// Whether a page's scripts may read it, as the manifest says.
+    pub scripts: bool,
+}
+
+/// A header an extension sends with the request's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Header {
+    /// `header( "$name: $value" )`.
+    Named(String, String),
+    /// `nocache_headers()`.
+    Nocache,
+}
+
+/// What the extensions send with the request's answer, whatever it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sending {
+    /// The cookies set, each name once, the last one set.
+    pub cookies: Vec<Cookie>,
+    /// The headers, in the order sent.
+    pub headers: Vec<Header>,
+    /// Whether an extension read a cookie, a request header or the client's
+    /// address, or set a cookie: no shared cache may keep the answer.
+    pub personal: bool,
+}
+
+/// What one extension may send with an answer: cookies, bytes of one as
+/// sent, bytes of them all, and headers. Within what a server in front takes.
+const MAX_COOKIES: usize = 16;
+const MAX_COOKIE: usize = 4096;
+const MAX_COOKIE_BYTES: usize = 8192;
+const MAX_SENT: usize = 32;
+const MAX_HEADER: usize = 1024;
 
 /// An instance made in the request, and the export it calls.
 type Instance = Option<(Store<State>, Func)>;
@@ -113,6 +156,11 @@ pub(crate) struct Shared {
     vars: Mutex<BTreeMap<String, String>>,
     /// What an extension answered the request with.
     answer: Mutex<Option<Answer>>,
+    /// The cookies and headers to send with the answer, each with its
+    /// extension's place, and [`Sending::personal`].
+    cookies: Mutex<Vec<(usize, Cookie)>>,
+    headers: Mutex<Vec<(usize, Header)>>,
+    personal: AtomicBool,
     /// Core's callbacks (hook, function, priority) an extension took off.
     core_removed: Mutex<BTreeSet<(String, String, i32)>>,
     /// Whether a `post-content` call is rendering a post.
@@ -156,6 +204,9 @@ impl Request {
             unique: Mutex::default(),
             vars: Mutex::default(),
             answer: Mutex::default(),
+            cookies: Mutex::default(),
+            headers: Mutex::default(),
+            personal: AtomicBool::new(false),
             core_removed: Mutex::default(),
             rendering: AtomicBool::new(false),
         }))
@@ -348,6 +399,45 @@ impl Request {
     /// What an extension answered the request with so far, taken.
     pub fn answer(&self) -> Option<Answer> {
         lock(&self.0.answer).take()
+    }
+
+    /// What the extensions send with the request's answer.
+    pub fn sending(&self) -> Sending {
+        let cookies = lock(&self.0.cookies);
+        let headers = lock(&self.0.headers);
+        Sending {
+            cookies: cookies.iter().map(|(_, cookie)| cookie.clone()).collect(),
+            headers: headers.iter().map(|(_, header)| header.clone()).collect(),
+            personal: self.0.personal.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Sends the header a callback on the filter `hook` added, when an
+    /// extension with a callback there may send it.
+    pub fn send_filtered(&self, hook: &str, name: &str, value: &str) {
+        let chain = self.0.chain(hook).iter().map(|(ext, _)| *ext);
+        let list = &self.0.extensions.list;
+        let sender = chain
+            .into_iter()
+            .find(|ext| list.get(*ext).is_some_and(|e| e.grants.sends(name)));
+        if let Some(ext) = sender {
+            // One past the limits is dropped, as one not granted is.
+            let _ = self.0.send(ext, name, value);
+        }
+    }
+
+    /// Whether an extension with a callback on `hook` has the grants
+    /// `granted` asks for.
+    pub fn granted(&self, hook: &str, granted: &dyn Fn(&Grants) -> bool) -> bool {
+        let list = &self.0.extensions.list;
+        let mut chain = self.0.chain(hook).iter();
+        chain.any(|(ext, _)| list.get(*ext).is_some_and(|e| granted(&e.grants)))
+    }
+
+    /// The grants of the extension at `ext`.
+    pub fn grants(&self, ext: usize) -> Option<&Grants> {
+        let extension = self.0.extensions.list.get(ext);
+        extension.map(|extension| &*extension.grants)
     }
 
     /// The callback `callback` of the REST route `route` of extension
@@ -633,6 +723,59 @@ impl Shared {
         }
         *slot = Some(answer);
         true
+    }
+
+    /// Marks the answer as one visitor's ([`Sending::personal`]).
+    pub(crate) fn personal(&self) {
+        self.personal.store(true, Ordering::Relaxed);
+    }
+
+    /// Sets `cookie` for extension `ext`, over one of its name.
+    pub(crate) fn set_cookie(&self, ext: usize, cookie: Cookie) -> Result<(), String> {
+        let size = |cookie: &Cookie| cookie.name.len() + 1 + rawurlencode(&cookie.value).len();
+        if size(&cookie) > MAX_COOKIE {
+            return Err("a cookie is at most 4096 bytes as sent".into());
+        }
+        let mut cookies = lock(&self.cookies);
+        let others = |(by, set): &&(usize, Cookie)| *by == ext && set.name != cookie.name;
+        let count = cookies.iter().filter(others).count();
+        let bytes: usize = cookies
+            .iter()
+            .filter(others)
+            .map(|(_, set)| size(set))
+            .sum();
+        if count >= MAX_COOKIES || bytes + size(&cookie) > MAX_COOKIE_BYTES {
+            return Err("an extension sets at most 16 cookies of 8192 bytes".into());
+        }
+        cookies.retain(|(_, set)| set.name != cookie.name);
+        cookies.push((ext, cookie));
+        drop(cookies);
+        self.personal();
+        Ok(())
+    }
+
+    /// Sends the header `name` for extension `ext`.
+    pub(crate) fn send(&self, ext: usize, name: &str, value: &str) -> Result<(), String> {
+        // No control byte: a line break would start another header.
+        let printable = value.bytes().all(|b| (b' '..=b'~').contains(&b));
+        if !printable || name.len() + value.len() > MAX_HEADER {
+            return Err("a header is printable ASCII of at most 1024 bytes".into());
+        }
+        self.sent(ext, Header::Named(name.into(), value.into()))
+    }
+
+    /// `nocache_headers()` for extension `ext`.
+    pub(crate) fn nocache(&self, ext: usize) -> Result<(), String> {
+        self.sent(ext, Header::Nocache)
+    }
+
+    fn sent(&self, ext: usize, header: Header) -> Result<(), String> {
+        let mut headers = lock(&self.headers);
+        if headers.iter().filter(|(by, _)| *by == ext).count() >= MAX_SENT {
+            return Err("an extension sends at most 32 headers".into());
+        }
+        headers.push((ext, header));
+        Ok(())
     }
 
     /// Takes core's callback off or puts it back; whether that changed it.

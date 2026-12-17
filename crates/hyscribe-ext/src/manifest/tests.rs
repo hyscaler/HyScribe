@@ -409,13 +409,24 @@ fn database_tables_from_sdk_0_7() {
     assert!(since("0.7", "0.7") && since("0.7", "0.1") && !since("0.6", "0.7"));
 }
 
-/// `[request] cookies` and `[options] read` are of SDK 0.8 or later.
+/// `[request]`'s cookies, `[headers]` and `[options] read` are of SDK 0.8
+/// or later.
 #[test]
 fn cookies_and_option_reads_need_sdk_0_8() {
     let sdk = |text: &str, version: &str| text.replace("sdk = \"0.1\"", version);
     for (extra, what) in [
         ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
         ("[options]\nread = ['blogname']\n", "[options] read"),
+        ("[headers]\nread = ['Nonce']\n", "[headers] read"),
+        ("[headers]\nsend = ['Nonce']\n", "[headers] send"),
+        (
+            "[request]\nset_cookies = ['cart']\n",
+            "[request] set_cookies",
+        ),
+        (
+            "[request]\nset_cookies = ['cart']\nscript_cookies = ['cart']\n",
+            "[request] set_cookies",
+        ),
     ] {
         let old = sdk(&plugin(extra), "sdk = \"0.7\"");
         assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));

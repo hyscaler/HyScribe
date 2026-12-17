@@ -205,13 +205,17 @@ fn admitted(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
 }
 
 /// Whether a shared cache may keep `response`: one its route marked, a 200
-/// that sets no cookie and does not ask to stay private.
+/// that sets no cookie, varies on no header but the encoding and does not
+/// say itself how caches keep it, as an extension's may.
 fn keepable(response: &Response) -> bool {
     let headers = response.headers();
     response.extensions().get::<Cacheable>().is_some()
         && response.status() == StatusCode::OK
         && !headers.contains_key(header::SET_COOKIE)
-        && !headers.get_all(header::CACHE_CONTROL).iter().any(private)
+        && !crate::sending::CACHING
+            .iter()
+            .any(|name| headers.contains_key(name))
+        && headers.get_all(header::VARY).iter().all(encoding)
 }
 
 /// [`key`] of a request given as bytes, as the fuzz target sends it: none
@@ -830,12 +834,9 @@ pub(crate) async fn shared(
 /// RFC 9213's header, which only CDNs read.
 const CDN_CACHE_CONTROL: HeaderName = HeaderName::from_static("cdn-cache-control");
 
-/// A `Cache-Control` that keeps the response out of shared caches.
-fn private(value: &HeaderValue) -> bool {
-    let value = value.to_str().unwrap_or("private").to_ascii_lowercase();
-    ["private", "no-store", "no-cache"]
-        .iter()
-        .any(|word| value.contains(word))
+/// A `Vary` on the encoding alone, which the cache keeps both copies of.
+fn encoding(value: &HeaderValue) -> bool {
+    value.as_bytes().eq_ignore_ascii_case(b"accept-encoding")
 }
 
 #[cfg(test)]

@@ -39,6 +39,23 @@ pub(crate) struct Feed {
 }
 
 impl Feed {
+    /// What `WP::send_headers()` says of it: its type in `charset`, its
+    /// `Last-Modified` and its `ETag`.
+    pub(crate) fn headers(&self, charset: &str, now: i64) -> [(&'static str, String); 3] {
+        let changed = match &self.comments {
+            Some(comments) => self.last_post.clone().max(comments.last.clone()),
+            None => self.last_post.clone(),
+        };
+        let last_modified = last_modified(changed.as_deref(), now);
+        let etag = format!("\"{}\"", md5(last_modified.as_bytes()));
+        let content_type = format!("{}; charset={charset}", self.format.content_type());
+        [
+            ("Content-Type", content_type),
+            ("Last-Modified", last_modified),
+            ("ETag", etag),
+        ]
+    }
+
     /// A comment feed, which names commenters and is never cached (ADR 0027).
     pub(crate) fn lists_comments(&self) -> bool {
         self.comments.is_some()
@@ -194,13 +211,9 @@ pub(crate) async fn respond(
     feed: Feed,
     (headers, viewer): (&HeaderMap, Option<Arc<crate::viewer::Viewer>>),
 ) -> Response {
-    let changed = match &feed.comments {
-        Some(comments) => feed.last_post.clone().max(comments.last.clone()),
-        None => feed.last_post.clone(),
-    };
-    let last_modified = last_modified(changed.as_deref(), page.request.now);
-    let etag = format!("\"{}\"", md5(last_modified.as_bytes()));
     let charset = site.option("blog_charset");
+    let [(_, content_type), (_, last_modified), (_, etag)] =
+        feed.headers(&charset, page.request.now);
     let cache = [
         (header::LAST_MODIFIED, last_modified.clone()),
         (header::ETAG, etag.clone()),
@@ -208,7 +221,6 @@ pub(crate) async fn respond(
     if not_modified(headers, &last_modified, &etag) {
         return (StatusCode::NOT_MODIFIED, cache).into_response();
     }
-    let content_type = format!("{}; charset={charset}", feed.format.content_type());
     if let Some(location) = feed.redirect {
         let headers = [
             (header::CONTENT_TYPE, content_type),

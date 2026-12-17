@@ -28,7 +28,7 @@ use hyscribe_sdk::mail::{self, Message};
 use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
-    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format,
+    ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format, headers,
     hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
     urls, user_options, widgets,
 };
@@ -153,6 +153,11 @@ hyscribe_sdk::callbacks! {
         Lookups => lookups_round,
         MetaCap => meta_cap,
         Event => event,
+        Headers => headers_round,
+        WpHeaders => wp_headers,
+        SendHeaders => send_headers,
+        CorsHeaders => cors_headers,
+        AjaxCookie => ajax_cookie,
     }
 }
 
@@ -1321,6 +1326,7 @@ fn basics_route(args: Vec<Value>) -> Answer {
         "users" => basic_users(),
         "caps" => basic_caps(),
         "uploads" => basic_uploads(),
+        "headers" => return headers_route(),
         _ => return Ok(rest::error("ext_part", "No such part.", 404)),
     };
     let mut answered = Vec::new();
@@ -1329,6 +1335,121 @@ fn basics_route(args: Vec<Value>) -> Answer {
     }
     let fields: Vec<(&str, &str)> = answered.iter().map(|(n, v)| (*n, v.as_str())).collect();
     Ok(Value::Json(json::object(&fields)))
+}
+
+/// Part `headers`: two request headers read, sent back with a cookie, one of
+/// them as a response header no extension sends without its grant.
+fn headers_route() -> Answer {
+    let read = |name: &str| {
+        let value = headers::get_header(name).map_err(why)?;
+        Ok::<_, String>(value.map(|value| String::from_utf8_lossy(&value).into_owned()))
+    };
+    let (nonce, token) = (read("Nonce")?, read("Cart-Token")?);
+    let quoted = |value: &Option<String>| value.as_deref().map_or("null".into(), json::string);
+    headers::set_cookie("ext_c_1", token.as_deref().unwrap_or("none").as_bytes(), 0).map_err(why)?;
+    headers::header("X-Ext-Sent", "rest").map_err(why)?;
+    let sent = json::object(&[
+        ("Cart-Token", &quoted(&token.clone().or(Some("none".into())))),
+        ("Nonce", "\"n2\""),
+        ("X-Ext-Route", "\"1\""),
+        ("Set-Cookie", "\"wordpress_x=1\""),
+    ]);
+    let data = json::object(&[("nonce", &quoted(&nonce)), ("token", &quoted(&token))]);
+    Ok(Value::Json(json::object(&[("status", "201"), ("headers", &sent), ("data", &data)])))
+}
+
+/// `wp_headers` while `ext_hooks` is `headers`: robots and the page's kind
+/// added, and a header the manifest does not name.
+fn wp_headers(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    if switched().as_deref() != Some("headers") {
+        return Ok(value);
+    }
+    let page = if context::is_singular(&[]).map_err(why)? { "singular" } else { "list" };
+    let more = format!(
+        "\"X-Robots-Tag\":\"noindex, nofollow\",\"X-Ext-Count\":7,\"X-Frame-Options\":\"ALLOWALL\",\"X-Ext-Page\":\"{page}\""
+    );
+    with_members(value, &more)
+}
+
+/// `send_headers`, as `ext_hooks` says: a header, `nocache_headers()`,
+/// cookies set and cleared, a cookie read or given, or an answer it would
+/// have every cache keep, with and without reading a cookie.
+fn send_headers(_: Vec<Value>) -> Answer {
+    let sent = match switched().as_deref() {
+        Some("headers") => headers::header("X-Ext-Sent", "yes"),
+        Some("nocache") => headers::nocache_headers(),
+        Some("cookies") => headers::set_cookie("ext_pref", "dark blue;=é".as_bytes(), 2_000_000_000)
+            .and_then(|()| headers::set_cookie("ext_c_1", b"1", 0))
+            .and_then(|()| headers::clear_cookie("ext_c_2")),
+        Some("visit") => match superglobals::cookie("ext_pref").map_err(why)? {
+            Some(name) => headers::header("X-Ext-Visit", &String::from_utf8_lossy(&name)),
+            None => headers::set_cookie("ext_pref", b"new", 0),
+        },
+        Some("public") => headers::header("Cache-Control", "public, max-age=600"),
+        Some("public-read") => superglobals::cookie("ext_pref")
+            .and_then(|_| headers::header("Cache-Control", "public, s-maxage=600")),
+        Some("vary") => headers::header("Vary", "Cookie"),
+        _ => Ok(()),
+    };
+    sent.map(|()| Value::Null).map_err(why)
+}
+
+/// `rest_exposed_cors_headers` and `rest_allowed_cors_headers` while
+/// `ext_hooks` is `headers`: two names of its own added.
+fn cors_headers(args: Vec<Value>) -> Answer {
+    let value = args.into_iter().next().unwrap_or(Value::Null);
+    match (switched().as_deref(), value) {
+        (Some("headers"), Value::Json(list)) => {
+            let open = list.strip_suffix(']').unwrap_or("[");
+            Ok(Value::Json(format!("{open},\"Cart-Token\",\"Nonce\"]")))
+        }
+        (_, value) => Ok(value),
+    }
+}
+
+/// An Ajax answer with a cookie and a header.
+fn ajax_cookie(_: Vec<Value>) -> Answer {
+    headers::set_cookie("ext_c_1", b"ajax", 0).map_err(why)?;
+    headers::header("X-Ext-Sent", "ajax").map_err(why)?;
+    hyscribe_sdk::ajax::wp_send_json("{\"ok\":1}", None).map_err(why)?;
+    Ok(Value::Null)
+}
+
+/// The `headers` calls, each answered as the host answers it.
+fn headers_round(args: Vec<Value>) -> Answer {
+    if first(&args) == "many" {
+        let set = |n: u32| headers::set_cookie(&format!("ext_c_{n}"), b"1", 0);
+        let set: Vec<_> = (0..17).map(set).collect();
+        return rounds(&[&set]);
+    }
+    let long = "x".repeat(4096);
+    let mut steps = vec![
+        headers::set_cookie("ext_pref", b"a b", 5),
+        headers::set_cookie("ext_pref", b"c", 0),
+        headers::set_cookie("ext_c_9", b"", 0),
+        headers::set_cookie("other", b"1", 0),
+        headers::set_cookie("wordpress_x", b"1", 0),
+        headers::set_cookie("ext_c_1; path=/", b"1", 0),
+        headers::set_cookie("ext_c_1", b"1", -1),
+        headers::set_cookie("ext_c_1", b"1", 253_402_300_800),
+        headers::set_cookie("ext_c_1", long.as_bytes(), 0),
+        headers::set_cookie("ext_c_1", long[..4088].as_bytes(), 0),
+        headers::set_cookie("ext_c_2", long[..4070].as_bytes(), 0),
+        headers::set_cookie("ext_c_3", b"1", 0),
+        headers::header("x-ext-sent", "a"),
+        headers::header("Set-Cookie", "a=1"),
+        headers::header("X-Other", "a"),
+        headers::header("X-Ext-Sent", "a\r\nSet-Cookie: b=1"),
+        headers::header("X-Ext-Sent", &long[..1015]),
+        headers::header("X-Ext-Sent", &long[..1014]),
+        headers::nocache_headers(),
+    ];
+    for n in 0..30 {
+        steps.push(headers::header("X-Ext-Sent", &n.to_string()));
+    }
+    let read = ["Nonce", "cart-token", "Authorization", "X-Other"].map(headers::get_header);
+    rounds(&[&steps, &read])
 }
 
 /// A basics group: each name and its answer as JSON.
@@ -3152,7 +3273,7 @@ fn in_init() -> String {
     let page = |slug, parent| {
         admin::add_submenu_page(parent, "T", "T", "read", slug, Cb::TopPage, None)
     };
-    let steps: [&dyn Debug; 90] = [
+    let steps: [&dyn Debug; 93] = [
         &posts::insert("{}"),
         &clock::time(),
         &clock::current_time("U", true),
@@ -3243,6 +3364,9 @@ fn in_init() -> String {
         &attachments::thumbnail_id(1),
         &widgets::dynamic_sidebar(&Value::Int(1)),
         &widgets::registered_sidebars(),
+        &headers::set_cookie("ext_pref", b"1", 0),
+        &headers::get_header("Nonce"),
+        &headers::nocache_headers(),
     ];
     let all: Vec<String> = steps.iter().map(|step| format!("{step:?}")).collect();
     all.join("\n")
@@ -3337,9 +3461,16 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
+Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
-const FILTERS: [(&str, Cb, i32, u32); 76] = [
+const FILTERS: [(&str, Cb, i32, u32); 80] = [
+    ("ext_headers", Cb::Headers, 10, 1),
+    ("wp_headers", Cb::WpHeaders, 10, 1),
+    ("rest_exposed_cors_headers", Cb::CorsHeaders, 10, 1),
+    ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -3534,6 +3665,9 @@ impl Plugin for Guest {
             ("wp_ajax_nopriv_ext_echo", Cb::AjaxEcho),
             ("wp_ajax_ext_nonce", Cb::AjaxNonce),
             ("wp_ajax_ext_die", Cb::AjaxDie),
+            ("wp_ajax_ext_cookie", Cb::AjaxCookie),
+            ("wp_ajax_nopriv_ext_cookie", Cb::AjaxCookie),
+            ("send_headers", Cb::SendHeaders),
             // A core action, which no extension answers.
             ("wp_ajax_heartbeat", Cb::AjaxDie),
         ] {

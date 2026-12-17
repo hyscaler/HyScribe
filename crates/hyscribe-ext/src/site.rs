@@ -205,6 +205,9 @@ pub struct Superglobals {
     pub cookies: Vec<(Vec<u8>, Vec<u8>)>,
     /// `$_FILES`.
     pub files: Value,
+    /// A REST request's headers (SDK 0.8), names in lower case; none for
+    /// any other request.
+    pub headers: Option<Vec<(String, Vec<u8>)>>,
 }
 
 /// The template part functions (`template.part-kind`, SDK 0.3).
@@ -513,6 +516,9 @@ pub trait Site: Send + Sync {
     fn update_user_option(&self, name: &str, value: Value, global: bool) -> Result<bool, String>;
     /// `current_time( $type, $gmt )`.
     fn current_time(&self, kind: &str, gmt: bool) -> Result<Value, String>;
+    /// Whether a request's answer is still to be sent, so the cookies and
+    /// headers set go with it: not in an action or a cron event.
+    fn answers(&self) -> bool;
     /// The superglobals of the request being served.
     fn superglobals(&self) -> std::sync::Arc<Superglobals>;
     /// The bytes of the request's file that arrived as `tmp_name`: no file

@@ -54,6 +54,8 @@ fn made(name: &str) -> Option<Vec<u8>> {
         "fake.jpg" => b"Not a picture at all.\n".to_vec(),
         "empty.jpg" => Vec::new(),
         "over.jpg" => vec![0; 2_101_248],
+        "ftyp-size4.jpg" => b"\0\0\0\x04ftyp\0\0\0\0".to_vec(),
+        "avif-short-box.jpg" => b"\0\0\0\x0Cftypavif\0\0\0\x04free".to_vec(),
         _ => return None,
     })
 }
@@ -789,4 +791,29 @@ async fn the_old_uploaders_forms_answer_501() {
             .unwrap();
         assert_eq!(response.status(), status, "{fields}");
     }
+}
+
+/// Bytes that once panicked the image header reader answer as any file that
+/// is not a picture does: the same refusal as `fake.jpg`, nothing written.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_boxes_are_not_images() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    reset().await;
+    let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let site = uploading(sessions.path(), uploads.path()).await;
+    let logins = logins(&site).await;
+    let admin = &logins[0].1;
+    let rest = "POST\t/?rest_route=/wp/v2/media";
+    let send = |name: &str| format!("{rest}\traw,type=image/jpeg\t{name}\t-");
+    let (status, expected) = sent_case(&site, &send("fake.jpg"), admin).await;
+    assert!(status.is_client_error(), "{status} {expected}");
+    for name in ["ftyp-size4.jpg", "avif-short-box.jpg"] {
+        let (got, body) = sent_case(&site, &send(name), admin).await;
+        assert_eq!(got, status, "{name} {body}");
+        assert!(!body.contains("\"id\""), "{name} {body}");
+        assert!(files(uploads.path()).is_empty(), "{name}");
+    }
+    emptied(uploads.path());
+    reset().await;
 }

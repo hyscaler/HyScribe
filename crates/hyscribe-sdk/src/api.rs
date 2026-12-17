@@ -746,7 +746,7 @@ pub mod superglobals {
 }
 
 /// The cookies and headers sent with the request's answer, and the request
-/// headers of a REST request (SDK 0.8).
+/// headers of a REST request (SDK 0.9).
 pub mod headers {
     use alloc::vec::Vec;
 

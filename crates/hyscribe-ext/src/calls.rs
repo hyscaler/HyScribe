@@ -2498,7 +2498,7 @@ fn cookie(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
 }
 
 /// `$_SERVER`'s `HTTP_*` of the request header `name` in a REST request
-/// (SDK 0.8), one the manifest names: none when it is not sent.
+/// (SDK 0.9), one the manifest names: none when it is not sent.
 fn request_header(state: &State, name: &str) -> Result<Option<Vec<u8>>, SdkError> {
     let (site, shared, _) = state.live()?;
     state.grants.read_header(name).map_err(denied)?;
@@ -2522,7 +2522,7 @@ fn sending(state: &State) -> Result<(Arc<Shared>, usize), SdkError> {
     }
 }
 
-/// `setcookie( $name, $value, $expires )` on the site's path (SDK 0.8).
+/// `setcookie( $name, $value, $expires )` on the site's path (SDK 0.9).
 fn set_cookie(
     state: &State,
     (name, value, expires): (String, Vec<u8>, i64),
@@ -2542,7 +2542,7 @@ fn set_cookie(
     shared.set_cookie(me, cookie).map_err(SdkError::Invalid)
 }
 
-/// `header( "$name: $value" )` of a header the manifest names (SDK 0.8).
+/// `header( "$name: $value" )` of a header the manifest names (SDK 0.9).
 fn send_header(state: &State, name: &str, value: &str) -> Result<(), SdkError> {
     let (shared, me) = sending(state)?;
     if !state.grants.sends(name) {
@@ -2552,7 +2552,7 @@ fn send_header(state: &State, name: &str, value: &str) -> Result<(), SdkError> {
     shared.send(me, name, value).map_err(SdkError::Invalid)
 }
 
-/// `nocache_headers()` (SDK 0.8), which needs no grant: it only keeps the
+/// `nocache_headers()` (SDK 0.9), which needs no grant: it only keeps the
 /// answer out of caches.
 fn nocache_headers(state: &State) -> Result<(), SdkError> {
     let (shared, me) = sending(state)?;

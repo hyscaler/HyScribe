@@ -11,9 +11,9 @@ use hyscribe_sqlcheck::{Scopes, Shown, named, secret_option};
 use crate::Tables;
 
 /// The manifest's `[capabilities]`, `[hooks]`, `[meta]`, `[taxonomies]`,
-/// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]` and SDK
-/// 0.8's `[headers]` and 0.6's `[request]` and `[users]` and SDK 0.7's `[database]`, once the
-/// administrator approved them.
+/// `[rest]`, SDK 0.2's `[transients]`, `[roles]` and `[http]`, 0.6's
+/// `[request]` and `[users]`, 0.7's `[database]` and 0.9's `[headers]`, once
+/// the administrator approved them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
     /// `[hooks] actions`: actions it adds callbacks to, cron hooks among them.
@@ -79,16 +79,16 @@ pub struct Grants {
     /// in `*`, never WordPress's own (SDK 0.8).
     pub cookies: BTreeSet<String>,
     /// `[request] set_cookies`: the cookies it sets and clears, named the
-    /// same way (SDK 0.8).
+    /// same way (SDK 0.9).
     pub set_cookies: BTreeSet<String>,
     /// `[request] script_cookies`: those of them a page's scripts may read;
     /// every other is sent `HttpOnly`.
     pub script_cookies: BTreeSet<String>,
     /// `[headers] read`: the request headers it reads in REST requests,
-    /// never a credential, a cookie or the client's address (SDK 0.8).
+    /// never a credential, a cookie or the client's address (SDK 0.9).
     pub read_headers: BTreeSet<String>,
     /// `[headers] send`: the response headers it sends, never a cookie, a
-    /// security policy or one that frames the answer (SDK 0.8).
+    /// security policy or one that frames the answer (SDK 0.9).
     pub send_headers: BTreeSet<String>,
     /// The plugin file it stands in for, `replaces`, which
     /// `plugin_basename()` answers (SDK 0.8); none for a theme.

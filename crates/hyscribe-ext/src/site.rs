@@ -205,7 +205,7 @@ pub struct Superglobals {
     pub cookies: Vec<(Vec<u8>, Vec<u8>)>,
     /// `$_FILES`.
     pub files: Value,
-    /// A REST request's headers (SDK 0.8), names in lower case; none for
+    /// A REST request's headers (SDK 0.9), names in lower case; none for
     /// any other request.
     pub headers: Option<Vec<(String, Vec<u8>)>>,
 }

@@ -91,10 +91,10 @@ hosts = ["www.google.com"]              # hosts its requests and their redirects
 [request]                               # SDK 0.6
 client = true                           # the client's address, user agent and referer (personal data), the site's host and HTTPS
 cookies = ["cf7_pref"]                  # SDK 0.8: cookies it reads, a name or a prefix ending in *, never WordPress's
-set_cookies = ["cf7_*"]                 # SDK 0.8: cookies it sets and clears, the same way
-script_cookies = ["cf7_seen"]           # SDK 0.8: those of them the page's scripts read (not HttpOnly)
+set_cookies = ["cf7_*"]                 # SDK 0.9: cookies it sets and clears, the same way
+script_cookies = ["cf7_seen"]           # SDK 0.9: those of them the page's scripts read (not HttpOnly)
 
-[headers]                               # SDK 0.8
+[headers]                               # SDK 0.9
 read = ["Cart-Token"]                   # request headers it reads in REST requests, never a credential, a cookie or the client's address
 send = ["X-Robots-Tag", "Cart-Token"]   # response headers it sends, never a cookie, a security header or an Access-Control one
 

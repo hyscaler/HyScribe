@@ -91,7 +91,7 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 
 ## Amendment: what extensions send (2026-12-17)
 
-- Extensions set cookies and send headers from SDK 0.8 (ADR 0022's amendment of this date), so an answer may now be one visitor's without WordPress knowing. Two checks keep it out of this cache and of a shared one, each enough alone
+- Extensions set cookies and send headers from SDK 0.9 (ADR 0022's amendment of this date), so an answer may now be one visitor's without WordPress knowing. Two checks keep it out of this cache and of a shared one, each enough alone
 - The request remembers that an extension read a cookie, a request header or the client's address, or set a cookie. Such an answer leaves with `Cache-Control: no-cache, must-revalidate, max-age=0, no-store, private`, whatever the extension said about caching, unless it already is `private` or `no-store` with nothing for shared caches beside it
 - The cache keeps an answer only without `Set-Cookie`, without a caching header of its own and without a `Vary` other than the encoding. Before, only `private`, `no-store` and `no-cache` kept one out; an extension's `public, max-age=600` is now passed on and not kept, as keeping it would serve it longer or shorter than it says
 - This is wider than it must be: a page whose extension asks for a cookie the visitor does not have is not cached either, since the next visitor may have it. The key holds no cookies, and adding granted ones to it would let a visitor fill the disk with variants

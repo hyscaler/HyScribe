@@ -40,6 +40,10 @@ pub const BASICS: &str = "0.8";
 /// without, `[extension] requires` (ADR 0032).
 pub const REQUIRES: &str = "0.9";
 
+/// The first SDK with the `headers` interface: cookies it sets and the
+/// request and response headers of `[headers]`.
+pub const HEADERS: &str = "0.9";
+
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
 
@@ -277,17 +281,23 @@ impl Manifest {
         if !self.grants.database.is_empty() && !since(&self.sdk, DATABASE) {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
         }
-        let basics = [
-            ("[request] cookies", &self.grants.cookies),
-            ("[request] set_cookies", &self.grants.set_cookies),
-            ("[request] script_cookies", &self.grants.script_cookies),
-            ("[headers] read", &self.grants.read_headers),
-            ("[headers] send", &self.grants.send_headers),
-            ("[options] read", &self.grants.read_options),
+        let keys = [
+            ("[request] cookies", &self.grants.cookies, BASICS),
+            ("[options] read", &self.grants.read_options, BASICS),
+            ("[request] set_cookies", &self.grants.set_cookies, HEADERS),
+            (
+                "[request] script_cookies",
+                &self.grants.script_cookies,
+                HEADERS,
+            ),
+            ("[headers] read", &self.grants.read_headers, HEADERS),
+            ("[headers] send", &self.grants.send_headers, HEADERS),
         ];
-        let early = basics.iter().find(|(_, names)| !names.is_empty());
-        if let Some((key, _)) = early.filter(|_| !since(&self.sdk, BASICS)) {
-            return Err(format!("{key} needs SDK {BASICS} or later"));
+        let early = keys
+            .iter()
+            .find(|(_, names, sdk)| !names.is_empty() && !since(&self.sdk, sdk));
+        if let Some((key, _, sdk)) = early {
+            return Err(format!("{key} needs SDK {sdk} or later"));
         }
         if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
             return Err(format!(

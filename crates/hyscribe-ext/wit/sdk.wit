@@ -13,8 +13,8 @@
 /// extension's own database tables (ADR 0025), 0.8 the WordPress basics
 /// plugins call most (the site's URLs and the plugin's own by name in
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
-/// `urls`, `attachments` and `widgets`, and 0.9 no interface: its manifest
-/// names the grant items it cannot run without, `[extension] requires`
+/// `urls`, `attachments` and `widgets`, and 0.9 `headers` and its
+/// manifest's grant items it cannot run without, `[extension] requires`
 /// (ADR 0032).
 package hyscribe:sdk@0.9.0;
 
@@ -880,7 +880,7 @@ interface widgets {
     registered-sidebars: func() -> result<string, sdk-error>;
 }
 
-/// The cookies and headers of the request and of its answer (0.8), behind
+/// The cookies and headers of the request and of its answer (0.9), behind
 /// the manifest's `[request] set_cookies` and `[headers]`. What is set goes
 /// with the answer whatever it is, a page, a redirect, a REST or an Ajax
 /// answer; `denied` in an action or a cron event, which send none. An

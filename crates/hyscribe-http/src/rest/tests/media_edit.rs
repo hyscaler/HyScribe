@@ -642,3 +642,22 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     emptied(uploads.path());
     reset().await;
 }
+
+/// What a write stops for: the text `wpdb` refused is the answer's, a
+/// write not ported is 501, and a failing database the error page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_write_is_the_text_it_refused() {
+    use crate::rest::uploads::stopped;
+    use crate::uploads::Refused;
+    let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let site = site_in(sessions.path(), uploads.path()).await;
+    let refused = stopped(&site, Refused::Invalid("last".into()), "x");
+    assert!(matches!(
+        refused,
+        Ok(Ok(hyscribe_rest::Outcome::InvalidText(text))) if text == "last"
+    ));
+    let unported = stopped(&site, Refused::Unported, "x");
+    assert!(matches!(unported, Ok(Err(_))));
+    let failed = stopped(&site, Refused::Failed("down".into()), "x");
+    assert!(failed.is_err_and(|page| page.status() == StatusCode::INTERNAL_SERVER_ERROR));
+}

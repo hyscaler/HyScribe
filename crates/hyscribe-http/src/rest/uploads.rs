@@ -141,7 +141,7 @@ pub(super) fn answer(
 /// The outcome of a write that stopped for `refused`: the text `wpdb`
 /// refused, what is not ported (`what`), or the error page of a database
 /// that failed.
-fn stopped(
+pub(super) fn stopped(
     site: &Site,
     refused: Refused,
     what: &'static str,

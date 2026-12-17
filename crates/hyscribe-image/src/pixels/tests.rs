@@ -176,6 +176,7 @@ fn makes_the_canvases_imagick_makes() {
     // The largest canvas is a size, a pixel more is not: 360 degrees adds two.
     assert_eq!(turned_size((u32::MAX - 2, 1), 360.0), Some((u32::MAX, 3)));
     assert_eq!(turned_size((u32::MAX - 1, 1), 360.0), None);
+    assert_eq!(turned_size((1, u32::MAX - 1), 360.0), None);
 }
 
 #[test]

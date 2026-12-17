@@ -186,3 +186,14 @@ fn turns_by_any_angle_as_imagick_does() {
     }
     assert_eq!(compared, 13);
 }
+
+#[test]
+fn the_orientation_is_the_number_the_metadata_holds() {
+    use hyscribe_phpser::{Key, Value};
+    let held = |name: &[u8], value: Value| vec![(Key::String(name.to_vec()), value)];
+    let text = |text: &[u8]| Value::String(text.to_vec());
+    assert_eq!(orientation(&held(b"orientation", text(b"6"))), Some(6));
+    assert_eq!(orientation(&held(b"orientation", text(b"top"))), None);
+    assert_eq!(orientation(&held(b"orientation", Value::Int(6))), None);
+    assert_eq!(orientation(&held(b"title", text(b"6"))), None);
+}

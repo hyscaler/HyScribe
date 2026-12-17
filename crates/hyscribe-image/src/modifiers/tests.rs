@@ -328,3 +328,21 @@ fn flips_keep_their_place_among_the_other_modifiers() {
         ])
     );
 }
+
+#[test]
+fn a_crop_with_a_side_that_is_no_number_is_refused() {
+    // Each of the four sides is cast on its own.
+    let big = 1e30;
+    for modifier in [
+        crop(f64::NAN, 0.0, 50.0, 50.0),
+        crop(0.0, big, 50.0, 50.0),
+        crop(0.0, 0.0, big, 50.0),
+        crop(0.0, 0.0, 50.0, f64::INFINITY),
+    ] {
+        assert_eq!(
+            resolve(&[modifier], (100, 50)),
+            Err(Error::OutOfBounds),
+            "{modifier:?}"
+        );
+    }
+}

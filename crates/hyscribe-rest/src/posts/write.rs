@@ -533,10 +533,8 @@ fn older_modifiers(params: &Params) -> Vec<Modifier> {
 /// image or has no file; 501 for a path that leaves the uploads folder.
 fn original_image_path(context: &Context, id: u64) -> Result<Option<String>, RestError> {
     let attached = context.site.post_meta(id, "_wp_attached_file");
-    let post = context.site.post(id);
-    let (Some(attached), Some(post)) = (attached, post) else {
-        return Ok(None);
-    };
+    let attached = attached.unwrap_or_default();
+    let post = context.site.post(id).unwrap_or_default();
     if attached.is_empty() || !is_image(&attached, &post.mime_type) {
         return Ok(None);
     }
@@ -558,7 +556,7 @@ fn original_image_path(context: &Context, id: u64) -> Result<Option<String>, Res
 /// `wp_image_file_matches_image_meta()`: the metadata's file, or its
 /// original image, or one of its sizes, is the end of the location, whose
 /// query arguments are left off.
-fn src_matches(src: &[u8], meta: &Value) -> bool {
+pub(crate) fn src_matches(src: &[u8], meta: &Value) -> bool {
     let file = meta.get_str("file").map(Value::to_php_string);
     let Some(file) = file.filter(|file| file.len() > 4) else {
         return false;

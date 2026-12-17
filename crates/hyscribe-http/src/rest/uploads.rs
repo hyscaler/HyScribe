@@ -129,11 +129,28 @@ pub(super) fn answer(
     });
     let outcome = match uploaded {
         Ok(Ok(outcome)) | Err(Some(outcome)) => Ok(outcome),
-        Ok(Err(Refused::Invalid(last_error))) => Ok(Outcome::InvalidText(last_error)),
-        Ok(Err(Refused::Failed(err))) => return crate::html(crate::database_error(site, &err)),
-        Ok(Err(_)) | Err(None) => Err(Error::Unported("an upload")),
+        Ok(Err(refused)) => match stopped(site, refused, "an upload") {
+            Ok(outcome) => outcome,
+            Err(page) => return page,
+        },
+        Err(None) => Err(Error::Unported("an upload")),
     };
     attached(site, writer, request, pending, outcome, asker)
+}
+
+/// The outcome of a write that stopped for `refused`: the text `wpdb`
+/// refused, what is not ported (`what`), or the error page of a database
+/// that failed.
+fn stopped(
+    site: &Site,
+    refused: Refused,
+    what: &'static str,
+) -> Result<Result<Outcome, Error>, Response> {
+    match refused {
+        Refused::Invalid(last_error) => Ok(Ok(Outcome::InvalidText(last_error))),
+        Refused::Failed(err) => Err(crate::html(crate::database_error(site, &err))),
+        _ => Ok(Err(Error::Unported(what))),
+    }
 }
 
 /// The answer to the edit `pending` plans, `edit` its fields, refused
@@ -166,9 +183,10 @@ pub(super) fn edit_answer(
         Err(Refused::Error(code, message, status)) => {
             Ok(Outcome::Failed(code, message.into(), status))
         }
-        Err(Refused::Invalid(last_error)) => Ok(Outcome::InvalidText(last_error)),
-        Err(Refused::Failed(err)) => return crate::html(crate::database_error(site, &err)),
-        Err(_) => Err(Error::Unported("an image edit")),
+        Err(refused) => match stopped(site, refused, "an image edit") {
+            Ok(outcome) => outcome,
+            Err(page) => return page,
+        },
     };
     attached(site, writer, request, pending, outcome, asker)
 }

@@ -54,12 +54,7 @@ pub fn edit(
     let read = getimagesize(bytes).map(|size| wp_read_image_metadata(bytes, &size, upload_host));
     let read = read.transpose().map_err(|_| Stopped::Unported)?;
     // The orientation as `generate()` reads it, stored as text.
-    let orientation = read.as_deref().and_then(|meta| {
-        let (_, value) = meta
-            .iter()
-            .find(|(key, _)| *key == Key::String(b"orientation".to_vec()))?;
-        String::from_utf8_lossy(value.as_bytes()?).parse().ok()
-    });
+    let orientation = read.as_deref().and_then(orientation);
     editor.maybe_exif_rotate(orientation);
     let operations = resolve(modifiers, editor.size(), limits).map_err(|err| match err {
         Error::Rotate => Stopped::Rotate,
@@ -91,6 +86,14 @@ fn saved(editor: &Editor<'_>) -> Result<Edited, Stopped> {
         bytes,
         mime: editor.mime(),
     })
+}
+
+/// The orientation the image metadata `meta` holds, a number kept as text.
+fn orientation(meta: &[(Key, hyscribe_phpser::Value)]) -> Option<u32> {
+    let (_, value) = meta
+        .iter()
+        .find(|(key, _)| *key == Key::String(b"orientation".to_vec()))?;
+    String::from_utf8_lossy(value.as_bytes()?).parse().ok()
 }
 
 #[cfg(test)]

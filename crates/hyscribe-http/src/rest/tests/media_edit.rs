@@ -548,3 +548,48 @@ async fn media_edit_matches_php() {
     emptied(uploads.path());
     reset().await;
 }
+
+/// An edit of an image the site holds is refused where it cannot write it:
+/// without an uploads folder it is not ported, without a writer (shadow
+/// mode) it is not allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_needs_a_writer_and_an_uploads_folder() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    reset().await;
+    let (sessions, uploads) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let site = site_in(sessions.path(), uploads.path()).await;
+    let logins = logins(&site).await;
+    let admin = &logins[0].1;
+    let form = multipart(
+        ("file", "image/jpeg"),
+        b"small.jpg",
+        &source("small.jpg"),
+        &[],
+    );
+    let upload = request(
+        "/wp/v2/media",
+        Some(admin),
+        ("multipart/form-data; boundary=BOUNDARY", form),
+    );
+    let response = router(Arc::clone(&site)).oneshot(upload).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let made = json_decode(body(response).await.as_bytes()).unwrap();
+    let (id, url) = (
+        int_of(field(&made, "id")),
+        text_of(field(&made, "source_url")),
+    );
+    let sent = format!(r#"{{"src":"{url}","rotation":90}}"#).into_bytes();
+    let edit = |site: Arc<Site>| {
+        let path = format!("/wp/v2/media/{id}/edit");
+        let edit = request(&path, Some(admin), ("application/json", sent.clone()));
+        async move { router(site).oneshot(edit).await.unwrap().status() }
+    };
+    let bare = Arc::into_inner(saves_site_in(sessions.path(), true).await).unwrap();
+    assert_eq!(edit(Arc::new(bare)).await, StatusCode::NOT_IMPLEMENTED);
+    let mut shadow = Arc::into_inner(site_in(sessions.path(), uploads.path()).await).unwrap();
+    shadow.writer = None;
+    let shadow = Arc::new(shadow);
+    assert_eq!(edit(shadow).await, StatusCode::FORBIDDEN);
+    emptied(uploads.path());
+    reset().await;
+}

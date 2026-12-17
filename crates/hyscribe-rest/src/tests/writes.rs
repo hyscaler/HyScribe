@@ -2546,6 +2546,89 @@ fn an_edit_is_refused_as_php_refuses_it() {
     assert_eq!(edit.unwrap().file, "2026/10/big.jpg");
 }
 
+/// The serialized metadata of an image: its file, the original it was
+/// scaled from, and the files of its sizes.
+fn image_meta(file: &str, original: Option<&str>, sizes: &[(&str, &str)]) -> &'static [u8] {
+    let text = |text: &str| format!("s:{}:\"{text}\";", text.len());
+    let mut body = text("file") + &text(file);
+    let mut count = 1;
+    if let Some(original) = original {
+        body += &(text("original_image") + &text(original));
+        count += 1;
+    }
+    if !sizes.is_empty() {
+        let size = |(name, file): &(&str, &str)| {
+            format!("{}a:1:{{{}{}}}", text(name), text("file"), text(file))
+        };
+        let inner: String = sizes.iter().map(size).collect();
+        body += &format!("{}a:{}:{{{inner}}}", text("sizes"), sizes.len());
+        count += 1;
+    }
+    let serialized = format!("a:{count}:{{{body}}}");
+    Box::leak(serialized.into_bytes().into_boxed_slice())
+}
+
+/// The file an edit starts from is found in the metadata as PHP finds it:
+/// by the original image, or a size in the file's own folder or with none,
+/// and not by a file name too short to be one; an original outside the
+/// uploads is not ported.
+#[test]
+fn an_edit_finds_its_file_in_the_metadata() {
+    use crate::posts::write::src_matches;
+    let matches = |meta: &'static [u8], src: &str| {
+        let meta = hyscribe_phpser::unserialize(meta).unwrap();
+        src_matches(src.as_bytes(), &meta)
+    };
+    let scaled = image_meta("2026/10/x-scaled.jpg", Some("x.jpg"), &[]);
+    assert!(matches(scaled, "http://a.test/2026/10/x.jpg"));
+    assert!(!matches(scaled, "http://a.test/2026/11/x.jpg"));
+    let flat = image_meta("plain.jpg", None, &[("thumbnail", "plain-150x150.jpg")]);
+    assert!(matches(flat, "http://a.test/plain-150x150.jpg?v=1"));
+    assert!(!matches(flat, "http://a.test/other.jpg"));
+    let short = image_meta("a.jp", None, &[]);
+    assert!(!matches(short, "http://a.test/a.jp"));
+    let turn = r#""modifiers":[{"type":"rotate","args":{"angle":90}}]"#;
+    let on =
+        |path: &str| format!(r#""src":"http://127.0.0.1:8081/wp-content/uploads/{path}",{turn}"#);
+    // An original that leaves the uploads folder is not ported.
+    let outside = media_changed(
+        vec![(9139, "_wp_attached_file", b"/x/big-scaled.jpg")],
+        Vec::new(),
+    );
+    let (edit, status, _) = edit_of(&outside, 9139, &on("2026/10/big-scaled.jpg"));
+    assert!(edit.is_none() && status == 501);
+}
+
+/// A title, caption or description of an edit that is not text is not
+/// ported, and the request's own context answers it.
+#[test]
+fn an_edit_stops_at_text_it_cannot_read() {
+    let site = media_changed(Vec::new(), Vec::new());
+    for body in [
+        r#""rotation":90,"title":{"raw":5}"#,
+        r#""rotation":90,"title":"x","caption":{"raw":5}"#,
+        r#""rotation":90,"title":"x","caption":"y","description":{"raw":5}"#,
+    ] {
+        let (edit, status, text) = edit_of(&site, 9131, body);
+        assert!(edit.is_none() && status == 501, "{body}: {status} {text}");
+    }
+    let src = r#""src":"http://127.0.0.1:8081/wp-content/uploads/2026/10/sunset.jpg""#;
+    let body = format!(r#"{{{src},"rotation":90}}"#);
+    let asked = Asked::new(
+        "administrator",
+        "POST",
+        "/wp/v2/media/9131/edit&context=edit",
+        &body,
+    );
+    let (plan, served) = on(&media("administrator"), &asked, Outcome::Written(9133));
+    assert!(plan.is_some());
+    assert!(
+        text_of(&served).contains(r#""raw""#),
+        "{}",
+        text_of(&served)
+    );
+}
+
 /// Who may edit: those who may upload.
 #[test]
 fn an_edit_asks_for_upload_rights() {

@@ -417,6 +417,23 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
             assert_eq!(left, action != 0, "{action} {statements}");
         }
     }
+    // The sizes of an attachment cannot be written where the folder locks.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, uploads) = kept("photo.jpg");
+        let folder = dir.path().join(month_of(&time));
+        let uploads = uploads.with_hooks(Arc::new(Locks(folder.clone())));
+        let prepared = uploads.edited(&site, &edit(), (&time, WHO)).unwrap();
+        let mut conn = Connection::connect_with(&options).await.unwrap();
+        let mut outer = conn.begin().await.unwrap();
+        let actions = Actions::On(&writer, &mut outer, None);
+        let done = uploads
+            .complete_edit(&site, actions, &ctx, (&prepared, &edit()))
+            .await;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(done, Err(Refused::Failed(_))), "{done:?}");
+    }
     // A site whose sizes cannot be written stops with that reason.
     let (dir, uploads) = kept("photo.jpg");
     let prepared = uploads.edited(&site, &edit(), (&time, WHO)).unwrap();
@@ -431,7 +448,27 @@ async fn the_edit_s_actions_write_its_rows_and_stop_whole() {
         .complete_edit(&site, actions, &ctx, (&prepared, &edit()))
         .await;
     assert!(done.is_err());
+    // The edit's last action is refused on that database too.
+    let generated = uploads.generate(&site, &prepared.handled, 1).unwrap();
+    let refused = writer.begin_on(&mut outer).await;
+    assert!(saved(refused, 1, &generated, 7).await.is_err());
     drop(dir);
+}
+
+/// Hooks that lock `0`, the folder of the month, once an attachment is
+/// inserted, so that its sizes cannot be written.
+#[cfg(unix)]
+struct Locks(std::path::PathBuf);
+
+#[cfg(unix)]
+impl hyscribe_image::hooks::Hooks for Locks {}
+
+#[cfg(unix)]
+impl crate::uploads::UploadHooks for Locks {
+    fn add_attachment(&self, _id: u64) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
 }
 
 /// What the metadata row says, as text.

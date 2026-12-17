@@ -45,6 +45,11 @@ pub(crate) fn settings(config: &Config, home: &Path) -> (Vec<String>, Result<Set
             &home.join("themes"),
         )),
         secret: hyscribe_http::secret_key(&config.salts),
+        health: hyscribe_http::HealthCron {
+            home: home.to_path_buf(),
+            home_url: config.home_url.clone(),
+            site_url: config.site_url.clone(),
+        },
     };
     (lines, off.map_or(Ok(settings), Err))
 }
@@ -72,6 +77,8 @@ pub(crate) struct Settings {
     extensions: Arc<hyscribe_ext::Runtime>,
     /// The configured `SECRET_KEY`, which the extensions' `wp_hash()` takes.
     secret: Option<hyscribe_config::Secret>,
+    /// The host of the weekly Site Health check, which reads this machine.
+    health: hyscribe_http::HealthCron,
 }
 
 /// The extensions active as `writer` reads `active_plugins` now; none when
@@ -96,7 +103,13 @@ async fn once(
 ) {
     let extensions = active(writer, settings).await;
     let extensions = extensions.as_ref().map(|cron| cron as &dyn Extensions);
-    let run = (settings.constants, settings.uploads.as_path(), extensions);
+    let health: &dyn hyscribe_write::cron::SiteHealth = &settings.health;
+    let run = (
+        settings.constants,
+        settings.uploads.as_path(),
+        extensions,
+        Some(health),
+    );
     let ran = wp_cron(&|| begun(writer.begin()), run, clock, failed).await;
     let lines = match ran {
         Ok(Ran::Idle) => Vec::new(),

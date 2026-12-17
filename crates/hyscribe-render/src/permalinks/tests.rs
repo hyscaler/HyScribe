@@ -598,3 +598,31 @@ fn the_taxonomy_bases_are_filtered_as_get_option_answers() {
     );
     assert_eq!(links.category_slug(), "category");
 }
+
+#[test]
+fn numeric_slugs_read_as_dates_where_the_structure_says() {
+    let conflicts = |slug: &str, name: &str, structure: &str| {
+        conflicts_with_date_archive(slug.as_bytes(), name.as_bytes(), structure.as_bytes())
+    };
+    assert!(conflicts("99", "", "/%postname%/"));
+    assert!(conflicts("99", "earlier", "/0/%postname%/"));
+    assert!(conflicts("12", "", "/%year%/%postname%/"));
+    assert!(!conflicts("13", "", "/%year%/%postname%/"));
+    assert!(conflicts("31", "", "/%monthnum%/%postname%/"));
+    assert!(!conflicts("32", "", "/%monthnum%/%postname%/"));
+    assert!(!conflicts("1", "", "/%category%/%postname%/"));
+    assert!(!conflicts("1", "", ""));
+    assert!(!conflicts("1", "", "/%post_id%/"));
+    // The stored name is the same slug, so the link reads the post itself.
+    assert!(!conflicts("1169", "1169", "/%postname%/"));
+    // A slug of all zeros is no number, and neither is one with letters.
+    assert!(!conflicts("00", "", "/%postname%/"));
+    assert!(!conflicts("", "", "/%postname%/"));
+    assert!(!conflicts("1169-2", "", "/%postname%/"));
+    // A number past the integers casts to the biggest one, not to a year.
+    assert!(!conflicts(
+        "99999999999999999999999",
+        "",
+        "/%year%/%postname%/"
+    ));
+}

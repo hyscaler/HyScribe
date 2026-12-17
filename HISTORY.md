@@ -8,6 +8,69 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The file is `export_wp()`'s byte for byte for the default install and Theme Test Data at `content=all|post|page`, but for the order of terms of one name, which MariaDB answers differently on each run; a type that cannot be exported exports the posts, an unknown one every type, and the language is the acting user's locale, else `WPLANG`, else `en-US`
 - Goldens recorded by `reference/export/golden.sh` from `export_wp()` over the cases of `reference/export/cases.list` hold the post IDs each filtered download has, the language for a site and a user locale, and the three files of each fixture; the filters, a category that is none (a negative one is read with `absint()`), a negative author and the types are tested against them
 - The WXR generator in `hyscribe_render::export` writes the file's bytes from a plain `Export`; the hooks only plugins use are not ported
+- A database error in any read is the 500 page, not a file without its rows; the post types an extension registers are exported with core's (one with `can_export` off exports the posts), and a month or day `00` in a date filter is read as `strtotime()` reads it. The file is still built whole before it is sent, and extension taxonomies' terms and the site icon of the feed header are not yet in it
+
+## 2026-12-17: The users sitemap, where author archives are on
+
+- With `AUTHOR_ARCHIVES=on` the sitemap index lists the users sitemap and `/wp-sitemap-users-1.xml` answers, with the authors of published posts in PHP's order; with it off, the default, the sitemap stays out, as its addresses give away login names
+- `/sitemap.xml` answers 301 to `/wp-sitemap.xml` under pretty permalinks, as PHP does, and no longer the index itself
+
+## 2026-12-17: A site without its keys and salts says so
+
+- Logging in on a site whose keys and salts are missing answered a bare 500 with nothing in the log; the service now prints one line at its start naming the keys and salts that `wp_salt()` can find in neither `.env` nor the site's options, and saying that nobody can log in until they are set in `.env`
+- A login refused for want of a salt prints the same reason to the log once, on the first try and not on every one
+- The line names the keys and salts and never prints a value of any of them; `SECRET_KEY` and `SECRET_SALT` stand in for the keys and the `auth` salt as they do for `wp_salt()`, and a stored option answers for the name it holds
+
+## 2026-12-17: A picture that gets no sizes is said in the log
+
+- A photo over `IMAGE_MAX_MEMORY` (about 26 megapixels at the default 1G, since a job counts 36 working bytes a pixel on top of the source's depth) is kept with no sizes as PHP keeps it, but left no sign; the upload now prints one line naming the picture's size, the limit that stopped it with the value in use and, for the memory, the value that would have been enough, rounded up to a megabyte, never the file name
+- `codec::Error::TooLarge` carries a `Refusal` with the width, height and the limit, so the line is worded once in `hyscribe-image` where its tests cover it, and printed once per upload by `Uploads::generate`, the only place that knows both the refusal and the limits in use
+- `docs/operators/configuration.md` gives the real limit in megapixels next to `IMAGE_MAX_MEMORY`
+
+## 2026-12-17: The setup wizard hands its listening socket to the site
+
+- Setup mode used to close its listener when the wizard wrote `.env`, and the site bound the port again after, so a request that arrived in between got a refused connection and the browser showed an empty page. Setup mode now keeps the socket as a std listener and serves the wizard on a second handle to it, which shares the queue of waiting connections; when `.env` is written the same socket is registered on the site's runtime, so the port never closes and a connection that arrives meanwhile is answered
+- The socket is taken over only when `.env` names the same address setup mode listened on; another one binds afresh and the setup socket closes. A refused configuration or a stop in setup mode ends the process and closes the port as before
+
+## 2026-12-17: A disabled theme falls back like a refused one
+
+- A theme that is active but whose folder is gone, or that is not approved, now says so in the log: one line names the theme and the reason, said once while the reason stays the same and not on every request
+- A theme disabled after three faults within ten minutes (ADR 0022) no longer answers 500 on every request: from the one after the third fault the site is served with Twenty Twenty-Five, exactly as for a theme refused when it loads, with one log line naming the theme and saying that activating it on the Themes screen enables it again, which is what the screen does: activation deletes `faults.txt` and approves the theme
+- The error page of the faulting request stands as it is, the third fault's with it; a single fault never falls back. The admin counts a theme the default one serves, disabled among the reasons, so its screens name the theme served, and the page cache needs no change: error pages were never kept, and activating a theme writes the options that purge the cache
+
+## 2026-12-17: The site serves an active plugin's public files
+
+- `/wp-content/plugins/<id>/<file>` now answers from the installed package's `public/` folder, with the same path rules, types and `Last-Modified` and `ETag` conditional answers as an installed theme's files; both share one function from the package's folder onward
+- The plugin must be approved and active, its `replaces` file named by `active_plugins`, as the runtime decides what is active: an installed but unapproved or inactive package puts nothing on the site's origin, and a port renamed from its upstream is served under its own id, not the replaced file's folder. A faulted plugin's files are still served, as PHP's web server serves a plugin's files whatever its state
+- Never served: a path leaving `public/` (`..`, an encoded dot or slash, a hidden name, a link leading out), PHP source, and any file of the package beside `public/` (`hyscribe.ext.toml`, `extension.wasm`, `approved.ext.toml`, `faults.txt`, `origin.txt`)
+- The limit removed from the plugin guides of `docs/extensions/`
+
+## 2026-12-17: The widgets routes refuse before storing
+
+- `GET /wp/v2/sidebars`, `/wp/v2/sidebars/<id>`, `/wp/v2/widgets` and `/wp/v2/widgets/<id>` answered 501 in the states where `retrieve_widgets()` would store, for a visitor too, where PHP answers its permission check first: a visitor now gets 401 and a logged in user without `edit_theme_options` 403, `rest_cannot_manage_widgets`, whatever the state, as on the Theme Test Data with Twenty Twenty-Five active
+- PHP stores the widgets before it refuses, too; HyScribe stores nothing for a refused request
+- The 501 stays for a user who passes that check where PHP would store, and for `OPTIONS`, whose `Allow` header runs the check before answering; the goldens `widgets-default.tsv` needed no re-recording, its refused rows matching PHP's 401 and 403 as they stand
+
+## 2026-12-17: The Events and News widget answers without a fetch
+
+- The Dashboard's Events and News widget stops sitting on "Loading": its two admin Ajax requests are answered instead of 501, each after the checks PHP makes in the same order (`dashboard-widgets` after the login alone, `get-community-events` after `check_ajax_referer( 'community_events' )`)
+- HyScribe makes no outbound request for either, so the feed loader prints what PHP prints for both feeds with `WP_HTTP_BLOCK_EXTERNAL` on, and the events answer the error PHP sends then
+- Nothing is stored; PHP would cache the widget's markup in the `dash_v2_` transient for twelve hours
+
+## 2026-12-17: The edit context suffixes a numeric sample slug
+
+- A post's `generated_slug` in the edit context is the number's saved suffix when the title makes a number the permalink structure would read as a year, month or day: PHP answers `1169-2` for the saved post of that name, HyScribe answered the bare `1169` because `get_sample_permalink()`'s slug never went through `wp_unique_post_slug()`'s date archive check
+- The check moved from `hyscribe-write`'s save path to `hyscribe_render::permalinks::conflicts_with_date_archive`, one rule for the save and the read; the save path is unchanged
+
+## 2026-12-17: The Privacy screen's Policy Guide tab answers
+
+- `options-privacy?tab=policyguide` no longer answers 501: hs-admin serves PHP's `privacy-policy-guide.php` with it, the tabs with Policy Guide active, the guide text and core's suggested policy text in the copy box, the same refusal as the Settings tab for a user who may not manage the privacy options
+- The suggested text stays one copy: the tab derives `get_default_content( false, false )` from the block markup the `create-privacy-page` action writes
+
+## 2026-12-17: The weekly Site Health check runs as a scheduled job
+
+- `wp_site_health_scheduled_check` is now one of the core jobs HyScribe runs: it runs the Status tab's own checks and stores the good, recommended and critical counts in the `health-check-site-status-result` transient, the same form the tab's save writes, so the Dashboard widget answers before anyone opens Site Health
+- The job is answered by the binary itself (the HTTP crate's host, wired through a new `SiteHealth` seam in the cron module); without a host, as under the testkit, the event stays in the `cron` option for PHP WordPress
 
 ## 2026-12-17: v0.2.7
 
@@ -187,6 +250,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Posts, pages and attachments: the `action-trash`, `action-set-homepage` and `action-set-posts-page` links, attachments' `edit_root` and `edit-root` link, and deleting an attachment clears the edit root it was
 - Settings: `page_for_privacy_policy`, set only by a user who manages privacy options; revisions' `meta` holds the revisioned keys, which core registers for the `footnotes` of posts, pages and synced patterns, and synced patterns now carry `author`; CORS honours the methods a response names; a media upload naming a `url` answers 501; `absint()` caps what overflows at the largest integer, so a page past it reads as the empty page of terms, comments and search while users keep the offset PHP casts, and a note's move is checked on the update, not in the `Allow` header
 - The REST route data (`rest-routes.json`, `rest-descriptions.json`, `rest-settings.json`, `rest-post-types.json`) is exported from WordPress 7.2
+
 ## 2026-12-12: Comment reactions and the 7.2 test fixture
 
 - Every read of comments leaves out reactions as well as notes, as PHP 7.2 does: the comment template, the held comments of a commenter, the comment feeds, the latest comments, the counts and pending counts, the comments list and a comment's replies. The last modified date of the comments leaves both out too (a 7.2 change)
@@ -211,10 +275,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Block attribute strings inside block delimiters are sanitized again one level deeper; past eight levels a string becomes empty, where PHP would run out of stack first
 - `safecss_filter_attr()` allows 7.2's new properties: `background-clip` with its WebKit companions, `text-shadow` and the anchor positioning properties
 - The legacy parser's block attribute filtering differs from PHP 7.2 only where 7.2's rewritten block parser does
+
 ## 2026-12-11: The extension host on WordPress 7.2
 
 - `wp_kses_force_legacy_parser`, the 7.2 filter that picks the sanitizer, is a sensitive hook (ADR 0022 amended): an extension needs the sensitive grant to attach to it; `wp_upgrade`, `after_db_upgrade` and `wp_inline_script_attributes` reach extensions under their WordPress names
 - The save hooks, the Plugins screen, the extension's admin pages, front end URLs, reads, content and REST routes were re-recorded from PHP 7.2 with the plugin the test extension stands in for, which loads unchanged; only the rewrite rules (the random rules, no sitemap stylesheets), 7.2's block styles and the version texts differ
+
 ## 2026-12-12: The front end follows WordPress 7.2
 
 - The front end's goldens (pages of the default install and of the bundled themes, titles, authors, comments, site edits, pretty permalinks, attachment and duotone pages, loaders, files, private views, the toolbar, previews, comment posts, lost password and confirmation links) are recorded again over the 7.2 fixture with its pinned dates, so `?m=2026102` is October 2026's archive as PHP 7.2 answers it
@@ -223,6 +289,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The post excerpt block puts no space before an empty or absent more link, and none before the more link of an empty excerpt
 - The stylesheets of the comments pagination next and previous blocks and of the query no results block are printed with their blocks; `jquery-migrate` is 3.6.0
 - The bundled themes' pattern exports name the oracle's address as the other exports do
+
 ## 2026-12-12: The About, Fonts and Connectors screens
 
 - hs-admin answers `about`, `credits`, `freedoms`, `privacy` and `contribute` for every signed in user as PHP 7.2 prints them, `freedoms?privacy-notice` redirects to `privacy` with a 301, and `font-library` and `options-connectors` print the boot package's mount point, start script, route modules and preloads for who may edit theme options or manage options. Credits show the page PHP prints without the wordpress.org lists, as for a site with no outbound HTTP, since this server asks nobody for them. Update WordPress stays the refusal PHP gives where file changes are off.
@@ -235,6 +302,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The dashboard, comments and media screens print `list_args` as 7.2 does, the media frame and its templates (title id, "Close", aria-disabled paging), the uploader script, the profile (heading, described-by ids, the pending email notices, the application passwords hint and row headers), General and Reading settings (blank line, RSS and visibility fieldsets, the pending admin email notices) and Media settings' full-width cell
 - The Appearance menu lists Fonts before Customize, the Themes screen lists Ipsum with its own screenshot extension and prints the theme overlay as 7.2 does, the block editor's settings carry `autoAttachMediaEnabled` and the core/icon binding, and a theme without `theme.json` loads the classic layout styles
 - The `pages` and `appearance` goldens were recorded again on the pinned fixture (a post's date is the install date, not the test day, and the auto-update message is masked)
+
 ## 2026-12-11: Core block renders of WordPress 7.2, part one
 
 - The gallery, cover, video, icon, button, avatar and search blocks render as 7.2 does, matched against goldens recorded on the 7.2 oracle (`reference/gallery`, `cover`, `video`, `icon`, `button`, `search`, `core-blocks`, `attachment-image`), each with new cases for what 7.2 changed
@@ -256,6 +324,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `data-wp-each` renders a template's inner markup after it for each item of a list, and `data-wp-router-region` is processed, as `WP_Interactivity_API` 7.2 does; markup using them is no longer left unprocessed
 - A query block with enhanced pagination now enqueues its view module, marks its pagination links and numbers for the client router, and its first router region adds the router's state, loading bar styles, footer markup and messages, with the `@wordpress/a11y` live regions that module loads
 - Checked against PHP 7.2 on 93 new cases of `reference/interactivity/golden.php` and four pages of `reference/router-region/page-golden.sh`
+
 ## 2026-12-11: Notes in the trash follow WordPress 7.2
 
 - Trashing a note takes its approved reactions with it at any depth, and a top level note records the replying notes it took as `_wp_trash_meta_children`; restoring the note (`wp_untrash_comment()`) brings back each recorded reply that is still a note replying to it in the trash, while `wp_unspam_comment()` stays as it was; deleting a note deletes its reactions of every status, and the comment count of a post leaves notes and reactions out
@@ -268,10 +337,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Writes are accepted at 61833 and 64486; after the upgrade switching back needs PHP WordPress 7.2 or later
 - New installs write 7.2's rows (`wp_random_base`, `db_version` and `initial_db_version` 64486, the default theme `ipsum`); `wp_random_base` is sanitized and untrailingslashed like the taxonomy bases
 - The test database is now the 7.1.3 install after PHP 7.2's upgrade (`fixtures/default-install/7.1.3-upgraded-7.2`), checked against PHP by `reference/upgrade/golden.sh`; the 7.2 install is a fixture too
+
 ## 2026-12-11: dbDelta follows WordPress 7.2
 
 - The `dbDelta()` port of ADR 0025 reads `INTEGER` as `INT` and, on MariaDB and on MySQL before 8.0.17, takes an integer type written without a display width as equal to the width the server stores (tinyint 4 and 3, smallint 6 and 5, mediumint 9 and 8, int 11 and 10, bigint 20, signed and unsigned), so a repeated call no longer alters those columns, as in WordPress 7.2
 - `delta.tsv` and `delta-mysql.tsv` re-recorded over PHP 7.2 on both engines, with a case of bare, aliased and changed integer columns
+
 ## 2026-12-11: WordPress 7.2 admin loaders and inline scripts
 
 - `load-styles.php` and `load-scripts.php` answer 410 with a line of plain text, whatever the query or method, as 7.2's do; the admin and login screens print each style and script as its own tag, so the asset printer no longer concatenates
@@ -279,6 +350,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `wp_prefetch_admin_assets()` is ported: the Dashboard and the post lists prefetch the block editor's styles for users who can edit that post type, and every login screen prefetches the admin's assets (the editor's too when `redirect_to` opens the block editor) when the destination is this site's admin; the `wp_prefetch_admin_assets` filter applies
 - The compression test is gone with 7.2's: the footer prints none and `wp-compression-test` is an Ajax action nothing answers
 - `settings_errors()` prints through `wp_admin_notice()`, notices put the class before the id as 7.2's tag builder does, the login notices follow, the Remember Me toggletip gains its hint, and a failed upload prints 7.2's notice and inline script
+
 ## 2026-12-11: WordPress 7.2 block supports and theme.json
 
 - theme.json and the style engine follow 7.2: text shadow presets (`typography.textShadow`, `--wp--preset--text-shadow--<slug>`, `has-<slug>-text-shadow`), the `background.backgroundClip` style with its vendor prefixed declarations, the `label` element, `:required`, `:user-valid`, `:user-invalid` and `::placeholder` states on text inputs and `:hover`, `:focus`, `:focus-visible` and `:active` on selects, and the text clip escapes of states over a text clipped base
@@ -294,6 +366,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The pinned release is WordPress 7.2: the build embeds its `wp-includes` and `wp-admin`, and `wordpress/` and the bundled themes (Ipsum new, Twenty Twenty-Five, Twenty Twenty-Four and Twenty Twenty-Three) are re-exported from the 7.2 oracle
 - 7.2 no longer concatenates styles and scripts (`load-styles.php` and `load-scripts.php` answer 410) and no longer ships `wp-admin/includes/noop.php`, so the export of the registered files boots from a kept copy of 7.1.5's; it dropped `css/dist/block-editor/default-editor-styles.css`, whose two rules `get_default_block_editor_settings()` now holds itself, so the editor settings carry them as a constant and the assets crate reads no file for PHP
 - New in the data: the `/wp/v2/entity-actions` route, the `page_for_privacy_policy` setting and the `author` field of the post types
+
 ## 2026-12-11: WordPress 7.2 random content
 
 - Random content URLs and the `random` query var are served as PHP 7.2 serves them: a 302 to the permalink of a random published post of the home page or archive asked for, a 404 with none, a 301 that drops `random` from a search
@@ -310,6 +383,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The admin menu prints inline SVG icons as `menu-header.php` does and the collapse button's chevron, with Add Theme in the Appearance submenu at position 6 and Customize before Fonts
 - The admin bar prints each node's icon (`_wp_admin_bar_icon()`), drops the greeting from the account item (the display name, the login for an empty name, the people icon without an avatar) and keeps HyScribe's own mark where WordPress's logo was
 - The dashboard's At a Glance shows icons and `comments-count-text`, an empty Quick Draft says "There are no recent drafts.", the Events and News widget and Site Health drop their no-script notice and `hide-if-no-js`, and Screen Options offers meta box reordering; the colour scheme picker carries a `menu_icon_styles` field (empty for every scheme HyScribe offers, as for core's own)
+
 ## 2026-12-11: WordPress 7.2, core block renders
 
 - Tabs take a `wp_unique_prefixed_id( 'tabs_' )` id, number their tabs from one and print the hash and `beforematch` directives of 7.2
@@ -325,6 +399,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - `parse_blocks` follows the 7.2 parser built on `WP_Block_Processor`: a comment ends where an HTML parser ends it (`-->`, `--!>`, `<!-->`), a delimiter's JSON may be followed by form feed, attributes decode with invalid UTF-8 replaced by U+FFFD byte for byte, `"0"` between blocks is kept, and the blocks a document ends inside nest into one another. The size guard for unclosed blocks is gone with the quadratic copying it bounded
 - Excerpts remove footnote references with the tag processor and count the items of `core/list`
 - `wp_truncate_slug()` (once `_truncate_post_slug()`) cuts post, trashed and term slugs, so a long percent-encoded slug is cut on a character instead of being refused; a term slug takes its parent suffix and numeric suffix as 7.2's `wp_unique_term_slug()` does
+
 ## 2026-12-11: WordPress 7.2 security, mail, uploads, feeds and sitemaps
 
 - Comment notifications isolate the author, email and URL fields as 7.2 does (a run of line breaks becomes one space) and send `Reply-To` only for a valid address; the application password created notice is built, with no caller until REST application password creation is ported
@@ -569,6 +644,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 ## 2026-12-02: A slow statement ends its call at once
 
 - A database statement that took a call past its budget let the call finish when the epoch ticker lagged the wall clock, as it does on macOS and Windows CI runners, so an extension could outrun its budget with database work. The statement's time was charged, but only the next epoch deadline looked at it; the call now ends as a timeout right after such a statement
+
 ## 2026-12-03: The row scopes filter before an extension's expressions
 
 - A security review found that the engines merge a scope's derived table into the query, so an extension's predicate that fails or runs long on rows the scope drops told their values apart; confirmed on the fixture over MariaDB and MySQL against the roles option and a user's capabilities

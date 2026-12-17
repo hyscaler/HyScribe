@@ -348,18 +348,18 @@ async fn due_events_are_those_of_hooks_hyscribe_runs_in_php_s_order() {
     rolled_back(async |w| {
         _set_cron_array(w, crons).await.unwrap();
         assert_eq!(
-            wp_get_ready_cron_jobs(w, NOW, None).await.unwrap(),
+            wp_get_ready_cron_jobs(w, NOW, (None, None)).await.unwrap(),
             expected
         );
         // A key that is not a timestamp ends the due ones.
         _set_cron_array(w, later).await.unwrap();
         assert_eq!(
-            wp_get_ready_cron_jobs(w, NOW, None).await.unwrap(),
+            wp_get_ready_cron_jobs(w, NOW, (None, None)).await.unwrap(),
             expected[..1]
         );
         w.fail_after(0);
         assert!(matches!(
-            wp_get_ready_cron_jobs(w, NOW, None).await,
+            wp_get_ready_cron_jobs(w, NOW, (None, None)).await,
             Err(Error::Db(_))
         ));
     })
@@ -414,8 +414,8 @@ async fn the_loop_runs_hyscribe_s_hooks_and_leaves_the_rest_as_php_does() {
     };
     let action = async |conn: &mut Connection, ()| {
         act(writer, conn, &Context { now, ..cron() }, async |w, ctx| {
-            for event in wp_get_ready_cron_jobs(w, ctx.now, None).await? {
-                run(w, (ctx, &no_uploads()), &event, None).await?;
+            for event in wp_get_ready_cron_jobs(w, ctx.now, (None, None)).await? {
+                run(w, (ctx, &no_uploads()), &event, (None, None)).await?;
             }
             Ok(())
         })
@@ -440,11 +440,13 @@ async fn running_an_event_stops_at_a_database_error() {
                 );
             }
             _set_cron_array(w, crons).await.unwrap();
-            wp_get_ready_cron_jobs(w, ctx.now, None).await.unwrap()
+            wp_get_ready_cron_jobs(w, ctx.now, (None, None))
+                .await
+                .unwrap()
         },
         async |w, due| {
             for event in &due {
-                run(w, (&ctx, &no_uploads()), event, None).await?;
+                run(w, (&ctx, &no_uploads()), event, (None, None)).await?;
             }
             Ok(())
         },
@@ -690,8 +692,11 @@ async fn an_extension_s_due_events_fire_its_callbacks() {
         wp_schedule_single_event(w, (NOW, NOW - 4), "plugin_hook", &args(None))
             .await
             .unwrap();
-        assert_eq!(wp_get_ready_cron_jobs(w, NOW, None).await.unwrap(), []);
-        let due = wp_get_ready_cron_jobs(w, NOW, Some(&answering)).await;
+        assert_eq!(
+            wp_get_ready_cron_jobs(w, NOW, (None, None)).await.unwrap(),
+            []
+        );
+        let due = wp_get_ready_cron_jobs(w, NOW, (Some(&answering), None)).await;
         let expected = Event {
             at: NOW - 5,
             hook: Hook::Extension("ext_event".into()),
@@ -699,7 +704,7 @@ async fn an_extension_s_due_events_fire_its_callbacks() {
             recurrence: None,
         };
         assert_eq!(due.unwrap(), std::slice::from_ref(&expected));
-        run(w, (&ctx, &no_uploads()), &expected, None)
+        run(w, (&ctx, &no_uploads()), &expected, (None, None))
             .await
             .unwrap();
         assert_eq!(wp_next_scheduled(w, "ext_event", &x).await.unwrap(), None);
@@ -707,14 +712,73 @@ async fn an_extension_s_due_events_fire_its_callbacks() {
         wp_schedule_single_event(w, (NOW, NOW - 5), "ext_event", &x)
             .await
             .unwrap();
-        run(w, (&ctx, &no_uploads()), &expected, Some(&answering))
-            .await
-            .unwrap();
+        run(
+            w,
+            (&ctx, &no_uploads()),
+            &expected,
+            (Some(&answering), None),
+        )
+        .await
+        .unwrap();
         assert_eq!(wp_next_scheduled(w, "ext_event", &x).await.unwrap(), None);
     })
     .await;
     // A hook whose name is not text is left, as no extension names it.
-    assert_eq!(runs(&Key::String(vec![0xff]), Some(&answering)), None);
+    assert_eq!(runs(&Key::String(vec![0xff]), Some(&answering), None), None);
     let fired = answering.0.into_inner().unwrap();
     assert_eq!(fired, [("ext_event".to_string(), vec![text("x")])]);
+}
+
+/// A host counting the checks it was asked to run.
+#[derive(Default)]
+struct Checked(std::sync::Mutex<usize>);
+
+impl SiteHealth for Checked {
+    fn check<'a>(&'a self, _: &'a mut Write<'_>) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        *self.0.lock().unwrap() += 1;
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// `wp_site_health_scheduled_check` is due only with a host to answer it;
+/// without one it stays in the option for PHP. The run asks the host once
+/// and reschedules the event a week after its own timestamp; with no host
+/// the run refuses.
+#[tokio::test]
+async fn the_weekly_site_health_check_needs_its_host() {
+    let checked = Checked::default();
+    let ctx = cron();
+    rolled_back(async |w| {
+        _set_cron_array(w, Vec::new()).await.unwrap();
+        let hook = "wp_site_health_scheduled_check";
+        wp_schedule_event(w, NOW - 5, "weekly", hook, &args(None))
+            .await
+            .unwrap();
+        assert_eq!(
+            wp_get_ready_cron_jobs(w, NOW, (None, None)).await.unwrap(),
+            []
+        );
+        let mut due = wp_get_ready_cron_jobs(w, NOW, (None, Some(&checked)))
+            .await
+            .unwrap();
+        assert_eq!(due.len(), 1);
+        // With no host the run is refused, the event kept for PHP.
+        assert!(matches!(
+            run(w, (&ctx, &no_uploads()), &due[0], (None, None)).await,
+            Err(Error::Unported(_))
+        ));
+        let expected = due.remove(0);
+        run(w, (&ctx, &no_uploads()), &expected, (None, Some(&checked)))
+            .await
+            .unwrap();
+        assert_eq!(*checked.0.lock().unwrap(), 1);
+        // `wp_reschedule_event()`: again at the first weekly step from the
+        // event's own time that falls after the run.
+        let behind = ctx.now - (NOW - 5);
+        assert_eq!(
+            wp_next_scheduled(w, hook, &args(None)).await.unwrap(),
+            Some(ctx.now + 604_800 - behind % 604_800)
+        );
+    })
+    .await;
 }

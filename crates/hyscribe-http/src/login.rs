@@ -982,34 +982,42 @@ fn logged_in(
     redirect_to: &[u8],
 ) -> Option<(Vec<String>, String)> {
     let site = reads.site;
-    let (Some(user), Some(sessions), Some(salts)) = (
-        reads.found(id),
-        site.sessions.as_ref(),
-        salts(reads, secure),
-    ) else {
-        return None;
-    };
-    let user = signon_writes(reads, user).ok()?;
-    let expiration = expiration(reads.now, remember);
-    let agent = headers
-        .get(header::USER_AGENT)
-        .map_or(&b""[..], HeaderValue::as_bytes);
-    let origin = Origin {
-        ip: b"",
-        ua: agent,
-        login: reads.now,
-    };
-    let token = sessions.create(id, expiration, &origin).ok()?;
-    let cookies = auth_cookies(
-        reads,
-        names,
-        (&user, token.as_bytes()),
-        (remember, secure),
-        salts,
-    );
-    let caps = Capabilities::load(reads, site.db.prefix(), id);
-    let can = |cap: &str| caps.has_cap(reads, cap, &[]);
-    Some((cookies, location(reads, &can, (id, secure), redirect_to)))
+    // The user was found by the check that let them in, and a site with no
+    // sessions never lets anyone in, so neither is missing here.
+    reads
+        .found(id)
+        .zip(site.sessions.as_ref())
+        .and_then(|(user, sessions)| {
+            let Some(salts) = salts(reads, secure) else {
+                // Keys and salts the installation never got: name them to the log
+                // once, not on every try, beside the bare refusal.
+                if let Some(line) = site.missing_salts_once(|name| reads.reads.option(name)) {
+                    eprintln!("{line}");
+                }
+                return None;
+            };
+            let user = signon_writes(reads, user).ok()?;
+            let expiration = expiration(reads.now, remember);
+            let agent = headers
+                .get(header::USER_AGENT)
+                .map_or(&b""[..], HeaderValue::as_bytes);
+            let origin = Origin {
+                ip: b"",
+                ua: agent,
+                login: reads.now,
+            };
+            let token = sessions.create(id, expiration, &origin).ok()?;
+            let cookies = auth_cookies(
+                reads,
+                names,
+                (&user, token.as_bytes()),
+                (remember, secure),
+                salts,
+            );
+            let caps = Capabilities::load(reads, site.db.prefix(), id);
+            let can = |cap: &str| caps.has_cap(reads, cap, &[]);
+            Some((cookies, location(reads, &can, (id, secure), redirect_to)))
+        })
 }
 
 /// Where the login screen sends a user who logged in, who `can` what; with

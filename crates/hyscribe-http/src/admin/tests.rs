@@ -1344,7 +1344,11 @@ async fn refusals() {
             false,
             Some(StatusCode::FORBIDDEN),
         ),
-        ("/hs-admin/export?download[]=1", false, None),
+        (
+            "/hs-admin/export?download[]=1",
+            false,
+            Some(StatusCode::FORBIDDEN),
+        ),
         ("/hs-admin/export?x=1", false, None),
         ("/hs-admin/plugins", false, Some(StatusCode::FORBIDDEN)),
         ("/hs-admin/site-health", false, Some(StatusCode::FORBIDDEN)),

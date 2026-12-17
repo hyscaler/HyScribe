@@ -197,6 +197,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Links come from the render crate's `Site::post_types()` and `Site::taxonomies()`, which the live site answers from the registrations; under plain permalinks an extension's post links read through the site, as its plain link is its query var
 - A hierarchical type's posts are found by their path of names as `get_page_by_path()` finds them (the type's query var goes to `pagename`, `name` stays flat), a missed name is guessed as `redirect_guess_404_permalink()` guesses it, and a user who may edit a draft of a type previews it
 - Bounds for a sandboxed extension: at most 64 post types and 64 taxonomies, a name registered again replacing the first in its place, and rewrite slugs and string `has_archive` limited to 128 characters of letters, digits, `_`, `-`, `/` and `%tags%`; the fuzz target `ext_type_args` reads the arguments
+- A publicly queryable type without `has_archive` lists its posts for `post_type` as the blog does, not as an archive; a query var that is one of core's own is left to core; a feed's last build date covers the public types of extensions; a single asked by ID sends `feed=rss` to `feed=rss2` as PHP does; a term's path by its query var is taken by the rewrite's own `hierarchical` flag; and the queried object of a post type archive carries its label, `has_archive`, `hierarchical` and `public`
 - Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
 
 ## 2026-12-14: Uploads written into the folder that was checked

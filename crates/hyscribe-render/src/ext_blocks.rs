@@ -237,12 +237,6 @@ impl Renderer<'_> {
         self.item_from.is_some()
     }
 
-    /// Whether a block is a child of an item of a post template, whose
-    /// ancestors provide nothing.
-    fn item_child(&self) -> bool {
-        self.item_from == Some(self.provided.len())
-    }
-
     /// What `render_block_context` is handed for `block`, as `WP_Block` has
     /// it: a root block's default context, `postId` and `postType`; an inner
     /// block's own `$context`, the keys it uses of what its ancestors
@@ -288,9 +282,9 @@ impl Renderer<'_> {
         let input = self.filter_input(&uses);
         let answered = self.filter_context(input.clone(), block);
         let unchanged = !root && answered == input;
-        // What the ancestors provide, which a root block has none of and
-        // an item's child only what the post template's filter gave it.
-        let parent = if root || self.item_child() {
+        // What the ancestors provide, which a root block has none of; the
+        // blocks of a post template's item start from nothing.
+        let parent = if root {
             Vec::new()
         } else {
             self.available_context()

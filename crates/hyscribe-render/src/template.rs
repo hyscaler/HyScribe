@@ -281,6 +281,9 @@ pub(crate) struct Renderer<'a> {
     pub(crate) ext_types: HashMap<String, Option<std::rc::Rc<crate::ext_blocks::ExtType>>>,
     /// The context blocks of extensions provide to their inner blocks.
     pub(crate) provided: Vec<(String, Value)>,
+    /// Where a post template's item starts in `provided`: the item's blocks
+    /// get only the post, as `core/post-template` hands them.
+    pub(crate) item_from: Option<usize>,
     /// Whether an extension filters `render_block_context`, once asked.
     pub(crate) context_filter: Option<bool>,
     /// The names of the blocks being rendered, kept only while an
@@ -356,6 +359,7 @@ impl<'a> Renderer<'a> {
             gallery: None,
             ext_types: HashMap::new(),
             provided: Vec::new(),
+            item_from: None,
             context_filter: None,
             block_parents: Vec::new(),
             filtered: None,

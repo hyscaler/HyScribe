@@ -714,8 +714,19 @@ impl Extensions {
                         continue;
                     };
                     let (anchor, position) = (utf8(anchor), utf8(position));
+                    // `register_block_type_from_metadata()`: block.json's
+                    // camel cased positions, none of which hooks a block
+                    // to itself.
+                    let position = position.as_deref().and_then(|position| match position {
+                        "before" | "after" => Some(position),
+                        "firstChild" => Some("first_child"),
+                        "lastChild" => Some("last_child"),
+                        _ => None,
+                    });
                     if let (Some(anchor), Some(position)) = (anchor, position) {
-                        block_hooks.push((anchor, position, block.name.clone()));
+                        if anchor != block.name {
+                            block_hooks.push((anchor, position.to_string(), block.name.clone()));
+                        }
                     }
                 }
             }

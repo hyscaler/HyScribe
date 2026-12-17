@@ -43,6 +43,61 @@ fn weight(block: &Block) -> usize {
     own + block.inner_blocks.iter().map(weight).sum::<usize>()
 }
 
+/// `block.json`'s metadata as `register_block_type_from_metadata()` leaves
+/// it: after `block_type_metadata`, and the settings it makes of it after
+/// `block_type_metadata_settings` (the attributes, supports and context of
+/// the type), which a plugin such as WooCommerce changes for its blocks.
+fn filtered_metadata(metadata: Value) -> Value {
+    let metadata = if hooks::has_filter("block_type_metadata") {
+        hooks::apply_filters_taking_any("block_type_metadata", metadata.clone(), Vec::new)
+    } else {
+        metadata
+    };
+    if !hooks::has_filter("block_type_metadata_settings") {
+        return metadata;
+    }
+    let field = |name: &str, setting: &str| {
+        metadata
+            .get_str(name)
+            .map(|value| (key(setting), value.clone()))
+    };
+    let settings: Vec<(Key, Value)> = [
+        field("attributes", "attributes"),
+        field("supports", "supports"),
+        field("usesContext", "uses_context"),
+        field("providesContext", "provides_context"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let answer = hooks::apply_filters_taking_any(
+        "block_type_metadata_settings",
+        Value::Array(settings),
+        || vec![metadata.clone()],
+    );
+    let Value::Array(settings) = answer else {
+        return metadata;
+    };
+    let get = |name: &str| {
+        settings
+            .iter()
+            .find(|(k, _)| *k == key(name))
+            .map(|(_, v)| v.clone())
+    };
+    let mut fields = Vec::new();
+    for (setting, name) in [
+        ("attributes", "attributes"),
+        ("supports", "supports"),
+        ("uses_context", "usesContext"),
+        ("provides_context", "providesContext"),
+    ] {
+        if let Some(value) = get(setting) {
+            fields.push((key(name), value));
+        }
+    }
+    Value::Array(fields)
+}
+
 impl Renderer<'_> {
     /// The block type an extension registered as `name`, found once for the
     /// render.
@@ -59,7 +114,7 @@ impl Renderer<'_> {
                  metadata,
                  dynamic,
              }| {
-                let block = BlockType::from_metadata(&metadata);
+                let block = BlockType::from_metadata(&filtered_metadata(metadata));
                 Rc::new(ExtType {
                     name,
                     block,
@@ -97,7 +152,11 @@ impl Renderer<'_> {
                 put("postType", text(&post.post_type));
             }
         }
-        if let Some(query) = &self.context.query {
+        let (own, from) = match self.item_from {
+            Some(from) => (None, from),
+            None => (self.context.query.as_ref(), 0),
+        };
+        if let Some(query) = own {
             put("queryId", query.id.clone().unwrap_or(Value::Null));
             put("query", query.query.clone());
             if let Some(layout) = &query.display_layout {
@@ -105,7 +164,7 @@ impl Renderer<'_> {
             }
             put("enhancedPagination", Value::Bool(query.enhanced_pagination));
         }
-        for (name, value) in &self.provided {
+        for (name, value) in &self.provided[from..] {
             put(name, value.clone());
         }
         available

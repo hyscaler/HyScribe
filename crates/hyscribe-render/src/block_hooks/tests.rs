@@ -233,7 +233,16 @@ fn a_template_part_is_wrapped_for_its_children() {
     let dispatch = hooked(vec![("core/template-part", "last_child", "ext/l")]);
     let dispatch: Arc<dyn Dispatch> = Arc::new(dispatch);
     let out = scoped(&dispatch, || {
-        in_template_part(b"<p>x</p>", None, &Value::Null, Callback::Insert, b"theme")
+        in_template_part(
+            b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->",
+            None,
+            &Value::Null,
+            Callback::Insert,
+            b"theme",
+        )
     });
-    assert_eq!(out, b"<p>x</p><!-- wp:ext/l /-->");
+    assert_eq!(
+        out,
+        b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph --><!-- wp:ext/l /-->"
+    );
 }

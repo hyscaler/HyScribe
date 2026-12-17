@@ -886,7 +886,11 @@ fn values_on() -> bool {
 /// The JSON of the first member named `name` in `json`, at any depth.
 fn member<'a>(json: &'a str, name: &str) -> &'a str {
     let key = format!("{}:", json::string(name));
-    let rest = json.find(&key).map_or("", |at| &json[at + key.len()..]);
+    // PHP escapes the slashes of a name such as `ns/name`.
+    let escaped = key.replace('/', "\\/");
+    let found = json.find(&key).map(|at| &json[at + key.len()..]);
+    let found = found.or_else(|| json.find(&escaped).map(|at| &json[at + escaped.len()..]));
+    let rest = found.unwrap_or("");
     let (mut depth, mut quoted, mut escaped) = (0u32, false, false);
     for (at, c) in rest.char_indices() {
         let end = match c {
@@ -975,9 +979,11 @@ fn block(args: Vec<Value>) -> Answer {
 /// handed, as JSON, before its inner blocks' markup.
 fn card(args: Vec<Value>) -> Answer {
     let block = json_of(args.get(2));
+    // Plain text, as `key=value;...`: no quote or dash for the texturizing
+    // of the page to change, so PHP's and the extension's agree byte for byte.
     let raw = |json: &str, name: &str| match member(json, name) {
         "" => "null".to_string(),
-        found => found.to_string(),
+        found => found.trim_matches('"').replace("\\/", "/"),
     };
     let context = member(&block, "context");
     let query = member(context, "query");
@@ -999,16 +1005,20 @@ fn card(args: Vec<Value>) -> Answer {
     ];
     let fields: Vec<String> = fields
         .iter()
-        .map(|(name, value)| format!("\"{name}\":{value}"))
+        .map(|(name, value)| format!("{name}={value}"))
         .collect();
     let content = args.get(1).and_then(Value::text).unwrap_or_default();
-    text(format!("<i class=\"ext-bc\">{{{}}}</i>{content}", fields.join(",")))
+    text(format!("<i class=\"ext-bc\">{}</i>{content}", fields.join(";")))
 }
 
 /// `render_block_context`: the card is told the context was filtered.
 fn block_context(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blocks") {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
     let context = json_of(args.first());
-    let named = member(&json_of(args.get(1)), "blockName") == "\"hyscribe-test\\/card\"";
+    let named = member(&json_of(args.get(1)), "blockName").replace("\\/", "/")
+        == "\"hyscribe-test/card\"";
     if !named {
         return Ok(args.into_iter().next().unwrap_or(Value::Null));
     }
@@ -1022,6 +1032,9 @@ fn block_context(args: Vec<Value>) -> Answer {
 
 /// `hooked_block_types`: the hooked block goes before the site title too.
 fn hooked_types(args: Vec<Value>) -> Answer {
+    if switched().as_deref() != Some("blocks") {
+        return Ok(args.into_iter().next().unwrap_or(Value::Null));
+    }
     let types = json_of(args.first());
     let at = (first_of(&args, 1), first_of(&args, 2));
     if at != ("before".to_string(), "core/site-title".to_string()) {
@@ -3641,16 +3654,15 @@ impl Plugin for Guest {
         shortcodes::register("ext", Cb::Shortcode).map_err(why)?;
         blocks::register("blocks/card", Some(Cb::Render.into())).map_err(why)?;
         blocks::register("blocks/static", None).map_err(why)?;
-        // The block types and hooks of the `blocks` state, as the plugin it
-        // stands in for adds them in that state only.
-        if switched().as_deref() == Some("blocks") {
-            blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
-            blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
-            hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
-            hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
-            let name = "hooked_block_hyscribe-test/hooked";
-            hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
-        }
+        // The block types and filters of the `blocks` state: a package
+        // with no `block.json` in these folders has no block types, and the
+        // filters answer only in that state.
+        blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
+        hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
+        hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
+        let name = "hooked_block_hyscribe-test/hooked";
+        hooks::on_filter(name, Cb::HookedBlock, 10, 5).map_err(why)?;
         admin_pages().map_err(why)?;
         let answered = in_init();
         if answered == IN_INIT {

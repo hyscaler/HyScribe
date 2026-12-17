@@ -1075,6 +1075,124 @@ async fn post_writes_are_php_s() {
     }
 }
 
+/// The blocks an extension hooks, as the test extension's block types are
+/// in the `blocks` state.
+struct HookedBlocks;
+
+impl hyscribe_model::hooks::Dispatch for HookedBlocks {
+    fn attached(&self, _: &str) -> bool {
+        false
+    }
+
+    fn filter(
+        &self,
+        _: &str,
+        value: hyscribe_phpser::Value,
+        _: &[hyscribe_phpser::Value],
+    ) -> hyscribe_phpser::Value {
+        value
+    }
+
+    fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
+
+    fn block_hooks(&self) -> Vec<(String, String, String)> {
+        let hooked = "hyscribe-test/hooked";
+        [
+            ("core/post-title", "after"),
+            ("core/post-content", "last_child"),
+        ]
+        .into_iter()
+        .map(|(anchor, position)| (anchor.into(), position.into(), hooked.into()))
+        .collect()
+    }
+}
+
+/// A post saved with blocks an extension hooked, or with
+/// `_wp_ignored_hooked_blocks` already in its meta, leaves the rows PHP's
+/// save does: the meta written as PHP writes it (merged with what it held),
+/// and the `ignoredHookedBlocks` of the anchors in the content.
+#[tokio::test(flavor = "multi_thread")]
+async fn saves_with_hooked_blocks_are_php_s() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let body = r#"{"content":"<!-- wp:post-title /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->"}"#;
+    let cases = [
+        ("rest-posts-update-hooked", None, true),
+        (
+            "rest-posts-update-hooked-existing",
+            Some(r#"["hyscribe-test\/other"]"#),
+            true,
+        ),
+        (
+            "rest-posts-update-ignored-kept",
+            Some(r#"["hyscribe-test\/hooked"]"#),
+            false,
+        ),
+    ];
+    for (golden, meta, hooked) in cases {
+        fresh_with("").await;
+        let insert = |meta: &str| {
+            format!(
+                "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_wp_ignored_hooked_blocks', '{}')",
+                meta.replace('\\', "\\\\")
+            )
+        };
+        if let Some(meta) = meta {
+            let mut conn = saves_conn().await;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(insert(meta)))
+                .execute(&mut conn)
+                .await
+                .unwrap();
+        }
+        let site = site(false, dir.path()).await;
+        let dispatch: Arc<dyn Dispatch> = Arc::new(HookedBlocks);
+        let then = move |rest: &Rest, request: &hyscribe_rest::Request| {
+            let answer = || hyscribe_rest::answer(rest, request);
+            let answer = if hooked {
+                scoped(&dispatch, answer)
+            } else {
+                answer()
+            };
+            match answer {
+                hyscribe_rest::Answer::Write(pending) => *pending,
+                _ => panic!("served at once"),
+            }
+        };
+        let pending = as_admin(
+            &site,
+            ("POST", "/?rest_route=/wp/v2/posts/1", body),
+            (b"", None),
+            then,
+        )
+        .await;
+        let ctx = crate::rest::writes::context(&site, &pending.plan, now());
+        let setup = async |conn: &mut hyscribe_db::Connection| {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(
+                "DELETE FROM wp_postmeta WHERE meta_key = '_wp_ignored_hooked_blocks'",
+            ))
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+            if let Some(meta) = meta {
+                sqlx::raw_sql(sqlx::AssertSqlSafe(insert(meta)))
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok::<_, String>(())
+        };
+        let action = async |conn: &mut hyscribe_db::Connection, ()| {
+            let outcome = acted(conn, &pending.plan, &ctx).await;
+            assert!(matches!(outcome, Outcome::Written(_)), "{golden}");
+            Ok(())
+        };
+        check_writes(&fixture_database(), golden, setup, action)
+            .await
+            .unwrap();
+    }
+}
+
 /// The navigation menus' and synced patterns' writes leave the rows PHP's
 /// leave, planned over `wordpress_saves` and written on the fixture, each
 /// with `reference/rest/site-writes.sql`'s posts.

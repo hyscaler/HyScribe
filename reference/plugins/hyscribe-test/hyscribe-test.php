@@ -2364,17 +2364,25 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 			'filtered' => $context['hyscribe-test/filtered'] ?? null,
 			'inner'    => $count( $block->parsed_block['innerBlocks'] ),
 		);
-		return '<i class="ext-bc">' . wp_json_encode( $out ) . '</i>' . $content;
+		// Plain `key=value;...` text: nothing for wptexturize to change.
+		$fields = array();
+		foreach ( $out as $name => $value ) {
+			$fields[] = $name . '=' . ( null === $value ? 'null' : $value );
+		}
+		return '<i class="ext-bc">' . implode( ';', $fields ) . '</i>' . $content;
 	};
 
-	add_action(
-		'init',
-		function () use ( $hyscribe_test_card ) {
-			foreach ( array( 'ctx', 'hooked' ) as $folder ) {
-				register_block_type( __DIR__ . '/blocks/' . $folder, array( 'render_callback' => $hyscribe_test_card ) );
-			}
+	$hyscribe_test_register = function () use ( $hyscribe_test_card ) {
+		foreach ( array( 'ctx', 'hooked' ) as $folder ) {
+			register_block_type( __DIR__ . '/blocks/' . $folder, array( 'render_callback' => $hyscribe_test_card ) );
 		}
-	);
+	};
+	// Loaded by the write oracle after `init`, the types are made at once.
+	if ( did_action( 'init' ) ) {
+		$hyscribe_test_register();
+	} else {
+		add_action( 'init', $hyscribe_test_register );
+	}
 
 	add_filter(
 		'render_block_context',

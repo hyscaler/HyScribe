@@ -40,7 +40,9 @@ impl Renderer<'_> {
             enhanced_pagination,
         };
         let outer = self.context.query.replace(context);
+        let item = self.item_from.take();
         let content = self.saved_markup(block);
+        self.item_from = item;
         self.context.query = outer;
         match id.filter(|_| enhanced_pagination) {
             Some(id) => {
@@ -136,7 +138,9 @@ impl Renderer<'_> {
             items.extend_from_slice(format!("<li{key} class=\"{}\">", esc_attr(&class)).as_bytes());
             // Each post renders as a `core/null` block with the template's
             // attributes, whose `render_block` filters see its class.
+            let item = self.item_from.replace(self.provided.len());
             let content = self.saved_markup(block);
+            self.item_from = item;
             items.extend(elements_class(content, block));
             items.extend_from_slice(b"</li>");
         }

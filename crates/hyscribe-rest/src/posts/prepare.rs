@@ -411,23 +411,35 @@ fn prepared(
     let theme = context.site.theme().slug().as_bytes();
     let hooks =
         |content: &[u8]| crate::templates::content::in_parent(content, b"post-content", theme);
+    // `insert_hooked_blocks_into_rest_response()` also puts the wrapper's
+    // `ignoredHookedBlocks` in the response's meta, as JSON.
+    let mut root_ignored: Option<Vec<u8>> = None;
+    let kept = hooked
+        .then(|| context.site.post_meta(post.id, "_wp_ignored_hooked_blocks"))
+        .flatten();
+    if hooked && !hyscribe_render::block_hooks::active() {
+        root_ignored = kept
+            .as_deref()
+            .filter(|kept| !hyscribe_phpser::is_empty_string(kept))
+            .and_then(hyscribe_phpser::json_decode)
+            .filter(|list| !list.is_empty())
+            .map(|list| hyscribe_render::block_hooks::encode_ignored(&list));
+    }
     let raw = match (hooked, blocks) {
         (false, _) => post.content.clone(),
         (true, _) if hyscribe_render::block_hooks::active() => {
-            // Blocks an extension hooked: the content with them in, and
-            // their `ignoredHookedBlocks` for the post's meta, which a
-            // response does not carry yet.
-            let ignored = context.site.post_meta(post.id, "_wp_ignored_hooked_blocks");
+            // Blocks an extension hooked: the content with them in.
             let from = hyscribe_render::block_hooks::from_post_object(
                 &post.content,
-                (post.post_type.as_str(), ignored.as_deref()),
+                (post.post_type.as_str(), kept.as_deref()),
                 &hyscribe_render::post::wp_post(post),
                 hyscribe_render::block_hooks::Callback::InsertAndSet,
                 theme,
             );
-            if from.root_ignored.is_some() {
-                return Err(RestError::not_ported());
-            }
+            root_ignored = from
+                .root_ignored
+                .as_ref()
+                .map(hyscribe_render::block_hooks::encode_ignored);
             from.content
         }
         (true, true) => hooks(&post.content),
@@ -530,7 +542,16 @@ fn prepared(
                 .post_meta(post.id, "footnotes")
                 .unwrap_or_default(),
         );
-        put("meta", object([("footnotes", footnotes)]));
+        put(
+            "meta",
+            match root_ignored {
+                Some(ignored) => object([
+                    ("footnotes", footnotes),
+                    ("_wp_ignored_hooked_blocks", text(ignored)),
+                ]),
+                None => object([("footnotes", footnotes)]),
+            },
+        );
     }
     for (taxonomy, base) in kind.taxonomies() {
         if has(base) {

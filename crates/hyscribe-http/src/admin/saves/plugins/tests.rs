@@ -630,8 +630,40 @@ async fn served_with(
     dir: &Path,
     manifest: &str,
 ) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
+    served_full(database, writer, dir, (manifest, false)).await
+}
+
+/// [`served_with`], with the `block.json` of the `blocks` state's block
+/// types in the extension's folder when `blocks`.
+async fn served_full(
+    database: &str,
+    writer: Option<Writer>,
+    dir: &Path,
+    (manifest, blocks): (&str, bool),
+) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
     let (plugins, folder) = plugins();
     std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    if blocks {
+        let types = [
+            (
+                "ctx",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/ctx/block.json"
+                ),
+            ),
+            (
+                "hooked",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/hooked/block.json"
+                ),
+            ),
+        ];
+        for (name, json) in types {
+            let at = folder.join("blocks").join(name);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("block.json"), json).unwrap();
+        }
+    }
     let (site, cookies) = crate::admin::tests::logged_in(database, dir).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     // The oracle's `upload_max_filesize`, for the forms posted.
@@ -3480,32 +3512,38 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
     )
     .await;
     let active = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
-        WHERE option_name = 'active_plugins'; \
-        INSERT INTO wp_options (option_name, option_value, autoload) VALUES ('ext_hooks', 'blocks', 'auto')";
+        WHERE option_name = 'active_plugins'";
     raw_sql(&config, active).await;
     hyscribe_db::cache::flush(&config);
     let dir = tempfile::tempdir().unwrap();
-    let (site, _, plugins) = served("wordpress_saves", None, dir.path()).await;
-    let folder = plugins.path().join("hyscribe-test");
-    let blocks = [
-        (
-            "ctx",
-            include_str!("../../../../../../reference/plugins/hyscribe-test/blocks/ctx/block.json"),
-        ),
-        (
-            "hooked",
-            include_str!(
-                "../../../../../../reference/plugins/hyscribe-test/blocks/hooked/block.json"
-            ),
-        ),
-    ];
-    for (name, json) in blocks {
-        let at = folder.join("blocks").join(name);
-        std::fs::create_dir_all(&at).unwrap();
-        std::fs::write(at.join("block.json"), json).unwrap();
-    }
+    // The extension reads its options through the writer's database.
+    let ours = writer().await;
+    let hooks = async |value: Option<&str>| {
+        let mut write = ours.begin().await.unwrap();
+        match value {
+            Some(value) => {
+                let value = Value::String(value.as_bytes().to_vec());
+                update_option(&mut write, "ext_hooks", &value, None)
+                    .await
+                    .unwrap();
+            }
+            None => {
+                delete_option(&mut write, "ext_hooks").await.unwrap();
+            }
+        }
+        write.commit().await.unwrap();
+    };
+    hooks(Some("blocks")).await;
+    let (site, _, plugins) = served_full(
+        "wordpress_saves",
+        Some(writer().await),
+        dir.path(),
+        (MANIFEST, true),
+    )
+    .await;
     let found = hyscribe_ext::installed::find(plugins.path(), FILE).unwrap();
     hyscribe_ext::installed::approve(&found).unwrap();
+    let site = std::sync::Arc::new(site.reloaded().await.unwrap());
     let golden = include_str!("../../../../tests/golden/extension-blocks.tsv");
     let mut seen = 0;
     for row in golden.lines().filter_map(|row| row.strip_prefix("cards\t")) {
@@ -3515,5 +3553,6 @@ async fn the_extension_s_blocks_get_php_s_context_and_hooked_blocks() {
         assert_eq!(card_spans(&page), php, "{path}");
         seen += 1;
     }
+    hooks(None).await;
     assert_eq!(seen, 6);
 }

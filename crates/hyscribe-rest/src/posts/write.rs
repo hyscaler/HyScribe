@@ -510,24 +510,25 @@ pub(crate) fn planned_save(
     save.ping_status = status_of("ping_status");
     if let (Some(post), Some(content), false) = (&existing, &save.content, kind == Kind::Attachment)
     {
-        // `update_ignored_hooked_blocks_postmeta()`, where no block is hooked.
+        // `update_ignored_hooked_blocks_postmeta()`.
         let ignored = context.site.post_meta(post.id, "_wp_ignored_hooked_blocks");
         let theme = context.site.theme().slug().as_bytes();
-        if hyscribe_render::block_hooks::active() {
-            // Blocks an extension hooked leave `ignoredHookedBlocks` for the
-            // post's meta, which a save does not write yet.
+        let kept = ignored
+            .as_deref()
+            .is_some_and(|ignored| !is_empty_string(ignored));
+        if hyscribe_render::block_hooks::active() || kept {
             let saved = hyscribe_render::block_hooks::for_save(
                 content,
                 (kind.name(), ignored.as_deref()),
                 &hyscribe_render::post::wp_post(post),
                 theme,
             );
-            if saved.ignored.is_some() {
-                return Err(RestError::not_ported());
+            if let Some(list) = &saved.ignored {
+                let json = hyscribe_render::block_hooks::encode_ignored(list);
+                save.meta_input
+                    .push(("_wp_ignored_hooked_blocks", Value::String(json)));
             }
             save.content = Some(saved.content);
-        } else if ignored.is_some_and(|ignored| !is_empty_string(&ignored)) {
-            return Err(RestError::not_ported());
         } else {
             save.content = Some(crate::templates::content::in_parent(
                 content,

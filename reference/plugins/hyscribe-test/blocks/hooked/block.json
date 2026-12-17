@@ -7,5 +7,5 @@
 		"label": { "type": "string", "default": "unset" }
 	},
 	"usesContext": [ "postId", "postType", "queryId", "query" ],
-	"blockHooks": { "core/post-title": "after", "core/post-content": "last_child" }
+	"blockHooks": { "core/post-title": "after", "core/post-content": "lastChild" }
 }

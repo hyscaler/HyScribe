@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 
 use hyscribe_model::hooks::{self, apply_filters_among_with};
-use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, json_encode_unescaped, lookup};
+use hyscribe_phpser::{Key, Value, is_empty_string, json_decode, json_encode, lookup};
 
 use crate::blocks::{Block, delimited, parse_blocks, serialize_blocks};
 use crate::registry::block_type;
@@ -592,9 +592,10 @@ fn replace_first(subject: &[u8], search: &[u8], with: &[u8]) -> Vec<u8> {
     }
 }
 
-/// `json_encode()` of the ignored blocks, as the post meta holds them.
+/// `json_encode()` of the ignored blocks, as the post meta holds them (and
+/// `wp_json_encode()` of them in a REST response).
 pub fn encode_ignored(list: &Value) -> Vec<u8> {
-    json_encode_unescaped(list).unwrap_or_default()
+    json_encode(list).unwrap_or_default()
 }
 
 /// The `WP_Block_Template` a hook is handed, by what identifies it.
@@ -624,7 +625,9 @@ pub struct Saved {
 }
 
 /// `update_ignored_hooked_blocks_postmeta()` of a post of `post_type` that
-/// is saved with `content`, `existing` its meta `_wp_ignored_hooked_blocks`.
+/// is saved with `content`, `existing` its meta `_wp_ignored_hooked_blocks`:
+/// the wrapper is made, and unmade, with no hook active too, where the post
+/// has ignored blocks to keep.
 pub fn for_save(
     content: &[u8],
     (post_type, existing): (&str, Option<&[u8]>),
@@ -651,9 +654,21 @@ pub fn for_save(
     let markup = delimited(Some(wrapper), &attrs, content);
     let serialized = apply(&markup, (context, Callback::Set, stylesheet), None);
     let root = parse_blocks(&serialized).into_iter().next();
+    // `array_unique( array_merge( $ignored, $existing ) )`: the list of the
+    // wrapper's, which holds what the post's meta held, numbered again.
     let ignored = root
         .and_then(|b| get(b.attrs.as_deref()?, &["metadata", "ignoredHookedBlocks"]).cloned())
-        .filter(|list| !list.is_empty());
+        .filter(|list| !list.is_empty())
+        .map(|list| match list {
+            Value::Array(items) => Value::Array(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, (_, item))| (Key::Int(i64::try_from(n).unwrap_or_default()), item))
+                    .collect(),
+            ),
+            other => other,
+        });
     Saved {
         content: remove_parent(&serialized),
         ignored,

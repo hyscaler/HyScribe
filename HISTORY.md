@@ -126,6 +126,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The rewrite rules generator takes an extension's rules, post types and taxonomies in the order registered: post type archive rules among the top rules, then the permastructs after core's taxonomies', as `WP_Post_Type::add_rewrite_rules()` and `WP_Taxonomy::add_rewrite_rules()` add them; their query vars are public query vars
 - Their posts, archives and term archives are routed by a module of their own before core's singular and list routing, and render through the same pages: the archive kinds are new variants of the render crate's `Archive`, so titles, body classes, feed links and the conditional tags follow them
 - Links come from the render crate's `Site::post_types()` and `Site::taxonomies()`, which the live site answers from the registrations; under plain permalinks an extension's post links read through the site, as its plain link is its query var
+- A hierarchical type's posts are found by their path of names as `get_page_by_path()` finds them (the type's query var goes to `pagename`, `name` stays flat), a missed name is guessed as `redirect_guess_404_permalink()` guesses it, and a user who may edit a draft of a type previews it
+- Bounds for a sandboxed extension: at most 64 post types and 64 taxonomies, a name registered again replacing the first in its place, and rewrite slugs and string `has_archive` limited to 128 characters of letters, digits, `_`, `-`, `/` and `%tags%`; the fuzz target `ext_type_args` reads the arguments
 - Golden: `reference/catalog/golden.sh` (`catalog.tsv`, `catalog-rules.tsv`)
 
 ## 2026-12-14: Uploads written into the folder that was checked

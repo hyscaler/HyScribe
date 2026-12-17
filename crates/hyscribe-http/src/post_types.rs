@@ -9,14 +9,15 @@ use std::sync::Arc;
 
 use hyscribe_model::{PostQuery, TermFilter};
 use hyscribe_phpser::{Value, decode, wp_basename};
-use hyscribe_render::formatting::sanitize_title;
+use hyscribe_render::formatting::{sanitize_title, sanitize_title_for_query};
+use hyscribe_render::rewrite_rules::{page_by_path_of, page_path};
 use hyscribe_render::site::Archive;
 use hyscribe_render::types::{PostType, Taxonomy};
 
 use crate::query::{Resolved, absint, with_children};
 use crate::{
-    DbError, Outcome, Paging, Site, feed, list, missing_single, not_found, post_query, shown,
-    single_page, viewer,
+    DbError, Outcome, Paging, Site, feed, id_var, list, missing_single, not_found, post_query,
+    shown, single_page, singular_args_but, tack, viewer,
 };
 
 /// What a request asks of the extensions' types.
@@ -31,8 +32,24 @@ enum Asked<'a> {
 
 /// How a post is asked for.
 enum Lookup {
+    /// By `name`, as `post_name` is sanitized.
     Name(String),
+    /// By the path of a hierarchical type's query var, which `WP` hands
+    /// to `pagename`.
+    Path(String),
     Id(u64),
+}
+
+impl Lookup {
+    /// The `name` `redirect_guess_404_permalink()` reads after a miss: the
+    /// sanitized name, or the last name of a path.
+    fn guessed(&self) -> Vec<u8> {
+        match self {
+            Lookup::Name(name) => sanitize_title_for_query(name.as_bytes()),
+            Lookup::Path(path) => sanitize_title_for_query(&wp_basename(path.as_bytes())),
+            Lookup::Id(_) => Vec::new(),
+        }
+    }
 }
 
 /// The request's ask: a viewable type's query var, its `post_type` with
@@ -43,7 +60,13 @@ fn asked<'a>(site: &'a Site, query: &HashMap<String, String>) -> Option<Asked<'a
     let viewable = rewriter.post_types.iter().filter(|kind| kind.viewable());
     for kind in viewable {
         if let Some(slug) = kind.query_var.as_deref().and_then(value) {
-            return Some(Asked::Post(kind, Lookup::Name(slug.clone())));
+            let slug = slug.clone();
+            let lookup = if kind.hierarchical {
+                Lookup::Path(slug)
+            } else {
+                Lookup::Name(slug)
+            };
+            return Some(Asked::Post(kind, lookup));
         }
     }
     if let Some(kind) = value("post_type").and_then(|name| rewriter.viewable(name)) {
@@ -72,6 +95,7 @@ pub(crate) async fn outcome(
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
     viewer: Option<&Arc<viewer::Viewer>>,
     (format, redirect): (Option<feed::Format>, Option<String>),
+    current: &str,
 ) -> Result<Option<Outcome>, DbError> {
     let Some(asked) = asked(site, query) else {
         return Ok(None);
@@ -79,7 +103,7 @@ pub(crate) async fn outcome(
     let outcome = match asked {
         Asked::Post(kind, lookup) => {
             let asked = (query, raw_query);
-            single(site, (kind, lookup), asked, viewer, format).await?
+            single(site, (kind, lookup), asked, (viewer, current), format).await?
         }
         Asked::Archive(kind) => {
             let archive = Archive::PostType(kind.name.clone(), kind.label.clone());
@@ -98,11 +122,16 @@ async fn single(
     site: &Arc<Site>,
     (kind, lookup): (&PostType, Lookup),
     (query, raw_query): (&HashMap<String, String>, Option<&str>),
-    viewer: Option<&Arc<viewer::Viewer>>,
+    (viewer, current): (Option<&Arc<viewer::Viewer>>, &str),
     format: Option<feed::Format>,
 ) -> Result<Outcome, DbError> {
+    let guessed = lookup.guessed();
     let (names, include) = match lookup {
-        Lookup::Name(name) => (vec![name], None),
+        Lookup::Path(path) => (Vec::new(), Some(vec![by_path(site, kind, &path).await?])),
+        Lookup::Name(name) => {
+            let name = sanitize_title_for_query(name.as_bytes());
+            (vec![String::from_utf8_lossy(&name).into_owned()], None)
+        }
         Lookup::Id(id) => (Vec::new(), Some(vec![id])),
     };
     let asked = PostQuery {
@@ -110,6 +139,9 @@ async fn single(
         names,
         include,
         limit: 1,
+        // A logged in user's query finds the post in any status, and
+        // `shown` leaves out one they may not see, as for core's types.
+        statuses_out: viewer.map(|_| Vec::new()),
         ..PostQuery::default()
     };
     let found = site.db.posts(&viewer::listing(asked, viewer)).await?;
@@ -124,7 +156,11 @@ async fn single(
                 let comments = Some(feed::CommentsOf::Post(0, true));
                 feed::outcome(site, page, comments, format, None, false).await?
             }
-            None => Outcome::Page(Box::new(not_found(site, false))),
+            None => match guess(site, kind, &guessed, raw_query).await? {
+                // Where the request already is, there is nowhere to go.
+                Some(location) if location != current => Outcome::Redirect(location),
+                _ => Outcome::Page(Box::new(not_found(site, false))),
+            },
         });
     };
     let id = post.id;
@@ -138,6 +174,42 @@ async fn single(
         }
         None => Outcome::Page(Box::new(page)),
     })
+}
+
+/// `redirect_guess_404_permalink()` of a miss: the first published post of
+/// the type whose name starts with `name`, and where it is, the request's
+/// arguments kept as `redirect_canonical()` keeps them.
+async fn guess(
+    site: &Arc<Site>,
+    kind: &PostType,
+    name: &[u8],
+    raw_query: Option<&str>,
+) -> Result<Option<String>, DbError> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let name = String::from_utf8_lossy(name);
+    let found = site
+        .db
+        .guess_post(&name, &[&kind.name], (None, None, None))
+        .await?;
+    let Some(post) = found else {
+        return Ok(None);
+    };
+    let link = site.permalink(&post).await;
+    // `page` and `feed` go first, as `redirect_canonical()` drops them.
+    let mut drop = vec!["page", "feed"];
+    drop.extend(singular_args_but(id_var(&post)));
+    Ok(Some(tack(&link, raw_query, &drop)))
+}
+
+/// `get_page_by_path( $path, OBJECT, $kind )`: the id of the post of a
+/// hierarchical type at `path`, its parents' names before its own, or 0.
+async fn by_path(site: &Arc<Site>, kind: &PostType, path: &str) -> Result<u64, DbError> {
+    let parts = page_path(path);
+    let candidates = site.db.named_of(&parts, &kind.name).await?;
+    let found = page_by_path_of(&parts, &candidates, &kind.name);
+    Ok(found.map_or(0, |post| post.id))
 }
 
 /// The archive of a term of an extension's taxonomy, its descendants'

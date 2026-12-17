@@ -25,6 +25,17 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
    '2026-11-01 09:00:00', '2026-11-01 09:00:00', '', 0, 'http://127.0.0.1:8081/?page_id=958', 0, 'page', '', 0),
   (960, 1, '2026-11-01 08:00:00', '2026-11-01 08:00:00', 'A phone.', 'Phone', '', 'publish', 'closed', 'closed', '', 'phone', '', '',
    '2026-11-01 08:00:00', '2026-11-01 08:00:00', '', 0, 'http://127.0.0.1:8081/?post_type=ext_gadget&#038;p=960', 0, 'ext_gadget', '', 0);
+INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status,
+  comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt,
+  post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES
+  (961, 1, '2026-11-01 07:00:00', '2026-11-01 07:00:00', 'The guide.', 'Guide', '', 'publish', 'closed', 'closed', '', 'guide', '', '',
+   '2026-11-01 07:00:00', '2026-11-01 07:00:00', '', 0, 'http://127.0.0.1:8081/?post_type=ext_doc&#038;p=961', 0, 'ext_doc', '', 0),
+  (962, 1, '2026-11-01 07:01:00', '2026-11-01 07:01:00', 'The guide intro.', 'Intro', '', 'publish', 'closed', 'closed', '', 'intro', '', '',
+   '2026-11-01 07:01:00', '2026-11-01 07:01:00', '', 961, 'http://127.0.0.1:8081/?post_type=ext_doc&#038;p=962', 0, 'ext_doc', '', 0),
+  (963, 1, '2026-11-01 07:02:00', '2026-11-01 07:02:00', 'Another section.', 'Other', '', 'publish', 'closed', 'closed', '', 'other', '', '',
+   '2026-11-01 07:02:00', '2026-11-01 07:02:00', '', 0, 'http://127.0.0.1:8081/?post_type=ext_doc&#038;p=963', 0, 'ext_doc', '', 0),
+  (964, 1, '2026-11-01 07:03:00', '2026-11-01 07:03:00', 'Work in progress.', 'Wip', '', 'draft', 'closed', 'closed', '', 'wip', '', '',
+   '2026-11-01 07:03:00', '2026-11-01 07:03:00', '', 961, 'http://127.0.0.1:8081/?post_type=ext_doc&#038;p=964', 0, 'ext_doc', '', 0);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES
   (951, 952, 0), (951, 953, 0), (952, 951, 0), (954, 952, 0), (954, 953, 0), (953, 952, 0);
 -- The hierarchy as _get_term_hierarchy() keeps it, so PHP's page views write nothing.

@@ -321,7 +321,7 @@ pub fn grants() -> Grants {
         meta: names("_ext _ext_*"),
         read_meta: names("_ext _thumbnail_id"),
         post_types: names(
-            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget",
+            "ext_item ext_note ext_item_named_too_long ext_stored ext_product ext_gadget ext_doc",
         ),
         taxonomies: names(
             "ext_kind ext_kind_named_far_too_long_for_wp ext_product_cat ext_product_tag",

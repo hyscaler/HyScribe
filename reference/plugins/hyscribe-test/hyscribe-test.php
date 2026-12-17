@@ -150,6 +150,14 @@ function hyscribe_test_catalog() {
 			'has_archive' => true,
 		)
 	);
+	register_post_type(
+		'ext_doc',
+		array(
+			'public'       => true,
+			'hierarchical' => true,
+			'rewrite'      => array( 'slug' => 'ext-docs' ),
+		)
+	);
 }
 
 register_activation_hook(
@@ -1584,7 +1592,7 @@ function hyscribe_test_types() {
 	$link    = function ( $link ) {
 		return is_string( $link ) ? $link : 'false';
 	};
-	foreach ( array( 951, 952, 953, 960, 1 ) as $id ) {
+	foreach ( array( 951, 952, 953, 960, 962, 1 ) as $id ) {
 		$lines[] = "get_permalink($id)=" . $link( get_permalink( $id ) );
 	}
 	foreach ( array( array( 951, 'ext_product_cat' ), array( 952, 'ext_product_cat' ), array( 953, 'ext_product_tag' ) ) as $term ) {

@@ -3526,5 +3526,27 @@ async fn the_extension_s_post_types_are_served_as_php_s() {
             }
         }
     }
+    // A draft of an extension's type: a visitor finds none, the user who
+    // may edit it previews it, by its query var or by `p`, and a
+    // hierarchical type's by its path.
+    for (structure, uri, title) in [
+        ("", "/?ext_product=draft-mug", "Draft Mug"),
+        ("", "/?post_type=ext_product&p=953", "Draft Mug"),
+        ("/%postname%/", "/ext-product/draft-mug/", "Draft Mug"),
+        ("/%postname%/", "/ext-docs/guide/wip/", "Wip"),
+    ] {
+        let mut write = writer.begin().await.unwrap();
+        let structure = Value::String(structure.into());
+        update_option(&mut write, "permalink_structure", &structure, None)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+        let visitor = live(&site, uri, "").await;
+        assert_eq!(visitor.status(), 404, "{uri}");
+        assert!(!page_of(visitor).await.contains(title), "{uri}");
+        let author = live(&site, uri, &cookies).await;
+        assert_eq!(author.status(), 200, "{uri}");
+        assert!(page_of(author).await.contains(title), "{uri}");
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

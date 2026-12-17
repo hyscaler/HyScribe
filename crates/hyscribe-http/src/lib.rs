@@ -2680,7 +2680,9 @@ async fn route(
         return redirect_to(site, attachment, raw_query, not_found(site, false)).await;
     }
     let feeds = (format, redirect.clone());
-    if let Some(outcome) = post_types::outcome(site, (query, raw_query), viewer, feeds).await? {
+    if let Some(outcome) =
+        post_types::outcome(site, (query, raw_query), viewer, feeds, &current).await?
+    {
         return Ok(outcome);
     }
     let single = match single_post(query) {

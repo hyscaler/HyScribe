@@ -824,11 +824,92 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
     }
 }
 
+/// The most post types, and the most taxonomies, an extension registers.
+const MAX_TYPES: usize = 64;
+
+/// The longest rewrite slug or archive slug of a post type or taxonomy.
+const MAX_SLUG: usize = 128;
+
+/// A slug as plugins write them: letters of any script, digits, `_`, `-`
+/// and `/` between names, and `%tag%` rewrite tags, so it holds no regex
+/// syntax that would widen the rules made of it.
+fn slug_ok(slug: &str) -> bool {
+    let tag_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+    let mut chars = slug.chars();
+    let mut after_slash = true;
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => {
+                let mut length = 0;
+                loop {
+                    match chars.next() {
+                        Some('%') => break,
+                        Some(t) if tag_char(t) => length += 1,
+                        _ => return false,
+                    }
+                }
+                if length == 0 {
+                    return false;
+                }
+                after_slash = false;
+            }
+            '/' => {
+                if after_slash {
+                    return false;
+                }
+                after_slash = true;
+            }
+            c if c.is_alphanumeric() || c == '_' || c == '-' => after_slash = false,
+            _ => return false,
+        }
+    }
+    !after_slash
+}
+
+/// The slugs a post type's or taxonomy's arguments give: the rewrite's
+/// `slug`, and a string `has_archive`.
+pub(crate) fn slugs_checked(args: &Value) -> Result<(), SdkError> {
+    let entries = args.as_array().unwrap_or_default();
+    let rewrite = lookup(entries, "rewrite").and_then(Value::as_array);
+    let given = [
+        rewrite.and_then(|rewrite| lookup(rewrite, "slug")),
+        lookup(entries, "has_archive"),
+    ];
+    for slug in given.into_iter().flatten() {
+        if matches!(slug, Value::Bool(_) | Value::Null) {
+            continue;
+        }
+        let slug = String::from_utf8_lossy(&slug.to_php_string()).into_owned();
+        if !slug.is_empty() && (slug.len() > MAX_SLUG || !slug_ok(&slug)) {
+            return Err(SdkError::Invalid(
+                "a slug is at most 128 letters, digits, _, - and /, with %tags%".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A name registered again takes the first one's place, as a PHP array's
+/// key does, with the later arguments.
 fn register_post_type(state: &mut State, (name, args): (String, String)) -> Result<(), SdkError> {
     state.grants.post_type(&name).map_err(denied)?;
     named(&name, "Post type", 20)?;
     let args = json(&args)?;
+    slugs_checked(&args)?;
     let registered = state.registering()?;
+    if let Some(kept) = registered
+        .post_types
+        .iter_mut()
+        .find(|(kept, _)| *kept == name)
+    {
+        kept.1 = args;
+        return Ok(());
+    }
+    if registered.post_types.len() >= MAX_TYPES {
+        return Err(SdkError::Invalid(
+            "an extension registers at most 64 post types".into(),
+        ));
+    }
     registered.post_types.push((name, args));
     registered.order.push(Registered::PostType);
     Ok(())
@@ -844,12 +925,27 @@ fn register_taxonomy(
     }
     named(&name, "Taxonomy", 32)?;
     let args = json(&args)?;
+    slugs_checked(&args)?;
     let registered = state.registering()?;
-    registered.taxonomies.push(Taxonomy {
+    let taxonomy = Taxonomy {
         name,
         object_types,
         args,
-    });
+    };
+    if let Some(kept) = registered
+        .taxonomies
+        .iter_mut()
+        .find(|kept| kept.name == taxonomy.name)
+    {
+        *kept = taxonomy;
+        return Ok(());
+    }
+    if registered.taxonomies.len() >= MAX_TYPES {
+        return Err(SdkError::Invalid(
+            "an extension registers at most 64 taxonomies".into(),
+        ));
+    }
+    registered.taxonomies.push(taxonomy);
     registered.order.push(Registered::Taxonomy);
     Ok(())
 }

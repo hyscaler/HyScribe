@@ -20,7 +20,7 @@ plugin_uri = "https://hyscribe.com/plugins/hyscribe-test/"
 [capabilities]
 options = ["ext", "ext_fail", "ext_bytes", "ext_active", "ext_hooks", "ext_title", "ext_locale", "ext_ran", "ext_types", "ext_catalog"]
 hash_schemes = ["ext_scheme"]
-post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_product", "ext_gadget"]
+post_types = ["ext_item", "ext_note", "ext_item_named_too_long", "ext_stored", "ext_product", "ext_gadget", "ext_doc"]
 mail = true
 filesystem = ["uploads/ext"]
 

@@ -2001,7 +2001,7 @@ fn types() -> Result<String, SdkError> {
         Value::Text(link) => link,
         _ => "false".into(),
     };
-    for id in [951, 952, 953, 960, 1] {
+    for id in [951, 952, 953, 960, 962, 1] {
         let found = context::get("get_permalink", &[Value::Int(id)])?;
         lines.push(format!("get_permalink({id})={}", link(found)));
     }
@@ -2570,7 +2570,11 @@ fn shop() -> Result<(), SdkError> {
         "ext_product",
         r#"{"public":true,"labels":{"name":"Products","singular_name":"Product"},"has_archive":"ext-shop","rewrite":{"slug":"ext-product","with_front":false,"feeds":true},"supports":["title","editor","excerpt","thumbnail","comments"]}"#,
     )?;
-    content::register_post_type("ext_gadget", r#"{"public":true,"has_archive":true}"#)
+    content::register_post_type("ext_gadget", r#"{"public":true,"has_archive":true}"#)?;
+    content::register_post_type(
+        "ext_doc",
+        r#"{"public":true,"hierarchical":true,"rewrite":{"slug":"ext-docs"}}"#,
+    )
 }
 
 /// Its callbacks on `parse_request` and `template_redirect`, which a

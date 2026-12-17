@@ -42,6 +42,13 @@ pub use extension::{
     Setting, Taxonomy, TemplateFile,
 };
 pub use grants::Grants;
+
+/// Whether `args` of a post type or taxonomy hold only slugs a registration
+/// takes (the fuzz target's way to the check).
+#[doc(hidden)]
+pub fn slugs_valid(args: &hyscribe_phpser::Value) -> bool {
+    calls::slugs_checked(args).is_ok()
+}
 pub use hierarchy::locate;
 pub use host::{Host, TICK};
 /// The SQL checker whose statements [`Site::statement`] runs (ADR 0025).

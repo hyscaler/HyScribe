@@ -590,6 +590,10 @@ fn uninstalling_keeps_an_index_another_declares() {
     };
     assert_eq!(drops(&["third/third.php", "other/hyscribe-test.php"]), 0);
     assert_eq!(drops(&["third/third.php"]), 1);
+    let elsewhere = std::fs::read_to_string(other.join(manifest::FILE)).unwrap();
+    let elsewhere = elsewhere.replace("comments.ext_idx_type(", "comments.ext_idx_other(");
+    std::fs::write(other.join(manifest::FILE), elsewhere).unwrap();
+    assert_eq!(drops(&["other/hyscribe-test.php"]), 1);
 }
 
 /// A port renamed for HyScribe runs for the original plugin's file in

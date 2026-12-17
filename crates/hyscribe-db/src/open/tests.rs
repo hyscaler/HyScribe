@@ -48,9 +48,21 @@ async fn a_transaction_is_held_between_calls() {
     let delete = "DELETE FROM wp_hss_log WHERE n > 0";
     let open = open.run(async |write| drop(ran(write, delete).await)).await;
     open.unwrap().rollback().await;
-    let locked = "SELECT n FROM wp_hss_log FOR UPDATE SKIP LOCKED";
-    let free = sqlx::query(locked).fetch_all(&writer.pool).await.unwrap();
-    assert_eq!(free.len(), 2);
+    // Looked at before this runtime runs anything else, such as the task that
+    // would roll back a dropped transaction's connection.
+    let free = std::thread::spawn(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        runtime.unwrap().block_on(async {
+            let locked = "SELECT n FROM wp_hss_log FOR UPDATE NOWAIT";
+            let free = sqlx::query(locked)
+                .fetch_all(&crate::statement::tests::writer().await.pool)
+                .await;
+            free.map(|rows| rows.len())
+        })
+    });
+    assert_eq!(free.join().unwrap().unwrap(), 2);
     drop_log_table(&writer).await;
 }
 

@@ -124,6 +124,18 @@ pub(crate) async fn outcome(
     Ok(Some(outcome))
 }
 
+/// The request's address with `feed=rss2` ahead of its other arguments but
+/// `feed=rss` and `post_type`.
+fn rss2_by_id(current: &str, raw_query: Option<&str>) -> String {
+    let base = current.split('?').next().unwrap_or(current);
+    let kept = raw_query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| *pair != "feed=rss" && !pair.starts_with("post_type="));
+    let args: Vec<&str> = ["feed=rss2"].into_iter().chain(kept).collect();
+    format!("{base}?{}", args.join("&"))
+}
+
 /// A post of an extension's type, or its comments' feed for `format`.
 async fn single(
     site: &Arc<Site>,
@@ -133,6 +145,12 @@ async fn single(
     (format, redirect): (Option<feed::Format>, Option<String>),
 ) -> Result<Outcome, DbError> {
     let guessed = lookup.guessed();
+    // Asked by ID, `feed=rss` goes to `feed=rss2` first among the other
+    // arguments, without the type.
+    let redirect = match (&lookup, redirect) {
+        (Lookup::Id(_), Some(_)) => Some(rss2_by_id(current, raw_query)),
+        (_, redirect) => redirect,
+    };
     let (names, include) = match lookup {
         Lookup::Path(path) => (Vec::new(), Some(vec![by_path(site, kind, &path).await?])),
         Lookup::Name(name) => {

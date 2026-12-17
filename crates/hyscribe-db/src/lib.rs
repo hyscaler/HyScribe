@@ -1827,8 +1827,9 @@ impl Db {
     }
 
     /// `get_lastpostmodified( 'GMT' )`: the latest modified or published
-    /// time of a published post of a public type, `None` without one.
-    pub async fn last_post_modified(&self) -> Result<Option<String>, DbError> {
+    /// time of a published post of a public type, the core ones and the
+    /// `extra` ones extensions registered, `None` without one.
+    pub async fn last_post_modified(&self, extra: &[&str]) -> Result<Option<String>, DbError> {
         let mut sql = Sql::new("SELECT ");
         Engine::date_text(
             &mut sql,
@@ -1837,8 +1838,12 @@ impl Db {
         );
         sql.push(
             " AS latest FROM {prefix}posts WHERE post_status = 'publish' \
-             AND post_type IN ('post', 'page', 'attachment')",
+             AND post_type IN (",
         );
+        let types = ["post", "page", "attachment"]
+            .into_iter()
+            .chain(extra.iter().copied());
+        list(&mut sql, types.map(|t| Bind::Text(t.to_string())));
         self.latest(sql).await
     }
 

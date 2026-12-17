@@ -619,7 +619,7 @@ async fn every_query() -> Vec<DbError> {
         })
         .await
         .unwrap_err(),
-        db.last_post_modified().await.unwrap_err(),
+        db.last_post_modified(&[]).await.unwrap_err(),
         db.date_counts(Period::Year).await.unwrap_err(),
         db.recent_comments(1).await.unwrap_err(),
         db.cloud_terms("post_tag", 1).await.unwrap_err(),
@@ -1335,7 +1335,7 @@ async fn date_counts_group_published_posts() {
 async fn last_post_modified() {
     let db = fixture().await;
     assert_eq!(
-        db.last_post_modified().await.unwrap().as_deref(),
+        db.last_post_modified(&[]).await.unwrap().as_deref(),
         Some("2026-10-27 08:08:15")
     );
 }

@@ -19,6 +19,7 @@ use crate::host::{Lifecycle, Phase, State, begin, classify, refused};
 use crate::limits::bounded;
 use crate::manifest::Kind;
 use crate::origin;
+use crate::tables::Tables;
 use crate::value::{Lifted, Lowered};
 use crate::{Fault, Grants, Host, Limits, ObjectKind, Site};
 
@@ -603,6 +604,9 @@ impl Extension {
 pub struct Extensions {
     pub(crate) list: Vec<Arc<Extension>>,
     pub(crate) chains: BTreeMap<String, Vec<(usize, usize)>>,
+    /// The tables of the other plugins installed, whose indexes one that is
+    /// uninstalled leaves.
+    pub(crate) others: Vec<Tables>,
 }
 
 impl Extensions {
@@ -625,7 +629,11 @@ impl Extensions {
                 )
             })
             .collect();
-        Extensions { list, chains }
+        Extensions {
+            list,
+            chains,
+            others: Vec::new(),
+        }
     }
 
     /// The extensions, in load order.

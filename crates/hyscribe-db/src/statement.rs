@@ -56,11 +56,7 @@ async fn run(
     statement: (&str, &[String]),
     bounds: Bounds,
 ) -> Result<Answer, (Unanswered, u16)> {
-    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *conn);
-    let id: u64 = match id
-        .await
-        .and_then(|row| crate::integer(&crate::Record::of(&row), 0))
-    {
+    let id = match connection_id(conn).await {
         Ok(id) => id,
         Err(err) => return Err(unanswered(err)),
     };
@@ -94,6 +90,12 @@ async fn watched(
 async fn limit(conn: &mut Connection, seconds: f64) {
     let set = sqlx::query("SET SESSION max_statement_time = ?").bind(seconds);
     let _ = set.execute(conn).await;
+}
+
+/// The connection's id at the server, which [`kill`] takes.
+pub(crate) async fn connection_id(conn: &mut Connection) -> Result<u64, sqlx::Error> {
+    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(conn).await;
+    id.and_then(|row| crate::integer(&crate::Record::of(&row), 0))
 }
 
 /// Stops the statement connection `id` runs, from another connection: as

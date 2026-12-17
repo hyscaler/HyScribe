@@ -559,6 +559,34 @@ fn refuses_a_plugin_owning_anothers_table() {
     install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
 }
 
+/// An index of one name on one table is one index: another installed plugin
+/// may declare the same columns for it, no others.
+#[test]
+fn refuses_a_plugin_taking_anothers_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let other = renamed("other", "other/other.php").replace("[\"ext_log\"]", "[\"other_log\"]");
+    let declared = "comments.ext_idx_type(comment_type,comment_post_ID)";
+    assert!(other.contains(declared));
+    let with = |index: &str| package(&other.replace(declared, index));
+    let refused = with("comments.ext_idx_type(comment_type)");
+    assert_eq!(
+        install((&plugins, &packages), &refused, Vouch::Unsigned),
+        Err(
+            "comments.ext_idx_type(comment_type) is already hyscribe-test's index, on other columns"
+                .into()
+        )
+    );
+    for shared in [
+        "posts.ext_idx_type(post_type)",
+        "comments.ext_idx_other(comment_type)",
+        "comments.ext_idx_type(comment_type,comment_post_id)",
+    ] {
+        install((&plugins, &packages), &with(shared), Vouch::Unsigned).unwrap();
+    }
+}
+
 /// The test extension as a port renamed `id`, standing in for `file`.
 fn renamed(id: &str, file: &str) -> String {
     MANIFEST

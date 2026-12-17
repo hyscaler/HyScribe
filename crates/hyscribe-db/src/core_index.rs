@@ -7,16 +7,29 @@ use std::time::Duration;
 
 use hyscribe_sqlcheck::CoreIndex;
 
-use crate::delta::ddl;
-use crate::statement::kill;
+use crate::delta::{ddl, text};
+use crate::statement::{connection_id, kill};
 use crate::{DbError, Writer};
 
 /// How long the server may take to build or drop an index.
 const BUILD: Duration = Duration::from_secs(30);
 
+/// The column of a row of `SHOW INDEX`; with its kind, so no column's name,
+/// where the index is not a plain one.
+fn column(row: &crate::Row) -> String {
+    let [name, unique, kind] = ["Column_name", "Non_unique", "Index_type"]
+        .map(|field| text(row, field).unwrap_or_default());
+    match (unique.as_str(), kind.as_str()) {
+        ("1", "BTREE") => name,
+        ("1", _) => format!("{name} ({kind})"),
+        _ => format!("{name} (UNIQUE)"),
+    }
+}
+
 impl Writer {
     /// Adds `index` to its table, or drops it, on a connection of its own:
-    /// false when `SHOW INDEX` finds nothing to do.
+    /// false when it is there already, or is not there to drop. Another index
+    /// of its name is an error to add beside, and is never dropped.
     pub async fn core_index(&self, index: &CoreIndex, add: bool) -> Result<bool, DbError> {
         self.core_index_within(index, add, BUILD).await
     }
@@ -31,21 +44,26 @@ impl Writer {
         let table = format!("{}{}", self.prefix.as_str(), index.table());
         let name = index.name();
         let found = format!("SHOW INDEX FROM `{table}` WHERE Key_name = '{name}'");
-        let alter = match add {
-            true => {
-                let columns = index.columns().join("`, `");
-                format!("ALTER TABLE `{table}` ADD INDEX `{name}` (`{columns}`)")
-            }
-            false => format!("ALTER TABLE `{table}` DROP INDEX `{name}`"),
-        };
         ddl(self, async |conn| {
+            let id = connection_id(conn).await;
             let found = sqlx::raw_sql(sqlx::AssertSqlSafe(found));
-            let there = !found.fetch_all(&mut *conn).await?.is_empty();
-            if there == add {
-                return Ok(false);
-            }
-            let id = sqlx::query_scalar("SELECT CONNECTION_ID()");
-            let id = id.fetch_one(&mut *conn).await.unwrap_or_default();
+            let found = found.fetch_all(&mut *conn).await;
+            let (id, found) = id.and_then(|id| found.map(|rows| (id, rows)))?;
+            let found: Vec<String> = found.iter().map(column).collect();
+            let alter = match (add, index.is_on(&found)) {
+                (true, true) => return Ok(false),
+                (true, false) if found.is_empty() => {
+                    let columns = index.columns().join("`, `");
+                    format!("ALTER TABLE `{table}` ADD INDEX `{name}` (`{columns}`)")
+                }
+                (true, false) => {
+                    let on = found.join(", ");
+                    let why = format!("{table} has another index named {name}, on {on}");
+                    return Err(sqlx::Error::Protocol(why));
+                }
+                (false, true) => format!("ALTER TABLE `{table}` DROP INDEX `{name}`"),
+                (false, false) => return Ok(false),
+            };
             let altered = sqlx::raw_sql(sqlx::AssertSqlSafe(alter)).execute(conn);
             match tokio::time::timeout(time, altered).await {
                 Ok(altered) => altered.map(|_| true),

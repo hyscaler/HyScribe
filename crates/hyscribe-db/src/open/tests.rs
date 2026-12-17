@@ -244,3 +244,39 @@ async fn concurrent_stock_updates_never_oversell() {
     drop_log_table(&writer).await;
     assert_eq!((sold, orders, &left[..]), (10, 10, &b"0"[..]));
 }
+
+/// One whose connection cannot be named could not be stopped at its time, so
+/// it does not open.
+#[tokio::test]
+async fn a_transaction_that_could_not_be_stopped_does_not_open() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = Arc::new(writer().await);
+    let mut write = writer.clone().begin_shared().await.unwrap();
+    let id = sqlx::query("SELECT CONNECTION_ID()").fetch_one(&mut *write.tx);
+    let id: u64 = crate::integer(&crate::Record::of(&id.await.unwrap()), 0).unwrap();
+    let gone = sqlx::AssertSqlSafe(format!("KILL {id}"));
+    sqlx::raw_sql(gone).execute(&writer.pool).await.unwrap();
+    assert!(Open::held(write, LONG).await.is_err());
+}
+
+/// A savepoint that is not released fails its action, so nothing runs after
+/// it, the outer savepoint's end included, and nothing is kept.
+#[tokio::test]
+async fn a_failed_release_fails_the_action() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    log_table(&writer, 0).await;
+    let mut write = writer.begin().await.unwrap();
+    write.savepoint().await.unwrap();
+    write.savepoint().await.unwrap();
+    let add = "INSERT INTO wp_hss_log (n, message) VALUES (1, 'one')";
+    ran(&mut write, add).await;
+    write.fail_after(0);
+    assert!(write.release().await.is_err());
+    write.fail_after(9);
+    assert!(write.release().await.is_err());
+    assert!(write.savepoint().await.is_err());
+    assert!(write.commit().await.is_err());
+    assert_eq!(committed(&writer).await, 0);
+    drop_log_table(&writer).await;
+}

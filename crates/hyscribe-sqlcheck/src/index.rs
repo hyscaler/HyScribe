@@ -103,6 +103,12 @@ impl CoreIndex {
     pub fn columns(&self) -> &[String] {
         &self.columns
     }
+
+    /// Whether `columns` are its own, in order, as servers compare names.
+    pub fn is_on(&self, columns: &[String]) -> bool {
+        let pairs = || self.columns.iter().zip(columns);
+        self.columns.len() == columns.len() && pairs().all(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
 }
 
 #[cfg(test)]

@@ -1534,11 +1534,13 @@ impl hyscribe_ext::Site for Live {
                 let writer = writer.clone().ok_or(READ_ONLY)?;
                 let open = Open::begin(writer, TRANSACTION);
                 let open = tokio::task::block_in_place(|| handle.block_on(open));
-                let open = open.map_err(failed)?;
-                let until = open.until();
-                *lock(&self.9) = Opened::Open(Box::new(open), handle.clone());
-                handle.spawn(expire(self.9.clone(), until));
-                Ok(Begun::Transaction)
+                let begun = open.map(|open| {
+                    let until = open.until();
+                    *lock(&self.9) = Opened::Open(Box::new(open), handle.clone());
+                    handle.spawn(expire(self.9.clone(), until));
+                    Begun::Transaction
+                });
+                begun.map_err(failed)
             }
             _ => {
                 let savepoint: Work<_, _> =

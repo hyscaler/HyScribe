@@ -40,6 +40,7 @@ fn nothing_but_a_plain_index_is_read() {
         "comments.x(`a`)",
         "comments.x y(a)",
         "comments.X(a)",
+        "comments.x)",
         "comments.x(a,b,c,d,e,f,g,h,i)",
         "wp_comments.x(a)",
         "Comments.x(a)",
@@ -68,4 +69,20 @@ fn no_index_of_wordpress_s_is_taken() {
             assert_eq!(CoreIndex::read(&declared), None, "{declared}");
         }
     }
+}
+
+#[test]
+fn an_index_is_on_its_columns_in_order() {
+    let index = CoreIndex::read("comments.x(comment_type,user_id)").unwrap();
+    let on = |columns: &[&str]| {
+        let columns: Vec<String> = columns.iter().map(|name| (*name).into()).collect();
+        index.is_on(&columns)
+    };
+    assert!(on(&["comment_type", "user_id"]));
+    assert!(on(&["Comment_Type", "USER_ID"]));
+    assert!(!on(&["user_id", "comment_type"]));
+    assert!(!on(&["comment_type", "comment_ID"]));
+    assert!(!on(&["comment_type"]));
+    assert!(!on(&["comment_type", "user_id", "comment_ID"]));
+    assert!(!on(&[]));
 }

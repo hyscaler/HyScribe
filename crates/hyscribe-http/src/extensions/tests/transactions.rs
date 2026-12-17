@@ -19,10 +19,10 @@ fn read(live: &Live, locked: bool) -> Result<Vec<Vec<Option<Vec<u8>>>>, Unanswer
     ran(live, &query)
 }
 
-/// The rows of `query`, an extension's that reads posts and writes the
-/// option `ext`.
+/// The rows of `query`, an extension's that reads posts, writes the option
+/// `ext` and owns the table `ext_empty`.
 fn ran(live: &Live, query: &str) -> Result<Vec<Vec<Option<Vec<u8>>>>, Unanswered> {
-    let own = BTreeSet::new();
+    let own = owned();
     let [posts, options] = ["posts", "options"].map(|name| BTreeSet::from([name.to_string()]));
     let scopes = hyscribe_ext::sql::Scopes {
         options_read: BTreeSet::from(["ext".to_string()]),
@@ -45,6 +45,10 @@ fn ran(live: &Live, query: &str) -> Result<Vec<Vec<Option<Vec<u8>>>>, Unanswered
         bytes: 1000,
     };
     live.statement(SHOP, &checked, bounds).map(|rows| rows.rows)
+}
+
+fn owned() -> BTreeSet<String> {
+    BTreeSet::from(["ext_empty".to_string()])
 }
 
 fn set(live: &Live, value: &str) -> Result<bool, String> {
@@ -121,6 +125,37 @@ async fn a_transaction_within_another_is_a_savepoint() {
     })
     .await;
     assert_eq!(kept(&writer).await, Some(text("three")));
+}
+
+/// Emptying a table of its own commits nothing of another extension's
+/// transaction, as PHP's `TRUNCATE` on the one connection would.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_emptied_table_does_not_commit_another_s_transaction() {
+    let _saves = SAVES.lock().await;
+    let (writer, live) = page_view().await;
+    asked(&live, |live| set(live, "before").unwrap()).await;
+    asked(&live, |live| {
+        let table = "CREATE TABLE wp_ext_empty (\nid bigint(20) NOT NULL,\nPRIMARY KEY  (id)\n)";
+        live.delta(table, &owned()).unwrap();
+    })
+    .await;
+    for prepared in [true, false] {
+        asked(&live, move |live| {
+            ran(live, "INSERT INTO wp_ext_empty (id) VALUES (1)").unwrap();
+            live.begin(SHOP).unwrap();
+            set(live, "during").unwrap();
+            match prepared {
+                true => drop(ran(live, "TRUNCATE TABLE wp_ext_empty").unwrap()),
+                false => live.truncate_table("ext_empty").unwrap(),
+            }
+            let left = ran(live, "SELECT id FROM wp_ext_empty").unwrap();
+            assert_eq!(left, Vec::<Vec<_>>::new());
+            live.rollback(Begun::Transaction);
+        })
+        .await;
+        assert_eq!(kept(&writer).await, Some(text("before")));
+    }
+    asked(&live, |live| live.drop_table("ext_empty").unwrap()).await;
 }
 
 /// A transaction left alone is undone at its time, its locks gone with it;

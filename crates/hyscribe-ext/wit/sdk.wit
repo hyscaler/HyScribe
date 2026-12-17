@@ -916,9 +916,10 @@ interface core-indexes {
     use types.{sdk-error};
 
     /// `ALTER TABLE ... ADD INDEX`, in `activate` and `upgrade` only, before
-    /// any statement: false when the table has an index of that name.
+    /// any statement: false when the table has it, an error when another
+    /// index of its name is there.
     add: func(index: string) -> result<bool, sdk-error>;
-    /// `ALTER TABLE ... DROP INDEX`, in `uninstall` only: false for no such
-    /// index.
+    /// `ALTER TABLE ... DROP INDEX`, in `uninstall` only: false when it is not
+    /// there, or another installed plugin declares it too.
     drop: func(index: string) -> result<bool, sdk-error>;
 }

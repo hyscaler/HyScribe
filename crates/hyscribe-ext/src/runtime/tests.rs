@@ -506,6 +506,32 @@ fn uninstalling_loads_the_extension_alone() {
     assert_eq!(request.uninstall(0), Ok(()));
 }
 
+/// An index another installed plugin declares too stays in `uninstall`,
+/// until that one is gone.
+#[test]
+fn uninstalling_keeps_an_index_another_declares() {
+    let (dir, _, runtime) = installed();
+    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let renamed = manifest
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/");
+    std::fs::write(other.join(manifest::FILE), renamed).unwrap();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let drops = || {
+        let site = TestSite::new();
+        site.set_option("ext_hooks", "index");
+        let request = runtime.uninstalling(&found, site.clone()).unwrap();
+        assert_eq!(request.uninstall(0), Ok(()));
+        let logged = site.logged().into_iter();
+        logged.filter(|line| line.starts_with("index")).count()
+    };
+    assert_eq!(drops(), 0);
+    std::fs::remove_dir_all(&other).unwrap();
+    assert_eq!(drops(), 1);
+}
+
 /// A port renamed for HyScribe runs for the original plugin's file in
 /// `active_plugins`, from its own folder, and upgrades by it; one installed
 /// while the runtime runs is seen, as installing renames a folder into the

@@ -141,11 +141,9 @@ impl Tables {
 
     /// The declared index `name`, as `table.name`.
     pub(crate) fn index(&self, name: &str) -> Result<CoreIndex, String> {
-        let mut declared = self
-            .indexes
-            .iter()
-            .filter_map(|index| CoreIndex::read(index));
-        let found = declared.find(|index| format!("{}.{}", index.table(), index.name()) == name);
+        let found = self
+            .core_indexes()
+            .find(|index| format!("{}.{}", index.table(), index.name()) == name);
         found.ok_or_else(|| format!("{name} is not in the manifest's [database] indexes"))
     }
 
@@ -190,10 +188,37 @@ impl Tables {
         }
     }
 
+    /// The declared indexes, read.
+    fn core_indexes(&self) -> impl Iterator<Item = CoreIndex> {
+        self.indexes
+            .iter()
+            .filter_map(|index| CoreIndex::read(index))
+    }
+
+    /// Whether it declares an index of `index`'s name on its table.
+    pub(crate) fn names_index(&self, index: &CoreIndex) -> bool {
+        self.core_indexes().any(|other| same(index, &other))
+    }
+
+    /// The index it declares under a name `other` gives to other columns.
+    pub(crate) fn index_clash(&self, other: &Tables) -> Option<&String> {
+        let clashes = |mine: &CoreIndex| {
+            let mut theirs = other.core_indexes();
+            theirs.any(|their| same(mine, &their) && !mine.is_on(their.columns()))
+        };
+        let mut declared = self.indexes.iter();
+        declared.find(|index| CoreIndex::read(index).is_some_and(|index| clashes(&index)))
+    }
+
     /// The own names it shares with `other`'s.
     pub fn clashes<'a>(&'a self, other: &'a Tables) -> impl Iterator<Item = &'a String> {
         self.own.intersection(&other.own)
     }
+}
+
+/// Whether the two are one index to the server, by table and name.
+fn same(one: &CoreIndex, other: &CoreIndex) -> bool {
+    (one.table(), one.name()) == (other.table(), other.name())
 }
 
 #[cfg(test)]

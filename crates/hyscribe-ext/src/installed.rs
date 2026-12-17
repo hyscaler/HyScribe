@@ -291,8 +291,8 @@ pub fn install(
     let cannot = |e: std::io::Error| format!("cannot install into {}: {e}", plugins.display());
     private_dir(plugins).map_err(cannot)?;
     // Held until the package is swapped in, so the plugins checked against
-    // are those it is installed beside: no two installs claim one folder or
-    // own one table.
+    // are those it is installed beside: no two installs claim one folder,
+    // own one table or give one index two meanings.
     let mut lock = OpenOptions::new();
     #[cfg(unix)]
     {
@@ -317,6 +317,12 @@ pub fn install(
         if let Some(name) = tables.clashes(&other.manifest.grants.database).next() {
             return Err(format!(
                 "{name} is already {}'s own table",
+                other.manifest.id
+            ));
+        }
+        if let Some(index) = tables.index_clash(&other.manifest.grants.database) {
+            return Err(format!(
+                "{index} is already {}'s index, on other columns",
                 other.manifest.id
             ));
         }

@@ -51,12 +51,14 @@ pub fn truncate(name: &str) -> Result<(), SdkError> {
 
 /// Adds an index the manifest's `[database] indexes` declares, named
 /// `table.name`, as a plugin's `ALTER TABLE {$wpdb->comments} ADD INDEX` does,
-/// in `activate` and `upgrade` only: false when it is there already.
+/// in `activate` and `upgrade` only: false when it is there already, an error
+/// when another index has its name.
 pub fn add_index(name: &str) -> Result<bool, SdkError> {
     crate::sys::core_indexes::add(name)
 }
 
-/// Drops a declared index, in `uninstall` only: false when it is not there.
+/// Drops a declared index, in `uninstall` only: false when it is not there, or
+/// another installed plugin declares it too.
 pub fn drop_index(name: &str) -> Result<bool, SdkError> {
     crate::sys::core_indexes::drop(name)
 }

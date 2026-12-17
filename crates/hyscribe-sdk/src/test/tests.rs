@@ -1895,20 +1895,24 @@ fn an_unheld_answer_is_an_error() {
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
 }
 
+/// `db::transaction()` of `work`.
+fn unit(
+    work: impl FnOnce(db::Begun) -> Result<db::Begun, SdkError> + 'static,
+) -> Result<db::Begun, SdkError> {
+    type Work = Box<dyn FnOnce(db::Begun) -> Result<db::Begun, SdkError>>;
+    db::transaction::<_, _>(Box::new(work) as Work)
+}
+
 /// What `db::transaction()` did: its work kept or undone, refused in
 /// another of the plugin's, and told when it is a savepoint.
 #[test]
 fn transactions() {
     let host = host();
-    let kept = db::transaction(Ok::<_, SdkError>);
-    assert_eq!(
-        kept.map(|begun| format!("{begun:?}")),
-        Ok("Begun::Transaction".into())
-    );
+    assert_eq!(unit(Ok), Ok(db::Begun::Transaction));
     host.state(|state| state.nested = true);
-    let undone = db::transaction(|begun| {
+    let undone = unit(|begun| {
         assert_eq!(begun, db::Begun::Savepoint);
-        db::transaction(|_| Ok::<(), SdkError>(()))
+        unit(Ok)
     });
     assert_eq!(
         undone,
@@ -1919,14 +1923,12 @@ fn transactions() {
         state.fails.insert("transactions.commit");
         state.fails.insert("transactions.rollback");
     });
-    let lost = db::transaction(|_| Ok::<_, SdkError>(1));
-    assert_eq!(lost, Err(failed("transactions.commit")));
+    assert_eq!(unit(Ok), Err(failed("transactions.commit")));
     host.state(|state| state.transactions.clear());
-    let lost = db::transaction(|_| Err::<(), _>(SdkError::Denied("no".into())));
+    let lost = unit(|_| Err(SdkError::Denied("no".into())));
     assert_eq!(lost, Err(failed("transactions.rollback")));
     host.state(|state| state.fails.insert("transactions.begin"));
-    let never = db::transaction(|_| Ok::<_, SdkError>(1));
-    assert_eq!(never, Err(failed("transactions.begin")));
+    assert_eq!(unit(Ok), Err(failed("transactions.begin")));
 }
 
 /// A declared index is there once, until it is dropped.

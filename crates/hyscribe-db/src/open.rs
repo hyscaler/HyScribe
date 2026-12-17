@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::statement::kill;
-use crate::{DbError, Write, Writer};
+use crate::statement::{connection_id, kill};
+use crate::{DbError, Write, Writer, db_error};
 
 /// An open transaction, rolled back when dropped.
 pub struct Open {
@@ -23,12 +23,13 @@ impl Open {
     /// Opens a transaction on a connection of `writer`'s that ends `time`
     /// from now.
     pub async fn begin(writer: Arc<Writer>, time: Duration) -> Result<Open, DbError> {
-        let mut write = writer.begin_shared().await?;
+        Open::held(writer.begin_shared().await?, time).await
+    }
+
+    async fn held(mut write: Write<'static>, time: Duration) -> Result<Open, DbError> {
         let until = Instant::now() + time;
-        let id = sqlx::query_scalar("SELECT CONNECTION_ID()");
-        // A connection that fails here fails the next statement too.
-        let id = id.fetch_one(&mut *write.tx).await.unwrap_or_default();
-        Ok(Open { write, id, until })
+        let id = connection_id(&mut write.tx).await.map_err(db_error);
+        id.map(|id| Open { write, id, until })
     }
 
     /// When it ends.

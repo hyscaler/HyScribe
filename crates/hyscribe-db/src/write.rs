@@ -375,7 +375,7 @@ impl<'w> Write<'w> {
     }
 
     /// Keeps what was written since the innermost savepoint, as part of the
-    /// action.
+    /// action. A failure fails the action, after which no savepoint is used.
     pub async fn release(&mut self) -> Result<(), DbError> {
         let released = self.on_savepoint("RELEASE SAVEPOINT").await;
         self.savepoints.pop();

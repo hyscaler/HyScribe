@@ -15,7 +15,8 @@ use crate::extension::Prepared;
 use crate::hyx::{COMPONENT, MAX_ENTRY};
 use crate::installed::{self, APPROVED, Installed, UPGRADED};
 use crate::{
-    Extension, Extensions, Fault, Grants, Host, Package, Report, Request, Site, manifest, origin,
+    Extension, Extensions, Fault, Grants, Host, Package, Report, Request, Site, Tables, manifest,
+    origin,
 };
 
 /// The files an extension loads from; a change to any is a new version.
@@ -405,7 +406,7 @@ impl Runtime {
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
         let (set, _) = self.set(files, None, &site);
-        self.with(set.list.clone(), installed, site)
+        self.with(set.list.clone(), Vec::new(), installed, site)
     }
 
     /// The request running the `uninstall` export of `installed`, which is
@@ -415,19 +416,26 @@ impl Runtime {
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
-        self.with(Vec::new(), installed, site)
+        let others = installed::list(&self.plugins).into_iter();
+        let others = others.filter(|other| other.manifest.id != installed.manifest.id);
+        let others = others.map(|other| other.manifest.grants.database);
+        self.with(Vec::new(), others.collect(), installed, site)
     }
 
-    /// A request over `list` and, last, `installed` loaded anew.
+    /// A request over `list` and, last, `installed` loaded anew, beside the
+    /// tables of `others`.
     fn with(
         &self,
         mut list: Vec<Arc<Extension>>,
+        others: Vec<Tables>,
         installed: &Installed,
         site: Arc<dyn Site>,
     ) -> Result<Request, Fault> {
         let (prepared, host) = self.prepare(installed, installed.manifest.clone())?;
         list.push(Arc::new(prepared.start(Some(&site))?));
-        let set = Arc::new(Extensions::new(list));
+        let mut set = Extensions::new(list);
+        set.others = others;
+        let set = Arc::new(set);
         Ok(Request::new(host, &set, site))
     }
 

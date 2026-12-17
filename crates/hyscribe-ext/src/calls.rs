@@ -1297,7 +1297,8 @@ fn no_transaction(state: &State) -> Result<(), SdkError> {
 }
 
 /// `ALTER TABLE` adding an index `[database] indexes` declares, in
-/// `activate` and `upgrade`, or dropping it, in `uninstall` (ADR 0003).
+/// `activate` and `upgrade`, or dropping it, in `uninstall`, unless another
+/// installed plugin declares it too (ADR 0003).
 fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
     let served = match add {
         true => [Lifecycle::Activate, Lifecycle::Upgrade].as_slice(),
@@ -1311,8 +1312,13 @@ fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
         let why = "an index is added or dropped before the extension's first statement";
         return Err(SdkError::Invalid(why.into()));
     }
-    let index = state.grants.database.index(name).map_err(denied)?;
-    let site = state.site()?;
+    let index = state.grants.database.index(name).map_err(denied);
+    let (index, (site, shared, _)) =
+        index.and_then(|index| state.live().map(|live| (index, live)))?;
+    let mut others = shared.extensions.others.iter();
+    if !add && others.any(|other| other.names_index(&index)) {
+        return Ok(false);
+    }
     site.core_index(&index, add).map_err(failed)
 }
 
@@ -1328,9 +1334,12 @@ fn begin(state: &mut State) -> Result<Begun, SdkError> {
         let why = "the extension's transaction is open already";
         return Err(SdkError::Invalid(why.into()));
     }
-    let site = state.site()?.clone();
+    let opened = state.site().cloned().and_then(|site| {
+        let begun = site.begin(&state.slug).map_err(failed);
+        begun.map(|begun| (site, begun))
+    });
     state.queried = true;
-    let begun = site.begin(&state.slug).map_err(failed)?;
+    let (site, begun) = opened?;
     state.transaction = Some(Transaction::new(site, begun));
     Ok(begun)
 }

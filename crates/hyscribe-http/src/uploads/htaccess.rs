@@ -65,15 +65,34 @@ pub fn denies_all(text: &[u8]) -> bool {
     false
 }
 
-/// A section's name and its arguments, the quotes of each taken off.
+/// A section's name and its arguments, the quotes of each taken off and a
+/// quoted argument kept whole.
 fn section(tag: &str) -> (String, Vec<String>) {
     let tag = tag.trim_end().trim_end_matches('>');
-    let mut words = tag.split_whitespace();
+    let mut words: Vec<String> = Vec::new();
+    let (mut word, mut quote, mut started) = (String::new(), None, false);
+    for c in tag.chars() {
+        match (c, quote) {
+            ('"' | '\'', None) => (quote, started) = (Some(c), true),
+            (c, Some(open)) if c == open => quote = None,
+            (c, None) if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                }
+                started = false;
+            }
+            (c, _) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    let mut words = words.into_iter();
     let name = words.next().unwrap_or_default().to_ascii_lowercase();
-    let args = words
-        .map(|word| word.trim_matches('"').trim_matches('\'').to_string())
-        .collect();
-    (name, args)
+    (name, words.collect())
 }
 
 /// Whether what a section holds applies to every request: a section that
@@ -87,15 +106,17 @@ fn applies_to_all(tag: &str) -> bool {
         | "requireany" => true,
         "limit" => names_get,
         "limitexcept" => !names_get,
-        // With no argument at all Apache answers 500.
-        "files" => args.iter().all(|arg| arg.is_empty() || arg == "*"),
+        // A section that is not given its one argument is a 500 in Apache.
+        "files" => match args.as_slice() {
+            [name] => name.is_empty() || name == "*",
+            _ => true,
+        },
         "filesmatch" => match args.as_slice() {
-            [] => true,
             [pattern] => matches!(
                 pattern.as_str(),
                 "" | "." | ".*" | ".+" | "^" | "^.*" | "^.+" | ".*$" | "^.*$" | "(.*)" | "^(.*)$"
             ),
-            _ => false,
+            _ => true,
         },
         _ => false,
     }

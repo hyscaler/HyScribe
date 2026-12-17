@@ -31,6 +31,7 @@ fn only_a_deny_that_applies_to_every_request_denies() {
         "Require all denied extra",
         "Deny from 10.0.0.1",
         "<Files *>\nRequire all denied\n</Files>",
+        "<Files  *  >\nRequire all denied\n</Files>",
         "<Files \"*\">\ndeny from all\n</Files>",
         "<FilesMatch \".*\">\nRequire all denied\n</FilesMatch>",
         "<FilesMatch \".\">\nRequire all denied\n</FilesMatch>",
@@ -40,6 +41,9 @@ fn only_a_deny_that_applies_to_every_request_denies() {
         // Apache answers 500 for these two, which serves nothing as well.
         "<RequireNone>\nRequire all denied\n</RequireNone>",
         "<Files>\nRequire all denied\n</Files>",
+        "<FilesMatch>\nRequire all denied\n</FilesMatch>",
+        "<FilesMatch a b>\nRequire all denied\n</FilesMatch>",
+        "<Files a b>\nRequire all denied\n</Files>",
     ] {
         assert!(denies_all(text.as_bytes()), "{text:?}");
     }
@@ -62,6 +66,10 @@ fn only_a_deny_that_applies_to_every_request_denies() {
         "<If \"%{REQUEST_URI} =~ /a/\">\nRequire all denied\n</If>",
         "<FilesMatch \"^\\.\">\nRequire all denied\n</FilesMatch>",
         "<Files .htaccess>\nRequire all denied\n</Files>",
+        "<>\nRequire all denied\n</>",
+        "<Files \"my file.php\">\nRequire all denied\n</Files>",
+        "<FilesMatch \"\\.(php|phtml) $\">\nRequire all denied\n</FilesMatch>",
+        "<FilesMatch 'a b'>\nRequire all denied\n</FilesMatch>",
     ] {
         assert!(!denies_all(text.as_bytes()), "{text:?}");
     }

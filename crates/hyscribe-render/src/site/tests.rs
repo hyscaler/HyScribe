@@ -10,9 +10,8 @@ fn the_queried_term_of_each_archive() {
         id: 3,
         ..Term::default()
     };
-    let (name, found) = Archive::Term(Taxonomy::Category, Some(term.clone()))
-        .queried_term()
-        .unwrap();
+    let category = Archive::Term(Taxonomy::Category, Some(term.clone()));
+    let (name, found) = category.queried_term().unwrap();
     assert_eq!((name, found.id), ("category", 3));
     let custom = Archive::Custom("ext_group".into(), b"Group".to_vec(), term);
     let (name, found) = custom.queried_term().unwrap();

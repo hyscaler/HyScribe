@@ -1399,7 +1399,7 @@ async fn reads_give_every_post_meta_value() {
 pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Site> {
     let mut config = fixture_config();
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
-    let site = Arc::new(Site {
+    Arc::new(Site {
         db: Db::connect(&config).await.unwrap(),
         options: Arc::default(),
         home: String::new(),
@@ -1441,8 +1441,7 @@ pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Si
         page_cache: None,
         cdn_ttl: None,
         waits: Arc::default(),
-    });
-    site
+    })
 }
 
 /// A read that fails answers its type's default and keeps the error; the

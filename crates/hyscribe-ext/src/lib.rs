@@ -27,6 +27,7 @@ mod hierarchy;
 mod host;
 pub mod hyx;
 pub mod installed;
+pub mod items;
 mod limits;
 pub mod manifest;
 pub mod origin;

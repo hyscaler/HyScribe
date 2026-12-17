@@ -878,7 +878,7 @@ pub(crate) fn load_on(host: Host, slugs: &[&str], limits: Limits) -> Result<Load
         let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
         list.push(Arc::new(host.load(Package {
             kind: manifest::Kind::Plugin,
-            sdk: "0.8",
+            sdk: "0.9",
             slug,
             wasm: guest::component(),
             grants: grants(),
@@ -1403,7 +1403,7 @@ fn basics_asked(grants: Grants, part: &str) -> Result<Vec<String>, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -1635,7 +1635,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -1646,7 +1646,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     faults::clear(folder).map_err(|e| Fault::Refused(e.to_string()))?;
     let cleared = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2023,7 +2023,7 @@ fn a_fault_record_that_cannot_be_written_is_reported() -> Result<(), Fault> {
     let gone = folder.path().join("gone");
     let package = Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: grants(),
@@ -2062,7 +2062,7 @@ fn grants_nothing_by_default() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |grants| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants,
@@ -2096,7 +2096,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let package = |wasm, limits| Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm,
         grants: grants(),
@@ -2110,7 +2110,7 @@ fn refuses_what_is_not_an_extension() -> Result<(), Fault> {
     let empty = [0, b'a', b's', b'm', 0x0d, 0, 1, 0];
     assert_eq!(
         host.load(package(&empty, Limits::default())).err(),
-        Some(Fault::Refused("no hyscribe:sdk/guest@0.8.0".into()))
+        Some(Fault::Refused("no hyscribe:sdk/guest@0.9.0".into()))
     );
     // A deadline of no ticks interrupts `init` at its first check.
     let hurried = Limits {
@@ -2157,7 +2157,7 @@ fn links_the_sdk_its_manifest_names() -> Result<(), Fault> {
     };
     assert!(why.starts_with("hyscribe:sdk/"), "{why}");
     assert!(
-        why.ends_with("@0.8.0 is not of SDK 0.1, which its manifest names"),
+        why.ends_with("@0.9.0 is not of SDK 0.1, which its manifest names"),
         "{why}"
     );
     assert!(extension::of_sdk("hyscribe:sdk/hooks@0.2.1", "0.2"));
@@ -2455,7 +2455,7 @@ fn the_client_needs_its_grant() -> Result<(), Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants: Grants {
@@ -2587,7 +2587,7 @@ fn reads_with(grants: Grants) -> Result<String, Fault> {
     let folder = tempfile::tempdir().map_err(|e| Fault::Refused(e.to_string()))?;
     let extension = host.load(Package {
         kind: manifest::Kind::Plugin,
-        sdk: "0.8",
+        sdk: "0.9",
         slug: "ext",
         wasm: guest::component(),
         grants,

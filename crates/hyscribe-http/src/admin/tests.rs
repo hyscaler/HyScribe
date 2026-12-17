@@ -3934,3 +3934,46 @@ async fn export_holds_term_and_comment_meta() {
     }
     assert!(text.contains("<wp:termmeta>") && text.contains("<wp:commentmeta>"));
 }
+
+/// The post types a running extension registers are exported with core's:
+/// by name alone, and with `all`.
+#[tokio::test(flavor = "multi_thread")]
+async fn export_holds_an_extension_s_post_types() {
+    let _saves = SAVES.lock().await;
+    let db = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&db)
+        .await
+        .unwrap();
+    let post = "INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, post_title, post_excerpt, post_status, comment_status, ping_status, post_password, post_name, to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered, post_parent, guid, menu_order, post_type, post_mime_type, comment_count) VALUES (9903, 1, '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 'Item', '', 'publish', 'closed', 'closed', '', 'item', '', '', '2026-10-01 09:00:00', '2026-10-01 09:00:00', '', 0, '', 0, 'ext_item', '', 0);";
+    let active = "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' WHERE option_name = 'active_plugins';";
+    hyscribe_testkit::writes::run_sql(&db, format!("{post}{active}"))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let plain = export_file(&site, &cookies, "content=ext_item").await;
+    assert!(
+        !export_ids(&plain).split(',').any(|id| id == "9903"),
+        "without the extension the name is no type, and the posts are all"
+    );
+    let plugins = dir.path().join("plugins");
+    let package = crate::extensions::tests::install(&plugins);
+    let found =
+        hyscribe_ext::installed::find(package.parent().unwrap(), crate::extensions::tests::FILE);
+    hyscribe_ext::installed::approve(&found.unwrap()).unwrap();
+    let extended = Arc::into_inner(site)
+        .unwrap()
+        .with_extensions(&plugins, &plugins);
+    let running = crate::extensions::request(&extended, false).unwrap();
+    let site = Arc::new(Site {
+        running: Some(running),
+        ..extended
+    });
+    let one = export_file(&site, &cookies, "content=ext_item").await;
+    assert_eq!(export_ids(&one), "9903");
+    let every = export_file(&site, &cookies, "content=all").await;
+    assert!(export_ids(&every).split(',').any(|id| id == "9903"));
+}

@@ -637,12 +637,13 @@ async fn stock_is_never_reserved_twice() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = writer().await;
     log_table(&writer, 0).await;
-    let stock = "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (2, '_stock', '5')";
+    let stock =
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1000003, '_stock', '5')";
     sqlx::raw_sql(stock).execute(&writer.pool).await.unwrap();
     let reserve = |order: i64| {
         let sql = "INSERT INTO wp_hss_log (n, message) SELECT %d, %s FROM DUAL WHERE \
              ( SELECT COALESCE( MAX( meta_value ), 0 ) FROM wp_postmeta AS m \
-             WHERE m.meta_key = '_stock' AND m.post_id = 2 FOR UPDATE ) \
+             WHERE m.meta_key = '_stock' AND m.post_id = 1000003 FOR UPDATE ) \
              - ( SELECT COALESCE( SUM( l.n ), 0 ) FROM wp_hss_log l LOCK IN SHARE MODE ) >= 3 \
              ON DUPLICATE KEY UPDATE n = VALUES( n )";
         let args = [Php::Int(3), text_of(&order.to_string())];
@@ -661,7 +662,7 @@ async fn stock_is_never_reserved_twice() {
     assert_eq!(two.unwrap().rows_affected, 0, "{}", wanted.sql());
     assert!(started.elapsed() >= Duration::from_millis(200));
     drop(second);
-    let clean = "DELETE FROM wp_postmeta WHERE post_id = 2 AND meta_key = '_stock'";
+    let clean = "DELETE FROM wp_postmeta WHERE post_id = 1000003 AND meta_key = '_stock'";
     sqlx::raw_sql(clean).execute(&writer.pool).await.unwrap();
     drop_log_table(&writer).await;
 }

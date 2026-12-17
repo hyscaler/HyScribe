@@ -189,14 +189,15 @@ async fn savepoints_undo_their_own_writes() {
 }
 
 /// Buyers at once, each reading a product's stock with a lock and taking
-/// one unless it is out, in a transaction: each unit is sold once.
+/// one unless it is out, in a transaction: each unit is sold once. The
+/// product is no post, as tests beside this one read the fixture's meta.
 #[tokio::test]
 async fn concurrent_stock_updates_never_oversell() {
     let _one = ONE_AT_A_TIME.lock().await;
     let writer = Arc::new(writer().await);
     log_table(&writer, 0).await;
     let stock =
-        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (2, '_stock', '10')";
+        "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1000003, '_stock', '10')";
     sqlx::raw_sql(stock).execute(&writer.pool).await.unwrap();
     let buyers = tokio::task::LocalSet::new();
     let bought = (0..6).map(|buyer| {
@@ -208,12 +209,12 @@ async fn concurrent_stock_updates_never_oversell() {
                 let mut left = 0;
                 let open = open.run(async |write| {
                     let read = "SELECT meta_value FROM wp_postmeta \
-                                WHERE post_id = 2 AND meta_key = '_stock' FOR UPDATE";
+                                WHERE post_id = 1000003 AND meta_key = '_stock' FOR UPDATE";
                     let value = ran(write, read).await.unwrap_or_default();
                     left = String::from_utf8_lossy(&value).parse().unwrap_or(0);
                     if left > 0 {
                         let take = "UPDATE wp_postmeta SET meta_value = meta_value - 1 \
-                                    WHERE post_id = 2 AND meta_key = '_stock'";
+                                    WHERE post_id = 1000003 AND meta_key = '_stock'";
                         ran(write, take).await;
                         let args = [Php::String(format!("{buyer}-{order}").into_bytes())];
                         let log = "INSERT INTO wp_hss_log (n, message) VALUES (1, %s)";
@@ -233,13 +234,13 @@ async fn concurrent_stock_updates_never_oversell() {
     for buyer in bought {
         sold += buyer.await.unwrap();
     }
-    let left = "SELECT meta_value FROM wp_postmeta WHERE post_id = 2 AND meta_key = '_stock'";
+    let left = "SELECT meta_value FROM wp_postmeta WHERE post_id = 1000003 AND meta_key = '_stock'";
     let left: Vec<u8> = sqlx::query_scalar(left)
         .fetch_one(&writer.pool)
         .await
         .unwrap();
     let orders = committed(&writer).await;
-    let clean = "DELETE FROM wp_postmeta WHERE post_id = 2 AND meta_key = '_stock'";
+    let clean = "DELETE FROM wp_postmeta WHERE post_id = 1000003 AND meta_key = '_stock'";
     sqlx::raw_sql(clean).execute(&writer.pool).await.unwrap();
     drop_log_table(&writer).await;
     assert_eq!((sold, orders, &left[..]), (10, 10, &b"0"[..]));

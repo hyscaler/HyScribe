@@ -765,9 +765,9 @@ impl Theme {
         Ok(())
     }
 
-    /// `wp_enqueue_style()` of a style an extension registered that needs
-    /// no other, or `wp_enqueue_script()`; as in PHP, a handle no one
-    /// registered prints nothing.
+    /// `wp_enqueue_style()` of a style an extension registered, the styles
+    /// it needs before it, or `wp_enqueue_script()`; as in PHP, a handle no
+    /// one registered prints nothing.
     pub(crate) fn enqueue(&self, kind: AssetKind, handle: &str) -> Result<(), String> {
         let mut state = lock(&self.0);
         if state.admin {
@@ -782,28 +782,30 @@ impl Theme {
             state.scripts.enqueue_script(handle);
             return Ok(());
         }
-        let found = state.assets.iter().rev().find(|(_, a)| a.handle == handle);
-        let Some((slug, asset)) = found.cloned() else {
-            return Ok(());
-        };
-        if !asset.deps.is_empty() {
-            return Err(UNSERVED.into());
-        }
-        let after = state.inline.iter().filter(|(h, _)| h == handle);
-        let after = after.map(|(_, css)| css.clone()).collect();
+        let chain = style_chain(&state.assets, handle)?;
         let siteurl = page.site.option("siteurl");
-        let folder = folder(&state.themes, &slug);
+        let links: Vec<Link> = chain
+            .into_iter()
+            .map(|(slug, asset)| {
+                let after = state.inline.iter().filter(|(h, _)| *h == asset.handle);
+                let folder = folder(&state.themes, &slug);
+                Link {
+                    after: after.map(|(_, css)| css.clone()).collect(),
+                    href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
+                    handle: asset.handle,
+                    version: asset.version,
+                    // `wp_register_style()`'s default.
+                    media: Some(asset.placement)
+                        .filter(|m| !m.is_empty())
+                        .unwrap_or("all".into()),
+                }
+            })
+            .collect();
         drop(state);
-        lock(&page.enqueued).enqueue_style(Link {
-            handle: handle.into(),
-            href: format!("{siteurl}/wp-content/{folder}/{slug}/{}", asset.src),
-            version: asset.version,
-            // `wp_register_style()`'s default.
-            media: Some(asset.placement)
-                .filter(|m| !m.is_empty())
-                .unwrap_or("all".into()),
-            after,
-        });
+        let mut enqueued = lock(&page.enqueued);
+        links
+            .into_iter()
+            .for_each(|link| enqueued.enqueue_style(link));
         Ok(())
     }
 
@@ -1328,6 +1330,44 @@ impl Theme {
         let state = lock(&self.0);
         (state.menus.clone(), state.sidebars.clone())
     }
+}
+
+/// The styles `handle` brings to the queue, each with the slug of its
+/// extension, as `WP_Dependencies::all_deps()` orders them: what a style
+/// needs before it, depth first, each once; none for a handle no extension
+/// registered. A dependency no extension registered, which may be one of
+/// core's, is not served, and neither is a style that needs itself.
+fn style_chain(assets: &[(String, Asset)], handle: &str) -> Result<Vec<(String, Asset)>, String> {
+    fn visit(
+        assets: &[(String, Asset)],
+        handle: &str,
+        (path, chain): (&mut Vec<String>, &mut Vec<(String, Asset)>),
+    ) -> Result<(), String> {
+        if chain.iter().any(|(_, asset)| asset.handle == handle) {
+            return Ok(());
+        }
+        if path.iter().any(|seen| seen == handle) {
+            return Err(format!("{handle} would need itself"));
+        }
+        let found = assets
+            .iter()
+            .rev()
+            .find(|(_, asset)| asset.handle == handle);
+        let (slug, asset) = found.ok_or(UNSERVED.to_string())?;
+        path.push(handle.into());
+        for dep in &asset.deps {
+            visit(assets, dep, (path, chain))?;
+        }
+        path.pop();
+        chain.push((slug.clone(), asset.clone()));
+        Ok(())
+    }
+    if !assets.iter().any(|(_, asset)| asset.handle == handle) {
+        return Ok(Vec::new());
+    }
+    let mut chain = Vec::new();
+    visit(assets, handle, (&mut Vec::new(), &mut chain))?;
+    Ok(chain)
 }
 
 #[cfg(test)]

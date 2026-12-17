@@ -1941,6 +1941,104 @@ async fn style_media_and_rtl_print_as_php_prints_them() {
     .unwrap();
 }
 
+/// PHP's printing of stylesheets that need others,
+/// `reference/inline-styles/deps-golden.php`.
+const DEPS: &str = include_str!("../../../tests/golden/style-deps.tsv");
+
+/// A stylesheet brings the ones it needs before it, depth first and once
+/// each, in the order `WP_Dependencies::all_deps()` gives, each for its own
+/// medium; what no extension registered is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_with_dependencies_print_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            Some(HELLO_THEME_JSON),
+            None,
+            &no_supports,
+        ));
+        let mut cases = 0;
+        for row in DEPS
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+        {
+            let &[name, registered, queue, php] = row.as_slice() else {
+                panic!("{row:?}");
+            };
+            let theme = Theme::default();
+            for item in registered.split(';') {
+                let (handle, rest) = item.split_once('=').unwrap();
+                let (deps, media) = rest.split_once('@').unwrap_or((rest, ""));
+                let style = Asset {
+                    kind: AssetKind::Style,
+                    handle: handle.into(),
+                    src: format!("{handle}.css"),
+                    deps: deps
+                        .split(',')
+                        .filter(|dep| !dep.is_empty())
+                        .map(String::from)
+                        .collect(),
+                    version: Some("1.0".into()),
+                    placement: media.into(),
+                };
+                theme.register_asset("hyscribe-test", &style).unwrap();
+            }
+            theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+            let queued: Vec<_> = queue
+                .split(',')
+                .map(|handle| theme.enqueue(AssetKind::Style, handle))
+                .collect();
+            if name == "missing" {
+                // PHP prints nothing for a style that needs what no one
+                // registered, which may be core's: not served here.
+                assert_eq!(queued, [Err(UNSERVED.to_string())], "{name}");
+                assert_eq!(php, "");
+                cases += 1;
+                continue;
+            }
+            assert!(queued.iter().all(Result::is_ok), "{name}: {queued:?}");
+            let head = ThemeCall::Print("wp_head".into(), Vec::new());
+            let Ok(Value::String(printed)) = theme.answer(&head) else {
+                panic!("no head");
+            };
+            let printed = String::from_utf8(printed).unwrap();
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            assert!(printed.contains(&php), "{name}: {printed}");
+            // Nothing else of the extension's is printed.
+            let links = |text: &str| text.matches("id='").count();
+            let theirs = printed
+                .matches("/wp-content/plugins/hyscribe-test/")
+                .count();
+            assert_eq!(theirs, links(&php), "{name}: {printed}");
+            cases += 1;
+        }
+        assert_eq!(cases, 10);
+        // A style that needs itself, through any, is refused.
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+        let needs = |handle: &str, dep: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: "a.css".into(),
+            deps: vec![dep.into()],
+            version: None,
+            placement: String::new(),
+        };
+        theme
+            .register_asset("a-plugin", &needs("c1", "c2"))
+            .unwrap();
+        theme
+            .register_asset("a-plugin", &needs("c2", "c1"))
+            .unwrap();
+        assert_eq!(
+            theme.enqueue(AssetKind::Style, "c1"),
+            Err("c1 would need itself".into())
+        );
+    })
+    .await
+    .unwrap();
+}
+
 /// The extensions' scripts print from the theme's or the plugins' folder,
 /// after the core scripts the page printed itself, with what is not served.
 #[tokio::test(flavor = "multi_thread")]

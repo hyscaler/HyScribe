@@ -128,10 +128,10 @@ pub(crate) async fn outcome(
     };
     Ok(Some(match (served, format) {
         (Served::Feed(page, comments, missing), Some(format)) => {
-            let page = std::future::ready(Ok(page));
+            let page = std::future::ready(Ok(*page));
             feed::outcome(site, page, comments, format, redirect, missing).await?
         }
-        (Served::Feed(page, ..), None) => Outcome::Page(Box::new(page)),
+        (Served::Feed(page, ..), None) => Outcome::Page(page),
         (Served::Done(outcome), _) => outcome,
     }))
 }
@@ -141,7 +141,7 @@ pub(crate) async fn outcome(
 /// whether it is a 404's.
 enum Served {
     Done(Outcome),
-    Feed(Page, Option<feed::CommentsOf>, bool),
+    Feed(Box<Page>, Option<feed::CommentsOf>, bool),
 }
 
 /// The request's address with `feed=rss2` ahead of its other arguments but
@@ -191,7 +191,11 @@ async fn single(
     let Some((post, preview)) = found else {
         if feed {
             let comments = Some(feed::CommentsOf::Post(0, true));
-            return Ok(Served::Feed(missing_single(site), comments, false));
+            return Ok(Served::Feed(
+                Box::new(missing_single(site)),
+                comments,
+                false,
+            ));
         }
         return Ok(Served::Done(
             match guess(site, kind, &guessed, raw_query).await {

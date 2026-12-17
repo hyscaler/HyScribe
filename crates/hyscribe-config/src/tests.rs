@@ -1149,6 +1149,9 @@ fn values_with_a_login_are_secret() {
 /// login, however they are spelled or surrounded.
 #[test]
 fn no_extension_constant_is_a_secret_whatever_its_spelling() {
+    for key in SALT_KEYS.into_iter().chain(SECRET_KEYS) {
+        assert!(secret_constant(key), "{key}");
+    }
     let words = [
         "PASSWORD",
         "PASS",

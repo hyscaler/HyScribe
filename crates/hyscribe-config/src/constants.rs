@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::{SALT_KEYS, SECRET_KEYS};
+use crate::SALT_KEYS;
 
 /// Whether `name` reads as a PHP constant's: an uppercase letter or `_`
 /// first, then uppercase letters, digits and `_`, at most 255.
@@ -117,7 +117,6 @@ pub fn secret_constant(name: &str) -> bool {
     let ends = ["_KEY", "_KEYS", "_SALT"];
     let starts = ["DB_", "SMTP_", "HYSCRIBE_"];
     SALT_KEYS.contains(&name)
-        || SECRET_KEYS.contains(&name)
         || REFUSED_SETTINGS.contains(&name)
         || words.iter().any(|word| name.contains(word))
         || ends.iter().any(|end| name.ends_with(end))

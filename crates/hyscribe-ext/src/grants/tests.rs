@@ -316,7 +316,9 @@ fn option_prefixes_are_refused_when_short_or_overlapping_core() {
         "wpx_*",
         "my_blogname_*",
     ] {
-        assert!(!refuse(prefix), "{prefix}");
+        let mut grants = grants();
+        grants.options = set(&[prefix]);
+        assert_eq!(grants.check(), Ok(()), "{prefix}");
     }
     // An exact name with a star inside is not a name.
     assert!(refuse("foo*bar"));

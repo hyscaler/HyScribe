@@ -4965,21 +4965,20 @@ async fn export_matches_php() {
         let handle = tokio::runtime::Handle::current();
         let content = (*content).to_string();
         let ours = tokio::task::spawn_blocking(move || {
-            crate::admin::export::export(
-                &site,
-                &handle,
-                &crate::admin::export::Args {
-                    content: &content,
-                    status: None,
-                    author: None,
-                    category: None,
-                    start_date: None,
-                    end_date: None,
-                },
-                b"en_US",
-                &[],
-            )
-            .unwrap()
+            let args = crate::admin::export::Args::of(&content);
+            let start = (b"en_US".as_slice(), None);
+            let download =
+                crate::admin::export::start(&site, &handle, &args, start, Default::default());
+            let mut download = download.unwrap();
+            let mut file = download.head;
+            for _ in 0..1000 {
+                if download.posts.ended() {
+                    break;
+                }
+                file.extend(download.posts.batch(&site, &handle).unwrap());
+            }
+            assert!(download.posts.ended());
+            file
         })
         .await
         .unwrap();

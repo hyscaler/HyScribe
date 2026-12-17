@@ -7,9 +7,13 @@
 //   php /dev/stdin xml <query>               the file export_wp() writes
 //   php /dev/stdin ids <query> [state]       its post IDs, comma separated
 //   php /dev/stdin language <query> [state]  its <language> text
+//   php /dev/stdin file <query> [state] [sql] the file in hex, the channel's
+//                                            pubDate and the generators masked
 // export_wp() declares functions, so one call is all a process makes. The
-// state names what the locale filters answer: site=<locale> for WPLANG,
-// user=<locale> for the administrator's own locale meta; several with commas.
+// state, several parts with commas: site=<locale> for what WPLANG answers,
+// user=<locale> for the administrator's own locale meta, taxonomy for the
+// post type and taxonomy the test extension registers, sql=<file> for the
+// statements golden.sh passes as sql, run in a transaction rolled back after.
 
 define( 'WP_ADMIN', true );
 error_reporting( E_ALL & ~E_WARNING & ~E_NOTICE & ~E_DEPRECATED );
@@ -74,8 +78,13 @@ function run_export( $query, $state ) {
 		$args['content'] = $_GET['content'];
 	}
 	foreach ( array_filter( explode( ',', $state ) ) as $part ) {
-		list( $kind, $locale ) = explode( '=', $part );
-		if ( 'site' === $kind ) {
+		list( $kind, $locale ) = explode( '=', $part . '=' );
+		if ( 'taxonomy' === $kind ) {
+			register_post_type( 'ext_item', array( 'public' => true ) );
+			register_taxonomy( 'ext_kind', array( 'ext_item' ) );
+		} elseif ( 'sql' === $kind ) {
+			continue;
+		} elseif ( 'site' === $kind ) {
 			// What get_locale() answers from the WPLANG option, which it has
 			// read before this script can filter it.
 			$GLOBALS['locale'] = $locale;
@@ -88,13 +97,33 @@ function run_export( $query, $state ) {
 	return ob_get_clean();
 }
 
+$sql = $argv[4] ?? '';
+if ( '' !== $sql ) {
+	$wpdb->query( 'START TRANSACTION' );
+	mysqli_multi_query( $wpdb->dbh, $sql );
+	do {
+		$result = mysqli_store_result( $wpdb->dbh );
+		if ( $result ) {
+			mysqli_free_result( $result );
+		}
+	} while ( mysqli_more_results( $wpdb->dbh ) && mysqli_next_result( $wpdb->dbh ) );
+	wp_cache_flush();
+}
 $xml = run_export( $argv[2], $argv[3] ?? '' );
+if ( '' !== $sql ) {
+	$wpdb->query( 'ROLLBACK' );
+}
 if ( 'ids' === $argv[1] ) {
 	preg_match_all( '#<wp:post_id>(\d+)</wp:post_id>#', $xml, $found );
 	echo implode( ',', $found[1] ), "\n";
 } elseif ( 'language' === $argv[1] ) {
 	preg_match( '#<language>(.*?)</language>#', $xml, $found );
 	echo $found[1], "\n";
+} elseif ( 'file' === $argv[1] ) {
+	$xml = preg_replace( '#<pubDate>[^<]*</pubDate>#', '<pubDate/>', $xml, 1 );
+	$xml = preg_replace( '#<!-- generator="[^"]*" created="[^"]*" -->#', '<!-- generator -->', $xml );
+	$xml = preg_replace( '#<generator>[^<]*</generator>#', '<generator/>', $xml );
+	echo bin2hex( $xml ), "\n";
 } else {
 	echo $xml;
 }

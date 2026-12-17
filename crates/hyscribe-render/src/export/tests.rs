@@ -4,7 +4,7 @@
 //! `export_wp()`.
 
 use super::{
-    Author, Comment, Export, Meta, Post, PostTerm, Site, Term, cdata, wxr, wxr_end, wxr_item,
+    Author, Comment, Export, Icon, Meta, Post, PostTerm, Site, Term, cdata, wxr, wxr_end, wxr_item,
     wxr_start,
 };
 
@@ -125,6 +125,49 @@ fn channel_text() {
     assert!(file.contains("\t<language>en-US</language>\n"));
     assert!(file.contains("\t<wp:base_site_url>http://s.test/</wp:base_site_url>\n"));
     assert!(file.contains("\t<wp:base_blog_url>http://s.test/</wp:base_blog_url>"));
+}
+
+/// `rss2_site_icon()`'s `<image>` after the generator: the URL through
+/// `convert_chars()`, the title as given, and the site name when the
+/// title is empty or `0`.
+#[test]
+fn site_icon_image() {
+    let site = |title: &[u8]| Site {
+        name: b"My <b>Site</b>".to_vec(),
+        url: b"http://s.test".to_vec(),
+        now: "2026-05-04 06:07:08".into(),
+        icon: Some(Icon {
+            url: b"http://s.test/icon-32x32.png?a=1&b=2".to_vec(),
+            title: title.to_vec(),
+        }),
+        ..Default::default()
+    };
+    let image = |title: &str| {
+        concat!(
+            "</generator>\n",
+            "\n<image>\n",
+            "\t<url>http://s.test/icon-32x32.png?a=1&#038;b=2</url>\n",
+            "\t<title>{title}</title>\n",
+            "\t<link>http://s.test</link>\n",
+            "\t<width>32</width>\n",
+            "\t<height>32</height>\n",
+            "</image> \n",
+            "\n\t</channel>",
+        )
+        .replace("{title}", title)
+    };
+    for (title, printed) in [
+        (b"A &amp; B".as_slice(), "A &amp; B"),
+        (b"", "My Site"),
+        (b"0", "My Site"),
+    ] {
+        let export = Export {
+            site: site(title),
+            ..Default::default()
+        };
+        let file = String::from_utf8(wxr(&export)).unwrap();
+        assert!(file.contains(&image(printed)), "{file}");
+    }
 }
 
 /// `wxr_cdata()`: the wrap, every `]]>` split, and invalid UTF-8 taken

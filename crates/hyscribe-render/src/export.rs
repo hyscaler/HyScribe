@@ -6,11 +6,13 @@
 //! The caller reads the database and fills [`Export`]: the site's text,
 //! the authors, the terms in the order PHP orders them (no child before
 //! its parent), and the posts with their meta, terms and comments.
-//! The hooks only plugins use are not ported: the `export_wp` and
-//! `rss2_head` actions, the `export_wp_filename` filter, the
-//! `the_title_export`, `the_content_export` and `the_excerpt_export`
-//! filters, and the `wxr_export_skip_postmeta`, `wxr_export_skip_termmeta`
-//! and `wxr_export_skip_commentmeta` filters. The `_edit_lock` skip
+//! The `rss2_head` action prints core's two members, the generator and
+//! the site icon's `<image>`. The hooks only plugins use are not ported:
+//! the `export_wp` action and the plugins' members of `rss2_head`, the
+//! `export_wp_filename` filter, the `the_title_export`,
+//! `the_content_export` and `the_excerpt_export` filters, and the
+//! `wxr_export_skip_postmeta`, `wxr_export_skip_termmeta` and
+//! `wxr_export_skip_commentmeta` filters. The `_edit_lock` skip
 //! `wxr_filter_postmeta()` installs for core is applied. The export's
 //! `pubDate` is the post's GMT date, `get_post_time( 'Y-m-d H:i:s',
 //! true )` formatted with the literal `+0000` PHP's format string
@@ -23,6 +25,7 @@ use hyscribe_phpser::is_empty_string;
 
 use crate::date::{self, Zone};
 use crate::feed::bloginfo;
+use crate::formatting::convert_chars;
 
 /// The zero date `get_post_time()` refuses, leaving `<pubDate>` empty.
 const ZERO_DATE: &str = "0000-00-00 00:00:00";
@@ -229,6 +232,18 @@ pub struct Site {
     /// The time the export is made, `YYYY-MM-DD HH:MM:SS` in GMT, the
     /// moment `gmdate()` stamps the channel with.
     pub now: String,
+    /// `rss2_site_icon()`'s image; `None` without a site icon.
+    pub icon: Option<Icon>,
+}
+
+/// The site icon as `rss2_site_icon()` prints it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Icon {
+    /// `get_site_icon_url( 32 )`.
+    pub url: Vec<u8>,
+    /// `get_wp_title_rss()`; the site name's `get_bloginfo_rss()` stands
+    /// in when it is empty.
+    pub title: Vec<u8>,
 }
 
 /// Everything the export file holds.
@@ -293,11 +308,36 @@ pub fn wxr_start(export: &Export) -> Vec<u8> {
     for menu in &export.nav_menus {
         nav_block(&mut out, menu);
     }
-    // The rss2_head action, whose only core member is the generator.
+    // The rss2_head action: `the_generator()`, then `rss2_site_icon()`.
     out.extend_from_slice(b"\n\t");
     out.extend_from_slice(crate::feed::GENERATOR);
-    out.extend_from_slice(b"\n\n\t");
+    out.extend_from_slice(b"\n");
+    if let Some(icon) = &export.site.icon {
+        site_icon(&mut out, icon, &export.site);
+    }
+    out.extend_from_slice(b"\n\t");
     out
+}
+
+/// `rss2_site_icon()`'s `<image>`, its title unescaped as PHP prints it.
+fn site_icon(out: &mut Vec<u8>, icon: &Icon, site: &Site) {
+    let title = if is_empty_string(&icon.title) {
+        bloginfo(&site.name)
+    } else {
+        icon.title.clone()
+    };
+    out.extend_from_slice(
+        &[
+            b"\n<image>\n\t<url>".as_slice(),
+            &convert_chars(&icon.url),
+            b"</url>\n\t<title>",
+            &title,
+            b"</title>\n\t<link>",
+            &bloginfo(&site.url),
+            b"</link>\n\t<width>32</width>\n\t<height>32</height>\n</image> \n",
+        ]
+        .concat(),
+    );
 }
 
 /// What closes the file after its last item.

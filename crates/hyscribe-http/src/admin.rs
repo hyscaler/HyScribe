@@ -250,6 +250,9 @@ struct Admin<'a> {
     /// The extensions whose database accounts an action made, dropped
     /// unless it is committed (ADR 0025).
     made: RefCell<Vec<String>>,
+    /// The site, shared with what outlives the request's thread: the body
+    /// of an export download. Set for a request the router answers.
+    shared: Option<Arc<Site>>,
 }
 
 impl<'a> Admin<'a> {
@@ -289,6 +292,7 @@ impl<'a> Admin<'a> {
             outbox: crate::mail::Outbox::new(Arc::clone(&site.mailer)),
             files: RefCell::default(),
             made: RefCell::default(),
+            shared: None,
         }
     }
 
@@ -1749,8 +1753,10 @@ fn block_editor_with(admin: &Admin, request: &Request, preloads: &Preloads) -> O
 /// `export.php`'s download: the WXR file `export_wp()` writes for the
 /// screen's `content` and filters, with the headers it sends. `None` when
 /// the query has no `download`, or holds a list where PHP reads a text,
-/// which the screen's other arguments answer as before. Only a user who may
-/// `export` gets it; it writes nothing.
+/// which the screen's other arguments answer as before, and for a view the
+/// router did not start, which has no site to share. Only a user who may
+/// `export` gets it; it writes nothing. A read that fails before the file's
+/// first byte is the error page; one after cuts the download short.
 fn export_download(admin: &Admin, query: &str) -> Option<Response> {
     let pairs = query_strings(query)?;
     let get = |name: &str| {
@@ -1800,15 +1806,30 @@ fn export_download(admin: &Admin, query: &str) -> Option<Response> {
         },
         Some(other) => export::Args::of(other),
     };
+    let site = admin.shared.clone()?;
     let handle = Handle::current();
     let locale = admin.reads.locale(admin.user.id);
-    let registered = admin
-        .site
+    let registered = site
         .running
         .as_ref()
-        .map(|running| running.request.post_types())
-        .unwrap_or_default();
-    let Ok(body) = export::export(admin.site, &handle, &args, &locale, &registered) else {
+        .map_or_else(Default::default, |running| export::Registered {
+            post_types: running.request.post_types(),
+            taxonomies: running.request.taxonomies(),
+        });
+    // `rss2_site_icon()`'s title, `get_wp_title_rss()`: the document title
+    // of an admin request, which has no query, so the site's name.
+    let icon = hyscribe_admin::media::site_icon_url(admin, 32).map(|url| {
+        let title = hyscribe_render::head::DocumentTitle {
+            title: String::new(),
+            page: None,
+            context: hyscribe_render::head::Context::Site(site.name()),
+        };
+        hyscribe_render::export::Icon {
+            url,
+            title: title.get(),
+        }
+    });
+    let Ok(download) = export::start(&site, &handle, &args, (&locale, icon), registered) else {
         // As the admin's other screens: no detail of the error is shown.
         return Some(died(
             admin,
@@ -1832,7 +1853,9 @@ fn export_download(admin: &Admin, query: &str) -> Option<Response> {
         ),
     ));
     headers.push((header::CONTENT_TYPE, format!("text/xml; charset={charset}")));
-    Some(response(StatusCode::OK, headers, body))
+    let mut answer = response(StatusCode::OK, headers, Vec::new());
+    *answer.body_mut() = axum::body::Body::new(export::Streamed::new(site, handle, download));
+    Some(answer)
 }
 
 /// The pairs of a query string, as `parse_str()` reads them.
@@ -2516,7 +2539,8 @@ fn ajax_answer(
     refused(reads.public(), refusal)
 }
 
-fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
+fn answer(shared: &Arc<Site>, asking: &Asking, now: i64, handle: Handle) -> Response {
+    let site: &Site = shared;
     let (uri, headers, post) = (asking.uri, asking.headers, asking.post);
     let names = Names::new(site);
     let https = is_ssl(site);
@@ -2577,6 +2601,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 reads.act_as(id, token);
                 let user = reads.reads.wait(site.db.user(id)).unwrap_or_default();
                 let mut admin = Admin::new(&reads, site, user);
+                admin.shared = Some(Arc::clone(shared));
                 if let Some(writer) = &site.writer {
                     views::scheduled(site, writer, now);
                 }

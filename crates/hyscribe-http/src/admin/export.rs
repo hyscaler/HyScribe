@@ -1,12 +1,20 @@
 //! `export_wp()`: the posts PHP's SELECT answers, its terms in its own
 //! order and its authors in first-occurrence order, read on a blocking
-//! thread the way the admin's other screens read, and the file's name.
+//! thread the way the admin's other screens read, the file sent as its
+//! batches of posts are read, and the file's name.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use hyscribe_phpser::Value;
 use hyscribe_render::export::{self, Export};
 use tokio::runtime::Handle;
+
+use axum::body::Bytes;
+use hyper::body::Frame;
+use hyscribe_db::DbError;
 
 use crate::Site;
 use crate::reads::Reads;
@@ -111,16 +119,25 @@ fn export_types<'a>(
     (content, types)
 }
 
-/// `get_object_taxonomies( $post_type )` of core's post types.
-fn object_taxonomies(post_type: &str) -> &'static [&'static str] {
-    match post_type {
+/// `get_object_taxonomies( $post_type )`: core's for its own types, and
+/// the taxonomies extensions registered for theirs.
+fn object_taxonomies<'a>(
+    post_type: &str,
+    registered: &'a [hyscribe_ext::Taxonomy],
+) -> Vec<&'a str> {
+    let core: &[&str] = match post_type {
         "post" => &["category", "post_tag", "post_format"],
         "nav_menu_item" => &["nav_menu"],
         "wp_block" => &["wp_pattern_category"],
         "wp_template" | "wp_global_styles" => &["wp_theme"],
         "wp_template_part" => &["wp_theme", "wp_template_part_area"],
         _ => &[],
-    }
+    };
+    let own = registered
+        .iter()
+        .filter(|taxonomy| taxonomy.object_types.iter().any(|t| t == post_type))
+        .map(|taxonomy| taxonomy.name.as_str());
+    core.iter().copied().chain(own).collect()
 }
 
 /// PHP's truthiness of a request's text: not empty and not `0`.
@@ -226,18 +243,69 @@ pub(crate) fn file_name(site: &Site, handle: &Handle, now: i64) -> String {
     format!("{key}WordPress.{date}.xml")
 }
 
-/// The whole file's bytes as `export_wp()` would echo them, with the
-/// site's name, description and charset, the `locale` as its language, its clock as the
-/// export's moment. The posts are read twenty at a time and each one's
-/// item is appended as soon as it is made, so only the file is held. A
-/// database error in any read is the answer, not a file without its rows.
-pub(crate) fn export(
+/// What the running extensions registered that the export reads: their
+/// post types with their arguments, and their taxonomies.
+#[derive(Debug, Default)]
+pub(crate) struct Registered {
+    pub post_types: Vec<(String, Value)>,
+    pub taxonomies: Vec<hyscribe_ext::Taxonomy>,
+}
+
+/// A download's file: its start, read whole before the first byte is
+/// sent, and the posts still to read.
+pub(crate) struct Download {
+    /// The channel up to its first item.
+    pub head: Vec<u8>,
+    pub posts: Posts,
+}
+
+/// The posts of a download not sent yet, read twenty at a time as PHP
+/// reads them, so what is held is one batch's items, not the file.
+pub(crate) struct Posts {
+    ids: VecDeque<u64>,
+    sticky: Vec<u64>,
+    taxonomies: Vec<hyscribe_ext::Taxonomy>,
+    /// The file's end was sent.
+    ended: bool,
+}
+
+impl Posts {
+    /// Whether the file's end was given.
+    #[cfg(test)]
+    pub(crate) fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// The items of the next twenty posts, with the file's end after the
+    /// last. A database error in any read is the answer, not items without
+    /// their rows.
+    pub(crate) fn batch(&mut self, site: &Site, handle: &Handle) -> Result<Vec<u8>, DbError> {
+        let batch: Vec<u64> = self.ids.drain(..self.ids.len().min(20)).collect();
+        let reads = Reads::new(site, handle.clone());
+        let mut out = Vec::new();
+        for post in reads.wait(site.db.export_posts(&batch)) {
+            export::wxr_item(&mut out, &post_item(&reads, site, post, self));
+        }
+        self.ended = self.ids.is_empty();
+        if self.ended {
+            out.extend_from_slice(export::wxr_end());
+        }
+        reads.finish().map(|()| out)
+    }
+}
+
+/// The start of the file `export_wp()` echoes, with the site's name,
+/// description and charset, the `locale` as its language, its clock as
+/// the export's moment, and `icon` as `rss2_site_icon()`'s image, and the
+/// posts to follow. A database error in any read is the answer, not a
+/// file without its rows.
+pub(crate) fn start(
     site: &Site,
     handle: &Handle,
     args: &Args,
-    locale: &[u8],
-    registered: &[(String, Value)],
-) -> Result<Vec<u8>, hyscribe_db::DbError> {
+    (locale, icon): (&[u8], Option<export::Icon>),
+    registered: Registered,
+) -> Result<Download, DbError> {
     let reads = Reads::new(site, handle.clone());
     let option = |name: &str| {
         String::from_utf8_lossy(&reads.wait(site.db.option(name)).unwrap_or_default()).into_owned()
@@ -252,8 +320,9 @@ pub(crate) fn export(
             .collect(),
         charset: option("blog_charset").into_bytes(),
         now: utc_now(),
+        icon,
     };
-    let (content, types) = export_types(args.content, registered);
+    let (content, types) = export_types(args.content, &registered.post_types);
     let status = args
         .status
         .filter(|status| truthy(status) && matches!(content, "post" | "page"));
@@ -339,7 +408,14 @@ pub(crate) fn export(
         };
         categories = of(&["category"], true);
         tags = of(&["post_tag"], true);
-        terms_out = of(&[], true);
+        // `get_terms()` of the taxonomies not built in, which with none
+        // registered asks for every taxonomy's terms.
+        let custom: Vec<&str> = registered
+            .taxonomies
+            .iter()
+            .map(|taxonomy| taxonomy.name.as_str())
+            .collect();
+        terms_out = of(&custom, true);
         menus = of(&["nav_menu"], false);
         parents_first(&mut categories);
         parents_first(&mut terms_out);
@@ -355,7 +431,7 @@ pub(crate) fn export(
                 .map(|(_, id)| id.to_int().unsigned_abs())
                 .collect()
         });
-    let start = Export {
+    let head = export::wxr_start(&Export {
         site: site_out,
         authors,
         categories,
@@ -363,17 +439,91 @@ pub(crate) fn export(
         terms: terms_out,
         nav_menus: menus,
         posts: Vec::new(),
+    });
+    let posts = Posts {
+        ids: ids.into(),
+        sticky,
+        taxonomies: registered.taxonomies,
+        ended: false,
     };
-    let mut out = export::wxr_start(&start);
-    for batch in ids.chunks(20) {
-        for post in reads.wait(site.db.export_posts(batch)) {
-            export::wxr_item(&mut out, &post_item(&reads, site, post, &sticky));
+    reads.finish().map(|()| Download { head, posts })
+}
+
+/// The longest the reads of one batch of the file are waited for.
+const READ_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A download's body: its start, then each batch of items, read on a
+/// blocking thread as the client takes the batch before. A read that fails
+/// or takes longer than [`READ_TIME`] ends the body with an error before
+/// the file's end, which cuts the connection, so the browser reports a
+/// failed download rather than keeping a short file that looks whole.
+pub(crate) struct Streamed {
+    site: Arc<Site>,
+    handle: Handle,
+    head: Option<Vec<u8>>,
+    /// The posts to read; taken while a batch is read and after the end.
+    posts: Option<Posts>,
+    pending: Option<tokio::task::JoinHandle<Option<Batch>>>,
+}
+
+/// The posts left after a batch, and what reading it answered.
+type Batch = (Posts, Result<Vec<u8>, DbError>);
+
+impl Streamed {
+    pub(crate) fn new(site: Arc<Site>, handle: Handle, download: Download) -> Streamed {
+        Streamed {
+            site,
+            handle,
+            head: Some(download.head),
+            posts: Some(download.posts),
+            pending: None,
         }
     }
-    out.extend_from_slice(export::wxr_end());
-    // A read that failed left its default in the file, which would look
-    // complete but for the rows it lacks: there is no file then.
-    reads.finish().map(|()| out)
+}
+
+impl hyper::body::Body for Streamed {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        let this = self.get_mut();
+        if let Some(head) = this.head.take() {
+            return Poll::Ready(Some(Ok(Frame::data(Bytes::from(head)))));
+        }
+        let mut pending = match this.pending.take() {
+            Some(pending) => pending,
+            None => {
+                let Some(mut posts) = this.posts.take().filter(|posts| !posts.ended) else {
+                    return Poll::Ready(None);
+                };
+                let (site, handle) = (Arc::clone(&this.site), this.handle.clone());
+                tokio::spawn(async move {
+                    let read = tokio::task::spawn_blocking(move || {
+                        let next = posts.batch(&site, &handle);
+                        (posts, next)
+                    });
+                    tokio::time::timeout(READ_TIME, read)
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                })
+            }
+        };
+        let Poll::Ready(read) = std::future::Future::poll(Pin::new(&mut pending), cx) else {
+            this.pending = Some(pending);
+            return Poll::Pending;
+        };
+        Poll::Ready(Some(match read {
+            Ok(Some((posts, Ok(bytes)))) => {
+                this.posts = Some(posts);
+                Ok(Frame::data(Bytes::from(bytes)))
+            }
+            _ => Err(std::io::Error::other("the export could not be read")),
+        }))
+    }
 }
 
 /// A term's block, with its meta when `meta` asks for it.
@@ -433,17 +583,17 @@ fn post_item(
     reads: &Reads<'_>,
     site: &Site,
     post: hyscribe_model::Post,
-    sticky: &[u64],
+    posts: &Posts,
 ) -> export::Post {
     let is_attachment = post.post_type == "attachment";
     let author = reads
         .wait(site.db.user(post.author))
         .map_or_else(Vec::new, |user| user.login);
     let terms = reads
-        .wait(
-            site.db
-                .export_post_terms(post.id, object_taxonomies(&post.post_type)),
-        )
+        .wait(site.db.export_post_terms(
+            post.id,
+            &object_taxonomies(&post.post_type, &posts.taxonomies),
+        ))
         .into_iter()
         .map(|(taxonomy, term)| export::PostTerm {
             taxonomy: taxonomy.into_bytes(),
@@ -503,7 +653,7 @@ fn post_item(
         link,
         guid: post.guid,
         author_login: author,
-        sticky: sticky.contains(&post.id),
+        sticky: posts.sticky.contains(&post.id),
         attachment_url,
         terms,
         meta: reads
@@ -638,21 +788,35 @@ mod tests {
         assert!(truthy("draft"));
     }
 
-    /// Terms of two taxonomies come out under their own.
+    /// Terms of two taxonomies come out under their own, an extension's
+    /// under the types it registered them for.
     #[test]
-    fn taxonomies_of_core_types() {
+    fn taxonomies_of_types() {
+        let of = |post_type| object_taxonomies(post_type, &[]);
+        assert_eq!(of("post"), ["category", "post_tag", "post_format"]);
+        assert_eq!(of("nav_menu_item"), ["nav_menu"]);
+        assert_eq!(of("wp_block"), ["wp_pattern_category"]);
+        assert_eq!(of("wp_template"), ["wp_theme"]);
+        assert_eq!(of("wp_global_styles"), ["wp_theme"]);
         assert_eq!(
-            object_taxonomies("post"),
-            ["category", "post_tag", "post_format"]
-        );
-        assert_eq!(object_taxonomies("nav_menu_item"), ["nav_menu"]);
-        assert_eq!(object_taxonomies("wp_block"), ["wp_pattern_category"]);
-        assert_eq!(object_taxonomies("wp_template"), ["wp_theme"]);
-        assert_eq!(object_taxonomies("wp_global_styles"), ["wp_theme"]);
-        assert_eq!(
-            object_taxonomies("wp_template_part"),
+            of("wp_template_part"),
             ["wp_theme", "wp_template_part_area"]
         );
-        assert!(object_taxonomies("page").is_empty());
+        assert!(of("page").is_empty());
+        let taxonomy = |name: &str, types: &[&str]| hyscribe_ext::Taxonomy {
+            name: name.into(),
+            object_types: types.iter().map(|t| (*t).to_string()).collect(),
+            args: Value::Null,
+        };
+        let registered = [
+            taxonomy("ext_kind", &["ext_item"]),
+            taxonomy("ext_size", &["ext_note", "ext_item"]),
+            taxonomy("ext_mood", &["ext_note"]),
+        ];
+        assert_eq!(
+            object_taxonomies("ext_item", &registered),
+            ["ext_kind", "ext_size"]
+        );
+        assert!(object_taxonomies("ext_other", &registered).is_empty());
     }
 }

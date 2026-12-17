@@ -1692,6 +1692,8 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         .map(|(name, _)| name)
         .collect();
     assert_eq!(kinds, ["ext_item", "ext_note"]);
+    assert_eq!(request.taxonomies(), extension.taxonomies());
+    assert_eq!(request.taxonomies()[0].name, "ext_kind");
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let init = r#"Err(SdkError::Denied("registered in init only"))"#;
     let off = [

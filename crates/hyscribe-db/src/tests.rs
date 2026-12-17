@@ -173,6 +173,30 @@ async fn export_reads() {
     assert_eq!(db.export_posts(&[]).await.unwrap(), []);
 }
 
+/// The export's reads of rows the default install lacks: the thumbnails
+/// the Theme Test Data's posts store, and a comment's meta.
+#[tokio::test]
+async fn export_reads_thumbnails_and_meta() {
+    let ttd = named("wordpress_ttd").await;
+    let ids = ttd
+        .export_ids(&["post", "page"], None, None, None, None, None)
+        .await
+        .unwrap();
+    let thumbnails = ttd.export_thumbnail_ids(&ids).await.unwrap();
+    assert!(
+        !thumbnails.is_empty() && !thumbnails.contains(&0),
+        "{thumbnails:?}"
+    );
+    let terms = named("wordpress_terms").await;
+    assert_eq!(
+        terms.export_comment_meta(3).await.unwrap(),
+        [
+            (b"_wp_trash_meta_status".to_vec(), b"1".to_vec()),
+            (b"_wp_trash_meta_time".to_vec(), b"1793145600".to_vec()),
+        ]
+    );
+}
+
 pub(crate) fn fixture_config() -> Database {
     hyscribe_testkit::fixture_database()
 }

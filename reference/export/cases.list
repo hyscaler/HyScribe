@@ -38,3 +38,8 @@ language site=de_DE content=pages&page_status=draft
 language user=fr_FR content=pages&page_status=draft
 language site=de_DE,user=fr_FR content=pages&page_status=draft
 language user=pt_BR content=pages&page_status=draft
+# file: the whole file, for wordpress only. With the test extension's taxonomy
+# registered, <wp:term> lists its terms alone; without, every taxonomy's.
+file taxonomy,sql=reference/export/terms.sql all
+file sql=reference/export/terms.sql all
+file sql=reference/site-icon/content.sql,sql=reference/export/icon.sql all

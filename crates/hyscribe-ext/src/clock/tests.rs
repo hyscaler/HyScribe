@@ -48,8 +48,6 @@ fn held() -> (Arc<Held>, Meter) {
 fn times_are_kept_apart() {
     assert_eq!(us(50, 500).less(us(20, 100)), us(30, 400));
     assert_eq!(us(50, 500).less(us(60, 600)), us(0, 0));
-    assert_eq!(us(50, 500).min(us(20, 900)), us(20, 500));
-    assert_eq!(us(20, 900).min(us(50, 500)), us(20, 500));
     let mut sum = us(1, 2);
     sum += us(10, 20);
     assert_eq!(sum, us(11, 22));

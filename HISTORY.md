@@ -6,8 +6,8 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - Extensions' blocks registered with a `block.json` render through their callback with the block's context and parsed inner blocks, as `WP_Block` hands them, and the `render_block_context` filter runs
 - Hooked blocks (`blockHooks`, `hooked_block_types`, `hooked_block` and `hooked_block_{$type}`, `ignoredHookedBlocks`) are applied to templates, template parts, patterns, navigation and post content as WordPress 7.2 applies them; a page with no extension hooked runs as before. No WIT change: the host reads each `block.json` from the package's folder
-
 - A REST save writes `_wp_ignored_hooked_blocks` as PHP 7.2 writes it, and the edit-context read shows it as meta; write goldens compare the rows with PHP's on MariaDB
+
 ## 2026-12-17: Theme packages install and delete from the command line
 
 - `hyscribe theme install <file>` and `hyscribe theme delete <id>` are the theme side of the plugin commands of ADR 0024: the same signature rules (`<file>.minisig` against the registry's key list or `EXTENSION_TRUSTED_KEYS`, `--unsigned` without one, the claim's id, version and SDK as the manifest's), the same staging folder and swap, the same kept packages, now under `packages/themes/` so a plugin and a theme of one id each keep their own, and the same approval and fault record across an update. Install and delete share one code path with the plugins'

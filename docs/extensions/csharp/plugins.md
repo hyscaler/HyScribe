@@ -332,7 +332,7 @@ The helper has no `insert` or `update` with format arrays as the Rust `Db` has (
 
 ## 9. Scripts and styles
 
-The example has no stylesheet. `IAssetsImports.Register`, `Enqueue` and `AddInline` take the same arguments as in the [Rust guide's section 9](../rust/plugins.md#9-scripts-and-styles), with `IAssetsImports.Asset` as the record; the same limit on a plugin's `public/` files applies. They were not exercised from C#.
+The example has no stylesheet. `IAssetsImports.Register`, `Enqueue` and `AddInline` take the same arguments as in the [Rust guide's section 9](../rust/plugins.md#9-scripts-and-styles), with `IAssetsImports.Asset` as the record. They were not exercised from C#.
 
 ## 10. Testing
 

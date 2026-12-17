@@ -719,7 +719,7 @@ A page answered 200, an unknown post answered 404 with the 404 template, `?s=hel
 
 ### Remove
 
-Switch to another theme, then delete the theme's folder. There is no delete command for themes. A theme that is active when its folder goes leaves the site on Twenty Twenty-Five, without a line in the log, and the Themes screen then answers 501 to every switch until `template` and `stylesheet` name a theme the site has, set in the database.
+Switch to another theme, then delete the theme's folder. There is no delete command for themes. A theme that is active when its folder goes leaves the site served with Twenty Twenty-Five, with one line in the log naming the theme and saying it is not installed, and the Themes screen then answers 501 to every switch until `template` and `stylesheet` name a theme the site has, set in the database.
 
 ## Debugging
 
@@ -727,9 +727,9 @@ Switch to another theme, then delete the theme's folder. There is no delete comm
 - `extension <id>: load None: Refused("...")` is the component not loading: a bad or missing `extension.wasm`, a hook the manifest does not list (`Refused("SdkError::Denied(\"wp_head is not in the manifest\")")`), or imports of a newer SDK than the manifest names. The site is served by the default theme in the meantime
 - `extension <id>: wp_head Some(3): Guest("...")` is a callback that answered an error. The number is the callback's place in `callbacks!` (here `Accent`, the fourth, is 3). The page still prints without what it would have printed. On the sample before it used an option, `Guest("SdkError::Failed(\"not served by this host yet\")")` was `get_mod`
 - `the theme failed: Guest("boom")` is a template's `render` answering an error: the visitor gets PHP's critical error page ("There has been a critical error on this website."), status 500
-- A trap (a panic, `unreachable`, an out of bounds access) is counted: `themes/<id>/faults.txt` holds the last three faults, with the time and the call that trapped (`fault 1796964214 trap page.php`). Three within ten minutes write `disabled <time>`, and from then on every request answers 500 with `the theme failed: Disabled`. Fix the theme, delete `faults.txt` and flush the cache
+- A trap (a panic, `unreachable`, an out of bounds access) is counted: `themes/<id>/faults.txt` holds the last three faults, with the time and the call that trapped (`fault 1796964214 trap page.php`). Three within ten minutes write `disabled <time>`. The request whose fault is the third still answers the error page; from the next request the site is served with Twenty Twenty-Five, with one line in the log naming the theme, saying it was disabled after three faults and that activating it again enables it. Fix the theme and activate it on the Themes screen: activation deletes `faults.txt` and approves the theme again, which enables it
 - A trap's log line carries the component's backtrace, with function names while the component is not stripped
-- A theme that falls back to Twenty Twenty-Five without a line in the log: check the approval, as some builds log nothing. A theme whose `approved.ext.toml` is missing, or differs from the manifest, does not run. A theme whose folder is gone falls back the same way
+- A theme that falls back to Twenty Twenty-Five says why in one line, repeated only when the reason changes. `Refused("not approved: ...")` is an `approved.ext.toml` that is missing or differs from the manifest; activate the theme on the Themes screen. `Refused("not installed: the site is served with Twenty Twenty-Five")` is a folder that is gone, or a child whose parent is
 - Test the failure paths natively with `state.fails`, and each template with `host.render`
 
 ## Limits and what is not served
@@ -760,7 +760,7 @@ Switch to another theme, then delete the theme's folder. There is no delete comm
 | --- | --- | --- |
 | `error: a theme package: themes cannot be installed yet` (0.2.5: `error: not a plugin package`) | `hyscribe plugin install` takes plugins only | Unpack the theme package into `themes/<id>/` |
 | The site shows Twenty Twenty-Five after activating | The component did not load or the theme is not approved | Read the log; check `extension.wasm` and the manifest's hooks; activate the theme again on the Themes screen if it waits for approval |
-| Every page is a 500 error page, `the theme failed: Disabled` | Three traps within ten minutes | Fix the theme, delete `themes/<id>/faults.txt`, flush the cache |
+| The active theme's pages are served by Twenty Twenty-Five, the log says it was disabled after three faults | Three traps within ten minutes | Fix the theme and activate it on the Themes screen, which deletes `themes/<id>/faults.txt` and approves it again |
 | The Themes screen answers 501 to every switch | The active theme's folder is gone, or on 0.2.5 the active theme is an installed one | Set `template` and `stylesheet` to a theme the site has, in the database |
 | A database change does not show | The object cache and the page cache | `hyscribe cache flush`, empty `cache/pages/`, or `PAGE_CACHE=off` |
 | `Refused("SdkError::Denied(...)")` naming a hook | The theme adds a hook the manifest does not list | Add it under `[hooks]` and package again |

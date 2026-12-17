@@ -890,6 +890,10 @@ async fn without_salts_nobody_logs_in() {
     let form = "log=admin&pwd=reference-only-password";
     let reply = send(&site, "POST", "/hs-login", "", form).await;
     assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
+    // The reason of the refusal went to the log with the first try; the
+    // next one is refused the same way without logging it again.
+    let again = send(&site, "POST", "/hs-login", "", form).await;
+    assert_eq!(again.status, StatusCode::INTERNAL_SERVER_ERROR);
     let hash = md5(b"http://127.0.0.1:8081");
     for user in ["admin", "nobody"] {
         let cookie = format!("hyscribe_{hash}={user}%7C9999999999%7Cx%7Cy");

@@ -355,7 +355,7 @@ def enqueue():
     wp.wp_add_inline_style("hello-py-style", INLINE_CSS)
 ```
 
-The head got `<link rel='stylesheet' id='hello-py-style-css' href='.../wp-content/plugins/hyscribe-hello-python/css/hello.css?ver=0.1.0' media='all' />` and `<style id="hello-py-style-inline-css">` with the rule. As for a Rust plugin, the host does not serve a plugin's `public/` files yet (the link answered 404); the inline style works.
+The head got `<link rel='stylesheet' id='hello-py-style-css' href='.../wp-content/plugins/hyscribe-hello-python/css/hello.css?ver=0.1.0' media='all' />` and `<style id="hello-py-style-inline-css">` with the rule.
 
 ## 10. Testing
 

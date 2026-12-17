@@ -433,11 +433,17 @@ fn service_lifecycle() {
         env!("CARGO_PKG_VERSION"),
         site_port(home)
     );
-    assert!(std::fs::read_to_string(&log).unwrap().contains(&running));
+    let lines = std::fs::read_to_string(&log).unwrap();
+    assert!(lines.contains(&running), "{lines}");
+    // Shadow mode logs nobody in, with or without keys.
+    assert!(!lines.contains("Nobody can log in"), "{lines}");
     // The default install is served from the fixture database.
     let page = http_get(site_port(home), "/?p=1");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(page.contains("Hello world!"), "{page}");
+    // Its theme is built in, so the log says nothing of it.
+    let lines = std::fs::read_to_string(&log).unwrap();
+    assert!(!lines.contains("not installed"), "{lines}");
     let status = service(&["status"], home);
     assert_eq!(status.code, 0);
     assert!(
@@ -886,6 +892,10 @@ fn primary_mode_serves_a_login_screen() {
     let page = http_get(site_port(home), "/hs-login");
     assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
     assert!(!page.contains("read only"), "{page}");
+    // Its configuration has no keys and salts, which the log says.
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert!(log.contains("AUTH_KEY, SECURE_AUTH_KEY"), "{log}");
+    assert!(log.contains("Nobody can log in"), "{log}");
     assert_eq!(run("stop").code, 0);
 }
 
@@ -988,7 +998,7 @@ fn cron_run_runs_the_due_events_once() {
         ran.out,
         "cron: ALTERNATE_WP_CRON is ignored; HyScribe makes no loopback request\n\
          cron: wp_privacy_delete_old_export_files ran\n\
-         cron: wp_privacy_personal_data_cleanup_requests ran\n"
+         cron: wp_privacy_personal_data_cleanup_requests ran\ncron: wp_site_health_scheduled_check ran\n"
     );
     assert_eq!(cron(&primary[..1]).out, "");
     let unreachable = cron(&[("MODE", "primary"), ("DB_PORT", "1")]);
@@ -1062,7 +1072,7 @@ fn cron_run_waits_for_a_held_lock() {
     assert_eq!(
         taken.out,
         "cron: wp_privacy_delete_old_export_files ran\n\
-         cron: wp_privacy_personal_data_cleanup_requests ran\n"
+         cron: wp_privacy_personal_data_cleanup_requests ran\ncron: wp_site_health_scheduled_check ran\n"
     );
 }
 
@@ -1280,6 +1290,103 @@ fn setup_mode_hands_over_to_the_site() {
     assert_eq!(service("stop", &env).code, 0);
 }
 
+/// The wizard in `home` on `port` answered through step 2 for the site in
+/// `wordpress`: the session and its form token, ready for the last answer.
+fn to_the_last_step(
+    home: &std::path::Path,
+    port: u16,
+    wordpress: &std::path::Path,
+) -> (String, String) {
+    let (session, csrf) = wizard_session(home, port);
+    let sent = format!("_csrf={csrf}&path={}", wordpress.display());
+    let page = http_form(port, "POST", "/installation/step-2", &session, &sent);
+    assert!(page.contains("location: /installation/step-3"), "{page}");
+    (session, csrf)
+}
+
+/// A site folder with the fixture's `wp-config.php`, as setup mode's step 2
+/// is asked to read.
+fn fixture_site(dir: &std::path::Path) -> std::path::PathBuf {
+    let wordpress = dir.join("site");
+    std::fs::create_dir_all(wordpress.join("wp-content/uploads")).unwrap();
+    let wp_config = setup::tests::wp_config("");
+    std::fs::write(wordpress.join("wp-config.php"), wp_config).unwrap();
+    wordpress
+}
+
+/// The listener setup mode had is handed to the site, so the port never
+/// closes: a client that connects again and again from before the wizard's
+/// last answer until the site answers has no connection refused or reset,
+/// and every one of them gets an HTTP answer.
+#[test]
+fn the_hand_over_refuses_no_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("hyscribe");
+    std::fs::create_dir(&home).unwrap();
+    let wordpress = fixture_site(dir.path());
+    let port = site_port(&home);
+    let env: HashMap<String, String> = site_env(&home)
+        .into_iter()
+        .filter(|(key, _)| !key.starts_with("DB_"))
+        .collect();
+    let service = |command: &str| {
+        run_as(
+            &["service", command],
+            env.clone(),
+            &home,
+            USER,
+            child_server(),
+        )
+    };
+    assert_eq!(service("start").code, 0);
+    let (session, csrf) = to_the_last_step(&home, port, &wordpress);
+    // One client, from just before the last answer to the first page the
+    // site serves: what any of its connections meets goes into `met`.
+    let met = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let trying = {
+        let met = met.clone();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let mut served = false;
+            let mut answers = 0;
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while !served && std::time::Instant::now() < deadline {
+                let attempt =
+                    std::net::TcpStream::connect(("127.0.0.1", port)).and_then(|mut stream| {
+                        stream.write_all(
+                            b"GET /?p=1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                        )?;
+                        let mut response = String::new();
+                        stream.read_to_string(&mut response).map(|_| response)
+                    });
+                match attempt {
+                    Ok(response) => {
+                        answers += 1;
+                        if !response.starts_with("HTTP/1.1 ") {
+                            met.lock()
+                                .unwrap()
+                                .push(format!("not an HTTP answer: {response}"));
+                        }
+                        served = response.contains("Hello world!");
+                    }
+                    Err(err) => met.lock().unwrap().push(format!("connection: {err}")),
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            (answers, served)
+        })
+    };
+    let sent = format!("_csrf={csrf}&MODE=shadow&PORT={port}");
+    let page = http_form(port, "POST", "/installation/step-3", &session, &sent);
+    assert!(page.contains("<h1>HyScribe is set up</h1>"), "{page}");
+    let (answers, served) = trying.join().unwrap();
+    let met = met.lock().unwrap();
+    assert!(met.is_empty(), "the hand over met: {met:?}");
+    assert!(served, "the site never answered, in {answers} answers");
+    assert!(answers >= 2, "one answer only cannot show a hand over");
+    assert_eq!(service("stop").code, 0);
+}
+
 /// Signs in to setup mode's pages in `home`, listening on `port`, with the
 /// secret it gave: the session cookie and the token of the forms after it.
 fn wizard_session(home: &std::path::Path, port: u16) -> (String, String) {
@@ -1306,10 +1413,7 @@ fn wizard_session(home: &std::path::Path, port: u16) -> (String, String) {
 /// Answers setup mode's pages in `home`, listening on `port`, for the site
 /// in `wordpress`.
 fn through_the_wizard(home: &std::path::Path, port: u16, wordpress: &std::path::Path) {
-    let (session, csrf) = wizard_session(home, port);
-    let sent = format!("_csrf={csrf}&path={}", wordpress.display());
-    let page = http_form(port, "POST", "/installation/step-2", &session, &sent);
-    assert!(page.contains("location: /installation/step-3"), "{page}");
+    let (session, csrf) = to_the_last_step(home, port, wordpress);
     let sent = format!("_csrf={csrf}&MODE=shadow&PORT={port}");
     let page = http_form(port, "POST", "/installation/step-3", &session, &sent);
     assert!(page.contains("<h1>HyScribe is set up</h1>"), "{page}");

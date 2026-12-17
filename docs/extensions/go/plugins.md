@@ -400,7 +400,7 @@ func enqueue([]hs.Value) (hs.Value, error) {
 }
 ```
 
-The page prints `<link rel='stylesheet' id='hello-style-css' ...>` and `<style id="hello-style-inline-css">`. The link answers 404: as in the Rust guide, this build does not serve a plugin's `public/` files, only an installed classic theme's. The inline rule works.
+The page prints `<link rel='stylesheet' id='hello-style-css' ...>` and `<style id="hello-style-inline-css">`. The inline rule works.
 
 ## 12. Testing
 
@@ -537,7 +537,7 @@ These would make Go, and every other language, easier:
 - `sdk.wit` does not parse with current wasm-tools because of `set-404` in `rewrite`. Renaming it to a name that starts with a letter, with the host's linker following, would let a Go plugin use `rewrite` and drop the rename in `build.sh`
 - A host that offered a small WASI subset (clocks, random, a discarded stdout and stderr) would let `-target=wasip2` and other toolchains work without a virtualization step. Go does not need it, because `wasm-unknown` exists, but most of the other languages do
 - A published `cabi_realloc` recipe, or a build mode in the SDK's docs for "no WASI at all", would save every language the discovery that `wasm-tools component new` wants it
-- The `options.php` save of an extension's settings group is not in every build, and a plugin's `public/` files answer 404; both are noted in the Rust guide and apply here too
+- The `options.php` save of an extension's settings group is not in every build, as noted in the Rust guide
 
 ## 17. Troubleshooting
 

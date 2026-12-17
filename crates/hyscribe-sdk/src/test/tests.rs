@@ -13,6 +13,7 @@ use crate::ajax;
 use crate::assets::{self, Asset, AssetKind};
 use crate::attachments::{self, Size};
 use crate::customize::{self, CustomizeKind};
+use crate::headers;
 use crate::mail::{self, Message};
 use crate::query::{self, Query};
 use crate::theme::{self, TemplateFile};

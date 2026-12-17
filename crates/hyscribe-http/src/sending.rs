@@ -72,7 +72,7 @@ pub(crate) fn finished(
     for header in sending.headers {
         match header {
             Header::Nocache => nocache(headers),
-            Header::Named(name, _) if own.0.iter().any(|known| *known == name) => {}
+            Header::Named(name, _) if own.0.iter().any(|known| known == name.as_str()) => {}
             Header::Named(name, value) => put(headers, (&name, value), identified),
         }
     }

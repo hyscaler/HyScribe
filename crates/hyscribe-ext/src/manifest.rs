@@ -25,7 +25,9 @@ const MAX_NAME: usize = 255;
 const MAX_TEXT: usize = 1_000;
 
 /// The SDK versions the host links (ADR 0022).
-pub const SDK: [&str; 8] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8"];
+pub const SDK: [&str; 9] = [
+    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9",
+];
 
 /// The SDK version that brought `[database]`, the `db` interface and the
 /// `upgrade` and `uninstall` exports (ADR 0025).
@@ -33,6 +35,10 @@ pub const DATABASE: &str = "0.7";
 
 /// The first SDK with the WordPress basics, `[request] cookies` among them.
 pub const BASICS: &str = "0.8";
+
+/// The first SDK whose manifest names the grant items it cannot run
+/// without, `[extension] requires` (ADR 0032).
+pub const REQUIRES: &str = "0.9";
 
 /// The SDK versions without the `theme` world (ADR 0023).
 const BEFORE_THEMES: [&str; 2] = ["0.1", "0.2"];
@@ -79,6 +85,9 @@ pub struct Manifest {
     pub author_uri: String,
     /// `plugin_uri`, its `Plugin URI` header.
     pub plugin_uri: String,
+    /// `requires`: the grant items it does not run without (ADR 0032),
+    /// each one of [`crate::items::of`] this manifest.
+    pub requires: BTreeSet<String>,
     /// What it asks for: `[capabilities]`, `[hooks]`, `[meta]`,
     /// `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`,
     /// `[request]`, `[users]` and `[database]`.
@@ -143,6 +152,7 @@ impl Manifest {
             author: extension.optional("author", shown).unwrap_or_default(),
             author_uri: extension.optional("author_uri", shown).unwrap_or_default(),
             plugin_uri: extension.optional("plugin_uri", shown).unwrap_or_default(),
+            requires: extension.names("requires"),
             grants: Grants {
                 options: capabilities.names("options"),
                 post_types: capabilities.names("post_types"),
@@ -215,9 +225,10 @@ impl Manifest {
 
     /// The checks across keys: a plugin names the file it stands in for, in
     /// a folder of HyScribe's own only when it is its own; a port is not
-    /// under GPL-2.0-only (ADR 0004), and the grants pass
-    /// [`Grants::check`]. Which installed extension holds a folder is
-    /// checked at install, among them all.
+    /// under GPL-2.0-only (ADR 0004), the grants pass [`Grants::check`],
+    /// and what it requires (SDK 0.9) is among what it asks for. Which
+    /// installed extension holds a folder is checked at install, among them
+    /// all.
     fn check(&self) -> Result<(), String> {
         let folder = self.replaces.as_deref().map(replaced_folder);
         match (self.kind, folder) {
@@ -271,6 +282,16 @@ impl Manifest {
         }
         if !self.grants.read_options.is_empty() && !since(&self.sdk, BASICS) {
             return Err(format!("[options] read needs SDK {BASICS} or later"));
+        }
+        if !self.requires.is_empty() && !since(&self.sdk, REQUIRES) {
+            return Err(format!(
+                "[extension] requires needs SDK {REQUIRES} or later"
+            ));
+        }
+        if let Some(item) = self.requires.difference(&crate::items::of(self)).next() {
+            return Err(format!(
+                "[extension] requires {item}, which this manifest does not ask for"
+            ));
         }
         if self.replaces.is_some() && matches!(self.license.as_str(), "GPL-2.0-only" | "GPL-2.0") {
             return Err("a port is never under GPL-2.0-only (ADR 0004)".into());

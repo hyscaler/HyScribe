@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::*;
+
+const GUEST: &str = include_str!("../../guest/hyscribe.ext.toml");
+
+/// The test extension's manifest, which names every list and every flag
+/// but `[database] personal`, with that flag added and limits if `limits`.
+fn full(limits: bool) -> Manifest {
+    let limits = if limits {
+        "[limits]\ncall_ms = 100\n"
+    } else {
+        ""
+    };
+    // A plain hook that is plain only for the option `ext` it is named after.
+    let guest = GUEST.replacen("actions = [", "actions = [\n\"pre_option_ext\",", 1);
+    let text = format!("{guest}personal = true\n{limits}");
+    Manifest::parse(text.as_bytes()).unwrap()
+}
+
+fn set(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+#[test]
+fn every_grant_is_an_item() {
+    let manifest = full(true);
+    let items = of(&manifest);
+    for item in [
+        "capabilities.options:ext",
+        "capabilities.post_types:ext_item",
+        "capabilities.filesystem:uploads/ext",
+        "capabilities.hash_schemes:ext_scheme",
+        "capabilities.mail",
+        "hooks",
+        "hooks.sensitive:map_meta_cap",
+        "meta.keys:_ext_*",
+        "meta.read:_thumbnail_id",
+        "taxonomies.read:category",
+        "taxonomies.write:ext_kind",
+        "rest.namespaces:ext/v1",
+        "transients.names:ext_tmp_*",
+        "transients.site:ext_site*",
+        "roles.names:ext_manager",
+        "roles.capabilities:read",
+        "http.hosts:api.test",
+        "request.client",
+        "request.cookies:ext_pref",
+        "options.read:users_can_register",
+        "users.profiles",
+        "users.logins",
+        "users.meta:ext_title",
+        "database.own:ext_log",
+        "database.read:users",
+        "database.write:postmeta",
+        "database.personal",
+        "limits",
+    ] {
+        assert!(items.contains(item), "{item}");
+    }
+    // A plain hook is never an item of its own.
+    assert!(!items.iter().any(|item| item.starts_with("hooks.actions")));
+    assert!(!items.contains("hooks.sensitive"));
+    // Approving every item grants the manifest as it is.
+    let all = granted(&manifest, &items).unwrap();
+    assert_eq!(all, (manifest.grants.clone(), manifest.limits));
+    // Each item withheld takes something away.
+    for item in &items {
+        let mut less = items.clone();
+        less.remove(item);
+        match granted(&manifest, &less) {
+            Ok((grants, _)) => assert_ne!(grants, manifest.grants, "{item}"),
+            Err(why) => assert_eq!(
+                why,
+                "limits is required: the extension does not run without it"
+            ),
+        }
+    }
+}
+
+#[test]
+fn nothing_approved_grants_nothing() {
+    let manifest = full(false);
+    let (grants, limits) = granted(&manifest, &BTreeSet::new()).unwrap();
+    let none = Grants {
+        plugin_file: manifest.grants.plugin_file.clone(),
+        ..Grants::default()
+    };
+    assert_eq!(grants, none);
+    assert_eq!(limits, Limits::default());
+    assert!(mandatory(&manifest).is_empty());
+}
+
+#[test]
+fn an_item_the_manifest_does_not_ask_for_grants_nothing() {
+    let small = Manifest::parse(
+        b"[extension]\nkind = 'plugin'\nid = 'demo'\nversion = '1'\nsdk = '0.1'\n\
+          replaces = 'demo/demo.php'\nlicense = 'GPL-2.0-or-later'\nname = 'Demo'\n",
+    )
+    .unwrap();
+    assert!(of(&small).is_empty());
+    let everything = of(&full(false));
+    let (grants, limits) = granted(&small, &everything).unwrap();
+    assert_eq!((grants, limits), (small.grants, small.limits));
+}
+
+#[test]
+fn the_plain_hooks_are_one_item() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove(HOOKS);
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(grants.actions.is_empty() && grants.filters.is_empty() && grants.shortcodes.is_empty());
+    assert_eq!(grants.sensitive, manifest.grants.sensitive);
+    let one = set(&["hooks", "hooks.sensitive:map_meta_cap"]);
+    let (grants, _) = granted(&manifest, &one).unwrap();
+    // The hook plain only for an approved option stays out with it.
+    let mut plain = manifest.grants.actions.clone();
+    plain.remove("pre_option_ext");
+    assert_eq!(grants.actions, plain);
+    assert_eq!(grants.filters, manifest.grants.filters);
+    assert_eq!(grants.shortcodes, manifest.grants.shortcodes);
+    assert_eq!(grants.sensitive, set(&["map_meta_cap"]));
+    assert_eq!(grants.options, BTreeSet::new());
+}
+
+#[test]
+fn mandatory_items_are_the_limits_and_what_it_requires() {
+    let manifest = full(true);
+    assert_eq!(mandatory(&manifest), set(&["limits"]));
+    let refused = granted(&manifest, &set(&["hooks"]));
+    assert_eq!(
+        refused,
+        Err("limits is required: the extension does not run without it".into())
+    );
+    let (_, limits) = granted(&manifest, &set(&["limits"])).unwrap();
+    assert_eq!(limits, manifest.limits);
+    assert_ne!(limits, Limits::default());
+    let text = format!("{GUEST}[limits]\ncall_ms = 100\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['http.hosts:api.test', 'hooks']",
+        1,
+    );
+    let requiring = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        mandatory(&requiring),
+        set(&["hooks", "http.hosts:api.test", "limits"])
+    );
+    assert_eq!(
+        granted(&requiring, &set(&["limits", "hooks"])),
+        Err("http.hosts:api.test is required: the extension does not run without it".into())
+    );
+    let approved = set(&["limits", "hooks", "http.hosts:api.test"]);
+    let (grants, _) = granted(&requiring, &approved).unwrap();
+    assert_eq!(grants.hosts, set(&["api.test"]));
+    assert!(!grants.mail);
+}
+
+/// Grants with every field holding one name or set, no `..`, so a field
+/// added to [`Grants`] stops this test's build too.
+fn marked() -> Grants {
+    let one = || BTreeSet::from(["x".to_owned()]);
+    Grants {
+        actions: one(),
+        filters: one(),
+        shortcodes: one(),
+        sensitive: one(),
+        options: one(),
+        meta: one(),
+        read_meta: one(),
+        post_types: one(),
+        taxonomies: one(),
+        read_taxonomies: one(),
+        rest: one(),
+        mail: true,
+        filesystem: one(),
+        transients: one(),
+        site_transients: one(),
+        roles: one(),
+        capabilities: one(),
+        hosts: one(),
+        client: true,
+        profiles: true,
+        logins: true,
+        user_meta: one(),
+        hash_schemes: one(),
+        database: Tables {
+            own: one(),
+            read: one(),
+            write: one(),
+            personal: true,
+        },
+        read_options: one(),
+        cookies: one(),
+        plugin_file: None,
+    }
+}
+
+#[test]
+fn each_field_is_reached_by_one_entry_of_the_tables() {
+    let mut all = Grants::default();
+    let mut seen = Vec::new();
+    let mut touch = |change: &dyn Fn(&mut Grants)| {
+        let mut alone = Grants::default();
+        change(&mut alone);
+        assert_ne!(alone, Grants::default());
+        assert!(!seen.contains(&alone), "two entries reach one field");
+        change(&mut all);
+        seen.push(alone);
+    };
+    let lists = LISTS.iter().map(|(_, list)| *list).chain(PLAIN);
+    for list in lists {
+        touch(&|g| {
+            list(g).insert("x".to_owned());
+        });
+    }
+    for (_, flag) in FLAGS {
+        touch(&|g| *flag(g) = true);
+    }
+    assert_eq!(all, marked());
+    every_field(all.clone(), all.database);
+    assert_eq!(seen.len(), LISTS.len() + FLAGS.len() + PLAIN.len());
+}
+
+#[test]
+fn everything_approved_gives_exactly_the_manifest() {
+    let mut manifest = full(false);
+    manifest.grants = marked();
+    manifest.grants.plugin_file = Some("demo/demo.php".into());
+    let mut items = BTreeSet::new();
+    for (key, _) in LISTS {
+        items.insert(format!("{key}:x"));
+    }
+    items.extend(FLAGS.iter().map(|(key, _)| (*key).to_owned()));
+    items.insert(HOOKS.to_owned());
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert_eq!(grants, manifest.grants);
+    let (none, _) = granted(&manifest, &BTreeSet::new()).unwrap();
+    assert_eq!(
+        none,
+        Grants {
+            plugin_file: Some("demo/demo.php".into()),
+            ..Grants::default()
+        }
+    );
+}
+
+#[test]
+fn reading_users_goes_with_the_profiles() {
+    let manifest = full(false);
+    let mut items = of(&manifest);
+    items.remove("users.profiles");
+    assert!(items.contains("database.read:users"));
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(!grants.profiles);
+    assert!(!grants.database.read.contains("users"));
+    assert_eq!(grants.check(), Ok(()));
+    // The other reads stay.
+    assert_eq!(
+        grants.database.read.len() + 1,
+        manifest.grants.database.read.len()
+    );
+    // With both approved nothing is dropped.
+    let (grants, _) = granted(&manifest, &of(&manifest)).unwrap();
+    assert!(grants.database.read.contains("users"));
+}
+
+#[test]
+fn a_required_read_of_users_needs_the_profiles() {
+    let text = format!("{GUEST}\n").replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['database.read:users']",
+        1,
+    );
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    let mut items = of(&manifest);
+    items.remove("users.profiles");
+    assert_eq!(
+        granted(&manifest, &items),
+        Err(
+            "database.read:users is required but needs users.profiles, which is not approved"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn no_withheld_item_leaves_grants_the_checks_refuse() {
+    let manifest = full(false);
+    let items = of(&manifest);
+    for item in &items {
+        let mut less = items.clone();
+        less.remove(item);
+        let (grants, _) = granted(&manifest, &less).unwrap();
+        assert_eq!(grants.check(), Ok(()), "{item}");
+    }
+}
+
+#[test]
+fn a_hook_exempt_by_a_refused_option_is_dropped() {
+    let manifest = full(false);
+    assert!(manifest.grants.actions.contains("pre_option_ext"));
+    let mut items = of(&manifest);
+    items.remove("capabilities.options:ext");
+    let (grants, _) = granted(&manifest, &items).unwrap();
+    assert!(!grants.actions.contains("pre_option_ext"));
+    assert!(!grants.actions.is_empty());
+    assert_eq!(grants.check(), Ok(()));
+    // With the option approved it stays.
+    let (grants, _) = granted(&manifest, &of(&manifest)).unwrap();
+    assert!(grants.actions.contains("pre_option_ext"));
+}

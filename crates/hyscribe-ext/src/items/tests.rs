@@ -114,7 +114,10 @@ fn the_plain_hooks_are_one_item() {
     assert_eq!(grants.sensitive, manifest.grants.sensitive);
     let one = set(&["hooks", "hooks.sensitive:map_meta_cap"]);
     let (grants, _) = granted(&manifest, &one).unwrap();
-    assert_eq!(grants.actions, manifest.grants.actions);
+    // The hook plain only for an approved option stays out with it.
+    let mut plain = manifest.grants.actions.clone();
+    plain.remove("pre_option_ext");
+    assert_eq!(grants.actions, plain);
     assert_eq!(grants.filters, manifest.grants.filters);
     assert_eq!(grants.shortcodes, manifest.grants.shortcodes);
     assert_eq!(grants.sensitive, set(&["map_meta_cap"]));

@@ -87,10 +87,10 @@ fn put(attrs: &mut Option<Vec<(Key, Value)>>, name: &str, value: Value) {
 /// `$block['attrs']['metadata']['ignoredHookedBlocks'] = $list`.
 fn set_ignored(block: &mut Block, list: Value) {
     let attrs = block.attrs.get_or_insert_with(Vec::new);
-    let mut metadata = match lookup(attrs, "metadata") {
-        Some(Value::Array(metadata)) => metadata.clone(),
-        _ => Vec::new(),
-    };
+    let mut metadata = lookup(attrs, "metadata")
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+        .to_vec();
     match metadata
         .iter_mut()
         .find(|(k, _)| *k == key("ignoredHookedBlocks"))
@@ -120,25 +120,18 @@ fn from_php(value: &Value) -> Option<Block> {
         Some(Value::String(name)) => Some(String::from_utf8_lossy(name).into_owned()),
         _ => None,
     };
-    let attrs = match lookup(fields, "attrs") {
-        Some(Value::Array(attrs)) => Some(attrs.clone()),
-        _ => Some(Vec::new()),
-    };
-    let inner_blocks = match lookup(fields, "innerBlocks") {
-        Some(Value::Array(blocks)) => blocks.iter().filter_map(|(_, b)| from_php(b)).collect(),
-        _ => Vec::new(),
-    };
+    let list = |name: &str| lookup(fields, name).and_then(Value::as_array);
+    let attrs = Some(list("attrs").unwrap_or_default().to_vec());
+    let blocks = list("innerBlocks").unwrap_or_default().iter();
+    let inner_blocks = blocks.filter_map(|(_, b)| from_php(b)).collect();
     let inner_html = lookup(fields, "innerHTML")
         .and_then(Value::as_bytes)
         .unwrap_or_default()
         .to_vec();
-    let inner_content = match lookup(fields, "innerContent") {
-        Some(Value::Array(chunks)) => chunks
-            .iter()
-            .map(|(_, chunk)| chunk.as_bytes().map(<[u8]>::to_vec))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let chunks = list("innerContent").unwrap_or_default().iter();
+    let inner_content = chunks
+        .map(|(_, chunk)| chunk.as_bytes().map(<[u8]>::to_vec))
+        .collect();
     Some(Block {
         name,
         attrs,

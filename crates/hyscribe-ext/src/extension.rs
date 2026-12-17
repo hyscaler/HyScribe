@@ -207,7 +207,7 @@ fn block_types(folder: &Path, blocks: &[Block]) -> Vec<BlockType> {
 
 /// `WP_Block_Type_Registry::register()`'s name rule: lowercase
 /// alphanumerics and dashes, a namespace and a name.
-fn block_name(name: &str) -> bool {
+pub(crate) fn block_name(name: &str) -> bool {
     let word = |part: &str| {
         !part.is_empty()
             && part

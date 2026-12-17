@@ -57,6 +57,27 @@ impl Dispatch for Hooked {
             ("hooked_block_ext/weird", 1) => {
                 Value::Array(vec![(named("blockName"), Value::String(b"ext/w".to_vec()))])
             }
+            ("hooked_block_ext/weird", 3) => Value::Array(vec![
+                (named("blockName"), Value::String(b"ext/w".to_vec())),
+                (
+                    named("attrs"),
+                    Value::Array(vec![(named("a"), Value::Int(1))]),
+                ),
+                (
+                    named("innerBlocks"),
+                    Value::Array(vec![(
+                        Key::Int(0),
+                        Value::Array(vec![(named("blockName"), Value::String(b"ext/i".to_vec()))]),
+                    )]),
+                ),
+                (
+                    named("innerContent"),
+                    Value::Array(vec![
+                        (Key::Int(0), Value::String(b"<p>".to_vec())),
+                        (Key::Int(1), Value::Null),
+                    ]),
+                ),
+            ]),
             ("hooked_block_ext/weird", _) => Value::Array(vec![
                 (named("blockName"), Value::Null),
                 (named("attrs"), Value::String(b"x".to_vec())),
@@ -444,4 +465,64 @@ fn a_post_is_left_as_it_is_while_nothing_is_hooked() {
     );
     assert_eq!(from.content, b"<p>x</p>");
     assert!(from.root_ignored.is_none());
+}
+
+#[test]
+fn a_block_a_filter_answers_whole_is_inserted_whole() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/weird")]);
+    dispatch.weird = 3;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert_eq!(
+        out,
+        r#"<!-- wp:post-title /--><!-- wp:ext/w {"a":1} --><p><!-- wp:ext/i /--><!-- /wp:ext/w -->"#
+    );
+}
+
+#[test]
+fn an_anchor_keeps_the_other_metadata_it_had() {
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let content =
+        r#"<!-- wp:post-title {"metadata":{"name":"T","ignoredHookedBlocks":["ext/old"]}} /-->"#;
+    let out = run(dispatch, content, Callback::InsertAndSet);
+    assert_eq!(
+        out,
+        r#"<!-- wp:post-title {"metadata":{"name":"T","ignoredHookedBlocks":["ext/old","ext/a"]}} /--><!-- wp:ext/a /-->"#
+    );
+}
+
+#[test]
+fn a_block_of_one_instance_is_left_out_where_the_content_has_it() {
+    let mut dispatch = hooked(vec![
+        ("core/post-title", "after", "ext/one"),
+        ("core/post-title", "after", "ext/many"),
+    ]);
+    dispatch.single = vec!["ext/one"];
+    // At the top level, and inside another block.
+    for content in [
+        "<!-- wp:post-title /--><!-- wp:ext/one /-->",
+        "<!-- wp:post-title /--><!-- wp:group --><div><!-- wp:ext/one /--></div><!-- /wp:group -->",
+    ] {
+        let mut dispatch = hooked(vec![
+            ("core/post-title", "after", "ext/one"),
+            ("core/post-title", "after", "ext/many"),
+        ]);
+        dispatch.single = vec!["ext/one"];
+        let out = run(dispatch, content, Callback::Insert);
+        assert_eq!(out.matches("wp:ext/one /").count(), 1, "{out}");
+        assert!(out.contains("<!-- wp:ext/many /-->"), "{out}");
+    }
+    let out = run(
+        dispatch,
+        "<!-- wp:post-title /--><!-- wp:post-title /-->",
+        Callback::Insert,
+    );
+    assert_eq!(out.matches("wp:ext/many /").count(), 2, "{out}");
+    assert_eq!(out.matches("wp:ext/one /").count(), 1, "{out}");
+}
+
+#[test]
+fn only_a_template_part_without_a_theme_is_given_one() {
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let content = r#"<!-- wp:template-part {"slug":"h","theme":"mine"} /--><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->"#;
+    assert_eq!(run(dispatch, content, Callback::Insert), content);
 }

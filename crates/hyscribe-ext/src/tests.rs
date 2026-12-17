@@ -2790,6 +2790,25 @@ mod admin;
 mod database;
 mod theme;
 
+/// A block name is a namespace and a name, each of lowercase letters,
+/// digits and dashes.
+#[test]
+fn block_names_are_two_lowercase_words() {
+    use crate::extension::block_name;
+    assert!(block_name("hyscribe-test/card") && block_name("a1/b-2"));
+    for bad in [
+        "hyscribe-test/",
+        "/card",
+        "ok/BAD",
+        "BAD/ok",
+        "nospace",
+        "a/b/c",
+        "",
+    ] {
+        assert!(!block_name(bad), "{bad}");
+    }
+}
+
 /// The block types an extension registers come from the `block.json` in its
 /// folders: a name that is not one, a file that is not JSON and one over
 /// the cap leave the folder as a block with nothing to render, and the
@@ -2834,6 +2853,8 @@ fn block_types_come_from_block_json() -> Result<(), Fault> {
     let extensions = Arc::new(Extensions::new(vec![extension.clone(), other]));
     let site: Arc<dyn Site> = TestSite::new();
     let request = Request::new(&host, &extensions, site);
+    // A name another folder took, and one that is not a name, are no type.
+    assert_eq!(extension.block_types.len(), 1);
     let found = request.block_type("hyscribe-test/card").unwrap();
     assert!(found.dynamic);
     assert_eq!(found.name, "hyscribe-test/card");

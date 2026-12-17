@@ -3069,22 +3069,12 @@ async fn a_declared_index_is_added_at_activation() {
     std::fs::write(other.join("hyscribe.ext.toml"), renamed).unwrap();
     let other = find(plugins.path(), "other/hyscribe-test.php");
     assert_eq!(other.unwrap().manifest.id, "other");
-    // Nothing runs while the active plugins are not known.
-    let unread =
-        "UPDATE wp_options SET option_value = 'a:1:{' WHERE option_name = 'active_plugins'";
-    raw_sql(&config, unread).await;
-    let uninstalled = crate::extensions::uninstall(writer, runtime, &installed, constants);
-    assert!(uninstalled.await.is_err());
-    assert_eq!(index().await, there.to_vec());
-    let active = [r#"a:1:{i:0;s:23:"other/hyscribe-test.php";}"#, "a:0:{}"];
-    for (active, left) in active.into_iter().zip([there.to_vec(), Vec::new()]) {
-        let set = format!(
-            "UPDATE wp_options SET option_value = '{active}' WHERE option_name = 'active_plugins'"
-        );
-        raw_sql(&config, &set).await;
-        let uninstalled = crate::extensions::uninstall(writer, runtime, &installed, constants);
+    let other = vec!["other/hyscribe-test.php".to_string()];
+    for (active, left) in [(other, there.to_vec()), (Vec::new(), Vec::new())] {
+        let uninstalled =
+            crate::extensions::uninstall(writer, runtime, &installed, &active, constants);
         assert_eq!(uninstalled.await, Ok(()));
-        assert_eq!(index().await, left, "{active}");
+        assert_eq!(index().await, left, "{active:?}");
     }
 }
 

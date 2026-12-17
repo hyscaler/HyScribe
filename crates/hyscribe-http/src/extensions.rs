@@ -1879,22 +1879,19 @@ async fn upgrading(
 /// `hyscribe plugin delete`'s `uninstall` (SDK 0.7, ADR 0025): the inactive
 /// extension's export run alone in an action of its own, as PHP runs
 /// `uninstall.php` before deleting a plugin's files, its writes committed;
-/// nothing for an extension of an earlier SDK.
+/// nothing for an extension of an earlier SDK. `active` is the plugin files
+/// `active_plugins` names, whose declared indexes stay.
 pub async fn uninstall(
     writer: &hyscribe_db::Writer,
     runtime: &hyscribe_ext::Runtime,
     installed: &hyscribe_ext::installed::Installed,
+    active: &[String],
     constants: Constants,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
     // A failed read fails the action's next statement.
     let home = write.option_value("home").await.unwrap_or_default();
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
-    // The indexes other active plugins declare stay, so not knowing them
-    // stops the uninstall: its drops run on connections of their own.
-    let active = write.option_value("active_plugins").await.ok();
-    let active = active.and_then(|active| hyscribe_admin::plugins::option_array(active.as_deref()));
-    let active = files(&active.ok_or("active_plugins does not read")?);
     let posting = Posting {
         user: 0,
         admin: format!("{home}/hs-admin/"),
@@ -1905,7 +1902,7 @@ pub async fn uninstall(
     };
     let made = Acted::new(
         &mut write,
-        |live| runtime.uninstalling(&active, installed, live),
+        |live| runtime.uninstalling(active, installed, live),
         posting,
     );
     let made = made.await;

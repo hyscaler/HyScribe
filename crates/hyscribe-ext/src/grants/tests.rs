@@ -531,6 +531,7 @@ fn lists_what_it_asks_for() {
             "Roles it adds",
             "Capabilities it gives roles",
             "WordPress capabilities its roles hold",
+            "Capabilities of its roles that reach past content",
             "WordPress posts it creates on activation and upgrade",
             "Sends requests to",
             "Reads of the request",
@@ -694,4 +695,28 @@ fn user_meta_is_read_of_public_profiles_and_own_keys() {
         every.check(),
         Err("_application_passwords is user meta no extension reads".into())
     );
+}
+
+/// A capability that reaches past content is named on the Plugins screen
+/// with what it reaches, and a plain one is not.
+#[test]
+fn capabilities_that_reach_past_content_are_said_so() {
+    let reaching = |caps: &[&str]| {
+        let grants = Grants {
+            core_capabilities: set(caps),
+            ..Grants::default()
+        };
+        let listed = grants.listed();
+        listed
+            .into_iter()
+            .find(|(label, _)| *label == "Capabilities of its roles that reach past content")
+            .map(|(_, what)| what)
+    };
+    assert_eq!(reaching(&["edit_pages", "read"]), None);
+    let all = reaching(&["edit_theme_options", "level_8", "level_9", "list_users"]).unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all[0].starts_with(
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor"
+    ));
+    assert!(all[1].starts_with("level_8: ranks the role above an editor"));
 }

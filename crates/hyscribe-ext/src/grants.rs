@@ -211,11 +211,13 @@ pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
 /// The most of WordPress's capabilities `[roles] core_capabilities` may
 /// give the roles an extension adds: the editor's without `unfiltered_html`,
 /// with `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import`
-/// and `export`. Two reach past content: `list_users` only reads the users
-/// list, and `edit_theme_options` changes menus, widgets and the site's look,
-/// not its theme files or software. None creates, edits or promotes a user,
-/// installs or edits plugins or themes, reaches options or code, or lets
-/// markup past kses.
+/// and `export`. Three reach past content. `edit_theme_options` changes
+/// menus and widgets, and in a block theme opens the Site Editor, which
+/// writes the templates every page shows. `level_8` and `level_9` rank a role
+/// above an editor for plugins that test user levels. `list_users` only
+/// reads the users list. None creates, edits or promotes a user, installs or
+/// edits plugins or themes, reaches options or code, or lets markup past
+/// kses.
 pub const ROLE_CEILING: [&str; 39] = [
     "read",
     "moderate_comments",
@@ -256,6 +258,24 @@ pub const ROLE_CEILING: [&str; 39] = [
     "level_7",
     "level_8",
     "level_9",
+];
+
+/// What a few of [`ROLE_CEILING`]'s capabilities reach beyond content, as
+/// the Plugins screen says it.
+const REACHING: [(&str, &str); 4] = [
+    (
+        "edit_theme_options",
+        "edit_theme_options: changes menus and widgets, and in a block theme opens the Site Editor, which writes the templates every page shows",
+    ),
+    (
+        "level_8",
+        "level_8: ranks the role above an editor for plugins that test user levels",
+    ),
+    (
+        "level_9",
+        "level_9: ranks the role above an editor for plugins that test user levels",
+    ),
+    ("list_users", "list_users: reads the list of users"),
 ];
 
 /// The WordPress post types `[capabilities] core_posts` may name.
@@ -406,6 +426,14 @@ impl Grants {
             (
                 "WordPress capabilities its roles hold",
                 self.core_capabilities.iter().cloned().collect(),
+            ),
+            (
+                "Capabilities of its roles that reach past content",
+                REACHING
+                    .iter()
+                    .filter(|(cap, _)| self.core_capabilities.contains(*cap))
+                    .map(|(_, what)| (*what).to_string())
+                    .collect(),
             ),
             (
                 "WordPress posts it creates on activation and upgrade",

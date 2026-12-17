@@ -195,6 +195,9 @@ fn marked() -> Grants {
         },
         read_options: one(),
         cookies: one(),
+        constants: one(),
+        upload_files: one(),
+        upload_folders: one(),
         plugin_file: None,
     }
 }

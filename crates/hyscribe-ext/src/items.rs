@@ -188,6 +188,9 @@ fn every_field(grants: Grants, tables: Tables) {
         database: _,
         read_options: _,
         cookies: _,
+        constants: _,
+        upload_files: _,
+        upload_folders: _,
         plugin_file: _,
     } = grants;
     let Tables {

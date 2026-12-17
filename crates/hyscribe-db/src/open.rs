@@ -46,10 +46,16 @@ impl Open {
     pub async fn run(self, work: impl AsyncFnOnce(&mut Write<'_>)) -> Option<Open> {
         let mut open = self.in_time().await?;
         let ran = tokio::time::timeout_at(open.until, work(&mut open.write)).await;
-        if ran.is_err() {
-            kill(&open.write.writer.pool, open.id).await;
+        open.ran(ran.is_ok()).await
+    }
+
+    /// After work that `finished` in time or was cut off waiting on a
+    /// statement, which is killed.
+    async fn ran(self, finished: bool) -> Option<Open> {
+        if !finished {
+            kill(&self.write.writer.pool, self.id).await;
         }
-        open.in_time().await
+        self.in_time().await
     }
 
     /// Itself while its time lasts; else rolled back, before anything more

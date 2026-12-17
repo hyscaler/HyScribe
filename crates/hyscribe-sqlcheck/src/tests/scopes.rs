@@ -102,7 +102,7 @@ fn options_read_as_the_names_granted() {
 #[test]
 fn option_prefixes_read_and_write_less_the_secrets() {
     let granted = names_of(&["woocommerce_*", "ext"]);
-    let scopes = crate::Scopes {
+    let prefixed = crate::Scopes {
         options_read: granted.clone(),
         options_write: granted,
         ..scopes()
@@ -110,7 +110,7 @@ fn option_prefixes_read_and_write_less_the_secrets() {
     let read = run_scoped(
         &Prepared::raw("SELECT option_name FROM wp_options").unwrap(),
         false,
-        &scopes,
+        &prefixed,
     )
     .unwrap();
     // The exact name, then the prefix (its text and its bytes), then the
@@ -143,7 +143,7 @@ fn option_prefixes_read_and_write_less_the_secrets() {
     // A write by a literal under the prefix, but not of a secret or outside.
     let write = |name: &str| {
         let sql = format!("INSERT INTO wp_options (option_name) VALUES ('{name}')");
-        run_scoped(&Prepared::raw(&sql).unwrap(), false, &scopes).is_ok()
+        run_scoped(&Prepared::raw(&sql).unwrap(), false, &prefixed).is_ok()
     };
     assert!(write("woocommerce_flat_rate_3_settings"));
     assert!(write("woocommerce_"));

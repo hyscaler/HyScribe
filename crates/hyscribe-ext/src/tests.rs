@@ -712,10 +712,16 @@ impl Site for TestSite {
                 fails(&String::from_utf8_lossy(term)).map(|()| Termed::Ids(5, 6))
             }
             TermCall::Update(_, id, _) if *id == 9 => Ok(Termed::Deleted(true)),
+            TermCall::Update(_, id, _) if *id == 7 => Err(FAIL.into()),
             TermCall::Update(..) => Ok(Termed::Ids(5, 6)),
             TermCall::Delete(_, id) if *id == 9 => Ok(Termed::Set(Vec::new())),
             TermCall::Delete(_, id) if *id == 8 => Ok(Termed::Error("invalid_term".into(), 0)),
             TermCall::Delete(_, id) => Ok(Termed::Deleted(*id == 5)),
+            TermCall::SetObject(_, _, terms, _)
+                if terms.contains(&Value::String(b"fail".to_vec())) =>
+            {
+                Err(FAIL.into())
+            }
             TermCall::SetObject(_, _, terms, _) if terms.is_empty() => Ok(Termed::Ids(5, 6)),
             TermCall::SetObject(_, 70, _, true) => Ok(Termed::Error("invalid_taxonomy".into(), 0)),
             TermCall::SetObject(..) => Ok(Termed::Set(vec![6])),

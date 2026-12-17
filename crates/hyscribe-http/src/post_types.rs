@@ -16,8 +16,8 @@ use hyscribe_render::types::{PostType, Taxonomy};
 
 use crate::query::{Resolved, absint, with_children};
 use crate::{
-    DbError, Outcome, Paging, Site, feed, id_var, list, missing_single, not_found, post_query,
-    shown, single_page, singular_args_but, tack, viewer,
+    DbError, Outcome, Page, Paging, Site, feed, id_var, list, missing_single, not_found,
+    post_query, shown, single_page, singular_args_but, tack, viewer,
 };
 
 /// What a request asks of the extensions' types.

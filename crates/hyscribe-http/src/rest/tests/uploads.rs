@@ -512,7 +512,7 @@ async fn upload_routes_match_php() {
             site = uploading(sessions.path(), &uploads).await;
         }
     }
-    assert_eq!((matched, unported), (6 * 191 - 27, 27));
+    assert_eq!((matched, unported), (6 * 195 - 27, 27));
 }
 
 /// An upload's plan is written by `rest::uploads`, never by `act()`.

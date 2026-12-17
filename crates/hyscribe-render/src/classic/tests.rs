@@ -863,12 +863,6 @@ fn an_extension_s_archives_answer_their_tags() {
     );
     assert_eq!(is(&custom, "is_post_type_archive", &[]), Ok(false));
     let queried = |request: &Request| queried_object(request);
-    let named = |key: &str, value: Value| {
-        Ok(Value::Array(vec![(
-            Key::String(key.as_bytes().to_vec()),
-            value,
-        )]))
-    };
     let object = queried(&kind).unwrap();
     let Value::Array(fields) = &object else {
         panic!("{object:?}")

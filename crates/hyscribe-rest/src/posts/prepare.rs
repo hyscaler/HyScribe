@@ -235,7 +235,7 @@ fn int(n: u64) -> Value {
 
 /// `get_sample_permalink( $post->ID, $post->post_title, '' )`: the link
 /// with the slug left as a token, and the slug made from the title.
-fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<u8>) {
+pub(crate) fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<u8>) {
     let token: &[u8] = match post.post_type.as_str() {
         "page" => b"%pagename%",
         _ => b"%postname%",
@@ -256,11 +256,25 @@ fn sample_permalink(context: &Context, post: &Post) -> (Vec<u8>, Vec<u8>) {
         _ => permalink(context.site.reads(), &sample),
     };
     let slug = hyscribe_render::formatting::sanitize_title(&post.title);
-    let slug = if slug.is_empty() {
+    let mut slug = if slug.is_empty() {
         post.id.to_string().into_bytes()
     } else {
         slug
     };
+    // `wp_unique_post_slug()` gives up a number that the structure would
+    // read as a year, month or day, unless the post already answers to it.
+    if post.post_type == "post"
+        && hyscribe_render::permalinks::conflicts_with_date_archive(
+            &slug,
+            &post.name,
+            &context
+                .site
+                .option("permalink_structure")
+                .unwrap_or_default(),
+        )
+    {
+        slug.extend_from_slice(b"-2");
+    }
     // The `editable_slug` filter's `urldecode()`.
     (link, hyscribe_phpser::urldecode(&slug))
 }

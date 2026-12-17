@@ -346,6 +346,7 @@ async fn database_errors_show_no_details() {
         rewriter: Arc::default(),
         compiled: Arc::default(),
         salts: Vec::new(),
+        salt_warning: Arc::default(),
         sessions: None,
         writer: None,
         accounts: None,
@@ -1213,6 +1214,7 @@ async fn the_front_page_links_to_home() {
         rewriter: Arc::default(),
         compiled: Arc::default(),
         salts: Vec::new(),
+        salt_warning: Arc::default(),
         sessions: None,
         writer: None,
         accounts: None,
@@ -1413,6 +1415,7 @@ async fn failed_reads_answer_defaults() {
         rewriter: Arc::default(),
         compiled: Arc::default(),
         salts: Vec::new(),
+        salt_warning: Arc::default(),
         sessions: None,
         writer: None,
         accounts: None,
@@ -2559,6 +2562,16 @@ fn generator_names() -> [(&'static str, String); 7] {
     ]
 }
 
+/// A sitemap index without its users sitemap, as the goldens keep PHP's.
+fn without_users_sitemap(index: String) -> String {
+    [
+        "<sitemap><loc>http://127.0.0.1:8081/?sitemap=users&amp;paged=1</loc></sitemap>",
+        "<sitemap><loc>http://127.0.0.1:8081/wp-sitemap-users-1.xml</loc></sitemap>",
+    ]
+    .iter()
+    .fold(index, |index, users| index.replace(users, ""))
+}
+
 /// PHP's page, feed or sitemap as HyScribe sends it: HyScribe as the
 /// generator and in the footer credit, and without the RSD tag.
 #[allow(clippy::string_slice)]
@@ -2568,12 +2581,7 @@ pub(crate) fn as_hyscribe(mut php: String) -> String {
         php.replace_range(start..end, "");
     }
     // No users sitemap: author archives are off (docs/SECURITY_MODEL.md).
-    for users in [
-        "<sitemap><loc>http://127.0.0.1:8081/?sitemap=users&amp;paged=1</loc></sitemap>",
-        "<sitemap><loc>http://127.0.0.1:8081/wp-sitemap-users-1.xml</loc></sitemap>",
-    ] {
-        php = php.replace(users, "");
-    }
+    php = without_users_sitemap(php);
     for (wordpress, hyscribe) in generator_names() {
         php = php.replace(wordpress, &hyscribe);
     }
@@ -2785,6 +2793,195 @@ async fn sitemaps_and_robots_follow_blog_public() {
     assert_eq!(
         request(&hidden, "GET", "/?robots=1").await.body,
         "User-agent: *\nDisallow: /wp/wp-admin/\nAllow: /wp/wp-admin/admin-ajax.php\n"
+    );
+}
+
+/// With `AUTHOR_ARCHIVES` on the index lists the users sitemap last and its
+/// file lists the authors of published posts, linked as
+/// `get_author_posts_url()` links them and with no `lastmod`; a page past
+/// the only one is a 404. Off, the users sitemap stays out, as it names
+/// logins. The oracle site's permalinks are plain, so its links carry the
+/// author's ID.
+#[tokio::test]
+async fn the_users_sitemap_follows_author_archives() {
+    let users = "<sitemap><loc>http://127.0.0.1:8081/?sitemap=users&amp;paged=1</loc></sitemap>";
+    let site = Arc::new(
+        Arc::into_inner(oracle_site().await)
+            .unwrap()
+            .with_author_archives(true),
+    );
+    let index = request(&site, "GET", "/?sitemap=index").await;
+    assert!(
+        index
+            .body
+            .trim_end()
+            .trim_end_matches("</sitemapindex>")
+            .trim_end()
+            .ends_with(users),
+        "{}",
+        index.body
+    );
+    let file = request(&site, "GET", "/?sitemap=users&paged=1").await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(
+        file.headers[header::CONTENT_TYPE],
+        "application/xml; charset=UTF-8"
+    );
+    assert!(
+        file.body
+            .contains("<loc>http://127.0.0.1:8081/?author=1</loc>"),
+        "{}",
+        file.body
+    );
+    // `WP_Sitemaps_Users` gives no lastmod.
+    assert!(!file.body.contains("<lastmod>"), "{}", file.body);
+    assert_eq!(
+        request(&site, "GET", "/?sitemap=users&paged=2")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let off = Arc::new(Arc::into_inner(site).unwrap().with_author_archives(false));
+    assert!(
+        !request(&off, "GET", "/?sitemap=index")
+            .await
+            .body
+            .contains("users")
+    );
+    assert_eq!(
+        request(&off, "GET", "/?sitemap=users&paged=1").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// The same under pretty permalinks, where the file is
+/// `wp-sitemap-users-1.xml` and the links are the author archives.
+#[tokio::test]
+async fn the_users_sitemap_links_author_archives_under_pretty_permalinks() {
+    let site = Arc::new(
+        Arc::into_inner(pretty_site("/%postname%/", None).await)
+            .unwrap()
+            .with_author_archives(true),
+    );
+    let index = request(&site, "GET", "/wp-sitemap.xml").await;
+    assert!(
+        index
+            .body
+            .trim_end()
+            .trim_end_matches("</sitemapindex>")
+            .trim_end()
+            .ends_with(
+                "<sitemap><loc>http://default-install.test/wp-sitemap-users-1.xml</loc></sitemap>"
+            ),
+        "{}",
+        index.body
+    );
+    let file = request(&site, "GET", "/wp-sitemap-users-1.xml").await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert!(
+        file.body
+            .contains("<loc>http://default-install.test/author/admin/</loc>"),
+        "{}",
+        file.body
+    );
+}
+
+/// The users file over the Theme Test Data: the authors of published posts
+/// in `WP_User_Query`'s default order, by login.
+#[tokio::test]
+async fn the_users_sitemap_orders_by_login() {
+    let mut config = fixture_config();
+    config.name = "wordpress_ttd".into();
+    let db = Db::connect(&config)
+        .await
+        .expect(hyscribe_testkit::NO_FIXTURE_DATABASE);
+    let home = Some("http://127.0.0.1:8081".to_string());
+    let mut site = Site::load(db, home.clone(), home).await.unwrap();
+    Arc::make_mut(&mut site.options).insert("permalink_structure".into(), b"/%postname%/".to_vec());
+    site.build_rewriter();
+    let site = Arc::new(site.with_author_archives(true));
+    let body = request(&site, "GET", "/wp-sitemap-users-1.xml").await.body;
+    let locs: Vec<&str> = body
+        .split("<loc>")
+        .skip(1)
+        .map(|rest| rest.split_once("</loc>").map_or(rest, |head| head.0))
+        .collect();
+    assert_eq!(
+        locs,
+        [
+            "http://127.0.0.1:8081/author/admin/",
+            "http://127.0.0.1:8081/author/themedemos/",
+            "http://127.0.0.1:8081/author/themereviewteam/",
+        ],
+        "{body}"
+    );
+}
+
+/// `/sitemap.xml` as PHP answers it: its rewrite rule asks for the index,
+/// which `redirect_canonical()` sends to the index's own file with the rest
+/// of the query. Under plain permalinks there are no rules, so the path is
+/// the front page's and only gains its slash. The users provider has no
+/// subtypes.
+#[tokio::test]
+async fn sitemap_addresses_answer_as_in_php() {
+    let allow = |site| {
+        let site: Site = Arc::into_inner(site).unwrap();
+        Arc::new(site.with_author_archives(true))
+    };
+    let plain = allow(oracle_site().await);
+    let pretty = allow(pretty_site("/%postname%/", None).await);
+    for (site, path, status, location) in [
+        (&plain, "/sitemap.xml", 301, "/sitemap.xml/"),
+        (&plain, "/sitemap.xml?x=1", 301, "/sitemap.xml/?x=1"),
+        (&plain, "/foo/sitemap.xml", 301, "/foo/sitemap.xml/"),
+        (&plain, "/wp-sitemap.xml", 301, "/wp-sitemap.xml/"),
+        (
+            &plain,
+            "/sitemap.xml?sitemap=posts&sitemap-subtype=post&paged=1",
+            200,
+            "",
+        ),
+        (&plain, "/?sitemap=users&sitemap-subtype=x&paged=1", 404, ""),
+        (&pretty, "/sitemap.xml", 301, "/wp-sitemap.xml"),
+        (&pretty, "/sitemap.xml/", 301, "/wp-sitemap.xml"),
+        (&pretty, "/sitemap.xml?x=1", 301, "/wp-sitemap.xml?x=1"),
+        (
+            &pretty,
+            "/sitemap.xml?sitemap=posts&sitemap-subtype=post&paged=1",
+            301,
+            "/wp-sitemap-posts-post-1.xml",
+        ),
+        (&pretty, "/foo/sitemap.xml", 404, ""),
+        (&pretty, "/wp-sitemap.xml", 200, ""),
+        (&pretty, "/?sitemap=users", 301, "/wp-sitemap-users-1.xml"),
+        (&pretty, "/wp-sitemap-users-2.xml", 404, ""),
+        (&pretty, "/wp-sitemap-users-x-1.xml", 404, ""),
+    ] {
+        let reply = request(site, "GET", path).await;
+        assert_eq!(reply.status.as_u16(), status, "{path}");
+        let sent = reply.headers.get(header::LOCATION);
+        let sent = sent.map_or("", |url| url.to_str().unwrap());
+        let home = if location.is_empty() { "" } else { &site.home };
+        assert_eq!(sent, format!("{home}{location}"), "{path}");
+    }
+}
+
+/// The users provider's `has_published_posts` types: the core's public
+/// types but the attachment and the page, and an extension's type registered
+/// public.
+#[test]
+fn the_users_sitemap_counts_public_post_types() {
+    let args = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    assert_eq!(sitemaps::public_types(vec![]), ["post".to_string()]);
+    let registered = vec![
+        ("book".to_string(), args(r#"{"public":true}"#)),
+        ("note".to_string(), args(r#"{"public":false}"#)),
+        ("secret".to_string(), args(r#"{"publicly_queryable":true}"#)),
+        ("empty".to_string(), args(r#"{"public":""}"#)),
+    ];
+    assert_eq!(
+        sitemaps::public_types(registered),
+        ["post".to_string(), "book".to_string()]
     );
 }
 
@@ -3325,8 +3522,11 @@ async fn pretty_pages_match_php() {
             redirects.push(format!("{} {path} {}/{location}", fields[0], fields[3]));
             continue;
         }
-        // Ours with WordPress's names, as the golden script hashed PHP's page.
-        let ours = as_wordpress(reply.body.clone());
+        // Ours with WordPress's names, as the golden script hashed PHP's page,
+        // which holds a users sitemap too while author archives are on.
+        let named = as_wordpress(reply.body.clone());
+        let ours = without_users_sitemap(named.clone());
+        assert_eq!(named != ours, named.contains("<sitemapindex"), "{path}");
         let same = if embed {
             body == php
         } else if fields[4].is_empty() {
@@ -5090,6 +5290,7 @@ pub(crate) mod comment_form;
 pub(crate) mod old_slug;
 pub(crate) mod private_views;
 pub(crate) mod toolbar;
+pub(crate) mod users_sitemap;
 
 /// `AUTHOR_ARCHIVES` off, the default: every author-shaped request answers
 /// the plain 404 page, with no redirect, under plain and pretty permalinks
@@ -5374,4 +5575,82 @@ fn only_client_ip_reads_a_forwarded_address() {
     found
         .retain(|f| !(f.starts_with(expected) && f.ends_with("hyscribe-http/src/comment_post.rs")));
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// `missing_salts_warning()` names the missing keys and salts in one line,
+/// never a value of one, and says nothing when nothing is missing.
+#[test]
+fn the_missing_salts_warning_names_only_the_keys() {
+    assert_eq!(missing_salts_warning(&[]), None);
+    assert_eq!(
+        missing_salts_warning(&["AUTH_KEY"]),
+        Some(
+            "warning: these keys and salts are missing or unusable, in .env and in the site's options: AUTH_KEY. Nobody can log in until they are set in .env.".to_string()
+        )
+    );
+    let two = missing_salts_warning(&["AUTH_KEY", "NONCE_SALT"]).unwrap();
+    assert!(two.contains(": AUTH_KEY, NONCE_SALT. Nobody"), "{two}");
+}
+
+/// A site with no keys or salts names all eight; a loaded option answers
+/// for its own name, `SECRET_KEY` for the keys and `SECRET_SALT` for the
+/// `auth` salt as `wp_salt()` takes them, and the eight configured ones
+/// leave nothing; a refused login asks for the reason, which is printed
+/// once and not again while the keys are missing.
+#[tokio::test]
+async fn a_site_names_the_salts_it_cannot_sign_with() {
+    use hyscribe_config::Secret;
+    let all = [
+        "AUTH_KEY",
+        "SECURE_AUTH_KEY",
+        "LOGGED_IN_KEY",
+        "NONCE_KEY",
+        "AUTH_SALT",
+        "SECURE_AUTH_SALT",
+        "LOGGED_IN_SALT",
+        "NONCE_SALT",
+    ];
+    // The install's own salts, however it stored them, are out of the
+    // loaded options, so the names come from the test's arguments alone.
+    let unsalted = |site: Site| {
+        let mut bare = site;
+        for name in all {
+            Arc::make_mut(&mut bare.options).remove(&name.to_ascii_lowercase());
+        }
+        bare
+    };
+    let mut site = unsalted(Arc::into_inner(fixture_site(None).await).unwrap());
+    assert_eq!(site.missing_salts(), all);
+    // A stored option answers for its own name alone.
+    Arc::make_mut(&mut site.options).insert("auth_key".into(), b"stored".to_vec());
+    let missing = site.missing_salts();
+    assert!(!missing.contains(&"AUTH_KEY"), "{missing:?}");
+    assert_eq!(missing.len(), 7);
+    Arc::make_mut(&mut site.options).remove("auth_key");
+    // `SECRET_KEY` stands for every key and `SECRET_SALT` for the auth
+    // salt; the other salts have no stand in.
+    let site = site.with_salts(vec![
+        ("SECRET_KEY", Secret::new("the one key")),
+        ("SECRET_SALT", Secret::new("the auth salt")),
+    ]);
+    assert_eq!(
+        site.missing_salts(),
+        ["SECURE_AUTH_SALT", "LOGGED_IN_SALT", "NONCE_SALT"]
+    );
+    // The eight configured leave nothing missing, so a login has no reason
+    // to print one.
+    let salted: Vec<(&'static str, Secret)> = all
+        .iter()
+        .map(|name| (*name, Secret::new(format!("{name} value"))))
+        .collect();
+    let site = Arc::new(site.with_salts(salted));
+    assert!(site.missing_salts().is_empty());
+    assert_eq!(site.missing_salts_once(|_| None), None);
+    // The bare site prints the reason the first time and never again.
+    let bare = Arc::new(unsalted(Arc::into_inner(fixture_site(None).await).unwrap()));
+    assert_eq!(
+        bare.missing_salts_once(|_| None),
+        missing_salts_warning(&all)
+    );
+    assert_eq!(bare.missing_salts_once(|_| None), None);
 }

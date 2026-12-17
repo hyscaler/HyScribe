@@ -12,7 +12,7 @@ use hyscribe_config::Constants;
 use hyscribe_db::{DbError, Write};
 use hyscribe_phpser::Value;
 
-use super::{Extensions, Hook, Result, run, wp_get_ready_cron_jobs};
+use super::{Extensions, Hook, Result, SiteHealth, run, wp_get_ready_cron_jobs};
 use crate::options::{delete_transient, get_option, set_transient};
 use crate::posts::Context;
 
@@ -104,16 +104,21 @@ async fn context(write: &mut Write<'_>, constants: Constants, now: i64) -> Resul
 /// action `begin` starts: the due events of HyScribe's hooks and of those
 /// `extensions` answer, behind the lock. A job that fails keeps its event
 /// and joins `failed`, whose hooks are not run again; `uploads` holds the
-/// personal data exports.
+/// personal data exports; `host` runs the Site Health check.
 pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
-    (constants, uploads, extensions): (Constants, &Path, Option<&dyn Extensions>),
+    (constants, uploads, extensions, host): (
+        Constants,
+        &Path,
+        Option<&dyn Extensions>,
+        Option<&dyn SiteHealth>,
+    ),
     clock: &dyn Fn() -> f64,
     failed: &mut Vec<Hook>,
 ) -> Result<Ran> {
     let gmt = clock();
     let now = gmt.floor() as i64;
-    let events = wp_get_ready_cron_jobs(&mut begin().await?, now, extensions).await?;
+    let events = wp_get_ready_cron_jobs(&mut begin().await?, now, (extensions, host)).await?;
     let events: Vec<_> = events
         .into_iter()
         .filter(|event| !failed.contains(&event.hook))
@@ -133,7 +138,7 @@ pub async fn wp_cron<'a, 'w>(
         }
         let mut write = begin().await?;
         let ctx = context(&mut write, constants, clock().floor() as i64).await?;
-        let result = match run(&mut write, (&ctx, uploads), &event, extensions).await {
+        let result = match run(&mut write, (&ctx, uploads), &event, (extensions, host)).await {
             Ok(()) => write.commit().await.map_err(Into::into),
             Err(err) => Err(err),
         };

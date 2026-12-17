@@ -63,10 +63,12 @@ const HEADERS: [(&str, &str); 4] = [
 ];
 
 /// How setup mode ended.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum Ended {
-    /// `.env` was written: the site can start.
-    Written,
+    /// `.env` was written: the site can start. The listening socket setup
+    /// mode had goes with it, so the site takes it over and the port never
+    /// closes between the two.
+    Written(std::net::TcpListener),
     /// Stopped by this signal.
     Stopped(i32),
 }
@@ -108,8 +110,13 @@ pub(crate) async fn setup_mode(
         csrf: csrf.into(),
     };
     let address = SocketAddr::new(server.bind_host, server.port);
-    let listener =
-        crate::listen::bind(address).map_err(failed(format!("cannot listen on {address}")))?;
+    // The socket stays a std listener, which setup mode hands to the site
+    // when `.env` is written, so the port never closes between the two: a
+    // connection that arrives meanwhile waits in the socket's queue and the
+    // site answers it. Setup mode serves on a handle to the same socket.
+    let (listener, serving) = crate::listen::bind(address)
+        .and_then(|listener| crate::listen::handle(&listener).map(|serving| (listener, serving)))
+        .map_err(failed(format!("cannot listen on {address}")))?;
     let minutes = timeout.as_secs() / 60;
     // Where a browser on this machine opens it, never an unspecified
     // address such as a container's 0.0.0.0.
@@ -143,22 +150,22 @@ pub(crate) async fn setup_mode(
         done: Notify::new(),
     });
     let (stop, stopping) = oneshot::channel::<()>();
-    let serving = tokio::spawn(hyscribe_http::serve_app(
-        listener,
+    let served = tokio::spawn(hyscribe_http::serve_app(
+        serving,
         router(shared.clone()),
         async move {
             let _ = stopping.await;
         },
     ));
     let ended = tokio::select! {
-        () = shared.done.notified() => Ok(Ended::Written),
+        () = shared.done.notified() => Ok(Ended::Written(listener)),
         signal = &mut *stopped => Ok(Ended::Stopped(signal.unwrap_or(0))),
         () = tokio::time::sleep(timeout) => Err(format!(
             "setup mode stopped after {minutes} minutes without .env; start again for a new secret"
         )),
     };
     let _ = stop.send(());
-    let _ = serving.await;
+    let _ = served.await;
     ended
 }
 

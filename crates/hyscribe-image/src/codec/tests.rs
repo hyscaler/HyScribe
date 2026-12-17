@@ -15,6 +15,57 @@ fn pixels(width: u32, height: u32, channels: usize) -> Pixels {
     }
 }
 
+/// Whether these limits allow a picture of `width` by `height`.
+fn allows(limits: &Limits, width: u32, height: u32, depth: u64) -> bool {
+    limits.refuses(width, height, depth).is_none()
+}
+
+#[test]
+fn names_the_limit_in_the_log_line() {
+    let line = |width, height, limit| {
+        Refusal {
+            width,
+            height,
+            limit,
+        }
+        .to_string()
+    };
+    // The memory limit's two values, in whole megabytes rounded up.
+    assert_eq!(
+        line(
+            6000,
+            5000,
+            Limit::Memory {
+                in_use: 1 << 30,
+                needed: (1 << 30) + 1,
+            }
+        ),
+        "a 6000x5000 picture gets no sizes: IMAGE_MAX_MEMORY is 1024 MB, 1025 MB would be enough"
+    );
+    assert_eq!(
+        line(
+            2000,
+            2000,
+            Limit::Area {
+                in_use: 256_000_000
+            }
+        ),
+        "a 2000x2000 picture gets no sizes: IMAGE_MAX_AREA is 256000000 pixels"
+    );
+    assert_eq!(
+        line(32_001, 10, Limit::Width { in_use: 32_000 }),
+        "a 32001x10 picture gets no sizes: IMAGE_MAX_WIDTH is 32000 pixels"
+    );
+    assert_eq!(
+        line(10, 32_001, Limit::Height { in_use: 32_000 }),
+        "a 10x32001 picture gets no sizes: IMAGE_MAX_HEIGHT is 32000 pixels"
+    );
+    assert_eq!(
+        line(16, 16, Limit::Bytes { in_use: 64 << 20 }),
+        "a 16x16 picture gets no sizes: IMAGE_MAX_BYTES is 67108864 bytes"
+    );
+}
+
 #[test]
 fn limits_default_to_the_oracle_policy() {
     let limits = Limits::default();
@@ -29,23 +80,46 @@ fn limits_default_to_the_oracle_policy() {
         (64 << 20, 32_000, 32_000, 256_000_000, 1 << 30)
     );
     // A 24 megapixel photo fits; the area or a side over the policy does not.
-    assert!(limits.allows(6000, 4000, 3));
-    assert!(!limits.allows(32_001, 10, 3));
-    assert!(!limits.allows(10, 32_001, 3));
+    assert!(allows(&limits, 6000, 4000, 3));
+    assert_eq!(
+        limits.refuses(32_001, 10, 3),
+        Some(Limit::Width { in_use: 32_000 })
+    );
+    assert_eq!(
+        limits.refuses(10, 32_001, 3),
+        Some(Limit::Height { in_use: 32_000 })
+    );
     let wide = Limits {
         memory: u64::MAX,
         ..limits
     };
-    assert!(wide.allows(16_000, 16_000, 3));
-    assert!(!wide.allows(16_001, 16_000, 3));
+    assert!(allows(&wide, 16_000, 16_000, 3));
+    assert_eq!(
+        wide.refuses(16_001, 16_000, 3),
+        Some(Limit::Area {
+            in_use: 256_000_000
+        })
+    );
     // The memory limit counts the source's depth and the working copies.
     let tight = Limits {
         memory: 100 * (3 + WORKING),
         ..limits
     };
-    assert!(tight.allows(10, 10, 3));
-    assert!(!tight.allows(10, 10, 4));
-    assert!(!tight.allows(11, 10, 3));
+    assert!(allows(&tight, 10, 10, 3));
+    assert_eq!(
+        tight.refuses(10, 10, 4),
+        Some(Limit::Memory {
+            in_use: 100 * (3 + WORKING),
+            needed: 100 * (4 + WORKING),
+        })
+    );
+    assert_eq!(
+        tight.refuses(11, 10, 3),
+        Some(Limit::Memory {
+            in_use: 100 * (3 + WORKING),
+            needed: 110 * (3 + WORKING),
+        })
+    );
 }
 
 #[test]
@@ -57,8 +131,14 @@ fn never_overflows_counting_memory() {
         area: u64::MAX,
         memory: u64::MAX,
     };
-    assert!(!unbounded.allows(u32::MAX, u32::MAX, 8));
-    assert!(unbounded.allows(1 << 16, 1 << 16, 8));
+    assert_eq!(
+        unbounded.refuses(u32::MAX, u32::MAX, 8),
+        Some(Limit::Memory {
+            in_use: u64::MAX,
+            needed: u64::MAX,
+        })
+    );
+    assert!(allows(&unbounded, 1 << 16, 1 << 16, 8));
 }
 
 #[test]
@@ -78,7 +158,14 @@ fn refuses_a_jpeg_its_decoder_reads_at_another_size() {
     };
     assert_eq!(
         decode(&jpeg, ImageType::Jpeg, &header),
-        Err(Error::TooLarge)
+        Err(Error::TooLarge(Refusal {
+            width: 2000,
+            height: 2000,
+            limit: Limit::Memory {
+                in_use: 16 * 16 * (4 + WORKING),
+                needed: 2000 * 2000 * (4 + WORKING),
+            },
+        }))
     );
 }
 
@@ -99,12 +186,26 @@ fn holds_each_format_to_its_depth_and_the_file_size() {
             memory: area * (depth + WORKING),
             ..Limits::default()
         };
-        assert_ne!(decode(&bytes, kind, &fits), Err(Error::TooLarge), "{name}");
+        assert!(
+            !matches!(decode(&bytes, kind, &fits), Err(Error::TooLarge(_))),
+            "{name}"
+        );
         let short = Limits {
             memory: fits.memory - 1,
             ..fits
         };
-        assert_eq!(decode(&bytes, kind, &short), Err(Error::TooLarge), "{name}");
+        assert_eq!(
+            decode(&bytes, kind, &short),
+            Err(Error::TooLarge(Refusal {
+                width: size.width,
+                height: size.height,
+                limit: Limit::Memory {
+                    in_use: short.memory,
+                    needed: area * (depth + WORKING),
+                },
+            })),
+            "{name}"
+        );
     }
     assert!(area > 0);
     let photo = corpus("small.jpg");
@@ -117,9 +218,16 @@ fn holds_each_format_to_its_depth_and_the_file_size() {
         bytes: photo.len() as u64 - 1,
         ..exact
     };
+    let size = crate::header::getimagesize(&photo).unwrap();
     assert_eq!(
         decode(&photo, ImageType::Jpeg, &under),
-        Err(Error::TooLarge)
+        Err(Error::TooLarge(Refusal {
+            width: size.width,
+            height: size.height,
+            limit: Limit::Bytes {
+                in_use: photo.len() as u64 - 1,
+            },
+        }))
     );
 }
 
@@ -140,13 +248,30 @@ fn holds_a_gif_frame_larger_than_its_screen_to_the_limits() {
         width: 20,
         ..Limits::default()
     };
-    assert_eq!(decode(&gif, ImageType::Gif, &narrow), Err(Error::TooLarge));
+    assert_eq!(
+        decode(&gif, ImageType::Gif, &narrow),
+        Err(Error::TooLarge(Refusal {
+            width: 40,
+            height: 1,
+            limit: Limit::Width { in_use: 20 },
+        }))
+    );
     // Its buffer is refused past the memory's pixels before it is allocated.
     let small = Limits {
         memory: 30 * (4 + WORKING),
         ..Limits::default()
     };
-    assert_eq!(decode(&gif, ImageType::Gif, &small), Err(Error::TooLarge));
+    assert_eq!(
+        decode(&gif, ImageType::Gif, &small),
+        Err(Error::TooLarge(Refusal {
+            width: 40,
+            height: 1,
+            limit: Limit::Memory {
+                in_use: 30 * (4 + WORKING),
+                needed: 40 * (4 + WORKING),
+            },
+        }))
+    );
     let mut twenty = Vec::new();
     let mut encoder = gif::Encoder::new(&mut twenty, 1, 1, &[0, 0, 0, 255, 255, 255]).unwrap();
     let frame = gif::Frame {
@@ -163,7 +288,14 @@ fn holds_a_gif_frame_larger_than_its_screen_to_the_limits() {
         area: 10,
         ..Limits::default()
     };
-    assert_eq!(decode(&twenty, ImageType::Gif, &few), Err(Error::TooLarge));
+    assert_eq!(
+        decode(&twenty, ImageType::Gif, &few),
+        Err(Error::TooLarge(Refusal {
+            width: 20,
+            height: 1,
+            limit: Limit::Area { in_use: 10 },
+        }))
+    );
 }
 
 /// The transparent index of a GIF's first frame.
@@ -229,7 +361,10 @@ fn refuses_what_the_limits_or_decoders_refuse() {
     for name in ["photo.jpg", "rgb.png", "still.gif", "lossy.webp"] {
         let bytes = corpus(name);
         let kind = crate::header::image_type(&bytes).unwrap();
-        assert_eq!(decode(&bytes, kind, &small), Err(Error::TooLarge), "{name}");
+        assert!(
+            matches!(decode(&bytes, kind, &small), Err(Error::TooLarge(_))),
+            "{name}"
+        );
         assert!(decode(&bytes, kind, &Limits::default()).is_ok(), "{name}");
         let cut = &bytes[..bytes.len() / 3];
         assert!(
@@ -238,9 +373,14 @@ fn refuses_what_the_limits_or_decoders_refuse() {
         );
     }
     let photo = corpus("photo.jpg");
+    let photo_size = crate::header::getimagesize(&photo).unwrap();
     assert_eq!(
         decode(&photo, ImageType::Jpeg, &Limits { bytes: 10, ..small }),
-        Err(Error::TooLarge)
+        Err(Error::TooLarge(Refusal {
+            width: photo_size.width,
+            height: photo_size.height,
+            limit: Limit::Bytes { in_use: 10 },
+        }))
     );
     assert_eq!(
         decode(&photo, ImageType::Avif, &Limits::default()),
@@ -250,13 +390,25 @@ fn refuses_what_the_limits_or_decoders_refuse() {
         decode(b"GIF89a", ImageType::Gif, &Limits::default()),
         Err(Error::Undecodable)
     );
+    let still = corpus("still.gif");
+    let still_size = crate::header::getimagesize(&still).unwrap();
     assert_eq!(
         decode(
-            &corpus("still.gif"),
+            &still,
             ImageType::Gif,
-            &Limits { memory: 0, ..small }
+            &Limits {
+                memory: 0,
+                ..Limits::default()
+            }
         ),
-        Err(Error::TooLarge)
+        Err(Error::TooLarge(Refusal {
+            width: still_size.width,
+            height: still_size.height,
+            limit: Limit::Memory {
+                in_use: 0,
+                needed: u64::from(still_size.width) * u64::from(still_size.height) * (4 + WORKING),
+            },
+        }))
     );
     assert_eq!(
         decode(b"\x89PNG\r\n\x1a\n", ImageType::Png, &Limits::default()),

@@ -363,6 +363,76 @@ async fn replies_past_what_the_checks_read() {
     );
 }
 
+/// A reply of type `note`, `reaction` or anything but lowercase ASCII
+/// letters, digits, `_` and `-` is refused with `-1` and writes nothing, as
+/// `wp_ajax_replyto_comment()` dies (`reply-type-*` cases).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_of_a_refused_type_is_refused() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    let mut write = writer.begin().await.unwrap();
+    let before = write.post_comment_ids(1).await.unwrap();
+    for kind in [
+        "note",
+        "reaction",
+        "Note",
+        "REACTION",
+        "a+b",
+        "n%C3%B6te",
+        "x%0A",
+        "+",
+        "",
+    ] {
+        let query = format!("comment_post_ID=1&comment_ID=1&content=x&comment_type={kind}");
+        let post = fields(&query);
+        let asked = asked("/hs-admin/admin-ajax", &[], &post);
+        let replied = super::super::comments::reply(&mut write, &asked, &admin).await;
+        assert!(
+            matches!(replied, Ok(Ajax::Text(text)) if text == "-1"),
+            "{kind}"
+        );
+    }
+    assert_eq!(write.post_comment_ids(1).await.unwrap(), before);
+    // A plain type is kept.
+    let post = fields("comment_post_ID=1&comment_ID=1&content=x&comment_type=my_type-2");
+    let asked = asked("/hs-admin/admin-ajax", &[], &post);
+    let replied = super::super::comments::reply(&mut write, &asked, &admin).await;
+    assert!(matches!(replied, Ok(Ajax::CommentRow(_))));
+}
+
+/// A parent on another post is reset to 0, one on the post is kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_on_another_post_is_reset() {
+    let _turn = turn().await;
+    let writer = writer().await;
+    let site = oracle_site().await;
+    let reads = LoginReads::new(&site, Handle::current(), 0);
+    let admin = admin(&site, &reads);
+    let mut write = writer.begin().await.unwrap();
+    let other = hyscribe_db::CommentFields {
+        post_id: 2,
+        date: "2026-11-01 00:00:00".into(),
+        date_gmt: "2026-11-01 00:00:00".into(),
+        approved: "1".into(),
+        comment_type: "comment".into(),
+        ..hyscribe_db::CommentFields::default()
+    };
+    let other = write.insert_comment(&other).await.unwrap();
+    for (parent, kept) in [(other, 0), (1, 1)] {
+        let query = format!("comment_post_ID=1&comment_ID={parent}&content=Reply{parent}");
+        let post = fields(&query);
+        let asked = asked("/hs-admin/admin-ajax", &[], &post);
+        let replied = super::super::comments::reply(&mut write, &asked, &admin).await;
+        assert!(matches!(replied, Ok(Ajax::CommentRow(_))), "{parent}");
+        let id = write.post_comment_ids(1).await.unwrap()[0];
+        let comment = write.comment(id).await.unwrap().unwrap();
+        assert_eq!(comment.parent, kept, "{parent}");
+    }
+}
+
 /// A reply that approves its held parent writes PHP's rows, each statement
 /// failing in turn first.
 #[tokio::test(flavor = "multi_thread")]

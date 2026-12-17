@@ -91,9 +91,6 @@ hyscribe_sdk::callbacks! {
         ParseRequest => parse_request,
         Front => front,
         LateFront => late_front,
-        Front99 => front_99,
-        Front100 => front_100,
-        Front101 => front_101,
         RewriteRound => rewrite_round,
         HeadZero => head_zero,
         HeadOne => head_one,
@@ -161,6 +158,9 @@ hyscribe_sdk::callbacks! {
         SendHeaders => send_headers,
         CorsHeaders => cors_headers,
         AjaxCookie => ajax_cookie,
+        Front99 => front_99,
+        Front100 => front_100,
+        Front101 => front_101,
     }
 }
 

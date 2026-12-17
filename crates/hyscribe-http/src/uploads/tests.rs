@@ -231,6 +231,7 @@ type Slot = std::thread::LocalKey<std::cell::RefCell<Option<Hook>>>;
 thread_local! {
     static BEFORE_MAKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static BEFORE_WRITING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_UNLINKING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     static AFTER_PLACING: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -255,6 +256,13 @@ pub(super) fn before_making(path: &Path) {
 #[cfg(unix)]
 pub(super) fn before_writing(path: &Path) {
     run(&BEFORE_WRITING, path);
+}
+
+/// Runs the hook a test set, if any, once a delete checked the names of a
+/// file in the folder `path` and before it opens that folder.
+#[cfg(unix)]
+pub(super) fn before_unlinking(path: &Path) {
+    run(&BEFORE_UNLINKING, path);
 }
 
 /// Runs the hook a test set, if any, once `place()` put its file in place,
@@ -933,6 +941,80 @@ fn files_stay_inside_the_folder() {
     assert!(!exists("2026/05/a.png") && exists("2026/05/b.png") && exists("c.png"));
     assert!(exists("2026/05") && link.symlink_metadata().is_ok());
     assert!(outside.path().join("d.png").exists());
+}
+
+/// A folder swapped for a link after the names were checked is not followed:
+/// nothing outside the uploads is deleted, and the moved folder keeps its file.
+#[cfg(unix)]
+#[test]
+fn no_file_is_deleted_through_a_link_put_in_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(dir.path().join("2026/05/a.png"), b"a").unwrap();
+    std::fs::write(outside.path().join("a.png"), b"o").unwrap();
+    let (base, away) = (dir.path().to_path_buf(), outside.path().to_path_buf());
+    let put = move |path: &Path| swap(path, &base.join("moved"), &away);
+    BEFORE_UNLINKING.set(Some(Box::new(put)));
+    let pair = (b"2026/05/a.png".to_vec(), b"2026/05".to_vec());
+    uploads.delete(&[pair]);
+    BEFORE_UNLINKING.set(None);
+    assert!(outside.path().join("a.png").exists());
+    assert!(dir.path().join("moved/a.png").exists());
+}
+
+/// A link to a folder inside the uploads is not followed to delete a file.
+/// A deliberate divergence from `wp_delete_file_from_directory()`, which
+/// resolves such a link and deletes the file.
+#[cfg(unix)]
+#[test]
+fn a_folder_link_inside_the_uploads_is_not_deleted_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2025")).unwrap();
+    std::fs::write(dir.path().join("2025/a.png"), b"a").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("2025"), dir.path().join("legacy")).unwrap();
+    let pair = (b"legacy/a.png".to_vec(), b"legacy".to_vec());
+    uploads.delete(&[pair]);
+    assert!(dir.path().join("2025/a.png").exists());
+    let pair = (b"2025/a.png".to_vec(), b"2025".to_vec());
+    uploads.delete(&[pair]);
+    assert!(!dir.path().join("2025/a.png").exists());
+}
+
+/// A name that is not UTF-8 is left alone, and so is its size.
+#[cfg(unix)]
+#[test]
+fn a_name_that_is_not_text_is_neither_sized_nor_deleted() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    let name = std::ffi::OsStr::from_bytes(b"\xff.png");
+    std::fs::write(dir.path().join(name), b"abc").unwrap();
+    assert_eq!(uploads.file_size(b"\xff.png"), Some(None));
+    uploads.delete(&[(b"\xff.png".to_vec(), b"".to_vec())]);
+    assert!(dir.path().join(name).exists());
+}
+
+/// A size is read only inside the uploads: a folder swapped for a link
+/// after the names were checked, or a link as the file, gives none.
+#[cfg(unix)]
+#[test]
+fn no_size_is_read_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2026/05")).unwrap();
+    std::fs::write(outside.path().join("a.png"), b"outside").unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("linked")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("a.png"),
+        dir.path().join("2026/05/a.png"),
+    )
+    .unwrap();
+    assert_eq!(uploads.file_size(b"linked/a.png"), Some(None));
+    assert_eq!(uploads.file_size(b"2026/05/a.png"), Some(None));
 }
 
 /// Without month folders an attachment's `dirname()` is `.`, the uploads

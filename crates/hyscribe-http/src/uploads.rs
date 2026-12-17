@@ -205,8 +205,11 @@ impl Uploads {
     }
 
     /// `wp_delete_file_from_directory()` of each file within its folder:
-    /// deleted when both resolve inside the uploads folder, the file
-    /// below the folder.
+    /// deleted when the file lies below the folder, which lies below the
+    /// uploads folder. On Unix both are opened one folder at a time without
+    /// following a link and the file is unlinked from its open parent, so a
+    /// link put in a folder's place later is never followed; a link inside
+    /// the uploads on the way is refused, where PHP resolves it.
     pub(crate) fn delete(&self, files: &[(Vec<u8>, Vec<u8>)]) {
         self.store.delete(files);
     }
@@ -487,8 +490,18 @@ impl Folder {
         }
     }
 
+    /// The size of the file `name` in the folder, `None` unless it opens
+    /// there as a file or folder and not as a link, or a FIFO waited on.
+    pub(crate) fn size(&self, name: &str) -> Option<u64> {
+        let flags = NOT_WAITING.union(rustix::fs::OFlags::NOFOLLOW);
+        let file = rustix::fs::openat(&self.0, name, flags, rustix::fs::Mode::empty()).ok()?;
+        rustix::fs::fstat(file)
+            .ok()
+            .map(|stat| stat.st_size.unsigned_abs())
+    }
+
     /// Deletes the file `name`.
-    fn delete(&self, name: &str) {
+    pub(crate) fn delete(&self, name: &str) {
         let _ = rustix::fs::unlinkat(&self.0, name, rustix::fs::AtFlags::empty());
     }
 
@@ -630,6 +643,23 @@ fn walk(anchor: &Path, parts: &[&OsStr]) -> rustix::io::Result<(Folder, PathBuf)
     start.and_then(walk).map(|(dir, path)| (Folder(dir), path))
 }
 
+/// `anchor/parts...` open, each folder of `parts` opened from the one above
+/// it without following a link and never made. The anchor itself is followed,
+/// as `walk()` does.
+#[cfg(unix)]
+pub(crate) fn open_below(anchor: &Path, parts: &[&OsStr]) -> rustix::io::Result<Folder> {
+    let start = rustix::fs::open(anchor, FOLDER, rustix::fs::Mode::empty())?;
+    let open = |dir: std::os::fd::OwnedFd, part: &&OsStr| open_part(&dir, part);
+    parts.iter().try_fold(start, open).map(Folder)
+}
+
+/// The folder `part` of the open folder `dir`, only if it is a folder and
+/// not a link.
+#[cfg(unix)]
+fn open_part(dir: &std::os::fd::OwnedFd, part: &OsStr) -> rustix::io::Result<std::os::fd::OwnedFd> {
+    rustix::fs::openat(dir, part, NOT_A_LINK, rustix::fs::Mode::empty())
+}
+
 /// Flags that open a folder, and nothing else.
 #[cfg(unix)]
 const FOLDER: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
@@ -657,7 +687,7 @@ fn step(
     (dir, path): (std::os::fd::OwnedFd, PathBuf),
     part: &&OsStr,
 ) -> rustix::io::Result<(std::os::fd::OwnedFd, PathBuf)> {
-    use rustix::fs::{Mode, fchmod, fstat, mkdirat, openat};
+    use rustix::fs::{Mode, fchmod, fstat, mkdirat};
     let path = path.join(part);
     #[cfg(test)]
     tests::before_making(&path);
@@ -665,7 +695,7 @@ fn step(
         let mode = Mode::from_raw_mode(stat.st_mode);
         mkdirat(&dir, *part, mode).map(|()| mode)
     });
-    let next = openat(&dir, *part, NOT_A_LINK, Mode::empty())?;
+    let next = open_part(&dir, part)?;
     match made {
         Ok(mode) => fchmod(&next, mode).map(|()| (next, path)),
         Err(_) => Ok((next, path)),

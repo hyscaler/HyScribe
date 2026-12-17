@@ -526,6 +526,16 @@ fn ireplace(text: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
 /// `wp_filter_oembed_result()`: an untrusted provider's HTML cut to a
 /// blockquote and an iframe, sandboxed and tied to a secret.
 fn filter_oembed_result(site: &dyn Site, html: Vec<u8>, url: &[u8]) -> Option<Vec<u8>> {
+    filter_with(site, html, url, hyscribe_auth::generate_password)
+}
+
+/// `filter_oembed_result()` with the secret's draw given.
+fn filter_with(
+    site: &dyn Site,
+    html: Vec<u8>,
+    url: &[u8],
+    draw: impl FnOnce(usize, bool) -> std::io::Result<String>,
+) -> Option<Vec<u8>> {
     if get_provider(site, url).is_some() {
         return Some(html);
     }
@@ -551,7 +561,7 @@ fn filter_oembed_result(site: &dyn Site, html: Vec<u8>, url: &[u8]) -> Option<Ve
     ]
     .concat();
     if let Some((whole, q, src)) = source(&html) {
-        let secret = secret()?;
+        let secret = draw(10, false).ok()?;
         let url = esc_url(&[&src[..], b"#?secret=", secret.as_bytes()].concat());
         let q = char::from(q);
         let with = format!(
@@ -600,18 +610,6 @@ fn source(html: &[u8]) -> Option<(Vec<u8>, u8, Vec<u8>)> {
             )
         })
     })
-}
-
-/// `wp_generate_password( 10, false )`: ten letters and digits, each drawn
-/// from the system's secure random source without bias, as the secret is
-/// what ties an untrusted embed's iframe to its page. `None` when the
-/// source fails, so the embed is dropped.
-fn secret() -> Option<String> {
-    secret_with(hyscribe_auth::generate_password)
-}
-
-fn secret_with(draw: impl FnOnce(usize, bool) -> std::io::Result<String>) -> Option<String> {
-    draw(10, false).ok()
 }
 
 #[cfg(test)]

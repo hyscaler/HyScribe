@@ -1971,7 +1971,7 @@ fn front(_: Vec<Value>) -> Answer {
 /// `ext_ctx=types`: the conditional tags and links of the shop's types,
 /// as the plugin prints them.
 fn types() -> Result<String, SdkError> {
-    let tags: [(&str, &[&str]); 16] = [
+    let tags: [(&str, &[&str]); 19] = [
         ("is_singular", &[]),
         ("is_singular", &["ext_product"]),
         ("is_singular", &["post"]),
@@ -1987,6 +1987,9 @@ fn types() -> Result<String, SdkError> {
         ("is_tax", &[]),
         ("is_tax", &["ext_product_cat"]),
         ("is_tax", &["ext_product_tag"]),
+        ("is_tax", &["post_format"]),
+        ("is_tax", &["post_format", "post-format-aside"]),
+        ("is_tax", &["category"]),
         ("is_category", &[]),
     ];
     let mut lines = Vec::new();

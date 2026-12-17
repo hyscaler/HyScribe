@@ -840,15 +840,15 @@ fn slug_ok(slug: &str) -> bool {
     while let Some(c) = chars.next() {
         match c {
             '%' => {
-                let mut length = 0;
+                let mut named = false;
                 loop {
                     match chars.next() {
                         Some('%') => break,
-                        Some(t) if tag_char(t) => length += 1,
+                        Some(t) if tag_char(t) => named = true,
                         _ => return false,
                     }
                 }
-                if length == 0 {
+                if !named {
                     return false;
                 }
                 after_slash = false;

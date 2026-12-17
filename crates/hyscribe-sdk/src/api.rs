@@ -1560,7 +1560,7 @@ pub mod widgets {
 }
 
 /// The main query as `pre_get_posts` and the clause filters see it (SDK
-/// 0.8, ADR 0032): `WP_Query`'s methods on it, and typed clauses in place
+/// 0.8, ADR 0033): `WP_Query`'s methods on it, and typed clauses in place
 /// of `posts_join`'s, `posts_where`'s and `posts_orderby`'s SQL text.
 pub mod main_query {
     use alloc::string::String;

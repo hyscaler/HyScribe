@@ -2340,7 +2340,7 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 
 // The catalogue's changes to the main query, as WooCommerce's WC_Query makes
 // them, over reference/main-query/content.sql: `ext_catalog` names the state.
-// The extension makes the same changes through typed calls (ADR 0032).
+// The extension makes the same changes through typed calls (ADR 0033).
 function hyscribe_test_catalog( $query ) {
 	// A state `sticky-<name>` is `<name>` with a sticky post; see main-query/golden.sh.
 	$state = (string) get_option( 'ext_catalog' );

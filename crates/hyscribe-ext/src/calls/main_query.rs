@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `main-query` (SDK 0.8, ADR 0032): `WP_Query`'s methods on the main query
+//! `main-query` (SDK 0.8, ADR 0033): `WP_Query`'s methods on the main query
 //! while `pre_get_posts` and the clause filters run. A join names a table
 //! the `[database]` grant covers and the columns it reads, which must be
 //! the table's; its derived table is checked as `$wpdb` statements are.

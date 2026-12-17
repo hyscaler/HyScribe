@@ -120,7 +120,7 @@ public class GuestExportsImpl : IGuestExports
 kind = "plugin"
 id = "hyscribe-hello-csharp"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 replaces = "hyscribe-hello-csharp/hyscribe-hello-csharp.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -332,7 +332,7 @@ The helper has no `insert` or `update` with format arrays as the Rust `Db` has (
 
 ## 9. Scripts and styles
 
-The example has no stylesheet. `IAssetsImports.Register`, `Enqueue` and `AddInline` take the same arguments as in the [Rust guide's section 9](../rust/plugins.md#9-scripts-and-styles), with `IAssetsImports.Asset` as the record; the same limit on a plugin's `public/` files applies. They were not exercised from C#.
+The example has no stylesheet. `IAssetsImports.Register`, `Enqueue` and `AddInline` take the same arguments as in the [Rust guide's section 9](../rust/plugins.md#9-scripts-and-styles), with `IAssetsImports.Asset` as the record. They were not exercised from C#.
 
 ## 10. Testing
 
@@ -365,7 +365,7 @@ The stub's WIT files are the WASI packages the .NET component imports, as `wasm-
 package hyscribe:wasi-stub;
 
 world wasi-stub {
-    import hyscribe:sdk/clock@0.8.0;
+    import hyscribe:sdk/clock@0.9.0;
     export wasi:clocks/monotonic-clock@0.2.6;
     export wasi:clocks/wall-clock@0.2.6;
     export wasi:random/random@0.2.6;
@@ -406,17 +406,17 @@ $ unzip -l out/hyscribe-hello-csharp-0.1.0.hyx
   1640579  extension.wasm
     34780  LICENSE
 $ wasm-tools component wit extension.wasm | grep -E '^  (import|export)'
-  import hyscribe:sdk/types@0.8.0;
-  import hyscribe:sdk/hooks@0.8.0;
-  import hyscribe:sdk/options@0.8.0;
-  import hyscribe:sdk/rest@0.8.0;
-  import hyscribe:sdk/shortcodes@0.8.0;
-  import hyscribe:sdk/auth@0.8.0;
-  import hyscribe:sdk/admin@0.8.0;
-  import hyscribe:sdk/clock@0.8.0;
-  import hyscribe:sdk/context@0.8.0;
-  import hyscribe:sdk/db@0.8.0;
-  export hyscribe:sdk/guest@0.8.0;
+  import hyscribe:sdk/types@0.9.0;
+  import hyscribe:sdk/hooks@0.9.0;
+  import hyscribe:sdk/options@0.9.0;
+  import hyscribe:sdk/rest@0.9.0;
+  import hyscribe:sdk/shortcodes@0.9.0;
+  import hyscribe:sdk/auth@0.9.0;
+  import hyscribe:sdk/admin@0.9.0;
+  import hyscribe:sdk/clock@0.9.0;
+  import hyscribe:sdk/context@0.9.0;
+  import hyscribe:sdk/db@0.9.0;
+  export hyscribe:sdk/guest@0.9.0;
 ```
 
 The component imports only the SDK interfaces the code calls: the trimmer drops the bindings of the rest.
@@ -1098,7 +1098,7 @@ package hyscribe:wasi-stub;
 /// does not link: the time is the request's, the monotonic clock only counts
 /// up, and the bytes are a seeded generator's, not a secure source.
 world wasi-stub {
-    import hyscribe:sdk/clock@0.8.0;
+    import hyscribe:sdk/clock@0.9.0;
     export wasi:clocks/monotonic-clock@0.2.6;
     export wasi:clocks/wall-clock@0.2.6;
     export wasi:random/random@0.2.6;
@@ -1230,7 +1230,7 @@ export!(Stub);
 kind = "theme"
 id = "hyscribe-hello-csharp-classic"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

@@ -84,7 +84,9 @@ fn the_sql_server_is_graded_as_php_s() {
 /// HTTPS as `get_test_https_status()` words the addresses it finds.
 #[test]
 fn https_is_graded_by_the_addresses() {
-    let good = https_status(&Role("pssl:administrator"));
+    let (http, https) = ("http://127.0.0.1:8081", "https://wp.test");
+    let settings = "http://127.0.0.1:8081/hs-admin/options-general";
+    let good = https_status(https, https, settings);
     assert_eq!((level(&good), good.badge), ("good", "Security"));
     assert_eq!(
         good.label,
@@ -99,22 +101,23 @@ fn https_is_graded_by_the_addresses() {
         "<p><a href=\"https://developer.wordpress.org/advanced-administration/security/https/\" target=\"_blank\">Learn more about why you should use HTTPS<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a></p>"
     );
     let both = "<p>Your <a href=\"http://127.0.0.1:8081/hs-admin/options-general#siteurl\">HyScribe Address</a> and <a href=\"http://127.0.0.1:8081/hs-admin/options-general#home\">Site Address</a> are not set up to use HTTPS.</p><p>HyScribe serves plain HTTP.";
-    // Neither address is https, or only the Site Address (`home`).
-    for role in ["administrator", "h9home:administrator"] {
-        let none = https_status(&Role(role));
+    // Neither address is https, or only the Site Address (`home`) is.
+    for home in [http, https] {
+        let none = https_status(home, http, settings);
         assert_eq!(
             (level(&none), none.badge),
             ("recommended", "Security"),
-            "{role}"
+            "{home}"
         );
         assert_eq!(none.label, "Your website does not use HTTPS");
-        assert!(none.description.starts_with(both), "{role}");
+        assert!(none.description.starts_with(both), "{home}");
         assert!(
             none.actions
                 .contains("Learn more about why you should use HTTPS")
         );
     }
-    let site = https_status(&Role("h9ssl:administrator"));
+    // Only the HyScribe Address (`siteurl`) is https.
+    let site = https_status(http, https, settings);
     assert_eq!(level(&site), "recommended");
     assert!(site.description.starts_with("<p>Your <a href=\"http://127.0.0.1:8081/hs-admin/options-general#home\">Site Address</a> is not set up to use HTTPS.</p><p>HyScribe serves plain HTTP. Put a reverse proxy that terminates HTTPS in front of it, set <code>BEHIND_PROXY</code> in <code>.env</code>, then change the addresses.</p>"));
 }
@@ -288,5 +291,40 @@ fn the_checks_run_on_the_site() {
             ("available_updates_disk_space", "critical"),
             ("hyscribe_service", "recommended"),
         ]
+    );
+}
+
+/// `WP_Site_Health::wp_cron_scheduled_check()`'s counts of the same checks.
+/// A tidy machine is all good; a harsh one fails the server and the disk
+/// outright, and the addresses, the `.env` and the service only softly.
+#[test]
+fn the_cron_counts_are_the_checks_counted() {
+    let tidy = Environment {
+        env_file: EnvFile::Mode(0o600),
+        disk_free: Some(1 << 30),
+        service_pid: Some(1),
+        pid: 1,
+    };
+    assert_eq!(
+        cron_counts(tidy, "11.8.9-MariaDB", "https://wp.test", "https://wp.test"),
+        object(vec![
+            ("good", Value::Int(6)),
+            ("recommended", Value::Int(0)),
+            ("critical", Value::Int(0)),
+        ])
+    );
+    let harsh = Environment {
+        env_file: EnvFile::Mode(0o777),
+        disk_free: None,
+        service_pid: None,
+        pid: 1,
+    };
+    assert_eq!(
+        cron_counts(harsh, "5.1.73", "http://wp.test", "http://wp.test"),
+        object(vec![
+            ("good", Value::Int(1)),
+            ("recommended", Value::Int(3)),
+            ("critical", Value::Int(2)),
+        ])
     );
 }

@@ -899,8 +899,8 @@ async fn the_block_editor_opens_and_saves_on_a_site_with_no_theme_here() {
 }
 
 /// A site's own theme is missing when it is neither built in nor an
-/// installed theme package; the editors then name the theme the site is
-/// served with.
+/// installed, approved and enabled theme package; the editors then name
+/// the theme the site is served with.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theme_is_missing_unless_built_in_or_installed() {
     use sqlx::Connection as _;
@@ -928,6 +928,9 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
     std::fs::write(folder.join(hyscribe_ext::manifest::FILE), manifest).unwrap();
     let component = crate::extensions::tests::guest::theme();
     std::fs::write(folder.join(hyscribe_ext::hyx::COMPONENT), component).unwrap();
+    let found = hyscribe_ext::installed::theme(&themes, "hyscribe-theme", "hyscribe-theme")
+        .expect("installed");
+    hyscribe_ext::installed::approve(&found).unwrap();
     let plain = Site::load(hyscribe_db::Db::connect(&db).await.unwrap(), None, None)
         .await
         .unwrap();
@@ -936,7 +939,8 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
         .await
         .unwrap()
         .with_extensions(&plugins, &themes);
-    let update = "UPDATE wp_options SET option_value = ? WHERE option_name = 'stylesheet'";
+    let update =
+        "UPDATE wp_options SET option_value = ? WHERE option_name IN ('stylesheet', 'template')";
     // The built-in theme is its own; a folder's installed theme and any
     // other, without or with the folder, are not.
     for (stylesheet, missing, missing_with) in [
@@ -963,4 +967,48 @@ async fn a_theme_is_missing_unless_built_in_or_installed() {
         };
         assert_eq!(with.editor_stylesheet(), served, "{stylesheet}");
     }
+    // A theme the registry revoked is missing too, and one whose origin
+    // does not read, as the loader refuses both.
+    let revoked = hyscribe_ext::origin::Origin {
+        signer: None,
+        sha256: "0".repeat(64),
+        revoked: Some((1, "CVE-1".into())),
+    };
+    hyscribe_ext::origin::write(&folder, &revoked).unwrap();
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::write(folder.join(hyscribe_ext::origin::FILE), "nonsense").unwrap();
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::remove_file(folder.join(hyscribe_ext::origin::FILE)).unwrap();
+    assert!(!with.reloaded().await.unwrap().theme_fallback());
+    // A child is missing with its parent: one not installed, or revoked.
+    let parent = themes.join("parent");
+    let template = "UPDATE wp_options SET option_value = 'parent' WHERE option_name = 'template'";
+    sqlx::query(template).execute(&mut conn).await.unwrap();
+    hyscribe_db::cache::flush(&db);
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::create_dir_all(&parent).unwrap();
+    let named = manifest.replace("hyscribe-theme", "parent");
+    std::fs::write(parent.join(hyscribe_ext::manifest::FILE), named).unwrap();
+    assert!(!with.reloaded().await.unwrap().theme_fallback());
+    hyscribe_ext::origin::write(&parent, &revoked).unwrap();
+    assert!(with.reloaded().await.unwrap().theme_fallback());
+    std::fs::remove_file(parent.join(hyscribe_ext::origin::FILE)).unwrap();
+    // A theme its fault record disables is missing too: the runtime
+    // serves the site with the default theme until it is activated again.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut record = hyscribe_ext::faults::Record::default();
+    for _ in 0..3 {
+        record.count(hyscribe_ext::faults::Counted {
+            at: now,
+            kind: hyscribe_ext::faults::Kind::Trap,
+            hook: "render".into(),
+        });
+    }
+    hyscribe_ext::faults::write(&folder, &record).unwrap();
+    let with = with.reloaded().await.unwrap();
+    assert!(with.theme_fallback());
+    assert_eq!(with.editor_stylesheet(), with.theme.slug());
 }

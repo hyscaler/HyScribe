@@ -386,6 +386,14 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
     let waiting = current
         .and_then(|at| themes.get(at))
         .map_or(String::new(), |theme| waiting(site, theme));
+    // An installed theme not yet approved says what activating it allows,
+    // to a user who may activate it.
+    let pending: String = themes
+        .iter()
+        .filter(|theme| site.can("switch_themes") && theme.slug.as_bytes() != stylesheet)
+        .filter_map(|theme| Some((theme, theme.package.filter(|package| !package.approved)?)))
+        .map(|(theme, package)| crate::plugins::theme_pending(&theme.name, package))
+        .collect();
     if let Some(at) = current {
         let first = themes.remove(at);
         themes.insert(0, first);
@@ -447,7 +455,7 @@ pub fn themes(site: &dyn PostsSite, request: &Request, asked: Notice) -> Answer 
             ("count", shown.len().to_string()),
             (
                 "notice",
-                themes_notice(site, asked, active && parent) + &waiting,
+                themes_notice(site, asked, active && parent) + &waiting + &pending,
             ),
             (
                 "theme",

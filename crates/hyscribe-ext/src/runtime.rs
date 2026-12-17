@@ -39,6 +39,20 @@ pub struct Active<'a> {
     pub stylesheet: &'a str,
     /// `template`: its parent, or itself.
     pub template: &'a str,
+    /// Whether it is built in, so that not being installed is no fault.
+    pub built_in: bool,
+}
+
+/// Looks an active extension up: none when it is not installed, a fault when
+/// what it needs beside it is refused.
+type Find<'a> = dyn Fn() -> Result<Option<Installed>, Fault> + 'a;
+
+/// What is said of a theme the default one stands in for.
+struct Missing {
+    /// When it is not installed, unless it is built in.
+    gone: Option<&'static str>,
+    /// When it is not approved.
+    unapproved: &'static str,
 }
 
 /// How long an extension whose `init` stalled is left out before `init`
@@ -130,8 +144,8 @@ pub struct Upgrade {
     pub previous: String,
 }
 
-/// Whether `extension`, whose `init` read options, stands as loaded on
-/// `site`: disabled since, or each option it read as it was.
+/// Whether `extension` stands as loaded on `site`: disabled, so left as it
+/// is, or, where its `init` read options, changed in none of them.
 fn fresh(extension: &Extension, site: &Arc<dyn Site>) -> bool {
     let read = |(name, value): &(String, Option<hyscribe_phpser::Value>)| {
         site.get_option(name).as_ref() == Ok(value)
@@ -154,6 +168,15 @@ impl CronHooks {
 /// Why an active theme installed without its approval is served with the
 /// default theme in its place.
 const UNAPPROVED: &str = "not approved: the site is served with Twenty Twenty-Five until the theme is activated on hs-admin's Themes screen";
+
+/// Why an active theme that is not installed, its folder gone or its
+/// parent with it, is served with the default theme in its place.
+const GONE: &str = "not installed: the site is served with Twenty Twenty-Five";
+
+/// Why an active theme whose fault record disables it (ADR 0022) is served
+/// with the default theme in its place: activating it on hs-admin's Themes
+/// screen forgets its faults and approves it again, which enables it.
+const DISABLED: &str = "disabled after three faults within ten minutes: the site is served with Twenty Twenty-Five until the theme is activated on hs-admin's Themes screen, which enables it again";
 
 /// A report of what loading the extension `id` met.
 fn loading(id: &str, fault: Fault) -> Report {
@@ -218,21 +241,24 @@ impl Runtime {
     /// The extension `key` names (a plugin file, or a theme's stylesheet
     /// and template with a `:`), reported as `id`, whose files stand at
     /// `now` and which `find` finds, as approved, loaded anew when its
-    /// files changed, or an option its `init` read on `site` did, which
-    /// are all a request reads while they do not; the second value is a
-    /// fault met anew, `unapproved` among them for one installed but not
-    /// approved when it is given. A stalled `init` alone runs again, the compiled
-    /// package kept, after a wait that doubles: no load for a busy machine.
+    /// files changed, or an option its `init` read on `site` did, which are
+    /// all a request reads while they do not. The second value is a fault
+    /// met anew. `served` is given for a theme, which the default one stands
+    /// in for: what to say of one not installed and of one not approved; a
+    /// theme disabled after its faults (ADR 0022) leaves the set too. A stalled `init` alone runs again, the compiled package kept,
+    /// after a wait that doubles: no load for a busy machine.
     fn active(
         &self,
         cache: &mut Cache,
         (key, id): (&str, &str),
         (now, site): (Option<Version>, &Arc<dyn Site>),
-        (find, unapproved): (&dyn Fn() -> Option<Installed>, Option<&str>),
+        (find, served): (&Find<'_>, Option<Missing>),
     ) -> (Option<Arc<Extension>>, Option<Report>) {
         let cached = cache.loaded.get(key);
         match cached.filter(|(seen, _)| now.as_ref() == Some(seen)) {
-            Some((_, Kept::Loaded(Some(Ok(loaded)), Some(_)))) if !fresh(loaded, site) => {}
+            // A theme disabled since, or an option its `init` read changed.
+            Some((_, Kept::Loaded(Some(Ok(loaded)), _)))
+                if served.is_some() && loaded.disabled() || !fresh(loaded, site) => {}
             Some((_, Kept::Loaded(loaded, _))) => {
                 return (loaded.clone().and_then(Result::ok), None);
             }
@@ -245,6 +271,13 @@ impl Runtime {
             Some((seen, Kept::Stalled { prepared, wait, .. })) if now.as_ref() == Some(&seen) => {
                 (Some(Ok(prepared)), LONGEST.min(wait * 2))
             }
+            // Disabled after its faults: out of the set, its reason
+            // reported once, the site served without it (ADR 0022).
+            Some((seen, Kept::Loaded(Some(Ok(loaded)), _)))
+                if served.is_some() && loaded.disabled() && now.as_ref() == Some(&seen) =>
+            {
+                (Some(Err(Fault::Disabled)), WAIT)
+            }
             // An option its `init` read changed: its record goes on.
             Some((seen, Kept::Loaded(Some(Ok(loaded)), Some(mut prepared))))
                 if now.as_ref() == Some(&seen) =>
@@ -253,13 +286,22 @@ impl Runtime {
                 (Some(Ok(prepared)), WAIT)
             }
             _ => {
-                let prepared = find().and_then(|found| match installed::approval(&found) {
-                    Some(approved) => Some(
-                        self.prepare(&found, approved)
-                            .map(|(prepared, _)| Box::new(prepared)),
-                    ),
-                    None => unapproved.map(|why| Err(Fault::Refused(why.into()))),
-                });
+                let prepared = match find() {
+                    Err(fault) => Some(Err(fault)),
+                    Ok(None) => served
+                        .as_ref()
+                        .and_then(|why| why.gone)
+                        .map(|why| Err(Fault::Refused(why.into()))),
+                    Ok(Some(found)) => match installed::approval(&found) {
+                        Some(approved) => Some(
+                            self.prepare(&found, approved)
+                                .map(|(prepared, _)| Box::new(prepared)),
+                        ),
+                        None => served
+                            .as_ref()
+                            .map(|why| Err(Fault::Refused(why.unapproved.into()))),
+                    },
+                };
                 (prepared, WAIT)
             }
         };
@@ -315,7 +357,7 @@ impl Runtime {
         let now = id
             .as_ref()
             .map_or(unclaimed, |id| version(&self.plugins.join(id)));
-        let find = || installed::find(&self.plugins, file);
+        let find = || Ok(installed::find(&self.plugins, file));
         let named = (file, id.as_deref().unwrap_or(file));
         self.active(cache, named, (Some(now), site), (&find, None))
     }
@@ -335,14 +377,34 @@ impl Runtime {
             now.extend(parent.into_iter().flatten());
             now
         });
-        let find = || installed::theme(&self.themes, stylesheet, template);
+        let find = || {
+            let revoked = installed::parent_revoked(&self.themes, stylesheet, template);
+            revoked.map_or_else(
+                || Ok(installed::theme(&self.themes, stylesheet, template)),
+                |why| {
+                    Err(Fault::Revoked(format!(
+                        "its parent theme {template}: {why}"
+                    )))
+                },
+            )
+        };
         let key = format!("{stylesheet}:{template}");
-        self.active(
-            cache,
-            (&key, stylesheet),
-            (now, site),
-            (&find, Some(UNAPPROVED)),
-        )
+        // Only a theme with a name can be said to be gone or unapproved;
+        // an unnamable stylesheet is answered without a word, as before.
+        let served = now.is_some().then_some(Missing {
+            gone: (!theme.built_in).then_some(GONE),
+            unapproved: UNAPPROVED,
+        });
+        let (theme, report) = self.active(cache, (&key, stylesheet), (now, site), (&find, served));
+        // A theme its fault record disables is named with why, and with
+        // how it is enabled again.
+        let report = match report {
+            Some(report) if matches!(report.fault, Fault::Disabled) => {
+                Some(loading(stylesheet, Fault::Refused(DISABLED.into())))
+            }
+            report => report,
+        };
+        (theme, report)
     }
 
     /// The extensions active in a request, the plugin files `files` names

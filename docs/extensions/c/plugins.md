@@ -161,7 +161,7 @@ Its source is in [Appendix A](#appendix-a-the-full-source-of-hyscribe-hello-c). 
 kind = "plugin"
 id = "hyscribe-hello-c"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 replaces = "hyscribe-hello-c/hyscribe-hello-c.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -473,7 +473,7 @@ sha256sum "$hyx" >&2
 - `-Os` and `--strip-all` keep the component small. `-Wall -Wextra` is on: the build has no warnings, and the helpers are `static inline` so the ones a plugin does not use cost nothing
 - `mktemp -d` follows `TMPDIR`; set it to a folder in memory (`/dev/shm` on Linux) to keep intermediate files off the disk
 - The zip rules are the Rust guide's: stored or deflate entries, no folder entries, no extra attributes, at most 64 MiB for one entry
-- The plugin has no `public/` folder. The Rust guide notes that the host serves a theme's `public/` files but not a plugin's (as of v0.2.6), which was not retested here, so the example uses no stylesheet file
+- The plugin has no `public/` folder, so the example uses no stylesheet file
 
 ```
 $ ./build.sh out
@@ -1477,7 +1477,7 @@ It uses the same `src/hs.h` as Appendix A, unchanged.
 kind = "theme"
 id = "hyscribe-hello-classic-c"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 ```
@@ -1651,7 +1651,7 @@ sha256sum "$hyx" >&2
 kind = "plugin"
 id = "hyscribe-hello-cpp"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 replaces = "hyscribe-hello-cpp/hyscribe-hello-cpp.php"
 replaces_versions = ">=0.1"
 compatibility = "full"

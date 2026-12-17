@@ -458,7 +458,7 @@ PHP 8.2.6 was used because the WASI patches exist for it. PHP 8.6, the first rel
 - **Secure randomness.** The SDK has no random source, so `random_get` is a PRNG seeded from the clock, and the seed is in the snapshot. `random_bytes()`, `random_int()`, `uniqid()` and `password_hash()` salts are NOT secure in this build. Use `wp_create_nonce()` for tokens
 - **The time at load.** `time()` answers the request's time in callbacks, but 0 at build time
 - **Files and the network.** Paths, sockets and `fopen('http://...')` fail; outbound HTTP is the SDK's `http::send`, not in the prelude yet
-- **Scripts, styles and `public/` files** are not in the prelude. A plugin's `public/` files are not served by the host yet either, see the Rust guide's section 9
+- **Scripts, styles and `public/` files** are not in the prelude
 - **PHP 8.2 support ends** on 31 December 2026. A production runtime needs a current PHP with its WASI patches
 
 ## 17. Debugging and limits

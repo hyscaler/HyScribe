@@ -1,6 +1,6 @@
 # Writing a HyScribe theme in Rust
 
-This guide takes you from an empty folder to a theme running on a HyScribe site. It builds two small themes that you can read in full in the appendices: `hyscribe-hello-classic`, a classic theme whose templates are written in Rust, and `hyscribe-hello-block`, a block theme made of files. A child of the classic one, `hyscribe-hello-classic-child`, shows how a child theme works. Every command and every output below comes from a real run of these themes over the default install fixture, on HyScribe 0.2.5 (SDK 0.8).
+This guide takes you from an empty folder to a theme running on a HyScribe site. It builds two small themes that you can read in full in the appendices: `hyscribe-hello-classic`, a classic theme whose templates are written in Rust, and `hyscribe-hello-block`, a block theme made of files. A child of the classic one, `hyscribe-hello-classic-child`, shows how a child theme works. Every command and every output below comes from a real run of these themes over the default install fixture, on HyScribe 0.2.5 (SDK 0.9).
 
 You should know how a WordPress theme is laid out and have read a little Rust. For the extension model, the manifest and the whole SDK, see [EXTENSIONS.md](../../EXTENSIONS.md). The index of extension guides, by language, is [docs/extensions/README.md](../README.md). To write a plugin instead, see the [plugin guide](plugins.md).
 
@@ -9,7 +9,7 @@ You should know how a WordPress theme is laid out and have read a little Rust. F
 Read this first, because a theme is the part of HyScribe that is furthest from "install and activate".
 
 - A classic theme is a package (`.hyx`) holding a WebAssembly component and its `public/` files. It is unpacked into `hyscribe/themes/<slug>/` and activated, and it renders the front end.
-- There is no theme install command yet. `hyscribe plugin install` refuses a theme package with `error: a theme package: themes cannot be installed yet` (HyScribe 0.2.5 said `error: not a plugin package`). You unpack the package yourself, see [Installing, activating and switching](#installing-activating-and-switching).
+- `hyscribe theme install <file>` unpacks a theme package into `hyscribe/themes/<id>/` and keeps it under `hyscribe/packages/themes/`. Its signature `<file>.minisig` must verify against the registry's key list or a key in `EXTENSION_TRUSTED_KEYS`, the same rule a plugin's install follows; without one it installs only with `--unsigned`. Installing never activates, see [Installing, activating and switching](#installing-activating-and-switching).
 - A block theme is only files, but HyScribe serves a block theme only when it is built into the binary: the four default themes are. A block theme of your own can run today only in a HyScribe you build from source, see [A block theme, step by step](#a-block-theme-step-by-step).
 - The host serves the calls a classic theme needs for pages: the loop, the conditional tags, template tags, menus, widget areas, theme supports, styles and scripts. It does not yet serve theme mods (`get_theme_mod()` and its two siblings), image sizes, block styles and patterns registered from Rust, or the Customizer. [Limits and what is not served](#limits-and-what-is-not-served) lists them.
 
@@ -98,7 +98,7 @@ The manifest of the classic theme is short:
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -110,9 +110,10 @@ actions = ["after_setup_theme", "widgets_init", "wp_enqueue_scripts", "wp_head"]
 ```
 
 - `kind = "theme"` and `id`, the stylesheet slug, which is also the folder name and the value of the `stylesheet` option. A theme has no `replaces`
-- `sdk` is 0.3 or later for a theme; this guide uses 0.8. The component's imports must be of that SDK version
+- `sdk` is 0.3 or later for a theme; this guide uses 0.9. The component's imports must be of that SDK version
 - `[capabilities] options` lists the options the theme may read and write. A theme's own theme mods need no grant, but any other option does
 - `[hooks]` lists every action and filter the theme adds. A hook that is not listed is refused when the component loads: the log says `Refused("SdkError::Denied(\"wp_head is not in the manifest\")")` and the site falls back to the default theme
+- A theme owns no table: `[database] own` is refused for a theme, as it has no activate, upgrade or uninstall to make or drop one. It may name tables under `read` and `write`
 - The manifest is read strictly: a key it does not know refuses the package. Other tables (`[meta]`, `[rest]`, `[http]`, `[database]`, `[limits]` and the rest) are the same as a plugin's, see [EXTENSIONS.md](../../EXTENSIONS.md#manifest)
 - `compatibility` says how much of the original a port covers (`full`, `partial` or `experimental`); for a theme of your own, `full`
 - `license` must be one the project accepts for what you ship; a theme that ports GPL code keeps the original's licence terms
@@ -520,7 +521,7 @@ hyscribe-hello-classic = { path = "../hyscribe-hello-classic", default-features 
 ```
 
 - `default-features = false` leaves out the parent's `component` feature, so only the child exports the component. A dependency that is a `cdylib` would also need an allocator of its own, which is why the parent has no `crate-type`
-- The child's `public/style.css` names the parent: `Template: hyscribe-hello-classic`. The package of the parent must be installed too, as the parent's files are served at the parent's URL. A child does not run without it
+- The child's `public/style.css` names the parent: `Template: hyscribe-hello-classic`. The package of the parent must be installed too, as the parent's files are served at the parent's URL. A child does not run without it, nor over a parent the registry revoked
 - The child has its own `theme_mods_<child>`, never the parent's
 - The manifest names the child's id and lists the hooks and options of both, since one component runs both:
 
@@ -529,7 +530,7 @@ hyscribe-hello-classic = { path = "../hyscribe-hello-classic", default-features 
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -665,26 +666,26 @@ cd ../hyscribe-hello-classic-child
 - The zip is made with `zip -X -D -r`: no extra attributes and no folder entries. Every file has the same time, set from `SOURCE_DATE_EPOCH` (1700000000 when unset)
 - The `.sha256` file is what `sha256sum` prints. Check a package with `sha256sum -c hyscribe-hello-classic-0.1.0.hyx.sha256`
 - Building the same sources twice, with the same toolchain and from the same folder, gives the same bytes; the checksums above were reproduced that way. A different folder or toolchain gives other bytes (the component carries paths and compiler-assigned names), so record the checksum of the package you ship rather than expecting to rebuild it elsewhere
-- A package is signed with minisign: `minisign -S -m hyscribe-hello-classic-0.1.0.hyx` writes `hyscribe-hello-classic-0.1.0.hyx.minisig` beside it. `hyscribe plugin install` verifies that signature against the registry's keys or `EXTENSION_TRUSTED_KEYS`; nothing verifies a theme's yet, because a theme is not installed by that command. Sign what you publish all the same (ADR 0024)
+- A package is signed with minisign: `minisign -S -m hyscribe-hello-classic-0.1.0.hyx` writes `hyscribe-hello-classic-0.1.0.hyx.minisig` beside it. `hyscribe plugin install` and `hyscribe theme install` verify that signature against the registry's keys or `EXTENSION_TRUSTED_KEYS`; without one they install only with `--unsigned`, and say so in the line they print. Sign what you publish all the same (ADR 0024)
 
 ## Installing, activating and switching
 
 ### Install the package
 
-A theme package is unpacked into `themes/<id>/` of the installation (the folder `HYSCRIBE_HOME` names, or the binary's own). The command that does this for plugins refuses a theme:
+`hyscribe theme install` unpacks a theme package into `themes/<id>/` of the installation (the folder `HYSCRIBE_HOME` names, or the binary's own) and keeps it in `packages/themes/<id>-<version>.hyx`, checking the checksum first:
 
 ```
-$ hyscribe plugin install dist/hyscribe-hello-classic-0.1.0.hyx --unsigned
-error: a theme package: themes cannot be installed yet
+$ cd dist && sha256sum -c hyscribe-hello-classic-0.1.0.hyx.sha256
+$ cd .. && hyscribe theme install dist/hyscribe-hello-classic-0.1.0.hyx --unsigned
+Installed theme hyscribe-hello-classic 0.1.0 into themes/hyscribe-hello-classic/, unsigned (no signature dist/hyscribe-hello-classic-0.1.0.hyx.minisig beside it).
+It asks for:
+  Options: hyscribe_hello_classic_accent
+  Actions: after_setup_theme, widgets_init, wp_enqueue_scripts, wp_head
+  limits of 50 ms a call, 250 ms a request and 16 MiB
+Activate it from the Themes screen, which approves what it asks for.
 ```
 
-so unpack it yourself, checking the checksum first:
-
-```
-cd dist && sha256sum -c hyscribe-hello-classic-0.1.0.hyx.sha256
-mkdir -p "$HYSCRIBE_HOME/themes/hyscribe-hello-classic"
-unzip -q hyscribe-hello-classic-0.1.0.hyx -d "$HYSCRIBE_HOME/themes/hyscribe-hello-classic"
-```
+Without a signature this site trusts, `--unsigned` installs and the line says so; with one, it names the key. A signature whose id, version or SDK is not the manifest's is refused. The command refuses a plugin package, telling you to use `hyscribe plugin install`, and refuses the id of a theme built into the binary. Installing an update of an installed theme keeps its approval file and its fault record, as a plugin's does. The lines under `It asks for:` are the grants, security sensitive hooks and limits that activating it approves; the Themes screen lists them again for a theme not yet approved. Installing never activates the theme and writes nothing to the database. A revoked version or signing key (ADR 0024) stops an installed theme loading as it does a plugin, and the site is served with Twenty Twenty-Five.
 
 For a child, unpack the parent's package beside it. The theme loads when it is the active one, with the grants of its approval. A theme's folder must hold `approved.ext.toml`, the manifest as an administrator approved it. Activation on the Themes screen writes it. If the grants of the manifest change in a new version, activate it again. Until then the site is served with Twenty Twenty-Five, the Themes screen shows the grants waiting for approval with a link to activate the theme again, and the log says so once for each change of the theme's files: `extension <id>: load None: Refused("not approved: the site is served with Twenty Twenty-Five until the theme is activated on hs-admin's Themes screen")`.
 
@@ -719,7 +720,14 @@ A page answered 200, an unknown post answered 404 with the 404 template, `?s=hel
 
 ### Remove
 
-Switch to another theme, then delete the theme's folder. There is no delete command for themes. A theme that is active when its folder goes leaves the site on Twenty Twenty-Five, without a line in the log, and the Themes screen then answers 501 to every switch until `template` and `stylesheet` name a theme the site has, set in the database.
+Switch to another theme on the Themes screen, then:
+
+```
+$ hyscribe theme delete hyscribe-hello-classic
+Deleted themes/hyscribe-hello-classic/ and 2 kept package(s).
+```
+
+The command removes the theme's folder and its kept packages under `packages/themes/`, and writes nothing to the database. It refuses the active theme and its parent, naming the Themes screen, so `template` and `stylesheet` never point at a theme the site has lost, and it refuses an id that is not installed. A theme that is active when its folder goes by other means leaves the site served with Twenty Twenty-Five, with one line in the log naming the theme and saying it is not installed, until `template` and `stylesheet` name a theme the site has.
 
 ## Debugging
 
@@ -727,9 +735,9 @@ Switch to another theme, then delete the theme's folder. There is no delete comm
 - `extension <id>: load None: Refused("...")` is the component not loading: a bad or missing `extension.wasm`, a hook the manifest does not list (`Refused("SdkError::Denied(\"wp_head is not in the manifest\")")`), or imports of a newer SDK than the manifest names. The site is served by the default theme in the meantime
 - `extension <id>: wp_head Some(3): Guest("...")` is a callback that answered an error. The number is the callback's place in `callbacks!` (here `Accent`, the fourth, is 3). The page still prints without what it would have printed. On the sample before it used an option, `Guest("SdkError::Failed(\"not served by this host yet\")")` was `get_mod`
 - `the theme failed: Guest("boom")` is a template's `render` answering an error: the visitor gets PHP's critical error page ("There has been a critical error on this website."), status 500
-- A trap (a panic, `unreachable`, an out of bounds access) is counted: `themes/<id>/faults.txt` holds the last three faults, with the time and the call that trapped (`fault 1796964214 trap page.php`). Three within ten minutes write `disabled <time>`, and from then on every request answers 500 with `the theme failed: Disabled`. Fix the theme, delete `faults.txt` and flush the cache
+- A trap (a panic, `unreachable`, an out of bounds access) is counted: `themes/<id>/faults.txt` holds the last three faults, with the time and the call that trapped (`fault 1796964214 trap page.php`). Three within ten minutes write `disabled <time>`. The request whose fault is the third still answers the error page; from the next request the site is served with Twenty Twenty-Five, with one line in the log naming the theme, saying it was disabled after three faults and that activating it again enables it. Fix the theme and activate it on the Themes screen: activation deletes `faults.txt` and approves the theme again, which enables it
 - A trap's log line carries the component's backtrace, with function names while the component is not stripped
-- A theme that falls back to Twenty Twenty-Five without a line in the log: check the approval, as some builds log nothing. A theme whose `approved.ext.toml` is missing, or differs from the manifest, does not run. A theme whose folder is gone falls back the same way
+- A theme that falls back to Twenty Twenty-Five says why in one line, repeated only when the reason changes. `Refused("not approved: ...")` is an `approved.ext.toml` that is missing or differs from the manifest; activate the theme on the Themes screen. `Refused("not installed: the site is served with Twenty Twenty-Five")` is a folder that is gone, or a child whose parent is
 - Test the failure paths natively with `state.fails`, and each template with `host.render`
 
 ## Limits and what is not served
@@ -758,9 +766,10 @@ Switch to another theme, then delete the theme's folder. There is no delete comm
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `error: a theme package: themes cannot be installed yet` (0.2.5: `error: not a plugin package`) | `hyscribe plugin install` takes plugins only | Unpack the theme package into `themes/<id>/` |
+| `error: a theme package: install it with hyscribe theme install` (0.2.5: `error: not a plugin package`) | `hyscribe plugin install` takes plugins only | Install the theme package with `hyscribe theme install <file>` |
+| `error: ... is the active theme or its parent: switch to another theme on the Themes screen first; nothing was changed` | `hyscribe theme delete` refuses what the site serves | Switch to another theme on the Themes screen, then delete |
 | The site shows Twenty Twenty-Five after activating | The component did not load or the theme is not approved | Read the log; check `extension.wasm` and the manifest's hooks; activate the theme again on the Themes screen if it waits for approval |
-| Every page is a 500 error page, `the theme failed: Disabled` | Three traps within ten minutes | Fix the theme, delete `themes/<id>/faults.txt`, flush the cache |
+| The active theme's pages are served by Twenty Twenty-Five, the log says it was disabled after three faults | Three traps within ten minutes | Fix the theme and activate it on the Themes screen, which deletes `themes/<id>/faults.txt` and approves it again |
 | The Themes screen answers 501 to every switch | The active theme's folder is gone, or on 0.2.5 the active theme is an installed one | Set `template` and `stylesheet` to a theme the site has, in the database |
 | A database change does not show | The object cache and the page cache | `hyscribe cache flush`, empty `cache/pages/`, or `PAGE_CACHE=off` |
 | `Refused("SdkError::Denied(...)")` naming a hook | The theme adds a hook the manifest does not list | Add it under `[hooks]` and package again |
@@ -836,7 +845,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 
@@ -1583,7 +1592,7 @@ extensions = ["html"]
 kind = "theme"
 id = "hyscribe-hello-classic-child"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

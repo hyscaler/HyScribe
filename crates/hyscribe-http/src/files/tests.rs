@@ -12,8 +12,8 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use tower::ServiceExt;
 
 use super::{
-    FOLDER_TTL, PREPARED, Prepared, Statics, conditional, http_date, installed_theme_file,
-    prepared, static_file,
+    FOLDER_TTL, PREPARED, Prepared, Statics, conditional, http_date, installed_plugin_file,
+    installed_theme_file, prepared, static_file,
 };
 use crate::Site;
 
@@ -171,6 +171,194 @@ async fn installed_themes_serve_their_public_files() {
     let plain = crate::tests::oracle_site().await;
     let path = "/wp-content/themes/classic/style.css";
     assert!(installed_theme_file(&plain, path, &HeaderMap::new(), 0).is_none());
+}
+
+/// The manifest of a plugin of `id` standing in for `replaces`.
+fn plugin_manifest(id: &str, replaces: &str) -> String {
+    format!(
+        "[extension]\nkind = \"plugin\"\nid = \"{id}\"\nversion = \"0.1.0\"\nsdk = \"0.8\"\nreplaces = \"{replaces}\"\nlicense = \"GPL-2.0-or-later\"\nname = \"{id}\"\n"
+    )
+}
+
+/// An active plugin's files are served from its package's `public/`, with
+/// their type and caching headers, a renamed one under its own id, and a
+/// faulted one's still served as the web server serves a plugin's files
+/// whatever its state; nothing outside `public/`, and nothing of an
+/// installed plugin that is inactive or unapproved.
+#[tokio::test(flavor = "multi_thread")]
+async fn installed_plugins_serve_their_public_files() {
+    let (plugins, themes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let outside = tempfile::tempdir().unwrap();
+    let install = |folder: &str, id: &str, replaces: &str, approved: bool, faults: bool| {
+        let package = plugins.path().join(folder);
+        let public = package.join("public");
+        std::fs::create_dir_all(public.join("assets/js")).unwrap();
+        std::fs::create_dir_all(public.join("css")).unwrap();
+        let manifest = plugin_manifest(id, replaces);
+        std::fs::write(package.join("hyscribe.ext.toml"), &manifest).unwrap();
+        std::fs::write(package.join("extension.wasm"), b"\0asm").unwrap();
+        if approved {
+            std::fs::write(package.join("approved.ext.toml"), &manifest).unwrap();
+        }
+        if faults {
+            // A fault record that does not read disables the plugin.
+            std::fs::write(package.join("faults.txt"), b"not a record").unwrap();
+        }
+        for (name, bytes) in [
+            ("style.css", &b"body{}"[..]),
+            ("css/style.css", &b"body{}"[..]),
+            ("index.php", &b"<?php echo 1;"[..]),
+            (".env", &b"secret"[..]),
+        ] {
+            std::fs::write(public.join(name), bytes).unwrap();
+        }
+        public
+    };
+    let public = install(
+        "hyscribe-test",
+        "hyscribe-test",
+        "hyscribe-test/hyscribe-test.php",
+        true,
+        false,
+    );
+    std::fs::write(outside.path().join("secret.css"), b"secret").unwrap();
+    symlink(outside.path(), public.join("out")).unwrap();
+    // A stored stylesheet's date, so a revalidation date can follow it.
+    let stored = std::fs::File::options()
+        .write(true)
+        .open(public.join("style.css"))
+        .unwrap();
+    stored
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_767_225_600))
+        .unwrap();
+    install(
+        "unapproved",
+        "unapproved",
+        "unapproved/unapproved.php",
+        false,
+        false,
+    );
+    install("faulted", "faulted", "faulted/faulted.php", true, true);
+    // A port renamed from its upstream: its id is not the replaced file's folder.
+    install("renamed", "renamed", "upstream/upstream.php", true, false);
+    install("inactive", "inactive", "inactive/inactive.php", true, false);
+    const ACTIVE: &str = "a:4:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";\
+                          i:1;s:25:\"unapproved/unapproved.php\";\
+                          i:2;s:19:\"faulted/faulted.php\";\
+                          i:3;s:21:\"upstream/upstream.php\";}";
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..hyscribe_testkit::fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    let activate = async |active: &str| {
+        let update = format!(
+            "UPDATE wp_options SET option_value = '{active}' WHERE option_name = 'active_plugins'"
+        );
+        hyscribe_testkit::writes::run_sql(&config, update)
+            .await
+            .unwrap();
+        hyscribe_db::cache::flush(&config);
+    };
+    let db = hyscribe_db::Db::connect(&config).await.unwrap();
+    let site = Site::load(db, None, None).await.unwrap();
+    let site = Arc::new(site.with_extensions(plugins.path(), themes.path()));
+    activate(ACTIVE).await;
+    // One service, started before the plugins were active.
+    let app = crate::live(Arc::clone(&site));
+    let send = |method: Method, path: &str, pair: Option<(header::HeaderName, &str)>| {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some((name, value)) = pair {
+            request = request.header(name, value);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        app.clone().oneshot(request)
+    };
+    let get = |path: &str| send(Method::GET, path, None);
+    let style = "/wp-content/plugins/hyscribe-test/style.css";
+    let served = get(style).await.unwrap();
+    assert_eq!(served.status(), StatusCode::OK);
+    let headers = served.headers().clone();
+    assert_eq!(headers[header::CONTENT_TYPE], "text/css");
+    assert!(headers.contains_key(header::LAST_MODIFIED));
+    assert_eq!(&body(served).await[..], b"body{}");
+    let etag = headers[header::ETAG].to_str().unwrap().to_owned();
+    assert!(etag.starts_with("\"6-"), "{etag}");
+    let again = send(Method::GET, style, Some((header::IF_NONE_MATCH, &etag)))
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    let dated = send(
+        Method::GET,
+        style,
+        Some((header::IF_MODIFIED_SINCE, "Sun, 01 Feb 2026 00:00:00 GMT")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(dated.status(), StatusCode::NOT_MODIFIED);
+    let head = send(Method::HEAD, style, None).await.unwrap();
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(head.headers()[header::CONTENT_TYPE], "text/css");
+    // The link `wp_enqueue_style()` prints for the style the test
+    // extension registers at `css/style.css`, its `?ver=` and all.
+    let link = get("/wp-content/plugins/hyscribe-test/css/style.css?ver=3.0")
+        .await
+        .unwrap();
+    assert_eq!(link.status(), StatusCode::OK);
+    assert_eq!(&body(link).await[..], b"body{}");
+    // A faulted and a renamed plugin's stylesheets answer, each under the
+    // folder of its own id.
+    for path in [
+        "/wp-content/plugins/faulted/style.css",
+        "/wp-content/plugins/renamed/style.css",
+    ] {
+        let served = get(path).await.unwrap();
+        assert_eq!(served.status(), StatusCode::OK, "{path}");
+        assert_eq!(&body(served).await[..], b"body{}", "{path}");
+    }
+    for refused in [
+        "hyscribe-test/index.php",
+        "hyscribe-test/.env",
+        "hyscribe-test/out/secret.css",
+        "hyscribe-test/assets/..%2F..%2Fextension.wasm",
+        "hyscribe-test/extension.wasm",
+        "hyscribe-test/hyscribe.ext.toml",
+        "hyscribe-test/approved.ext.toml",
+        "hyscribe-test/assets",
+        "hyscribe-test/missing.css",
+        "hyscribe-test/%FF.css",
+        "..%2Fhyscribe-test/style.css",
+        "hyscribe-test",
+        "unapproved/style.css",
+        "inactive/style.css",
+        "upstream/style.css",
+    ] {
+        let response = get(&format!("/wp-content/plugins/{refused}"))
+            .await
+            .unwrap();
+        let served = body(response).await;
+        for secret in [&b"<?php"[..], b"secret", b"\0asm", b"body{}"] {
+            let leaked = served.windows(secret.len()).any(|w| w == secret);
+            assert!(!leaked, "{refused}");
+        }
+    }
+    for path in ["unapproved/style.css", "inactive/style.css"] {
+        let response = get(&format!("/wp-content/plugins/{path}")).await.unwrap();
+        assert_ne!(response.status(), StatusCode::OK, "{path}");
+    }
+    // A request with a body is the page route's, which sends the file too.
+    let long = Request::get(style).header(header::CONTENT_LENGTH, "0");
+    let long = app.clone().oneshot(long.body(Body::empty()).unwrap());
+    assert_eq!(long.await.unwrap().status(), StatusCode::OK);
+    // Deactivated while the service runs, its files are gone at once.
+    activate("a:0:{}").await;
+    assert_eq!(get(style).await.unwrap().status(), StatusCode::NOT_FOUND);
+    let plain = crate::tests::oracle_site().await;
+    let active = Some(ACTIVE.as_bytes());
+    assert!(installed_plugin_file(&plain, active, style, &HeaderMap::new(), 0).is_none());
 }
 
 async fn body(response: axum::response::Response) -> axum::body::Bytes {

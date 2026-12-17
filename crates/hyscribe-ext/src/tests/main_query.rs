@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The `main-query` interface (SDK 0.8, ADR 0032) over the test extension:
+//! The `main-query` interface (SDK 0.8, ADR 0033) over the test extension:
 //! `pre_get_posts` and the clause filters fire in `WP_Query`'s order, and
 //! each call is served on its own hooks, its grants and the checker first.
 

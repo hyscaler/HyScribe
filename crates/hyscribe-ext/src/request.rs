@@ -120,7 +120,7 @@ pub(crate) struct Shared {
     core_removed: Mutex<BTreeSet<(String, String, i32)>>,
     /// Whether a `post-content` call is rendering a post.
     rendering: AtomicBool,
-    /// The main query while its hooks run (ADR 0032).
+    /// The main query while its hooks run (ADR 0033).
     pub(crate) main_query: Mutex<Option<MainQuery>>,
 }
 
@@ -354,7 +354,7 @@ impl Request {
     /// The main query of a list page or a feed, its `vars` as
     /// `WP_Query::parse_query()` leaves them and the conditional tags in
     /// `flags` true, through `pre_get_posts` and the clause filters (ADR
-    /// 0032): what they changed. Nothing fires when no extension has a
+    /// 0033): what they changed. Nothing fires when no extension has a
     /// callback on one.
     pub fn main_query(&self, vars: BTreeMap<String, Value>, flags: BTreeSet<String>) -> Changed {
         let hooks = [

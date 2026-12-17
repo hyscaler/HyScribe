@@ -1129,7 +1129,7 @@ impl HealthSite for Admin<'_> {
 
 /// The `.env` file, the disk and the service of the `hyscribe/` folder the
 /// binary at `binary` is in.
-fn environment(binary: &str) -> Environment {
+pub(crate) fn environment(binary: &str) -> Environment {
     let home = std::path::Path::new(binary)
         .parent()
         .filter(|home| !home.as_os_str().is_empty())
@@ -1419,24 +1419,30 @@ fn listed(
 }
 
 impl crate::Site {
-    /// Whether the site's own theme is one HyScribe does not have, neither
-    /// built in nor installed, so that [`Site::reloaded`] serves the site
-    /// with the default theme.
+    /// Whether the site's own theme is one HyScribe does not serve, being
+    /// neither built in nor installed, approved and enabled, so that
+    /// [`Site::reloaded`] serves the site with the default theme. A theme
+    /// its fault record disables counts as absent: the runtime falls back
+    /// to the default theme for it exactly as for a missing one, as does one
+    /// the registry revoked and a child whose parent is gone or revoked.
     pub(crate) fn theme_fallback(&self) -> bool {
         let stylesheet = self.option("stylesheet");
         if stylesheet == self.theme.slug() {
             return false;
         }
-        let installed = self
-            .extensions
-            .as_deref()
-            .map(|runtime| hyscribe_ext::installed::themes(runtime.themes()));
-        let has = |installed: Vec<hyscribe_ext::installed::Installed>| {
-            installed
-                .iter()
-                .any(|installed| installed.manifest.id == stylesheet)
-        };
-        !installed.is_some_and(has)
+        let template = self.option("template");
+        let served = self.extensions.as_deref().and_then(|runtime| {
+            let themes = runtime.themes();
+            hyscribe_ext::installed::theme(themes, &stylesheet, &template).filter(|installed| {
+                let parent =
+                    hyscribe_ext::installed::parent_revoked(themes, &stylesheet, &template);
+                installed.approved
+                    && !installed.disabled
+                    && !hyscribe_ext::installed::revoked(installed)
+                    && parent.is_none()
+            })
+        });
+        served.is_none()
     }
 
     /// The stylesheet the block editor's preloads name: the site's own, or
@@ -1838,6 +1844,13 @@ fn screen(
                 "/hs-admin/options-writing" => writing(admin, &request),
                 _ => reading(admin, &request)?,
             }
+        }
+        // The Policy Guide tab is PHP's own file, `privacy-policy-guide.php`.
+        "/hs-admin/options-privacy"
+            if lookup(&query_pairs(query), "tab").and_then(Value::as_bytes)
+                == Some(b"policyguide") =>
+        {
+            settings_more::privacy_policy_guide(admin, &request)
         }
         "/hs-admin/options-discussion"
         | "/hs-admin/options-media"

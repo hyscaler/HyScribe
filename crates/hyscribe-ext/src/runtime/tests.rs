@@ -405,6 +405,7 @@ fn loads_the_active_theme_after_the_plugins() {
         Some(Active {
             stylesheet,
             template,
+            built_in: stylesheet == "twentytwentyfive",
         })
     };
     let both = runtime.request(
@@ -424,20 +425,33 @@ fn loads_the_active_theme_after_the_plugins() {
         child.and_then(|request| request.index("hyscribe-theme")),
         Some(0)
     );
-    // A child whose parent is not installed does not run.
+    // A child whose parent is not installed does not run: the site is
+    // served with the default theme, said once.
+    let gone = || loading("hyscribe-theme", Fault::Refused(GONE.into()));
+    let orphan = runtime.request(&[], theme("hyscribe-theme", "gone"), site());
+    assert!(orphan.0.is_none());
+    assert_eq!(orphan.1, [gone()]);
     let orphan = runtime.request(&[], theme("hyscribe-theme", "gone"), site());
     assert!(orphan.0.is_none() && orphan.1.is_empty());
     // Neither does a theme that is only a manifest, nor a plugin's slug;
-    // the theme installed without its approval says why, once.
+    // the theme installed without its approval says why, once, and each
+    // theme whose folder is gone says why, once. An unnamable stylesheet
+    // stays silent, as does a theme that is built in.
+    let why = |stylesheet: &str| match stylesheet {
+        "parent" => Some(loading("parent", Fault::Refused(UNAPPROVED.into()))),
+        "hyscribe-test" => Some(loading(stylesheet, Fault::Refused(GONE.into()))),
+        _ => None,
+    };
     for stylesheet in ["parent", "hyscribe-test", "../x", "twentytwentyfive"] {
         let request = runtime.request(&[], theme(stylesheet, stylesheet), site());
         assert!(request.0.is_none(), "{stylesheet}");
-        let unapproved =
-            (stylesheet == "parent").then(|| loading("parent", Fault::Refused(UNAPPROVED.into())));
-        assert_eq!(request.1, Vec::from_iter(unapproved), "{stylesheet}");
+        assert_eq!(request.1, Vec::from_iter(why(stylesheet)), "{stylesheet}");
+        let again = runtime.request(&[], theme(stylesheet, stylesheet), site());
+        assert!(
+            again.0.is_none() && again.1.is_empty(),
+            "{stylesheet} again"
+        );
     }
-    let again = runtime.request(&[], theme("parent", "parent"), site());
-    assert!(again.0.is_none() && again.1.is_empty());
     let alone = runtime.request(&[], theme("hyscribe-theme", "hyscribe-theme"), site());
     assert_eq!(
         alone
@@ -446,6 +460,85 @@ fn loads_the_active_theme_after_the_plugins() {
         Some(7)
     );
     assert!(format!("{runtime:?}").contains("themes: "));
+}
+
+/// A child theme stops with its parent: one the registry revoked, or whose
+/// origin does not read, is not served under the child's name either. The
+/// reason names the parent, is said once, and goes with the revocation.
+#[test]
+fn a_child_of_a_revoked_parent_is_not_served() {
+    let (dir, _, runtime) = installed();
+    let parent = themes(&dir).join("parent");
+    let child = Some(Active {
+        stylesheet: "hyscribe-theme",
+        template: "parent",
+        built_in: false,
+    });
+    assert!(runtime.request(&[], child, site()).0.is_some());
+    let revoked = crate::origin::Origin {
+        signer: None,
+        sha256: "0".repeat(64),
+        revoked: Some((1, "CVE-1".into())),
+    };
+    let file = parent.join(crate::origin::FILE);
+    let unread = "origin.txt does not read";
+    for (origin, why) in [(revoked.text(), "CVE-1"), ("nonsense".into(), unread)] {
+        std::fs::write(&file, origin).unwrap();
+        let refused = runtime.request(&[], child, site());
+        assert!(refused.0.is_none(), "{why}");
+        let fault = Fault::Revoked(format!("its parent theme parent: {why}"));
+        assert_eq!(refused.1, [loading("hyscribe-theme", fault)]);
+        let again = runtime.request(&[], child, site());
+        assert!(again.0.is_none() && again.1.is_empty(), "{why}");
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert!(runtime.request(&[], child, site()).0.is_some());
+}
+
+/// A theme its faults disable is served as one refused when it loads: out
+/// of the set, its reason said once, the site standing with the default
+/// theme until hs-admin's Themes screen activates it again, which clears
+/// the faults and approves it (ADR 0022).
+#[test]
+fn a_disabled_theme_falls_back_to_the_default() -> Result<(), Fault> {
+    let (dir, _, runtime) = installed();
+    let folder = themes(&dir);
+    let active = Some(Active {
+        stylesheet: "hyscribe-theme",
+        template: "hyscribe-theme",
+        built_in: false,
+    });
+    let request = runtime.request(&files(&[FILE]), active, site()).0.unwrap();
+    // A single fault stands as it is: the request answers the error.
+    assert!(matches!(request.render("trap.php"), Err(Fault::Trap(_))));
+    // Two more, each in its own request. The third disables the theme,
+    // and its own request still answers the error.
+    for _ in 1..3 {
+        let request = runtime.request(&[], active, site()).0.unwrap();
+        assert!(matches!(request.render("trap.php"), Err(Fault::Trap(_))));
+    }
+    // The next request is served without the theme, the reason said once
+    // with how the theme is enabled again, and stays silent from then on.
+    let fallback = runtime.request(&[], active, site());
+    assert!(fallback.0.is_none());
+    assert_eq!(
+        fallback.1,
+        [loading("hyscribe-theme", Fault::Refused(DISABLED.into()))]
+    );
+    for _ in 0..2 {
+        let again = runtime.request(&[], active, site());
+        assert!(again.0.is_none() && again.1.is_empty());
+    }
+    // Activation on the Themes screen: the faults go, the theme is approved
+    // again, and it runs.
+    let found = installed::theme(runtime.themes(), "hyscribe-theme", "hyscribe-theme").unwrap();
+    faults::clear(&folder.join("hyscribe-theme"))
+        .and_then(|()| installed::approve(&found))
+        .unwrap();
+    let back = runtime.request(&[], active, site());
+    assert!(back.1.is_empty());
+    assert!(back.0.unwrap().render("index.php").is_ok());
+    Ok(())
 }
 
 /// An approved extension of SDK 0.7 or later upgrades once a version: while
@@ -485,7 +578,7 @@ fn upgrades_wait_until_their_version_ran() {
 fn earlier_sdks_never_upgrade() {
     let (_dir, folder, runtime) = installed();
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
-    let earlier = manifest.replace("sdk = \"0.8\"", "sdk = \"0.6\"");
+    let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
     let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
         "\n[database]\nown = [\"ext_log\", \"ext_lookup\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\n",

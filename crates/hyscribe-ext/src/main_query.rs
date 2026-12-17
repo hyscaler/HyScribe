@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The main query of a list page or a feed as extensions change it (SDK
-//! 0.8, ADR 0032): `pre_get_posts` with the query's vars, then
+//! 0.8, ADR 0033): `pre_get_posts` with the query's vars, then
 //! `posts_where`, `posts_join`, `posts_orderby` and `posts_clauses` in
 //! `WP_Query::get_posts()`'s order. The `main-query` interface reads and
 //! sets the vars and adds typed clauses while they run; no SQL text an

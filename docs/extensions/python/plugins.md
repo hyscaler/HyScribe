@@ -24,7 +24,7 @@ You should know how WordPress plugins work and some Python. The [Rust guide](../
   export PATH=$PWD/cpy/bin:$PATH PYTHONPATH=$PWD/cpy
   ```
 - `zip`, to package the `.hyx`
-- `sdk.wit` from a checkout of this repository: `crates/hyscribe-ext/wit/sdk.wit` (SDK 0.8). The SDK has no Python package; the bindings are generated from this file
+- `sdk.wit` from a checkout of this repository: `crates/hyscribe-ext/wit/sdk.wit` (SDK 0.9). The SDK has no Python package; the bindings are generated from this file
 - A HyScribe to try the plugin on: a [release archive](https://github.com/hyscaler/HyScribe/releases), or a checkout built with `cargo build --release -p hyscribe`, and a MariaDB or MySQL database, see [docs/operators/install.md](../../operators/install.md)
 - Optional: [wasm-tools](https://github.com/bytecodealliance/wasm-tools) (1.264.0 was used) to list a component's imports
 
@@ -94,7 +94,7 @@ class Guest(exports.Guest):
 kind = "plugin"
 id = "hyscribe-hello-python"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 replaces = "hyscribe-hello-python/hyscribe-hello-python.php"
 replaces_versions = ">=0.1"
 compatibility = "full"
@@ -120,7 +120,7 @@ namespaces = ["hello-py/v1"]
 own = ["hello_py_log"]
 ```
 
-- `sdk = "0.8"`: the bindings come from SDK 0.8's WIT, so every import is `hyscribe:sdk/...@0.8.0`
+- `sdk = "0.9"`: the bindings come from SDK 0.9's WIT, so every import is `hyscribe:sdk/...@0.9.0`
 - The default limits are enough. The Python instance fits in the default 16 MiB of memory, and its callbacks run well inside 50 ms; `[limits]` is not needed
 - Every key, grant and limit is explained in the [Rust guide's section 3](../rust/plugins.md#3-the-manifest) and in [EXTENSIONS.md](../../EXTENSIONS.md#manifest)
 
@@ -355,7 +355,7 @@ def enqueue():
     wp.wp_add_inline_style("hello-py-style", INLINE_CSS)
 ```
 
-The head got `<link rel='stylesheet' id='hello-py-style-css' href='.../wp-content/plugins/hyscribe-hello-python/css/hello.css?ver=0.1.0' media='all' />` and `<style id="hello-py-style-inline-css">` with the rule. As for a Rust plugin, the host does not serve a plugin's `public/` files yet (the link answered 404); the inline style works.
+The head got `<link rel='stylesheet' id='hello-py-style-css' href='.../wp-content/plugins/hyscribe-hello-python/css/hello.css?ver=0.1.0' media='all' />` and `<style id="hello-py-style-inline-css">` with the rule.
 
 ## 10. Testing
 
@@ -529,8 +529,8 @@ The [Rust guide's rules](../rust/plugins.md#14-security-rules-for-authors) all a
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `the component does not load: Refused("componentize-py:init/types is not of SDK 0.8, which its manifest names")` | Built with componentize-py 0.26.0. Use 0.25.1 |
-| `Refused("wasi:cli/environment@0.2.x is not of SDK 0.8 ...")` or another `wasi:` name | Built without `--stub-wasi` |
+| `the component does not load: Refused("componentize-py:init/types is not of SDK 0.9, which its manifest names")` | Built with componentize-py 0.26.0. Use 0.25.1 |
+| `Refused("wasi:cli/environment@0.2.x is not of SDK 0.9 ...")` or another `wasi:` name | Built without `--stub-wasi` |
 | `ModuleNotFoundError: No module named 'wit.exports'` during the build | Code written for 0.26's bindings (`wit`, decorators). 0.25.1 names the package `wit_world` and finds the `Guest` class by name |
 | `ModuleNotFoundError: No module named 'wit_world.imports.hyscribe'` | In 0.25.1 the interfaces are directly under `wit_world.imports` (`wit_world.imports.hooks`) |
 | `Trap(... builtin_print ...)` in the log | `print` reaches stubbed WASI. Remove it |
@@ -1366,7 +1366,7 @@ class ThemeGuest(exports.ThemeGuest):
 kind = "theme"
 id = "hyscribe-hello-python-theme"
 version = "0.1.0"
-sdk = "0.8"
+sdk = "0.9"
 compatibility = "full"
 license = "AGPL-3.0-or-later"
 

@@ -572,7 +572,7 @@ impl Db {
         self.main_posts(query, None).await
     }
 
-    /// [`Db::posts`] with the clauses extensions added (ADR 0032); the
+    /// [`Db::posts`] with the clauses extensions added (ADR 0033); the
     /// sticky posts not found are read without them.
     pub async fn main_posts(
         &self,

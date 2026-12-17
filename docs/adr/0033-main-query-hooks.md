@@ -1,4 +1,4 @@
-# 0032: The main query's hooks for extensions
+# 0033: The main query's hooks for extensions
 
 - Status: Proposed
 - Date: 2026-12-15

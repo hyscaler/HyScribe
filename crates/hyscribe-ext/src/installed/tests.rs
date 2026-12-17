@@ -869,7 +869,7 @@ fn the_install_lock_does_not_follow_a_link() {
 const THEME: &str = include_str!("../../guest/theme/hyscribe.ext.toml");
 
 const THEME_CLAIM: &str =
-    "hyscribe-package id=hyscribe-theme version=0.1.0 sdk=0.8 sha256=%sha% signed=1";
+    "hyscribe-package id=hyscribe-theme version=0.1.0 sdk=0.9 sha256=%sha% signed=1";
 
 fn theme_package(manifest: &str) -> Vec<u8> {
     zip(&[

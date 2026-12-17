@@ -16,6 +16,8 @@ exclude_re = [
     "pixels\\.rs:(73:19|73:36): (delete -|replace / with %) in plan_turn",
     # hyscribe-image plan_turn: an f64 shear is never exactly EPSILON.
     "pixels\\.rs:75:(22|49): replace < with <= in plan_turn",
+    # hyscribe-rest finish: an edit's answer takes its context where the HTTP layer renders it, which only hyscribe-http's golden of the edit route sees (the mutant fails it).
+    "posts/write\\.rs:.*replace match guard params\\.has\\(\"context\"\\) with true in finish",
     # hyscribe-image Pixels::turn: a pixel covered by exactly 1e-9 of the weights is none in f64.
     "pixels\\.rs:.*replace > with >= in Pixels::turn",
     # hyscribe-image turned_size: a rectangle is as wide turned either way and through its centre, so mirroring its corners leaves the span.

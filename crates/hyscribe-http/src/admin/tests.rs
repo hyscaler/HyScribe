@@ -4032,11 +4032,11 @@ fn export_parts(file: &[u8]) -> (String, Vec<String>) {
         }
         None => text.to_string(),
     };
-    let text = mask(&text, "<pubDate>", "</pubDate>", "<pubDate/>");
-    let text = mask(&text, "<!-- generator=", " -->", "<!-- generator -->");
-    let text = mask(&text, "<generator>", "</generator>", "<generator/>");
     let mut parts = text.split("\t<item>");
-    let head = parts.next().unwrap_or_default().to_string();
+    let head = parts.next().unwrap_or_default();
+    let head = mask(head, "<pubDate>", "</pubDate>", "<pubDate/>");
+    let head = mask(&head, "<!-- generator=", " -->", "<!-- generator -->");
+    let head = mask(&head, "<generator>", "</generator>", "<generator/>");
     let mut items: Vec<String> = parts.map(str::to_string).collect();
     items.sort();
     (head, items)

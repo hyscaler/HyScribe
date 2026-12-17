@@ -1262,9 +1262,9 @@ impl hyscribe_ext::Site for Live {
                     _ => Err(String::from(UNSERVED)),
                 };
                 let (min, max) = (bound(0, 0)?, bound(1, MAX_RAND as i64)?);
-                hyscribe_auth::wp_rand(min, max)
-                    .map(Value::Int)
-                    .map_err(failed)
+                // Its arguments are the older interface's; the draw is the
+                // one `random.wp-rand` makes.
+                hyscribe_ext::wp_rand_text(min, max).map(Value::Int)
             }
             Get(name, args) => match (name.as_str(), args.as_slice()) {
                 ("determine_locale", []) => self.determine_locale().map(Value::String),

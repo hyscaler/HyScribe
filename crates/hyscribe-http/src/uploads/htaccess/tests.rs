@@ -13,6 +13,11 @@ fn only_a_deny_that_applies_to_every_request_denies() {
         "Order deny,allow\nDeny from all\n",
         "# kept\nOrder allow,deny\n\nDeny from all\n",
         "Require all denied",
+        "Order Allow,Deny",
+        "Order allow , deny\nAllow from 10.0.0.1\n",
+        "ORDER MUTUAL-FAILURE\n<Files a.png>\nAllow from all\n</Files>",
+        "Order allow,deny\n<Files a.png>\nAllow from all\n</Files>\n",
+        "Allow from 10.0.0.1\nOrder allow,deny\n",
         "REQUIRE ALL DENIED\r\n",
         "DENY FROM ALL # a comment Apache refuses with a 500\n",
         "deny from all but\n",
@@ -58,6 +63,12 @@ fn only_a_deny_that_applies_to_every_request_denies() {
         "<Files a> deny from all </Files>",
         "Require all granted",
         "Order allow,deny\nAllow from all\n",
+        "Order Deny,Allow",
+        "Order deny,allow\nAllow from 10.0.0.1\n",
+        "Order\nAllow from 10.0.0.1\n",
+        "Order allow,deny\n<IfModule mod_access_compat.c>\nALLOW FROM ALL\n</IfModule>",
+        "Allow from all\nOrder Allow,Deny",
+        "Allow from all",
         "<RequireAll>\nRequire all granted\n<RequireNone>\nRequire all denied\n</RequireNone>\n</RequireAll>",
         "<Limit POST>\nRequire all denied\n</Limit>",
         "<LimitExcept GET POST>\nRequire all denied\n</LimitExcept>",
@@ -97,4 +108,21 @@ fn a_folder_is_read_whole_or_denied() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(denies(dir.path()), "not a file");
+}
+
+/// A link is not followed: it denies, whatever it points at.
+#[cfg(unix)]
+#[test]
+fn a_linked_htaccess_denies() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("plain");
+    std::fs::write(&target, "Options -Indexes\n").unwrap();
+    let folder = dir.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&target, folder.join(".htaccess")).unwrap();
+    assert!(denies(&folder));
+    let nowhere = dir.path().join("nowhere");
+    std::fs::remove_file(folder.join(".htaccess")).unwrap();
+    std::os::unix::fs::symlink(&nowhere, folder.join(".htaccess")).unwrap();
+    assert!(denies(&folder));
 }

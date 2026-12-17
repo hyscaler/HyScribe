@@ -1340,7 +1340,9 @@ fn protect_folder(state: &State, folder: &str, htaccess: &str) -> Result<(), Sdk
 /// `constant( $name )` of a constant the manifest names, as configured.
 fn constant(state: &State, name: &str) -> Result<Option<Lifted>, SdkError> {
     state.grants.constant(name).map_err(denied)?;
-    // A value with a login is never given, whatever its name.
+    // A value with a login is never given, whatever its name. The loader
+    // keeps such values out already; this guards a `Runtime::with_constants`
+    // caller that passes a map it has not filtered.
     let text = state
         .constants
         .get(name)

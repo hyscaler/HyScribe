@@ -33,6 +33,14 @@ fn numbers_and_uuids_are_drawn() {
     assert_ne!(uuid, wp_generate_uuid4().unwrap());
 }
 
+/// The host's own call draws as the interface does, and tells a refusal as text.
+#[test]
+fn a_host_draw_answers_in_text() {
+    assert_eq!(wp_rand_text(5, 5), Ok(5));
+    let refused = as_text::<i64>(Err(SdkError::Invalid("why".into())));
+    assert_eq!(refused, Err("Invalid(\"why\")".into()));
+}
+
 /// The source failing is `failed`.
 #[test]
 fn a_failing_source_fails() {

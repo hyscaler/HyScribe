@@ -15,6 +15,11 @@ fuzz_target!(|data: &[u8]| {
         let denied = [deny, data].concat();
         assert!(htaccess_denies_all(&denied));
     }
+    // Refused unless an `Allow` names the request, whatever else it holds.
+    assert!(htaccess_denies_all(b"Order Allow,Deny\n"));
+    assert!(htaccess_denies_all(
+        b"Order Allow,Deny\n<Files a.png>\nAllow from all\n</Files>\n"
+    ));
     let scripts = [&b"<Files *.php>\nDeny from all\n</Files>\n"[..], b"Options -Indexes\n"];
     assert!(!htaccess_denies_all(&scripts.concat()));
 });

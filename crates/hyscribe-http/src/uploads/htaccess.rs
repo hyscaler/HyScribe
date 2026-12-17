@@ -2,13 +2,14 @@
 
 //! Whether a folder's `.htaccess` keeps everything in it from the web, as
 //! Apache would: the one thing of an `.htaccess` HyScribe reads. Any
-//! `Require` but `all granted`, and any `Deny from`, at the top or inside
-//! sections that apply to every request (`<IfModule>`, `<RequireAll>`,
+//! `Require` but `all granted`, any `Deny from`, and an `Order Allow,Deny`
+//! with no `Allow from all` (which refuses what nothing allows), at the top
+//! or inside sections that apply to every request (`<IfModule>`, `<RequireAll>`,
 //! `<RequireAny>`, `<Limit GET>`, a `<FilesMatch>` of every file) denies. A
 //! deny that holds only for some files (inside `<Files *.php>`, as security
 //! plugins write it) keeps nothing else from being served. A file that
 //! cannot be read whole is taken as denying, so what cannot be understood
-//! is never served.
+//! is never served. A link in place of the file is never followed: it denies.
 
 use std::path::Path;
 
@@ -18,8 +19,12 @@ const LIMIT: u64 = 64 * 1024;
 /// Whether `folder` has an `.htaccess` that denies every request.
 pub(super) fn denies(folder: &Path) -> bool {
     let path = folder.join(".htaccess");
-    if std::fs::symlink_metadata(&path).is_err() {
-        return false;
+    match std::fs::symlink_metadata(&path) {
+        Err(_) => return false,
+        // A link is never followed, to a file outside the uploads folder
+        // or to one Apache would not read as this one.
+        Ok(meta) if meta.file_type().is_symlink() => return true,
+        Ok(_) => {}
     }
     match super::read_plain(&path, LIMIT + 1) {
         Some((bytes, meta)) => meta.len() > LIMIT || denies_all(&bytes),
@@ -38,6 +43,9 @@ pub fn denies_all(text: &[u8]) -> bool {
     // Each open section: whether what it holds applies to every request,
     // and whether it is a `<RequireAll>`.
     let mut open: Vec<(bool, bool)> = Vec::new();
+    // `Order Allow,Deny` refuses what no `Allow` names; an `Allow from all`
+    // at the top level names every request.
+    let (mut refuses_unless_allowed, mut allowed) = (false, false);
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -58,11 +66,40 @@ pub fn denies_all(text: &[u8]) -> bool {
                 }
                 open.push((applies_to_all(rest), name == "requireall"));
             }
-        } else if open.iter().all(|(all, _)| *all) && denies_line(line) {
-            return true;
+        } else if open.iter().all(|(all, _)| *all) {
+            if denies_line(line) {
+                return true;
+            }
+            match access(line) {
+                Access::Refusing => refuses_unless_allowed = true,
+                Access::Allowing => allowed = true,
+                Access::Other => {}
+            }
         }
     }
-    false
+    refuses_unless_allowed && !allowed
+}
+
+/// What a directive says of the requests nothing else names.
+enum Access {
+    /// `Order Allow,Deny` or `Order Mutual-Failure`: refused unless allowed.
+    Refusing,
+    /// `Allow from all`.
+    Allowing,
+    Other,
+}
+
+fn access(line: &str) -> Access {
+    let line = line.to_ascii_lowercase();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words[..] {
+        ["allow", "from", "all", ..] => Access::Allowing,
+        ["order", ..] => match words[1..].concat().as_str() {
+            "allow,deny" | "mutual-failure" => Access::Refusing,
+            _ => Access::Other,
+        },
+        _ => Access::Other,
+    }
 }
 
 /// A section's name and its arguments, the quotes of each taken off and a

@@ -33,6 +33,17 @@ pub(crate) fn wp_rand(min: i64, max: i64) -> Result<i64, SdkError> {
     drawn(hyscribe_auth::wp_rand(min, max))
 }
 
+/// `wp_rand( $min, $max )` for a host's own call of it, the reason a draw
+/// failed as text: the one draw behind `random.wp-rand` and the page
+/// context's `wp_rand`, so the two answer alike.
+pub fn wp_rand_text(min: i64, max: i64) -> Result<i64, String> {
+    as_text(wp_rand(min, max))
+}
+
+fn as_text<T>(drawn: Result<T, SdkError>) -> Result<T, String> {
+    drawn.map_err(|why| format!("{why:?}"))
+}
+
 /// `wp_generate_password()`, its `random_password` filter run over the
 /// other extensions' callbacks.
 pub(crate) fn wp_generate_password(

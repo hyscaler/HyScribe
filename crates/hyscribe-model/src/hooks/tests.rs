@@ -675,11 +675,15 @@ struct Blocks;
 
 impl Dispatch for Blocks {
     fn attached(&self, hook: &str) -> bool {
-        hook == "maybe_null"
+        hook.starts_with("maybe_")
     }
 
-    fn filter(&self, _: &str, _: Value, _: &[Value]) -> Value {
-        Value::Null
+    fn filter(&self, hook: &str, _: Value, _: &[Value]) -> Value {
+        if hook == "maybe_null" {
+            Value::Null
+        } else {
+            Value::Int(7)
+        }
     }
 
     fn action(&self, _: &str, _: &[Value]) {}
@@ -725,5 +729,7 @@ fn the_block_functions_ask_the_dispatcher_of_the_thread() {
         // An answer of `null` is taken, where `apply_filters` keeps the value.
         let answer = apply_filters_taking_any("maybe_null", Value::Int(1), Vec::new);
         assert_eq!(answer, Value::Null);
+        let answer = apply_filters_taking_any("maybe_int", Value::Int(1), Vec::new);
+        assert_eq!(answer, Value::Int(7));
     });
 }

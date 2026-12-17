@@ -31,7 +31,7 @@ pub(super) fn denies(folder: &Path) -> bool {
 /// Whether the `.htaccess` `text` denies everything at its top level, past
 /// comments and the sections of single files. What it cannot tell is a
 /// denial: a folder is served only where Apache plainly would.
-pub(crate) fn denies_all(text: &[u8]) -> bool {
+pub fn denies_all(text: &[u8]) -> bool {
     let text = String::from_utf8_lossy(text)
         .replace("\\\r\n", " ")
         .replace("\\\n", " ");

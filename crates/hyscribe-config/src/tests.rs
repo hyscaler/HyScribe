@@ -1123,22 +1123,25 @@ fn values_with_a_login_are_secret() {
         "x://a:b@c?d=e",
         "https://ok.test/a@b",
         "s3://key:secret@bucket",
+        // A password holding what ends an authority.
+        "redis://user:p/ass@cache:6379/0",
+        "redis://user:p?ass@cache:6379/0",
+        "redis://user:p#ass@cache:6379/0",
+        "user:p/ass@host/db",
+        // An `@` after a scheme is read as a login, the safe side.
+        "https://ok.test/a@b",
+        "https://shop.test/?u=a@b",
     ] {
-        assert_eq!(
-            secret_value(value),
-            value != "https://ok.test/a@b",
-            "{value}"
-        );
+        assert!(secret_value(value), "{value}");
     }
     for value in [
         "",
         "true",
         "42",
         "https://shop.test/path",
-        "https://shop.test/a@b",
         "me@example.test",
         "a:b",
-        "https://shop.test/?u=a@b",
+        "https://shop.test/a/b",
     ] {
         assert!(!secret_value(value), "{value}");
     }

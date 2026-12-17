@@ -125,14 +125,13 @@ pub fn secret_constant(name: &str) -> bool {
 
 /// Whether `value` carries a login: a URL with user info, as
 /// `scheme://user:password@host/`, or a DSN of `user:password@host`. Such a
-/// value is never given to an extension, whatever its name.
+/// value is never given to an extension, whatever its name. The user info is
+/// everything before the last `@`, a password holding `/`, `?` or `#`
+/// included, so a value that holds an `@` after a scheme is one too.
 pub fn secret_value(value: &str) -> bool {
-    let authority = match value.split_once("://") {
-        Some((_, rest)) => rest.split(['/', '?', '#']).next().unwrap_or_default(),
-        None => value.split(['/', '?', '#']).next().unwrap_or_default(),
-    };
-    match authority.rsplit_once('@') {
-        Some((user, _)) => value.contains("://") || user.contains(':'),
+    let rest = value.split_once("://").map_or(value, |(_, rest)| rest);
+    match rest.rsplit_once('@') {
+        Some((user, _)) => rest.len() != value.len() || user.contains(':'),
         None => false,
     }
 }

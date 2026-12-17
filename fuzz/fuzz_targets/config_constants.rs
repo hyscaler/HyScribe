@@ -19,8 +19,9 @@ fuzz_target!(|input: (&str, &str)| {
         assert!(!hyscribe_config::secret_constant(&given));
         assert!(!hyscribe_config::secret_value(&text));
     }
-    // A URL with user info is a login wherever it stands.
-    let plain = |text: &str| !text.contains(['/', '?', '#', '@']);
+    // A URL with user info is a login wherever it stands, the password
+    // holding `/`, `?` or `#` too.
+    let plain = |text: &str| !text.contains('@');
     if plain(name) && plain(value) {
         assert!(hyscribe_config::secret_value(&format!(
             "scheme://{name}:{value}@host/"

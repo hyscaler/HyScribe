@@ -15,6 +15,11 @@ fuzz_target!(|data: &[u8]| {
         let denied = [deny, data].concat();
         assert!(htaccess_denies_all(&denied));
     }
+    // A section opened and closed on one line is not understood: denied.
+    assert!(htaccess_denies_all(
+        b"<IfModule mod_authz_core.c> Require all denied </IfModule>\n"
+    ));
+    assert!(htaccess_denies_all(b"<Files a> deny from all </Files>\n"));
     // Refused unless an `Allow` names the request, whatever else it holds.
     assert!(htaccess_denies_all(b"Order Allow,Deny\n"));
     assert!(htaccess_denies_all(

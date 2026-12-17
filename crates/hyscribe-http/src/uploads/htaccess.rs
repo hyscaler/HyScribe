@@ -52,18 +52,20 @@ pub fn denies_all(text: &[u8]) -> bool {
         if line.starts_with("</") {
             open.pop();
         } else if let Some(rest) = line.strip_prefix('<') {
-            // A section opened and closed on one line holds nothing here.
-            if !line.contains("</") {
-                let (name, _) = section(rest);
-                let all = open.iter().all(|(all, _)| *all);
-                // Apache answers 500 for a `<RequireNone>` that negates
-                // nothing: it is made to sit in a `<RequireAll>`.
-                let alone = !open.last().is_some_and(|(_, require_all)| *require_all);
-                if all && alone && name == "requirenone" {
-                    return true;
-                }
-                open.push((applies_to_all(rest), name == "requireall"));
+            // A section opened and closed on one line is not Apache's
+            // syntax (it denies or fails): not understood, so not served.
+            if line.contains("</") {
+                return true;
             }
+            let (name, _) = section(rest);
+            let all = open.iter().all(|(all, _)| *all);
+            // Apache answers 500 for a `<RequireNone>` that negates
+            // nothing: it is made to sit in a `<RequireAll>`.
+            let alone = !open.last().is_some_and(|(_, require_all)| *require_all);
+            if all && alone && name == "requirenone" {
+                return true;
+            }
+            open.push((applies_to_all(rest), name == "requireall"));
         } else if open.iter().all(|(all, _)| *all) {
             if denies_line(line) {
                 return true;

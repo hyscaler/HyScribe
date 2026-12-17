@@ -122,13 +122,33 @@ fn crop_of(crop: &Value) -> Crop {
         return Crop::No;
     }
     match crop.as_array() {
-        Some([(_, x), (_, y)]) => {
-            let at = |value: &Value| String::from_utf8_lossy(&value.to_php_string()).into_owned();
-            Crop::At(at(x), at(y))
+        Some(list) if list.len() == 2 && list_offsets(list) == (Some(0), Some(1)) => {
+            let (x, y) = list_positions(list);
+            Crop::At(x, y)
         }
         Some(_) => Crop::Other(crop.clone()),
         None => Crop::centre(),
     }
+}
+
+/// The offsets 0 and 1 of a list, as `list( $x, $y ) = $crop` reads them.
+fn list_offsets(list: &[(Key, Value)]) -> (Option<i64>, Option<i64>) {
+    let has = |n| list.iter().any(|(key, _)| *key == Key::Int(n)).then_some(n);
+    (has(0), has(1))
+}
+
+/// The positions `list( $x, $y ) = $crop` gives: a missing offset is null,
+/// which `image_resize_dimensions()` takes as the centre.
+fn list_positions(list: &[(Key, Value)]) -> (String, String) {
+    let at = |n| {
+        list.iter()
+            .find(|(key, _)| *key == Key::Int(n))
+            .map_or_else(
+                || "center".to_owned(),
+                |(_, value)| String::from_utf8_lossy(&value.to_php_string()).into_owned(),
+            )
+    };
+    (at(0), at(1))
 }
 
 /// `intermediate_image_sizes_advanced`'s array: each size's name and its
@@ -220,14 +240,19 @@ pub fn image_resize_dimensions(
     }
     // PHP's refusal of a size larger than the image is left to the check of
     // the same size below, which gives the same answer.
-    // A list of other than two positions crops from the centre.
+    // A list of other than two entries crops from the centre; one of two
+    // reads offsets 0 and 1, and a missing one is the centre.
     let at = match crop {
         Crop::No => None,
-        Crop::At(x, y) => Some((x.as_str(), y.as_str())),
-        Crop::Other(_) => Some(("center", "center")),
+        Crop::At(x, y) => Some((x.clone(), y.clone())),
+        Crop::Other(list) => match list.as_array() {
+            Some(list) if list.len() == 2 => Some(list_positions(list)),
+            _ => Some(("center".to_owned(), "center".to_owned())),
+        },
     };
     let (s_x, s_y, new_w, new_h, crop_w, crop_h) = match at {
         Some((x, y)) => {
+            let (x, y) = (x.as_str(), y.as_str());
             let aspect = f64::from(orig_w) / f64::from(orig_h);
             let mut new_w = dest_w.min(orig_w);
             let mut new_h = dest_h.min(orig_h);

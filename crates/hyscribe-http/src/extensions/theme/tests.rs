@@ -1190,6 +1190,24 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
             size("ext_corner", 100, 100),
         ]
     );
+    // A theme with 32 sizes leaves the extension's out, each logged once.
+    for n in 1..32 {
+        let call = ThemeCall::ImageSize(format!("t{n}"), 1, 1, Value::Bool(false));
+        assert_eq!(running.theme.answer(&call), Ok(Value::Null));
+    }
+    let mut log = Vec::new();
+    let full = crate::extensions::merged_image_sizes(&running, &mut log);
+    assert_eq!(full.len(), 32);
+    assert!(full.iter().all(|size| !size.name.starts_with("ext_")));
+    let log = String::from_utf8(log).unwrap();
+    let why = "a site adds at most 32 image sizes";
+    for name in ["ext_wide", "ext_crop", "ext_corner"] {
+        let line = format!("image size {name} of an extension left out: {why}\n");
+        assert!(log.contains(&line), "{log}");
+    }
+    let mut again = Vec::new();
+    crate::extensions::merged_image_sizes(&running, &mut again);
+    assert!(again.is_empty());
     let none = Site {
         running: None,
         ..Arc::try_unwrap(site).ok().unwrap()

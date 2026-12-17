@@ -66,6 +66,8 @@ add_image_size( 'c_three', 100, 100, array( 'right', 'bottom', 'x' ) );
 add_image_size( 'c_float', 100, 100, 0.0 );
 add_image_size( 'c_zero', 100, 100, '0' );
 add_image_size( 'c_pos', 100, 100, array( 'right', 'bottom' ) );
+add_image_size( 'c_named', 100, 100, array( 'a' => 'right', 'b' => 'bottom' ) );
+add_image_size( 'c_half', 100, 100, array( 0 => 'right', 'b' => 'bottom' ) );
 image_sizes_row( 'crops' );
 $resize = array();
 foreach ( wp_get_registered_image_subsizes() as $name => $size ) {

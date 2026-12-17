@@ -748,16 +748,7 @@ impl Site {
         let Some(running) = &self.running else {
             return Vec::new();
         };
-        let mut sizes = Vec::new();
-        let all = running
-            .theme
-            .image_sizes()
-            .into_iter()
-            .chain(running.request.image_sizes());
-        for size in all {
-            let _ = hyscribe_model::image_sizes::add(&mut sizes, size);
-        }
-        sizes
+        extensions::merged_image_sizes(running, &mut std::io::stderr())
     }
 
     /// The rewrite rules for the permalink options as they are now, with

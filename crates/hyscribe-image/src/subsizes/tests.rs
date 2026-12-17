@@ -732,6 +732,16 @@ fn registered_sizes_are_php_s() {
         let at = at.iter().enumerate();
         Value::Array(at.map(|(n, to)| (Key::Int(n as i64), text(to))).collect())
     };
+    let named = |at: &[(&str, &str)]| {
+        let at = at
+            .iter()
+            .map(|(key, to)| (Key::String(key.as_bytes().to_vec()), text(to)));
+        Value::Array(at.collect())
+    };
+    let half = Value::Array(vec![
+        (Key::Int(0), text("right")),
+        (Key::String(b"b".to_vec()), text("bottom")),
+    ]);
     let corner = Value::Array(vec![
         (Key::Int(0), text("left")),
         (Key::Int(1), text("top")),
@@ -800,6 +810,13 @@ fn registered_sizes_are_php_s() {
                 ),
                 size("c_zero", 100, 100, text("0")),
                 size("c_pos", 100, 100, positions(&["right", "bottom"])),
+                size(
+                    "c_named",
+                    100,
+                    100,
+                    named(&[("a", "right"), ("b", "bottom")]),
+                ),
+                size("c_half", 100, 100, half.clone()),
             ],
             &changed,
         ),
@@ -813,13 +830,23 @@ fn registered_sizes_are_php_s() {
                     Crop::At(x, y) if x == "center" && y == "center" => "true".to_string(),
                     Crop::At(x, y) => format!("[\"{x}\",\"{y}\"]"),
                     Crop::Other(list) => {
-                        let at = list.as_array().unwrap_or_default().iter();
-                        let at: Vec<String> = at
-                            .map(|(_, to)| {
-                                format!("\"{}\"", String::from_utf8_lossy(&to.to_php_string()))
-                            })
-                            .collect();
-                        format!("[{}]", at.join(","))
+                        let at = list.as_array().unwrap_or_default();
+                        let plain = at
+                            .iter()
+                            .enumerate()
+                            .all(|(n, (k, _))| *k == Key::Int(n as i64));
+                        let entry = |(key, to): &(Key, Value)| {
+                            let to = String::from_utf8_lossy(&to.to_php_string()).into_owned();
+                            let key = String::from_utf8_lossy(&key.to_php_string()).into_owned();
+                            if plain {
+                                format!("\"{to}\"")
+                            } else {
+                                format!("\"{key}\":\"{to}\"")
+                            }
+                        };
+                        let at: Vec<String> = at.iter().map(entry).collect();
+                        let (open, close) = if plain { ("[", "]") } else { ("{", "}") };
+                        format!("{open}{}{close}", at.join(","))
                     }
                 };
                 format!(
@@ -864,6 +891,26 @@ fn crops_resize_as_php_resizes() {
         ),
         ("c_zero", Value::String(b"0".to_vec())),
         ("c_pos", positions(&["right", "bottom"])),
+        (
+            "c_named",
+            Value::Array(vec![
+                (Key::String(b"a".to_vec()), Value::String(b"right".to_vec())),
+                (
+                    Key::String(b"b".to_vec()),
+                    Value::String(b"bottom".to_vec()),
+                ),
+            ]),
+        ),
+        (
+            "c_half",
+            Value::Array(vec![
+                (Key::Int(0), Value::String(b"right".to_vec())),
+                (
+                    Key::String(b"b".to_vec()),
+                    Value::String(b"bottom".to_vec()),
+                ),
+            ]),
+        ),
     ];
     let added = crops.map(|(name, crop)| AddedSize {
         name: name.into(),
@@ -883,20 +930,29 @@ fn crops_resize_as_php_resizes() {
     assert!(golden.lines().any(|l| l == line), "{line}");
 }
 
-/// A list of two positions is read in order whatever its keys
-/// (`list( $x, $y ) = $crop`), as PHP's `image_resize_dimensions()` takes them.
+/// `list( $x, $y ) = $crop` reads offsets 0 and 1: a two-entry crop with
+/// other keys crops from the centre, and one with only one of them takes it
+/// (`c_named` and `c_half` of `reference/image-sizes/golden.php`).
 #[test]
-fn a_crop_with_named_keys_is_read_in_order() {
-    let at = |a: &str, b: &str| {
-        let text = |s: &str| Value::String(s.as_bytes().to_vec());
-        Value::Array(vec![
-            (Key::String(b"x".to_vec()), text(a)),
-            (Key::String(b"y".to_vec()), text(b)),
-        ])
-    };
+fn a_crop_with_named_keys_is_centred() {
+    let text = |s: &str| Value::String(s.as_bytes().to_vec());
+    let entry = |key: Key, to: &str| (key, text(to));
+    let named = Value::Array(vec![
+        entry(Key::String(b"a".to_vec()), "right"),
+        entry(Key::String(b"b".to_vec()), "bottom"),
+    ]);
+    assert_eq!(crop_of(&named), Crop::Other(named.clone()));
+    let dims = |crop: &Crop| image_resize_dimensions((3000, 2000), (100, 100), crop).unwrap();
+    assert_eq!(dims(&Crop::Other(named)), dims(&Crop::centre()));
+    let half = Value::Array(vec![
+        entry(Key::Int(0), "right"),
+        entry(Key::String(b"b".to_vec()), "bottom"),
+    ]);
+    let crop = crop_of(&half);
+    assert_eq!(crop, Crop::Other(half));
     assert_eq!(
-        crop_of(&at("right", "bottom")),
-        Crop::At("right".into(), "bottom".into())
+        dims(&crop),
+        dims(&Crop::At("right".into(), "center".into()))
     );
 }
 

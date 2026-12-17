@@ -334,7 +334,8 @@ fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
             .into_iter()
             .filter(|other| (kind, &other.manifest.id) != (manifest.kind, &manifest.id));
         for other in others {
-            let files = kind == Kind::Plugin && manifest.kind == Kind::Plugin;
+            // A theme stands in for no plugin file, so it claims none.
+            let files = kind == Kind::Plugin;
             if let (true, Some(why)) = (files, claimed(manifest, &other.manifest)) {
                 return Err(why);
             }

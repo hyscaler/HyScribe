@@ -248,6 +248,12 @@ impl Manifest {
             if shown.iter().any(|text| !text.is_empty()) {
                 return Err("a theme's name and headers are read from its public/style.css".into());
             }
+            if !self.grants.database.own.is_empty() {
+                return Err(
+                    "a theme owns no table: it has no activate, upgrade or uninstall to make or drop one"
+                        .into(),
+                );
+            }
             if BEFORE_THEMES.contains(&self.sdk.as_str()) {
                 return Err("a theme is built against SDK 0.3 or later".into());
             }

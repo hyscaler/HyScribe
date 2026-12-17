@@ -1266,7 +1266,13 @@ impl PageSite for Role {
             style: style.to_vec(),
             screenshot,
             package: crate::plugins::Plugin {
-                approved: !(self.variant() == "x36wait" && slug.ends_with("child")),
+                approved: !(self.variant() == "x36wait" && slug.ends_with("child"))
+                    && self.variant() != "x36pending",
+                origin: if self.variant() == "x36pending" {
+                    crate::plugins::Origin::Unsigned
+                } else {
+                    crate::plugins::Origin::default()
+                },
                 grants: vec![(
                     "Options",
                     vec!["theme_mods_hyscribe-classic-fixture-child".into()],

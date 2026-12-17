@@ -620,7 +620,12 @@ fn a_save_keeps_the_gaps_of_the_merge() {
         Arc::new(hooked(vec![("core/post-content", "last_child", "ext/a")]));
     let save = |meta: Option<&[u8]>| {
         let saved = scoped(&dispatch, || {
-            for_save(b"<p>x</p>", ("post", meta), &Value::Null, b"theme")
+            for_save(
+                b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->",
+                ("post", meta),
+                &Value::Null,
+                b"theme",
+            )
         });
         json_encode(&saved.ignored.unwrap()).unwrap()
     };
@@ -634,9 +639,10 @@ fn a_save_keeps_the_gaps_of_the_merge() {
         save(Some(br#"["ext\/b","ext\/a","ext\/b"]"#)),
         br#"["ext\/b","ext\/a"]"#
     );
-    // No repeat before a new value in the meta alone leaves a gap.
+    // `array_merge()` numbers the values again before the merge, so a repeat
+    // in the meta's own list is no gap in the end.
     assert_eq!(
         save(Some(br#"["ext\/a","ext\/a","ext\/c"]"#)),
-        br#"{"0":"ext\/a","2":"ext\/c"}"#
+        br#"["ext\/a","ext\/c"]"#
     );
 }

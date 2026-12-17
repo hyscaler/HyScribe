@@ -3479,12 +3479,9 @@ fn card_spans(page: &str) -> String {
         false => page.to_string(),
     };
     let mut found = Vec::new();
-    let mut rest = text.as_str();
-    while let Some(start) = rest.find("<i class=\"ext-bc\">") {
-        let tail = &rest[start..];
-        let end = tail.find("</i>").map_or(tail.len(), |end| end + 4);
-        found.push(&tail[..end]);
-        rest = &tail[end..];
+    for piece in text.split("<i class=\"ext-bc\">").skip(1) {
+        let inside = piece.split("</i>").next().unwrap_or_default();
+        found.push(format!("<i class=\"ext-bc\">{inside}</i>"));
     }
     found.join("\n")
 }

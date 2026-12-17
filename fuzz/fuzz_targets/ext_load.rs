@@ -189,7 +189,12 @@ impl Site for Empty {
     fn the_content(&self, _: u64) -> Result<Option<Vec<u8>>, Unread> {
         Ok(None)
     }
-    fn main_query_var(&self, _: &str, _: &Value) -> Result<(), String> {
+    fn main_query_var(
+        &self,
+        _: &str,
+        _: &Value,
+        _: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
         Ok(())
     }
     fn url_to_postid(&self, _: &str) -> Result<u64, String> {

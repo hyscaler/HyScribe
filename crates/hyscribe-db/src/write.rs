@@ -375,19 +375,20 @@ impl<'w> Write<'w> {
     }
 
     /// Keeps what was written since the innermost savepoint, as part of the
-    /// action. A failure fails the action, after which no savepoint is used.
+    /// action. A failure fails the action and leaves the savepoint counted,
+    /// as the server may still hold it.
     pub async fn release(&mut self) -> Result<(), DbError> {
-        let released = self.on_savepoint("RELEASE SAVEPOINT").await;
+        self.on_savepoint("RELEASE SAVEPOINT").await?;
         self.savepoints.pop();
-        released
+        Ok(())
     }
 
     /// Undoes what was written since the innermost savepoint. The action
     /// still announces it, as a reread costs less than a stale read.
     pub async fn rollback_to(&mut self) -> Result<(), DbError> {
-        let undone = self.on_savepoint("ROLLBACK TO SAVEPOINT").await;
+        self.on_savepoint("ROLLBACK TO SAVEPOINT").await?;
         self.posts = self.savepoints.pop().unwrap_or_default();
-        undone
+        Ok(())
     }
 
     /// Runs `verb` on the innermost savepoint, named after its depth, as a

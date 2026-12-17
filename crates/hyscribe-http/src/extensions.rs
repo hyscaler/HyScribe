@@ -95,12 +95,18 @@ const TRANSACTION: std::time::Duration = std::time::Duration::from_secs(2);
 /// time, and before the extension ended it.
 const EXPIRED: &str = "the transaction ran out of time and was rolled back";
 
+/// What an extension's statement answers, with accounts on, while another
+/// extension's transaction holds the connection it would run on.
+const ELSEWHERE: &str =
+    "another extension's transaction is open, outside this extension's database account";
+
 /// The transaction an extension holds open in a page view.
 #[derive(Default)]
 enum Opened {
     #[default]
     Closed,
-    Open(Box<Open>, Handle),
+    /// With the extensions in it: its own, then those of its savepoints.
+    Open(Box<Open>, Handle, Vec<String>),
     /// Rolled back at its time, or a call is running in it.
     Lost,
 }
@@ -108,6 +114,23 @@ enum Opened {
 impl Opened {
     fn closed(&self) -> bool {
         matches!(self, Opened::Closed)
+    }
+
+    /// Whether `slug`'s statements may run in it: one rolled back at its
+    /// time answers that when they are sent.
+    fn holds(&self, slug: &str) -> bool {
+        match self {
+            Opened::Open(_, _, slugs) => slugs.iter().any(|held| held == slug),
+            _ => true,
+        }
+    }
+
+    /// The savepoints' extensions, while it is open.
+    fn slugs(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Opened::Open(_, _, slugs) => Some(slugs),
+            _ => None,
+        }
     }
 
     /// What it holds, for a call to run in it: lost unless put back.
@@ -125,7 +148,7 @@ async fn expire(opened: Arc<std::sync::Mutex<Opened>>, until: tokio::time::Insta
     tokio::time::sleep_until(until).await;
     let mut opened = lock(&opened);
     // One opened since has a time of its own.
-    if matches!(&*opened, Opened::Open(open, _) if open.until() <= until) {
+    if matches!(&*opened, Opened::Open(open, ..) if open.until() <= until) {
         *opened = Opened::Lost;
     }
 }
@@ -700,10 +723,10 @@ impl Live {
                     match held {
                         Opened::Closed => {}
                         Opened::Lost => return Err(EXPIRED.into()),
-                        Opened::Open(open, handle) => {
+                        Opened::Open(open, handle, slugs) => {
                             let ran = open.run(async |write| job(write).await).await;
                             let open = ran.ok_or(EXPIRED.to_string())?;
-                            *lock(&self.9) = Opened::Open(Box::new(open), handle);
+                            *lock(&self.9) = Opened::Open(Box::new(open), handle, slugs);
                             return answered.await.unwrap_or(Err(GONE.into()));
                         }
                     }
@@ -719,6 +742,12 @@ impl Live {
                 answer.unwrap_or(Err(GONE.into()))
             }
         }
+    }
+
+    /// Forgets the innermost savepoint's extension, a page view's
+    /// transaction being open.
+    fn left_savepoint(&self) {
+        lock(&self.9).slugs().and_then(Vec::pop);
     }
 
     /// The read session of a page view, unless a write is firing an action
@@ -1495,9 +1524,13 @@ impl hyscribe_ext::Site for Live {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
             let own = accounts.map(|accounts| accounts.db(slug));
-            let closed = lock(&self.9).closed();
+            let (closed, holds) = {
+                let opened = lock(&self.9);
+                (opened.closed(), opened.holds(slug))
+            };
             let on = match (own, statement.kind()) {
                 (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
                 _ if !closed => None,
                 // DDL, which the main account runs.
                 (Some(Some(_)), Kind::Truncate) => None,
@@ -1536,7 +1569,8 @@ impl hyscribe_ext::Site for Live {
                 let open = tokio::task::block_in_place(|| handle.block_on(open));
                 let begun = open.map(|open| {
                     let until = open.until();
-                    *lock(&self.9) = Opened::Open(Box::new(open), handle.clone());
+                    let slugs = vec![slug.to_string()];
+                    *lock(&self.9) = Opened::Open(Box::new(open), handle.clone(), slugs);
                     handle.spawn(expire(self.9.clone(), until));
                     Begun::Transaction
                 });
@@ -1545,20 +1579,26 @@ impl hyscribe_ext::Site for Live {
             _ => {
                 let savepoint: Work<_, _> =
                     Box::new(|write| Box::pin(async move { write.savepoint().await }));
-                self.ask(savepoint).map(|()| Begun::Savepoint)
+                self.ask(savepoint)?;
+                if let Some(slugs) = lock(&self.9).slugs() {
+                    slugs.push(slug.to_string());
+                }
+                Ok(Begun::Savepoint)
             }
         }
     }
 
     fn commit(&self, begun: Begun) -> Result<(), String> {
         if begun == Begun::Savepoint {
-            return self.ask(Box::new(|write| {
+            let released = self.ask(Box::new(|write| {
                 Box::pin(async move { write.release().await })
             }));
+            self.left_savepoint();
+            return released;
         }
         let held = std::mem::take(&mut *lock(&self.9));
         match held {
-            Opened::Open(open, handle) => {
+            Opened::Open(open, handle, _) => {
                 let committed = open.commit();
                 tokio::task::block_in_place(|| handle.block_on(committed)).map_err(failed)
             }
@@ -1573,10 +1613,11 @@ impl hyscribe_ext::Site for Live {
             let undone: Work<_, _> =
                 Box::new(|write| Box::pin(async move { write.rollback_to().await }));
             let _ = self.ask(undone);
+            self.left_savepoint();
             return;
         }
         let held = std::mem::take(&mut *lock(&self.9));
-        if let Opened::Open(open, handle) = held {
+        if let Opened::Open(open, handle, _) = held {
             tokio::task::block_in_place(|| handle.block_on(open.rollback()));
         }
     }
@@ -1845,10 +1886,11 @@ pub async fn uninstall(
     // A failed read fails the action's next statement.
     let home = write.option_value("home").await.unwrap_or_default();
     let home = String::from_utf8_lossy(&home.unwrap_or_default()).into_owned();
-    let active = write.option_value("active_plugins").await;
-    let active = active.unwrap_or_default();
-    let active = hyscribe_admin::plugins::option_array(active.as_deref()).unwrap_or_default();
-    let active = files(&active);
+    // The indexes other active plugins declare stay, so not knowing them
+    // stops the uninstall: its drops run on connections of their own.
+    let active = write.option_value("active_plugins").await.map_err(failed)?;
+    let active = hyscribe_admin::plugins::option_array(active.as_deref());
+    let active = files(&active.ok_or("active_plugins does not read")?);
     let posting = Posting {
         user: 0,
         admin: format!("{home}/hs-admin/"),

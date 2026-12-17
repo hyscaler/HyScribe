@@ -286,6 +286,8 @@ async fn a_failed_release_fails_the_action() {
     ran(&mut write, add).await;
     write.fail_after(0);
     assert!(write.release().await.is_err());
+    assert!(write.rollback_to().await.is_err());
+    assert_eq!(write.savepoints.len(), 2);
     write.fail_after(9);
     assert!(write.release().await.is_err());
     assert!(write.savepoint().await.is_err());

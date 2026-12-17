@@ -316,3 +316,68 @@ async fn a_transaction_needs_a_writer_and_an_account() {
     assert!(matches!(refused, Err(Unanswered::Failed(why)) if why == NO_ACCOUNT));
     asked(&live, |live| live.rollback(Begun::Transaction)).await;
 }
+
+/// With accounts on, a statement of an extension outside the open
+/// transaction is refused, as there it would run as the main account; in a
+/// transaction of its own, a savepoint of that one, it runs in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_s_transaction_takes_no_statement_from_outside_it() {
+    let _saves = SAVES.lock().await;
+    let (writer, live) = page_view().await;
+    let root = Database {
+        user: "root".into(),
+        password: Secret::new("reference-only"),
+        ..saves()
+    };
+    let as_root = Writer::open(&root, Mode::Primary).await.unwrap().unwrap();
+    let accounts = Arc::new(as_root.accounts(&root).await.unwrap());
+    let posts = ["posts".to_string()];
+    for slug in [SHOP, "other"] {
+        let granted = hyscribe_db::Granted {
+            own: &[],
+            read: &posts,
+            write: &[],
+            personal: false,
+        };
+        let password = Ok(format!("{slug}-drawn-password"));
+        accounts.grant(slug, password, granted).await.unwrap();
+    }
+    let Live(_, _, theme, fields, viewer, ..) = &*live;
+    let through = Through::Own(
+        Some(writer),
+        reader().await,
+        Some(accounts.clone()),
+        Handle::current(),
+    );
+    let live = Arc::new(Live(
+        through,
+        None,
+        theme.clone(),
+        fields.clone(),
+        viewer.clone(),
+        None,
+        None,
+        Arc::default(),
+        None,
+        live.9.clone(),
+    ));
+    let seen = asked(&live, |live| {
+        let alone = ran(live, POST).is_ok();
+        live.begin("other").unwrap();
+        let outside = ran(live, POST);
+        assert_eq!(live.begin(SHOP), Ok(Begun::Savepoint));
+        let within = ran(live, POST).is_ok();
+        live.commit(Begun::Savepoint).unwrap();
+        let left = ran(live, POST);
+        live.rollback(Begun::Transaction);
+        (alone, outside, within, left, ran(live, POST).is_ok())
+    });
+    let (alone, outside, within, left, after) = seen.await;
+    assert_eq!((alone, within, after), (true, true, true));
+    for refused in [outside, left] {
+        assert!(matches!(refused, Err(Unanswered::Failed(why)) if why == ELSEWHERE));
+    }
+    for slug in [SHOP, "other"] {
+        accounts.remove(slug).await.unwrap();
+    }
+}

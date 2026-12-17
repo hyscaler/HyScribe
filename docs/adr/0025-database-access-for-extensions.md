@@ -393,7 +393,7 @@ Every statement WooCommerce 11.3.2 sends was run through the checker: 1,002 shap
 - **Never nested silently.** A second `begin` of the same call is refused, where MySQL would commit the first. In an action, or within another extension's transaction, `begin` opens a savepoint and says so: its rollback undoes its own writes alone, and what it commits is kept only if the whole is
 - **No DDL within.** `TRUNCATE`, `dbDelta()`, dropping a table and adding an index run on connections of their own, which would wait for the transaction's locks: refused
 - The time to open, to commit and to roll back counts as the call's, as a statement's does
-- With accounts on, a transaction runs as the main account: while one is open in a page view, every statement of every extension goes through its connection, as in an action, so the checker is the one limit there and no extension's own account stands behind it. Kept so, as another extension's savepoint is on the same connection; an extension whose account could not be made opens none, and its statements stay refused in another's
+- With accounts on, a transaction runs as the main account: while one is open in a page view, the statements of its extension and of the extensions with a savepoint in it go through its connection, as in an action, so the checker is the one limit there and no extension's own account stands behind it. Another extension's statement, which would run there too, is refused until it opens a savepoint of its own; an extension whose account could not be made opens none, and its statements stay refused in another's
 - The host's own renderings (`the_content`, the loop) read on the read session, so they show what is committed
 
 ### Declared indexes

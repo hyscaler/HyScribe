@@ -2,6 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-17: The caches wait for a commit that may still land
+
+- A write whose request was cut off during its commit, by the time limit or a client that left, could land after the caches stopped waiting for it, which then served pages and rows from before it until they expired. The commit now runs to its end in a task of its own: while it may still land, neither the object cache nor the page cache keeps anything, and once it ends the site is told of the change again. A commit that lost its connection holds the caches back for a minute, past the time a server waits on a connection that stopped sending
+- A page larger than the page cache keeps is no longer read whole into memory first: past the limit, it is sent on as it comes, the part already read included
+
 ## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
 
 - An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names

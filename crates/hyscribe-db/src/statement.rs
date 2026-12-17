@@ -311,7 +311,7 @@ impl Write<'_> {
             return self.writer.truncate(statement, bounds).await;
         }
         let pool = &self.writer.pool;
-        match run(&mut self.tx, pool, parts(statement), bounds).await {
+        match run(self.tx.conn(), pool, parts(statement), bounds).await {
             Err((Unanswered::Server(message), DEADLOCK)) => {
                 self.failed = Some(DbError(message.clone()));
                 Err(Unanswered::Server(message))

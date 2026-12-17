@@ -394,6 +394,12 @@ impl Db {
         self.site.stats()
     }
 
+    /// Whether a commit of this process whose end was not seen may still
+    /// land, while which no cache keeps what it reads (ADR 0026).
+    pub fn unsettled(&self) -> bool {
+        self.site.unsettled()
+    }
+
     /// Empties the object cache when another HyScribe process has written
     /// since, as each lookup does: for layers that read no rows.
     pub fn refresh(&self) {

@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt as _;
 use hyscribe_db::cache::{Changes, Table};
 use hyscribe_ext::installed::private_dir;
 use sha2::{Digest, Sha256};
@@ -335,7 +337,7 @@ impl Entry {
 
     /// The response the entry answers, its gzip copy when the client takes it.
     fn response(&self, gzip: bool) -> Response {
-        let mut response = Response::new(axum::body::Body::from(match gzip {
+        let mut response = Response::new(Body::from(match gzip {
             true => self.gzip.clone(),
             false => self.body.clone(),
         }));
@@ -632,9 +634,10 @@ impl PageCache {
         index.passed.insert(key, now() + self.ttl);
     }
 
-    /// Stores `entry` under `key`, unless a purge came since the fill began
-    /// or the second's fills are spent: written to a temporary file, then
-    /// renamed into place. Whether it was stored.
+    /// Stores `entry` under `key`, unless a purge came since the fill began,
+    /// the second's fills are spent or a commit whose end was not seen may
+    /// still land: written to a temporary file, then renamed into place.
+    /// Whether it was stored.
     fn store(&self, key: Key, generation: u64, entry: &Entry) -> bool {
         let bytes = entry.encode();
         let tmp = self.root.join("tmp");
@@ -659,8 +662,10 @@ impl PageCache {
         }
         let allowed = self.check || index.fills.1 < FILLS_PER_SECOND;
         let path = self.root.join(key.relative_path());
+        let unsettled = self.db.as_ref().is_some_and(hyscribe_db::Db::unsettled);
         let placed = written.is_ok()
             && allowed
+            && !unsettled
             && index.generation == generation
             && path.parent().is_some_and(|dir| private_dir(dir).is_ok())
             && std::fs::rename(&name, &path).is_ok();
@@ -768,8 +773,13 @@ pub(crate) async fn serve(
         return response;
     }
     let (parts, body) = response.into_parts();
-    let body = match axum::body::to_bytes(body, usize::MAX).await {
-        Ok(body) => body.to_vec(),
+    let body = match read_up_to(body, MAX_ENTRY).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(whole)) => {
+            // Too large to keep: sent as it comes, never a hit.
+            cache.pass(key, filling.generation);
+            return Response::from_parts(parts, whole);
+        }
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let entry = Entry::new(now(), &parts, body);
@@ -789,7 +799,7 @@ pub(crate) async fn serve(
     match stored {
         true => entry.response(gzip),
         false => {
-            let mut response = Response::from_parts(parts, axum::body::Body::from(entry.body));
+            let mut response = Response::from_parts(parts, Body::from(entry.body));
             // A page that fits varies as its hits will; one too large never has hits.
             if fits {
                 let vary = HeaderValue::from_static("Accept-Encoding");
@@ -798,6 +808,21 @@ pub(crate) async fn serve(
             response
         }
     }
+}
+
+/// `body` read whole when it is at most `limit` bytes, else a body that
+/// sends what was read and then the rest.
+async fn read_up_to(body: Body, limit: usize) -> Result<Result<Vec<u8>, Body>, axum::Error> {
+    let mut rest = body.into_data_stream();
+    let mut read = Vec::new();
+    while let Some(chunk) = rest.next().await {
+        read.extend_from_slice(&chunk?);
+        if read.len() > limit {
+            let head = futures_util::stream::once(std::future::ready(Ok(Bytes::from(read))));
+            return Ok(Err(Body::from_stream(head.chain(rest))));
+        }
+    }
+    Ok(Ok(read))
 }
 
 /// The headers that tell a shared cache in front to keep an answer for

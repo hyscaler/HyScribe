@@ -304,7 +304,7 @@ async fn a_truncate_runs_outside_the_action() {
     assert_eq!(counted.rows, [[field("0")]]);
     // MySQL has no such limit to lift.
     let limit = sqlx::query_scalar("SELECT @@SESSION.max_statement_time")
-        .fetch_one(&mut *write.tx)
+        .fetch_one(write.tx.conn())
         .await;
     assert!(limit.map_or(hyscribe_testkit::mysql(), |limit: f64| limit == 0.0));
     drop(write);
@@ -433,7 +433,7 @@ async fn failures_before_the_statement() {
     drop(write);
     let mut write = writer.begin().await.unwrap();
     let id: u64 = sqlx::query_scalar("SELECT CONNECTION_ID()")
-        .fetch_one(&mut *write.tx)
+        .fetch_one(write.tx.conn())
         .await
         .unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("KILL {id}")))
@@ -613,7 +613,7 @@ async fn a_number_against_text_stays_outside_the_scope() {
          INSERT INTO wp_postmeta (post_id, meta_key, meta_value) \
          VALUES (1000002, '_hss_n', '7'), (1000002, '_hss_hidden', 'abc')",
     )
-    .execute(&mut *write.tx)
+    .execute(write.tx.conn())
     .await
     .unwrap();
     let sql =
@@ -630,7 +630,7 @@ async fn a_number_against_text_stays_outside_the_scope() {
     let every = sqlx::raw_sql(
         "UPDATE wp_postmeta SET meta_value = meta_value WHERE post_id = 1000002 AND meta_value = 7",
     )
-    .execute(&mut *write.tx)
+    .execute(write.tx.conn())
     .await;
     let scoped = write.extension(&statement, BOUNDS).await;
     assert!(
@@ -672,7 +672,7 @@ async fn scope_costs() {
         ", (SELECT 0 AS k UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 \
          UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) t"
     ))
-    .execute(&mut *write.tx)
+    .execute(write.tx.conn())
     .await
     .unwrap();
     let runs = 20;
@@ -693,7 +693,7 @@ async fn scope_costs() {
         let started = std::time::Instant::now();
         for _ in 0..runs {
             sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-                .execute(&mut *write.tx)
+                .execute(write.tx.conn())
                 .await
                 .unwrap();
         }
@@ -735,7 +735,7 @@ async fn statement_costs() {
         let query = sqlx::query(sqlx::AssertSqlSafe(statement.sql().to_owned()))
             .bind("publish")
             .bind("post");
-        query.fetch_all(&mut *write.tx).await.unwrap();
+        query.fetch_all(write.tx.conn()).await.unwrap();
     }
     println!("plain prepared statement: {:?}", started.elapsed() / runs);
     drop(write);

@@ -615,6 +615,7 @@ impl Grants {
     /// under a prefix ending in `*`, which never reaches a secret or an option
     /// of WordPress's or HyScribe's own, whatever the manifest says.
     fn option_granted(&self, name: &str) -> bool {
+        // The exact name alone is what lets a manifest name a core option.
         self.options.contains(name)
             || named(&self.options, name) && !secret_option(name) && !core_option(name)
     }

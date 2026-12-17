@@ -1763,6 +1763,18 @@ async fn styles_are_served_as_far_as_ported() {
         };
         theme.register_asset("x", &needs).unwrap();
         theme.register_asset("a-plugin", &style("a")).unwrap();
+        // A handle registered again keeps its first registration.
+        let again = Asset {
+            src: "b.css".into(),
+            ..style("a")
+        };
+        theme.register_asset("b-plugin", &again).unwrap();
+        let kept = lock(&theme.0).assets.clone();
+        assert_eq!(kept.iter().filter(|(_, a)| a.handle == "a").count(), 1);
+        assert_eq!(
+            kept.iter().find(|(_, a)| a.handle == "a").unwrap().0,
+            "a-plugin"
+        );
         assert!(theme.styles().is_empty());
         theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.

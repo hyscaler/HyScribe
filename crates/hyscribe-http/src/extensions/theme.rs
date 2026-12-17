@@ -740,7 +740,11 @@ impl Theme {
             return Ok(());
         }
         if asset.kind == AssetKind::Style {
-            state.assets.push((slug.into(), asset.clone()));
+            // `wp_register_style()` of a handle already registered keeps the
+            // first and answers false, which the SDK call cannot say.
+            if !state.assets.iter().any(|(_, a)| a.handle == asset.handle) {
+                state.assets.push((slug.into(), asset.clone()));
+            }
             return Ok(());
         }
         let footer = match asset.placement.as_str() {

@@ -144,13 +144,20 @@ foreach ( array( array( 'rgba.png', 30 ), array( 'rgb.png', -133 ), array( 'inde
 	$id = up( $c[0] );
 	dump( 'crop-turn-' . $c[0] . '-' . $c[1] ); ask( 'dump', $c[0], $id, $m( $crop( 0, 0, 25, 25 ), $turn( $c[1] ) ) );
 }
-// An alt text the request leaves null or empty: `isset()` is false for null, so the original's stays.
+// An alt text the request leaves null or empty: the argument's sanitizer makes null the empty text before `isset()`
+// sees it, so it is set and the original's is not copied; only an argument left out copies it.
 $q = up( 'small.jpg' );
 update_post_meta( $q, '_wp_attachment_image_alt', 'Kept alt' );
 ask( 'alt text of the original', 'small.jpg', $q, $m( $turn( 90 ) ) );
 ask( 'alt text null', 'small.jpg', $q, $m( $turn( 90 ) ) + array( 'alt_text' => null ) );
 ask( 'alt text empty', 'small.jpg', $q, $m( $turn( 90 ) ) + array( 'alt_text' => '' ) );
 ask( 'alt text own', 'small.jpg', $q, $m( $turn( 90 ) ) + array( 'alt_text' => 'Own' ) );
+// Null in the older arguments of numbers is no number: 400, not an argument left out.
+ask( 'old crop y null', $n, $p, array( 'x' => 10, 'y' => null, 'width' => 50, 'height' => 40 ) );
+ask( 'old crop x null', $n, $p, array( 'x' => null, 'y' => 20, 'width' => 50, 'height' => 40 ) );
+ask( 'old crop width null', $n, $p, array( 'x' => 10, 'y' => 20, 'width' => null, 'height' => 40 ) );
+ask( 'old rotation null', $n, $p, array( 'rotation' => null ) );
+ask( 'modifiers null', $n, $p, array( 'modifiers' => null, 'rotation' => 90 ) );
 $pdf = up( 'plain.txt' ); ask( 'not an image', 'plain.txt', $pdf, $m( $turn( 90 ) ) );
 $bmp = up( 'photo.bmp' ); ask( 'crop', 'photo.bmp', $bmp, $m( $crop( 10, 20, 50, 40 ) ) );
 wp_set_current_user( 1 );

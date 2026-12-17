@@ -156,7 +156,7 @@ fn allows_multiple(name: &str) -> bool {
         None => block_type(name).map(|t| t.supports.clone()),
     };
     match supports.as_ref().and_then(|s| s.get_str("multiple")) {
-        None | Some(Value::Bool(true) | Value::Array(_)) => true,
+        None | Some(Value::Null | Value::Bool(true) | Value::Array(_)) => true,
         Some(_) => false,
     }
 }
@@ -188,16 +188,15 @@ impl Run<'_> {
     /// The hooked block types of `anchor` at `position`, as the
     /// `hooked_block_types` filter leaves them, with the closure that
     /// suppresses a block of a single instance at `PHP_INT_MAX`.
-    fn types(&mut self, anchor: &Block, position: &str) -> Vec<(i64, String)> {
+    fn types(&mut self, anchor: &Block, position: &str) -> Vec<String> {
         let name = anchor.name.clone();
         let place = (name.clone().unwrap_or_default(), position.to_string());
-        let found = name.as_ref().and_then(|_| {
-            self.hooked
-                .iter()
-                .find(|(at, _)| *at == place)
-                .map(|(_, blocks)| blocks.clone())
-        });
-        let types = found.unwrap_or_default();
+        let types = self
+            .hooked
+            .iter()
+            .find(|(at, _)| *at == place)
+            .map(|(_, blocks)| blocks.clone())
+            .unwrap_or_default();
         let context = self.context;
         let args = || {
             let anchor = name.as_deref().map_or(Value::Null, text);
@@ -215,19 +214,15 @@ impl Run<'_> {
         if wrapped {
             return out;
         }
-        for (index, (key, item)) in answered.iter().enumerate() {
+        for (_, item) in answered {
             let Some(item) = item.as_bytes() else {
                 continue;
             };
             let name = String::from_utf8_lossy(item).into_owned();
-            let at = match key {
-                Key::Int(n) => *n,
-                Key::String(_) => i64::try_from(index).unwrap_or_default(),
-            };
             if self.suppressed(&name) {
                 continue;
             }
-            out.push((at, name));
+            out.push(name);
         }
         out
     }
@@ -292,7 +287,7 @@ impl Run<'_> {
     /// `insert_hooked_blocks()`.
     fn insert(&mut self, anchor: &Block, position: &str) -> Vec<u8> {
         let mut markup = Vec::new();
-        for (_, hooked) in self.types(anchor, position) {
+        for hooked in self.types(anchor, position) {
             let Some(parsed) = self.hooked_block(&hooked, position, anchor, true) else {
                 continue;
             };
@@ -311,9 +306,9 @@ impl Run<'_> {
         if types.is_empty() {
             return Vec::new();
         }
-        types.retain(|(_, hooked)| self.hooked_block(hooked, position, anchor, false).is_some());
+        types.retain(|hooked| self.hooked_block(hooked, position, anchor, false).is_some());
         let mut merged: Vec<Vec<u8>> = ignored(anchor).unwrap_or_default();
-        merged.extend(types.into_iter().map(|(_, hooked)| hooked.into_bytes()));
+        merged.extend(types.into_iter().map(String::into_bytes));
         let mut seen = Vec::new();
         let unique: Vec<(Key, Value)> = merged
             .into_iter()
@@ -428,17 +423,21 @@ pub fn apply_block_hooks_to_content(
     callback: Callback,
     stylesheet: &[u8],
 ) -> Vec<u8> {
-    apply(content, (context, callback, stylesheet), None)
+    apply(content, (context, callback, stylesheet), None, false)
 }
 
 /// [`apply_block_hooks_to_content`], the places before and after `wrapper`
-/// hooking nothing.
+/// hooking nothing. `always` parses and serializes the content with no
+/// block hooked too, as a save and the REST API's answers do: the markup
+/// then comes out in its canonical form, with the theme in each template
+/// part.
 fn apply(
     content: &[u8],
     (context, callback, stylesheet): (&Value, Callback, &[u8]),
     wrapper: Option<&str>,
+    always: bool,
 ) -> Vec<u8> {
-    if !active() {
+    if !always && !active() {
         return content.to_vec();
     }
     let parsed = parse_blocks(content);
@@ -534,18 +533,29 @@ pub struct FromPost {
 /// first and last child places.
 pub fn from_post_object(
     content: &[u8],
+    post: (&str, Option<&[u8]>),
+    context: &Value,
+    callback: Callback,
+    stylesheet: &[u8],
+) -> FromPost {
+    if !active() {
+        return FromPost {
+            content: content.to_vec(),
+            root_ignored: None,
+        };
+    }
+    from_post_object_always(content, post, context, callback, stylesheet)
+}
+
+/// [`from_post_object`] as the REST API's edit context runs it, which
+/// serializes the content again with no block hooked as well.
+pub fn from_post_object_always(
+    content: &[u8],
     (post_type, ignored_meta): (&str, Option<&[u8]>),
     context: &Value,
     callback: Callback,
     stylesheet: &[u8],
 ) -> FromPost {
-    let unchanged = || FromPost {
-        content: content.to_vec(),
-        root_ignored: None,
-    };
-    if !active() {
-        return unchanged();
-    }
     // Content with no block markup is wrapped in a classic block.
     let freeform = !content.windows(8).any(|w| w == b"<!-- wp:");
     let classic = freeform.then(|| delimited(Some("core/freeform"), &[], content));
@@ -568,7 +578,12 @@ pub fn from_post_object(
         _ => "core/post-content",
     };
     let wrapped = delimited(Some(wrapper), &attrs, inner);
-    let hooked = apply(&wrapped, (context, callback, stylesheet), Some(wrapper));
+    let hooked = apply(
+        &wrapped,
+        (context, callback, stylesheet),
+        Some(wrapper),
+        true,
+    );
     let root = parse_blocks(&extract_parent(&hooked)).into_iter().next();
     let root_ignored = root
         .and_then(|b| get(b.attrs.as_deref()?, &["metadata", "ignoredHookedBlocks"]).cloned())
@@ -626,8 +641,7 @@ pub struct Saved {
 
 /// `update_ignored_hooked_blocks_postmeta()` of a post of `post_type` that
 /// is saved with `content`, `existing` its meta `_wp_ignored_hooked_blocks`:
-/// the wrapper is made, and unmade, with no hook active too, where the post
-/// has ignored blocks to keep.
+/// the wrapper is made, and unmade, with no hook active too.
 pub fn for_save(
     content: &[u8],
     (post_type, existing): (&str, Option<&[u8]>),
@@ -652,7 +666,7 @@ pub fn for_save(
         _ => Vec::new(),
     };
     let markup = delimited(Some(wrapper), &attrs, content);
-    let serialized = apply(&markup, (context, Callback::Set, stylesheet), None);
+    let serialized = apply(&markup, (context, Callback::Set, stylesheet), None, true);
     let root = parse_blocks(&serialized).into_iter().next();
     // `array_unique( array_merge( $ignored, $existing ) )`: the list of the
     // wrapper's, which holds what the post's meta held, numbered again.

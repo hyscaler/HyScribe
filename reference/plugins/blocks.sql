@@ -14,4 +14,16 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
   (7702, 1, '2026-11-02 11:00:00', '2026-11-02 11:00:00',
     '<!-- wp:query {"queryId":7,"query":{"perPage":2,"pages":0,"offset":0,"postType":"post","order":"desc","orderBy":"date","inherit":false}} -->\n<div class="wp-block-query"><!-- wp:post-template -->\n<!-- wp:hyscribe-test/card {"label":"in-loop"} /-->\n<!-- /wp:post-template --></div>\n<!-- /wp:query -->',
     'Loop', '', 'publish', 'open', 'open', '', 'loop', '', '', '2026-11-02 11:00:00', '2026-11-02 11:00:00', '', 0,
-    'http://127.0.0.1:8081/?page_id=7702', 0, 'page', '', 0);
+    'http://127.0.0.1:8081/?page_id=7702', 0, 'page', '', 0),
+  (7703, 1, '2026-11-02 12:00:00', '2026-11-02 12:00:00',
+    '<!-- wp:hyscribe-test/card {"label":"add"} -->\n<!-- wp:hyscribe-test/card {"label":"add"} /-->\n<!-- /wp:hyscribe-test/card -->',
+    'Add', '', 'publish', 'open', 'open', '', 'add', '', '', '2026-11-02 12:00:00', '2026-11-02 12:00:00', '', 0,
+    'http://127.0.0.1:8081/?p=7703', 0, 'post', '', 0),
+  (7704, 1, '2026-11-02 12:00:00', '2026-11-02 12:00:00',
+    '<!-- wp:hyscribe-test/card {"label":"drop"} -->\n<!-- wp:hyscribe-test/card {"label":"drop"} /-->\n<!-- /wp:hyscribe-test/card -->',
+    'Drop', '', 'publish', 'open', 'open', '', 'drop', '', '', '2026-11-02 12:00:00', '2026-11-02 12:00:00', '', 0,
+    'http://127.0.0.1:8081/?p=7704', 0, 'post', '', 0),
+  (7705, 1, '2026-11-02 12:00:00', '2026-11-02 12:00:00',
+    '<!-- wp:hyscribe-test/card {"label":"top"} -->\n<!-- wp:hyscribe-test/card {"label":"change"} -->\n<!-- wp:hyscribe-test/card {"label":"leaf"} /-->\n<!-- /wp:hyscribe-test/card -->\n<!-- /wp:hyscribe-test/card -->',
+    'Change', '', 'publish', 'open', 'open', '', 'change', '', '', '2026-11-02 12:00:00', '2026-11-02 12:00:00', '', 0,
+    'http://127.0.0.1:8081/?p=7705', 0, 'post', '', 0);

@@ -6,6 +6,6 @@
 	"attributes": {
 		"label": { "type": "string", "default": "plain" }
 	},
-	"usesContext": [ "postId", "postType", "queryId", "query", "hyscribe-test/scope", "hyscribe-test/filtered" ],
+	"usesContext": [ "postId", "postType", "queryId", "query", "hyscribe-test/scope", "hyscribe-test/filtered", "hyscribe-test/extra" ],
 	"providesContext": { "hyscribe-test/scope": "label" }
 }

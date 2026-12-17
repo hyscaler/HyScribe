@@ -1077,19 +1077,26 @@ async fn post_writes_are_php_s() {
 
 /// The blocks an extension hooks, as the test extension's block types are
 /// in the `blocks` state.
-struct HookedBlocks;
+#[derive(Default)]
+struct HookedBlocks {
+    /// The context each call of `hooked_block_types` was handed.
+    contexts: std::sync::Mutex<Vec<hyscribe_phpser::Value>>,
+}
 
 impl hyscribe_model::hooks::Dispatch for HookedBlocks {
-    fn attached(&self, _: &str) -> bool {
-        false
+    fn attached(&self, hook: &str) -> bool {
+        hook == "hooked_block_types"
     }
 
     fn filter(
         &self,
-        _: &str,
+        hook: &str,
         value: hyscribe_phpser::Value,
-        _: &[hyscribe_phpser::Value],
+        args: &[hyscribe_phpser::Value],
     ) -> hyscribe_phpser::Value {
+        if let (true, Some(context)) = (hook == "hooked_block_types", args.get(2)) {
+            self.contexts.lock().unwrap().push(context.clone());
+        }
         value
     }
 
@@ -1117,20 +1124,46 @@ async fn saves_with_hooked_blocks_are_php_s() {
     let _saves = crate::admin::tests::SAVES.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let body = r#"{"content":"<!-- wp:post-title /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->"}"#;
+    // Markup out of canonical form and a template part with no theme: what a
+    // save stores when the algorithm runs with no block hooked.
+    let plain = r#""<!-- wp:paragraph {\"b\":1,\"align\":\"left\"} -->\n<p class=\"has-text-align-left\">Plain</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:template-part {\"slug\":\"x\"} /-->""#;
+    let updated = format!(r#"{{"content":{plain}}}"#);
+    let created = format!(r#"{{"content":{plain},"title":"Canonical","status":"draft"}}"#);
+    let kept = Some(r#"["hyscribe-test\/hooked"]"#);
+    let one = "/?rest_route=/wp/v2/posts/1";
     let cases = [
-        ("rest-posts-update-hooked", None, true),
+        ("rest-posts-update-hooked", one, body, None, true),
         (
             "rest-posts-update-hooked-existing",
+            one,
+            body,
             Some(r#"["hyscribe-test\/other"]"#),
             true,
         ),
+        ("rest-posts-update-ignored-kept", one, body, kept, false),
         (
-            "rest-posts-update-ignored-kept",
-            Some(r#"["hyscribe-test\/hooked"]"#),
+            "rest-posts-update-canonical",
+            one,
+            updated.as_str(),
+            None,
+            false,
+        ),
+        (
+            "rest-posts-update-canonical-kept",
+            one,
+            updated.as_str(),
+            kept,
+            false,
+        ),
+        (
+            "rest-posts-create-canonical",
+            "/?rest_route=/wp/v2/posts",
+            created.as_str(),
+            None,
             false,
         ),
     ];
-    for (golden, meta, hooked) in cases {
+    for (golden, route, body, meta, hooked) in cases {
         fresh_with("").await;
         let insert = |meta: &str| {
             format!(
@@ -1147,7 +1180,7 @@ async fn saves_with_hooked_blocks_are_php_s() {
         }
         hyscribe_db::cache::flush(&saves());
         let site = saves_site(dir.path()).await;
-        let dispatch: Arc<dyn Dispatch> = Arc::new(HookedBlocks);
+        let dispatch: Arc<dyn Dispatch> = Arc::new(HookedBlocks::default());
         let then = move |rest: &Rest, request: &hyscribe_rest::Request| {
             let answer = || hyscribe_rest::answer(rest, request);
             let answer = if hooked {
@@ -1160,13 +1193,7 @@ async fn saves_with_hooked_blocks_are_php_s() {
                 _ => panic!("served at once"),
             }
         };
-        let pending = as_admin(
-            &site,
-            ("POST", "/?rest_route=/wp/v2/posts/1", body),
-            (b"", None),
-            then,
-        )
-        .await;
+        let pending = as_admin(&site, ("POST", route, body), (b"", None), then).await;
         let ctx = crate::rest::writes::context(&site, &pending.plan, now());
         let setup = async |conn: &mut hyscribe_db::Connection| {
             sqlx::raw_sql(sqlx::AssertSqlSafe(
@@ -1191,6 +1218,51 @@ async fn saves_with_hooked_blocks_are_php_s() {
         check_writes(&fixture_database(), golden, setup, action)
             .await
             .unwrap();
+    }
+}
+
+/// `hooked_block_types` of a save is handed the stored post with the update
+/// merged over it, as `update_ignored_hooked_blocks_postmeta()` merges them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_hands_the_hooks_the_merged_post() {
+    use hyscribe_model::hooks::{Dispatch, scoped};
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    fresh_with("").await;
+    hyscribe_db::cache::flush(&saves());
+    let site = saves_site(dir.path()).await;
+    let hooks = Arc::new(HookedBlocks::default());
+    let dispatch: Arc<dyn Dispatch> = hooks.clone();
+    let body = r#"{"title":"Merged title","status":"draft","content":"<!-- wp:post-title /-->"}"#;
+    let then = move |rest: &Rest, request: &hyscribe_rest::Request| match scoped(&dispatch, || {
+        hyscribe_rest::answer(rest, request)
+    }) {
+        hyscribe_rest::Answer::Write(pending) => *pending,
+        _ => panic!("served at once"),
+    };
+    as_admin(
+        &site,
+        ("POST", "/?rest_route=/wp/v2/posts/1", body),
+        (b"", None),
+        then,
+    )
+    .await;
+    let contexts = hooks.contexts.lock().unwrap().clone();
+    assert!(!contexts.is_empty());
+    for context in contexts {
+        let Value::Object { properties, .. } = &context else {
+            panic!("a post object");
+        };
+        let field = |name| hyscribe_phpser::lookup(properties, name).map(Value::to_php_string);
+        assert_eq!(field("post_title"), Some(b"Merged title".to_vec()));
+        assert_eq!(field("post_status"), Some(b"draft".to_vec()));
+        assert_eq!(
+            field("post_content"),
+            Some(b"<!-- wp:post-title /-->".to_vec())
+        );
+        // What the update does not set is the stored post's.
+        assert_eq!(field("ID"), Some(b"1".to_vec()));
+        assert_eq!(field("post_type"), Some(b"post".to_vec()));
     }
 }
 

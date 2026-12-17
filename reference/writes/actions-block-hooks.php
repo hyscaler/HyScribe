@@ -20,14 +20,19 @@ $hooks_state = function ( $ignored, $on ) {
 	};
 };
 
-$hooks_save = function ( $on, $content ) {
-	return function () use ( $on, $content ) {
+$hooks_save = function ( $on, $content, $route = '/wp/v2/posts/1' ) {
+	return function () use ( $on, $content, $route ) {
 		if ( $on ) {
 			include_once __DIR__ . '/plugins/hyscribe-test.php';
 		}
-		$request = new WP_REST_Request( 'POST', '/wp/v2/posts/1' );
+		$request = new WP_REST_Request( 'POST', $route );
 		$request->set_header( 'Content-Type', 'application/json' );
-		$request->set_body( wp_json_encode( array( 'content' => $content ) ) );
+		$body = array( 'content' => $content );
+		if ( '/wp/v2/posts' === $route ) {
+			$body['title']  = 'Canonical';
+			$body['status'] = 'draft';
+		}
+		$request->set_body( wp_json_encode( $body ) );
 		$response = rest_do_request( $request );
 		if ( $response->is_error() ) {
 			fwrite( STDERR, wp_json_encode( $response->get_data() ) . "\n" );
@@ -37,6 +42,11 @@ $hooks_save = function ( $on, $content ) {
 };
 
 $hooks_content = "<!-- wp:post-title /-->\n\n<!-- wp:paragraph -->\n<p>Hooked</p>\n<!-- /wp:paragraph -->";
+
+// Markup that is not in the form `serialize_blocks()` writes it, and a
+// template part without its theme: what a save stores when it runs the block
+// hooks algorithm with no block hooked.
+$hooks_plain = "<!-- wp:paragraph {\"b\":1,\"align\":\"left\"} -->\n<p class=\"has-text-align-left\">Plain</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:template-part {\"slug\":\"x\"} /-->";
 
 return array(
 	'rest-posts-update-hooked'          => array(
@@ -50,5 +60,17 @@ return array(
 	'rest-posts-update-ignored-kept'    => array(
 		'setup'  => $hooks_state( '["hyscribe-test\/hooked"]', false ),
 		'action' => $hooks_save( false, $hooks_content ),
+	),
+	'rest-posts-update-canonical'       => array(
+		'setup'  => $hooks_state( null, false ),
+		'action' => $hooks_save( false, $hooks_plain ),
+	),
+	'rest-posts-update-canonical-kept'  => array(
+		'setup'  => $hooks_state( '["hyscribe-test\/hooked"]', false ),
+		'action' => $hooks_save( false, $hooks_plain ),
+	),
+	'rest-posts-create-canonical'       => array(
+		'setup'  => $hooks_state( null, false ),
+		'action' => $hooks_save( false, $hooks_plain, '/wp/v2/posts' ),
 	),
 );

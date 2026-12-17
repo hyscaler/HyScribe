@@ -216,41 +216,107 @@ impl Renderer<'_> {
         }
     }
 
-    /// `render_block()` of a block with an extension filtering
-    /// `render_block_context`: the filter runs on the context the block
-    /// uses, and what it answers is what the block and the blocks below it
-    /// see.
-    pub(crate) fn render_filtered(&mut self, block: &Block) -> Vec<u8> {
-        let name = block.name.clone().unwrap_or_default();
-        let uses = match self.ext_type(&name) {
+    /// The `uses_context` of a block type, an extension's or core's.
+    fn uses_of(&mut self, name: &str) -> Vec<String> {
+        match self.ext_type(name) {
             Some(ty) => ty.block.uses_context.clone(),
-            None => crate::registry::block_type(&name)
+            None => crate::registry::block_type(name)
                 .map(|ty| ty.uses_context.clone())
                 .unwrap_or_default(),
+        }
+    }
+
+    /// Whether a block is rendered in an item of a post template, whose
+    /// filter of `render_block_context` sets `postType` and `postId` of each
+    /// block's context while the item renders.
+    fn in_item(&self) -> bool {
+        self.item_from.is_some()
+    }
+
+    /// Whether a block is a child of an item of a post template, whose
+    /// ancestors provide nothing.
+    fn item_child(&self) -> bool {
+        self.item_from == Some(self.provided.len())
+    }
+
+    /// What `render_block_context` is handed for `block`, as `WP_Block` has
+    /// it: a root block's default context, `postId` and `postType`; an inner
+    /// block's own `$context`, the keys it uses of what its ancestors
+    /// provide, but for a child of a post template's item, which core gives
+    /// the post's type and ID besides.
+    fn filter_input(&self, uses: &[String]) -> Vec<(Key, Value)> {
+        if self.block_parents.is_empty() {
+            return self.available_context();
+        }
+        let mut input = self.block_context(uses);
+        if self.in_item() {
+            self.with_post(&mut input);
+        }
+        input
+    }
+
+    /// `postType` and `postId` of the item's post, as the post template's
+    /// filter sets them, `postType` first.
+    fn with_post(&self, context: &mut Vec<(Key, Value)>) {
+        let Some(id) = self.context.post_id else {
+            return;
         };
-        // The filter is handed all the context available to the block, and
-        // what it answers is what the block and those below it have.
-        let available = self.available_context();
-        let answered = self.filter_context(available.clone(), block);
+        let post_type = self.context.site.post(id).map(|post| text(&post.post_type));
+        let id = Value::Int(i64::try_from(id).unwrap_or_default());
+        for (name, value) in [("postType", post_type), ("postId", Some(id))] {
+            let present = context.iter().position(|(k, _)| *k == key(name));
+            match (value, present) {
+                (Some(value), Some(at)) => context[at].1 = value,
+                (Some(value), None) => context.push((key(name), value)),
+                _ => {}
+            }
+        }
+    }
+
+    /// `render_block()` of a block with an extension filtering
+    /// `render_block_context`. A root block is handed `postId` and
+    /// `postType`, an inner block its own context; the answer is the
+    /// block's context, and what the blocks below it have available, with
+    /// the keys the block uses restored where the filter took them out.
+    pub(crate) fn render_filtered(&mut self, block: &Block) -> Vec<u8> {
+        let name = block.name.clone().unwrap_or_default();
+        let uses = self.uses_of(&name);
+        let root = self.block_parents.is_empty();
+        let input = self.filter_input(&uses);
+        let answered = self.filter_context(input.clone(), block);
+        let unchanged = !root && answered == input;
+        // What the ancestors provide, which a root block has none of and
+        // an item's child only what the post template's filter gave it.
+        let parent = if root || self.item_child() {
+            Vec::new()
+        } else {
+            self.available_context()
+        };
         let provided = self.provided.len();
         let outer = self.context.post_id;
-        for (name, value) in &answered {
-            let same = available.iter().any(|(k, v)| k == name && v == value);
-            if let (Key::String(name), false) = (name, same) {
-                self.provided
-                    .push((String::from_utf8_lossy(name).into_owned(), value.clone()));
+        if !unchanged {
+            for (name, value) in &answered {
+                if let Key::String(name) = name {
+                    self.provided
+                        .push((String::from_utf8_lossy(name).into_owned(), value.clone()));
+                }
             }
         }
         if let Some(Value::Int(id)) = context_value(&answered, "postId") {
             self.context.post_id = u64::try_from(*id).ok().filter(|id| *id > 0).or(outer);
         }
-        let context: Vec<(Key, Value)> = uses
-            .iter()
-            .filter_map(|name| {
-                let name = key(name);
-                answered.iter().find(|(k, _)| *k == name).cloned()
-            })
-            .collect();
+        let mut context: Vec<(Key, Value)> = if root { Vec::new() } else { answered.clone() };
+        // `refresh_context_dependents()`: what the block uses, of what its
+        // ancestors provide as the answer overrides it.
+        for used in &uses {
+            let found = context_value(&answered, used).or_else(|| context_value(&parent, used));
+            if let Some(value) = found.cloned() {
+                match context.iter_mut().find(|(k, _)| *k == key(used)) {
+                    Some((_, old)) => *old = value,
+                    None => context.push((key(used), value)),
+                }
+            }
+        }
         self.filtered = Some(context);
         self.block_parents.push(name);
         let html = self.render_block(block);
@@ -270,7 +336,13 @@ impl Renderer<'_> {
         let attributes = Value::Array(ty.block.prepare(parsed));
         let context = match self.filtered.take() {
             Some(context) => context,
-            None => self.block_context(&ty.block.uses_context),
+            None => {
+                let mut context = self.block_context(&ty.block.uses_context);
+                if self.in_item() {
+                    self.with_post(&mut context);
+                }
+                context
+            }
         };
         let before = self.provided.len();
         for (name, attribute) in &ty.block.provides_context {

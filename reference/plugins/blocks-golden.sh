@@ -25,7 +25,7 @@ OPTIONS=$(mktemp)
 sql() { "$DOCKER" exec -i "$DB" mariadb -uroot -preference-only wordpress "$@"; }
 "$DOCKER" exec "$DB" mariadb-dump -uroot -preference-only wordpress wp_options > "$OPTIONS"
 cleanup() {
-  echo "DELETE FROM wp_posts WHERE ID BETWEEN 7701 AND 7702;" | sql
+  echo "DELETE FROM wp_posts WHERE ID BETWEEN 7701 AND 7705;" | sql
   sql < "$OPTIONS"
   rm -f "$TMP" "$OPTIONS"
   "$DOCKER" exec "$NAME" rm -rf "$PLUGIN"
@@ -46,7 +46,7 @@ get() {
   [ "$status" = 200 ] || { echo "PHP answered $status for $1" >&2; exit 1; }
 }
 : > "$OUT"
-for path in / '/?p=1' '/?p=7701' '/?page_id=7702' '/?rest_route=/wp/v2/posts/7701' '/?rest_route=/wp/v2/pages/7702'; do
+for path in / '/?p=1' '/?p=7701' '/?page_id=7702' '/?p=7703' '/?p=7704' '/?p=7705' '/?rest_route=/wp/v2/posts/7701' '/?rest_route=/wp/v2/pages/7702'; do
   get "$path"
   spans=$(php -r '$text = file_get_contents( $argv[1] );
     $json = json_decode( $text, true );

@@ -2362,6 +2362,9 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 			'perPage'  => $query['perPage'] ?? null,
 			'scope'    => $context['hyscribe-test/scope'] ?? null,
 			'filtered' => $context['hyscribe-test/filtered'] ?? null,
+			'extra'    => $context['hyscribe-test/extra'] ?? null,
+			'undecl'   => $context['hyscribe-test/undeclared'] ?? null,
+			'keys'     => count( $context ),
 			'inner'    => $count( $block->parsed_block['innerBlocks'] ),
 		);
 		// Plain `key=value;...` text: nothing for wptexturize to change.
@@ -2389,6 +2392,16 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 		function ( $context, $parsed_block ) {
 			if ( 'hyscribe-test/card' === $parsed_block['blockName'] ) {
 				$context['hyscribe-test/filtered'] = 'yes';
+				// The card's label says what else the filter does to its context.
+				$label = $parsed_block['attrs']['label'] ?? 'plain';
+				if ( 'add' === $label ) {
+					$context['hyscribe-test/extra']      = 'added';
+					$context['hyscribe-test/undeclared'] = 'added';
+				} elseif ( 'drop' === $label ) {
+					unset( $context['hyscribe-test/scope'], $context['postId'] );
+				} elseif ( 'change' === $label ) {
+					$context['postType'] = 'changed';
+				}
 			}
 			return $context;
 		},

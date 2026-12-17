@@ -1001,6 +1001,9 @@ fn card(args: Vec<Value>) -> Answer {
         ("perPage", per_page),
         ("scope", raw(context, "hyscribe-test/scope")),
         ("filtered", raw(context, "hyscribe-test/filtered")),
+        ("extra", raw(context, "hyscribe-test/extra")),
+        ("undecl", raw(context, "hyscribe-test/undeclared")),
+        ("keys", members(context).to_string()),
         ("inner", inner.to_string()),
     ];
     let fields: Vec<String> = fields
@@ -1011,21 +1014,80 @@ fn card(args: Vec<Value>) -> Answer {
     text(format!("<i class=\"ext-bc\">{}</i>{content}", fields.join(";")))
 }
 
-/// `render_block_context`: the card is told the context was filtered.
+/// The number of members of the JSON object `json`.
+fn members(json: &str) -> usize {
+    let (mut depth, mut quoted, mut escaped, mut count) = (0u32, false, false, 0);
+    for c in json.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            ':' if depth == 1 => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
+/// `json` without its member `name`.
+fn without(json: &str, name: &str) -> String {
+    let found = member(json, name);
+    if found.is_empty() {
+        return json.to_string();
+    }
+    let key = json::string(name);
+    let escaped = key.replace('/', "\\/");
+    let whole = |key: &str| format!("{key}:{found}");
+    for key in [key, escaped] {
+        let own = whole(&key);
+        for pattern in [format!("{own},"), format!(",{own}"), own] {
+            if json.contains(&pattern) {
+                return json.replacen(&pattern, "", 1);
+            }
+        }
+    }
+    json.to_string()
+}
+
+/// `render_block_context`: the card is told the context was filtered, and
+/// by its label has more added, a scope and the post taken out, or the
+/// post's type changed.
 fn block_context(args: Vec<Value>) -> Answer {
     if switched().as_deref() != Some("blocks") {
         return Ok(args.into_iter().next().unwrap_or(Value::Null));
     }
     let context = json_of(args.first());
-    let named = member(&json_of(args.get(1)), "blockName").replace("\\/", "/")
-        == "\"hyscribe-test/card\"";
+    let block = json_of(args.get(1));
+    let named = member(&block, "blockName").replace("\\/", "/") == "\"hyscribe-test/card\"";
     if !named {
         return Ok(args.into_iter().next().unwrap_or(Value::Null));
     }
-    let filtered = "\"hyscribe-test/filtered\":\"yes\"";
-    let object = match context.strip_suffix('}') {
-        Some(open) if open.len() > 1 => format!("{open},{filtered}}}"),
-        _ => format!("{{{filtered}}}"),
+    let label = member(member(&block, "attrs"), "label").trim_matches('"').to_string();
+    let mut added = vec!["\"hyscribe-test/filtered\":\"yes\"".to_string()];
+    let mut object = context;
+    match label.as_str() {
+        "add" => {
+            added.push("\"hyscribe-test/extra\":\"added\"".into());
+            added.push("\"hyscribe-test/undeclared\":\"added\"".into());
+        }
+        "drop" => {
+            object = without(&without(&object, "hyscribe-test/scope"), "postId");
+        }
+        "change" => {
+            let own = format!("\"postType\":{}", member(&object, "postType"));
+            if object.contains(&own) {
+                object = object.replacen(&own, "\"postType\":\"changed\"", 1);
+            }
+        }
+        _ => {}
+    }
+    let more = added.join(",");
+    let object = match object.strip_suffix('}') {
+        Some(open) if open.len() > 1 => format!("{open},{more}}}"),
+        _ => format!("{{{more}}}"),
     };
     Ok(Value::Json(object))
 }

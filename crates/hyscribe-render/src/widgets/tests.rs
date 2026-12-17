@@ -12,8 +12,6 @@ use crate::theme::twentytwentyfive;
 struct Widgets {
     install: crate::fixture::DefaultInstall,
     options: Vec<(String, Vec<u8>)>,
-    /// The sizes a theme added.
-    added: Vec<hyscribe_model::image_sizes::AddedSize>,
 }
 
 impl Site for Widgets {
@@ -519,6 +517,8 @@ struct Attached {
     attachments: Vec<(hyscribe_model::Post, hyscribe_phpser::Value)>,
     /// The options the oracle stored, as stored.
     options: Vec<(String, Vec<u8>)>,
+    /// The sizes a theme added.
+    added: Vec<hyscribe_model::image_sizes::AddedSize>,
 }
 
 /// The site a golden's state describes: its attachments, each a row of ID,

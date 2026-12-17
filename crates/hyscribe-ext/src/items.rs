@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Grant items (ADR 0032): what the site's owner approves or refuses one by
+//! one. An item is one name of a grant's list (`http.hosts:www.google.com`),
+//! one flag (`capabilities.mail`), the plain hooks as a whole (`hooks`) or
+//! the limits as a whole (`limits`). What runs is what the approved items name,
+//! of what the manifest asks for: a grant no item names is never given, and one whose dependency is not
+//! approved goes with it. The runtime does not use [`granted`] yet: the work
+//! item that stores the decisions wires it in.
+
+use std::collections::BTreeSet;
+
+use crate::{Grants, Limits, Manifest, Tables};
+
+/// The plain hooks, `[hooks] actions`, `filters` and `shortcodes`, as one
+/// item; sensitive hooks are an item each.
+pub const HOOKS: &str = "hooks";
+
+/// The `[limits]` table as one item, mandatory whenever the manifest asks
+/// for more than the defaults.
+pub const LIMITS: &str = "limits";
+
+/// A grant's list of names, in the grants.
+type List = fn(&mut Grants) -> &mut BTreeSet<String>;
+
+/// A grant's flag, in the grants.
+type Flag = fn(&mut Grants) -> &mut bool;
+
+/// Each list of names an item can be, by the manifest's table and key.
+const LISTS: [(&str, List); 24] = [
+    ("capabilities.options", |g| &mut g.options),
+    ("capabilities.post_types", |g| &mut g.post_types),
+    ("capabilities.filesystem", |g| &mut g.filesystem),
+    ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
+    ("hooks.sensitive", |g| &mut g.sensitive),
+    ("meta.keys", |g| &mut g.meta),
+    ("meta.read", |g| &mut g.read_meta),
+    ("taxonomies.read", |g| &mut g.read_taxonomies),
+    ("taxonomies.write", |g| &mut g.taxonomies),
+    ("rest.namespaces", |g| &mut g.rest),
+    ("transients.names", |g| &mut g.transients),
+    ("transients.site", |g| &mut g.site_transients),
+    ("roles.names", |g| &mut g.roles),
+    ("roles.capabilities", |g| &mut g.capabilities),
+    ("roles.core_capabilities", |g| &mut g.core_capabilities),
+    ("capabilities.core_posts", |g| &mut g.core_posts),
+    ("http.hosts", |g| &mut g.hosts),
+    ("request.cookies", |g| &mut g.cookies),
+    ("options.read", |g| &mut g.read_options),
+    ("users.meta", |g| &mut g.user_meta),
+    ("database.own", |g| &mut g.database.own),
+    ("database.read", |g| &mut g.database.read),
+    ("database.write", |g| &mut g.database.write),
+    ("database.core_indexes", |g| &mut g.database.core_indexes),
+];
+
+/// Each flag an item can be.
+const FLAGS: [(&str, Flag); 5] = [
+    ("capabilities.mail", |g| &mut g.mail),
+    ("request.client", |g| &mut g.client),
+    ("users.profiles", |g| &mut g.profiles),
+    ("users.logins", |g| &mut g.logins),
+    ("database.personal", |g| &mut g.database.personal),
+];
+
+/// The lists of the plain hooks, which make the one item [`HOOKS`].
+const PLAIN: [List; 3] = [
+    |g| &mut g.actions,
+    |g| &mut g.filters,
+    |g| &mut g.shortcodes,
+];
+
+/// Every item `manifest` asks for.
+pub fn of(manifest: &Manifest) -> BTreeSet<String> {
+    let mut grants = manifest.grants.clone();
+    let mut items = BTreeSet::new();
+    for (key, list) in LISTS {
+        items.extend(list(&mut grants).iter().map(|name| format!("{key}:{name}")));
+    }
+    for (key, flag) in FLAGS {
+        if *flag(&mut grants) {
+            items.insert(key.to_owned());
+        }
+    }
+    if PLAIN.iter().any(|list| !list(&mut grants).is_empty()) {
+        items.insert(HOOKS.to_owned());
+    }
+    if asks_limits(manifest) {
+        items.insert(LIMITS.to_owned());
+    }
+    items
+}
+
+/// The items refusing which refuses the extension: `[extension] requires`,
+/// and [`LIMITS`] when it asks for more than the defaults.
+pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
+    let mut items = manifest.requires.clone();
+    if asks_limits(manifest) {
+        items.insert(LIMITS.to_owned());
+    }
+    items
+}
+
+/// The grants and limits `manifest` runs with when the items `approved` are
+/// approved and every other is not: an error naming a mandatory item that
+/// is not approved, as then it does not run at all.
+pub fn granted(
+    manifest: &Manifest,
+    approved: &BTreeSet<String>,
+) -> Result<(Grants, Limits), String> {
+    if let Some(item) = mandatory(manifest).difference(approved).next() {
+        return Err(format!(
+            "{item} is required: the extension does not run without it"
+        ));
+    }
+    let mut source = manifest.grants.clone();
+    let mut grants = Grants {
+        plugin_file: source.plugin_file.clone(),
+        ..Grants::default()
+    };
+    for (key, list) in LISTS {
+        let kept = list(&mut source)
+            .iter()
+            .filter(|name| approved.contains(&format!("{key}:{name}")))
+            .cloned()
+            .collect::<Vec<_>>();
+        list(&mut grants).extend(kept);
+    }
+    for (key, flag) in FLAGS {
+        *flag(&mut grants) = *flag(&mut source) && approved.contains(key);
+    }
+    if approved.contains(HOOKS) {
+        for list in PLAIN {
+            let all = list(&mut source).clone();
+            list(&mut grants).extend(all);
+        }
+    }
+    // A hook is plain only while the options that exempt it are granted
+    // (`pre_option_ext` with `capabilities.options:ext`), so withholding
+    // the option takes the hook with it, never the extension.
+    let sensitive = grants.clone();
+    grants.actions.retain(|hook| !sensitive.is_sensitive(hook));
+    grants.filters.retain(|hook| !sensitive.is_sensitive(hook));
+    // The one grant that needs another: what `Grants::check` refuses is
+    // never left standing, so reading `users` goes with `[users] profiles`.
+    if grants.reads_users_unseen() {
+        let item = "database.read:users";
+        if mandatory(manifest).contains(item) {
+            return Err(format!(
+                "{item} is required but needs users.profiles, which is not approved"
+            ));
+        }
+        grants.database.read.remove("users");
+    }
+    // Likewise `[roles] core_capabilities` needs `[roles] names`, which
+    // `Grants::check` refuses without: the capabilities go with the roles.
+    if !grants.core_capabilities.is_empty() && grants.roles.is_empty() {
+        let required = mandatory(manifest);
+        if let Some(item) = required
+            .iter()
+            .find(|item| item.starts_with("roles.core_capabilities:"))
+        {
+            return Err(format!(
+                "{item} is required but needs a roles.names item, which is not approved"
+            ));
+        }
+        grants.core_capabilities.clear();
+    }
+    Ok((grants, manifest.limits))
+}
+
+/// Every field of the grants and of the `[database]` tables, named without
+/// `..`: a field added to either stops the build here until it is made an
+/// item in the tables above, as a grant no item names is never given
+/// ([`granted`] starts from nothing).
+#[cfg_attr(not(test), allow(dead_code))]
+fn every_field(grants: Grants, tables: Tables) {
+    let Grants {
+        actions: _,
+        filters: _,
+        shortcodes: _,
+        sensitive: _,
+        options: _,
+        meta: _,
+        read_meta: _,
+        post_types: _,
+        taxonomies: _,
+        read_taxonomies: _,
+        rest: _,
+        mail: _,
+        filesystem: _,
+        transients: _,
+        site_transients: _,
+        roles: _,
+        capabilities: _,
+        core_capabilities: _,
+        core_posts: _,
+        hosts: _,
+        client: _,
+        profiles: _,
+        logins: _,
+        user_meta: _,
+        hash_schemes: _,
+        database: _,
+        read_options: _,
+        cookies: _,
+        plugin_file: _,
+    } = grants;
+    let Tables {
+        own: _,
+        read: _,
+        write: _,
+        personal: _,
+        core_indexes: _,
+    } = tables;
+}
+
+/// Whether `manifest` asks for more than the default limits.
+fn asks_limits(manifest: &Manifest) -> bool {
+    manifest.limits != Limits::default()
+}
+
+#[cfg(test)]
+mod tests;

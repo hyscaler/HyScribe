@@ -591,6 +591,17 @@ async fn an_edit_needs_a_writer_and_an_uploads_folder() {
     shadow.writer = None;
     let shadow = Arc::new(shadow);
     assert_eq!(edit(shadow).await, StatusCode::FORBIDDEN);
+    // An attachment the database refuses to insert is the text it refused,
+    // not an edit left unported.
+    run(
+        "CREATE TRIGGER hyscribe_refuse BEFORE INSERT ON wp_posts FOR EACH ROW \
+         IF NEW.post_type = 'attachment' THEN SIGNAL SQLSTATE '45000' \
+         SET MESSAGE_TEXT = 'refused'; END IF",
+    )
+    .await;
+    let status = edit(Arc::clone(&site)).await;
+    run("DROP TRIGGER hyscribe_refuse").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     // A file the uploads do not hold is read by its URL by PHP: not ported.
     let held = std::fs::read_dir(uploads.path().join(hyscribe_render::date::format_unix(
         "Y/m",

@@ -306,6 +306,20 @@ async fn an_edit_writes_its_file_and_takes_its_fields() {
     let small = Uploads::new(dir.path().into(), 64 << 20, limits);
     let got = small.edited(&site, &edit(), (&time, WHO)).unwrap_err();
     assert_eq!(got, refused_by(Stopped::Load));
+    // An image of as many bytes as the limit is loaded, one more is not.
+    let size = std::fs::metadata(dir.path().join("2026/11/photo.jpg"))
+        .unwrap()
+        .len();
+    let held = |bytes| {
+        let limits = ImageLimits {
+            bytes,
+            ..ImageLimits::default()
+        };
+        Uploads::new(dir.path().into(), 64 << 20, limits)
+    };
+    assert!(held(size).edited(&site, &edit(), (&time, WHO)).is_ok());
+    let got = held(size - 1).edited(&site, &edit(), (&time, WHO));
+    assert_eq!(got.unwrap_err(), refused_by(Stopped::Load));
 }
 
 /// A folder that cannot take the file is `image_save_error`.

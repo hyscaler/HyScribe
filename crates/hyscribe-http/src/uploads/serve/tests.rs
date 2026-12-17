@@ -146,6 +146,7 @@ async fn uploads_are_served_never_run() {
     assert_eq!(get(&bare, path, None).await.status(), StatusCode::NOT_FOUND);
 }
 
+use crate::uploads::store::Store;
 use hyscribe_storage::memory::{Call, Memory};
 
 /// The bucket tests share the reading permits, so they take turns.
@@ -519,4 +520,77 @@ async fn a_bucket_body_comes_in_chunks_of_the_chunk_size_and_knows_its_length() 
         sizes.push(frame.unwrap().into_data().unwrap().len() as u64);
     }
     assert_eq!(sizes, [CHUNK, CHUNK, 10]);
+}
+
+fn heads(store: &Memory) -> usize {
+    let calls = store.calls();
+    calls.iter().filter(|(call, _)| *call == Call::Head).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_name_reaches_the_bucket_once_and_an_upload_is_served_after() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    let site = bucketed(&store, None).await;
+    let path = "/wp-content/uploads/new.mp3";
+    for _ in 0..3 {
+        assert_eq!(ask(&site, path, &[]).await.status(), StatusCode::NOT_FOUND);
+    }
+    assert_eq!(heads(&store), 1);
+    let Place::Bucket(remote) = site.uploads.as_ref().unwrap().place() else {
+        unreachable!()
+    };
+    assert!(Store::put(&**remote, "", "new.mp3", b"0123", false).is_ok());
+    let found = ask(&site, path, &[]).await;
+    assert_eq!(found.status(), StatusCode::OK);
+    assert_eq!(text(found).await, b"0123");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_bucket_is_answered_within_the_serve_time() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    store.insert("site/uploads/a.mp3", b"0123456789");
+    let site = bucketed(&store, None).await;
+    store.fail_when(|call, _| {
+        if call == Call::Head {
+            std::thread::sleep(STAT_TIME * 3);
+        }
+        false
+    });
+    let started = std::time::Instant::now();
+    let slow = ask(&site, "/wp-content/uploads/a.mp3", &[]).await;
+    assert!(started.elapsed() < STAT_TIME * 2);
+    assert_eq!(slow.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(slow.headers()[header::RETRY_AFTER], "30");
+    store.recover();
+    settled().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_dropped_after_a_chunk_reads_no_more() {
+    let _turn = TURNS.lock().await;
+    let store = Arc::new(Memory::new());
+    let big = vec![7u8; (CHUNK * 3) as usize];
+    store.insert("site/uploads/big.mp4", &big);
+    let site = bucketed(&store, None).await;
+    let whole = ask(&site, "/wp-content/uploads/big.mp4", &[]).await;
+    let mut body = whole.into_body();
+    let first =
+        std::future::poll_fn(|cx| hyper::body::Body::poll_frame(Pin::new(&mut body), cx)).await;
+    assert!(first.is_some());
+    let gets = || {
+        let calls = store.calls();
+        calls.iter().filter(|(call, _)| *call == Call::Get).count()
+    };
+    assert_eq!(gets(), 1);
+    // The second chunk waits for a turn, and the client leaves meanwhile.
+    let held = READS.try_acquire_many(READERS as u32).unwrap();
+    let mut cx = Context::from_waker(std::task::Waker::noop());
+    assert!(hyper::body::Body::poll_frame(Pin::new(&mut body), &mut cx).is_pending());
+    drop(body);
+    drop(held);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(gets(), 1);
+    settled().await;
 }

@@ -291,3 +291,51 @@ fn files_of_the_uploads_folder_itself_are_deleted() {
     ]);
     assert_eq!(held(&store), ["site/uploads/kept.jpg"]);
 }
+
+#[test]
+fn a_missing_name_is_remembered_within_its_bound_and_time() {
+    let now = Instant::now();
+    let mut misses = Misses::default();
+    misses.add("a.jpg", now, 0);
+    assert!(misses.has("a.jpg", now));
+    assert!(!misses.has("b.jpg", now));
+    assert!(!misses.has("a.jpg", now + MISS_TTL));
+    // A miss read before an upload is not kept after it.
+    misses.put("c.jpg");
+    misses.add("c.jpg", now, 0);
+    assert!(!misses.has("c.jpg", now));
+    // The map stays at its bound: stale names go first, then new names are not kept.
+    let mut full = Misses::default();
+    for n in 0..MISSES + 100 {
+        full.add(&format!("{n}.jpg"), now, 0);
+    }
+    assert_eq!(full.names.len(), MISSES);
+    full.add("0.jpg", now, 0);
+    assert_eq!(full.names.len(), MISSES);
+    full.add("late.jpg", now + MISS_TTL, 0);
+    assert_eq!(full.names.len(), 1);
+}
+
+#[test]
+fn the_second_stat_of_a_missing_name_is_not_sent_and_an_upload_clears_it() {
+    let store = Arc::new(Memory::new());
+    let uploads = remote(&store, None);
+    let heads = || {
+        store
+            .calls()
+            .iter()
+            .filter(|(call, _)| *call == Call::Head)
+            .count()
+    };
+    assert!(matches!(uploads.stat("x.jpg"), Ok(None)));
+    assert!(uploads.known_missing("x.jpg"));
+    assert_eq!(heads(), 1);
+    // A failed description is not a miss.
+    store.fail_when(|call, _| call == Call::Head);
+    assert!(uploads.stat("y.jpg").is_err());
+    assert!(!uploads.known_missing("y.jpg"));
+    store.recover();
+    assert_eq!(uploads.put("", "x.jpg", b"JPEG", false), Ok(()));
+    assert!(!uploads.known_missing("x.jpg"));
+    assert!(matches!(uploads.stat("x.jpg"), Ok(Some(_))));
+}

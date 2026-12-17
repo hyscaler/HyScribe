@@ -2,6 +2,13 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Uploads in a bucket: requests for missing names, dropped clients, the address marker
+
+- A request for an upload that is not in the bucket is remembered for 30 seconds in a bounded list, so repeated requests for names that are not there send nothing to the bucket; an upload of that name clears it at once
+- Finding an upload's description has its own time limit, well below the request's, and the bucket's read place is kept until the bucket answers
+- A body streamed from the bucket stops its pending read when the client leaves
+- The marker of the address uploads are served from is written inside a folder only the service can enter, and the file is readable by the service alone
+
 ## 2026-12-17: Extension options by prefix, styles with dependencies, post_class
 
 - An extension's options grant takes a prefix ending in `*`, as transients do, refused when it could reach a secret or an option WordPress or HyScribe names

@@ -322,7 +322,8 @@ fn core_option(name: &str) -> bool {
     RESERVED_OPTIONS
         .iter()
         .any(|family| name.starts_with(family))
-        || CORE_OPTIONS.lines().any(|core| core == name)
+        || BUILT_SUFFIXES.iter().any(|tail| name.ends_with(tail))
+        || core_names().any(|core| core == name)
 }
 
 /// Why the options entry `grant` may not stand: a `*` only ends a prefix, and

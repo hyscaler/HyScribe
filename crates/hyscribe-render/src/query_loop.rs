@@ -40,9 +40,9 @@ impl Renderer<'_> {
             enhanced_pagination,
         };
         let outer = self.context.query.replace(context);
-        let item = self.item_from.take();
+        let (item, root) = (self.item_from.take(), self.root_from.take());
         let content = self.saved_markup(block);
-        self.item_from = item;
+        (self.item_from, self.root_from) = (item, root);
         self.context.query = outer;
         match id.filter(|_| enhanced_pagination) {
             Some(id) => {

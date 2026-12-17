@@ -284,6 +284,9 @@ pub(crate) struct Renderer<'a> {
     /// Where a post template's item starts in `provided`: the item's blocks
     /// get only the post, as `core/post-template` hands them.
     pub(crate) item_from: Option<usize>,
+    /// Where the blocks `do_blocks()` is rendering start in `provided`: each
+    /// is a root block, which has no context of the blocks around it.
+    pub(crate) root_from: Option<usize>,
     /// Whether an extension filters `render_block_context`, once asked.
     pub(crate) context_filter: Option<bool>,
     /// The names of the blocks being rendered, kept only while an
@@ -360,6 +363,7 @@ impl<'a> Renderer<'a> {
             ext_types: HashMap::new(),
             provided: Vec::new(),
             item_from: None,
+            root_from: None,
             context_filter: None,
             block_parents: Vec::new(),
             filtered: None,
@@ -408,9 +412,13 @@ impl Renderer<'_> {
     /// `do_blocks()`.
     pub(crate) fn render(&mut self, markup: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
+        let parents = std::mem::take(&mut self.block_parents);
+        let root = self.root_from.replace(self.provided.len());
         for block in parse_blocks(markup) {
             out.extend(self.block(&block));
         }
+        self.root_from = root;
+        self.block_parents = parents;
         out
     }
 

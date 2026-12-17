@@ -152,7 +152,7 @@ impl Renderer<'_> {
                 put("postType", text(&post.post_type));
             }
         }
-        let (own, from) = match self.item_from {
+        let (own, from) = match self.item_from.max(self.root_from) {
             Some(from) => (None, from),
             None => (self.context.query.as_ref(), 0),
         };

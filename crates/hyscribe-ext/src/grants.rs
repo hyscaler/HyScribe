@@ -211,8 +211,11 @@ pub const ROLE_ALLOWLIST: [&str; 2] = ["read", "view_site_health_checks"];
 /// The most of WordPress's capabilities `[roles] core_capabilities` may
 /// give the roles an extension adds: the editor's without `unfiltered_html`,
 /// with `level_8`, `level_9`, `list_users`, `edit_theme_options`, `import`
-/// and `export`. None of them manages users, plugins, themes, options,
-/// code or the site's software, or lets markup past kses.
+/// and `export`. Two reach past content: `list_users` only reads the users
+/// list, and `edit_theme_options` changes menus, widgets and the site's look,
+/// not its theme files or software. None creates, edits or promotes a user,
+/// installs or edits plugins or themes, reaches options or code, or lets
+/// markup past kses.
 pub const ROLE_CEILING: [&str; 39] = [
     "read",
     "moderate_comments",

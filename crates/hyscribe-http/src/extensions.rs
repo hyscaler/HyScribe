@@ -562,7 +562,7 @@ async fn write_terms(write: &mut Write<'_>, call: TermCall) -> Result<Termed, Te
             let terms: Vec<TermRef<'_>> = terms
                 .iter()
                 .map(|term| match term {
-                    Value::Int(id) => TermRef::Id(id.unsigned_abs()),
+                    Value::Int(id) => TermRef::Id(id.cast_unsigned()),
                     term => TermRef::Text(term.as_bytes().unwrap_or_default()),
                 })
                 .collect();

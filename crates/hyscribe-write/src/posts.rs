@@ -230,10 +230,11 @@ impl Kind {
     }
 }
 
-/// A term of a `tax_input` list: an integer is an ID, anything else a text.
+/// A term of a `tax_input` list: an integer is an ID (the host never passes
+/// a negative one), anything else a text.
 fn term_ref(term: &Value) -> TermRef<'_> {
     match term {
-        Value::Int(id) => TermRef::Id(id.unsigned_abs()),
+        Value::Int(id) => TermRef::Id(id.cast_unsigned()),
         term => TermRef::Text(term.as_bytes().unwrap_or_default()),
     }
 }

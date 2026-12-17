@@ -222,7 +222,7 @@ fn no_folder_is_made_outside_the_uploads() {
 
 /// What a test does to the uploads at a point of `folder()` or of a write.
 #[cfg(unix)]
-type Hook = Box<dyn Fn(&Path)>;
+pub(crate) type Hook = Box<dyn Fn(&Path)>;
 
 #[cfg(unix)]
 type Slot = std::thread::LocalKey<std::cell::RefCell<Option<Hook>>>;
@@ -275,7 +275,7 @@ pub(super) fn before_opening(path: &Path) {
 
 /// Sets the hook of [`before_opening`], or takes it off.
 #[cfg(unix)]
-pub(crate) fn on_opening(hook: Option<Box<dyn Fn(&Path)>>) {
+pub(crate) fn on_opening(hook: Option<Hook>) {
     BEFORE_OPENING.set(hook);
 }
 

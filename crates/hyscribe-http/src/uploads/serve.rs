@@ -266,7 +266,7 @@ fn read_file(file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>> {
     let mut done = 0;
     while done < bytes.len() {
         let at = first + done as u64;
-        let count = super::read_at(file, &mut bytes[done..], at).ok()?;
+        let count = super::read_at(file, bytes.get_mut(done..)?, at).ok()?;
         if count == 0 {
             return None;
         }

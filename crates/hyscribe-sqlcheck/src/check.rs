@@ -218,8 +218,6 @@ struct Walk<'a> {
     pending: VecDeque<String>,
     /// Inside a row scope, whose tables are the host's to name.
     scoping: bool,
-    /// Whether the walk is in a query, not in the statement itself.
-    nested: bool,
     /// The relation a single-table `UPDATE` or `DELETE` writes, by the name
     /// it is visible by: kept as a table, its rows chosen from its scope.
     targets: Vec<String>,
@@ -306,7 +304,6 @@ pub(crate) fn walked(
         json: false,
         pending: VecDeque::new(),
         scoping: false,
-        nested: false,
         targets: Vec::new(),
         writing: false,
         copies: Vec::new(),
@@ -752,7 +749,8 @@ impl Walk<'_> {
             "a query clause of another dialect",
         )?;
         let scope = self.ctes.len();
-        let outer_nested = std::mem::replace(&mut self.nested, true);
+        // A query's tables are only read, whatever their names.
+        let targets = std::mem::take(&mut self.targets);
         self.locking |= lock.is_some();
         let clause = lock.as_ref().map(lock_text).unwrap_or_default();
         let outer = std::mem::replace(&mut self.lock, lock);
@@ -768,7 +766,7 @@ impl Walk<'_> {
             sql += &self.limit(limit)?;
         }
         self.ctes.truncate(scope);
-        self.nested = outer_nested;
+        self.targets = targets;
         self.lock = outer;
         Ok(sql + clause)
     }
@@ -1103,7 +1101,7 @@ impl Walk<'_> {
                     self.grant(&table, access)?;
                 }
                 let visible = alias.as_ref().map_or(&table, |alias| &alias.name.value);
-                let target = !self.nested && self.targets.contains(visible);
+                let target = self.targets.contains(visible);
                 let scoped = self
                     .scoped(&table)
                     .filter(|_| self.checking() && !self.scoping && !cte);

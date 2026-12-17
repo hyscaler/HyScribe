@@ -575,6 +575,13 @@ fn writes_choose_their_rows_from_the_scope_first() {
         strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"])
     );
     assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
+    // Also when it has the written table's own name.
+    let sql = "UPDATE wp_postmeta SET meta_value = 'x' WHERE post_id IN (SELECT post_id FROM wp_postmeta)";
+    let (sql, values) = accepted(sql);
+    let scoped =
+        "IN (SELECT `post_id` FROM (SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM";
+    assert!(sql.contains(scoped), "{sql}");
+    assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
     // A table that is not scoped is written as it was.
     assert_eq!(
         accepted("DELETE FROM wp_log WHERE a = 1").0,

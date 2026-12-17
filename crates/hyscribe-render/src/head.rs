@@ -393,7 +393,8 @@ impl Head<'_> {
             );
             permalinks::post_type_archive_feed_link(self.site, kind, "rss2")
                 .map(|href| (title, href))
-        } else if let Some(Archive::Custom(taxonomy, singular, term)) = &self.request.archive {
+        } else if let Some(Archive::Custom(taxonomy, singular, Some(term))) = &self.request.archive
+        {
             let title = format!(
                 "{name} &raquo; {} {} Feed",
                 String::from_utf8_lossy(&term.name),

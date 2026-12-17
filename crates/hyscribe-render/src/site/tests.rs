@@ -13,9 +13,11 @@ fn the_queried_term_of_each_archive() {
     let category = Archive::Term(Taxonomy::Category, Some(term.clone()));
     let (name, found) = category.queried_term().unwrap();
     assert_eq!((name, found.id), ("category", 3));
-    let custom = Archive::Custom("ext_group".into(), b"Group".to_vec(), term);
+    let custom = Archive::Custom("ext_group".into(), b"Group".to_vec(), Some(term));
     let (name, found) = custom.queried_term().unwrap();
     assert_eq!((name, found.id), ("ext_group", 3));
     assert!(Archive::Term(Taxonomy::Tag, None).queried_term().is_none());
+    let none = Archive::Custom("ext_group".into(), b"Group".to_vec(), None);
+    assert!(none.queried_term().is_none());
     assert!(Archive::Year.queried_term().is_none());
 }

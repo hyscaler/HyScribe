@@ -478,7 +478,7 @@ pub enum Archive {
     PostType(String, PostTypeObject),
     /// A term of an extension's taxonomy (`is_tax()`): the taxonomy, its
     /// `labels->singular_name`, and the term.
-    Custom(String, Vec<u8>, Term),
+    Custom(String, Vec<u8>, Option<Term>),
 }
 
 impl Archive {
@@ -495,7 +495,7 @@ impl Archive {
     pub fn queried_term(&self) -> Option<(&str, &Term)> {
         match self {
             Archive::Term(taxonomy, Some(term)) => Some((taxonomy.name(), term)),
-            Archive::Custom(taxonomy, _, term) => Some((taxonomy, term)),
+            Archive::Custom(taxonomy, _, Some(term)) => Some((taxonomy, term)),
             _ => None,
         }
     }

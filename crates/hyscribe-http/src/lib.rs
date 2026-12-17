@@ -3466,7 +3466,10 @@ async fn list(
     } else if let Some(Archive::PostType(_, object)) = &term_archive {
         Some(term_title(&object.label))
     } else if let Some(Archive::Custom(_, _, term)) = &term_archive {
-        Some(term_title(&term.name))
+        Some(
+            term.as_ref()
+                .map_or_else(String::new, |term| term_title(&term.name)),
+        )
     } else if term_archive.is_some() {
         Some(
             term_archive
@@ -3508,7 +3511,7 @@ async fn list(
     // that compare it with posts' as well.
     let queried_object_id = match &term_archive {
         Some(Archive::Author(id, _)) => u64::try_from(*id).unwrap_or_default(),
-        Some(Archive::Custom(_, _, term)) => term.id,
+        Some(Archive::Custom(_, _, term)) => term.as_ref().map_or(0, |term| term.id),
         _ => term.map_or(0, |term| term.id),
     };
     let archive = term_archive.or(dated.then(|| date.kind.clone().unwrap_or(Archive::Date)));
@@ -3591,11 +3594,11 @@ fn list_templates(
         // get_post_type_archive_template() and get_taxonomy_template().
         match term_archive {
             Some(Archive::PostType(kind, _)) => templates.push(format!("archive-{kind}")),
-            Some(Archive::Custom(taxonomy, _, term)) => templates.extend([
-                format!("taxonomy-{taxonomy}-{}", lossy(&term.slug)),
-                format!("taxonomy-{taxonomy}"),
-                "taxonomy".into(),
-            ]),
+            Some(Archive::Custom(taxonomy, _, term)) => {
+                templates
+                    .extend(term.map(|term| format!("taxonomy-{taxonomy}-{}", lossy(&term.slug))));
+                templates.extend([format!("taxonomy-{taxonomy}"), "taxonomy".into()]);
+            }
             _ => {}
         }
         if date {

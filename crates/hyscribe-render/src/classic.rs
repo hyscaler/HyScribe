@@ -369,7 +369,7 @@ fn queried_object(request: &Request) -> Result<Value, Unserved> {
             field("term_id", id(term.id)),
             field("taxonomy", Value::String(taxonomy.name().into())),
         ],
-        (Some(Archive::Custom(taxonomy, _, term)), _) => vec![
+        (Some(Archive::Custom(taxonomy, _, Some(term))), _) => vec![
             field("term_id", id(term.id)),
             field("taxonomy", Value::String(taxonomy.clone().into_bytes())),
         ],

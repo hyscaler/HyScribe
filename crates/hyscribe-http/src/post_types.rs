@@ -260,8 +260,46 @@ async fn by_path(site: &Arc<Site>, kind: &PostType, path: &str) -> Result<u64, D
     Ok(found.map_or(0, |post| post.id))
 }
 
-/// The archive of a term of an extension's taxonomy, its descendants'
-/// posts too where the taxonomy is hierarchical.
+/// The clauses of a term query as `WP_Query::parse_tax_query()` makes them
+/// from `var`: a query var holding `+` is one clause for each of its terms
+/// (all wanted), else one clause for the comma separated terms, sorted
+/// (any wanted); `term` of `taxonomy` and `term` is one term, as it is.
+fn term_clauses(var: &[u8], by_var: bool) -> Vec<Vec<Vec<u8>>> {
+    if !by_var {
+        return vec![vec![var.to_vec()]];
+    }
+    let var: Vec<u8> = var
+        .iter()
+        .map(|b| if *b == b' ' { b'+' } else { *b })
+        .collect();
+    // `preg_split( '/[x]+/' )`: runs of the separator split, the ends too.
+    let parts = |separator: u8| -> Vec<Vec<u8>> {
+        let mut parts = vec![Vec::new()];
+        let mut run = false;
+        for byte in &var {
+            if *byte != separator {
+                run = false;
+                if let Some(last) = parts.last_mut() {
+                    last.push(*byte);
+                }
+            } else if !run {
+                run = true;
+                parts.push(Vec::new());
+            }
+        }
+        parts
+    };
+    if var.contains(&b'+') {
+        parts(b'+').into_iter().map(|term| vec![term]).collect()
+    } else {
+        let mut terms = parts(b',');
+        terms.sort();
+        vec![terms]
+    }
+}
+
+/// The archive of the terms an extension's taxonomy is asked for, their
+/// descendants' posts too where the taxonomy is hierarchical.
 async fn term_archive(
     site: &Arc<Site>,
     (taxonomy, slug, by_var): (&Taxonomy, &[u8], bool),
@@ -276,22 +314,52 @@ async fn term_archive(
     } else {
         slug.to_vec()
     };
-    let lookup = [(taxonomy.name.clone(), sanitize_title(&slug))];
+    let clauses = term_clauses(&slug, by_var);
+    let slugs: Vec<Vec<u8>> = clauses
+        .iter()
+        .flatten()
+        .map(|raw| sanitize_title(raw))
+        .collect();
+    let lookup: Vec<(String, Vec<u8>)> = slugs
+        .iter()
+        .filter(|slug| !slug.is_empty())
+        .map(|slug| (taxonomy.name.clone(), slug.clone()))
+        .collect();
     let found = site.db.find_terms(&lookup, &[]).await?;
-    let Some((_, term)) = found.into_iter().next() else {
-        return Ok(Served::Done(Outcome::Page(Box::new(not_found(site, feed)))));
+    let term_of = |slug: &[u8]| {
+        found
+            .iter()
+            .find(|(_, term)| term.slug == slug)
+            .map(|(_, t)| t)
     };
-    let mut ids = vec![term.id];
-    if taxonomy.hierarchical {
+    // `get_queried_object()`: the first term of the first clause.
+    let object = slugs.first().and_then(|slug| term_of(slug)).cloned();
+    let tree = if taxonomy.hierarchical {
         let children = site.options.get(&format!("{}_children", taxonomy.name));
-        let tree = children.and_then(|tree| decode(tree).ok());
-        ids = with_children(&tree.unwrap_or(Value::Null), ids);
-    }
-    let filters = vec![TermFilter {
-        taxonomy: taxonomy.name.clone(),
-        terms: ids,
-        exclude: false,
-    }];
+        children.and_then(|tree| decode(tree).ok())
+    } else {
+        None
+    };
+    let mut at = 0;
+    let filters: Vec<TermFilter> = clauses
+        .iter()
+        .map(|clause| {
+            let ids: Vec<u64> = slugs[at..at + clause.len()]
+                .iter()
+                .filter_map(|slug| term_of(slug).map(|term| term.id))
+                .collect();
+            at += clause.len();
+            let ids = match &tree {
+                Some(tree) => with_children(tree, ids),
+                None => ids,
+            };
+            TermFilter {
+                taxonomy: taxonomy.name.clone(),
+                terms: ids,
+                exclude: false,
+            }
+        })
+        .collect();
     // `get_posts()` lists the types searched that have the taxonomy.
     let searched = |name: &String| {
         let kind = site
@@ -304,9 +372,20 @@ async fn term_archive(
         })
     };
     let types = taxonomy.object_types.iter().filter(|name| searched(name));
-    let archive = Archive::Custom(taxonomy.name.clone(), taxonomy.singular.clone(), term);
+    let archive = Archive::Custom(
+        taxonomy.name.clone(),
+        taxonomy.singular.clone(),
+        object.clone(),
+    );
     let listing = (types.cloned().collect(), filters, Some(archive));
-    archive_of(site, query, viewer, listing, feed).await
+    let served = archive_of(site, query, viewer, listing, feed).await?;
+    // With no queried object, a page with no posts is a 404.
+    match served {
+        Served::Feed(page, ..) if object.is_none() && page.request.posts.is_empty() => {
+            Ok(Served::Done(Outcome::Page(Box::new(not_found(site, feed)))))
+        }
+        served => Ok(served),
+    }
 }
 
 /// A list of `post_types`' posts with the term `filters`, as `archive`,

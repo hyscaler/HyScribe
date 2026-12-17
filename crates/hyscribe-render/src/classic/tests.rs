@@ -829,7 +829,11 @@ fn an_extension_s_archives_answer_their_tags() {
         id: 3,
         ..Term::default()
     };
-    let custom = archive(Archive::Custom("ext_cat".into(), b"Cat".to_vec(), term));
+    let custom = archive(Archive::Custom(
+        "ext_cat".into(),
+        b"Cat".to_vec(),
+        Some(term),
+    ));
     let kind = archive(Archive::PostType(
         "ext_product".into(),
         PostTypeObject {
@@ -881,6 +885,9 @@ fn an_extension_s_archives_answer_their_tags() {
     );
     assert_eq!(is(&custom, "is_post_type_archive", &[]), Ok(false));
     let queried = |request: &Request| queried_object(request);
+    let unnamed = archive(Archive::Custom("ext_cat".into(), b"Cat".to_vec(), None));
+    assert_eq!(queried(&unnamed), Ok(Value::Null));
+    assert_eq!(is(&unnamed, "is_tax", &[]), Ok(true));
     let object = queried(&kind).unwrap();
     let Value::Array(fields) = &object else {
         panic!("{object:?}")

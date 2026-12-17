@@ -205,7 +205,7 @@ pub(crate) async fn pretty(
             .next();
         strip.extend(["term", "taxonomy"]);
         strip.extend(vars);
-    } else if let Some(Archive::Custom(name, _, term)) = &request.archive
+    } else if let Some(Archive::Custom(name, _, Some(term))) = &request.archive
         && parsed.is_empty()
         && !raw.is_empty()
     {

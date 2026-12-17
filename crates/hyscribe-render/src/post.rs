@@ -418,7 +418,7 @@ pub fn body_classes(
             ]
             .concat(),
         );
-    } else if let Some(Archive::Custom(taxonomy, _, term)) = &request.archive {
+    } else if let Some(Archive::Custom(taxonomy, _, Some(term))) = &request.archive {
         push(&[&b"tax-"[..], &sanitize_html_class(taxonomy.as_bytes(), b"")].concat());
         push(&[&b"term-"[..], &term_class(&term.slug, term.id)].concat());
         push(format!("term-{}", term.id).as_bytes());

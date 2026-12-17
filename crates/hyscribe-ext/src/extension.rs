@@ -193,14 +193,13 @@ fn block_types(folder: &Path, blocks: &[Block]) -> Vec<BlockType> {
             .and_then(|name| std::str::from_utf8(name).ok())
             .filter(|name| block_name(name));
         let fits = bytes.len() as u64 <= MAX_BLOCK_JSON;
-        if let (Some(name), Some(metadata), true) = (name, &metadata, fits) {
-            if !types.iter().any(|t| t.name == name) {
-                types.push(BlockType {
-                    name: name.to_string(),
-                    index,
-                    metadata: metadata.clone(),
-                });
-            }
+        let new = name.is_some_and(|name| !types.iter().any(|t| t.name == name));
+        if let (Some(name), Some(metadata), true, true) = (name, &metadata, fits, new) {
+            types.push(BlockType {
+                name: name.to_string(),
+                index,
+                metadata: metadata.clone(),
+            });
         }
     }
     types

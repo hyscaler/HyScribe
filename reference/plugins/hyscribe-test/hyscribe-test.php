@@ -1609,6 +1609,9 @@ function hyscribe_test_types() {
 		array( 'is_tax', array() ),
 		array( 'is_tax', array( 'ext_product_cat' ) ),
 		array( 'is_tax', array( 'ext_product_tag' ) ),
+		array( 'is_tax', array( 'post_format' ) ),
+		array( 'is_tax', array( 'post_format', 'post-format-aside' ) ),
+		array( 'is_tax', array( 'category' ) ),
 		array( 'is_category', array() ),
 	);
 	$lines = array();

@@ -164,14 +164,19 @@ impl Classic {
             "is_archive" => request.archive.is_some(),
             "is_category" => term(Taxonomy::Category),
             "is_tag" => term(Taxonomy::Tag),
-            // A term named of an extension's taxonomy is not ported; a post
-            // format archive answers only to no arguments.
+            // A term named of an extension's taxonomy is not ported.
             "is_tax" => match &request.archive {
                 Some(Archive::Custom(..)) if args.get(1).is_some_and(|term| !term.is_empty()) => {
                     return Err(Unserved);
                 }
                 Some(Archive::Custom(taxonomy, ..)) => named(args.first(), taxonomy.as_bytes()),
-                Some(Archive::Term(Taxonomy::Format, _)) => args.iter().all(Value::is_empty),
+                Some(Archive::Term(Taxonomy::Format, term)) => {
+                    named(args.first(), b"post_format")
+                        && term.as_ref().map_or_else(
+                            || args.get(1).is_none_or(Value::is_empty),
+                            |term| named(args.get(1), &term.slug),
+                        )
+                }
                 _ => false,
             },
             "is_post_type_archive" => match &request.archive {

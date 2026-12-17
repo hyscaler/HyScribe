@@ -10,6 +10,7 @@ plain	/?ext_product_cat=shirts&ext_ctx=types
 plain	/?ext_product_tag=blue&ext_ctx=types
 plain	/?taxonomy=ext_product_cat&term=clothing&ext_ctx=types
 plain	/?post_type=ext_gadget&ext_ctx=types
+plain	/?post_format=post-format-aside&ext_ctx=types
 plain	/?ext_product=blue-shirt
 plain	/?ext_product=draft-mug
 plain	/?ext_product=nope

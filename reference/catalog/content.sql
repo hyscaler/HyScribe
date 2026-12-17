@@ -38,13 +38,14 @@ INSERT INTO wp_posts (ID, post_author, post_date, post_date_gmt, post_content, p
    '2026-11-01 07:03:00', '2026-11-01 07:03:00', '', 961, 'http://127.0.0.1:8081/?post_type=ext_doc&#038;p=964', 0, 'ext_doc', '', 0);
 INSERT INTO wp_terms (term_id, name, slug, term_group) VALUES
   (954, 'Parent', 'parent', 0), (955, 'Red', 'red', 0), (956, 'Parent', 'parent', 0), (957, 'Red', 'red', 0),
-  (958, 'Parent', 'parent', 0), (959, 'Red', 'red', 0);
+  (958, 'Parent', 'parent', 0), (959, 'Red', 'red', 0), (960, 'post-format-aside', 'post-format-aside', 0);
 INSERT INTO wp_term_taxonomy (term_taxonomy_id, term_id, taxonomy, description, parent, count) VALUES
   (954, 954, 'ext_cat_plain', '', 0, 0), (955, 955, 'ext_cat_plain', '', 954, 0),
   (956, 956, 'ext_cat_off', '', 0, 0), (957, 957, 'ext_cat_off', '', 956, 0),
-  (958, 958, 'ext_flat_path', '', 0, 0), (959, 959, 'ext_flat_path', '', 0, 0);
+  (958, 958, 'ext_flat_path', '', 0, 0), (959, 959, 'ext_flat_path', '', 0, 0),
+  (960, 960, 'post_format', '', 0, 1);
 INSERT INTO wp_term_relationships (object_id, term_taxonomy_id, term_order) VALUES
-  (951, 952, 0), (951, 953, 0), (952, 951, 0), (954, 952, 0), (954, 953, 0), (953, 952, 0);
+  (951, 952, 0), (951, 953, 0), (952, 951, 0), (954, 952, 0), (954, 953, 0), (953, 952, 0), (1, 960, 0);
 -- The hierarchy as _get_term_hierarchy() keeps it, so PHP's page views write nothing.
 INSERT INTO wp_options (option_name, option_value, autoload) VALUES
   ('ext_product_cat_children', 'a:1:{i:951;a:1:{i:0;i:952;}}', 'auto'),

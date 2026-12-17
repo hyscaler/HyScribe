@@ -850,7 +850,25 @@ fn an_extension_s_archives_answer_their_tags() {
         Err(Unserved)
     );
     assert_eq!(is(&format, "is_tax", &[]), Ok(true));
-    assert_eq!(is(&format, "is_tax", &[text("post_format")]), Ok(false));
+    // As PHP answers on `?post_format=post-format-aside` (catalog golden).
+    let aside = archive(Archive::Term(
+        Taxonomy::Format,
+        Some(Term {
+            slug: b"post-format-aside".to_vec(),
+            ..Term::default()
+        }),
+    ));
+    assert_eq!(is(&aside, "is_tax", &[]), Ok(true));
+    assert_eq!(is(&aside, "is_tax", &[text("post_format")]), Ok(true));
+    assert_eq!(is(&aside, "is_tax", &[text("category")]), Ok(false));
+    let both = |term: &str| is(&aside, "is_tax", &[text("post_format"), text(term)]);
+    assert_eq!(both("post-format-aside"), Ok(true));
+    assert_eq!(both("post-format-gallery"), Ok(false));
+    assert_eq!(is(&format, "is_tax", &[text("post_format")]), Ok(true));
+    assert_eq!(
+        is(&format, "is_tax", &[text("post_format"), text("x")]),
+        Ok(false)
+    );
     assert_eq!(is(&kind, "is_tax", &[]), Ok(false));
     assert_eq!(is(&kind, "is_post_type_archive", &[]), Ok(true));
     assert_eq!(

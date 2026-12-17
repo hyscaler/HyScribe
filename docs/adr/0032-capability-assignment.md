@@ -1,0 +1,214 @@
+# 0032: Capability assignment for extensions
+
+- Status: Accepted (2026-12-15)
+- Date: 2026-12-15
+
+## Context
+
+An extension's grants are its manifest's `[capabilities]`, `[meta]`, `[taxonomies]`, `[rest]`, `[transients]`, `[roles]`, `[http]`, `[request]`, `[options]`, `[users]`, `[database]`, `[hooks]` and `[limits]` (docs/EXTENSIONS.md). What exists:
+
+- Approval is all or nothing. Activation copies the installed manifest to `plugins/<id>/approved.ext.toml` (ADR 0022's 11.3 amendment). `hyscribe_ext::installed` marks a plugin `approved` only while the copy's grants and limits equal the installed manifest's, and the runtime loads it with the approved copy's grants. Any difference, fewer grants included, stops the extension until it is activated again
+- The Plugins screen lists what a plugin asks for (`Grants::listed`) in HyScribe's part of the row, sensitive hooks apart, and activation approves the whole list (`activate_plugins` and a nonce, as PHP's `plugins.php`)
+- An update whose grants differ from the approved ones is refused without `--allow-new-grants`, which installs it and leaves it stopped until activated again (ADR 0024's 2026-11-22 amendment)
+- Every host function checks its grant in the store's state and answers `denied` otherwise; registrations happen in `init` only (ADR 0022)
+- An extension adds and removes its own roles and gives its own capabilities to any role, written as `WP_Roles` writes `{prefix}user_roles` (`[roles]`, SDK 0.2 and 0.8). Its own capabilities may also be mapped to core capabilities through `auth::map_meta_cap`, as Contact Form 7 maps `wpcf7_edit_contact_form` to `publish_pages`
+- An admin page carries the capability it was added with, checked by the host as `user_can_access_admin_page()` does; a REST route's permission callback is the extension's own code
+- `DB_EXTENSION_USERS` (ADR 0025) gives each extension with a `[database]` grant its own database account where the site's account may create one. It becomes `off` by default, so the SQL checker and the approved grants are the limit on what an extension's statements reach
+
+The owner decided capability assignment by the site's owner, in three parts: approve or refuse each grant on install, activation and update; change grants later from a screen of each plugin; and choose which roles may use what a plugin adds, stored only in data PHP WordPress also accepts.
+
+## Decision
+
+### The unit of decision: one grant item
+
+A grant item is one entry of what the Plugins screen lists: one name of a list, one boolean, the plain hooks as a whole, or the limits as a whole. Each item has a stable name, used by the screens, the command line and the stored decisions:
+
+- `<table>.<key>:<name>` for a name of a list: `capabilities.options:wpcf7`, `meta.keys:_form`, `http.hosts:www.google.com`, `hooks.sensitive:map_meta_cap`, `database.write:wc_orders`, `rest.namespaces:contact-form-7/v1`
+- `<table>.<key>` for a boolean: `capabilities.mail`, `request.client`, `users.profiles`, `users.logins`, `database.personal`
+- `hooks` for the plain hooks, `[hooks] actions`, `filters` and `shortcodes` together, as one item
+- `limits` for the `[limits]` table as one item (it asks for something only when it sets a limit other than its default)
+
+Plain hooks are one item (owner, 2026-12-15): a port's actions, filters and shortcodes work together, refusing one of them (an `init` action, say) usually leaves the port doing nothing, and a port may hold dozens. Sensitive hooks stay one item each, as each changes who is logged in, what they may do or what is filtered.
+
+### Mandatory items
+
+An item is mandatory when refusing it refuses the plugin: the screens show it checked and disabled, and refusing it on the command line is refused with the reason.
+
+- **`limits`** is always mandatory when the manifest asks for limits other than the defaults (a `[limits]` table of default values asks nothing): ADR 0022 lets an extension never run with less than it was built to expect without saying so, and a limit cut back would turn into timeouts that disable the extension
+- **`[extension] requires`**, a new manifest key (SDK 0.9): an array of item names the author declares the port cannot work without, for example the option that holds its settings or the own table its data lives in. Every name must be an item of the same manifest, else the package is refused at install. The registry's review checks that `requires` is no longer than the port needs
+- Nothing else is mandatory. A plugin with every optional item refused still activates and loads, and does what its mandatory items let it do
+- A package built for an SDK before 0.9 has no `requires`, and every item of it but `limits` is optional (owner, 2026-12-15): ports already meet `denied` and `failed` wherever a host call fails, as with `HTTP_OUTBOUND` off
+
+### How a refused item behaves at each call site
+
+A refused item is withheld by the host. Two rules hold for every call site:
+
+- **Registrations are dropped.** A registration in `init` of a name the manifest grants but the site refused answers success and is not registered, so a port's `init` never fails because of a refusal. The site then behaves as a PHP site where that registration was never made (or was removed by another plugin's `remove_action()`, `remove_shortcode()` or `rest_endpoints` filter). A registration of a name the manifest does not grant at all still answers `denied`, as today: that is a bug in the port, not the owner's choice
+- **Calls answer `denied`.** Any other host call of a refused item answers `sdk-error.denied`, as an ungranted call does today, and the SDK's wrappers turn it into the value PHP's function answers when it fails. A refusal is never a fault: it does not count towards disabling the extension, and it is logged once a request at the `debug` level only
+
+Each item, refused:
+
+| Item | Refused |
+| --- | --- |
+| `hooks` | every plain callback is dropped; each hook runs without it. A cron event of a refused hook is not fired and `cron::schedule` of it answers `false`, as `wp_schedule_event()` answers when a `pre_schedule_event` filter refuses it |
+| `hooks` (shortcodes) | dropped; `[tag]` prints as text, as PHP prints an unregistered shortcode |
+| `hooks.sensitive:<hook>` | dropped, as a plain hook; firing it from the extension answers `denied` |
+| `capabilities.options`, `options.read` | `get_option()` answers the default, `update_option()`, `add_option()` and `delete_option()` answer `false`; `register_setting()` of it is dropped, so a save through `options.php` ignores the field as PHP ignores an unregistered one |
+| `capabilities.post_types`, `taxonomies.write` | the registration is dropped: the posts and terms stay in the database, hidden as PHP hides them when the plugin is inactive; a query naming the type reads nothing |
+| `taxonomies.read`, `meta.read`, `users.meta` | reads answer as for a key or taxonomy with no value |
+| `meta.keys` | reads answer empty, writes `false`; `register_meta()` of it is dropped |
+| `rest.namespaces` | every route of the namespace is dropped; a request answers `rest_no_route` (404), as PHP without the plugin |
+| `capabilities.mail` | `wp_mail()` answers `false`, as PHP answers when `pre_wp_mail` returns `false`; nothing is sent and `wp_mail_failed` does not fire |
+| `capabilities.filesystem` | a mail naming an attachment under the folder answers `false`, as PHP's `wp_mail()` answers when PHPMailer cannot attach the file |
+| `transients.names`, `transients.site` | `get_transient()` answers `false`, `set_transient()` and `delete_transient()` answer `false` |
+| `roles.names` | `add_role()` answers null, `remove_role()` changes nothing |
+| `roles.capabilities` | `add_cap()` and `remove_cap()` of it change nothing; a `map_meta_cap` mapping of it is dropped, so a check of the capability answers `false` for every user (no role holds a capability nobody may give) |
+| `http.hosts` | the request answers PHP's `WP_Error` for a blocked host, `http_request_failed` with "User has blocked requests through HTTP.", as `WP_HTTP_BLOCK_EXTERNAL` answers |
+| `request.client` | the address, user agent and referer answer empty, as PHP answers when `$_SERVER` lacks them |
+| `request.cookies` | the cookie reads as absent |
+| `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
+| `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
+| `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |
+| `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |
+| `database.personal` | the personal columns are left out of the derived tables, as without the grant today |
+
+The effective grants are built from nothing, not cut down from the manifest: only what an approved item names is copied over (and `plugin_file`, which is no grant). A grant that no item names is therefore refused, so a grant added to the manifest format cannot be given by oversight; the build stops until the new grant is made an item.
+
+A grant that needs another goes with it: the effective grants never hold what the manifest checks refuse at install, and those checks are the rules used, not a second list. Today there are two such rules. `database.read:users` needs `users.profiles`, so with `users.profiles` refused the read of `users` is dropped too (and the Plugins screen says so next to the item), and when `database.read:users` is mandatory the plugin is refused with that reason instead. A `request.script_cookies` name needs the `request.set_cookies` item that covers it, and goes the same way. The same holds for a plain hook that is plain only because an option is granted (`pre_option_ext` with `capabilities.options:ext`): refusing the option drops the hook, as the checks would otherwise refuse the plugin. A new rule of that kind is added in the grants' check and reaches the items with it.
+
+A refused item never makes the host write anything of its own: the only data written is what the port writes through its approved items, which is data the PHP plugin writes when the same calls fail in PHP. The test plan below checks this against PHP.
+
+### Where decisions are stored
+
+In the plugin's folder, never in the database (ADR 0003), as `approved.ext.toml` and `faults.txt` are today.
+
+- `plugins/<id>/grants.txt` replaces `approved.ext.toml`. UTF-8 text, one record a line, fields separated by one space:
+
+```
+hyscribe-grants 1
+package contact-form-7 5.9.0 <sha256 of the manifest>
+approve capabilities.options:wpcf7 1797465600 1
+refuse http.hosts:www.google.com 1797465600 1
+approve limits 1797465600 1
+```
+
+- The header names the format. `package` names the manifest the decisions were last made against, by id, version and SHA-256. Each decision is `approve` or `refuse`, the item, the time and the deciding user's ID (`0` for the command line)
+- An item of the installed manifest with no line is pending, and a pending item is withheld like a refused one. A line naming an item the installed manifest no longer has is dropped at the next write
+- Read strictly, like `faults.txt`: at most 64 KiB and one line per item; an unknown record, an item name that does not parse, two lines for one item, or a missing header makes the whole file unreadable, and an unreadable file counts as every item refused, which stops a plugin with mandatory items (fail closed, logged, and the Plugins screen says so). The reader gets a fuzz target, `ext_grants`
+- Written whole: a new file in the same folder, mode `0600`, flushed and renamed over the old one, under the extension's lock
+- The package format already allows nothing at the top of a package but its own entries; `grants.txt` joins `faults.txt`, `origin.txt` and `upgraded.txt` among the names no package may carry
+- **Migration.** A folder with `approved.ext.toml` and no `grants.txt` is read once as every item of the approved copy approved and every other item of the installed manifest pending; `grants.txt` is written and `approved.ext.toml` deleted at the first write of decisions. A plugin approved today keeps running with the same grants
+
+The runtime loads an extension with its effective grants: the installed manifest's items less the refused and pending ones. Each `Grants` field is filtered by item, and the runtime's version check adds `grants.txt`'s device, inode, size and time to those it watches, so a decision takes effect at the next request. With `DB_EXTENSION_USERS` on, the extension's account is made from the effective `[database]` grants, and made again after any change to them.
+
+### Activation, install and update
+
+- **Install** (command line or Add Plugins) records no decisions. It prints, or the result page shows, each item with its name and whether it is mandatory
+- **Activation** with any pending item goes to the plugin's permissions screen first (below). Activation proper (ADR 0022's 11.3 amendment) runs only once no mandatory item is refused or pending; its `activate` export runs with the effective grants. Activating again re-enables a disabled extension as before and does not ask again for items already decided
+- **Deactivation** keeps `grants.txt`, so activating again does not ask again. `hyscribe plugin delete` removes it with the folder
+- **An update with more.** An update whose manifest adds items installs with them pending. The extension keeps running on its effective grants, which hold none of the new items, unless a new item is mandatory: then it stops, as today's all or nothing update stops it, until the item is approved. The Plugins screen's HyScribe part of the row says "This update asks for N new permissions" with a link to the permissions screen
+- **An update with fewer.** Lines for items the new manifest lacks are dropped; nothing stops
+- **`--allow-new-grants` keeps its meaning narrowed:** without it, an update whose new items include a mandatory one is refused, since it would stop the plugin; with it, the update installs and the plugin stops until the item is approved. An update adding only optional items needs no flag
+- **Limits raised by an update** are a change to the mandatory `limits` item: its decision is dropped and the item is pending, so the plugin stops until it is approved, as ADR 0022 asks
+
+### The command line
+
+The operator at the server's command line is trusted as today; no password is asked.
+
+- `hyscribe plugin grants <id>` lists each item, its state (approved, refused, pending), whether it is mandatory, and its description as the screen words it
+- `hyscribe plugin grants <id> --approve <item>... --refuse <item>...` records decisions; `--approve-all` and `--refuse-optional` decide every pending item at once (`--refuse-optional` approves the mandatory ones). Refusing a mandatory item is refused with the reason. `hooks` names the plain hooks, and a group of the form `http.hosts:*` names every item of a list
+- `hyscribe plugin activate <id> [--approve ...] [--refuse ...] [--approve-all]` and `hyscribe plugin deactivate <id>` run the Plugins screen's activation and deactivation, writing `active_plugins` and `recently_activated` row for row as the screen does (write oracle `admin-plugins-*`). Activation with a pending item and no flag that decides it is refused, listing what is pending
+- `hyscribe plugin install` and `update` print each item; `update` also prints what is new and which of the new items are mandatory. `--allow-new-grants` as above
+- `hyscribe plugin roles <id>` lists the plugin's own capabilities against the roles; `hyscribe plugin roles <id> --give <role>:<capability>... --take <role>:<capability>...` writes them as the roles screen does
+
+### The screens in hs-admin
+
+Following ADR 0008: wp-admin's markup and classes, under `/hs-admin/`, URLs without `.php`. Two screens are new, reached from the Plugins screen and from no menu item, as PHP reaches `plugin-editor.php` or `update.php` from a row.
+
+- **Plugins screen.** Each extension's row gets the row actions `Permissions` and `Roles` (through `plugin_action_links`, as a PHP plugin adds its `Settings` link). HyScribe's part of the row says how many items are refused and how many are pending, instead of today's whole list, which moves to the permissions screen
+- **Permissions** (`/hs-admin/plugin-permissions?plugin=<file>`): `div.wrap`, `h1` "Permissions for <name>", then one `table.form-table` section per kind, the headings as `Grants::listed` names them ("Options", "Sends requests to", "Tables it writes"). Each row is a `fieldset` of checkboxes, one an item, each with its description and a `p.description` for core tables and personal data in words, as ADR 0025 words them. Mandatory items are checked and `disabled`, with "Required by this plugin". Sensitive hooks are in their own section inside `div.notice.notice-warning.inline` with ADR 0022's warning. Pending items carry `span.update-plugins`' count style beside the section heading. The form ends with `submit_button()`'s markup: "Save Changes", or "Activate with these permissions" when reached from Activate
+- **Defaults for pending items.** Pending items are shown unchecked when they are sensitive hooks, `http.hosts`, `capabilities.mail`, `request.client`, `users.logins`, `database.personal` or a core table under `database.write`, and checked otherwise; nothing is decided until the form is saved
+- **Roles** (`/hs-admin/plugin-roles?plugin=<file>`): `div.wrap`, `h1` "Roles for <name>", a short paragraph saying the choice is saved in the site's roles and kept by PHP WordPress, then a `table.wp-list-table.widefat.fixed.striped` with one row per capability and one column per role, as `WP_Roles` names them, with a checkbox in each cell (`th.check-column`'s markup). Each capability row says what it opens: the admin pages added with it, by title, and settings pages. Below, read only, the capabilities its pages need that it cannot assign (see below), each with the reason
+- The two screens share a `nav-tab-wrapper` (`Permissions | Roles`), as Site Health's tabs do
+- Every string the screens print from a manifest, a page title or a role name goes through `esc_html` or `esc_attr`
+
+### The role mapping
+
+What may be assigned is the plugin's own primitive capabilities, those a role must hold for a check to pass:
+
+- The names under `[roles] capabilities` that are exact, the names matching its prefix entries found in any role of `{prefix}user_roles`, and the capabilities its admin pages and `register_setting()` calls name, when they are its own
+- Leaving out every capability the extension maps with `auth::map_meta_cap`: a mapped capability is never checked against a role, so assigning it would do nothing. The screen lists it read only, as "Follows <core capabilities>"
+- Leaving out core capabilities: an admin page added with `manage_options` lists "Needs Manage options, which only Users and roles may change", read only. Giving a role a core capability is a site wide change outside a plugin's scope
+
+**Storage.** A choice is written to `{prefix}user_roles` by `hyscribe-write`'s roles writer, exactly as `WP_Roles::add_cap( $role, $cap, true )` and `WP_Roles::remove_cap( $role, $cap )` write it (the capability added as `true`, or its key removed), as role editor plugins such as Members and User Role Editor write it. Nothing else is written. A user's own capabilities (`{prefix}capabilities` user meta) are never touched.
+
+**The owner's choice wins over the plugin.** A port may call `add_cap` again on activation or `upgrade`, as Yoast SEO does. The owner's choices are also recorded in `plugins/<id>/roles.txt` (the format of `grants.txt`: `give <role> <capability> <time> <user>` and `take ...`), and the host answers `denied` to the extension's `add_cap` or `remove_cap` that would undo one, so the plugin cannot take back what the owner decided. A capability the owner never touched stays the plugin's to manage.
+
+**Switching back.** `{prefix}user_roles` holds only what `WP_Roles` writes, so PHP WordPress reads the roles as saved, and the PHP plugin checks the same primitive capabilities its port checks, so the same roles reach the same pages. `roles.txt` and `grants.txt` are HyScribe's and PHP never reads them: switched back, the PHP plugin runs with everything PHP gives it (PHP has no sandbox), and may add its capabilities back on its own activation, as it would on a PHP site with a role editor. The switch back suite checks both.
+
+### Threat model
+
+- **A plugin approving its own grants.** `grants.txt` and `roles.txt` live in the plugin's folder, which no extension can write: a component reads no files, the package format refuses the names, and install keeps them through the swap as it keeps `faults.txt`. An extension's `options` grant cannot name a HyScribe file, and no option holds a decision
+- **A plugin's admin page posting the forms.** An extension's admin page prints its own markup and scripts in hs-admin's origin, as a PHP plugin's page does, so its script can read the screens' nonces and post them with the administrator's cookies. Nonces alone therefore do not protect an increase. Every save that approves an item (a sensitive hook included) or gives a role a capability asks for the administrator's password, checked as browser install checks it (ADR 0024's 2026-12-09 amendment): within the login limits of ADR 0018, a wrong password counting as a failed login. Refusing an item or taking a capability from a role never asks for it (owner, 2026-12-15), as reducing a plugin's reach is what a hijacked session can do least harm with
+- **A stale form.** The form posts the SHA-256 of the manifest it showed; a save against another (an update installed in between) is refused and the screen shown again, so no decision applies to an item the administrator did not see
+- **CSRF.** POST only; a nonce of each screen and plugin (`plugin-permissions_<file>`, `plugin-roles_<file>`) checked with `check_admin_referer()`'s rules; the screens send hs-admin's `frame-ancestors 'self'`; the login cookies are hs-admin's as today
+- **Who may open the screens.** Permissions: `activate_plugins`, the capability that already approves grants at activation; Roles: `activate_plugins` and `promote_users`, as both change what users may do. Both are core primitive capabilities. An extension cannot map them (its `map_meta_cap` answers only for its own capabilities), cannot be given them by a role (its `[roles] capabilities` names no core capability but `read` and `view_site_health_checks`), and `user_has_cap` is a sensitive hook the owner sees apart
+- **Escalation through roles.** The roles screen gives only the plugin's own primitive capabilities, so no choice there raises a user above what core grants; what a capability opens is the plugin's pages and routes, which the screen names. Giving one to `subscriber` is the owner's choice and is shown with a warning, as the screen lists everyone who can then reach a page
+- **Escalation through updates.** New items are pending, and pending is refused, so an update never gains reach by itself; a raised limit stops the plugin until approved
+- **A refusal as an attack.** Refusing a security plugin's sensitive hooks (a refused `authenticate` hook can switch off a second factor) weakens the site. It needs the nonce and `activate_plugins` but no password, as the owner decided; it is logged, and the Plugins screen's row says the item is refused
+- **The database.** With `DB_EXTENSION_USERS` off by default, the SQL checker is the only wall and it enforces the effective `[database]` grants; with accounts on, they are made from the same effective grants, so a refused table is refused twice
+- **Audit.** Every decision is logged with the user, the plugin, the item and the outcome, and kept in `grants.txt` and `roles.txt` with its time and user
+
+### Themes
+
+A classic theme's grants (ADR 0023) keep whole approval at activation: a theme is all its templates, and the Themes screen has no row for per item decisions. The same file format serves them if that changes.
+
+## Test plan
+
+Every part with tests in the same change, 100% lines and regions, no surviving mutants (ADR 0007), over MariaDB and MySQL.
+
+**Units (`hyscribe-ext`).**
+
+- `grants.txt` and `roles.txt`: the reader and writer round trip; every malformed line, oversize file and duplicate item fails closed; fuzz targets `ext_grants` and `ext_roles`
+- Item names: every manifest key yields its items and back; `requires` naming an item the manifest lacks refuses the package
+- Effective grants: the installed manifest less refused and pending items, for every `Grants` field; an item outside the manifest is never effective whatever `grants.txt` says
+- Migration from `approved.ext.toml`
+
+**The runtime, through the test extension.**
+
+- For every item kind, refused: the registration is dropped (the hook not run, the route `rest_no_route`, the shortcode as text) or the call answers `denied`, and no fault is counted
+- A name outside the manifest still answers `denied` at registration
+- A refusal matrix: the test extension activated with each optional item refused in turn, its pages, routes, admin pages, Ajax actions and cron run with no trap and no fault
+- A decision takes effect at the next request; a mandatory item refused stops the plugin; the update cases (more optional, more mandatory, fewer, raised limits)
+
+**Against PHP, the oracle.** The plugin the test extension stands in for, `reference/plugins/hyscribe-test`, learns an option `ext_refused` naming items, and reproduces each refusal as PHP would meet it: a dropped registration is not made; a refused call is answered by PHP's own short circuits (`pre_http_request` with `WP_HTTP_BLOCK_EXTERNAL`'s error, `pre_wp_mail` answering `false`, `pre_option_*` answering the default, `pre_schedule_event` refusing, `rest_endpoints` without the namespace).
+
+- `reference/grants/golden.sh`: pages, REST answers and admin pages with each refusal, into `crates/hyscribe-http/tests/golden/extension-refused.tsv`
+- `reference/writes/golden.sh admin-plugins-activate-refused-<item>`: the rows activation and a request write with each refusal, so no refusal writes a row PHP would not
+- `reference/writes/golden.sh admin-plugin-roles-give` and `-take`: `{prefix}user_roles` as `WP_Roles::add_cap()` and `remove_cap()` write it for the roles screen's saves
+- `reference/plugins/golden.sh` variants `x32roles`: the stand-in's admin page and settings page as an editor given its capability and not, against `extension-admin.tsv`'s cases
+- The screens' parts that are PHP's: the form table rows, the list table's header and check column, `submit_button()`, the nonce fields and the password form, recorded from PHP into `crates/hyscribe-admin/tests/golden/plugin-permissions-parts.tsv`; the screens themselves have no PHP page and are compared by their parts, with the screenshot suite's `expected.list` naming them
+
+**Security.**
+
+- Each screen refuses a user without its capability (an editor, a subscriber), a GET save, a missing or wrong nonce, a stale manifest hash and, where asked for, a wrong password, which counts as a failed login and meets the lockout
+- A save from an extension's admin page script without the password approves nothing
+- A package carrying `grants.txt` or `roles.txt` is refused
+- The roles screen refuses a core capability, a mapped capability and another plugin's capability, posted by hand
+- The extension's `add_cap` undoing an owner's choice answers `denied`
+- With `DB_EXTENSION_USERS` on, the account follows a refused table (`hyscribe-db`)
+
+**Command line.** `plugin grants`, `activate`, `deactivate` and `roles`, each flag and refusal, in `crates/hyscribe/src/tests.rs`.
+
+**Switch back.** `reference/switch-back/actions.list` gains a refusal and a role choice; `check.php` asserts PHP loads with the roles as saved, `get_role( 'editor' )->has_cap()` answers the choice, and the stand-in's admin page opens for the editor given the capability.
+
+## Consequences
+
+- The owner decides each item; a plugin runs with what was approved and degrades where it was refused, without a fault
+- Updates that ask for more no longer stop a plugin unless what they add is mandatory
+- Ports must handle `denied` on every optional item as their PHP plugin handles the same call failing; the registry's review checks `requires` and a refusal matrix of each port
+- Two files join the plugin's folder, read strictly and fuzzed; `approved.ext.toml` goes after its migration
+- The role mapping writes only `{prefix}user_roles` as `WP_Roles` writes it, so PHP WordPress reads it after a switch back
+- The command line gains `plugin grants`, `activate`, `deactivate` and `roles`
+- docs/EXTENSIONS.md (the manifest's `requires`, the refusal table), docs/SECURITY_MODEL.md (per item approval, the password check), docs/ADMIN.md (the two screens) and docs/CLI change with the implementation
+

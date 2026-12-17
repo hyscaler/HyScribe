@@ -44,16 +44,25 @@ fn shown(name: &str) -> Option<&'static str> {
 }
 
 /// Whether a folder on the way to `path` below `dir`, the uploads folder
-/// itself included, has an `.htaccess` that denies every request.
+/// itself included, has an `.htaccess` that denies every request. The walk
+/// ends at the first folder that is not there: nothing below it is.
 fn denied(dir: &std::path::Path, path: &str) -> bool {
     let mut folder = dir.to_path_buf();
+    if super::htaccess::denies(&folder) {
+        return true;
+    }
     let mut steps = path.split('/');
     steps.next_back();
-    super::htaccess::denies(&folder)
-        || steps.any(|step| {
-            folder.push(step);
-            super::htaccess::denies(&folder)
-        })
+    for step in steps {
+        folder.push(step);
+        if !folder.is_dir() {
+            return false;
+        }
+        if super::htaccess::denies(&folder) {
+            return true;
+        }
+    }
+    false
 }
 
 /// How many reads from a bucket run at once. A permit is held only while

@@ -620,3 +620,19 @@ async fn the_uploads_own_htaccess_is_read_as_apache_reads_it() {
     std::fs::write(dir.path().join(".htaccess"), long).unwrap();
     assert_eq!(status(image).await, StatusCode::FORBIDDEN);
 }
+
+/// The walk ends at the first folder that is not there, and a deny above a
+/// folder that is not there still forbids it.
+#[test]
+fn the_walk_for_a_denied_folder_ends_at_the_first_missing_one() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+    std::fs::write(dir.path().join("a/b/.htaccess"), "Require all denied").unwrap();
+    assert!(!denied(dir.path(), "a/x.png"));
+    assert!(!denied(dir.path(), "none/b/c/d/e/f/g/x.png"));
+    assert!(denied(dir.path(), "a/b/x.png"));
+    assert!(denied(dir.path(), "a/b/none/deeper/x.png"));
+    // A name that is a file is no folder.
+    std::fs::write(dir.path().join("a/file"), b"x").unwrap();
+    assert!(!denied(dir.path(), "a/file/b/x.png"));
+}

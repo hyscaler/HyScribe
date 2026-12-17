@@ -6,19 +6,40 @@ use super::*;
 /// 2.4 answers each of these (a 403 for the first group, an image served
 /// for the second).
 #[test]
-fn only_a_deny_of_everything_at_the_top_denies() {
+fn only_a_deny_that_applies_to_every_request_denies() {
     for text in [
         "deny from all",
         " Deny From All \n",
         "Order deny,allow\nDeny from all\n",
         "# kept\nOrder allow,deny\n\nDeny from all\n",
         "Require all denied",
+        "REQUIRE ALL DENIED\r\n",
         "DENY FROM ALL # a comment Apache refuses with a 500\n",
         "deny from all but\n",
-        "REQUIRE ALL DENIED\r\n",
         "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n",
         "Options -Indexes\ndeny \\\nfrom all\n",
         "<IfModule mod_rewrite.c>\nRewriteEngine on\n</IfModule>\n</Files>\nDeny from all",
+        "<RequireAll>\nRequire all denied\n</RequireAll>",
+        "<RequireAny>\n<RequireAll>\nRequire all denied\n</RequireAll>\n</RequireAny>",
+        "<RequireAll>\nRequire all granted\nRequire not ip 10.0.0.1\n</RequireAll>",
+        "<Limit GET POST>\nRequire all denied\n</Limit>",
+        "<limit get>\nDeny from all\n</limit>",
+        "<LimitExcept POST>\nRequire all denied\n</LimitExcept>",
+        "Require ip 10.0.0.1",
+        "Require valid-user",
+        "Require user bob",
+        "Require all denied extra",
+        "Deny from 10.0.0.1",
+        "<Files *>\nRequire all denied\n</Files>",
+        "<Files \"*\">\ndeny from all\n</Files>",
+        "<FilesMatch \".*\">\nRequire all denied\n</FilesMatch>",
+        "<FilesMatch \".\">\nRequire all denied\n</FilesMatch>",
+        "<FilesMatch \"\">\nRequire all denied\n</FilesMatch>",
+        "<FilesMatch ^.*$>\ndeny from all\n</FilesMatch>",
+        "Options -Indexes\ndeny from all",
+        // Apache answers 500 for these two, which serves nothing as well.
+        "<RequireNone>\nRequire all denied\n</RequireNone>",
+        "<Files>\nRequire all denied\n</Files>",
     ] {
         assert!(denies_all(text.as_bytes()), "{text:?}");
     }
@@ -31,10 +52,16 @@ fn only_a_deny_of_everything_at_the_top_denies() {
         "<FilesMatch \"\\.php$\">\nRequire all denied\n</FilesMatch>",
         "<Files *.php>\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n</Files>\n",
         "<Files a> deny from all </Files>",
-        "deny from 10.0.0.1",
         "Require all granted",
+        "Order allow,deny\nAllow from all\n",
+        "<RequireAll>\nRequire all granted\n<RequireNone>\nRequire all denied\n</RequireNone>\n</RequireAll>",
+        "<Limit POST>\nRequire all denied\n</Limit>",
+        "<LimitExcept GET POST>\nRequire all denied\n</LimitExcept>",
+        "<RequireAll>\n<Files *.php>\nRequire all denied\n</Files>\n</RequireAll>",
         "x deny from all",
         "<If \"%{REQUEST_URI} =~ /a/\">\nRequire all denied\n</If>",
+        "<FilesMatch \"^\\.\">\nRequire all denied\n</FilesMatch>",
+        "<Files .htaccess>\nRequire all denied\n</Files>",
     ] {
         assert!(!denies_all(text.as_bytes()), "{text:?}");
     }

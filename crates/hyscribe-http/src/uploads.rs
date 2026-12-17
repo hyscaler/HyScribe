@@ -27,7 +27,7 @@ use hyscribe_phpser::{Key, Value, is_empty_string};
 use crate::Site;
 
 pub(crate) mod attach;
-mod htaccess;
+pub(crate) mod htaccess;
 pub(crate) mod range;
 mod remote;
 pub(crate) mod serve;

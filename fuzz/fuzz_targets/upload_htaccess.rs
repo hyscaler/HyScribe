@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! An uploads folder's `.htaccess` is read without panicking, whatever the
+//! bytes; a deny of everything before them is never undone by what follows,
+//! and a deny for the scripts alone denies nothing else.
+
+#![no_main]
+
+use hyscribe_http::fuzzing::htaccess_denies_all;
+use libfuzzer_sys::fuzz_target;
+
+fuzz_target!(|data: &[u8]| {
+    let _ = htaccess_denies_all(data);
+    for deny in [&b"Require all denied\n"[..], b"Deny from all\n"] {
+        let denied = [deny, data].concat();
+        assert!(htaccess_denies_all(&denied));
+    }
+    let scripts = [&b"<Files *.php>\nDeny from all\n</Files>\n"[..], b"Options -Indexes\n"];
+    assert!(!htaccess_denies_all(&scripts.concat()));
+});

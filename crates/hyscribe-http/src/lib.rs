@@ -104,6 +104,7 @@ pub mod fuzzing {
     };
     pub use crate::page_cache::{Entry as PageCacheEntry, key_of as page_cache_key};
     pub use crate::redirect::{wp_sanitize_redirect, wp_validate_redirect};
+    pub use crate::uploads::htaccess::denies_all as htaccess_denies_all;
     pub use crate::uploads::range::fuzz as upload_range;
 }
 
@@ -511,8 +512,14 @@ impl Site {
     }
 
     /// The site whose plugins are installed in `plugins` and whose themes
-    /// are installed in `themes`.
-    pub fn with_extensions(self, plugins: &std::path::Path, themes: &std::path::Path) -> Site {
+    /// are installed in `themes`, its extensions given no constants: for
+    /// tests, the service builds its runtime with [`Site::with_runtime`].
+    #[cfg(test)]
+    pub(crate) fn with_extensions(
+        self,
+        plugins: &std::path::Path,
+        themes: &std::path::Path,
+    ) -> Site {
         self.with_runtime(hyscribe_ext::Runtime::new(plugins, themes))
     }
 

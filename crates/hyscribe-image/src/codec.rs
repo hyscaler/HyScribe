@@ -101,6 +101,9 @@ pub enum Error {
     OutOfBounds,
     /// A turn Imagick cannot make: no finite angle, or a canvas over a limit.
     Rotate,
+    /// More work than one edit may ask: too many modifiers, or too many
+    /// pixels made by them in all.
+    Budget,
 }
 
 /// A decoded image.

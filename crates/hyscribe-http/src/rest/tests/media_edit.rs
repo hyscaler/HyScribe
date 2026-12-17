@@ -375,7 +375,7 @@ async fn media_edit_matches_php() {
         .lines()
         .map(|l| json_decode(l.as_bytes()).unwrap())
         .collect();
-    assert_eq!(lines.len(), 103);
+    assert_eq!(lines.len(), 131);
     // PHP's IDs of the attachments, with ours, and the URL of each of ours.
     let (mut php, mut ours) = (
         Side {
@@ -544,7 +544,7 @@ async fn media_edit_matches_php() {
         assert_eq!(ours_files, shapes(&named(&php_answer), php_shape), "{what}");
         matched += 1;
     }
-    assert_eq!(matched, 103);
+    assert_eq!(matched, 131);
     emptied(uploads.path());
     reset().await;
 }

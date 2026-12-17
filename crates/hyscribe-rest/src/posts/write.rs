@@ -18,7 +18,7 @@ use hyscribe_render::rest::Rendering;
 
 use super::prepare::embeds_own;
 use super::{Kind, get_post, is_sticky, prepare, render_request, set};
-use crate::request::{Arg, Params};
+use crate::request::{Arg, Invalid, Params};
 use crate::response::{Response, RestError, object, text};
 use crate::templates::Template;
 use crate::{Context, schema};
@@ -430,7 +430,10 @@ fn plan_edit(context: &Context, params: &Params) -> Result<Plan, RestError> {
     }
     let modifiers = match params.get("modifiers") {
         // The `modifiers` param takes precedence over the older format.
-        Some(given) => new_modifiers(given),
+        Some(given) => {
+            too_many(given)?;
+            new_modifiers(given)
+        }
         None => {
             let older = older_modifiers(params);
             if older.is_empty() {
@@ -459,6 +462,24 @@ fn plan_edit(context: &Context, params: &Params) -> Result<Plan, RestError> {
         root: crate::media::edit_root(context, id),
     };
     Ok(Plan::new(context, Write::Edit(Box::new(edit)), Value::Null))
+}
+
+/// An edit with more modifiers than the image pool is asked to work, which
+/// PHP stops at its execution time: refused as a `maxItems` is, before the
+/// file is read.
+fn too_many(given: &Value) -> Result<(), RestError> {
+    let max = hyscribe_image::modifiers::MAX_MODIFIERS;
+    if given.as_array().unwrap_or_default().len() <= max {
+        return Ok(());
+    }
+    let mut invalid = Invalid::default();
+    let message = format!("modifiers must contain at most {max} items.");
+    invalid.refuse(
+        "modifiers",
+        (text("rest_too_many_items"), text(message)),
+        Value::Null,
+    );
+    invalid.check()
 }
 
 /// The `modifiers` param as [`Modifier`]s, in the order given. The

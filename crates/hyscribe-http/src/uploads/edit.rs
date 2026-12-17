@@ -38,6 +38,10 @@ fn refused_by(stopped: Stopped) -> Refused {
         Stopped::Crop => {
             Refused::Error("rest_image_crop_failed", "Unable to crop this image.", 500)
         }
+        // More than a request may ask of the pool: the modifiers are the parameter.
+        Stopped::Budget => {
+            Refused::Error("rest_invalid_param", "Invalid parameter(s): modifiers", 400)
+        }
         Stopped::Save => Refused::Error("image_save_error", "Image Editor Save Failed", 500),
     }
 }

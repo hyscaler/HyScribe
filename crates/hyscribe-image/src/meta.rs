@@ -152,6 +152,18 @@ fn read_exif(b: &[u8]) -> Result<ExifFields, Unported> {
     Ok(out)
 }
 
+/// What `exif_read_data()` gives as the `Orientation` of the JPEG `b`: the
+/// primary IFD's one short number, none where it is 0, missing or not a
+/// short, or where the EXIF block cannot be read. Nothing else in the block
+/// matters to it, so a field `read_exif` does not port does not stop it.
+pub(crate) fn exif_orientation(b: &[u8]) -> Option<u32> {
+    let exif = Reader::new().read_raw(exif_segment(b)?.to_vec()).ok()?;
+    let field = exif
+        .fields()
+        .find(|field| field.ifd_num == In::PRIMARY && field.tag.number() == 0x0112)?;
+    unsigned(&field.value).ok().filter(|&n| n != 0)
+}
+
 /// `strtotime()` of IPTC's `CCYYMMDD HHMMSS` and EXIF's
 /// `YYYY-MM-DD HH:MM:SS`, `None` for `false`.
 fn timestamp(text: &[u8]) -> Result<Option<i64>, Unported> {

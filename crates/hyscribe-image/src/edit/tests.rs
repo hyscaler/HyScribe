@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::codec::decode;
-use crate::header::ImageType;
+use crate::header::{ImageType, getimagesize};
 use crate::hooks::NoHooks;
 use crate::pixels::Pixels;
 use crate::tests::{corpus, similarity};
@@ -101,10 +101,16 @@ fn stops_where_php_is_not_matched_or_fails() {
     };
     let loaded = edit(&jpeg, &turn, &small, &NoHooks, b"");
     assert_eq!(loaded, Err(Stopped::Load));
-    // Metadata PHP reads in ways not ported.
+    // Metadata PHP reads in ways not ported is not read by an edit.
     let mut xmp = jpeg.clone();
     xmp.extend(b"<x:xmpmeta><Iptc4xmpCore:AltTextAccessibility/></x:xmpmeta>");
-    assert_eq!(run(&xmp, &turn), Err(Stopped::Unported));
+    assert!(run(&xmp, &turn).is_ok());
+    // More modifiers than one edit may hold.
+    let flip = Modifier::Flip {
+        horizontal: true,
+        vertical: false,
+    };
+    assert_eq!(run(&jpeg, &[flip; 33]), Err(Stopped::Budget));
     // A crop that starts outside the image fails, one that follows a turn
     // that fails does not get there.
     assert_eq!(run(&jpeg, &[past]), Err(Stopped::Crop));
@@ -187,13 +193,81 @@ fn turns_by_any_angle_as_imagick_does() {
     assert_eq!(compared, 13);
 }
 
+/// `jpeg` with an EXIF segment of the primary tags `tags` (number, type, 4
+/// bytes of value) after its start.
+fn with_exif(jpeg: &[u8], tags: &[(u16, u16, [u8; 4])]) -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    tiff.extend((tags.len() as u16).to_le_bytes());
+    for (tag, kind, value) in tags {
+        tiff.extend(tag.to_le_bytes());
+        tiff.extend(kind.to_le_bytes());
+        tiff.extend(1u32.to_le_bytes());
+        tiff.extend(value);
+    }
+    tiff.extend([0; 4]);
+    let length = u16::try_from(2 + 6 + tiff.len()).unwrap();
+    let mut segment = vec![0xFF, 0xE1];
+    segment.extend(length.to_be_bytes());
+    segment.extend(b"Exif\0\0");
+    segment.extend(tiff);
+    [&jpeg[..2], &segment, &jpeg[2..]].concat()
+}
+
+/// PHP's `maybe_exif_rotate()` reads the orientation alone: a tag the
+/// metadata reader does not port, as Windows writes in `XPComment`, does
+/// not stop the edit or its rotation.
 #[test]
-fn the_orientation_is_the_number_the_metadata_holds() {
-    use hyscribe_phpser::{Key, Value};
-    let held = |name: &[u8], value: Value| vec![(Key::String(name.to_vec()), value)];
-    let text = |text: &[u8]| Value::String(text.to_vec());
-    assert_eq!(orientation(&held(b"orientation", text(b"6"))), Some(6));
-    assert_eq!(orientation(&held(b"orientation", text(b"top"))), None);
-    assert_eq!(orientation(&held(b"orientation", Value::Int(6))), None);
-    assert_eq!(orientation(&held(b"title", text(b"6"))), None);
+fn an_xp_tag_beside_the_orientation_does_not_stop_the_edit() {
+    let half = [crop(0.0, 0.0, 50.0, 100.0)];
+    let size = |jpeg: &[u8]| {
+        let edited = run(jpeg, &half).unwrap();
+        let after = getimagesize(&edited.bytes).unwrap();
+        (after.width, after.height)
+    };
+    let plain = corpus("small.jpg");
+    let (sideways, xp) = ([6, 0, 0, 0], [b'h', 0, b'i', 0]);
+    let oriented = with_exif(&plain, &[(0x0112, 3, sideways)]);
+    // The upright 90 by 120 image, its width halved.
+    assert_eq!(size(&oriented), (45, 120));
+    let windows = with_exif(&plain, &[(0x0112, 3, sideways), (0x9C9C, 1, xp)]);
+    assert_eq!(size(&windows), (45, 120));
+    // A tag in front of the orientation, an orientation of none, and one
+    // that is no number of its own: none rotates.
+    let before = with_exif(&plain, &[(0x010E, 2, *b"ab\0\0"), (0x0112, 3, sideways)]);
+    assert_eq!(size(&before), (45, 120));
+    let none = with_exif(&plain, &[(0x0112, 3, [0, 0, 0, 0])]);
+    assert_eq!(size(&none), (60, 90));
+    let text = with_exif(&plain, &[(0x0112, 2, *b"6\0\0\0")]);
+    assert_eq!(size(&text), (60, 90));
+    // An EXIF block that cannot be read is no orientation.
+    let broken = [
+        &plain[..2],
+        &[0xFF, 0xE1, 0, 12][..],
+        b"Exif\0\0JUNK",
+        &plain[2..],
+    ]
+    .concat();
+    assert_eq!(size(&broken), (60, 90));
+}
+
+/// A crop that ends before the first pixel leaves one pixel of transparent
+/// white, which a JPEG, having no alpha, holds as white.
+#[test]
+fn a_crop_before_the_first_pixel_leaves_a_blank_pixel() {
+    let before = [crop(-50.0, 0.0, 10.0, 100.0)];
+    let png = run(&corpus("rgba.png"), &before).unwrap();
+    let blank = pixels(&png.bytes);
+    assert_eq!((blank.width, blank.height, blank.channels), (1, 1, 4));
+    assert_eq!(blank.data, [255, 255, 255, 0]);
+    let jpeg = run(&corpus("small.jpg"), &before).unwrap();
+    let blank = pixels(&jpeg.bytes);
+    assert_eq!((blank.width, blank.height), (1, 1));
+    assert!(
+        blank.data.iter().all(|&sample| sample >= 254),
+        "{:?}",
+        blank.data
+    );
+    // An indexed image is a palette no longer.
+    let indexed = run(&corpus("indexed.png"), &before).unwrap();
+    assert_eq!(pixels(&indexed.bytes).data, [255, 255, 255, 0]);
 }

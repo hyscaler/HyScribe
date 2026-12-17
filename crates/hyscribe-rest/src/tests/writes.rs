@@ -2629,6 +2629,28 @@ fn an_edit_stops_at_text_it_cannot_read() {
     );
 }
 
+/// An edit of more modifiers than the image pool is asked to work is
+/// refused as a `maxItems` is, before its file is read.
+#[test]
+fn an_edit_with_too_many_modifiers_is_refused() {
+    let site = media_changed(Vec::new(), Vec::new());
+    let flips = |count: usize| {
+        let flip = r#"{"type":"flip","args":{"flip":{"horizontal":true,"vertical":false}}}"#;
+        format!(r#""modifiers":[{}]"#, vec![flip; count].join(","))
+    };
+    let max = hyscribe_image::modifiers::MAX_MODIFIERS;
+    let (edit, status, text) = edit_of(&site, 9131, &flips(max));
+    assert!(edit.is_some(), "{status} {text}");
+    let (edit, status, text) = edit_of(&site, 9131, &flips(max + 1));
+    assert!(edit.is_none() && status == 400, "{status} {text}");
+    assert!(text.contains("rest_invalid_param"), "{text}");
+    assert!(text.contains("rest_too_many_items"), "{text}");
+    assert!(
+        text.contains("modifiers must contain at most 32 items."),
+        "{text}"
+    );
+}
+
 /// Who may edit: those who may upload.
 #[test]
 fn an_edit_asks_for_upload_rights() {

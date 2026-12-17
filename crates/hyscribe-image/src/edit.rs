@@ -3,13 +3,10 @@
 //! The pixels of `edit_media_item()` (ADR 0015): the image loaded, its
 //! EXIF orientation applied, each modifier in order, and the file saved.
 
-use hyscribe_phpser::Key;
-
 use crate::codec::{Error, Limits};
 use crate::editor::Editor;
-use crate::header::getimagesize;
 use crate::hooks::Hooks;
-use crate::meta::wp_read_image_metadata;
+use crate::meta::exif_orientation;
 use crate::modifiers::{Modifier, Operation, resolve};
 
 /// Why an edit stops.
@@ -24,6 +21,8 @@ pub enum Stopped {
     Rotate,
     /// `crop()` fails.
     Crop,
+    /// The edit asks for more work than one request may.
+    Budget,
     /// `save()` fails.
     Save,
 }
@@ -51,13 +50,13 @@ pub fn edit(
         Error::TooLarge => Stopped::Load,
         _ => Stopped::Unported,
     })?;
-    let read = getimagesize(bytes).map(|size| wp_read_image_metadata(bytes, &size, upload_host));
-    let read = read.transpose().map_err(|_| Stopped::Unported)?;
-    // The orientation as `generate()` reads it, stored as text.
-    let orientation = read.as_deref().and_then(orientation);
+    // The orientation alone, as `maybe_exif_rotate()` reads it: the rest of
+    // the metadata does not stop the edit.
+    let orientation = exif_orientation(bytes);
     editor.maybe_exif_rotate(orientation);
     let operations = resolve(modifiers, editor.size(), limits).map_err(|err| match err {
         Error::Rotate => Stopped::Rotate,
+        Error::Budget => Stopped::Budget,
         _ => Stopped::Crop,
     })?;
     for operation in operations {
@@ -68,6 +67,7 @@ pub fn edit(
             } => editor.flip(vertical, horizontal),
             Operation::Rotate { quarters } => editor.rotate((4 - u32::from(quarters)) * 90),
             Operation::Turn { degrees, size } => editor.turn(degrees, size),
+            Operation::Blank => editor.blank(),
             Operation::Crop {
                 x,
                 y,
@@ -86,14 +86,6 @@ fn saved(editor: &Editor<'_>) -> Result<Edited, Stopped> {
         bytes,
         mime: editor.mime(),
     })
-}
-
-/// The orientation the image metadata `meta` holds, a number kept as text.
-fn orientation(meta: &[(Key, hyscribe_phpser::Value)]) -> Option<u32> {
-    let (_, value) = meta
-        .iter()
-        .find(|(key, _)| *key == Key::String(b"orientation".to_vec()))?;
-    String::from_utf8_lossy(value.as_bytes()?).parse().ok()
 }
 
 #[cfg(test)]

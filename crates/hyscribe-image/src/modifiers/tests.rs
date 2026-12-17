@@ -224,16 +224,69 @@ fn trims_crops_past_the_edge() {
     );
 }
 
+/// What PHP answered for a crop that starts before the first pixel or ends
+/// before it (`reference/media-edit/golden.php`, over 640 by 480): the
+/// part inside is kept, none of it is a canvas of one pixel.
+#[test]
+fn cuts_crops_before_the_first_pixel() {
+    let size = (640, 480);
+    let cropped = |left, top, width, height| resolve(&[crop(left, top, width, height)], size);
+    let kept = |x, y, width, height| {
+        Ok(vec![Operation::Crop {
+            x,
+            y,
+            width,
+            height,
+        }])
+    };
+    assert_eq!(cropped(-10.0, 0.0, 50.0, 50.0), kept(0, 0, 256, 240));
+    assert_eq!(cropped(0.0, -10.0, 50.0, 50.0), kept(0, 0, 320, 192));
+    assert_eq!(cropped(-10.0, -10.0, 0.0, 0.0), kept(0, 0, 576, 432));
+    assert_eq!(cropped(-10.0, -10.0, 100.0, 100.0), Ok(vec![]));
+    assert_eq!(cropped(-150.0, 0.0, 200.0, 100.0), kept(0, 0, 320, 480));
+    // A span past the end is cut; one pixel in is one pixel.
+    assert_eq!(cropped(90.0, 0.0, 20.0, 100.0), kept(576, 0, 64, 480));
+    assert_eq!(cropped(-50.0, 0.0, 50.2, 100.0), kept(0, 0, 1, 480));
+    assert_eq!(cropped(99.9, 0.0, 10.0, 100.0), kept(639, 0, 1, 480));
+    // What ends at the first pixel, or before it, leaves one blank pixel.
+    for (left, top, width, height) in [
+        (-50.0, 0.0, 50.0, 100.0),
+        (-50.0, 0.0, 10.0, 100.0),
+        (0.0, -50.0, 100.0, 50.0),
+        (-50.0, -50.0, 10.0, 10.0),
+        (-50.0, 0.0, 10.0, 0.0),
+        (-50.0, 100.0, 10.0, 10.0),
+        (100.0, -50.0, 10.0, 10.0),
+    ] {
+        let blank = cropped(left, top, width, height);
+        assert_eq!(blank, Ok(vec![Operation::Blank]), "{left} {top}");
+    }
+    // The size the blank pixel leaves is the next crop's.
+    let after = resolve(
+        &[crop(-50.0, 0.0, 10.0, 100.0), crop(0.0, 0.0, 50.0, 50.0)],
+        size,
+    );
+    assert_eq!(after, Ok(vec![Operation::Blank]));
+    // A start at the end of the side is a failure, wherever the other is.
+    assert_eq!(cropped(100.0, 0.0, 20.0, 100.0), Err(Error::OutOfBounds));
+    assert_eq!(cropped(0.0, 100.0, 50.0, 20.0), Err(Error::OutOfBounds));
+    // A span below none fails whatever the other side does.
+    assert_eq!(cropped(-10.0, 0.0, -10.0, 100.0), Err(Error::OutOfBounds));
+    assert_eq!(cropped(-50.0, 0.0, 10.0, -10.0), Err(Error::OutOfBounds));
+    // Negative infinity is no number either.
+    let low = f64::NEG_INFINITY;
+    assert_eq!(cropped(low, 0.0, 50.0, 50.0), Err(Error::OutOfBounds));
+    // The negative before the cut: a half pixel before the start is a pixel.
+    assert_eq!(
+        resolve(&[crop(-0.5, 0.0, 50.0, 50.0)], (100, 50)).map(|ops| ops.len()),
+        Ok(1)
+    );
+}
+
 #[test]
 fn refuses_crops_outside_the_image() {
     let size = (100, 50);
-    // A start before the first pixel, PHP's round() of a negative half.
-    assert_eq!(
-        resolve(&[crop(-0.5, 0.0, 50.0, 50.0)], size),
-        Err(Error::OutOfBounds)
-    );
-    // A start past the last pixel, and a width of no pixels that is not
-    // a side but a refusal of the whole.
+    // A start past the last pixel, and a width below none.
     assert_eq!(
         resolve(&[crop(100.0, 0.0, 50.0, 50.0)], size),
         Err(Error::OutOfBounds)
@@ -345,4 +398,30 @@ fn a_crop_with_a_side_that_is_no_number_is_refused() {
             "{modifier:?}"
         );
     }
+}
+
+/// What one request may ask of the image pool: a count of operations and
+/// the pixels they work in all, refused before any is run.
+#[test]
+fn the_work_of_one_edit_is_bounded() {
+    let flip = Modifier::Flip {
+        horizontal: true,
+        vertical: false,
+    };
+    // Many turns of an angle that grows nothing, or many flips.
+    let small = (100, 50);
+    assert!(resolve(&[flip; 32], small).is_ok());
+    assert!(resolve(&[flip; 33], small).is_err());
+    let turn = Modifier::Rotate { angle: 0.5 };
+    assert!(resolve(&[turn; 33], small).is_err());
+    assert!(resolve(&vec![turn; 40_000], small).is_err());
+    // The pixels worked count in all: 16 passes over an image at the area
+    // limit, and no more.
+    let large = (16_000, 16_000);
+    assert!(resolve(&[flip; 16], large).is_ok());
+    assert!(resolve(&[flip; 17], large).is_err());
+    // Crops count the pixels they make, not the image's.
+    let half = crop(0.0, 0.0, 50.0, 50.0);
+    let crops = [flip, flip, half].repeat(10);
+    assert!(resolve(&crops, large).is_ok());
 }

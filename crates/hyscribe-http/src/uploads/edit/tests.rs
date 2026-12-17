@@ -201,6 +201,10 @@ fn each_stop_of_the_edit_is_php_s_error() {
         Refused::Error("rest_image_crop_failed", "Unable to crop this image.", 500)
     );
     assert_eq!(
+        error(Stopped::Budget),
+        Refused::Error("rest_invalid_param", "Invalid parameter(s): modifiers", 400)
+    );
+    assert_eq!(
         error(Stopped::Save),
         Refused::Error("image_save_error", "Image Editor Save Failed", 500)
     );

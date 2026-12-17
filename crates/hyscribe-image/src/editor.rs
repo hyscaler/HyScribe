@@ -154,6 +154,18 @@ impl<'a> Editor<'a> {
         self.kept.indexed = false;
     }
 
+    /// A crop of a rectangle wholly before the first pixel: one transparent
+    /// white pixel, with an alpha channel and no palette.
+    pub fn blank(&mut self) {
+        self.image = Pixels {
+            width: 1,
+            height: 1,
+            channels: 4,
+            data: vec![255, 255, 255, 0],
+        };
+        self.kept.indexed = false;
+    }
+
     /// `flip( $horz, $vert )`: `$horz` upside down, `$vert` left to right.
     pub fn flip(&mut self, horz: bool, vert: bool) {
         if horz {

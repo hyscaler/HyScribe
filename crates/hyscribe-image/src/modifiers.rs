@@ -8,6 +8,16 @@
 use crate::codec::{Error, Limits};
 use crate::pixels::{Turn, plan_turn, turned_size};
 
+/// The most modifiers one edit may hold. PHP runs as long as
+/// `max_execution_time` lets it; an edit here holds a worker of the image
+/// pool, which the uploads share, so what one request may ask is bounded
+/// before any of it is run. The editor sends a few.
+pub const MAX_MODIFIERS: usize = 32;
+
+/// The passes over an image at the area limit that all the operations of
+/// an edit may make, counting the pixels each one makes.
+const MAX_PASSES: u64 = 16;
+
 /// One modifier of the route's `modifiers` parameter: a flip, or an angle
 /// or percentages of the image's size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +72,9 @@ pub enum Operation {
         /// The canvas it makes.
         size: (u32, u32),
     },
+    /// A crop of a rectangle wholly before the first pixel: Imagick leaves
+    /// a canvas of one transparent white pixel.
+    Blank,
     /// `crop()` with no destination size: the `crop_exact()` rectangle.
     Crop {
         /// The left edge in pixels.
@@ -82,27 +95,45 @@ fn side(size: u32, percent: f64) -> Result<i64, Error> {
     let pixels = (f64::from(size) * percent / 100.0).round();
     // The `(int)` cast, refused where it has no number to cast: NaN and
     // infinity fail the bound, and a side of 1e18 pixels no image has.
-    // Negatives cast and are refused by `within`, which compares before
-    // it adds, so the two sides below it can never overflow an int.
-    if pixels < 1e18 {
+    // Negatives cast; `cut` adds them to a span with no overflow, as
+    // neither reaches 1e18.
+    if pixels.abs() < 1e18 {
         Ok(pixels as i64)
     } else {
         Err(Error::OutOfBounds)
     }
 }
 
-/// `cropImage()`'s rectangle at `from` for `span` pixels of `size`, the
-/// editor's trim: starting at a real pixel, and `None` for a start past
-/// the last one. What is asked for is kept while it fits; past the edge
-/// only what remains is, and a side of no pixels is all that remains
-/// from the start, which is what a crop of no size gives (`crop to
-/// nothing` of the edit goldens).
-fn trimmed(from: i64, span: i64, size: u32) -> Option<u32> {
-    if !(0..i64::from(size)).contains(&from) || span < 0 {
+/// What `cropImage()` keeps of a side of `size` pixels asked for from
+/// `from` for `span` pixels.
+enum Kept {
+    /// This many pixels from this one.
+    Within(u32, u32),
+    /// None: the span ends at or before the first pixel.
+    Before,
+    /// None: the start is past the last pixel.
+    Past,
+}
+
+/// The side kept of the span asked for: a span of none is the side's own
+/// length, taken from the start; what lies before the first pixel or past
+/// the last is cut, not moved. `None` for a span below none, which
+/// Imagick fails.
+fn cut(from: i64, span: i64, size: u32) -> Option<Kept> {
+    if span < 0 {
         return None;
     }
-    let rest = i64::from(size) - from;
-    Some(if span == 0 { rest } else { span.min(rest) } as u32)
+    let size = i64::from(size);
+    let end = from + if span == 0 { size } else { span };
+    Some(if end <= 0 {
+        Kept::Before
+    } else if from >= size {
+        Kept::Past
+    } else {
+        let start = from.max(0);
+        // Within the side, so the pixels fit into a u32.
+        Kept::Within(start as u32, (end.min(size) - start) as u32)
+    })
 }
 
 /// `edit_media_item()`'s loop over `modifiers` for an image of `size`:
@@ -111,8 +142,11 @@ fn trimmed(from: i64, span: i64, size: u32) -> Option<u32> {
 /// counter-clockwise editor turns a positive angle clockwise, an angle
 /// of none is no operation as PHP leaves it, and a crop whose size is
 /// the image's own changes nothing and is skipped, offsets and all. A
-/// crop past the edge is trimmed to what remains; a start outside the
-/// image is an error. Any other angle turns the image onto the canvas
+/// crop past the edge, or before the first pixel, is cut to what remains,
+/// and one that ends before the first pixel leaves a pixel; a start past
+/// the last pixel is an error. At most [`MAX_MODIFIERS`] are
+/// taken, and the pixels they make in all must stay within a few passes
+/// over an image at the area limit. Any other angle turns the image onto the canvas
 /// Imagick makes for it, which must fit the `limits` before anything is
 /// allocated, and no finite angle is an error.
 pub fn resolve(
@@ -120,9 +154,15 @@ pub fn resolve(
     size: (u32, u32),
     limits: &Limits,
 ) -> Result<Vec<Operation>, Error> {
-    let mut size = size;
+    if modifiers.len() > MAX_MODIFIERS {
+        return Err(Error::Budget);
+    }
+    let area = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
+    let (mut size, mut worked) = (size, 0_u64);
+    let budget = limits.area.saturating_mul(MAX_PASSES);
     let mut operations = Vec::new();
     for modifier in modifiers {
+        let before = operations.len();
         match *modifier {
             Modifier::Flip {
                 horizontal,
@@ -167,22 +207,35 @@ pub fn resolve(
                 if width == i64::from(size.0) && height == i64::from(size.1) {
                     continue;
                 }
-                // A start before the first pixel, or a width of none that
-                // is not a side, is no crop, as `cropImage()` refuses it.
-                let (Some(width), Some(height)) =
-                    (trimmed(x, width, size.0), trimmed(y, height, size.1))
+                // A span below none fails, and so does a start past the last
+                // pixel unless the other side ends before the first.
+                let (Some(across), Some(down)) = (cut(x, width, size.0), cut(y, height, size.1))
                 else {
                     return Err(Error::OutOfBounds);
                 };
-                // Trimmed within the size, so the start fits into a u32.
-                let (x, y) = (x as u32, y as u32);
-                operations.push(Operation::Crop {
-                    x,
-                    y,
-                    width,
-                    height,
-                });
-                size = (width, height);
+                match (across, down) {
+                    (Kept::Within(x, width), Kept::Within(y, height)) => {
+                        operations.push(Operation::Crop {
+                            x,
+                            y,
+                            width,
+                            height,
+                        });
+                        size = (width, height);
+                    }
+                    (Kept::Before, _) | (_, Kept::Before) => {
+                        operations.push(Operation::Blank);
+                        size = (1, 1);
+                    }
+                    _ => return Err(Error::OutOfBounds),
+                }
+            }
+        }
+        // The pixels this one makes, counted with the rest before any is run.
+        if operations.len() > before {
+            worked = worked.saturating_add(area(size));
+            if worked > budget {
+                return Err(Error::Budget);
             }
         }
     }

@@ -500,3 +500,6 @@ impl Archive {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

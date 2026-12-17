@@ -301,3 +301,6 @@ pub(crate) fn public_types(registered: Vec<(String, Value)>) -> Vec<String> {
     }));
     types
 }
+
+#[cfg(test)]
+mod tests;

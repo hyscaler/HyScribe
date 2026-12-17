@@ -2391,4 +2391,7 @@ async fn an_action_knows_the_server_version() {
     let expected = db.server().await.unwrap().0;
     let mut write = writer.begin().await.unwrap();
     assert_eq!(write.server_version().await.unwrap(), expected);
+    // A spent statement budget fails it, as it fails every read.
+    write.fail_after(0);
+    assert!(write.server_version().await.is_err());
 }

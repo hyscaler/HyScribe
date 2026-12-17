@@ -136,4 +136,38 @@ mod tests {
         assert_eq!(running[0], https[0] + 1, "{running:?}");
         drop(claimed);
     }
+
+    /// A database failure at any statement of the check fails it, and a
+    /// failed check stores no counts, so the tab keeps what it showed.
+    #[tokio::test]
+    async fn a_database_failure_fails_the_weekly_check_and_stores_nothing() {
+        let _saves = crate::admin::tests::SAVES.lock().await;
+        let writer = saves().await;
+        let folder = tempfile::tempdir().unwrap();
+        let health = HealthCron {
+            home: folder.path().to_path_buf(),
+            home_url: None,
+            site_url: None,
+        };
+        let name = "_transient_health-check-site-status-result";
+        let mut budget = 0;
+        loop {
+            let mut write = writer.begin().await.unwrap();
+            write.fail_after(budget);
+            let checked = health.check(&mut write).await;
+            drop(write);
+            if checked.is_ok() {
+                break;
+            }
+            let mut write = writer.begin().await.unwrap();
+            assert!(
+                write.option_value(name).await.unwrap().is_none(),
+                "{budget}"
+            );
+            budget += 1;
+        }
+        // The server, both addresses and the counts are four statements or
+        // more, each of which was failed in turn.
+        assert!(budget >= 4, "{budget}");
+    }
 }

@@ -34,12 +34,12 @@ pub(crate) fn bind(address: SocketAddr) -> std::io::Result<std::net::TcpListener
 /// runtime: a handle made this way shares the socket and its queue of waiting
 /// connections, so the port stays open while one handle goes away and the
 /// socket goes to another, and a connection waiting in between is answered,
-/// not refused. It is nonblocking, as tokio's `from_std` needs.
+/// not refused. The handle is nonblocking as `bind` made the socket, which
+/// its handles share.
 pub(crate) fn handle(listener: &std::net::TcpListener) -> std::io::Result<tokio::net::TcpListener> {
-    listener.try_clone().and_then(|handle| {
-        handle.set_nonblocking(true)?;
-        tokio::net::TcpListener::from_std(handle)
-    })
+    listener
+        .try_clone()
+        .and_then(tokio::net::TcpListener::from_std)
 }
 
 /// The site's listener on `address`: the socket setup mode `handed` over when

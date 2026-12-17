@@ -203,7 +203,8 @@ pub(crate) fn installed_plugin_file(
     let installed = hyscribe_ext::installed::list(plugins)
         .into_iter()
         .find(|installed| installed.manifest.id == id && installed.approved)?;
-    let replaces = installed.manifest.replaces?;
+    // A plugin's manifest always names the file it replaces.
+    let replaces = installed.manifest.replaces.unwrap_or_default();
     if !crate::extensions::files(&listed).contains(&replaces) {
         return None;
     }

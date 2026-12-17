@@ -1031,6 +1031,27 @@ fn no_size_is_read_through_a_link() {
     assert_eq!(uploads.file_size(b"2026/05/a.png"), Some(None));
 }
 
+/// A path that leaves the uploads, or a name that does not stay in its
+/// folder, is not opened, sized or deleted; a folder is no file.
+#[cfg(unix)]
+#[test]
+fn only_a_plain_file_inside_the_uploads_is_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = uploads(dir.path());
+    std::fs::create_dir_all(dir.path().join("2026")).unwrap();
+    std::fs::write(dir.path().join("2026/a.png"), b"abc").unwrap();
+    std::fs::write(dir.path().join("2026/.x.png"), b"abc").unwrap();
+    let local = Local::new(dir.path().to_path_buf());
+    for file in ["../a.png", "/a.png", "2026", "2026/none.png", "2026/.x.png"] {
+        assert!(local.open(file).is_none(), "{file}");
+    }
+    assert_eq!(local.open("2026/a.png").map(|opened| opened.size), Some(3));
+    assert_eq!(uploads.file_size(b"2026/.x.png"), Some(None));
+    let pair = (b"2026/.x.png".to_vec(), b"2026".to_vec());
+    uploads.delete(&[pair]);
+    assert!(dir.path().join("2026/.x.png").exists());
+}
+
 /// Without month folders an attachment's `dirname()` is `.`, the uploads
 /// folder itself: its sizes and backups are deleted there as its original is.
 #[test]

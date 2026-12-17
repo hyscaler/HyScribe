@@ -161,8 +161,9 @@ fn opened(file: std::fs::File) -> Option<Opened> {
 /// is not one that stays in its folder.
 #[cfg(unix)]
 fn in_folder<'a>(dir: &Path, file: &'a Path) -> Option<(Folder, &'a str)> {
-    let name = file.file_name()?.to_str().filter(|name| stays(name))?;
-    let parent = open_below(dir, &names(file.parent()?)).ok()?;
+    let name = file.file_name().and_then(|name| name.to_str());
+    let name = name.filter(|name| stays(name))?;
+    let parent = open_below(dir, &names(file.parent().unwrap_or(file))).ok()?;
     Some((parent, name))
 }
 

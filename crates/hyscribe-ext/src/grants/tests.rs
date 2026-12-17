@@ -876,6 +876,7 @@ fn uploads_are_placed_as_granted() {
             vec!["logs".to_string()]
         )
     );
+}
 
 /// Every option core's installer writes and every one the manifest needs no
 /// grant to read is an option of WordPress's own, so no prefix reaches one.

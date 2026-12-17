@@ -454,6 +454,10 @@ fn lists_what_it_asks_for() {
             "Capabilities it gives roles",
             "Sends requests to",
             "Reads of the request",
+            "Cookies it sets",
+            "Cookies it lets scripts read",
+            "Request headers it reads",
+            "Response headers it sends",
             "Reads of users",
             "User meta it reads",
             "Signs with its schemes",
@@ -472,26 +476,30 @@ fn lists_what_it_asks_for() {
         listed[18].1,
         ["the client's address, user agent and referer"]
     );
+    assert_eq!(listed[19].1, ["wpcf7_*"]);
+    assert_eq!(listed[20].1, ["wpcf7_seen"]);
+    assert_eq!(listed[21].1, ["Nonce"]);
+    assert_eq!(listed[22].1, ["Cart-Token", "X-Robots-Tag"]);
     assert_eq!(
-        listed[19].1,
+        listed[23].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[20].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[21].1, ["wpcf7_submission"]);
-    assert_eq!(listed[22].1, ["cf7_log"]);
+    assert_eq!(listed[24].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[25].1, ["wpcf7_submission"]);
+    assert_eq!(listed[26].1, ["cf7_log"]);
     assert_eq!(
-        listed[23].1,
+        listed[27].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[24].1, ["shared_log"]);
+    assert_eq!(listed[28].1, ["shared_log"]);
     assert_eq!(
-        listed[25].1,
+        listed[29].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(Grants::default().listed(), []);

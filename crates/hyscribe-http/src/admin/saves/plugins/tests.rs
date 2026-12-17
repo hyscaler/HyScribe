@@ -1802,8 +1802,7 @@ async fn the_extension_s_rest_routes_are_php_s() {
                 (name.to_string(), value)
             })
             .collect();
-        let mut php = case.headers.clone();
-        php.sort();
+        let php = own_headers(&case);
         assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
         let ours = page_of(response).await;
         let php = String::from_utf8(case.body.clone()).unwrap();
@@ -1904,6 +1903,19 @@ async fn the_extension_s_rest_routes_are_php_s() {
     );
 }
 
+/// PHP's headers for `case`, with the `nocache_headers()` HyScribe adds
+/// where the extension read the client's address or a cookie.
+fn own_headers(case: &hyscribe_testkit::RestCase) -> Vec<String> {
+    let mut php = case.headers.clone();
+    let reads = ["/ext/v1/form", "/ext/v1/basics/request"];
+    let reads = reads.iter().any(|route| case.target.contains(route));
+    if reads && !php.iter().any(|line| line.starts_with("cache-control")) {
+        php.extend(headers::NOCACHE.map(String::from));
+    }
+    php.sort();
+    php
+}
+
 /// Whether `case` is of SDK 0.8's basics: its REST groups and its Ajax
 /// actions, which answer for each role's own user.
 fn basics(case: &hyscribe_testkit::RestCase) -> bool {
@@ -1965,8 +1977,7 @@ async fn basics_are_php_s(
             (name.to_string(), value)
         })
         .collect();
-    let mut php = case.headers.clone();
-    php.sort();
+    let php = own_headers(case);
     assert_eq!(hyscribe_testkit::rest_headers(&headers), php, "{what}");
     let php = hyscribe_testkit::hs_admin_page(&String::from_utf8(case.body.clone()).unwrap());
     let uploads = dir

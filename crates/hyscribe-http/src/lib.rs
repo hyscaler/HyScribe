@@ -1613,11 +1613,11 @@ async fn page(
     let routed = if file {
         trackback::outcome(&site, &uri, &query)
             .await
-            .map(|outcome| (outcome, Vec::new()))
+            .map(|outcome| (outcome, Vec::new(), false))
     } else {
         outcome(&site, (&uri, &original), &query, viewer.as_ref(), read).await
     };
-    let (outcome, links) = match routed {
+    let (outcome, links, closed) = match routed {
         Ok(routed) => routed,
         Err(err) => return html(database_error(&site, &err)),
     };
@@ -1630,16 +1630,6 @@ async fn page(
             Outcome::Feed(_, feed) => !feed.lists_comments(),
             _ => false,
         };
-    // `WP::handle_404()` and `WP::send_headers()` for a 404 page and a post
-    // behind a password.
-    let uncacheable = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => {
-            let protected = |post: &Post| !post.password.is_empty();
-            let post = page.request.posts.first();
-            page.request.not_found || page.request.singular && post.is_some_and(protected)
-        }
-        _ => false,
-    };
     let mut response = match outcome {
         // Its own headers stand over `WP::send_headers()`'s, and its status.
         Outcome::Answered(response) => {
@@ -1712,19 +1702,14 @@ async fn page(
     if cacheable && !post && !extensions::refuse_cache(&site) {
         response.extensions_mut().insert(page_cache::Cacheable);
     }
-    uncached(response, viewer.is_some() || uncacheable)
+    uncached(response, closed)
 }
 
-/// `response` with `nocache_headers()` when a user is logged in, as
-/// `WP::send_headers()` sends them, so no shared cache keeps their view.
-fn uncached(mut response: Response, logged_in: bool) -> Response {
-    if logged_in {
-        let headers = login::nocache().into_iter();
-        for (name, value) in
-            headers.filter_map(|(n, v)| HeaderValue::try_from(v).ok().map(|v| (n, v)))
-        {
-            response.headers_mut().insert(name, value);
-        }
+/// `response` with `nocache_headers()` when `closed`, for a user or where
+/// WordPress sends them to all, so no shared cache keeps it.
+fn uncached(mut response: Response, closed: bool) -> Response {
+    if closed {
+        sending::close(response.headers_mut());
     }
     response
 }
@@ -1816,14 +1801,16 @@ async fn pretty_request(
 
 /// What a request gets, from the route through `redirect_canonical()`,
 /// sitemaps and robots.txt, and the `Link` headers `template_redirect`
-/// sends after `redirect_canonical()`, which a sitemap never reaches.
+/// sends after `redirect_canonical()`, which a sitemap never reaches, then
+/// whether WordPress sends `nocache_headers()`: to a user, and for the 404
+/// page and a post behind a password, whatever the request ends as.
 async fn outcome(
     site: &Arc<Site>,
     (uri, original): (&Uri, &Uri),
     query: &HashMap<String, String>,
     viewer: Option<&Arc<viewer::Viewer>>,
     read: bool,
-) -> Result<(Outcome, Vec<String>), DbError> {
+) -> Result<(Outcome, Vec<String>, bool), DbError> {
     // `WP::handle_random()`, which runs before the main query.
     let random = random::request(site, original, query, read).await?;
     let moved = random.is_some();
@@ -1833,7 +1820,15 @@ async fn outcome(
     };
     // `template_redirect`, the extensions' callbacks before 10 running
     // before `redirect_canonical()`, the rest after it.
-    let sent = || viewer.map_or_else(Vec::new, |_| login::nocache());
+    let missing = match &outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
+        _ => false,
+    };
+    let closed = viewer.is_some() || missing || protected(&outcome);
+    let sent = || match closed {
+        true => login::nocache(),
+        false => Vec::new(),
+    };
     let asked = Asked {
         uri: (uri, original),
         query,
@@ -1844,7 +1839,7 @@ async fn outcome(
         headers_sent(site, &outcome, &asked);
     }
     let outcome = match redirected(site, outcome, (i32::MIN, 9), (sent(), &asked)) {
-        ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+        ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
         ControlFlow::Continue(outcome) => outcome,
     };
     let links = link_headers(
@@ -1875,7 +1870,7 @@ async fn outcome(
         outcome
     } else {
         match redirected(site, outcome, (10, i32::MAX), (sent(), &asked)) {
-            ControlFlow::Break(answered) => return Ok((answered, Vec::new())),
+            ControlFlow::Break(answered) => return Ok((answered, Vec::new(), closed)),
             ControlFlow::Continue(outcome) => canonical::admin_locations(site, original, outcome),
         }
     };
@@ -1885,7 +1880,18 @@ async fn outcome(
         Outcome::Feed(_, feed) => feed.redirect.is_none(),
         _ => true,
     };
-    Ok((outcome, if sent { links } else { Vec::new() }))
+    Ok((outcome, if sent { links } else { Vec::new() }, closed))
+}
+
+/// Whether `outcome` is a single post behind a password.
+fn protected(outcome: &Outcome) -> bool {
+    match outcome {
+        Outcome::Page(page) | Outcome::Feed(page, _) => {
+            let post = page.request.posts.first();
+            page.request.singular && post.is_some_and(|post| !post.password.is_empty())
+        }
+        _ => false,
+    }
 }
 
 /// What a front end request asked for: the URI it routes and the URI as
@@ -1937,7 +1943,7 @@ fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>) {
     let text = |value: String| Value::String(value.into_bytes());
     let charset = site.option("blog_charset");
     let mut core: Vec<(&str, Value)> = Vec::new();
-    if asked.viewer.is_some() || asks_404(asked.query) {
+    if asked.viewer.is_some() || asks_404(asked.query) || protected(outcome) {
         for ((_, value), name) in login::nocache()
             .into_iter()
             .zip(["Expires", "Cache-Control"])
@@ -1977,12 +1983,6 @@ fn redirected(
     let Some(running) = attached.filter(|r| r.request.attached("template_redirect")) else {
         return ControlFlow::Continue(outcome);
     };
-    // `WP::handle_404()` sent `nocache_headers()` before the hook fires.
-    let missing = match &outcome {
-        Outcome::Page(page) | Outcome::Feed(page, _) => page.request.not_found,
-        _ => false,
-    };
-    let sent = if missing { login::nocache() } else { sent };
     let answer = over((site, running), &outcome, asked, || {
         front::fire(site, "template_redirect", priorities)
     });

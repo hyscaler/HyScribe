@@ -20,6 +20,11 @@ use sha2::{Digest, Sha256};
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Cacheable;
 
+/// The mark of an answer [`shared`] found [`keepable`] and told a shared
+/// cache to keep, whose `Cache-Control` is HyScribe's own.
+#[derive(Clone, Copy, Debug)]
+struct Told;
+
 /// The query vars that only select content; a request with any other
 /// argument is never cached.
 const QUERY_VARS: [&str; 26] = [
@@ -209,6 +214,9 @@ fn admitted(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
 /// say itself how caches keep it, as an extension's may.
 fn keepable(response: &Response) -> bool {
     let headers = response.headers();
+    if response.extensions().get::<Told>().is_some() {
+        return true;
+    }
     response.extensions().get::<Cacheable>().is_some()
         && response.status() == StatusCode::OK
         && !headers.contains_key(header::SET_COOKIE)
@@ -827,6 +835,7 @@ pub(crate) async fn shared(
         let headers = response.headers_mut();
         headers.insert(header::CACHE_CONTROL, control);
         headers.insert(CDN_CACHE_CONTROL, cdn);
+        response.extensions_mut().insert(Told);
     }
     response
 }

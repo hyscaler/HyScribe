@@ -408,12 +408,20 @@ async fn a_hit_is_the_miss() {
     };
     let shared = super::tests::app(&cache, public, &renders);
     let first = get(&shared, "GET", "/?p=9", &[]).await;
-    same(&first, &get(&shared, "GET", "/?p=9", &[]).await);
-    assert_eq!(renders.load(Ordering::SeqCst), 3, "a public answer is kept");
+    assert_eq!(first.headers["cache-control"], "public, max-age=60");
+    get(&shared, "GET", "/?p=9", &[]).await;
+    assert_eq!(renders.load(Ordering::SeqCst), 4, "its own caching stands");
+    let varied = Answer {
+        headers: vec![("vary", "accept-encoding")],
+        ..Answer::default()
+    };
+    let kept = super::tests::app(&cache, varied, &Arc::default());
+    get(&kept, "GET", "/?p=8", &[]).await;
+    assert_eq!(cache.held().0, 2, "varies as the cache's own answers");
     let other = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     let again = get(&app, "GET", "/?p=1", &[("accept-encoding", "gzip")]).await;
     same(&other, &again);
-    assert_eq!(renders.load(Ordering::SeqCst), 4);
+    assert_eq!(renders.load(Ordering::SeqCst), 5);
 }
 
 /// What the route did not mark, or answered other than a plain 200 without
@@ -450,6 +458,26 @@ async fn unmarked_and_private_answers_are_not_stored() {
         },
         Answer {
             headers: vec![("cache-control", "no-store")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("cache-control", "max-age=60")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("expires", "Wed, 11 Jan 1984 05:00:00 GMT")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("pragma", "public")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("vary", "Cookie")],
+            ..plain.clone()
+        },
+        Answer {
+            headers: vec![("vary", "Accept-Encoding"), ("vary", "Cookie")],
             ..plain.clone()
         },
         Answer {

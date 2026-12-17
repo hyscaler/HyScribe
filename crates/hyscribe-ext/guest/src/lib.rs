@@ -3469,10 +3469,6 @@ Err(SdkError::Failed("runs in a request, not in init"))
 Err(SdkError::Failed("runs in a request, not in init"))"#;
 
 const FILTERS: [(&str, Cb, i32, u32); 80] = [
-    ("ext_headers", Cb::Headers, 10, 1),
-    ("wp_headers", Cb::WpHeaders, 10, 1),
-    ("rest_exposed_cors_headers", Cb::CorsHeaders, 10, 1),
-    ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
     ("the_content", Cb::Content, 10, 1),
     ("ext_trap", Cb::Trap, 10, 1),
     ("ext_loop", Cb::Spin, 10, 1),
@@ -3554,6 +3550,10 @@ const FILTERS: [(&str, Cb, i32, u32); 80] = [
     ("comment_form_submit_field", Cb::CformFilter, 10, 2),
     ("comment_id_fields", Cb::CformFilter, 10, 3),
     ("cancel_comment_reply_link", Cb::CformFilter, 10, 3),
+    ("ext_headers", Cb::Headers, 10, 1),
+    ("wp_headers", Cb::WpHeaders, 10, 1),
+    ("rest_exposed_cors_headers", Cb::CorsHeaders, 10, 1),
+    ("rest_allowed_cors_headers", Cb::CorsHeaders, 10, 1),
 ];
 
 /// The admin pages and settings, as the PHP plugin adds them.

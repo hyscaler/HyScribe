@@ -207,6 +207,9 @@ impl Site for Empty {
     fn current_time(&self, _: &str, _: bool) -> Result<Value, String> {
         Err("read only".into())
     }
+    fn answers(&self) -> bool {
+        true
+    }
     fn superglobals(&self) -> Arc<Superglobals> {
         Arc::default()
     }

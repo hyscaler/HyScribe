@@ -15,7 +15,7 @@ use crate::Site;
 use crate::admin::tests::{SAVES, page_of, session_nonce};
 
 /// What an answer made for one visitor carries, as `nocache_headers()`.
-const NOCACHE: [&str; 2] = [
+pub(super) const NOCACHE: [&str; 2] = [
     "cache-control: no-cache, must-revalidate, max-age=0, no-store, private",
     "expires: Wed, 11 Jan 1984 05:00:00 GMT",
 ];

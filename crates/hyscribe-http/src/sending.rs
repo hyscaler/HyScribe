@@ -36,9 +36,16 @@ fn kept(headers: &HeaderMap) -> bool {
 /// `nocache_headers()` over `headers`.
 fn nocache(headers: &mut HeaderMap) {
     headers.remove(header::LAST_MODIFIED);
+    close(headers);
+}
+
+/// The headers `nocache_headers()` sends, over `headers`, a feed's
+/// `Last-Modified` left as `WP::send_headers()` leaves it.
+pub(crate) fn close(headers: &mut HeaderMap) {
     for (name, value) in login::nocache() {
-        let value = HeaderValue::try_from(value);
-        headers.extend(value.ok().map(|value| (name, value)));
+        if let Ok(value) = HeaderValue::try_from(value) {
+            headers.insert(name, value);
+        }
     }
 }
 

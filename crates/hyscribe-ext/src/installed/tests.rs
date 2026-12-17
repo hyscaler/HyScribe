@@ -238,6 +238,35 @@ fn refuses_and_changes_nothing() {
 }
 
 #[test]
+fn an_update_changing_only_what_it_requires_needs_approving() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    let id = "hyscribe-test/hyscribe-test.php";
+    approve(&find(&plugins, id).unwrap()).unwrap();
+    assert!(find(&plugins, id).unwrap().approved);
+    let requiring = MANIFEST
+        .replace("version = \"0.1.0\"", "version = \"0.2.0\"")
+        .replacen(
+            "sdk = \"0.9\"",
+            "sdk = \"0.9\"\nrequires = ['http.hosts:api.test']",
+            1,
+        );
+    install((&plugins, &packages), &package(&requiring), Vouch::Unsigned).unwrap();
+    let updated = find(&plugins, id).unwrap();
+    assert_eq!(updated.manifest.version, "0.2.0");
+    assert!(!updated.approved);
+    assert_eq!(approval(&updated), None);
+    approve(&updated).unwrap();
+    let approved = find(&plugins, id).unwrap();
+    assert!(approved.approved);
+    assert_eq!(
+        approval(&approved).unwrap().requires,
+        approved.manifest.requires
+    );
+}
+
+#[test]
 fn an_approval_needs_its_manifest() {
     let dir = tempfile::tempdir().unwrap();
     let installed = Installed {

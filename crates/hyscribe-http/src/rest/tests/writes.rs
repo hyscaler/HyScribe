@@ -208,7 +208,12 @@ async fn rendered_theme_test_data_matches_php() {
     let golden = include_str!("../../../../hyscribe-rest/tests/golden/rendered-ttd.tsv");
     let dump = std::fs::read_to_string(hyscribe_testkit::writes::THEME_TEST_DATA).unwrap();
     let state = include_str!("../../../../../reference/rest/rendered.sql");
-    let matched = answers_match_php(golden, state, &[], Some(&dump)).await;
+    // A calendar block marks today, so the day is the one of the recording.
+    let clock = include_str!("../../../../hyscribe-rest/tests/golden/rendered-ttd.clock");
+    let answers = answers_match_php(golden, state, &[], Some(&dump));
+    let matched = crate::tests::PINNED_NOW
+        .scope(clock.trim().parse().unwrap(), answers)
+        .await;
     assert_eq!(matched, (6 * 34, 0));
 }
 

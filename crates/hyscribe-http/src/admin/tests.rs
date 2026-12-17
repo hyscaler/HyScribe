@@ -3970,7 +3970,8 @@ async fn export_download_needs_the_shared_site() {
     assert!(!given);
 }
 
-/// The meta of terms and comments is in the file as stored.
+/// The meta of terms and comments is in the file as stored, and a site
+/// without a name downloads a file whose name starts at `WordPress.`.
 #[tokio::test(flavor = "multi_thread")]
 async fn export_holds_term_and_comment_meta() {
     let _saves = SAVES.lock().await;
@@ -3997,6 +3998,22 @@ async fn export_holds_term_and_comment_meta() {
         assert!(text.contains(stored), "{stored}");
     }
     assert!(text.contains("<wp:termmeta>") && text.contains("<wp:commentmeta>"));
+    hyscribe_testkit::writes::run_sql(
+        &db,
+        "UPDATE wp_options SET option_value = '' WHERE option_name = 'blogname';".into(),
+    )
+    .await
+    .unwrap();
+    let (site, cookies) = logged_in(&db.name, dir.path()).await;
+    let path = "/hs-admin/export?download=true&content=pages";
+    let response = get(&site, path, "127.0.0.1:8081", &cookies).await;
+    let name = response.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap();
+    assert!(
+        name.starts_with("attachment; filename=WordPress."),
+        "a site without a name has no key before `WordPress.`: {name}"
+    );
 }
 
 /// `active_plugins` naming the plugin the test extension stands in for.

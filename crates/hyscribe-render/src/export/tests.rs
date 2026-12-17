@@ -267,6 +267,12 @@ fn authors_and_term_blocks() {
                 parent: 12,
                 ..Default::default()
             },
+            Term {
+                id: 13,
+                taxonomy: b"portfolio".to_vec(),
+                slug: b"p2".to_vec(),
+                ..Default::default()
+            },
         ],
         nav_menus: vec![
             Term {
@@ -309,6 +315,10 @@ fn authors_and_term_blocks() {
     assert!(file.contains(
         "\t<wp:term>\n\t\t<wp:term_id>12</wp:term_id>\n\t\t<wp:term_taxonomy><![CDATA[portfolio]]></wp:term_taxonomy>\n\t\t<wp:term_slug><![CDATA[p0]]></wp:term_slug>\n\t\t<wp:term_parent><![CDATA[]]></wp:term_parent>\n\t\t<wp:term_name><![CDATA[P zero]]></wp:term_name>\n\t</wp:term>\n"
     ));
+    assert!(
+        file.contains("<wp:term_slug><![CDATA[p2]]></wp:term_slug>\n\t\t<wp:term_parent><![CDATA[]]></wp:term_parent>\n\t\t\t</wp:term>\n"),
+        "a term without a name leaves its tag out"
+    );
     assert!(file.contains("\t<wp:term><wp:term_id>9</wp:term_id><wp:term_taxonomy>nav_menu</wp:term_taxonomy><wp:term_slug><![CDATA[m]]></wp:term_slug><wp:term_name><![CDATA[Menu]]></wp:term_name>\n</wp:term>\n"));
     assert!(file.contains("\t<wp:term><wp:term_id>10</wp:term_id><wp:term_taxonomy>nav_menu</wp:term_taxonomy><wp:term_slug><![CDATA[n]]></wp:term_slug></wp:term>\n"));
 }

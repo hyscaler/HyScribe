@@ -741,6 +741,10 @@ async fn every_query() -> Vec<DbError> {
         .await
         .unwrap_err(),
         db.export_attachment_ids(&[1]).await.unwrap_err(),
+        db.category_taxonomy_id(1).await.unwrap_err(),
+        db.terms_in_order(Ok(vec![1]), &["category"])
+            .await
+            .unwrap_err(),
         db.export_thumbnail_ids(&[1]).await.unwrap_err(),
         db.export_authors(&[1]).await.unwrap_err(),
         db.export_terms(&[]).await.unwrap_err(),
@@ -911,6 +915,10 @@ async fn a_row_without_the_columns_fails_to_decode() {
     assert!(post(&row).is_err());
     assert!(date_count(&row).is_err());
     assert!(term_id(&row).is_err());
+    assert!(thumbnail_ids(std::slice::from_ref(&row)).is_err());
+    assert!(taxonomy_terms(std::slice::from_ref(&row)).is_err());
+    let undecoded = Err(DbError("undecoded".into()));
+    assert!(db.terms_in_order(undecoded, &[]).await.is_err());
     assert!(people::comment_row(&row).is_err());
     let mut c = Columns::new(&row);
     let _ = (c.text("option_name"), c.bytes("option_value"));

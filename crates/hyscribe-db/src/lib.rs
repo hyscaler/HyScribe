@@ -265,6 +265,31 @@ pub(crate) fn absint(value: &[u8]) -> u64 {
         })
 }
 
+/// `_thumbnail_id` meta values read the way PHP's `absint()` reads them,
+/// the zeros it makes left out.
+fn thumbnail_ids(rows: &[Record]) -> Result<Vec<u64>, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let value = c.bytes("meta_value");
+            c.finish(value).map(|value| absint(&value))
+        })
+        .filter(|id| !matches!(id, Ok(0)))
+        .collect()
+}
+
+/// A term with its `taxonomy` column, of every row.
+fn taxonomy_terms(rows: &[Record]) -> Result<Vec<(String, Term)>, DbError> {
+    rows.iter()
+        .map(|row| {
+            let mut c = Columns::new(row);
+            let taxonomy = c.text("taxonomy");
+            c.finish(taxonomy)
+                .and_then(|taxonomy| term(row).map(|term| (taxonomy, term)))
+        })
+        .collect()
+}
+
 fn term(row: &Record) -> Result<Term, DbError> {
     let mut c = Columns::new(row);
     let term = Term {
@@ -832,7 +857,7 @@ impl Db {
              WHERE t.term_id = ? AND tt.taxonomy = 'category'",
         );
         let rows = sql.and(id).all(self).await?;
-        Ok(rows_of(&rows, "term_taxonomy_id")?.first().copied())
+        rows_of(&rows, "term_taxonomy_id").map(|ids| ids.first().copied())
     }
 
     /// `export_wp()`'s post ids: the posts of `types` (one type, or a list
@@ -925,18 +950,7 @@ impl Db {
         );
         list(&mut sql, ids.iter().map(|id| Bind::Int(*id)));
         sql.push(" ORDER BY meta_id");
-        let rows = sql.all(self).await?;
-        let mut found = Vec::new();
-        for row in rows.iter() {
-            let mut c = Columns::new(row);
-            let value = c.bytes("meta_value");
-            let value = c.finish(value)?;
-            let id = absint(&value);
-            if id != 0 {
-                found.push(id);
-            }
-        }
-        Ok(found)
+        thumbnail_ids(&sql.all(self).await?)
     }
 
     /// `wxr_authors_list()`'s read: the `post_author`s of the posts of
@@ -977,13 +991,9 @@ impl Db {
             );
         }
         sql.push(" ORDER BY t.name ASC");
-        let ids: Vec<u64> = sql
-            .all(self)
-            .await?
-            .iter()
-            .map(term_id)
-            .collect::<Result<_, _>>()?;
-        self.terms_in_order(&ids, taxonomies).await
+        let rows = sql.all(self).await?;
+        let ids = rows.iter().map(term_id).collect();
+        self.terms_in_order(ids, taxonomies).await
     }
 
     /// `wxr_post_taxonomy()`'s read, `wp_get_object_terms( $post_id,
@@ -1009,22 +1019,20 @@ impl Db {
         );
         sql.push(" AND tr.object_id IN (?) ORDER BY t.name ASC");
         sql.bind(Bind::Int(post_id));
-        let ids: Vec<u64> = sql
-            .all(self)
-            .await?
-            .iter()
-            .map(term_id)
-            .collect::<Result<_, _>>()?;
-        self.terms_in_order(&ids, taxonomies).await
+        let rows = sql.all(self).await?;
+        let ids = rows.iter().map(term_id).collect();
+        self.terms_in_order(ids, taxonomies).await
     }
 
-    /// The terms of `ids` with their taxonomies, in the order of `ids`;
-    /// `taxonomies` empty for any, a term of two taxonomies answered once.
+    /// The terms of `ids`, as decoded, with their taxonomies, in the order
+    /// of `ids`; `taxonomies` empty for any, a term of two taxonomies
+    /// answered once.
     async fn terms_in_order(
         &self,
-        ids: &[u64],
+        ids: Result<Vec<u64>, DbError>,
         taxonomies: &[&str],
     ) -> Result<Vec<(String, Term)>, DbError> {
+        let ids = ids?;
         let mut found: std::collections::HashMap<u64, (String, Term)> =
             std::collections::HashMap::new();
         for batch in ids.chunks(500) {
@@ -1039,11 +1047,8 @@ impl Db {
             }
             sql.push("t.term_id IN (");
             list(&mut sql, batch.iter().map(|id| Bind::Int(*id)));
-            for row in sql.all(self).await?.iter() {
-                let mut c = Columns::new(row);
-                let taxonomy = c.text("taxonomy");
-                let taxonomy = c.finish(taxonomy)?;
-                let term = term(row)?;
+            let read = sql.all(self).await;
+            for (taxonomy, term) in read.and_then(|rows| taxonomy_terms(&rows))? {
                 found.entry(term.id).or_insert((taxonomy, term));
             }
         }
@@ -1085,10 +1090,11 @@ impl Db {
         let rows = self.all(sql).await?;
         rows.iter()
             .map(|row| {
-                let item = comment(row)?;
-                let mut c = Columns::new(row);
-                let approved = c.bytes("comment_approved");
-                c.finish(approved).map(|approved| (item, approved))
+                comment(row).and_then(|item| {
+                    let mut c = Columns::new(row);
+                    let approved = c.bytes("comment_approved");
+                    c.finish(approved).map(|approved| (item, approved))
+                })
             })
             .collect()
     }

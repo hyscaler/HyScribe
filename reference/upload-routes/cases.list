@@ -3,7 +3,8 @@
 # The uploads reference/upload-routes/golden.sh sends as a visitor and as
 # each role: method<TAB>target<TAB>flags<TAB>file<TAB>fields. The file is
 # one of crates/hyscribe-image/tests/corpus, or of the files golden.sh
-# makes (evil.php, page.html, notes.txt, fake.jpg, empty.jpg, over.jpg),
+# makes (evil.php, page.html, notes.txt, fake.jpg, empty.jpg, over.jpg,
+# ftyp-size4.jpg and avif-short-box.jpg, boxes smaller than their headers),
 # as its name, or source:name to send it under another name. Fields are
 # URL-encoded pairs, sent as form fields beside the file, or as the query
 # of a raw body; - for none. Flags: form sends a multipart form with the
@@ -211,3 +212,7 @@ POST	/wp-admin/async-upload.php	form	-	attachment_id=801&fetch=3.0
 POST	/wp-admin/async-upload.php	form	-	attachment_id=801&fetch=0
 POST	/wp-admin/async-upload.php	form	-	attachment_id=0&fetch=3
 POST	/wp-admin/async-upload.php	form	-	fetch=3
+POST	/wp-admin/async-upload.php	form,nonce	ftyp-size4.jpg	action=upload-attachment&name=ftyp-size4.jpg
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	ftyp-size4.jpg	-
+POST	/wp-admin/async-upload.php	form,nonce	avif-short-box.jpg	action=upload-attachment&name=avif-short-box.jpg
+POST	/?rest_route=/wp/v2/media	raw,type=image/jpeg	avif-short-box.jpg	-

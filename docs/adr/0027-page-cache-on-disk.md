@@ -96,4 +96,4 @@ Writes made outside HyScribe cannot be seen. The safe default: the cache is on b
 - The cache keeps an answer only without `Set-Cookie`, without a caching header of its own and without a `Vary` other than the encoding. Before, only `private`, `no-store` and `no-cache` kept one out; an extension's `public, max-age=600` is now passed on and not kept, as keeping it would serve it longer or shorter than it says
 - This is wider than it must be: a page whose extension asks for a cookie the visitor does not have is not cached either, since the next visitor may have it. The key holds no cookies, and adding granted ones to it would let a visitor fill the disk with variants
 - A page with only other headers of an extension's (`X-Robots-Tag` from `wp_headers`) is kept, and a hit sends them as the miss did
-- Tested with two visitors and a third without a cookie, one after another, over pages, feeds, 404s, redirects, an extension's own answers, `HEAD`, REST and Ajax
+- Tested with two visitors and a third without a cookie, one after another and at once, over pages, feeds, 404s, redirects, an extension's own answers, `HEAD`, REST and Ajax

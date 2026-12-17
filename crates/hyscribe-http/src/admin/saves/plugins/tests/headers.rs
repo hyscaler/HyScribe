@@ -199,8 +199,8 @@ fn public(headers: &HeaderMap) -> bool {
 
 /// Two visitors with a cookie of the extension's each, and one without: no
 /// answer made from a cookie, or setting one, is kept or told to a shared
-/// cache, on any route. What is the same for everyone is kept, with the
-/// headers the extension sent.
+/// cache, on any route, one after another and at once. What is the same
+/// for everyone is kept, with the headers the extension sent.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_visitor_is_sent_another_s_answer() {
     let _saves = SAVES.lock().await;
@@ -236,8 +236,19 @@ async fn no_visitor_is_sent_another_s_answer() {
             assert!(!public(&headers), "{method} {uri}");
         }
     }
-    // Visitors of one page at once are left out: simultaneous page views with
-    // an extension active can hang, a known fault tracked on its own.
+    // Requests for one page at once, which wait on one another's.
+    let at_once = |sent: &'static [(&str, &str)]| {
+        let site = Arc::clone(&site);
+        tokio::spawn(async move { asked_with(&site, "GET", "/?cat=1", sent).await.1 })
+    };
+    let (first, second, third) = tokio::join!(
+        at_once(&[("cookie", "ext_pref=ann")]),
+        at_once(&[("cookie", "ext_pref=bob")]),
+        at_once(&[]),
+    );
+    assert_eq!(visit(&first.unwrap()).as_deref(), Some("ann"));
+    assert_eq!(visit(&second.unwrap()).as_deref(), Some("bob"));
+    assert_eq!(visit(&third.unwrap()), None);
     // A REST answer from two visitors' request headers, and an Ajax one.
     for token in ["t1", "t2"] {
         let uri = "/?rest_route=/ext/v1/basics/headers";

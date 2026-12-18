@@ -90,7 +90,7 @@ cookies = ["ext_pref", "ext_c_*"]
 [users]
 profiles = true
 logins = true
-meta = ["ext_title", "ext_note_*", "_ext_note"]
+meta = ["ext_title", "ext_note_*", "_ext_note", "_ext_bio"]
 
 [database]
 own = ["ext_log"]

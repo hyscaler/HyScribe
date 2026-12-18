@@ -77,8 +77,14 @@ struct Ext {
 }
 
 fn card(name: &str, extra: &str) -> Option<ExtBlock> {
+    // `ext/lone` provides an attribute it does not have.
+    let provided = if name == "ext/lone" {
+        "missing"
+    } else {
+        "label"
+    };
     let metadata = format!(
-        r#"{{"name":"{name}","attributes":{{"label":{{"type":"string","default":"x"}}}},"usesContext":["postId","ext/k","ext/extra","ext/gone","queryId","query","displayLayout"{extra}],"providesContext":{{"ext/k":"label"}}}}"#
+        r#"{{"name":"{name}","attributes":{{"label":{{"type":"string","default":"x"}}}},"usesContext":["postId","ext/k","ext/extra","ext/gone","queryId","query","displayLayout"{extra}],"providesContext":{{"ext/k":"{provided}"}}}}"#
     );
     Some(ExtBlock {
         name: name.into(),
@@ -127,7 +133,7 @@ impl Dispatch for Ext {
 
     fn block_type(&self, name: &str) -> Option<ExtBlock> {
         match name {
-            "ext/card" | "ext/plain" | "core/code" => card(name, ""),
+            "ext/card" | "ext/plain" | "ext/lone" | "core/code" => card(name, ""),
             _ => None,
         }
     }
@@ -193,6 +199,7 @@ impl Ext {
                 None => context.push((named("postType"), text("changed"))),
             },
             b"junk" => return Value::Null,
+            b"intkey" => context.push((Key::Int(7), text("n"))),
             // The parent's name and attributes are handed over too.
             b"kid" => {
                 let parent = args.get(1).and_then(|parent| {
@@ -444,4 +451,32 @@ fn a_core_block_is_never_an_extension_s() {
     let html = render(Ext::default(), markup);
     assert!(html.contains("mine"), "{html}");
     assert!(!html.contains("<u>"), "{html}");
+}
+
+/// A query without a layout provides none.
+#[test]
+fn a_query_without_a_layout_provides_none() {
+    let markup = r#"<!-- wp:query {"queryId":3,"query":{"perPage":2}} --><div class="wp-block-query"><!-- wp:ext/card {"label":"in"} /--></div><!-- /wp:query -->"#;
+    let html = render(Ext::default(), markup);
+    assert!(
+        html.contains("<i>postId=1;queryId=3;query=Array</i>"),
+        "{html}"
+    );
+}
+
+/// A key of the answer that is no name is not handed below.
+#[test]
+fn an_answer_key_that_is_no_name_is_not_provided() {
+    let markup = r#"<!-- wp:ext/card {"label":"intkey"} --><!-- wp:ext/card {"label":"B"} /--><!-- /wp:ext/card -->"#;
+    let html = render(filtered(), markup);
+    assert!(html.contains("<i>postId=1;ext/k=intkey</i>"), "{html}");
+    assert!(!html.contains("7=n"), "{html}");
+}
+
+/// A block providing an attribute it has not provides nothing.
+#[test]
+fn a_provided_attribute_the_block_lacks_is_not_provided() {
+    let markup = r#"<!-- wp:ext/lone --><!-- wp:ext/card {"label":"B"} /--><!-- /wp:ext/lone -->"#;
+    let html = render(Ext::default(), markup);
+    assert!(html.contains("<i>postId=1</i><b>0</b><u>B</u>"), "{html}");
 }

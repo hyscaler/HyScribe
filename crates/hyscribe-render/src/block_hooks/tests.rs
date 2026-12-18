@@ -24,12 +24,15 @@ struct Hooked {
     weird: u8,
     /// A `block_type_metadata` filter that turns `multiple` off.
     one_only: bool,
+    /// `hooked_block_types` also answers `core/more`, a core block of one
+    /// instance.
+    core: bool,
 }
 
 impl Dispatch for Hooked {
     fn attached(&self, hook: &str) -> bool {
         match hook {
-            "hooked_block_types" => self.adds,
+            "hooked_block_types" => self.adds || self.core,
             "hooked_block_ext/gone" => self.suppresses,
             "hooked_block_ext/weird" => self.weird > 0,
             "block_type_metadata" => self.one_only,
@@ -43,6 +46,10 @@ impl Dispatch for Hooked {
             let position = args.first().and_then(Value::as_bytes);
             if (anchor, position) == (Some(&b"core/post-title"[..]), Some(&b"after"[..])) {
                 let mut types = value.as_array().unwrap_or_default().to_vec();
+                if self.core {
+                    types.push((Key::Int(5), Value::String(b"core/more".to_vec())));
+                    return Value::Array(types);
+                }
                 types.push((
                     Key::Int(types.len() as i64),
                     Value::String(b"ext/late".to_vec()),
@@ -88,6 +95,7 @@ impl Dispatch for Hooked {
                     ]),
                 ),
             ]),
+            ("hooked_block_ext/weird", 4) => Value::Int(5),
             ("hooked_block_ext/weird", _) => Value::Array(vec![
                 (named("blockName"), Value::Null),
                 (named("attrs"), Value::String(b"x".to_vec())),
@@ -134,6 +142,7 @@ fn hooked(hooks: Vec<(&'static str, &'static str, &'static str)>) -> Hooked {
         odd: false,
         weird: 0,
         one_only: false,
+        core: false,
     }
 }
 
@@ -785,4 +794,24 @@ fn a_single_instance_block_is_placed_once_a_run() {
     });
     assert_eq!(first.matches("wp:ext/late").count(), 1, "{first}");
     assert_eq!(second.matches("wp:ext/late").count(), 1, "{second}");
+}
+
+#[test]
+fn a_core_block_of_one_instance_the_filter_adds_goes_once() {
+    let mut dispatch = hooked(Vec::new());
+    dispatch.core = true;
+    let out = run(
+        dispatch,
+        "<!-- wp:post-title /--><!-- wp:post-title /-->",
+        Callback::Insert,
+    );
+    assert_eq!(out.matches("<!-- wp:more /-->").count(), 1, "{out}");
+}
+
+#[test]
+fn a_block_a_filter_answers_that_is_no_array_is_left_out() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/weird")]);
+    dispatch.weird = 4;
+    let out = run(dispatch, "<!-- wp:post-title /-->", Callback::Insert);
+    assert_eq!(out, "<!-- wp:post-title /-->");
 }

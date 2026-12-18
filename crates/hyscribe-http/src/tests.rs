@@ -1399,6 +1399,11 @@ async fn reads_give_every_post_meta_value() {
 pub(crate) async fn missing_tables(rewriter: crate::rewrite::Rewriter) -> Arc<Site> {
     let mut config = fixture_config();
     config.prefix = hyscribe_config::Prefix::new("missing_").unwrap();
+    site_over(rewriter, config).await
+}
+
+/// A bare site over `config`, with `rewriter` as its rewriter.
+pub(crate) async fn site_over(rewriter: crate::rewrite::Rewriter, config: Database) -> Arc<Site> {
     Arc::new(Site {
         db: Db::connect(&config).await.unwrap(),
         options: Arc::default(),

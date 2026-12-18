@@ -42,13 +42,18 @@ fn batch(content: &'static Content, who: &str, requests: &str) -> Served {
 #[test]
 fn requests_not_ported_answer_the_batch_501() {
     let default = content::default_install();
-    for request in [
-        r#"{"path":"?x=1"}"#,
-        r#"{"path":"/wp/v2/plugins"}"#,
-        r#"{"method":"DELETE","path":"/wp/v2/widgets/block-2"}"#,
-    ] {
+    for request in [r#"{"path":"?x=1"}"#, r#"{"path":"/wp/v2/plugins"}"#] {
         assert_eq!(batch(default, "visitor", request).status, 501, "{request}");
     }
+    // The widgets' sub-request is refused as PHP refuses it, for a visitor,
+    // whatever the stored form of the widgets: the 501 is for one who may
+    // manage them.
+    let delete_widget = r#"{"method":"DELETE","path":"/wp/v2/widgets/block-2"}"#;
+    let refused = batch(default, "visitor", delete_widget);
+    assert_eq!(refused.status, 207);
+    let body = String::from_utf8_lossy(&refused.body).into_owned();
+    assert!(body.contains("rest_cannot_manage_widgets") && body.contains("401"));
+    assert_eq!(batch(default, "administrator", delete_widget).status, 501);
     static RETRIEVED: std::sync::OnceLock<Content> = std::sync::OnceLock::new();
     let retrieved = RETRIEVED.get_or_init(|| {
         content::default_install_with(include_str!("../../../../reference/rest/widgets.sql"))

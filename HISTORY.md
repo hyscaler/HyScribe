@@ -9,6 +9,16 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Security fix: an options grant naming one of WordPress's own user meta keys (`show_admin_bar_front`, `admin_color`, `locale` and the rest) could read and rewrite the viewer's own value through the user options calls. Those names are now refused there, as `meta` refuses them.
 - Tests: a post meta grant is refused the add, update and delete of a user's meta and a `[users] meta` grant is allowed them; an administrator source is refused by both role calls without the capabilities and allowed with them.
 
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
+## 2026-12-18: Erasing personal data needs deleting users
+
+- The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
 ## 2026-12-17: A failed cron job is tried again in the next run
 
 - The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so

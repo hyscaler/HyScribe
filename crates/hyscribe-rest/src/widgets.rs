@@ -112,9 +112,12 @@ fn can_manage(context: &Context, _: &Params) -> Result<(), RestError> {
 /// is not ported: the sidebars' and widgets' permission checks all run
 /// `retrieve_widgets()`, for the `Allow` header too. Dispatch
 /// answers a refusal before this, without PHP's store, and only a request
-/// that passes is answered 501 by it.
+/// that passes is answered 501 by it. Only one who may manage widgets is,
+/// as a request that cannot is answered the same whatever the stored form.
 pub(crate) fn would_write(context: &Context, regex: &str) -> bool {
-    [SIDEBARS, SIDEBAR, WIDGETS, WIDGET].contains(&regex) && retrieved(context).is_none()
+    [SIDEBARS, SIDEBAR, WIDGETS, WIDGET].contains(&regex)
+        && context.can("edit_theme_options")
+        && retrieved(context).is_none()
 }
 
 /// A registered widget: its ID, `id_base` and instance number.

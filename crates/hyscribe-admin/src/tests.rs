@@ -877,6 +877,7 @@ impl CapabilityData for Role {
             "a5nooptions" | "g9nooptions" => "edit_theme_options",
             "a5noswitch" | "g9noswitch" => "switch_themes",
             "j9noupload" => "upload_files",
+            "j9nodelete" => "delete_users",
             _ => return Some(format!("a:1:{{s:{}:\"{role}\";b:1;}}", role.len()).into_bytes()),
         };
         Some(

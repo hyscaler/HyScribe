@@ -1,0 +1,25 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- The tables and rows reference/db/commerce.list runs over: a shop's own
+-- tables, cut to the columns the statements name. Each statement ends its line.
+CREATE TABLE wp_wc_reserved_stock (order_id bigint NOT NULL, product_id bigint NOT NULL, stock_quantity double NOT NULL DEFAULT 0, timestamp datetime NOT NULL, expires datetime NOT NULL, PRIMARY KEY (order_id, product_id)) ENGINE=InnoDB;
+CREATE TABLE wp_wc_orders (id bigint unsigned NOT NULL PRIMARY KEY, status varchar(20) NULL) ENGINE=InnoDB;
+CREATE TABLE wp_woocommerce_sessions (session_id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, session_key varchar(32) NOT NULL, session_value longtext NOT NULL, session_expiry bigint unsigned NOT NULL, UNIQUE KEY session_key (session_key)) ENGINE=InnoDB;
+CREATE TABLE wp_wc_rate_limits (rate_limit_id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, rate_limit_key varchar(200) NOT NULL, rate_limit_expiry bigint unsigned NOT NULL, rate_limit_remaining smallint NOT NULL DEFAULT 0, UNIQUE KEY rate_limit_key (rate_limit_key)) ENGINE=InnoDB;
+CREATE TABLE wp_wc_order_stats (order_id bigint unsigned NOT NULL PRIMARY KEY, parent_id bigint unsigned NOT NULL DEFAULT 0, date_created datetime NOT NULL, num_items_sold int NOT NULL DEFAULT 0, total_sales double NOT NULL DEFAULT 0, tax_total double NOT NULL DEFAULT 0, shipping_total double NOT NULL DEFAULT 0, net_total double NOT NULL DEFAULT 0, returning_customer tinyint(1) DEFAULT NULL, status varchar(20) NOT NULL, customer_id bigint unsigned NOT NULL) ENGINE=InnoDB;
+CREATE TABLE wp_wc_order_product_lookup (order_item_id bigint unsigned NOT NULL PRIMARY KEY, order_id bigint unsigned NOT NULL, product_id bigint unsigned NOT NULL, variation_id bigint unsigned NOT NULL, date_created datetime NOT NULL, product_qty int NOT NULL, product_net_revenue double NOT NULL DEFAULT 0, product_gross_revenue double NOT NULL DEFAULT 0) ENGINE=InnoDB;
+CREATE TABLE wp_wc_order_coupon_lookup (order_id bigint unsigned NOT NULL, coupon_id bigint NOT NULL, date_created datetime NOT NULL, discount_amount double NOT NULL DEFAULT 0, PRIMARY KEY (order_id, coupon_id)) ENGINE=InnoDB;
+CREATE TABLE wp_wc_order_tax_lookup (order_id bigint unsigned NOT NULL, tax_rate_id bigint unsigned NOT NULL, order_item_id bigint unsigned NOT NULL DEFAULT 0, order_tax double NOT NULL DEFAULT 0, total_tax double NOT NULL DEFAULT 0, taxable_amount double DEFAULT NULL, PRIMARY KEY (order_id, tax_rate_id, order_item_id)) ENGINE=InnoDB;
+CREATE TABLE wp_woocommerce_tax_rates (tax_rate_id bigint unsigned NOT NULL PRIMARY KEY, tax_rate_country varchar(2) NOT NULL DEFAULT '', tax_rate varchar(8) NOT NULL DEFAULT '', tax_rate_name varchar(200) NOT NULL DEFAULT '') ENGINE=InnoDB;
+CREATE TABLE wp_wc_customer_lookup (customer_id bigint unsigned NOT NULL PRIMARY KEY, user_id bigint unsigned DEFAULT NULL, email varchar(100) DEFAULT NULL) ENGINE=InnoDB;
+CREATE TABLE wp_wc_product_meta_lookup (product_id bigint NOT NULL PRIMARY KEY, sku varchar(100) DEFAULT '', stock_quantity double NULL) ENGINE=InnoDB;
+CREATE TABLE wp_actionscheduler_actions (action_id bigint unsigned NOT NULL PRIMARY KEY, status varchar(20) NOT NULL, scheduled_date_gmt datetime NOT NULL, priority tinyint unsigned NOT NULL DEFAULT 10, attempts int NOT NULL DEFAULT 0, claim_id bigint unsigned NOT NULL DEFAULT 0) ENGINE=InnoDB;
+INSERT INTO wp_wc_orders VALUES (70, 'wc-checkout-draft'), (71, 'wc-pending'), (72, 'wc-cancelled');
+INSERT INTO wp_wc_order_stats VALUES (70, 0, '2025-12-31 23:10:00', 3, 28.6, 2.6, 0, 26, 0, 'wc-completed', 1), (71, 0, '2026-02-14 10:00:00', 1, 10, 0, 4, 6, 1, 'wc-processing', 1), (72, 71, '2026-02-15 10:00:00', 0, -3, 0, 0, -3, NULL, 'wc-completed', 1), (73, 0, '2026-08-01 00:00:00', 2, 14.25, 1.25, 1, 12, 0, 'wc-completed', 2), (74, 0, '2026-08-02 00:00:00', 9, 99, 9, 0, 90, 0, 'wc-failed', 2);
+INSERT INTO wp_wc_order_product_lookup VALUES (1, 70, 1, 0, '2025-12-31 23:10:00', 2, 20, 22), (2, 70, 2, 3, '2025-12-31 23:10:00', 1, 6, 6.6), (3, 71, 1, 0, '2026-02-14 10:00:00', 1, 6, 6), (4, 72, 1, 0, '2026-02-15 10:00:00', 0, -3, -3), (5, 73, 2, 3, '2026-08-01 00:00:00', 2, 12, 13.25);
+INSERT INTO wp_wc_order_coupon_lookup VALUES (70, 3, '2025-12-31 23:10:00', 1), (73, 3, '2026-08-01 00:00:00', 2.5);
+INSERT INTO wp_wc_order_tax_lookup VALUES (70, 1, 0, 2.6, 2.6, NULL), (70, 1, 4, 2, 2, 20), (70, 2, 5, 0.6, 0.6, 6), (73, 1, 8, 1.25, 1.25, 12);
+INSERT INTO wp_woocommerce_tax_rates VALUES (1, 'US', '10.0000', 'State'), (2, 'US', '5.5000', 'City');
+INSERT INTO wp_wc_customer_lookup VALUES (1, NULL, 'buyer@example.test'), (2, 1, 'buyer@example.test');
+INSERT INTO wp_actionscheduler_actions VALUES (1, 'pending', '2026-01-01 00:00:00', 10, 1, 0), (2, 'pending', '2026-01-02 00:00:00', 5, 0, 0), (3, 'complete', '2026-01-01 00:00:00', 1, 0, 0), (4, 'pending', '2036-01-01 00:00:00', 1, 0, 0);
+INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES (1, '_stock', '5'), (2, '_stock', NULL), (1, 'total_sales', '7'), (2, 'usage_count', '2'), (2, '_used_by', '1'), (2, '_coupon_held_1700000000', '70');

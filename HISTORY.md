@@ -7,6 +7,12 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Security fix: a context read an extension made with a name the host does not list needed no grant, so `get_avatar_url` returned any user's avatar URL, which carries the hash of their email address, with an empty `[capabilities]` table. Context reads are now denied by default: an explicit list of the reads that need no grant is allowed, and `get_avatar_url` needs `[users] profiles`
 - Tests: an unlisted read is refused before the site is reached, `get_avatar_url` without the users grant is refused, and with it still answers
 
+## 2026-12-17: Extensions hold transactions and declare indexes on core tables
+
+- `db::transaction( callback )` (SDK 0.9) makes an extension's statements and writes one unit: committed together, or undone together by an error, a trap, a timeout, or a return that leaves it open, and by the host 2 seconds after it opened whatever the extension does. Within an action or another extension's transaction it is a savepoint, and says so ([ADR 0025](docs/adr/0025-database-access-for-extensions.md), amended)
+- The SQL checker takes `FOR UPDATE`, `SKIP LOCKED` and `LOCK IN SHARE MODE` on the tables an extension writes, found by running WooCommerce 11.3.2's statements through it; its stock reservations, session upserts, counters and reports now have PHP's answers as tests on MariaDB and MySQL
+- Decision: an extension may add indexes to WordPress's own tables when its manifest declares them and the administrator approves, as PHP plugins add theirs. Plain indexes only, never another change to a core table. Deactivation keeps them, `uninstall` drops them ([ADR 0003](docs/adr/0003-database-compatibility-contract.md), amended)
+
 ## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
 
 - Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers

@@ -479,8 +479,6 @@ fn kinds_clauses_and_nodes_outside_the_allowlist_are_refused() {
     }
     let cases = [
         ("SHOW TABLES", "SHOW TABLES"),
-        ("SELECT a FROM wp_log FOR UPDATE", "a locking clause"),
-        ("SELECT a FROM wp_log LOCK IN SHARE MODE", "sql"),
         ("SELECT a INTO @v FROM wp_log", "INTO"),
         ("SELECT a FROM wp_log INTO OUTFILE '/tmp/x'", "sql"),
         ("WITH RECURSIVE c AS (SELECT 1) SELECT 1", "WITH RECURSIVE"),

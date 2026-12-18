@@ -721,6 +721,24 @@ fn content_with_no_block_markup_is_a_classic_block_to_the_hooks() {
 }
 
 #[test]
+fn a_classic_block_the_algorithm_changed_stays_as_it_came_out() {
+    // Setting the ignored list changes the classic block's own markup, so the
+    // content is not found in it to be put back.
+    let dispatch: Arc<dyn Dispatch> = Arc::new(hooked(vec![("core/freeform", "after", "ext/a")]));
+    let out = scoped(&dispatch, || {
+        from_post_object(
+            b"<p>x</p>",
+            ("post", None),
+            &Value::Null,
+            Callback::Set,
+            b"theme",
+        )
+    });
+    let content = String::from_utf8(out.content).unwrap();
+    assert!(content.contains("ignoredHookedBlocks"), "{content}");
+}
+
+#[test]
 fn the_filtered_metadata_decides_whether_a_block_may_repeat() {
     let mut dispatch = hooked(vec![("core/post-title", "after", "ext/late")]);
     dispatch.one_only = true;

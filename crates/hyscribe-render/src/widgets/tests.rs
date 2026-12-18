@@ -438,6 +438,44 @@ impl Site for Paged {
     }
 }
 
+/// A chain of pages deeper than the walker's cut lists without a stack
+/// overflow, on a thread with a small stack.
+#[test]
+fn page_chain_deeper_than_the_cut() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let site = Paged {
+                install: crate::fixture::DefaultInstall {
+                    home: b"http://127.0.0.1:8081".to_vec(),
+                },
+                posts: (1..=3000)
+                    .map(|id| hyscribe_model::Post {
+                        id,
+                        title: b"p".to_vec(),
+                        parent: id - 1,
+                        date: "2026-01-01 00:00:00".into(),
+                        modified: "2026-01-01 00:00:00".into(),
+                        post_type: "page".into(),
+                        status: "publish".into(),
+                        ..hyscribe_model::Post::default()
+                    })
+                    .collect(),
+                options: hyscribe_phpser::Value::Array(Vec::new()),
+            };
+            let theme = twentytwentyfive();
+            let markup = br#"<!-- wp:legacy-widget {"idBase":"pages","instance":{"encoded":"YTowOnt9","hash":"08e183a043564a1e1d748a0a4d7ae5df"}} /-->"#;
+            let html = Renderer::new(&theme, &site, &Request::default()).render(markup);
+            let _ = sender.send(String::from_utf8(html).unwrap());
+        })
+        .unwrap();
+    let html = receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the render did not finish");
+    assert_eq!(html.matches("</li>").count(), 3000);
+}
+
 /// Every case of `reference/pages-widget/golden.sh`.
 #[test]
 fn pages_match_php() {

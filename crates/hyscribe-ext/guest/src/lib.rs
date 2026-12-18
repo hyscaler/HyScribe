@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format,
-    hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
+    hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
     urls, user_options, widgets,
 };
 
@@ -2462,6 +2462,7 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
     rounds(&[
         &rewrite::add_rule("x$", "index.php?x=1", true),
         &rewrite::add_query_var("x"),
+        &image_sizes::add("ext_wide", 1, 1, &Value::Bool(true)),
         &rewrite::respond(200, &[], b""),
         &rewrite::redirect("/x", 301, "by"),
         &rewrite::set_404(),
@@ -2494,6 +2495,15 @@ fn front_routes() -> Result<(), SdkError> {
         rewrite::add_query_var(name)?;
     }
     Ok(())
+}
+
+/// The image sizes the plugin it stands in for adds: a width with any
+/// height, a square crop and one cropped from a corner.
+fn image_size_list() -> Result<(), SdkError> {
+    let corner = Value::Json(r#"["left","top"]"#.into());
+    image_sizes::add("ext_wide", 600, 0, &Value::Bool(false))?;
+    image_sizes::add("ext_crop", 200, 200, &Value::Bool(true))?;
+    image_sizes::add("ext_corner", 100, 100, &corner)
 }
 
 /// Its callbacks on `parse_request` and `template_redirect`, which a
@@ -3554,6 +3564,7 @@ impl Plugin for Guest {
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;
+        image_size_list().map_err(why)?;
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}
             Err(e) => return Err(why(e)),

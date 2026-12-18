@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hyscribe_model::image_sizes::AddedSize;
 use hyscribe_phpser::Value;
 use wasmtime::Engine;
 use wasmtime::component::{Component, ComponentExportIndex, Instance, InstancePre};
@@ -239,6 +240,8 @@ pub(crate) struct Registrations {
     pub(crate) templates: Vec<TemplateFile>,
     pub(crate) rules: Vec<Rule>,
     pub(crate) query_vars: Vec<String>,
+    /// The image sizes it added (SDK 0.8).
+    pub(crate) image_sizes: Vec<AddedSize>,
     /// Its own capabilities and the capabilities each maps to (SDK 0.8).
     pub(crate) meta_caps: Vec<(String, Vec<String>)>,
 }
@@ -512,6 +515,11 @@ impl Extension {
     /// Its rewrite rules, in the order added.
     pub fn rules(&self) -> &[Rule] {
         &self.registered.rules
+    }
+
+    /// The image sizes it added, in the order added.
+    pub fn image_sizes(&self) -> &[AddedSize] {
+        &self.registered.image_sizes
     }
 
     /// The query vars it added.

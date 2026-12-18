@@ -18,6 +18,7 @@ use hyscribe_ext::{
     Unread, locate,
 };
 use hyscribe_model::hooks::do_action;
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{Key, Value};
 use hyscribe_render::attachment::post_status;
 use hyscribe_render::classic::{Classic, Scope, Sidebar, Unserved};
@@ -241,6 +242,8 @@ struct State {
     menus: Vec<String>,
     /// `register_sidebar()`'s sidebars, by ID in the order first registered.
     sidebars: Vec<Sidebar>,
+    /// `add_image_size()` and `set_post_thumbnail_size()`'s sizes.
+    image_sizes: Vec<AddedSize>,
     /// Who views the page, whose capabilities the tags check.
     viewer: Option<Arc<Viewer>>,
     page: Option<Arc<Page>>,
@@ -525,6 +528,30 @@ impl Theme {
         Ok(Value::String(id))
     }
 
+    /// `add_image_size( $name, $width, $height, $crop )`, which
+    /// `set_post_thumbnail_size()` calls with `post-thumbnail`.
+    fn image_size(
+        &self,
+        name: &str,
+        (width, height): (u32, u32),
+        crop: &Value,
+    ) -> Result<Value, String> {
+        let size = AddedSize {
+            name: name.into(),
+            width,
+            height,
+            crop: crop.clone(),
+        };
+        image_sizes::add(&mut lock(&self.0).image_sizes, size)
+            .map_err(|why| why.why().to_string())?;
+        Ok(Value::Null)
+    }
+
+    /// The sizes the theme added, in the order added.
+    pub(crate) fn image_sizes(&self) -> Vec<AddedSize> {
+        lock(&self.0).image_sizes.clone()
+    }
+
     /// `add_theme_support( $feature )`, once.
     fn support(&self, feature: &str) {
         let supports = &mut lock(&self.0).supports;
@@ -591,6 +618,12 @@ impl Theme {
             ThemeCall::AddSupport(feature, args) => self.support_with(feature, args),
             ThemeCall::NavMenus(locations) => self.nav_menus(locations),
             ThemeCall::Sidebar(args) => self.sidebar(args),
+            ThemeCall::ImageSize(name, width, height, crop) => {
+                self.image_size(name, (*width, *height), crop)
+            }
+            ThemeCall::ThumbnailSize(width, height, crop) => {
+                self.image_size("post-thumbnail", (*width, *height), crop)
+            }
             ThemeCall::EditorStyle(_) => {
                 self.support("editor-style");
                 Ok(Value::Null)

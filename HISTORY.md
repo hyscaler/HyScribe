@@ -8,6 +8,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
 - Docs: the security model now records that the RSS block's host allowlist is built
 
+## 2026-12-18: Uploads of ISO boxes smaller than their headers answer as PHP does
+
+- An upload whose first `ftyp` box is smaller than its own header is not an image, and one whose later box is, is kept as the AVIF it names; both were refused as not ported before, where PHP answers them
+- The upload cases and the file type samples of PHP's fileinfo hold these bytes, recorded from PHP, and the image reader's tests and fuzz seeds hold them too
+
 ## 2026-12-18: Erasing personal data needs deleting users
 
 - The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP

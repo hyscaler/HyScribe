@@ -33,7 +33,7 @@ cleanup() {
 trap cleanup EXIT
 "$DOCKER" exec "$NAME" mkdir -p "$PLUGIN"
 "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/hyscribe-test.php" < "$HERE/hyscribe-test/hyscribe-test.php"
-for folder in ctx hooked; do
+for folder in ctx hooked single; do
   "$DOCKER" exec "$NAME" mkdir -p "$PLUGIN/blocks/$folder"
   "$DOCKER" exec -i "$NAME" sh -c "cat > $PLUGIN/blocks/$folder/block.json" < "$HERE/hyscribe-test/blocks/$folder/block.json"
 done

@@ -706,3 +706,22 @@ fn a_position_gets_a_container_class() {
     assert!(html.contains("wp-container-8"), "{html}");
     assert_eq!(renderer.unique_id, 8);
 }
+
+/// A theme pattern is handed to the hooks with the properties its file gave.
+#[test]
+fn a_registered_pattern_keeps_its_properties() {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let text = |value: &str| Value::String(value.as_bytes().to_vec());
+    let entry = Value::Array(vec![
+        (key("title"), text("Hero")),
+        (key("name"), text("stale")),
+        (key("content"), text("old")),
+    ]);
+    let registered = registered_pattern(Some(&entry), b"t/hero", b"new");
+    assert_eq!(registered.get_str("name"), Some(&text("t/hero")));
+    assert_eq!(registered.get_str("title"), Some(&text("Hero")));
+    assert_eq!(registered.get_str("content"), Some(&text("new")));
+    assert_eq!(registered.as_array().unwrap().len(), 3);
+    let bare = registered_pattern(None, b"t/hero", b"new");
+    assert_eq!(bare.as_array().unwrap().len(), 2);
+}

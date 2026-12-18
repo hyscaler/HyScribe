@@ -228,7 +228,22 @@ impl hyscribe_model::hooks::Dispatch for AfterTitle {
     ) -> hyscribe_phpser::Value {
         let anchor = args.get(1).and_then(hyscribe_phpser::Value::as_bytes);
         let mut types = value.as_array().unwrap_or_default().to_vec();
-        if anchor == Some(&b"core/post-title"[..]) || anchor == Some(&b"core/template-part"[..]) {
+        // The template the filter is handed is the whole template.
+        let whole = args.get(2).is_some_and(|context| {
+            let field = |name: &str| {
+                context
+                    .get_str(name)
+                    .and_then(hyscribe_phpser::Value::as_bytes)
+            };
+            field("title") == Some(&b"T"[..])
+                && field("description") == Some(&b"About"[..])
+                && field("status") == Some(&b"publish"[..])
+                && field("source") == Some(&b"theme"[..])
+                && field("content") == Some(&b"<!-- wp:post-title /-->"[..])
+        });
+        let named =
+            anchor == Some(&b"core/post-title"[..]) || anchor == Some(&b"core/template-part"[..]);
+        if whole && named {
             types.push((
                 hyscribe_phpser::Key::Int(0),
                 hyscribe_phpser::Value::String(b"ext/late".to_vec()),
@@ -240,17 +255,44 @@ impl hyscribe_model::hooks::Dispatch for AfterTitle {
     fn action(&self, _: &str, _: &[hyscribe_phpser::Value]) {}
 }
 
+/// A template to hook: titled `T`, in part or not.
+fn template_of(kind: super::query::Kind, content: &[u8]) -> super::query::Template {
+    super::query::Template {
+        id: b"theme//index".to_vec(),
+        theme: b"theme".to_vec(),
+        content: content.to_vec(),
+        slug: b"index".to_vec(),
+        source: "theme",
+        origin: None,
+        kind,
+        description: b"About".to_vec(),
+        title: b"T".to_vec(),
+        status: "publish".into(),
+        wp_id: 0,
+        has_theme_file: true,
+        is_custom: true,
+        author: 0,
+        post_types: None,
+        area: None,
+        modified: None,
+        date: None,
+    }
+}
+
 #[test]
 fn a_template_is_hooked_by_extensions() {
     use super::content::extension_hooked;
+    use super::query::Kind;
     let dispatch: std::sync::Arc<dyn hyscribe_model::hooks::Dispatch> =
         std::sync::Arc::new(AfterTitle);
     let content = b"<!-- wp:post-title /-->";
-    assert!(extension_hooked(content, (false, b"theme", b"index"), None).is_none());
+    let page = template_of(Kind::Template, content);
+    let part = template_of(Kind::Part, content);
+    assert!(extension_hooked(&page, b"theme", None).is_none());
     let (template, part) = hyscribe_model::hooks::scoped(&dispatch, || {
         (
-            extension_hooked(content, (false, b"theme", b"index"), None),
-            extension_hooked(content, (true, b"theme", b"header"), None),
+            extension_hooked(&page, b"theme", None),
+            extension_hooked(&part, b"theme", None),
         )
     });
     let template = String::from_utf8(template.unwrap()).unwrap();

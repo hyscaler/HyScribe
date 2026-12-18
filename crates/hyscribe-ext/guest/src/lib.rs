@@ -3721,6 +3721,7 @@ impl Plugin for Guest {
         // filters answer only in that state.
         blocks::register("blocks/ctx", Some(Cb::CardRender.into())).map_err(why)?;
         blocks::register("blocks/hooked", Some(Cb::CardRender.into())).map_err(why)?;
+        blocks::register("blocks/single", Some(Cb::CardRender.into())).map_err(why)?;
         hooks::on_filter("render_block_context", Cb::BlockContext, 10, 3).map_err(why)?;
         hooks::on_filter("hooked_block_types", Cb::HookedTypes, 10, 4).map_err(why)?;
         let name = "hooked_block_hyscribe-test/hooked";

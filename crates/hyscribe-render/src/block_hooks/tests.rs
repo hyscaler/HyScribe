@@ -22,6 +22,8 @@ struct Hooked {
     /// What the `hooked_block_ext/weird` filter answers: 1 a block with its
     /// name alone, 2 one whose parts are no arrays.
     weird: u8,
+    /// A `block_type_metadata` filter that turns `multiple` off.
+    one_only: bool,
 }
 
 impl Dispatch for Hooked {
@@ -30,6 +32,7 @@ impl Dispatch for Hooked {
             "hooked_block_types" => self.adds,
             "hooked_block_ext/gone" => self.suppresses,
             "hooked_block_ext/weird" => self.weird > 0,
+            "block_type_metadata" => self.one_only,
             _ => false,
         }
     }
@@ -53,6 +56,13 @@ impl Dispatch for Hooked {
         }
         let named = |name: &str| Key::String(name.as_bytes().to_vec());
         match (hook, self.weird) {
+            ("block_type_metadata", _) => {
+                let mut fields = value.as_array().unwrap_or_default().to_vec();
+                fields.retain(|(k, _)| *k != named("supports"));
+                let multiple = Value::Array(vec![(named("multiple"), Value::Bool(false))]);
+                fields.push((named("supports"), multiple));
+                Value::Array(fields)
+            }
             ("hooked_block_ext/gone", _) => Value::Null,
             ("hooked_block_ext/weird", 1) => {
                 Value::Array(vec![(named("blockName"), Value::String(b"ext/w".to_vec()))])
@@ -123,6 +133,7 @@ fn hooked(hooks: Vec<(&'static str, &'static str, &'static str)>) -> Hooked {
         suppresses: false,
         odd: false,
         weird: 0,
+        one_only: false,
     }
 }
 
@@ -582,21 +593,39 @@ fn a_navigation_is_hooked_in_its_own_wrapper() {
 }
 
 #[test]
-fn a_template_is_known_by_its_theme_slug_and_type() {
-    let context = template_context(b"theme", b"slug", "wp_template", None);
+fn a_template_is_handed_to_hooks_whole() {
+    let template = TemplateFields {
+        theme: b"theme",
+        slug: b"slug",
+        kind: "wp_template",
+        area: None,
+        title: b"Title",
+        description: b"About",
+        status: "publish",
+        source: "theme",
+        content: b"<p>x</p>",
+    };
+    let context = template_context(&template);
+    let field = |name: &str| context.get_str(name).cloned();
+    let text = |value: &str| Some(Value::String(value.as_bytes().to_vec()));
+    assert_eq!(field("id"), text("theme//slug"));
+    assert_eq!(field("theme"), text("theme"));
+    assert_eq!(field("slug"), text("slug"));
+    assert_eq!(field("type"), text("wp_template"));
+    assert_eq!(field("title"), text("Title"));
+    assert_eq!(field("description"), text("About"));
+    assert_eq!(field("status"), text("publish"));
+    assert_eq!(field("source"), text("theme"));
+    assert_eq!(field("content"), text("<p>x</p>"));
+    assert!(field("area").is_none());
+    let part = TemplateFields {
+        kind: "wp_template_part",
+        area: Some(b"header"),
+        ..template
+    };
     assert_eq!(
-        context.get_str("id"),
-        Some(&Value::String(b"theme//slug".to_vec()))
-    );
-    assert_eq!(
-        context.get_str("type"),
-        Some(&Value::String(b"wp_template".to_vec()))
-    );
-    assert!(context.get_str("area").is_none());
-    let part = template_context(b"theme", b"slug", "wp_template_part", Some(b"header"));
-    assert_eq!(
-        part.get_str("area"),
-        Some(&Value::String(b"header".to_vec()))
+        template_context(&part).get_str("area"),
+        text("header").as_ref()
     );
 }
 
@@ -689,4 +718,53 @@ fn content_with_no_block_markup_is_a_classic_block_to_the_hooks() {
     // Markup of blocks is not one.
     let blocks = from(b"<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->");
     assert!(!String::from_utf8(blocks.content).unwrap().contains("ext/a"));
+}
+
+#[test]
+fn the_filtered_metadata_decides_whether_a_block_may_repeat() {
+    let mut dispatch = hooked(vec![("core/post-title", "after", "ext/late")]);
+    dispatch.one_only = true;
+    let out = run(
+        dispatch,
+        "<!-- wp:post-title /--><!-- wp:post-title /-->",
+        Callback::Insert,
+    );
+    assert_eq!(out.matches("<!-- wp:ext/late /-->").count(), 1, "{out}");
+}
+
+#[test]
+fn a_metadata_that_is_no_array_is_left_as_it_is() {
+    // PHP's nested assignment writes nothing into a scalar.
+    let dispatch = hooked(vec![("core/post-title", "after", "ext/a")]);
+    let content = r#"<!-- wp:post-title {"metadata":true} /-->"#;
+    let out = run(dispatch, content, Callback::Set);
+    assert_eq!(out, content);
+}
+
+#[test]
+fn a_single_instance_block_is_placed_once_a_run() {
+    // The closure PHP adds is made afresh for each run of the algorithm and
+    // keeps its static list there alone (`reference/plugins/blocks-golden.sh`
+    // has a blog home put the block in each of its posts).
+    let dispatch: Arc<dyn Dispatch> = Arc::new(Hooked {
+        single: vec!["ext/late"],
+        ..hooked(vec![("core/post-title", "after", "ext/late")])
+    });
+    let hook = |content: &str| {
+        let out = apply_block_hooks_to_content(
+            content.as_bytes(),
+            &Value::Null,
+            Callback::Insert,
+            b"theme",
+        );
+        String::from_utf8(out).unwrap_or_default()
+    };
+    let (first, second) = scoped(&dispatch, || {
+        (
+            hook("<!-- wp:post-title /--><!-- wp:post-title /-->"),
+            hook("<!-- wp:post-title /-->"),
+        )
+    });
+    assert_eq!(first.matches("wp:ext/late").count(), 1, "{first}");
+    assert_eq!(second.matches("wp:ext/late").count(), 1, "{second}");
 }

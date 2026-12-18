@@ -11,6 +11,7 @@ use hyscribe_render::blocks::{Block, parse_blocks, serialize_blocks};
 use hyscribe_render::formatting::sanitize_text_field;
 use hyscribe_render::theme::{Theme, under_site};
 
+use super::query::{Kind, Template};
 use crate::response::{RestError, text};
 
 /// `$attrs[ $key ] = $value`, in place when it is set.
@@ -39,26 +40,38 @@ fn inject_theme(blocks: &mut [Block], theme: &[u8]) {
 /// extension hooked a block, or filters `hooked_block_types`; none while
 /// none does, when [`hooked`] gives it.
 pub(crate) fn extension_hooked(
-    content: &[u8],
-    (part, theme, slug): (bool, &[u8], &[u8]),
+    template: &Template,
+    stylesheet: &[u8],
     ignored: Option<&Value>,
 ) -> Option<Vec<u8>> {
-    use hyscribe_render::block_hooks::{Callback, active, apply_block_hooks_to_content};
-    use hyscribe_render::block_hooks::{in_template_part, template_context};
+    use hyscribe_render::block_hooks::template_context;
+    use hyscribe_render::block_hooks::{Callback, TemplateFields, active};
+    use hyscribe_render::block_hooks::{apply_block_hooks_to_content, in_template_part};
     if !active() {
         return None;
     }
-    let kind = if part {
-        "wp_template_part"
-    } else {
-        "wp_template"
-    };
-    let context = template_context(theme, slug, kind, None);
+    let part = template.kind == Kind::Part;
+    let context = template_context(&TemplateFields {
+        theme: &template.theme,
+        slug: &template.slug,
+        kind: if part {
+            "wp_template_part"
+        } else {
+            "wp_template"
+        },
+        area: template.area.as_deref(),
+        title: &template.title,
+        description: &template.description,
+        status: &template.status,
+        source: template.source,
+        content: &template.content,
+    });
     let both = Callback::InsertAndSet;
+    let content = &template.content;
     Some(if part {
-        in_template_part(content, ignored, &context, both, theme)
+        in_template_part(content, ignored, &context, both, stylesheet)
     } else {
-        apply_block_hooks_to_content(content, &context, both, theme)
+        apply_block_hooks_to_content(content, &context, both, stylesheet)
     })
 }
 

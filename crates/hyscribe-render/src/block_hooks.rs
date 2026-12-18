@@ -87,10 +87,12 @@ fn put(attrs: &mut Option<Vec<(Key, Value)>>, name: &str, value: Value) {
 /// `$block['attrs']['metadata']['ignoredHookedBlocks'] = $list`.
 fn set_ignored(block: &mut Block, list: Value) {
     let attrs = block.attrs.get_or_insert_with(Vec::new);
-    let mut metadata = lookup(attrs, "metadata")
-        .and_then(Value::as_array)
-        .unwrap_or_default()
-        .to_vec();
+    // PHP's nested assignment writes nothing into a scalar.
+    let mut metadata = match lookup(attrs, "metadata") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(fields)) => fields.to_vec(),
+        Some(_) => return,
+    };
     match metadata
         .iter_mut()
         .find(|(k, _)| *k == key("ignoredHookedBlocks"))
@@ -144,7 +146,9 @@ fn from_php(value: &Value) -> Option<Block> {
 /// What a block type supports: `block_has_support( $type, 'multiple', true )`.
 fn allows_multiple(name: &str) -> bool {
     let supports = match hooks::block_type(name) {
-        Some(ext) => ext.metadata.get_str("supports").cloned(),
+        Some(ext) => crate::ext_blocks::filtered_metadata(ext.metadata)
+            .get_str("supports")
+            .cloned(),
         None => block_type(name).map(|t| t.supports.clone()),
     };
     match supports.as_ref().and_then(|s| s.get_str("multiple")) {
@@ -168,7 +172,8 @@ struct Run<'a> {
     stylesheet: &'a [u8],
     /// `block_allows_multiple_instances`, as names are met.
     multiple: Vec<(String, bool)>,
-    /// `$single_instance_blocks_present_in_content`.
+    /// `$single_instance_blocks_present_in_content`: a static of the closure
+    /// PHP makes for each run of the algorithm, so it lasts the one run.
     placed: HashSet<String>,
     parsed: Vec<Block>,
     /// The temporary block the content is wrapped in, which nothing is
@@ -218,7 +223,7 @@ impl Run<'_> {
 
     /// The closure `apply_block_hooks_to_content()` adds to
     /// `hooked_block_types` last: a type with `multiple` off is left out
-    /// where the content has it, or an earlier anchor was given it.
+    /// where the content has it, or an earlier anchor of the run was given it.
     fn suppressed(&mut self, name: &str) -> bool {
         let known = self
             .multiple
@@ -297,12 +302,12 @@ impl Run<'_> {
         }
         types.retain(|hooked| self.hooked_block(hooked, position, anchor, false).is_some());
         let before = ignored(anchor).unwrap_or_default();
-        let named = |names: Vec<Vec<u8>>| -> Vec<(Key, Value)> {
-            let items = names.into_iter().map(Value::String);
-            items.map(|item| (Key::Int(0), item)).collect()
-        };
-        let added = types.into_iter().map(String::into_bytes).collect();
-        let unique = unique_merge(&named(before), &named(added));
+        let before: Vec<Value> = before.into_iter().map(Value::String).collect();
+        let added: Vec<Value> = types
+            .into_iter()
+            .map(|name| Value::String(name.into_bytes()))
+            .collect();
+        let unique = unique_merge(before.iter(), added.iter());
         set_ignored(anchor, unique);
         Vec::new()
     }
@@ -563,17 +568,38 @@ pub fn encode_ignored(list: &Value) -> Vec<u8> {
     json_encode(list).unwrap_or_default()
 }
 
-/// The `WP_Block_Template` a hook is handed, by what identifies it.
-pub fn template_context(theme: &[u8], slug: &[u8], kind: &str, area: Option<&[u8]>) -> Value {
+/// What a `WP_Block_Template` a hook is handed holds of a template.
+pub struct TemplateFields<'a> {
+    pub theme: &'a [u8],
+    pub slug: &'a [u8],
+    /// `wp_template` or `wp_template_part`.
+    pub kind: &'a str,
+    pub area: Option<&'a [u8]>,
+    pub title: &'a [u8],
+    pub description: &'a [u8],
+    pub status: &'a str,
+    /// `theme` for a file, `custom` for a post.
+    pub source: &'a str,
+    /// The content as it is before any block is hooked.
+    pub content: &'a [u8],
+}
+
+/// The `WP_Block_Template` a hook is handed.
+pub fn template_context(template: &TemplateFields) -> Value {
     let text = |bytes: &[u8]| Value::String(bytes.to_vec());
-    let id = [theme, b"//", slug].concat();
+    let id = [template.theme, b"//", template.slug].concat();
     let mut fields = vec![
         (key("id"), text(&id)),
-        (key("theme"), text(theme)),
-        (key("slug"), text(slug)),
-        (key("type"), text(kind.as_bytes())),
+        (key("theme"), text(template.theme)),
+        (key("content"), text(template.content)),
+        (key("slug"), text(template.slug)),
+        (key("source"), text(template.source.as_bytes())),
+        (key("type"), text(template.kind.as_bytes())),
+        (key("description"), text(template.description)),
+        (key("title"), text(template.title)),
+        (key("status"), text(template.status.as_bytes())),
     ];
-    if let Some(area) = area {
+    if let Some(area) = template.area {
         fields.push((key("area"), text(area)));
     }
     Value::Array(fields)
@@ -582,10 +608,13 @@ pub fn template_context(theme: &[u8], slug: &[u8], kind: &str, area: Option<&[u8
 /// `array_unique( array_merge( $first, $second ) )`: the values of both in
 /// order, numbered again by `array_merge()`, and each kept at the place it
 /// first has, so that a repeat leaves a gap in the keys.
-fn unique_merge(first: &[(Key, Value)], second: &[(Key, Value)]) -> Value {
+fn unique_merge<'a>(
+    first: impl Iterator<Item = &'a Value>,
+    second: impl Iterator<Item = &'a Value>,
+) -> Value {
     let mut seen: Vec<&Value> = Vec::new();
     let mut unique = Vec::new();
-    for (n, (_, item)) in first.iter().chain(second).enumerate() {
+    for (n, item) in first.chain(second).enumerate() {
         if !seen.contains(&item) {
             seen.push(item);
             unique.push((Key::Int(i64::try_from(n).unwrap_or_default()), item.clone()));
@@ -645,7 +674,10 @@ pub fn for_save(
     // list and the post's meta: the keys of the first of each kept.
     let ignored = root_ignored(root).map(|list| {
         match ignored_meta(existing).as_ref().and_then(Value::as_array) {
-            Some(before) => unique_merge(list.as_array().unwrap_or_default(), before),
+            Some(before) => {
+                let first = list.as_array().unwrap_or_default().iter();
+                unique_merge(first.map(|(_, v)| v), before.iter().map(|(_, v)| v))
+            }
             None => list,
         }
     });

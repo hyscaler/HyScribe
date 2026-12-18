@@ -91,7 +91,7 @@ pub(crate) struct Template {
     pub(crate) has_theme_file: bool,
     pub(crate) is_custom: bool,
     pub(crate) author: u64,
-    post_types: Option<Vec<Value>>,
+    pub(crate) post_types: Option<Vec<Value>>,
     pub(crate) area: Option<Vec<u8>>,
     pub(crate) modified: Option<String>,
     pub(crate) date: Option<String>,
@@ -204,14 +204,7 @@ fn from_file(context: &Context, file: File, kind: Kind) -> Template {
     let slug = file.slug.clone().into_bytes();
     let mut template = Template {
         id: [&theme[..], b"//", &slug].concat(),
-        // Wrapping a part in a template part block, as PHP does, changes
-        // none of the theme's (`tests::theme_parts_need_no_wrapper`).
-        content: extension_hooked(
-            content.unwrap_or_default(),
-            (kind == Kind::Part, &theme, &slug),
-            None,
-        )
-        .unwrap_or_else(|| hooked(content.unwrap_or_default(), false, &theme)),
+        content: content.unwrap_or_default().to_vec(),
         theme,
         title: if is_empty_string(&file.title) {
             slug.clone()
@@ -242,6 +235,10 @@ fn from_file(context: &Context, file: File, kind: Kind) -> Template {
         }
         template.post_types = file.post_types;
     }
+    // Wrapping a part in a template part block, as PHP does, changes none
+    // of the theme's (`tests::theme_parts_need_no_wrapper`).
+    template.content = extension_hooked(&template, &stylesheet(context), None)
+        .unwrap_or_else(|| hooked(&template.content, false, &template.theme));
     template
 }
 
@@ -290,15 +287,7 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
     };
     let mut template = Template {
         id: [&theme.name[..], b"//", &post.name].concat(),
-        content: {
-            let theme = stylesheet(context);
-            let part = kind == Kind::Part;
-            let ignored = meta("_wp_ignored_hooked_blocks");
-            let ignored = hyscribe_render::block_hooks::ignored_meta(ignored.as_deref());
-            let ignored = ignored.filter(|_| part);
-            extension_hooked(&post.content, (part, &theme, &post.name), ignored.as_ref())
-                .unwrap_or_else(|| hooked(&post.content, part, &theme))
-        },
+        content: post.content.clone(),
         theme: theme.name,
         slug: post.name.clone(),
         source: "custom",
@@ -335,6 +324,13 @@ fn from_post(context: &Context, post: &Post) -> Result<Template, RestError> {
             template.area = areas.into_iter().next().map(|area| area.name);
         }
     }
+    let part = kind == Kind::Part;
+    let ignored = meta("_wp_ignored_hooked_blocks");
+    let ignored = hyscribe_render::block_hooks::ignored_meta(ignored.as_deref());
+    let ignored = ignored.filter(|_| part);
+    let theme = stylesheet(context);
+    template.content = extension_hooked(&template, &theme, ignored.as_ref())
+        .unwrap_or_else(|| hooked(&template.content, part, &theme));
     Ok(template)
 }
 

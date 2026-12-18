@@ -659,6 +659,12 @@ async fn served_full(
                     "../../../../../../reference/plugins/hyscribe-test/blocks/hooked/block.json"
                 ),
             ),
+            (
+                "single",
+                include_str!(
+                    "../../../../../../reference/plugins/hyscribe-test/blocks/single/block.json"
+                ),
+            ),
         ];
         for (name, json) in types {
             let at = folder.join("blocks").join(name);

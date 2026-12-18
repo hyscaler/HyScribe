@@ -65,7 +65,7 @@ fn crossing(block: &Block) -> Block {
 /// it: after `block_type_metadata`, and the settings it makes of it after
 /// `block_type_metadata_settings` (the attributes, supports and context of
 /// the type), which a plugin such as WooCommerce changes for its blocks.
-fn filtered_metadata(metadata: Value) -> Value {
+pub(crate) fn filtered_metadata(metadata: Value) -> Value {
     let metadata = if hooks::has_filter("block_type_metadata") {
         hooks::apply_filters_taking_any("block_type_metadata", metadata.clone(), Vec::new)
     } else {

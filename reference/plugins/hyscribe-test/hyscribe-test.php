@@ -2338,8 +2338,9 @@ if ( 'saves' === get_option( 'ext_hooks' ) ) {
 	);
 }
 
-// While `ext_hooks` is `blocks`: two block types registered from block.json
-// (a card that provides context and one hooked into `core/post-title` and
+// While `ext_hooks` is `blocks`: three block types registered from block.json
+// (a card that provides context, one hooked into `core/post-title` and
+// `core/post-content`, and one that allows a single instance, hooked last in
 // `core/post-content`), and the filters of the Block Hooks algorithm and of
 // `render_block_context`. Each block prints what it was handed.
 if ( 'blocks' === get_option( 'ext_hooks' ) ) {
@@ -2376,7 +2377,7 @@ if ( 'blocks' === get_option( 'ext_hooks' ) ) {
 	};
 
 	$hyscribe_test_register = function () use ( $hyscribe_test_card ) {
-		foreach ( array( 'ctx', 'hooked' ) as $folder ) {
+		foreach ( array( 'ctx', 'hooked', 'single' ) as $folder ) {
 			register_block_type( __DIR__ . '/blocks/' . $folder, array( 'render_callback' => $hyscribe_test_card ) );
 		}
 	};

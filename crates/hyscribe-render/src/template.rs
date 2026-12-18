@@ -886,8 +886,7 @@ impl Renderer<'_> {
             return Vec::new();
         }
         self.open_patterns.push(slug.to_vec());
-        let name = Key::String(b"name".to_vec());
-        let registered = Value::Array(vec![(name, Value::String(slug.to_vec()))]);
+        let registered = registered_pattern(theme.pattern_entry(slug), slug, content);
         let content = &apply_block_hooks_to_content(
             content,
             &registered,
@@ -970,6 +969,22 @@ fn is_tag_name(tag: &[u8]) -> bool {
         && tag.iter().all(|b| {
             b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b':' | b'-')
         })
+}
+
+/// A registered pattern as `WP_Block_Patterns_Registry::get_registered()`
+/// hands it to the hooks: its name, then each property the theme's file
+/// gave it, with the `content` the algorithm starts from.
+fn registered_pattern(entry: Option<&Value>, slug: &[u8], content: &[u8]) -> Value {
+    let key = |name: &str| Key::String(name.as_bytes().to_vec());
+    let mut fields = vec![(key("name"), Value::String(slug.to_vec()))];
+    let own = entry.and_then(Value::as_array).unwrap_or_default();
+    fields.extend(
+        own.iter()
+            .filter(|(name, _)| *name != key("name") && *name != key("content"))
+            .cloned(),
+    );
+    fields.push((key("content"), Value::String(content.to_vec())));
+    Value::Array(fields)
 }
 
 #[cfg(test)]

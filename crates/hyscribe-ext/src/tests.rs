@@ -564,7 +564,10 @@ impl Site for TestSite {
             }
             ContextCall::Get(name, args) => {
                 fails(name)?;
-                if args.first().is_some_and(|arg| arg.to_php_string() == b"fail") {
+                if args
+                    .first()
+                    .is_some_and(|arg| arg.to_php_string() == b"fail")
+                {
                     return Err(FAIL.into());
                 }
                 let args = args

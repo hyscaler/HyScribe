@@ -1419,8 +1419,10 @@ async fn a_commit_landing_late_leaves_no_stale_page() {
     assert_eq!(cache.held().0, 0, "purged when its caller left");
     let generation = cache.lock().generation;
     assert!(!cache.store(Key([7; 32]), generation, &entry()));
-    while db.unsettled() {
-        tokio::task::yield_now().await;
+    let mut left = 10_000;
+    while db.unsettled() && left > 0 {
+        left -= 1;
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert!(
         !cache.store(Key([7; 32]), generation, &entry()),

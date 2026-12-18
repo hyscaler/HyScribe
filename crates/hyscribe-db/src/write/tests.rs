@@ -2142,6 +2142,56 @@ async fn left(waiting: impl Future<Output = Result<(), DbError>>) {
     .await;
 }
 
+/// Waits for `site` to settle, ten seconds at most on the runtime's clock.
+async fn settles(site: &crate::cache::Site) {
+    let mut left = 10_000;
+    while site.unsettled() && left > 0 {
+        left -= 1;
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert!(!site.unsettled());
+}
+
+/// The database says whether its site holds a commit that may still land.
+#[tokio::test]
+async fn the_database_tells_of_an_unsettled_commit() {
+    let config = Database {
+        prefix: Prefix::new("unsettled_").unwrap(),
+        ..fixture_config()
+    };
+    let db = Db::connect(&config).await.unwrap();
+    assert!(!db.unsettled());
+    db.site.hold();
+    assert!(db.unsettled());
+    db.site.settle();
+    assert!(!db.unsettled());
+}
+
+/// An action that wrote nothing tells the site nothing; one that wrote does.
+#[tokio::test]
+async fn an_action_that_wrote_nothing_tells_nothing() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let writer = writer().await;
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&heard);
+    writer
+        .site
+        .listen(Box::new(move |changes: &crate::cache::Changes| {
+            hearing.lock().unwrap().push(changes.clone());
+        }));
+    writer.begin().await.unwrap().commit().await.unwrap();
+    let mut write = writer.begin().await.unwrap();
+    write
+        .add_option("hyscribe_told", b"1", "off")
+        .await
+        .unwrap();
+    write.delete_option("hyscribe_told").await.unwrap();
+    write.commit().await.unwrap();
+    let heard = heard.lock().unwrap();
+    assert!(!heard.is_empty());
+    assert!(!heard.contains(&crate::cache::Changes::default()));
+}
+
 /// A commit whose caller left, as at the time limit, that lands long after:
 /// announced when the caller leaves and again when it lands, and no answer
 /// is kept in between, nor one read before it landed.
@@ -2157,9 +2207,7 @@ async fn a_commit_landing_late_leaves_no_stale_answer() {
     let early = site.before(posts);
     assert!(!kept(&site, 1, site.before(posts)));
     land.send(Ok(())).unwrap();
-    while site.unsettled() {
-        tokio::task::yield_now().await;
-    }
+    settles(&site).await;
     assert_eq!(*told.lock().unwrap(), 2);
     assert!(!kept(&site, 2, early), "read before it landed");
     assert!(kept(&site, 3, site.before(posts)));
@@ -2182,9 +2230,7 @@ async fn a_server_s_answer_settles_a_commit() {
     let commit = async move { landing.await.unwrap() };
     left(carried(commit, Arc::clone(&site), posts_changed())).await;
     land.send(refused().await.map(drop)).unwrap();
-    while site.unsettled() {
-        tokio::task::yield_now().await;
-    }
+    settles(&site).await;
     assert_eq!(*told.lock().unwrap(), 3);
 }
 

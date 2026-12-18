@@ -1155,6 +1155,7 @@ version = "0.2.7"
 dependencies = [
  "axum",
  "crc32fast",
+ "futures-util",
  "httpdate",
  "hyper",
  "hyper-util",

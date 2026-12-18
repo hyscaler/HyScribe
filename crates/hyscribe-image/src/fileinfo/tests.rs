@@ -163,7 +163,7 @@ fn reads_images_that_have_a_size() {
 
 /// How many golden files are answered, of how many: every family the
 /// reader knows, so a rule that stops answering shows here.
-const ANSWERED: (usize, usize) = (1508, 2499);
+const ANSWERED: (usize, usize) = (1513, 2504);
 
 /// Text is read up to the limit libmagic reads, and no further.
 #[test]
@@ -217,4 +217,13 @@ fn reads_what_wordpress_uploads() {
         let found = finfo_candidates(&corpus(name)).unwrap_or_default();
         assert!(found.contains(&mime), "{name}: {found:?}");
     }
+}
+
+#[test]
+fn an_ftyp_box_smaller_than_its_header_with_no_brand_is_data() {
+    assert!(unnamed_box(b"\0\0\0\x04ftyp\0\0\0\0"));
+    // A box of a header's size, a brand, or a file cut short, is not.
+    assert!(!unnamed_box(b"\0\0\0\x08ftyp\0\0\0\0"));
+    assert!(!unnamed_box(b"\0\0\0\x04ftypavif"));
+    assert!(!unnamed_box(b"\0\0\0"));
 }

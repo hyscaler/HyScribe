@@ -58,6 +58,8 @@ printf '<?php echo "ran";\n' > "$TMP/files/evil.php"
 printf '<html><body><script>alert(1)</script></body></html>\n' > "$TMP/files/page.html"
 printf 'Plain notes.\n' > "$TMP/files/notes.txt"
 printf 'Not a picture at all.\n' > "$TMP/files/fake.jpg"
+printf '\0\0\0\004ftyp\0\0\0\0' > "$TMP/files/ftyp-size4.jpg"
+printf '\0\0\0\014ftypavif\0\0\0\004free' > "$TMP/files/avif-short-box.jpg"
 : > "$TMP/files/empty.jpg"
 head -c 2101248 /dev/zero > "$TMP/files/over.jpg"
 # The multipart body of a crafted case, as the Rust test makes it: its

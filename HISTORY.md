@@ -8,9 +8,24 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The page list, the pages widget, the categories list and classic menus nest to 64 levels, no real site goes deeper, and list what lies deeper flat after the rest (or leave it out where a menu has a depth limit), so a chain stored thousands of levels deep cannot overflow the stack; every tree under that depth prints as PHP prints it
 - Hiding empty terms of a deep tree takes time linear in the terms, not cubic
 
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
+## 2026-12-18: Uploads of ISO boxes smaller than their headers answer as PHP does
+
+- An upload whose first `ftyp` box is smaller than its own header is not an image, and one whose later box is, is kept as the AVIF it names; both were refused as not ported before, where PHP answers them
+- The upload cases and the file type samples of PHP's fileinfo hold these bytes, recorded from PHP, and the image reader's tests and fuzz seeds hold them too
+
 ## 2026-12-18: Erasing personal data needs deleting users
 
 - The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
+## 2026-12-17: image sizes from extensions and themes
+
+- A theme's `add_image_size()` and `set_post_thumbnail_size()` and a plugin's `add_image_size()` (SDK 0.8, the `image-sizes` interface and the manifest's `[capabilities] image_sizes`) register sizes that uploads, the REST media routes, the media screen and the named size lookups use, in PHP's order; at most 32 added sizes of at most 4096 pixels a side; `intermediate_image_sizes_advanced` reaches extensions; matched against PHP in `reference/image-sizes/golden.sh`
 
 ## 2026-12-17: A failed cron job is tried again in the next run
 
@@ -32,6 +47,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
 - The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
 - A stylesheet that needs a style no extension registered is left out, as PHP leaves it
+- A reply from the comments list refuses a type of note, reaction or anything but lowercase letters, digits, `_` and `-`, drops a parent that belongs to another post, and compares the unfiltered-HTML nonce in constant time, as PHP does
 
 ## 2026-12-17: Page views at once with an extension active no longer hang
 

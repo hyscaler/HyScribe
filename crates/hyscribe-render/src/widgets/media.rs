@@ -28,8 +28,8 @@ use crate::shortcodes::{given, set_att, set_key, wp_parse_id_list};
 use crate::site::Site;
 use crate::template::Renderer;
 
-/// `get_intermediate_image_sizes()`: core's sizes, and the two it adds with
-/// `add_image_size()`.
+/// `get_intermediate_image_sizes()` without the sizes a theme or an
+/// extension adds: core's, and the two it adds with `add_image_size()`.
 pub(super) const IMAGE_SIZES: [&str; 6] = [
     "thumbnail",
     "medium",
@@ -76,10 +76,12 @@ impl Renderer<'_> {
             };
             let size = field("size", Value::String(b"medium".to_vec()));
             // `in_array( $size, ..., true )`: `custom` is not listed.
+            let added = site.added_image_sizes();
             let named = match &size {
                 Value::String(name) => IMAGE_SIZES
                     .into_iter()
                     .chain(["full"])
+                    .chain(added.iter().map(|added| added.name.as_str()))
                     .find(|known| known.as_bytes() == name.as_slice()),
                 _ => None,
             };

@@ -7,10 +7,38 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A REST update can set a comment's parent to itself or to one of its replies, as PHP allows. A later comment posted under such a loop made the walk up the thread, which finds the comment's page, read the database until the request's time limit. The walk now stops at the first comment it sees twice and takes the last one before it as the top of the thread.
 - The note thread check already stopped at a repeat. A test inserts two comments that are each other's parent and shows the walk answers at once.
 
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
+## 2026-12-18: Uploads of ISO boxes smaller than their headers answer as PHP does
+
+- An upload whose first `ftyp` box is smaller than its own header is not an image, and one whose later box is, is kept as the AVIF it names; both were refused as not ported before, where PHP answers them
+- The upload cases and the file type samples of PHP's fileinfo hold these bytes, recorded from PHP, and the image reader's tests and fuzz seeds hold them too
+
+## 2026-12-18: Extensions' option writes are sanitized
+
+- An extension's `update_option` and `add_option` run `sanitize_option()` on the value, as PHP's functions do, so a core option an extension may write (a site address, a posts-per-page count) is stored as PHP would store it; the settings error is dropped, as PHP drops it where no Settings screen collects it, and an extension's own options are stored as given
+- A value PHP cannot sanitize (an array for a text setting) is an error to the extension, and nothing is stored
+
+## 2026-12-18: Erasing personal data needs deleting users
+
+- The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
+## 2026-12-17: image sizes from extensions and themes
+
+- A theme's `add_image_size()` and `set_post_thumbnail_size()` and a plugin's `add_image_size()` (SDK 0.8, the `image-sizes` interface and the manifest's `[capabilities] image_sizes`) register sizes that uploads, the REST media routes, the media screen and the named size lookups use, in PHP's order; at most 32 added sizes of at most 4096 pixels a side; `intermediate_image_sizes_advanced` reaches extensions; matched against PHP in `reference/image-sizes/golden.sh`
+
 ## 2026-12-17: A failed cron job is tried again in the next run
 
 - The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so
 - A test schedules a job that always fails and runs the task for many periods: the hook is tried in more than one run
+
+## 2026-12-17: The secret of a sandboxed embed is drawn from the secure random source
+
+- The ten character secret that ties an untrusted provider's sandboxed embed to its page was made from a hash seeded once per call; it is now ten letters and digits each drawn from the system's secure random source with no bias, as WordPress's password generator draws it. If the source fails, the embed is dropped. Tests cover the alphabet, the length, that two secrets differ, the drop on a failing source, and the rejection of biased bytes
 
 ## 2026-12-17: Only who may switch themes switches them
 
@@ -23,6 +51,7 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - A stylesheet an extension enqueues brings the styles it needs first, in WordPress's order
 - The `post_class` filter reaches extensions wherever `get_post_class()` runs, and is escaped where a list prints it
 - A stylesheet that needs a style no extension registered is left out, as PHP leaves it
+- A reply from the comments list refuses a type of note, reaction or anything but lowercase letters, digits, `_` and `-`, drops a parent that belongs to another post, and compares the unfiltered-HTML nonce in constant time, as PHP does
 
 ## 2026-12-17: Page views at once with an extension active no longer hang
 
@@ -97,6 +126,20 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 
 - `wp_site_health_scheduled_check` is now one of the core jobs HyScribe runs: it runs the Status tab's own checks and stores the good, recommended and critical counts in the `health-check-site-status-result` transient, the same form the tab's save writes, so the Dashboard widget answers before anyone opens Site Health
 - The job is answered by the binary itself (the HTTP crate's host, wired through a new `SiteHealth` seam in the cron module); without a host, as under the testkit, the event stays in the `cron` option for PHP WordPress
+
+## 2026-12-17: The REST API edits an image
+
+- `POST /wp/v2/media/<id>/edit`, the block editor's image tools, is answered: the image is read from the uploads (the folder or the bucket, ADR 0029), turned upright by its EXIF orientation, given the modifiers (flip, turn, crop; or the older `x`, `y`, `width`, `height`, `rotation` and `flip` fields, `modifiers` first) and written as `-edited` under the unique-name code, as a new attachment that keeps the original's title, caption, description and alt text unless the request gives its own, with its sizes, a `parent_image` and the `_wp_attachment_edit_root_id` of the chain; the answer is `201` with `Location`
+- `hyscribe-image` gains `trim` (the rectangle `cropImage()` takes with no destination size) and `modifiers::resolve`, which walks the modifiers as `edit_media_item()` does: each crop's percentages of the size the edits before it left, PHP's rounding, a crop of the whole image skipped, the crops PHP refuses refused
+- The golden `media-edit.jsonl` records 103 requests from PHP by `reference/media-edit/golden.php`, all matched
+
+## 2026-12-17: An image turns by any angle
+
+- The editor's turn is `RotateImage()` as the Imagick editor calls it: a multiple of a quarter turn (to within Imagick's epsilon of 1e-12 on its shears) turns the pixels in place, any other angle puts the image on the canvas Imagick makes of it, its corners turned about the centre and spanned from the pixel below the least to the pixel at the most, transparent black around, an alpha channel added (a JPEG is written without it, so its corners are black as PHP's are). The canvas matches PHP's in all 1872 recorded sizes; the pixels are bilinear, close to Imagick's elliptical filter and not equal, within the bounds ADR 0015 sets (PSNR 37 dB and SSIM 0.98 or more over the 13 recorded images)
+- The canvas is checked against the image limits (sides, area, memory with the old image still held) before anything is allocated, and no angle can panic: no finite angle (`1e999`) answers PHP's `rest_image_rotation_failed`, as does a canvas over a limit
+- An edit's work is bounded before any is run: at most 32 modifiers (over that, `rest_invalid_param` with `rest_too_many_items`, as a `maxItems` answers, without reading the file) and the pixels its operations make in all within 16 passes over an image at the area limit, so one request cannot hold a worker of the image pool, which the uploads share, as PHP's `max_execution_time` would stop it
+- An edit reads the EXIF orientation alone, as `maybe_exif_rotate()` does, so a field the metadata reader does not port (the `XPComment` tag Windows writes) no longer stops it with 501
+- A crop that starts before the first pixel or runs past the last is cut to what lies inside, as the PHP oracle answers (640 by 480, `left: -10` and `width: 50` give 256 wide, `left: 90` and `width: 20` give 64); one that ends before the first pixel leaves a single transparent white pixel, and a start at or past the last pixel fails with `rest_image_crop_failed`
 
 ## 2026-12-17: v0.2.7
 

@@ -27,11 +27,12 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 21] = [
+const LISTS: [(&str, List); 22] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
     ("capabilities.hash_schemes", |g| &mut g.hash_schemes),
+    ("capabilities.image_sizes", |g| &mut g.image_sizes),
     ("hooks.sensitive", |g| &mut g.sensitive),
     ("meta.keys", |g| &mut g.meta),
     ("meta.read", |g| &mut g.read_meta),
@@ -182,6 +183,7 @@ fn every_field(grants: Grants, tables: Tables) {
         logins: _,
         user_meta: _,
         hash_schemes: _,
+        image_sizes: _,
         database: _,
         read_options: _,
         cookies: _,

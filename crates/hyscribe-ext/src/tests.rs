@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use hyscribe_phpser::{Key, Value, lookup};
 
+use hyscribe_model::image_sizes::AddedSize;
+
 use super::*;
 use crate::clock::{Clock, Times};
 use crate::faults::{Counted, Kind, Record};
@@ -1632,6 +1634,7 @@ fn three_faults_in_ten_minutes_disable() -> Result<(), Fault> {
     assert_eq!(request.activate(0), Err(Fault::Disabled));
     assert!(request.routes().is_empty() && request.shortcode_tags().is_empty());
     assert!(request.rules().is_empty() && request.query_vars().is_empty());
+    assert!(request.image_sizes().is_empty());
     let folder = loaded.folders.first().ok_or(Fault::Disabled)?.path();
     let again = Package {
         kind: manifest::Kind::Plugin,
@@ -1680,8 +1683,26 @@ fn answers_front_end_requests() -> Result<(), Fault> {
         "ext_ctx",
     ];
     assert_eq!(extension.query_vars(), added);
+    let size = |name: &str, width, height, crop| AddedSize {
+        name: name.into(),
+        width,
+        height,
+        crop,
+    };
+    let list = |at: &[&str]| {
+        let at = at.iter().enumerate();
+        let at = at.map(|(n, to)| (Key::Int(n as i64), Value::String(to.as_bytes().to_vec())));
+        Value::Array(at.collect())
+    };
+    let sizes = [
+        size("ext_wide", 600, 0, Value::Bool(false)),
+        size("ext_crop", 200, 200, Value::Bool(true)),
+        size("ext_corner", 100, 100, list(&["left", "top"])),
+    ];
+    assert_eq!(extension.image_sizes(), sizes);
     let site = TestSite::new();
     let request = loaded.request(&site);
+    assert_eq!(request.image_sizes(), sizes);
     assert_eq!(request.rules(), extension.rules());
     assert_eq!(request.query_vars(), added);
     // The post types are the extension's, for the random content requests
@@ -1695,6 +1716,7 @@ fn answers_front_end_requests() -> Result<(), Fault> {
     let denied = |hooks: &str| format!("Err(SdkError::Denied(\"answered on {hooks} only\"))");
     let init = r#"Err(SdkError::Denied("registered in init only"))"#;
     let off = [
+        init,
         init,
         init,
         &denied("parse_request or template_redirect or wp_ajax_*"),

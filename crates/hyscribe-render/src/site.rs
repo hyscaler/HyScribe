@@ -288,6 +288,12 @@ pub trait Site {
     /// primary mode only: what a classic head's `wp_custom_css_cb` writes.
     fn custom_css_post_lookup(&self, _stylesheet: &str) {}
 
+    /// The sizes the active theme and the extensions add with
+    /// `add_image_size()`, in the order added; none by default.
+    fn added_image_sizes(&self) -> Vec<hyscribe_model::image_sizes::AddedSize> {
+        Vec::new()
+    }
+
     /// `wp_print_head_scripts()`, or `wp_print_footer_scripts()` in the
     /// `footer`, of the scripts the extensions enqueued, after the core
     /// scripts the page `printed` itself; none by default.

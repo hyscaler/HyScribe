@@ -1894,3 +1894,20 @@ fn an_unheld_answer_is_an_error() {
     host.state(|state| state.fails.insert("dates"));
     assert_eq!(dates::wp_date("Y", None), Err(failed("dates")));
 }
+
+/// A plugin's image sizes: added in `init` only.
+#[test]
+fn image_sizes_are_added_in_init() {
+    use crate::image_sizes;
+    let host = host();
+    let denied = Err(SdkError::Denied("registered in init only".into()));
+    assert_eq!(image_sizes::add("wide", 1, 2, &Value::Bool(true)), denied);
+    host.state(|state| state.registering = true);
+    assert_eq!(image_sizes::add("wide", 1, 2, &Value::Bool(true)), Ok(()));
+    host.state(|state| {
+        assert_eq!(
+            state.image_sizes,
+            [("wide".into(), 1, 2, Value::Bool(true))]
+        );
+    });
+}

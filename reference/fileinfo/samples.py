@@ -843,3 +843,8 @@ for name in ('sample.doc', 'sample.xls'):
         put('cfb-cut-real-%s-%05d.bin' % (name.split('.')[1], n), real[:n])
     put('cfb-real-%s-padded.bin' % name.split('.')[1], real + b'\0' * 700)
     put('cfb-real-%s-doubled.bin' % name.split('.')[1], real + real)
+
+# An ISO base media box smaller than its own header, first and later.
+for size in (0, 1, 4, 7):
+    put('box-first-%d.bin' % size, struct.pack('>I', size) + b'ftyp\0\0\0\0')
+put('box-later-4.bin', b'\0\0\0\x0cftypavif\0\0\0\x04free')

@@ -807,9 +807,7 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 let value = sanitized(write, &name, value).await?;
-                update_option(write, &name, &value, autoload(on))
-                    .await
-                    .map_err(hyscribe_write::Error::from)
+                update_option(write, &name, &value, autoload(on)).await
             })
         }))
     }
@@ -819,9 +817,7 @@ impl hyscribe_ext::Site for Live {
         self.ask(Box::new(move |write| {
             Box::pin(async move {
                 let value = sanitized(write, &name, value).await?;
-                add_option(write, &name, &value, autoload(on))
-                    .await
-                    .map_err(hyscribe_write::Error::from)
+                add_option(write, &name, &value, autoload(on)).await
             })
         }))
     }

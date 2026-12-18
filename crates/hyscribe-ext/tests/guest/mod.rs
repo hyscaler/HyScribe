@@ -328,7 +328,7 @@ pub fn grants() -> Grants {
         filesystem: names("uploads/ext"),
         transients: names("ext_cache ext_tmp_*"),
         site_transients: names("ext_site*"),
-        roles: names("ext_manager ext_fail"),
+        roles: names("ext_base ext_manager ext_fail"),
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
@@ -338,7 +338,7 @@ pub fn grants() -> Grants {
         read_options: names("users_can_register"),
         profiles: true,
         logins: true,
-        user_meta: names("ext_title ext_note_*"),
+        user_meta: names("ext_title ext_note_* _ext_note"),
         hash_schemes: names("ext_scheme"),
         database: hyscribe_ext::Tables {
             own: names("ext_log"),

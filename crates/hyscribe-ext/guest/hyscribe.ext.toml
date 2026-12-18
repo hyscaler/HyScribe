@@ -77,7 +77,7 @@ names = ["ext_cache", "ext_tmp_*"]
 site = ["ext_site*"]
 
 [roles]
-names = ["ext_manager", "ext_fail"]
+names = ["ext_base", "ext_manager", "ext_fail"]
 capabilities = ["ext_cap", "ext_edit", "ext_manage", "ext_probe", "ext_bad", "read", "view_site_health_checks"]
 
 [http]
@@ -90,7 +90,7 @@ cookies = ["ext_pref", "ext_c_*"]
 [users]
 profiles = true
 logins = true
-meta = ["ext_title", "ext_note_*"]
+meta = ["ext_title", "ext_note_*", "_ext_note"]
 
 [database]
 own = ["ext_log"]

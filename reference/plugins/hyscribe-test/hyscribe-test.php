@@ -144,12 +144,14 @@ register_activation_hook(
 			add_user_meta( 1, '_ext_bio', 'Three', true );
 			delete_user_meta( 1, '_ext_bio', 'One' );
 		}
-		// Its role made from the author's, given its own capabilities and
-		// those core lets it, then brought in line with the administrator's,
-		// as Yoast SEO does when its role exists (SDK 0.8).
+		// Its role made from a base role of its own, given its own
+		// capabilities and those core lets it, then brought in line with the
+		// administrator's (SDK 0.8). A core role's capabilities are not ones
+		// a manifest names.
 		if ( 'roles' === get_option( 'ext_hooks' ) ) {
-			add_role( 'ext_manager', 'Ext Manager', get_role( 'author' )->capabilities );
-			add_role( 'ext_manager', 'Again', get_role( 'author' )->capabilities );
+			add_role( 'ext_base', 'Ext Base', array( 'read' => true, 'ext_cap' => true ) );
+			add_role( 'ext_manager', 'Ext Manager', get_role( 'ext_base' )->capabilities );
+			add_role( 'ext_manager', 'Again', get_role( 'ext_base' )->capabilities );
 			get_role( 'administrator' )->add_cap( 'ext_cap' );
 			$role = get_role( 'ext_manager' );
 			$role->add_cap( 'ext_cap', false );

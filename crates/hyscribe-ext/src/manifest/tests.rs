@@ -443,6 +443,10 @@ fn cookies_and_option_reads_need_sdk_0_8() {
         ("[request]\ncookies = ['a_cookie']\n", "[request] cookies"),
         ("[options]\nread = ['blogname']\n", "[options] read"),
         (
+            "[database]\nindexes = ['posts.a(ID)']\n",
+            "[database] indexes",
+        ),
+        (
             "[capabilities]\nimage_sizes = ['shop_thumb']\n",
             "[capabilities] image_sizes",
         ),

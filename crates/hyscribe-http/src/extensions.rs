@@ -14,13 +14,13 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hyscribe_config::{Constants, Secret};
-use hyscribe_db::{Accounts, Db, DbError, Write, Writer};
+use hyscribe_db::{Accounts, Db, DbError, Open, Write, Writer};
 use hyscribe_ext::sql::{
-    Answer as Rows, Bounds, CheckedStatement, Kind, Shown as Readers, Unanswered,
+    Answer as Rows, Bounds, CheckedStatement, CoreIndex, Kind, Shown as Readers, Unanswered,
 };
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType,
-    Post, Removal, Report, Request, Superglobals, Unmade,
+    Asset, AssetKind, Begun, Caps, DateCall, Found, Incoming, Message, ObjectKind, Outgoing,
+    OwnType, Post, Removal, Report, Request, Superglobals, Unmade,
 };
 use hyscribe_fetch::{Args, Client};
 use hyscribe_mail::{Mail, Mailer};
@@ -33,8 +33,8 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, get_user_option, set_site_transient, set_transient, update_metadata,
-    update_option, update_user_option,
+    get_transient, get_user_option, sanitize_option, set_site_transient, set_transient,
+    update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
@@ -85,6 +85,72 @@ enum Through {
     Own(Option<Arc<Writer>>, Db, Option<Arc<Accounts>>, Handle),
     /// In the action's transaction, which runs the jobs sent while it waits.
     Action(mpsc::Sender<Sent>),
+}
+
+/// How long an extension's transaction in a page view stays open: what its
+/// calls may take in a request at most (`[limits] request_ms`).
+const TRANSACTION: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a database call answers once its transaction was rolled back at its
+/// time, and before the extension ended it.
+const EXPIRED: &str = "the transaction ran out of time and was rolled back";
+
+/// What an extension's statement answers, with accounts on, while another
+/// extension's transaction holds the connection it would run on.
+const ELSEWHERE: &str =
+    "another extension's transaction is open, outside this extension's database account";
+
+/// The transaction an extension holds open in a page view.
+#[derive(Default)]
+enum Opened {
+    #[default]
+    Closed,
+    /// With the extensions in it: its own, then those of its savepoints.
+    Open(Box<Open>, Handle, Vec<String>),
+    /// Rolled back at its time, or a call is running in it.
+    Lost,
+}
+
+impl Opened {
+    fn closed(&self) -> bool {
+        matches!(self, Opened::Closed)
+    }
+
+    /// Whether `slug`'s statements may run in it: one rolled back at its
+    /// time answers that when they are sent.
+    fn holds(&self, slug: &str) -> bool {
+        match self {
+            Opened::Open(_, _, slugs) => slugs.iter().any(|held| held == slug),
+            _ => true,
+        }
+    }
+
+    /// The savepoints' extensions, while it is open.
+    fn slugs(&mut self) -> Option<&mut Vec<String>> {
+        match self {
+            Opened::Open(_, _, slugs) => Some(slugs),
+            _ => None,
+        }
+    }
+
+    /// What it holds, for a call to run in it: lost unless put back.
+    fn take(&mut self) -> Opened {
+        match self {
+            Opened::Closed => Opened::Closed,
+            _ => std::mem::replace(self, Opened::Lost),
+        }
+    }
+}
+
+/// Rolls back what `opened` holds at its time, also while its extension
+/// does something else than ask the database.
+async fn expire(opened: Arc<std::sync::Mutex<Opened>>, until: tokio::time::Instant) {
+    tokio::time::sleep_until(until).await;
+    let mut opened = lock(&opened);
+    // One opened since has a time of its own.
+    if matches!(&*opened, Opened::Open(open, ..) if open.until() <= until) {
+        *opened = Opened::Lost;
+    }
 }
 
 /// What the extensions' thread sends an action: a job, or that it is done.
@@ -429,7 +495,7 @@ fn secret_key(stored: Option<Value>, generate: &Draw) -> Result<(Vec<u8>, bool),
 /// active theme's calls answer from, the admin page's settings fields,
 /// who asks, how they mail, who an action's posts are written as, the
 /// request's superglobals and the configured `SECRET_KEY` where
-/// `wp_salt()` takes it.
+/// `wp_salt()` takes it, and the transaction an extension holds open.
 struct Live(
     Through,
     Option<Outbound>,
@@ -440,6 +506,7 @@ struct Live(
     Option<Posting>,
     Arc<Held>,
     Option<Secret>,
+    Arc<std::sync::Mutex<Opened>>,
 );
 
 /// Sets the fields `$postarr` gives on `args`, unslashed, as `wp_insert_post()`
@@ -506,6 +573,18 @@ fn own_type(own: &OwnType) -> Result<PostType, String> {
 
 fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
+}
+
+/// `sanitize_option()`'s value, which `update_option()` and `add_option()`
+/// store; the settings error it adds is dropped, as a request with no
+/// Settings screen does.
+async fn sanitized(
+    write: &mut Write<'_>,
+    name: &str,
+    value: Value,
+) -> Result<Value, hyscribe_write::Error> {
+    let name = name.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
+    Ok(sanitize_option(write, name, value).await?.value)
 }
 
 fn autoload(on: Option<bool>) -> Option<Autoload> {
@@ -652,6 +731,17 @@ impl Live {
             Through::Own(None, ..) => Err(READ_ONLY.into()),
             Through::Own(Some(writer), _, _, handle) => tokio::task::block_in_place(|| {
                 handle.block_on(async {
+                    let held = lock(&self.9).take();
+                    match held {
+                        Opened::Closed => {}
+                        Opened::Lost => return Err(EXPIRED.into()),
+                        Opened::Open(open, handle, slugs) => {
+                            let ran = open.run(async |write| job(write).await).await;
+                            let open = ran.ok_or(EXPIRED.to_string())?;
+                            *lock(&self.9) = Opened::Open(Box::new(open), handle, slugs);
+                            return answered.await.unwrap_or(Err(GONE.into()));
+                        }
+                    }
                     let mut write = writer.begin().await.map_err(failed)?;
                     job(&mut write).await;
                     answered.await.unwrap_or(Err(GONE.into()))?;
@@ -664,6 +754,12 @@ impl Live {
                 answer.unwrap_or(Err(GONE.into()))
             }
         }
+    }
+
+    /// Forgets the innermost savepoint's extension, a page view's
+    /// transaction being open.
+    fn left_savepoint(&self) {
+        lock(&self.9).slugs().and_then(Vec::pop);
     }
 
     /// The read session of a page view, unless a write is firing an action
@@ -793,14 +889,20 @@ impl hyscribe_ext::Site for Live {
     fn update_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
-            Box::pin(async move { update_option(write, &name, &value, autoload(on)).await })
+            Box::pin(async move {
+                let value = sanitized(write, &name, value).await?;
+                update_option(write, &name, &value, autoload(on)).await
+            })
         }))
     }
 
     fn add_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
-            Box::pin(async move { add_option(write, &name, &value, autoload(on)).await })
+            Box::pin(async move {
+                let value = sanitized(write, &name, value).await?;
+                add_option(write, &name, &value, autoload(on)).await
+            })
         }))
     }
 
@@ -1440,12 +1542,19 @@ impl hyscribe_ext::Site for Live {
             // A row scoped table's rows are the checker's alone to hold.
             let accounts = accounts.as_ref().filter(|_| !statement.scoped());
             let own = accounts.map(|accounts| accounts.db(slug));
+            let (closed, holds) = {
+                let opened = lock(&self.9);
+                (opened.closed(), opened.holds(slug))
+            };
             let on = match (own, statement.kind()) {
                 (Some(None), _) => return Err(Unanswered::Failed(NO_ACCOUNT.into())),
+                (Some(_), _) if !holds => return Err(Unanswered::Failed(ELSEWHERE.into())),
+                _ if !closed => None,
                 // DDL, which the main account runs.
                 (Some(Some(_)), Kind::Truncate) => None,
                 (Some(Some(own)), _) => Some(own),
-                (None, Kind::Select) => Some(reader.clone()),
+                // The read session is read only, and locks nothing.
+                (None, Kind::Select) if !statement.locking() => Some(reader.clone()),
                 (None, _) => None,
             };
             if let Some(db) = on {
@@ -1458,6 +1567,84 @@ impl hyscribe_ext::Site for Live {
             Box::pin(async move { Ok::<_, DbError>(write.extension(&statement, bounds).await) })
         }));
         ran.map_err(Unanswered::Failed).and_then(|answer| answer)
+    }
+
+    /// A transaction on a connection of the writer's in a page view, none
+    /// being open; else a savepoint in the one that is, the action's or
+    /// another extension's.
+    fn begin(&self, slug: &str) -> Result<Begun, String> {
+        let closed = lock(&self.9).closed();
+        match &self.0 {
+            Through::Own(writer, _, accounts, handle)
+                if closed && !hyscribe_write::actions::firing() =>
+            {
+                let accounts = accounts.as_ref();
+                if accounts.is_some_and(|accounts| accounts.db(slug).is_none()) {
+                    return Err(NO_ACCOUNT.into());
+                }
+                let writer = writer.clone().ok_or(READ_ONLY)?;
+                let open = Open::begin(writer, TRANSACTION);
+                let open = tokio::task::block_in_place(|| handle.block_on(open));
+                let begun = open.map(|open| {
+                    let until = open.until();
+                    let slugs = vec![slug.to_string()];
+                    *lock(&self.9) = Opened::Open(Box::new(open), handle.clone(), slugs);
+                    handle.spawn(expire(self.9.clone(), until));
+                    Begun::Transaction
+                });
+                begun.map_err(failed)
+            }
+            _ => {
+                let savepoint: Work<_, _> =
+                    Box::new(|write| Box::pin(async move { write.savepoint().await }));
+                self.ask(savepoint)?;
+                if let Some(slugs) = lock(&self.9).slugs() {
+                    slugs.push(slug.to_string());
+                }
+                Ok(Begun::Savepoint)
+            }
+        }
+    }
+
+    fn commit(&self, begun: Begun) -> Result<(), String> {
+        if begun == Begun::Savepoint {
+            let released = self.ask(Box::new(|write| {
+                Box::pin(async move { write.release().await })
+            }));
+            self.left_savepoint();
+            return released;
+        }
+        let held = std::mem::take(&mut *lock(&self.9));
+        match held {
+            Opened::Open(open, handle, _) => {
+                let committed = open.commit();
+                tokio::task::block_in_place(|| handle.block_on(committed)).map_err(failed)
+            }
+            _ => Err(EXPIRED.into()),
+        }
+    }
+
+    /// A savepoint that is not rolled back fails its action, which keeps
+    /// nothing then.
+    fn rollback(&self, begun: Begun) {
+        if begun == Begun::Savepoint {
+            let undone: Work<_, _> =
+                Box::new(|write| Box::pin(async move { write.rollback_to().await }));
+            let _ = self.ask(undone);
+            self.left_savepoint();
+            return;
+        }
+        let held = std::mem::take(&mut *lock(&self.9));
+        if let Opened::Open(open, handle, _) = held {
+            tokio::task::block_in_place(|| handle.block_on(open.rollback()));
+        }
+    }
+
+    fn core_index(&self, index: &CoreIndex, add: bool) -> Result<bool, String> {
+        let index = index.clone();
+        self.ask(Box::new(move |write| {
+            Box::pin(async move { write.writer().core_index(&index, add).await })
+        }))
     }
 
     /// On the read session in a page view; in an action on the writer, as
@@ -1596,6 +1783,7 @@ pub(crate) fn request(site: &Site, admin: bool) -> Option<Running> {
             None,
             superglobals.clone(),
             site.secret_key(),
+            Arc::default(),
         );
         let stored = site.options.get("active_plugins").map(Vec::as_slice);
         let listed = hyscribe_admin::plugins::option_array(stored).unwrap_or_default();
@@ -1745,11 +1933,13 @@ async fn upgrading(
 /// `hyscribe plugin delete`'s `uninstall` (SDK 0.7, ADR 0025): the inactive
 /// extension's export run alone in an action of its own, as PHP runs
 /// `uninstall.php` before deleting a plugin's files, its writes committed;
-/// nothing for an extension of an earlier SDK.
+/// nothing for an extension of an earlier SDK. `active` is the plugin files
+/// `active_plugins` names, whose declared indexes stay.
 pub async fn uninstall(
     writer: &hyscribe_db::Writer,
     runtime: &hyscribe_ext::Runtime,
     installed: &hyscribe_ext::installed::Installed,
+    active: &[String],
     constants: Constants,
 ) -> Result<(), String> {
     let mut write = writer.begin().await.map_err(failed)?;
@@ -1766,7 +1956,7 @@ pub async fn uninstall(
     };
     let made = Acted::new(
         &mut write,
-        |live| runtime.uninstalling(installed, live),
+        |live| runtime.uninstalling(active, installed, live),
         posting,
     );
     let made = made.await;
@@ -1922,6 +2112,7 @@ impl Acted {
             Some(posting),
             Arc::default(),
             secret,
+            Arc::default(),
         );
         let done = Done(sender.clone());
         let handle = Handle::current();

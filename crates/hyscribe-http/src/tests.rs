@@ -869,6 +869,7 @@ async fn canonical_redirects_match_wordpress() {
         ("/?year=2026&monthnum=13&day=5", "/?m=202613"),
         ("/?year=2026&monthnum=4&day=31", "/?m=202604"),
         ("/?year=40000&monthnum=1&day=1", "/?m=4000001"),
+        ("/?year=4294967297&monthnum=1&day=1", "/?m=429496729701"),
         ("/?year=2026&monthnum=2&day=29", "/?m=202602"),
         ("/?year=1900&monthnum=2&day=29", "/?m=190002"),
         // A `name` or `pagename` that finds nothing goes where

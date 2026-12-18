@@ -940,8 +940,8 @@ fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
             (Rewritten::Taxonomy(a), Rewritten::Taxonomy(b)) => a.name == b.name,
             _ => false,
         };
-        match kept.iter().position(same) {
-            Some(place) => kept[place] = next,
+        match kept.iter_mut().find(|old| same(old)) {
+            Some(old) => *old = next,
             None => kept.push(next),
         }
     }
@@ -952,8 +952,8 @@ fn merged(registered: Vec<crate::Rewritten>) -> Vec<crate::Rewritten> {
 fn merged_types(types: Vec<(String, Value)>) -> Vec<(String, Value)> {
     let mut kept: Vec<(String, Value)> = Vec::new();
     for next in types {
-        match kept.iter().position(|(name, _)| *name == next.0) {
-            Some(place) => kept[place] = next,
+        match kept.iter_mut().find(|(name, _)| *name == next.0) {
+            Some(old) => *old = next,
             None => kept.push(next),
         }
     }

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use hyscribe_config::{Config, Mode};
 use hyscribe_db::Writer;
-use hyscribe_write::cron::{Extensions, Hook, Ran, begun, microtime, wp_cron};
+use hyscribe_write::cron::{Extensions, Ran, begun, microtime, wp_cron};
 
 /// `WP_CRON_LOCK_TIMEOUT`: how often the task looks for due events.
 pub(crate) const EVERY: Duration = Duration::from_secs(60);
@@ -92,15 +92,11 @@ async fn active(writer: &Writer, settings: &Settings) -> Option<hyscribe_http::C
         .ok()
 }
 
-/// One run at the time `clock` gives, its log lines written to `out`;
-/// `failed` keeps the hooks whose jobs failed.
-async fn once(
-    writer: &Writer,
-    settings: &Settings,
-    clock: &dyn Fn() -> f64,
-    failed: &mut Vec<Hook>,
-    out: &mut dyn Write,
-) {
+/// One run at the time `clock` gives, its log lines written to `out`. A
+/// hook whose job fails is left for the rest of this run only, and tried
+/// again by the next, as PHP's `wp-cron.php` does.
+async fn once(writer: &Writer, settings: &Settings, clock: &dyn Fn() -> f64, out: &mut dyn Write) {
+    let mut failed = Vec::new();
     let extensions = active(writer, settings).await;
     let extensions = extensions.as_ref().map(|cron| cron as &dyn Extensions);
     let health: &dyn hyscribe_write::cron::SiteHealth = &settings.health;
@@ -110,7 +106,7 @@ async fn once(
         extensions,
         Some(health),
     );
-    let ran = wp_cron(&|| begun(writer.begin()), run, clock, failed).await;
+    let ran = wp_cron(&|| begun(writer.begin()), run, clock, &mut failed).await;
     let lines = match ran {
         Ok(Ran::Idle) => Vec::new(),
         Ok(Ran::Locked) => vec!["cron: another process holds the lock; waiting".to_string()],
@@ -120,7 +116,7 @@ async fn once(
                 .map(|(hook, result)| match result {
                     Ok(()) => format!("cron: {} ran", hook.name()),
                     Err(err) => format!(
-                        "cron: {} failed and waits for a restart; its events stay: {err:?}",
+                        "cron: {} failed and is tried again in the next run; its events stay: {err:?}",
                         hook.name()
                     ),
                 })
@@ -147,13 +143,12 @@ pub(crate) async fn task(
     (period, stop): (Duration, &tokio::sync::Notify),
     out: &mut dyn Write,
 ) {
-    let mut failed = Vec::new();
     let mut ticks = tokio::time::interval(period);
     // A run longer than the period is not followed by a burst of runs.
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            _ = ticks.tick() => once(writer, settings, &microtime, &mut failed, out).await,
+            _ = ticks.tick() => once(writer, settings, &microtime, out).await,
             () = stop.notified() => return,
         }
     }
@@ -178,7 +173,7 @@ pub(crate) fn run(config: &Config, home: &Path, out: &mut dyn Write) -> Result<S
             let Some(writer) = writer else {
                 return Err(SHADOW.to_string());
             };
-            once(&writer, &settings, &microtime, &mut Vec::new(), out).await;
+            once(&writer, &settings, &microtime, out).await;
             Ok(String::new())
         })
     })

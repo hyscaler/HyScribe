@@ -8,6 +8,10 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The SQL checker takes `FOR UPDATE`, `SKIP LOCKED` and `LOCK IN SHARE MODE` on the tables an extension writes, found by running WooCommerce 11.3.2's statements through it; its stock reservations, session upserts, counters and reports now have PHP's answers as tests on MariaDB and MySQL
 - Decision: an extension may add indexes to WordPress's own tables when its manifest declares them and the administrator approves, as PHP plugins add theirs. Plain indexes only, never another change to a core table. Deactivation keeps them, `uninstall` drops them ([ADR 0003](docs/adr/0003-database-compatibility-contract.md), amended)
 
+## 2026-12-18: The extension runtime is updated to Wasmtime 50.0.5
+
+- Wasmtime moves from 50.0.4 to 50.0.5 (with Cranelift and the other crates of its family) for three upstream security advisories. None of them applies to HyScribe's configuration, which uses no async support, no Winch and no garbage-collected types, but the dependency audit stays clean and the fix comes with the update
+
 ## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
 
 - Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers

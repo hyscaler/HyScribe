@@ -157,6 +157,54 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
     );
 }
 
+/// An extension's option writes are sanitized as PHP's `update_option()` and
+/// `add_option()` do, the settings error dropped; its own options are kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_option_writes_are_sanitized() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let read = |name: &'static str| {
+        asked(&live, move |live| {
+            live.get_option(name)
+                .unwrap()
+                .unwrap_or_default()
+                .to_php_string()
+        })
+    };
+    let update = |name: &'static str, value: &'static str| {
+        asked(&live, move |live| {
+            live.update_option(name, text(value), None).unwrap()
+        })
+    };
+    // An URL PHP refuses is stored as it answers; a count is an integer.
+    assert!(update("home", "HTTP://Example.test").await);
+    assert_eq!(read("home").await, b"http://Example.test");
+    assert!(update(" posts_per_page ", "-5").await);
+    assert_eq!(read("posts_per_page").await, b"5");
+    // add_option() sanitizes too.
+    asked(&live, |live| live.delete_option("posts_per_rss").unwrap()).await;
+    let added = asked(&live, |live| {
+        live.add_option("posts_per_rss", text("-7"), None).unwrap()
+    });
+    assert!(added.await);
+    assert_eq!(read("posts_per_rss").await, b"7");
+    // A value PHP cannot sanitize is an error, nothing stored.
+    let array = asked(&live, |live| {
+        let array = Value::Array(vec![(Key::Int(0), text("http://x"))]);
+        live.update_option("home", array, None)
+    });
+    assert!(array.await.is_err());
+    let array = asked(&live, |live| {
+        let array = Value::Array(vec![(Key::Int(0), text("http://x"))]);
+        live.add_option("ext_array", array.clone(), None)
+            .and_then(|_| live.add_option("home", array, None))
+    });
+    assert!(array.await.is_err());
+    // An option of the extension's own is stored as given.
+    assert!(update("ext_own", " -5 ").await);
+    assert_eq!(read("ext_own").await, b" -5 ");
+}
+
 /// `$postarr` read as `wp_insert_post()` reads it: each field unslashed,
 /// numbers cast, the meta kept slashed.
 #[test]
@@ -243,6 +291,9 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
+    // The language is the site's own setting, which PHP's sanitizing would
+    // refuse with no language installed: written as the admin screens do.
+    let language = writer.clone().unwrap();
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
@@ -299,7 +350,16 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::ToGmt("1970-01-01 02:00:00".into(), "H".into())),
         ];
-        set("WPLANG", "de_DE");
+        let lang = |value: &str| {
+            Handle::current().block_on(async {
+                let mut write = language.begin().await.unwrap();
+                update_option(&mut write, "WPLANG", &text(value), None)
+                    .await
+                    .unwrap();
+                write.commit().await.unwrap();
+            })
+        };
+        lang("de_DE");
         dates.extend([
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::DateI18n("H".into(), Some(0), false)),
@@ -315,7 +375,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             )),
             date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
         ]);
-        set("WPLANG", "");
+        lang("");
         ((posts, pretty, times), (edits, options, dates))
     });
     let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();
@@ -1266,7 +1326,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_locale_is_the_site_s_on_the_front_end() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let (_, live) = scratch(Theme::new(false), None).await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
     let get = |name: &'static str, args: Vec<Value>| {
         asked(&live, move |live| context_get(live, name, &args))
     };
@@ -1284,10 +1344,11 @@ async fn the_locale_is_the_site_s_on_the_front_end() {
     assert_eq!(restored.await, no_page);
     // Another language as the site's: its name is the locale, and
     // switching to English would load it, which is not served.
-    asked(&live, |live| {
-        live.update_option("WPLANG", text("de_DE"), None).unwrap()
-    })
-    .await;
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "WPLANG", &text("de_DE"), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     assert_eq!(get("determine_locale", vec![]).await, Ok(text("de_DE")));
     assert_eq!(switch("de_DE").await, no);
     assert_eq!(switch("fr_FR").await, no);
@@ -1300,13 +1361,14 @@ async fn the_locale_is_the_site_s_on_the_front_end() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_locale_is_the_user_s_in_an_action() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let (_, live) = scratch(Theme::new(true), Some(posting())).await;
+    let (writer, live) = scratch(Theme::new(true), Some(posting())).await;
     let locale = || asked(&live, |live| context_get(live, "determine_locale", &[]));
     assert_eq!(locale().await, Ok(text("en_US")));
-    asked(&live, |live| {
-        live.update_option("WPLANG", text("de_DE"), None).unwrap()
-    })
-    .await;
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "WPLANG", &text("de_DE"), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     assert_eq!(locale().await, Ok(text("de_DE")));
     let own = |locale: &'static str| {
         asked(&live, move |live| {

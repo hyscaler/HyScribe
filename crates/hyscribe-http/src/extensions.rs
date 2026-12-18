@@ -33,8 +33,8 @@ use hyscribe_write::cron;
 use hyscribe_write::options::{
     Autoload, Meta, add_metadata, add_option, delete_metadata, delete_option,
     delete_site_transient, delete_transient, get_metadata, get_option, get_site_transient,
-    get_transient, get_user_option, set_site_transient, set_transient, update_metadata,
-    update_option, update_user_option,
+    get_transient, get_user_option, sanitize_option, set_site_transient, set_transient,
+    update_metadata, update_option, update_user_option,
 };
 use hyscribe_write::posts::{
     Context, PostArgs, PostType, Removal as Removed, wp_insert_post_data,
@@ -575,6 +575,18 @@ fn failed(err: impl std::fmt::Debug) -> String {
     format!("{err:?}")
 }
 
+/// `sanitize_option()`'s value, which `update_option()` and `add_option()`
+/// store; the settings error it adds is dropped, as a request with no
+/// Settings screen does.
+async fn sanitized(
+    write: &mut Write<'_>,
+    name: &str,
+    value: Value,
+) -> Result<Value, hyscribe_write::Error> {
+    let name = name.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
+    Ok(sanitize_option(write, name, value).await?.value)
+}
+
 fn autoload(on: Option<bool>) -> Option<Autoload> {
     on.map(|on| if on { Autoload::On } else { Autoload::Off })
 }
@@ -877,14 +889,20 @@ impl hyscribe_ext::Site for Live {
     fn update_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
-            Box::pin(async move { update_option(write, &name, &value, autoload(on)).await })
+            Box::pin(async move {
+                let value = sanitized(write, &name, value).await?;
+                update_option(write, &name, &value, autoload(on)).await
+            })
         }))
     }
 
     fn add_option(&self, name: &str, value: Value, on: Option<bool>) -> Result<bool, String> {
         let name = name.to_string();
         self.ask(Box::new(move |write| {
-            Box::pin(async move { add_option(write, &name, &value, autoload(on)).await })
+            Box::pin(async move {
+                let value = sanitized(write, &name, value).await?;
+                add_option(write, &name, &value, autoload(on)).await
+            })
         }))
     }
 

@@ -29,7 +29,7 @@ use hyscribe_sdk::query::{self, Query};
 use hyscribe_sdk::site as site_info;
 use hyscribe_sdk::{
     ObjectKind, Plugin, SdkError, Value, admin, auth, blocks, clock, content, context, cron, dates, db, format,
-    hooks, http, i18n, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
+    hooks, http, i18n, image_sizes, json, meta, options, post_content, posts, reads, rest, rewrite, roles, shortcodes, superglobals, transients,
     urls, user_options, widgets,
 };
 
@@ -371,6 +371,9 @@ fn kept(wpdb: &db::Db, returned: &dyn Debug, rows: &[Vec<db::Field>]) -> String 
 fn sql_round(args: Vec<Value>) -> Answer {
     let mut wpdb = db::Db::default();
     let query = first(&args);
+    if query == "transaction" {
+        return transaction_round(args.get(1).and_then(Value::text).unwrap_or_default());
+    }
     if query != "helpers" {
         let statement = match args.get(1..) {
             Some(rest) if !rest.is_empty() => db::prepare(&query, rest),
@@ -407,6 +410,48 @@ fn sql_round(args: Vec<Value>) -> Answer {
     let counted = wpdb.query(format!("SELECT COUNT(*) FROM {table}"));
     steps.push(kept(&wpdb, &counted, &[]));
     text(steps.join("\n"))
+}
+
+/// A row added to the own table in a transaction, which then ends as `how`
+/// says: what the transaction answered.
+fn transaction_round(how: &str) -> Answer {
+    let table = db::table(LOG).map_err(why)?;
+    let add = || {
+        let mut wpdb = db::Db::default();
+        let added = wpdb.insert(&table, &[("message", Value::from(how))], &["%s"]);
+        added.map(drop).ok_or(SdkError::Failed(wpdb.last_error))
+    };
+    let ended = match how {
+        "left" => db::begin().and_then(|begun| add().map(|()| begun)),
+        "twice" => db::transaction(Ok).and_then(|begun| db::commit().map(|()| begun)),
+        "back" => db::rollback().map(|()| db::Begun::Transaction),
+        how => db::transaction(|begun| {
+            add()?;
+            match how {
+                "trap" => trap(Vec::new()).map(|_| begun).map_err(SdkError::Failed),
+                "loop" => spin(Vec::new()).map(|_| begun).map_err(SdkError::Failed),
+                "error" => Err(SdkError::Invalid("undone".into())),
+                "nested" => db::transaction(Ok),
+                "truncate" => db::truncate(LOG).map(|()| begun),
+                "statement" => {
+                    let mut wpdb = db::Db::default();
+                    let emptied = wpdb.query(format!("TRUNCATE TABLE {table}"));
+                    emptied.map(|_| begun).ok_or(SdkError::Invalid(wpdb.last_error))
+                }
+                _ => Ok(begun),
+            }
+        }),
+    };
+    text(format!("{ended:?}"))
+}
+
+/// The index the manifest declares on `wp_comments`.
+const INDEX: &str = "comments.ext_idx_type";
+
+/// Whether `asked` changed the table, kept in the option `ext`.
+fn index_round(asked: Result<bool, SdkError>) -> Result<(), String> {
+    let changed = Value::Bool(asked.map_err(why)?);
+    options::set("ext", &changed, None).map(drop).map_err(why)
 }
 
 /// A helper of `$wpdb` on the table `ext_fields`, as a line of
@@ -2462,6 +2507,7 @@ fn rewrite_round(_: Vec<Value>) -> Answer {
     rounds(&[
         &rewrite::add_rule("x$", "index.php?x=1", true),
         &rewrite::add_query_var("x"),
+        &image_sizes::add("ext_wide", 1, 1, &Value::Bool(true)),
         &rewrite::respond(200, &[], b""),
         &rewrite::redirect("/x", 301, "by"),
         &rewrite::set_404(),
@@ -2494,6 +2540,15 @@ fn front_routes() -> Result<(), SdkError> {
         rewrite::add_query_var(name)?;
     }
     Ok(())
+}
+
+/// The image sizes the plugin it stands in for adds: a width with any
+/// height, a square crop and one cropped from a corner.
+fn image_size_list() -> Result<(), SdkError> {
+    let corner = Value::Json(r#"["left","top"]"#.into());
+    image_sizes::add("ext_wide", 600, 0, &Value::Bool(false))?;
+    image_sizes::add("ext_crop", 200, 200, &Value::Bool(true))?;
+    image_sizes::add("ext_corner", 100, 100, &corner)
 }
 
 /// Its callbacks on `parse_request` and `template_redirect`, which a
@@ -3556,6 +3611,7 @@ impl Plugin for Guest {
         meta::register(ObjectKind::Post, "ext_item", "_ext", "{\"single\":true}").map_err(why)?;
         routes().map_err(why)?;
         front_routes().map_err(why)?;
+        image_size_list().map_err(why)?;
         match front_hooks() {
             Err(SdkError::Denied(_)) | Ok(()) => {}
             Err(e) => return Err(why(e)),
@@ -3581,6 +3637,17 @@ impl Plugin for Guest {
                 options::add("ext_active", &Value::Bool(true), None).map_err(why)?;
                 match hooks {
                     Some("posts") => insert_posts().map_err(why),
+                    Some("index") => index_round(db::add_index(INDEX)),
+                    Some("index-other") => index_round(db::add_index("comments.other")),
+                    Some("index-late") => {
+                        db::begin().and_then(|_| db::rollback()).map_err(why)?;
+                        index_round(db::add_index(INDEX))
+                    }
+                    Some("index-unopened") => {
+                        let _ = db::begin();
+                        index_round(db::add_index(INDEX))
+                    }
+                    Some("index-early") => index_round(db::drop_index(INDEX)),
                     Some("edits") => edit_posts().map_err(why),
                     Some("user-options") => edit_user_options().map_err(why),
                     Some("dates") => record_dates().map_err(why),
@@ -3630,6 +3697,7 @@ impl Plugin for Guest {
             Some("table") => log_table()
                 .and_then(|_| db::truncate(LOG))
                 .map_err(why),
+            Some("index") => index_round(db::add_index(INDEX)),
             Some("refuse") => Err("refused".into()),
             _ => Ok(()),
         }
@@ -3639,6 +3707,8 @@ impl Plugin for Guest {
     fn uninstall() -> Result<(), String> {
         match switched().as_deref() {
             Some("table") => db::drop(LOG).map_err(why),
+            Some("index") => index_round(db::drop_index(INDEX)),
+            Some("held") => db::transaction(|_| db::drop(LOG)).map_err(why),
             Some("refuse") => Err("refused".into()),
             Some("invalid") => db::delta("SELECT 1").map(drop).map_err(why),
             _ => Ok(()),

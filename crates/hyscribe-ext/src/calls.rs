@@ -9,10 +9,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
-use hyscribe_sqlcheck::{Bounds, Policy, Prepared, Refused, Shown, Unanswered, check, prepare};
+use hyscribe_sqlcheck::{
+    Bounds, Kind, Policy, Prepared, Refused, Shown, Unanswered, check, prepare,
+};
 use wasmtime::component::types::ComponentFunc;
 use wasmtime::component::{ComponentType, Lift, Linker, Lower, Val};
 use wasmtime::{AsContextMut, StoreContextMut, Trap};
@@ -21,11 +24,11 @@ use crate::extension::{
     Block, Field, Hook, MetaKey, Registrations, Route, Rule, Section, Taxonomy, TemplateFile,
 };
 use crate::grants::{relative, secret_user_meta};
-use crate::host::{Chain, Lifecycle, Phase, State};
+use crate::host::{Chain, Lifecycle, Phase, State, Transaction};
 use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
-    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
+    AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Begun, Caps, Column, ContextCall,
     CustomizeKind, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post,
     Removal, Setting, Site, ThemeCall, Unmade, Unread,
 };
@@ -1306,6 +1309,88 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         .and_then(|site| site.delta(queries, own).map_err(unmade))
 }
 
+/// Refused in a transaction, whose locks DDL on a connection of its own
+/// would wait for.
+fn no_transaction(state: &State) -> Result<(), SdkError> {
+    match state.transaction {
+        None => Ok(()),
+        Some(_) => Err(SdkError::Invalid(
+            "a table is not dropped or emptied in a transaction".into(),
+        )),
+    }
+}
+
+/// `ALTER TABLE` adding an index `[database] indexes` declares, in
+/// `activate` and `upgrade`, or dropping it, in `uninstall`, unless another
+/// active plugin declares it too (ADR 0003).
+fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
+    let served = match add {
+        true => [Lifecycle::Activate, Lifecycle::Upgrade].as_slice(),
+        false => &[Lifecycle::Uninstall],
+    };
+    if !state.lifecycle.is_some_and(|which| served.contains(&which)) {
+        let why = "an index is added in activate and upgrade, and dropped in uninstall, only";
+        return Err(SdkError::Failed(why.into()));
+    }
+    if state.queried {
+        let why = "an index is added or dropped before the extension's first statement";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let index = state.grants.database.index(name).map_err(denied);
+    let (index, (site, shared, _)) =
+        index.and_then(|index| state.live().map(|live| (index, live)))?;
+    let mut others = shared.extensions.others.iter();
+    if !add && others.any(|other| other.names_index(&index)) {
+        return Ok(false);
+    }
+    site.core_index(&index, add).map_err(failed)
+}
+
+/// `START TRANSACTION` (SDK 0.9, ADR 0025): one at a time, and none without
+/// a table to write.
+fn begin(state: &mut State) -> Result<Begun, SdkError> {
+    let tables = &state.grants.database;
+    if tables.own.is_empty() && tables.write.is_empty() {
+        let why = "[database] own and write are not in the manifest";
+        return Err(denied(why.into()));
+    }
+    if state.transaction.is_some() {
+        let why = "the extension's transaction is open already";
+        return Err(SdkError::Invalid(why.into()));
+    }
+    let opened = state.site().cloned().and_then(|site| {
+        let begun = site.begin(&state.slug).map_err(failed);
+        begun.map(|begun| (site, begun))
+    });
+    let (site, begun) = opened?;
+    state.queried = true;
+    state.transaction = Some(Transaction::new(site, begun));
+    Ok(begun)
+}
+
+/// `COMMIT` or `ROLLBACK` of the extension's transaction.
+fn end(state: &mut State, commit: bool) -> Result<(), SdkError> {
+    let Some(open) = state.transaction.take() else {
+        return Err(SdkError::Invalid("no transaction is open".into()));
+    };
+    match commit {
+        true => open.commit().map_err(failed),
+        false => Ok(()),
+    }
+}
+
+/// `work`'s answer, its time counted as the call's, which ends here when that
+/// was the last of it: the epoch ticker may lag (on macOS it does).
+fn charged<T>(state: &mut State, work: impl FnOnce(&mut State) -> T) -> wasmtime::Result<T> {
+    let began = state.meter.wall();
+    let answer = work(state);
+    state.meter.charge(state.meter.wall().saturating_sub(began));
+    match state.time_left().is_zero() {
+        true => Err(Trap::Interrupt.into()),
+        false => Ok(answer),
+    }
+}
+
 /// `DROP TABLE` of an own table, in `uninstall` only.
 fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
     if state.lifecycle != Some(Lifecycle::Uninstall) {
@@ -1314,14 +1399,18 @@ fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
         ));
     }
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.drop_table(name).map_err(failed))
 }
 
 /// `TRUNCATE TABLE` of an own table, which PHP plugins run to empty a cache.
 fn truncate_table(state: &State, name: &str) -> Result<(), SdkError> {
     let owned = state.grants.database.owns(name).map_err(denied);
-    let site = owned.and_then(|()| state.site());
+    let site = owned
+        .and_then(|()| no_transaction(state))
+        .and_then(|()| state.site());
     site.and_then(|site| site.truncate_table(name).map_err(failed))
 }
 
@@ -1443,7 +1532,11 @@ fn query_db(
         };
         let checked =
             statement(pieces).and_then(|statement| check(policy, &statement).map_err(refused));
-        checked.map(|checked| (checked, site))
+        let checked = checked?;
+        if checked.kind() == Kind::Truncate {
+            no_transaction(state)?;
+        }
+        Ok((checked, site))
     });
     let (checked, site) = match ready {
         Ok(ready) => ready,
@@ -1457,14 +1550,7 @@ fn query_db(
         bytes,
     };
     state.queried = true;
-    let began = state.meter.wall();
-    let answer = site.statement(&state.slug, &checked, bounds);
-    state.meter.charge(state.meter.wall().saturating_sub(began));
-    // The epoch ticker may lag the statement (on macOS it does), so a call
-    // the statement took past its budget ends here, not at the next tick.
-    if state.time_left().is_zero() {
-        return Err(Trap::Interrupt.into());
-    }
+    let answer = charged(state, |state| site.statement(&state.slug, &checked, bounds))?;
     let query = checked.sql().to_owned();
     let failed_with = |error: String| (query.clone(), Vec::new(), Vec::new(), 0, 0, Some(error));
     Ok(match answer {
@@ -1621,6 +1707,25 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
         registered.query_vars.push(name);
     }
     Ok(())
+}
+
+/// `add_image_size()` of a plugin: a size its manifest names, at most 32
+/// among those the extension adds.
+fn add_image_size(
+    state: &mut State,
+    (name, width, height, crop): (String, u32, u32, Lifted),
+) -> Result<(), SdkError> {
+    state.grants.image_size(&name).map_err(denied)?;
+    let crop = lifted(crop)?;
+    let registered = state.registering()?;
+    let size = AddedSize {
+        name,
+        width,
+        height,
+        crop,
+    };
+    image_sizes::add(&mut registered.image_sizes, size)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
 }
 
 /// The request an answer goes to, when one of `hooks` is running.
@@ -2860,6 +2965,18 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "widgets", 7, {
             func_wrap "dynamic-sidebar" => |cx: Cx<'_>, (index,): (Lifted,)| answer(dynamic_sidebar(cx.data(), index)),
             func_wrap "registered-sidebars" => |cx: Cx<'_>, (): ()| answer(registered_sidebars(cx.data())),
+        }),
+        interface!(linker, "transactions", 7, {
+            func_wrap "begin" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), begin).map(|begun| (begun,)),
+            func_wrap "commit" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, true)).map(|ended| (ended,)),
+            func_wrap "rollback" => |mut cx: Cx<'_>, (): ()| charged(cx.data_mut(), |state| end(state, false)).map(|ended| (ended,)),
+        }),
+        interface!(linker, "core-indexes", 7, {
+            func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
+            func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
+        }),
+        interface!(linker, "image-sizes", 7, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

@@ -13,9 +13,10 @@
 /// extension's own database tables (ADR 0025), 0.8 the WordPress basics
 /// plugins call most (the site's URLs and the plugin's own by name in
 /// `context`), `post-writes`, `user-options` and `dates`, `post-content`,
-/// `urls`, `attachments` and `widgets`, and 0.9 no interface: its manifest
-/// names the grant items it cannot run without, `[extension] requires`
-/// (ADR 0032).
+/// `urls`, `attachments` and `widgets`, a transaction across statements
+/// (`transactions`) and declared indexes on core tables (`core-indexes`),
+/// and 0.9 no interface: its manifest names the grant items it cannot run
+/// without, `[extension] requires` (ADR 0032).
 package hyscribe:sdk@0.9.0;
 
 interface types {
@@ -684,6 +685,9 @@ world plugin {
     import urls;
     import attachments;
     import widgets;
+    import transactions;
+    import core-indexes;
+    import image-sizes;
     export guest;
 }
 
@@ -882,4 +886,62 @@ interface widgets {
     /// by its ID, with its name, ID, class and wrappers, in the order
     /// registered; `[]` for none, as a block theme registers none.
     registered-sidebars: func() -> result<string, sdk-error>;
+}
+
+/// A transaction across statements (0.9, ADR 0025), for an extension whose
+/// `[database]` grants a table to write. Every database call of the request
+/// runs in it, core's writes and other extensions' too, as on PHP's one
+/// connection, until it ends: by `commit`, by `rollback`, or rolled back by
+/// the host when the call that opened it returns, traps or runs out of time,
+/// and 2 seconds after it opened at the latest. No table is dropped or
+/// emptied in it.
+interface transactions {
+    use types.{sdk-error};
+
+    /// What was opened.
+    enum begun {
+        /// A transaction of its own.
+        transaction,
+        /// A savepoint in a transaction that was open already, an action's or
+        /// another extension's, which may still undo what is committed here.
+        savepoint,
+    }
+
+    /// `START TRANSACTION`: `invalid` while one of this call is open, as
+    /// MySQL would commit the first unasked.
+    begin: func() -> result<begun, sdk-error>;
+    /// `COMMIT`: `failed` when nothing was kept, as after a deadlock or past
+    /// the transaction's time.
+    commit: func() -> result<_, sdk-error>;
+    /// `ROLLBACK`.
+    rollback: func() -> result<_, sdk-error>;
+}
+
+/// The indexes `[database] indexes` declares on WordPress's own tables (0.9,
+/// ADR 0003), each named `table.name` without the prefix. Never another
+/// change to a core table.
+interface core-indexes {
+    use types.{sdk-error};
+
+    /// `ALTER TABLE ... ADD INDEX`, in `activate` and `upgrade` only, before
+    /// any statement: false when the table has it, an error when another
+    /// index of its name is there.
+    add: func(index: string) -> result<bool, sdk-error>;
+    /// `ALTER TABLE ... DROP INDEX`, in `uninstall` only: false when it is not
+    /// there, or another active plugin declares it too.
+    drop: func(index: string) -> result<bool, sdk-error>;
+}
+
+/// The image sizes a plugin adds (0.8), as `add_image_size()` does: an
+/// upload makes each one, and `wp_get_attachment_image()` and the srcset
+/// find it by name. Each name must be one of the manifest's `[capabilities]
+/// image_sizes`; a site holds at most 32 added sizes, each side at most
+/// 4096 pixels, and a name core registers from the media options takes the
+/// extension's size instead, as in PHP.
+interface image-sizes {
+    use types.{value, sdk-error};
+
+    /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
+    /// or a list of two positions. In `init` only.
+    add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
 }

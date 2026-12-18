@@ -106,3 +106,20 @@ fn templates_by_slug() {
     assert_eq!(content_attributes(&theme, "404"), None);
     assert_eq!(content_attributes(&theme, "nope"), None);
 }
+
+/// `imageDimensions` is `wp_get_registered_image_subsizes()` of the names
+/// offered: a theme's own `thumbnail` is there as it registered it, and a
+/// `medium` with no side is left out (`reference/image-sizes/golden.sh`,
+/// its `dimensions` row).
+#[test]
+fn image_dimensions_are_the_registered_sizes() {
+    let settings = defaults(&crate::tests::Role("sizes:administrator"));
+    let key = Key::String(b"imageDimensions".to_vec());
+    let dimensions = settings.0.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+    let dimensions = dimensions.unwrap();
+    assert_eq!(keys(dimensions), ["thumbnail", "large"]);
+    let thumbnail = dimensions.get_str("thumbnail").unwrap();
+    assert_eq!(thumbnail.get_str("width"), Some(&Value::Int(5)));
+    assert_eq!(thumbnail.get_str("height"), Some(&Value::Int(5)));
+    assert_eq!(thumbnail.get_str("crop"), Some(&Value::Bool(true)));
+}

@@ -127,7 +127,7 @@ impl Dispatch for Ext {
 
     fn block_type(&self, name: &str) -> Option<ExtBlock> {
         match name {
-            "ext/card" | "ext/plain" => card(name, ""),
+            "ext/card" | "ext/plain" | "core/code" => card(name, ""),
             _ => None,
         }
     }
@@ -435,4 +435,13 @@ fn a_block_is_heavy_past_the_limit_only() {
     let at = block_of(MAX_BLOCK_ARG - 64 - weight(&child), 0, vec![child.clone()]);
     assert!(!heavy(&at));
     assert!(heavy(&block_of(at.inner_html.len() + 1, 0, vec![child])));
+}
+
+/// An extension's type named in core's namespace does not take a core block.
+#[test]
+fn a_core_block_is_never_an_extension_s() {
+    let markup = "<!-- wp:code --><pre>mine</pre><!-- /wp:code -->";
+    let html = render(Ext::default(), markup);
+    assert!(html.contains("mine"), "{html}");
+    assert!(!html.contains("<u>"), "{html}");
 }

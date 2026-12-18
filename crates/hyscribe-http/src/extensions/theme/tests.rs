@@ -929,6 +929,30 @@ async fn hello_page(path: &str) -> (Arc<Site>, Request) {
     (site, request)
 }
 
+/// `is_tax()` of an extension's taxonomy answers for the taxonomy alone: a
+/// term named is not ported, so the call is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn is_tax_with_a_term_of_an_extension_s_taxonomy_is_refused() {
+    let (site, mut request) = hello_page("/").await;
+    request.archive = Some(hyscribe_render::site::Archive::Custom(
+        "ext_cat".into(),
+        b"Cat".to_vec(),
+        None,
+    ));
+    tokio::task::spawn_blocking(move || {
+        let theme = Theme::default();
+        theme.begin((&site, &request), &hello_files(), (&untitled(), None));
+        let is_tax =
+            |args: Vec<Value>| theme.answer(&ThemeCall::Conditional("is_tax".into(), args));
+        assert_eq!(is_tax(vec![text("ext_cat")]), Ok(Value::Bool(true)));
+        assert_eq!(is_tax(vec![text("other")]), Ok(Value::Bool(false)));
+        assert!(is_tax(vec![text("ext_cat"), text("red")]).is_err());
+        assert!(theme.end(Ok(Vec::new())).is_ok());
+    })
+    .await
+    .unwrap();
+}
+
 /// `get_header()` and the other part functions find `{slug}-{name}.php`,
 /// then `{slug}.php`, among the theme's files, as `locate_template()` does.
 #[tokio::test(flavor = "multi_thread")]

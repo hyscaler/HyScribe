@@ -930,6 +930,26 @@ mod tests {
         assert_eq!(count(r#"{"feeds":true,"pages":false}"#), 3);
         assert_eq!(count(r#"{"feeds":false,"pages":true}"#), 2);
         assert_eq!(count(r#"{"feeds":true,"pages":true}"#), 4);
+        // Without the front the archive's rules go from the root.
+        let rootless = archive(r#"{"with_front":false}"#);
+        assert_eq!(
+            archive_rules(&rootless, "/blog/", "r/")[0].0,
+            "r/ext_item/?$"
+        );
+        let fronted = archive(r#"{"with_front":true}"#);
+        assert_eq!(
+            archive_rules(&fronted, "/blog/", "r/")[0].0,
+            "blog/ext_item/?$"
+        );
+    }
+
+    /// A hierarchical type with no labels is named as pages are.
+    #[test]
+    fn a_hierarchical_post_type_is_labelled_as_pages() {
+        let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+        let label = |args: &str| PostType::registered("ext_doc", &json(args)).label;
+        assert_eq!(label(r#"{"hierarchical":true}"#), b"Pages");
+        assert_eq!(label(r#"{"hierarchical":false}"#), b"Posts");
     }
 
     #[test]

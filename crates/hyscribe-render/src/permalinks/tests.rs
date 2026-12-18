@@ -815,3 +815,41 @@ fn an_extension_s_links_follow_the_structure_and_the_registration() {
         format!("{HOME}/?feed=rss2&amp;grp=red")
     );
 }
+
+/// A hierarchical type's link is its path of names, a hierarchical
+/// taxonomy's its path of slugs, and a type's archive without the front
+/// goes from the root; a type with no archive has no archive link.
+#[test]
+fn an_extension_s_hierarchical_and_rootless_links() {
+    let json = |text: &str| hyscribe_phpser::json_decode(text.as_bytes()).unwrap();
+    let site = |archive: &str| Shop {
+        readable: true,
+        structure: "/blog/%postname%/",
+        types: vec![PostType::registered(
+            "ext_doc",
+            &json(&format!(
+                r#"{{"public":true,"hierarchical":true,{archive}"rewrite":{{"slug":"docs","with_front":false}}}}"#
+            )),
+        )],
+        taxonomies: vec![Taxonomy::registered(
+            "ext_group",
+            &["ext_doc".to_string()],
+            &json(
+                r#"{"public":true,"hierarchical":true,"rewrite":{"slug":"groups","hierarchical":true}}"#,
+            ),
+        )],
+    };
+    let url = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    let shop = site(r#""has_archive":true,"#);
+    let guide = post(5, "ext_doc", "publish", "guide", "");
+    assert_eq!(url(permalink(&shop, &guide)), format!("{HOME}/docs/guide/"));
+    assert_eq!(
+        url(term_link(&shop, "ext_group", &term(1, "red", 0))),
+        format!("{HOME}/blog/groups/red/")
+    );
+    assert_eq!(
+        url(post_type_archive_link(&shop, "ext_doc").unwrap()),
+        format!("{HOME}/docs/")
+    );
+    assert_eq!(post_type_archive_link(&site(""), "ext_doc"), None);
+}

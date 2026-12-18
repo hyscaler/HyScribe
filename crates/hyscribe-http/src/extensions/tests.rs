@@ -20,9 +20,33 @@ pub(crate) const MANIFEST: &str = include_str!("../../../hyscribe-ext/guest/hysc
 /// The plugin file it stands in for.
 pub(crate) const FILE: &str = "hyscribe-test/hyscribe-test.php";
 
-/// Installs the test extension in the plugins folder `plugins`, not yet
-/// approved, and gives its folder.
+/// Installs the test extension in the plugins folder `plugins`, every
+/// permission it asks for approved (ADR 0032), not yet active, and gives
+/// its folder.
 pub(crate) fn install(plugins: &Path) -> std::path::PathBuf {
+    let folder = install_undecided(plugins);
+    approve_every(&hyscribe_ext::installed::find(plugins, FILE).unwrap());
+    folder
+}
+
+/// Every permission `found` asks for approved, as `hyscribe plugin grants
+/// --approve-all` approves them.
+pub(crate) fn approve_every(found: &hyscribe_ext::installed::Installed) {
+    use hyscribe_ext::decisions;
+    let every = hyscribe_ext::items::of(&found.manifest);
+    let asked = decisions::Asked {
+        approve: &every,
+        refuse: &Default::default(),
+        seen: None,
+        user: 0,
+        at: decisions::now(),
+    };
+    let plugins = found.folder.parent().unwrap();
+    decisions::decide(plugins, &found.manifest.id, asked).unwrap();
+}
+
+/// [`install`] with no permission decided.
+pub(crate) fn install_undecided(plugins: &Path) -> std::path::PathBuf {
     let folder = plugins.join("hyscribe-test");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("hyscribe.ext.toml"), MANIFEST).unwrap();
@@ -900,8 +924,6 @@ async fn an_event_of_an_extension_that_does_not_load_runs_nothing() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     install(dir.path());
-    let found = installed::find(dir.path(), FILE).unwrap();
-    installed::approve(&found).unwrap();
     let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));
     let writer = Writer::open(&saves(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
@@ -1725,8 +1747,6 @@ async fn the_cron_runs_an_extension_s_events_as_php() {
     let _turn = crate::admin::saves::tests::turn().await;
     let dir = tempfile::tempdir().unwrap();
     install(dir.path());
-    let found = installed::find(dir.path(), FILE).unwrap();
-    installed::approve(&found).unwrap();
     let writer = Writer::open(&fixture_database(), Mode::Primary).await;
     let writer = writer.unwrap().unwrap();
     let runtime = Arc::new(hyscribe_ext::Runtime::new(dir.path(), dir.path()));

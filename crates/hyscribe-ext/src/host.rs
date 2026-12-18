@@ -128,6 +128,10 @@ pub(crate) struct Chain {
 /// limit and what its calls left for the rest of the request.
 pub(crate) struct State {
     pub(crate) grants: Arc<Grants>,
+    /// What its manifest asks for, of which `grants` holds what the site
+    /// approved (ADR 0032): a registration declared here but not granted
+    /// is dropped, and `uninstall` drops and removes what is declared.
+    pub(crate) declared: Arc<Grants>,
     pub(crate) slug: Arc<str>,
     pub(crate) phase: Phase,
     /// The lifecycle export it runs, where `db.delta` is served.
@@ -177,6 +181,7 @@ impl State {
     ) -> Store<State> {
         let state = State {
             grants: grants.clone(),
+            declared: grants.clone(),
             slug: slug.clone(),
             phase,
             lifecycle: None,

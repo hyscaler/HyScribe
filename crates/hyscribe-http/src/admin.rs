@@ -64,6 +64,7 @@ use crate::{Site, now};
 
 mod install;
 mod media;
+mod permissions;
 pub(crate) mod saves;
 pub(crate) mod toolbar;
 mod upgrade;
@@ -1393,6 +1394,14 @@ fn listed(
         (None, Some((_, version))) => Some(Update::Offer(version.clone())),
         (None, None) => None,
     };
+    // A theme is approved whole, with no permissions of its own to count.
+    let states = match installed.manifest.kind {
+        hyscribe_ext::manifest::Kind::Plugin => hyscribe_ext::decisions::states(&installed).0,
+        hyscribe_ext::manifest::Kind::Theme => Default::default(),
+    };
+    let count = |wanted| states.values().filter(|state| **state == wanted).count();
+    let pending = count(hyscribe_ext::decisions::State::Pending);
+    let refused = count(hyscribe_ext::decisions::State::Refused);
     let manifest = installed.manifest;
     let limits = manifest.limits;
     let asked = |time: std::time::Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
@@ -1412,6 +1421,8 @@ fn listed(
         author_uri: manifest.author_uri,
         plugin_uri: manifest.plugin_uri,
         approved: installed.approved,
+        pending,
+        refused,
         disabled: installed.disabled,
         origin: shown,
         update,
@@ -2489,6 +2500,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                 let name = uri.path().strip_prefix("/hs-admin/").unwrap_or_default();
                 let logged_in = cookie(&cookies, &names.logged_in());
                 let installs = name == "update" && site.browser_install.is_some();
+                let decides = name == "plugin-permissions";
                 if post && uploads::SCREENS.contains(&name) {
                     let answer = uploads::upload(&admin, name, &asked, asking.files);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
@@ -2506,7 +2518,7 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         let renewed = renewed_cookies(&reads, &names, logged_in, https);
                         return with_cookies(saved, renewed);
                     }
-                    None if post && !installs => return not_ported(),
+                    None if post && !installs && !decides => return not_ported(),
                     None => {}
                 }
                 let settings = cookie(&cookies, &format!("wp-settings-{id}"));
@@ -2537,6 +2549,22 @@ fn answer(site: &Site, asking: &Asking, now: i64, handle: Handle) -> Response {
                         .and_then(|ip| ip.parse().ok());
                     let asked = (&asked, post, asking.files);
                     let answer = install::update(&admin, install, asked, &request, client);
+                    let renewed = renewed_cookies(&reads, &names, logged_in, https);
+                    return with_cookies(answer, renewed);
+                }
+                if decides {
+                    let canonical = remove_query_arg(&REMOVABLE, url.as_bytes());
+                    let canonical = String::from_utf8_lossy(&canonical).into_owned();
+                    let request = Request {
+                        canonical: &canonical,
+                        origin: &origin,
+                        uri: &requested,
+                        browser: &browser,
+                    };
+                    let client = std::str::from_utf8(&asking.ip)
+                        .ok()
+                        .and_then(|ip| ip.parse().ok());
+                    let answer = permissions::permissions(&admin, &asked, post, &request, client);
                     let renewed = renewed_cookies(&reads, &names, logged_in, https);
                     return with_cookies(answer, renewed);
                 }

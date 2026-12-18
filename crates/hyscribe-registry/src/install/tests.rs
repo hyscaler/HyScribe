@@ -70,6 +70,22 @@ const NEWER: Release = Release {
     ..release("0.3.0")
 };
 
+/// Every permission `found` asks for approved, as `hyscribe plugin grants
+/// --approve-all` approves them.
+fn approve_every(found: &hyscribe_ext::installed::Installed) {
+    use hyscribe_ext::decisions;
+    let every = hyscribe_ext::items::of(&found.manifest);
+    let asked = decisions::Asked {
+        approve: &every,
+        refuse: &Default::default(),
+        seen: None,
+        user: 0,
+        at: decisions::now(),
+    };
+    let plugins = found.folder.parent().unwrap();
+    decisions::decide(plugins, &found.manifest.id, asked).unwrap();
+}
+
 #[tokio::test]
 async fn installs_the_newest_version_that_fits() {
     let test = Test::new(&[release("0.1.0"), release("0.2.0"), NEWER], &[]);
@@ -78,10 +94,14 @@ async fn installs_the_newest_version_that_fits() {
         .await
         .unwrap();
     assert!(done.starts_with(&format!(
-        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  Options: ext, ext_active, ext_bytes, ext_fail, ext_hooks, ext_locale, ext_ran, ext_title, ext_types\n",
+        "Installed HyScribe Test 0.2.0 into plugins/hyscribe-test/ from the registry, signed by its key {}, standing in for hyscribe-test/hyscribe-test.php.\nIt asks for:\n  capabilities.filesystem:uploads/ext: Mail attachments from, uploads/ext\n",
         hyscribe_testkit::minisign::Key(11).id()
     )), "{done}");
-    assert!(done.ends_with("  Sensitive hooks: map_meta_cap, rest_pre_dispatch, rest_pre_insert_post, wp_insert_post_data\n  limits of 50 ms a call, 250 ms a request and 16 MiB\nIt runs once activated from the Plugins screen.\n"), "{done}");
+    assert!(
+        done.contains("\n  hooks: Hooks, its actions, filters and shortcodes\n"),
+        "{done}"
+    );
+    assert!(done.ends_with("  users.profiles: Reads of users, display names, nicenames, URLs, biographies, contact methods and published posts\nIt runs once its permissions are decided and it is activated from the Plugins screen.\n"), "{done}");
     assert!(!done.contains("Page:"), "{done}");
     let origin = test.origin();
     assert_eq!(origin.signer.unwrap().0, Signer::Registry);
@@ -251,44 +271,67 @@ async fn refuses_a_package_its_document_does_not_describe() {
     assert!(!test.folder.path().join("plugins/hyscribe-test").exists());
 }
 
+/// An update adding optional items installs them pending and the plugin
+/// runs on; one adding a mandatory item, which would stop it, needs
+/// `--allow-new-grants` (ADR 0032).
 #[tokio::test]
 async fn new_grants_need_allowing() {
     let wider = Release {
         option: "ext_more",
         ..release("0.2.0")
     };
-    let test = Test::new(&[release("0.1.0"), wider], &[]);
+    let required = Release {
+        option: "ext_req!",
+        ..release("0.3.0")
+    };
+    let test = Test::new(&[release("0.1.0"), wider, required], &[]);
     let allow = Allow::default();
     test.install("hyscribe-test", Some("0.1.0"), allow)
         .await
         .unwrap();
-    // Not yet activated: nothing approved, nothing refused.
+    // Not yet decided: nothing runs, so nothing is stopped.
     let plugins = test.folder.path().join("plugins");
     let found = installed::list(&plugins).remove(0);
-    installed::approve(&found).unwrap();
-    let refused = test.install("hyscribe-test", Some("0.2.0"), allow).await;
+    approve_every(&found);
+    let done = test.install("hyscribe-test", Some("0.2.0"), allow).await;
+    assert!(done.unwrap().ends_with(
+        "\nIt asks for 1 new permission(s), withheld until decided with `hyscribe plugin grants hyscribe-test` or on its Permissions screen:\n  capabilities.options:ext_more: Options, ext_more\n"
+    ));
+    let updated = installed::list(&plugins).remove(0);
+    assert!(updated.approved);
+    let (states, _) = decisions::states(&updated);
+    assert_eq!(
+        states["capabilities.options:ext_more"],
+        decisions::State::Pending
+    );
+    let refused = test.install("hyscribe-test", Some("0.3.0"), allow).await;
     assert_eq!(
         refused.unwrap_err(),
-        "hyscribe-test 0.2.0 asks for other grants or limits than those approved (Options: ext_more); --allow-new-grants installs it, and it runs again once activated from the Plugins screen"
+        "hyscribe-test 0.3.0 requires capabilities.options:ext_req, not approved, so it would stop; --allow-new-grants installs it, and it runs again once they are approved"
     );
+    assert_eq!(test.version(), "0.2.0");
     let allowed = Allow {
         new_grants: true,
         ..allow
     };
-    test.install("hyscribe-test", Some("0.2.0"), allowed)
-        .await
-        .unwrap();
-    // Back to fewer grants than the approved 0.2.0.
+    let done = test.install("hyscribe-test", Some("0.3.0"), allowed).await;
+    assert!(
+        done.unwrap()
+            .contains("  capabilities.options:ext_req: Options, ext_req (required)\n")
+    );
+    assert!(!installed::list(&plugins).remove(0).approved);
+    // Back to fewer items: nothing new, nothing stopped.
     let found = installed::list(&plugins).remove(0);
-    installed::approve(&found).unwrap();
+    approve_every(&found);
     let downgrade = Allow {
         downgrade: true,
         ..allow
     };
-    let refused = test
+    let done = test
         .install("hyscribe-test", Some("0.1.0"), downgrade)
         .await;
-    assert!(refused.unwrap_err().contains("than those approved (fewer)"));
+    assert!(done.unwrap().ends_with("\nIt asks for nothing new.\n"));
+    assert!(installed::list(&plugins).remove(0).approved);
 }
 
 #[tokio::test]
@@ -521,4 +564,20 @@ async fn a_version_no_longer_revoked_is_installed_again() {
     let done = test.update(Update::All, allow).await.unwrap();
     assert!(done.starts_with("Installed HyScribe Test 0.1.0"), "{done}");
     assert_eq!(test.origin().revoked, None);
+}
+
+/// What a manifest asks for: a line per grant with its names, then its
+/// limits.
+#[test]
+fn asks_lists_grants_then_limits() {
+    let text = include_str!("../../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let manifest = Manifest::parse(text.as_bytes()).unwrap();
+    let lines = asks(&manifest);
+    let (limits, grants) = lines.split_last().unwrap();
+    assert!(limits.starts_with("limits of "), "{lines:?}");
+    assert!(
+        grants.iter().any(|line| line.starts_with("Options: ext, ")),
+        "{lines:?}"
+    );
+    assert!(grants.iter().all(|line| line.contains(": ")), "{lines:?}");
 }

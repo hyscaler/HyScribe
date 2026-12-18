@@ -171,6 +171,7 @@ impl Manifest {
                 site_transients: transients.names("site"),
                 roles: roles.names("names"),
                 capabilities: roles.names("capabilities"),
+                copy_from: roles.names("copy_from"),
                 hosts: http.names("hosts"),
                 client: request.flag("client"),
                 cookies: request.names("cookies"),

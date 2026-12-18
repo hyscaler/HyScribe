@@ -427,7 +427,11 @@ Installing, activating, signing and removing are the same as for a Rust plugin; 
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-csharp-0.1.0.hyx
-Installed HyScribe Hello C# 0.1.0 into plugins/hyscribe-hello-csharp/, standing in for hyscribe-hello-csharp/hyscribe-hello-csharp.php, unsigned (no signature out/hyscribe-hello-csharp-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello C# 0.1.0 into plugins/hyscribe-hello-csharp/, standing in for hyscribe-hello-csharp/hyscribe-hello-csharp.php, unsigned (no signature out/hyscribe-hello-csharp-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello-csharp` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 The install loads the component and runs `init`, so a component that traps while .NET starts is refused here with the trap's backtrace, and nothing is installed. Activate it on `/hs-admin/plugins`; the activation request, which runs `activate` and creates the table, took 1.1 s.

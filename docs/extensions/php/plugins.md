@@ -393,7 +393,11 @@ Install and activation are the same as for any extension; the [Rust guide's sect
 
 ```
 $ ./hyscribe plugin install --unsigned out/hyscribe-hello-php-0.1.0.hyx
-Installed HyScribe Hello PHP 0.1.0 into plugins/hyscribe-hello-php/, standing in for hyscribe-hello-php/hyscribe-hello-php.php, unsigned (no signature out/hyscribe-hello-php-0.1.0.hyx.minisig beside it). Activate it from the Plugins screen.
+Installed HyScribe Hello PHP 0.1.0 into plugins/hyscribe-hello-php/, standing in for hyscribe-hello-php/hyscribe-hello-php.php, unsigned (no signature out/hyscribe-hello-php-0.1.0.hyx.minisig beside it).
+It asks for:
+  hooks: Hooks, its actions, filters and shortcodes
+  ...
+Decide its permissions with `hyscribe plugin grants hyscribe-hello-php` or on its Permissions screen, and activate it from the Plugins screen.
 ```
 
 The install loads the component and runs its `init`, which sends the registrations the snapshot holds: 2.2 to 2.3 seconds, nearly all of it compiling the component. Activate on the Plugins screen, `/hs-admin/plugins`; the activation creates `wp_hello_php_log`.

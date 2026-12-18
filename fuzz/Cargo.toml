@@ -459,6 +459,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ext_grants"
+path = "fuzz_targets/ext_grants.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ext_sql_delta"
 path = "fuzz_targets/ext_sql_delta.rs"
 test = false

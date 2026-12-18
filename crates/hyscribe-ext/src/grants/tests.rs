@@ -25,6 +25,7 @@ fn grants() -> Grants {
         site_transients: set(&["wpcf7_site"]),
         roles: set(&["wpseo_manager"]),
         capabilities: set(&["wpseo_manage_options"]),
+        copy_from: set(&["editor"]),
         hosts: set(&["www.google.com"]),
         client: true,
         profiles: true,
@@ -308,6 +309,11 @@ fn names_by_grant() {
         grants.role("editor"),
         Err("role editor is not in the manifest".into())
     );
+    assert_eq!(grants.copy_from("editor"), Ok(()));
+    assert_eq!(
+        grants.copy_from("administrator"),
+        Err("role administrator is not one it copies from in the manifest".into())
+    );
     assert_eq!(grants.capability("wpseo_manage_options"), Ok(()));
     assert_eq!(
         grants.capability("manage_options"),
@@ -448,6 +454,7 @@ fn lists_what_it_asks_for() {
             "Site transients",
             "Roles it adds",
             "Capabilities it gives roles",
+            "Roles it copies",
             "Sends requests to",
             "Reads of the request",
             "Reads of users",
@@ -464,30 +471,31 @@ fn lists_what_it_asks_for() {
     // A key it also writes is listed once, under the keys it writes.
     assert_eq!(listed[4].1, ["_thumbnail_id"]);
     assert_eq!(listed[11].1, ["wp_mail()"]);
+    assert_eq!(listed[17].1, ["editor"]);
     assert_eq!(
-        listed[18].1,
+        listed[19].1,
         ["the client's address, user agent and referer"]
     );
     assert_eq!(
-        listed[19].1,
+        listed[20].1,
         [
             "display names, nicenames, URLs, biographies, contact methods and published posts",
             "sign in names"
         ]
     );
-    assert_eq!(listed[20].1, ["_yoast_wpseo_*", "wpseo_title"]);
-    assert_eq!(listed[21].1, ["wpcf7_submission"]);
-    assert_eq!(listed[22].1, ["cf7_log"]);
+    assert_eq!(listed[21].1, ["_yoast_wpseo_*", "wpseo_title"]);
+    assert_eq!(listed[22].1, ["wpcf7_submission"]);
+    assert_eq!(listed[23].1, ["cf7_log"]);
     assert_eq!(
-        listed[23].1,
+        listed[24].1,
         [
             "other_log",
             "posts: every post, drafts and private posts included"
         ]
     );
-    assert_eq!(listed[24].1, ["shared_log"]);
+    assert_eq!(listed[25].1, ["shared_log"]);
     assert_eq!(
-        listed[25].1,
+        listed[26].1,
         ["commenters' email and IP addresses and browsers, posts' passwords"]
     );
     assert_eq!(Grants::default().listed(), []);

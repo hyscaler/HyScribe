@@ -236,7 +236,7 @@ fn a_run_fires_the_active_extensions_events() {
     .unwrap();
     let file = "hyscribe-test/hyscribe-test.php";
     let found = hyscribe_ext::installed::find(&home.path().join("plugins"), file).unwrap();
-    hyscribe_ext::installed::approve(&found).unwrap();
+    crate::tests::approve_every(&found);
     let active = [
         "UPDATE wp_options SET option_value = 'a:1:{i:0;s:31:\"hyscribe-test/hyscribe-test.php\";}' \
          WHERE option_name = 'active_plugins'",

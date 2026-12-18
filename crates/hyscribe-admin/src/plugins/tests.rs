@@ -30,6 +30,8 @@ pub(crate) fn installed() -> Plugin {
         sensitive: vec!["map_meta_cap".into()],
         limits: None,
         approved: true,
+        pending: 0,
+        refused: 0,
         disabled: false,
         origin: Origin::Unremarked,
         update: None,
@@ -145,9 +147,13 @@ fn installed_plugins_are_listed_as_php_lists_them() {
         let Some(Answer::Page(ours)) = plugins(&site, &request, (&[plugin], false), &args) else {
             panic!("{variant} {query}");
         };
-        let shown = ours.contains("hyscribe-grants");
-        let inactive = php.contains("<tr class=\"inactive");
-        assert_eq!(shown, inactive, "{variant} {query}");
+        // Every row shown links its permissions in HyScribe's part of it.
+        let listed = ours.contains(" data-plugin=\"");
+        assert_eq!(
+            ours.contains("hyscribe-grants"),
+            listed,
+            "{variant} {query}"
+        );
         let ours = without_grants(&ours);
         if ours != php {
             failures.push(format!(
@@ -257,30 +263,67 @@ fn recently_activated_keeps_a_week() {
     assert_eq!(recently_activated(Some(b"s:1:\"x\";"), now), None);
 }
 
-/// HyScribe's own part of a row: what an extension asks for until its
-/// activation approves it, and why HyScribe stopped one.
+/// HyScribe's own part of a row: where its permissions stand, with the
+/// link to its permissions screen, and why HyScribe stopped one.
 #[test]
-fn grants_are_listed_before_approval() {
+fn permissions_are_told_and_linked() {
+    let link = |label: &str| {
+        format!(
+            "<a href=\"plugin-permissions.php?plugin=hyscribe-test%2Fhyscribe-test.php\">{label}</a>"
+        )
+    };
+    let plain = |said: &str| {
+        format!("<div class=\"hyscribe-grants plugin-permissions\"><p>{said}</p></div>")
+    };
+    let warned = |said: &str| {
+        format!(
+            "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>{said}</p></div>"
+        )
+    };
     let plugin = installed();
-    assert_eq!(grants(&plugin, true), "");
-    let asked = grants(&plugin, false);
-    assert_eq!(
-        asked,
-        "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>Activating this plugin allows it:</strong></p><ul class=\"ul-disc\"><li>Options: <code>ext</code></li></ul><p><strong>Security sensitive hooks:</strong> <code>map_meta_cap</code>. They can change who is logged in, what they may do, or what is filtered.</p></div>"
-    );
-    let changed = Plugin {
-        approved: false,
-        disabled: true,
-        grants: vec![],
-        sensitive: vec![],
-        limits: Some((200, 1_000, 32)),
+    assert_eq!(grants(&plugin, true), plain(&link("Permissions")));
+    assert_eq!(grants(&plugin, false), plain(&link("Permissions")));
+    let with = |pending, refused, approved| Plugin {
+        pending,
+        refused,
+        approved,
         ..installed()
     };
-    let text = grants(&changed, true);
-    assert!(text.contains("HyScribe stopped running this plugin"));
-    assert!(text.contains("asks for more than was approved"));
-    assert!(text.contains("<p>Nothing beyond its own code.</p>"));
-    assert!(text.contains("up to 200 ms a call, 1000 ms a request and 32 MiB"));
+    assert_eq!(
+        grants(&with(0, 1, true), true),
+        plain(&format!(
+            "Runs with 1 permission refused. {}",
+            link("Permissions")
+        ))
+    );
+    assert_eq!(
+        grants(&with(0, 3, true), true),
+        plain(&format!(
+            "Runs with 3 permissions refused. {}",
+            link("Permissions")
+        ))
+    );
+    assert_eq!(
+        grants(&with(1, 0, true), true),
+        warned(&format!(
+            "<strong>1 permission is not decided yet, and withheld until decided.</strong> {}",
+            link("Decide its permissions")
+        ))
+    );
+    assert_eq!(
+        grants(&with(2, 0, false), true),
+        warned(&format!(
+            "<strong>This plugin does not run until its permissions are decided.</strong> {}",
+            link("Decide its permissions")
+        ))
+    );
+    assert_eq!(
+        grants(&with(2, 0, false), false),
+        warned(&format!(
+            "2 permissions are not decided yet: activating it asks you to decide. {}",
+            link("Review its permissions")
+        ))
+    );
     let stopped = grants(
         &Plugin {
             disabled: true,
@@ -288,7 +331,12 @@ fn grants_are_listed_before_approval() {
         },
         true,
     );
-    assert!(stopped.starts_with("<div class=\"hyscribe-grants") && stopped.contains("stopped"));
+    assert_eq!(
+        stopped,
+        warned(
+            "<strong>HyScribe stopped running this plugin after repeated faults.</strong> Deactivate and activate it again to run it."
+        ) + &plain(&link("Permissions"))
+    );
 }
 
 /// Where an unsigned or operator-signed package came from is said even on
@@ -306,12 +354,11 @@ fn origins_are_told() {
     };
     assert_eq!(
         told(Origin::Unsigned),
-        "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>Unsigned package, installed from a local file by the server&#8217;s operator.</p></div>"
+        "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>Unsigned package, installed from a local file by the server&#8217;s operator.</p></div><div class=\"hyscribe-grants plugin-permissions\"><p><a href=\"plugin-permissions.php?plugin=hyscribe-test%2Fhyscribe-test.php\">Permissions</a></p></div>"
     );
-    assert_eq!(
-        told(Origin::Trusted),
+    assert!(told(Origin::Trusted).starts_with(
         "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p>Signed by a key this site trusts.</p></div>"
-    );
+    ));
 }
 
 /// A kept registry index out of date gives a notice of HyScribe's own.
@@ -461,5 +508,36 @@ fn a_stopped_theme_says_why() {
     assert_eq!(
         theme_grants("<em>T</em>", &package, None),
         "<div class=\"hyscribe-grants notice notice-warning notice-alt inline\"><p><strong>HyScribe stopped running the theme <em>T</em> after repeated faults, and serves the site with Twenty Twenty-Five.</strong> Activate it again to run it.</p></div>"
+    );
+}
+
+/// An installed theme waiting for approval lists what it asks for: its
+/// grants, or nothing beyond its code, its sensitive hooks and its limits.
+#[test]
+fn a_pending_theme_lists_what_it_asks_for() {
+    let bare = Plugin {
+        grants: Vec::new(),
+        sensitive: Vec::new(),
+        ..installed()
+    };
+    let shown = theme_pending("Ipsum", &bare);
+    assert!(
+        shown.contains("<p>Nothing beyond its own code.</p>"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Security sensitive hooks"), "{shown}");
+    let more = Plugin {
+        limits: Some((100, 250, 16)),
+        ..installed()
+    };
+    let shown = theme_pending("Ipsum", &more);
+    assert!(
+        shown.contains("<strong>Security sensitive hooks:</strong> <code>map_meta_cap</code>."),
+        "{shown}"
+    );
+    assert!(
+        shown
+            .contains("<p>Limits: up to 100 ms a call, 250 ms a request and 16 MiB of memory.</p>"),
+        "{shown}"
     );
 }

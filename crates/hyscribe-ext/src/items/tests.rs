@@ -43,6 +43,7 @@ fn every_grant_is_an_item() {
         "transients.site:ext_site*",
         "roles.names:ext_manager",
         "roles.capabilities:read",
+        "roles.copy_from:author",
         "http.hosts:api.test",
         "request.client",
         "request.cookies:ext_pref",
@@ -178,6 +179,7 @@ fn marked() -> Grants {
         site_transients: one(),
         roles: one(),
         capabilities: one(),
+        copy_from: one(),
         hosts: one(),
         client: true,
         profiles: true,
@@ -309,4 +311,102 @@ fn a_hook_exempt_by_a_refused_option_is_dropped() {
     // With the option approved it stays.
     let (grants, _) = granted(&manifest, &of(&manifest)).unwrap();
     assert!(grants.actions.contains("pre_option_ext"));
+}
+
+/// Every item has a heading and words, worded as the Plugins screen words
+/// its grant; a name that is no item has none.
+#[test]
+fn every_item_is_described() {
+    let manifest = full(true);
+    for item in of(&manifest) {
+        let (heading, words) = described(&manifest, &item).unwrap();
+        assert!(!heading.is_empty() && !words.is_empty(), "{item}");
+    }
+    let said = |item: &str| described(&manifest, item).unwrap();
+    assert_eq!(
+        said("hooks"),
+        ("Hooks", "its actions, filters and shortcodes".into())
+    );
+    assert_eq!(
+        said("limits"),
+        (
+            "Limits",
+            "100 ms a call, 250 ms a request and 16 MiB".into()
+        )
+    );
+    assert_eq!(said("capabilities.mail"), ("Mail", "wp_mail()".into()));
+    assert_eq!(
+        said("roles.copy_from:author"),
+        (
+            "Roles it copies",
+            "creates roles with the capabilities of author".into()
+        )
+    );
+    assert_eq!(
+        said("request.client"),
+        (
+            "Reads of the request",
+            "the client's address, user agent and referer".into()
+        )
+    );
+    assert!(said("users.profiles").1.starts_with("display names"));
+    assert_eq!(
+        said("users.logins"),
+        ("Reads of users", "sign in names".into())
+    );
+    assert!(said("database.personal").1.starts_with("commenters' email"));
+    assert_eq!(
+        said("database.read:posts"),
+        (
+            "Database tables it reads",
+            format!("posts: {}", crate::tables::shows("posts").unwrap())
+        )
+    );
+    assert_eq!(
+        said("database.read:ext_other"),
+        ("Database tables it reads", "ext_other".into())
+    );
+    assert_eq!(
+        said("http.hosts:api.test"),
+        ("Sends requests to", "api.test".into())
+    );
+    assert_eq!(described(&manifest, "nothing"), None);
+    assert_eq!(described(&manifest, "nothing:x"), None);
+}
+
+/// The items shown unchecked until decided (ADR 0032's defaults): a copy
+/// of the administrator, or of any role holding a capability that manages
+/// the site, its users or its plugins, among them.
+#[test]
+fn the_cautious_items() {
+    // `shop_admin` holds `manage_options`; `author` holds none of them.
+    let holds = |role: &str, cap: &str| role == "shop_admin" && cap == "manage_options";
+    for item in [
+        "hooks.sensitive:map_meta_cap",
+        "http.hosts:api.test",
+        "capabilities.mail",
+        "request.client",
+        "users.logins",
+        "database.personal",
+        "database.write:postmeta",
+        "roles.copy_from:administrator",
+        "roles.copy_from:shop_admin",
+    ] {
+        assert!(cautious(item, &holds), "{item}");
+    }
+    for item in [
+        "hooks",
+        "limits",
+        "capabilities.options:ext",
+        "users.profiles",
+        "database.write:ext_fields",
+        "database.read:posts",
+        "roles.copy_from:author",
+    ] {
+        assert!(!cautious(item, &holds), "{item}");
+    }
+    for cap in ESCALATING {
+        let holds = |role: &str, held: &str| role == "custom" && held == cap;
+        assert!(cautious("roles.copy_from:custom", &holds), "{cap}");
+    }
 }

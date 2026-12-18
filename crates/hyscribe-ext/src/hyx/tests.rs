@@ -111,6 +111,8 @@ fn refuses_names_a_package_may_not_hold() {
         "public",
         "LICENSE/a",
         "faults.txt",
+        // The site's decisions on its permissions (ADR 0032).
+        crate::decisions::FILE,
         "public/a\u{7}",
         "/",
     ] {

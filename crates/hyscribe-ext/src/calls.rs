@@ -26,8 +26,8 @@ use crate::request::{Answer as Reply, Fired, Shared};
 use crate::value::{Lifted, lift, lift_all, lower};
 use crate::{
     AdminPage, Asset, AssetCall, AssetKind, AttachmentCall, Caps, Column, ContextCall,
-    CustomizeKind, DateCall, Found, Incoming, Message, ObjectKind, Outgoing, OwnType, Part, Post,
-    Removal, Setting, Site, ThemeCall, Unmade, Unread,
+    CustomizeKind, DateCall, Found, Grants, Incoming, Message, ObjectKind, Outgoing, OwnType, Part,
+    Post, Removal, Setting, Site, ThemeCall, Unmade, Unread,
 };
 
 /// Why the host refused or failed a call (`types.sdk-error`).
@@ -327,6 +327,24 @@ impl State {
         }
     }
 
+    /// Whether a registration `check` lets through goes ahead: `false` when
+    /// only the manifest declares it, its item withheld by the site, so it
+    /// is dropped and `init` goes on (ADR 0032); denied when the manifest
+    /// does not declare it at all.
+    fn admit(&self, check: impl Fn(&Grants) -> Result<(), String>) -> Result<bool, SdkError> {
+        match check(&self.grants) {
+            Ok(()) => Ok(true),
+            Err(why) => check(&self.declared)
+                .map(|()| false)
+                .map_err(|_| denied(why)),
+        }
+    }
+
+    /// A registration [`State::admit`] dropped: answered as made, in `init` only.
+    fn dropped(&mut self) -> Result<(), SdkError> {
+        self.registering().map(drop)
+    }
+
     /// Whether the extension has a post type to read: granted, or public.
     fn readable(&self, site: &Arc<dyn Site>, post_type: &str) -> Result<(), SdkError> {
         if site.public_post_type(post_type) {
@@ -360,7 +378,9 @@ fn add(
     (hook, kind, callback, priority, accepted_args): (String, HookKind, u32, i32, u32),
 ) -> Result<(), SdkError> {
     let action = kind == HookKind::Action;
-    state.grants.hook(&hook, action).map_err(denied)?;
+    if !state.admit(|grants| grants.hook(&hook, action))? {
+        return state.dropped();
+    }
     state.registering()?.hooks.push(Hook {
         hook,
         action,
@@ -617,45 +637,78 @@ fn get_role(state: &State, role: &str) -> Result<Option<Caps>, SdkError> {
     state.site()?.role(role).map_err(failed)
 }
 
+/// A role call of a role whose item is withheld answers `false` and does
+/// nothing, as `add_role()` answers null for a role it does not add; one
+/// the manifest does not declare is denied.
 fn add_role(
     state: &State,
     (role, display_name, caps): (String, String, Caps),
 ) -> Result<bool, SdkError> {
-    state.grants.role(&role).map_err(denied)?;
-    for (cap, _) in &caps {
-        state.grants.capability(cap).map_err(denied)?;
+    if !state.admit(|grants| grants.role(&role))? {
+        return Ok(false);
+    }
+    // A capability withheld is left out of the role, as no role holds it.
+    let mut kept = Caps::new();
+    for (cap, grant) in caps {
+        if state.admit(|grants| grants.capability(&cap))? {
+            kept.push((cap, grant));
+        }
     }
     let site = state.site()?;
-    site.add_role(&role, &display_name, &caps).map_err(failed)
+    site.add_role(&role, &display_name, &kept).map_err(failed)
+}
+
+/// Whether a role of its own, `role`, may take the capabilities of `from`:
+/// both are declared, `from` under `[roles] copy_from`, and approved; a
+/// withheld one answers false, an undeclared one is denied.
+fn copies(state: &State, role: &str, from: &str) -> Result<bool, SdkError> {
+    let role = state.admit(|grants| grants.role(role))?;
+    let from = state.admit(|grants| grants.copy_from(from))?;
+    Ok(role && from)
 }
 
 /// `add_role( $role, $display_name, get_role( $from )->capabilities )` of a
-/// role it adds, from any role (SDK 0.8).
+/// role it adds, from a role it declares it copies (SDK 0.8, `copy_from`
+/// since SDK 0.9): the capabilities copied as stored, which approving the
+/// copy showed.
 fn add_role_from(
     state: &State,
     (role, display_name, from): (String, String, String),
 ) -> Result<bool, SdkError> {
-    state.grants.role(&role).map_err(denied)?;
+    if !copies(state, &role, &from)? {
+        return Ok(false);
+    }
     let site = state.site()?;
     site.add_role_from(&role, &display_name, &from)
         .map_err(failed)
 }
 
-/// A role it adds brought in line with `from` (SDK 0.8): each capability
-/// they share takes `from`'s value.
+/// A role it adds brought in line with `from`, a role it declares it
+/// copies (SDK 0.8, `copy_from` since SDK 0.9): each capability they share
+/// takes `from`'s value.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
-    state.grants.role(&role).map_err(denied)?;
+    if !copies(state, &role, &from)? {
+        return Ok(false);
+    }
     state.site()?.sync_role(&role, &from).map_err(failed)
 }
 
+/// `remove_role()`: in `uninstall`, of any role the manifest declares,
+/// whatever was approved (ADR 0032), so the plugin's roles go with it.
 fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
-    state.grants.role(role).map_err(denied)?;
+    let cleanup = state.lifecycle == Some(Lifecycle::Uninstall);
+    if !(cleanup && state.declared.role(role).is_ok()) && !state.admit(|g| g.role(role))? {
+        return Ok(false);
+    }
     state.site()?.remove_role(role).map_err(failed)
 }
 
-/// A role's capability given, denied, or taken away without a grant.
+/// A role's capability given, denied, or taken away without a grant; one
+/// whose item is withheld changes nothing.
 fn role_cap(state: &State, role: &str, cap: &str, grant: Option<bool>) -> Result<bool, SdkError> {
-    state.grants.role_capability(role, cap).map_err(denied)?;
+    if !state.admit(|grants| grants.role_capability(role, cap))? {
+        return Ok(false);
+    }
     state.site()?.role_cap(role, cap, grant).map_err(failed)
 }
 
@@ -800,6 +853,9 @@ fn register_meta(
     state: &mut State,
     (kind, subtype, key, args): (ObjectKind, String, String, String),
 ) -> Result<(), SdkError> {
+    if !state.admit(|grants| grants.meta(&key))? {
+        return state.dropped();
+    }
     meta_grant(state, kind, &key, true)?;
     let args = json(&args)?;
     state.registering()?.meta.push(MetaKey {
@@ -824,7 +880,9 @@ fn named(name: &str, what: &str, most: usize) -> Result<(), SdkError> {
 }
 
 fn register_post_type(state: &mut State, (name, args): (String, String)) -> Result<(), SdkError> {
-    state.grants.post_type(&name).map_err(denied)?;
+    if !state.admit(|grants| grants.post_type(&name))? {
+        return state.dropped();
+    }
     named(&name, "Post type", 20)?;
     let args = json(&args)?;
     state.registering()?.post_types.push((name, args));
@@ -833,12 +891,19 @@ fn register_post_type(state: &mut State, (name, args): (String, String)) -> Resu
 
 fn register_taxonomy(
     state: &mut State,
-    (name, object_types, args): (String, Vec<String>, String),
+    (name, mut object_types, args): (String, Vec<String>, String),
 ) -> Result<(), SdkError> {
-    state.grants.taxonomy(&name).map_err(denied)?;
-    for object_type in &object_types {
-        state.grants.post_type(object_type).map_err(denied)?;
+    if !state.admit(|grants| grants.taxonomy(&name))? {
+        return state.dropped();
     }
+    // A post type withheld is dropped, so the taxonomy is not for it.
+    let mut kept = Vec::new();
+    for object_type in object_types {
+        if state.admit(|grants| grants.post_type(&object_type))? {
+            kept.push(object_type);
+        }
+    }
+    object_types = kept;
     named(&name, "Taxonomy", 32)?;
     let args = json(&args)?;
     state.registering()?.taxonomies.push(Taxonomy {
@@ -1275,6 +1340,9 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         return Err(SdkError::Invalid(why.into()));
     }
     let own = &state.grants.database.own;
+    if own.is_empty() && !state.declared.database.own.is_empty() {
+        return Err(failed("none of its own tables is approved".into()));
+    }
     if own.is_empty() {
         return Err(denied("[database] own is not in the manifest".into()));
     }
@@ -1283,14 +1351,15 @@ fn delta(state: &State, queries: &str) -> Result<Vec<String>, SdkError> {
         .and_then(|site| site.delta(queries, own).map_err(unmade))
 }
 
-/// `DROP TABLE` of an own table, in `uninstall` only.
+/// `DROP TABLE` of an own table, in `uninstall` only: any table the
+/// manifest declares its own, whatever was approved (ADR 0032).
 fn drop_table(state: &State, name: &str) -> Result<(), SdkError> {
     if state.lifecycle != Some(Lifecycle::Uninstall) {
         return Err(SdkError::Failed(
             "a table is dropped in uninstall only".into(),
         ));
     }
-    let owned = state.grants.database.owns(name).map_err(denied);
+    let owned = state.declared.database.owns(name).map_err(denied);
     let site = owned.and_then(|()| state.site());
     site.and_then(|site| site.drop_table(name).map_err(failed))
 }
@@ -1463,7 +1532,9 @@ fn query_db(
 }
 
 fn register_route(state: &mut State, route: RouteIn) -> Result<(), SdkError> {
-    state.grants.rest(&route.namespace).map_err(denied)?;
+    if !state.admit(|grants| grants.rest(&route.namespace))? {
+        return state.dropped();
+    }
     let invalid = |why: &str| Err(SdkError::Invalid(why.into()));
     let namespace = &route.namespace;
     if namespace.is_empty() || namespace.starts_with('/') || namespace.ends_with('/') {
@@ -1673,7 +1744,9 @@ fn set_404(state: &State) -> Result<(), SdkError> {
 }
 
 fn add_shortcode(state: &mut State, (tag, callback): (String, u32)) -> Result<(), SdkError> {
-    state.grants.shortcode(&tag).map_err(denied)?;
+    if !state.admit(|grants| grants.shortcode(&tag))? {
+        return state.dropped();
+    }
     state.registering()?.shortcodes.push((tag, callback));
     Ok(())
 }
@@ -1756,10 +1829,14 @@ fn send(state: &State, message: &Message) -> Result<bool, SdkError> {
 /// `map_meta_cap` for one of the extension's own capabilities (SDK 0.8):
 /// wherever core checks it, the core capabilities it maps to are asked instead.
 fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result<(), SdkError> {
-    if !state.grants.own_capability(&cap) {
-        return Err(denied(format!(
+    let own = |grants: &Grants| match grants.own_capability(&cap) {
+        true => Ok(()),
+        false => Err(format!(
             "{cap} is not its own capability in [roles] capabilities"
-        )));
+        )),
+    };
+    if !state.admit(own)? {
+        return state.dropped();
     }
     if caps.len() > MAX_HEADERS {
         return Err(SdkError::Invalid("at most 64 capabilities".into()));
@@ -2240,7 +2317,9 @@ fn register_setting(
     state: &mut State,
     (group, option, args, sanitize): (String, String, String, Option<u32>),
 ) -> Result<(), SdkError> {
-    state.grants.option(&option).map_err(denied)?;
+    if !state.admit(|grants| grants.option(&option))? {
+        return state.dropped();
+    }
     own_settings(&group, "settings group")?;
     let args = json(&args)?;
     let known = |(key, _): &(Key, Value)| matches!(key, Key::String(key) if [&b"type"[..], b"label", b"description"].contains(&key.as_slice()));

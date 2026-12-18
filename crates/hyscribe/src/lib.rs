@@ -4,7 +4,7 @@
 //! arguments, environment and folder and calls [`run`], so every command is
 //! testable in process.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -129,6 +129,25 @@ enum PluginCommand {
         all: bool,
         #[command(flatten)]
         allow: AllowArgs,
+    },
+    /// List an installed plugin's permissions, each approved, refused or
+    /// pending and whether it requires it, or decide them (ADR 0032).
+    Grants {
+        /// The plugin's id, its folder's name in plugins/.
+        id: String,
+        /// Approve these permissions; `<list>:*` names every one of a list.
+        #[arg(long, num_args = 1..)]
+        approve: Vec<String>,
+        /// Refuse these permissions; one it requires cannot be refused.
+        #[arg(long, num_args = 1..)]
+        refuse: Vec<String>,
+        /// Approve every pending permission not named by --refuse.
+        #[arg(long, conflicts_with = "refuse_optional")]
+        approve_all: bool,
+        /// Refuse every pending permission it does not require and that
+        /// --approve does not name, and approve those it requires.
+        #[arg(long)]
+        refuse_optional: bool,
     },
     /// Delete an installed plugin's folder and kept packages; an active
     /// one is refused (deactivate it from the Plugins screen first). Its
@@ -380,13 +399,14 @@ pub fn run(ctx: Context<'_>) -> u8 {
                     replace_local,
                 },
         } => refuse_root(euid).and_then(|()| {
+            let before = granted_tables(&home);
             let installed = if registry::is_file(&target) {
                 install_plugin(&home, &env, Path::new(&target), unsigned).map(Reply::text)
             } else {
                 let asked = registry::Asked::Install(&target);
                 registry::command(&home, &env, &outbound(), asked, allow.allow(replace_local))
             };
-            settle_accounts(&home, &env);
+            settle_accounts(&home, &env, &before);
             installed
         }),
         Command::Plugin {
@@ -398,10 +418,32 @@ pub fn run(ctx: Context<'_>) -> u8 {
                     allow,
                 },
         } => refuse_root(euid).and_then(|()| {
+            let before = granted_tables(&home);
             let asked = registry::Asked::Update(which(check, all, &ids));
             let updated = registry::command(&home, &env, &outbound(), asked, allow.allow(false));
-            settle_accounts(&home, &env);
+            settle_accounts(&home, &env, &before);
             updated
+        }),
+        Command::Plugin {
+            command:
+                PluginCommand::Grants {
+                    id,
+                    approve,
+                    refuse,
+                    approve_all,
+                    refuse_optional,
+                },
+        } => refuse_root(euid).and_then(|()| {
+            let asked = Granting {
+                approve,
+                refuse,
+                approve_all,
+                refuse_optional,
+            };
+            let before = granted_tables(&home);
+            let decided = plugin_grants(&home.join("plugins"), &id, &asked);
+            settle_accounts(&home, &env, &before);
+            decided.map(Reply::text)
         }),
         Command::Plugin {
             command: PluginCommand::Delete { id, keep_data },
@@ -539,13 +581,113 @@ fn install_plugin(
     let folders = (home.join("plugins"), home.join("packages"));
     let manifest =
         hyscribe_ext::installed::install((&folders.0, &folders.1), &bytes, vouch_of(&signer))?;
+    let asked = hyscribe_ext::items::of(&manifest);
     Ok(format!(
-        "Installed {} {} into plugins/{}/, standing in for {}, {how}. Activate it from the Plugins screen.\n",
+        "Installed {} {} into plugins/{}/, standing in for {}, {how}.\nIt asks for:\n{}Decide its permissions with `hyscribe plugin grants {}` or on its Permissions screen, and activate it from the Plugins screen.\n",
         manifest.name,
         manifest.version,
         manifest.id,
-        manifest.replaces.unwrap_or_default()
+        manifest.replaces.as_deref().unwrap_or_default(),
+        hyscribe_registry::install::item_lines(&manifest, &asked),
+        manifest.id,
     ))
+}
+
+/// What `hyscribe plugin grants` asks to decide.
+#[derive(Debug, Default)]
+struct Granting {
+    approve: Vec<String>,
+    refuse: Vec<String>,
+    approve_all: bool,
+    refuse_optional: bool,
+}
+
+/// `names`, each `<list>:*` taken as every item of `all` in that list.
+fn expanded(names: &[String], all: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut items = BTreeSet::new();
+    for name in names {
+        match name.strip_suffix(":*") {
+            Some(list) => items.extend(
+                all.iter()
+                    .filter(|item| item.split_once(':').is_some_and(|(key, _)| key == list))
+                    .cloned(),
+            ),
+            None => {
+                items.insert(name.clone());
+            }
+        }
+    }
+    items
+}
+
+/// `hyscribe plugin grants <id>`: the plugin's items decided as asked, by
+/// the operator (user 0), then each listed with where it stands.
+fn plugin_grants(plugins: &Path, id: &str, asked: &Granting) -> Result<String, String> {
+    use hyscribe_ext::decisions::{self, State};
+    let installed = hyscribe_ext::installed::list(plugins);
+    let found = installed.into_iter().find(|found| found.manifest.id == id);
+    let found = found.ok_or_else(|| format!("{id} is not an installed plugin"))?;
+    let all = hyscribe_ext::items::of(&found.manifest);
+    let mandatory = hyscribe_ext::items::mandatory(&found.manifest);
+    let (states, _) = decisions::states(&found);
+    let pending: BTreeSet<String> = states
+        .iter()
+        .filter(|(_, state)| **state == State::Pending)
+        .map(|(item, _)| item.clone())
+        .collect();
+    let mut approve = expanded(&asked.approve, &all);
+    let mut refuse = expanded(&asked.refuse, &all);
+    let open = &(&pending - &approve) - &refuse;
+    if asked.approve_all {
+        approve.extend(open.iter().cloned());
+    }
+    if asked.refuse_optional {
+        approve.extend(open.intersection(&mandatory).cloned());
+        refuse.extend(open.difference(&mandatory).cloned());
+    }
+    let mut text = String::new();
+    if !approve.is_empty() || !refuse.is_empty() {
+        let deciding = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 0,
+            at: decisions::now(),
+        };
+        decisions::decide(plugins, id, deciding)?;
+        text.push_str(&format!(
+            "Decided {} permission(s) of {id}; a running site uses them from its next request, and its database tables from its next start or activation.\n",
+            approve.len() + refuse.len()
+        ));
+    }
+    // Its folder read anew: the decisions just written.
+    let (states, unread) = decisions::states(&found);
+    if let Some(why) = unread {
+        text.push_str(&format!("{why}: every permission counts as refused.\n"));
+    }
+    for (item, state) in &states {
+        let state = match state {
+            State::Approved => "approved",
+            State::Refused => "refused",
+            State::Pending => "pending",
+        };
+        let (heading, words) =
+            hyscribe_ext::items::described(&found.manifest, item).unwrap_or_default();
+        let required = if mandatory.contains(item) {
+            ", required"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "{state:<8} {item}{required}: {heading}, {words}\n"
+        ));
+    }
+    match hyscribe_ext::decisions::effective(&found) {
+        Err(why) => text.push_str(&format!("It does not run: {why}.\n")),
+        Ok(None) => text.push_str("It does not run until its permissions are decided.\n"),
+        Ok(Some(_)) => {}
+    }
+    Ok(text)
 }
 
 /// `hyscribe theme install <file>`: the same read and the same signature
@@ -573,7 +715,7 @@ fn install_theme(
         "Installed theme {} {} into themes/{}/, {how}.\nIt asks for:\n",
         manifest.id, manifest.version, manifest.id
     );
-    for line in hyscribe_registry::install::asks(&manifest, None) {
+    for line in hyscribe_registry::install::asks(&manifest) {
         text.push_str(&format!("  {line}\n"));
     }
     text.push_str("Activate it from the Themes screen, which approves what it asks for.\n");
@@ -662,15 +804,39 @@ fn uninstall(
     ran.map_err(|why| format!("cannot run {id}'s uninstall: {why}{keep}"))
 }
 
-/// Drops the database accounts of the installed extensions with a
-/// `[database]` grant that need approving, as an update that changed their
-/// grants leaves them (ADR 0025): their next activation makes them again
-/// for the grants approved. Best effort: a start drops them too.
-fn settle_accounts(home: &Path, env: &HashMap<String, String>) {
+/// Each installed plugin with a `[database]` grant, and the tables it runs
+/// with (ADR 0032), none while it does not run.
+fn granted_tables(home: &Path) -> BTreeMap<String, Option<hyscribe_ext::Tables>> {
     let installed = hyscribe_ext::installed::list(&home.join("plugins"));
-    let unapproved = installed.into_iter().filter(|found| !found.approved);
-    let unapproved = unapproved.filter(|found| !found.manifest.grants.database.is_empty());
-    let ids: Vec<String> = unapproved.map(|found| found.manifest.id).collect();
+    let asking = installed
+        .into_iter()
+        .filter(|found| !found.manifest.grants.database.is_empty());
+    asking
+        .map(|found| {
+            let granted = hyscribe_ext::decisions::effective(&found).ok().flatten();
+            (
+                found.manifest.id,
+                granted.map(|(grants, _)| grants.database),
+            )
+        })
+        .collect()
+}
+
+/// Drops the database accounts of the installed plugins with a `[database]`
+/// grant that do not run, or whose tables changed since `before`, as an
+/// update or a decision leaves them (ADR 0025): their next activation or a
+/// start makes them again for the tables approved. Best effort: a start
+/// drops them too.
+fn settle_accounts(
+    home: &Path,
+    env: &HashMap<String, String>,
+    before: &BTreeMap<String, Option<hyscribe_ext::Tables>>,
+) {
+    let after = granted_tables(home);
+    let changed = after
+        .into_iter()
+        .filter(|(id, tables)| tables.is_none() || before.get(id) != Some(tables));
+    let ids: Vec<String> = changed.map(|(id, _)| id).collect();
     if let (false, Ok(config)) = (ids.is_empty(), configured(home, env)) {
         for id in ids {
             let _ = drop_account(&config, &id);

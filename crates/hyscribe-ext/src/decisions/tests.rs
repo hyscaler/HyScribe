@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::path::PathBuf;
+
+use super::*;
+
+const MANIFEST: &str = include_str!("../../guest/hyscribe.ext.toml");
+/// The plugin file the test extension stands in for.
+const PLUGIN_FILE: &str = "hyscribe-test/hyscribe-test.php";
+const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn set(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+/// A plugins folder with the test extension's manifest, `text`, installed
+/// as `hyscribe-test`.
+fn plugin(text: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("hyscribe-test");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(manifest::FILE), text).unwrap();
+    (dir, folder)
+}
+
+/// Every item `found` asks for approved, as `hyscribe plugin grants
+/// --approve-all` approves them.
+pub(crate) fn approve_every(found: &Installed) {
+    let every = items::of(&found.manifest);
+    let asked = Asked {
+        approve: &every,
+        refuse: &BTreeSet::new(),
+        seen: None,
+        user: 0,
+        at: now(),
+    };
+    let plugins = found.folder.parent().unwrap();
+    decide(plugins, &found.manifest.id, asked).unwrap();
+}
+
+fn found(dir: &Path) -> Installed {
+    installed::read(dir, "hyscribe-test", Kind::Plugin).unwrap()
+}
+
+/// What deciding `approve` and `refuse` asks, by user 1 at time 7.
+fn asked<'a>(approve: &'a BTreeSet<String>, refuse: &'a BTreeSet<String>) -> Asked<'a> {
+    Asked {
+        approve,
+        refuse,
+        seen: None,
+        user: 1,
+        at: 7,
+    }
+}
+
+fn decisions() -> Decisions {
+    let decided = |decision, at, user| Decided { decision, at, user };
+    Decisions {
+        package: (
+            "hyscribe-test".into(),
+            "0.1.0".into(),
+            SHA.into(),
+            PLUGIN_FILE.into(),
+        ),
+        items: [
+            ("capabilities.mail", decided(Decision::Approve, 1, 0)),
+            ("http.hosts:api.test", decided(Decision::Refuse, 2, 1)),
+            ("hooks", decided(Decision::Approve, 3, 2)),
+        ]
+        .map(|(item, decided)| (item.to_owned(), decided))
+        .into(),
+    }
+}
+
+#[test]
+fn the_file_reads_back_as_written() {
+    let decisions = decisions();
+    let text = decisions.text();
+    assert_eq!(
+        text,
+        format!(
+            "hyscribe-grants 1\npackage hyscribe-test 0.1.0 {SHA} {PLUGIN_FILE}\napprove capabilities.mail 1 0\napprove hooks 3 2\nrefuse http.hosts:api.test 2 1\n"
+        )
+    );
+    assert_eq!(Decisions::parse(text.as_bytes()), Some(decisions.clone()));
+    assert_eq!(decisions.approved(), set(&["capabilities.mail", "hooks"]));
+}
+
+/// Every departure from the format makes the whole file unreadable.
+#[test]
+fn anything_else_does_not_read() {
+    let good = decisions().text();
+    let head = format!("hyscribe-grants 1\npackage hyscribe-test 0.1.0 {SHA} {PLUGIN_FILE}\n");
+    let mut bad = vec![
+        String::new(),
+        good.trim_end().to_owned(),
+        good.replace("hyscribe-grants 1", "hyscribe-grants 2"),
+        good.replace(
+            &format!("package hyscribe-test 0.1.0 {SHA} {PLUGIN_FILE}\n"),
+            "",
+        ),
+        good.replace("package hyscribe-test", "package Hyscribe-Test"),
+        good.replace("0.1.0", "0.1.0/x"),
+        good.replace(SHA, &SHA.to_uppercase()),
+        good.replace(SHA, SHA.get(1..).unwrap()),
+        good.replace(PLUGIN_FILE, "hyscribe-test"),
+        good.replace(PLUGIN_FILE, &format!("{PLUGIN_FILE} x")),
+        good.replace(SHA, &format!("{SHA} x")),
+        good.replace("approve hooks", "allow hooks"),
+        good.replace("approve hooks", "approve hookz"),
+        good.replace("approve hooks", "approve http.hosts:"),
+        good.replace("approve hooks", "approve nothing.here:x"),
+        good.replace("approve hooks 3", "approve hooks x"),
+        good.replace("approve hooks 3 2", "approve hooks 3"),
+        good.replace("approve hooks 3 2", "approve hooks"),
+        good.replace("approve hooks 3 2", "approve hooks 3 x"),
+        good.replace(&format!("0.1.0 {SHA} {PLUGIN_FILE}"), ""),
+        good.replace(&format!("{SHA} {PLUGIN_FILE}"), ""),
+        good.replace(&format!(" {PLUGIN_FILE}"), ""),
+        good.replace("approve hooks 3 2", "approve hooks 3 2 1"),
+        good.replace("approve hooks 3 2", "approve  hooks 3 2"),
+        good.replace("approve hooks 3 2", "approve hooks 3 2\r"),
+        format!("{good}refuse hooks 4 1\n"),
+        format!("{good}\n"),
+        format!("{head}{}\n", "x".repeat(MAX_BYTES as usize)),
+    ];
+    bad.push(String::from_utf8_lossy(&[0xff]).into_owned());
+    for text in &bad {
+        assert_eq!(Decisions::parse(text.as_bytes()), None, "{text:?}");
+    }
+    assert_eq!(Decisions::parse(&[b'h', 0xff, b'\n']), None);
+    // The largest file that reads is read.
+    let line = "approve http.hosts:";
+    let mut big = head.clone();
+    let mut n = 0;
+    while big.len() < MAX_BYTES as usize - 400 {
+        big.push_str(&format!("{line}h{n}.test 1 1\n"));
+        n += 1;
+    }
+    assert!(Decisions::parse(big.as_bytes()).is_some());
+}
+
+/// A file of [`MAX_BYTES`] reads; one byte more does not, however good
+/// its first [`MAX_BYTES`].
+#[test]
+fn the_largest_file_reads() {
+    let (_dir, folder) = plugin(MANIFEST);
+    let mut exact = format!("hyscribe-grants 1\npackage hyscribe-test 0.1.0 {SHA} {PLUGIN_FILE}\n");
+    let max = usize::try_from(MAX_BYTES).unwrap();
+    for n in 0.. {
+        let line = format!("approve http.hosts:h{n}.test 1 1\n");
+        let left = max - exact.len();
+        if left > 2 * line.len() {
+            exact.push_str(&line);
+            continue;
+        }
+        // The last line takes what is left in its two numbers.
+        let digits = left - line.len() + 2;
+        let at = "1".repeat(digits / 2);
+        let user = "1".repeat(digits - digits / 2);
+        exact.push_str(&format!("approve http.hosts:h{n}.test {at} {user}\n"));
+        break;
+    }
+    assert_eq!(exact.len(), max);
+    fs::write(folder.join(FILE), &exact).unwrap();
+    assert!(matches!(read(&folder), Ok(Some(_))));
+    fs::write(folder.join(FILE), exact + "\n").unwrap();
+    assert!(read(&folder).is_err());
+}
+
+#[test]
+fn a_folder_without_the_file_has_no_decisions() {
+    let (dir, folder) = plugin(MANIFEST);
+    assert_eq!(read(&folder), Ok(None));
+    let installed = found(dir.path());
+    assert!(!installed.approved);
+    assert_eq!(approved(&installed), Ok(None));
+    assert_eq!(effective(&installed), Ok(None));
+    let (states, unread) = states(&installed);
+    assert_eq!(unread, None);
+    assert!(states.values().all(|state| *state == State::Pending));
+    assert_eq!(states.len(), items::of(&installed.manifest).len());
+}
+
+/// A file that does not read counts as every item refused: the plugin runs
+/// with nothing, and a mandatory item stops it.
+#[test]
+fn a_file_that_does_not_read_refuses_everything() {
+    let (dir, folder) = plugin(MANIFEST);
+    fs::write(folder.join(FILE), "hyscribe-grants 1\n").unwrap();
+    let installed = found(dir.path());
+    let why = format!("{} does not read", folder.join(FILE).display());
+    assert_eq!(read(&folder), Err(why.clone()));
+    assert_eq!(approved(&installed), Err(why.clone()));
+    let (grants, _) = effective(&installed).unwrap().unwrap();
+    let nothing = Grants {
+        plugin_file: grants.plugin_file.clone(),
+        ..Grants::default()
+    };
+    assert_eq!(grants, nothing);
+    let (states, unread) = states(&installed);
+    assert_eq!(unread, Some(why));
+    assert!(states.values().all(|state| *state == State::Refused));
+    let requiring = MANIFEST.replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1);
+    fs::write(folder.join(manifest::FILE), requiring).unwrap();
+    let installed = found(dir.path());
+    assert!(!installed.approved);
+    assert_eq!(
+        effective(&installed),
+        Err("hooks is required: the extension does not run without it".into())
+    );
+}
+
+/// A link is never followed: neither one in the file's place nor the
+/// plugin's folder itself; nor is a pipe, which would block, read.
+#[cfg(unix)]
+#[test]
+fn a_link_or_a_pipe_does_not_read() {
+    let (dir, folder) = plugin(MANIFEST);
+    let elsewhere = dir.path().join("elsewhere");
+    fs::write(&elsewhere, decisions().text()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, folder.join(FILE)).unwrap();
+    assert!(read(&folder).is_err());
+    fs::remove_file(folder.join(FILE)).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        folder.join(FILE),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        0,
+    )
+    .unwrap();
+    assert!(read(&folder).is_err());
+    fs::remove_file(folder.join(FILE)).unwrap();
+    fs::write(folder.join(FILE), decisions().text()).unwrap();
+    assert!(read(&folder).unwrap().is_some());
+    let linked = dir.path().join("linked");
+    std::os::unix::fs::symlink(&folder, &linked).unwrap();
+    assert!(read(&linked).is_err());
+    // The folder a decision is written in is not followed either.
+    let plugins = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(&folder, plugins.path().join("hyscribe-test")).unwrap();
+    let none = BTreeSet::new();
+    assert_eq!(
+        decide(
+            plugins.path(),
+            "hyscribe-test",
+            asked(&set(&["hooks"]), &none)
+        ),
+        Err("hyscribe-test is not an installed plugin".into())
+    );
+    assert_eq!(read(&folder).unwrap(), Some(decisions()));
+}
+
+/// A plugin approved whole by an earlier version, `approved.ext.toml`
+/// beside it, keeps that copy's items, but those an update renewed.
+#[test]
+fn an_earlier_whole_approval_is_read_as_decisions() {
+    let (dir, folder) = plugin(MANIFEST);
+    let copy = MANIFEST.replace(
+        "hosts = [\"api.test\", \"redirect.test\"]",
+        "hosts = [\"api.test\"]",
+    );
+    fs::write(folder.join(APPROVED), &copy).unwrap();
+    let installed = found(dir.path());
+    assert!(installed.approved);
+    let all = items::of(&installed.manifest);
+    let mut expected = all.clone();
+    expected.remove("http.hosts:redirect.test");
+    assert_eq!(approved(&installed), Ok(Some(expected)));
+    let (states, _) = states(&installed);
+    assert_eq!(states["http.hosts:redirect.test"], State::Pending);
+    assert_eq!(states["http.hosts:api.test"], State::Approved);
+    // Limits other than the copy's, or an item it makes mandatory, wait.
+    let limited = format!("{MANIFEST}\n[limits]\ncall_ms = 100\n");
+    let limited = limited.replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['request.client']",
+        1,
+    );
+    fs::write(folder.join(manifest::FILE), &limited).unwrap();
+    let installed = found(dir.path());
+    assert!(!installed.approved);
+    let migrated = approved(&installed).unwrap().unwrap();
+    assert!(!migrated.contains("limits") && !migrated.contains("request.client"));
+    // The first decision writes them down and the copy goes.
+    let none = BTreeSet::new();
+    let approve = set(&["limits", "request.client"]);
+    let written = decide(dir.path(), "hyscribe-test", asked(&approve, &none)).unwrap();
+    assert!(!folder.join(APPROVED).exists());
+    assert_eq!(read(&folder).unwrap(), Some(written.clone()));
+    assert_eq!(written.items["hooks"].user, 0);
+    assert_eq!(written.items["limits"].user, 1);
+    assert!(found(dir.path()).approved);
+    let refuse = set(&["http.hosts:api.test"]);
+    decide(dir.path(), "hyscribe-test", asked(&none, &refuse)).unwrap();
+    let (now, _) = super::states(&found(dir.path()));
+    assert_eq!(now["http.hosts:api.test"], State::Refused);
+    assert_eq!(now["hooks"], State::Approved);
+    // A copy that does not read is no approval.
+    fs::remove_file(folder.join(FILE)).unwrap();
+    fs::write(folder.join(APPROVED), "[x]").unwrap();
+    assert_eq!(approved(&found(dir.path())), Ok(None));
+}
+
+#[test]
+fn a_decision_is_recorded_and_kept() {
+    let (dir, folder) = plugin(MANIFEST);
+    let plugins = dir.path();
+    let none = BTreeSet::new();
+    let approve = set(&["hooks", "capabilities.mail"]);
+    let refuse = set(&["http.hosts:api.test"]);
+    let sha = manifest_sha256(&found(plugins)).unwrap();
+    assert_eq!(sha, signature::sha256(MANIFEST.as_bytes()));
+    let written = decide(plugins, "hyscribe-test", asked(&approve, &refuse)).unwrap();
+    assert_eq!(
+        written.package,
+        (
+            "hyscribe-test".into(),
+            "0.1.0".into(),
+            sha.clone(),
+            PLUGIN_FILE.into()
+        )
+    );
+    assert_eq!(written.approved(), approve);
+    assert_eq!(
+        written.items["http.hosts:api.test"],
+        Decided {
+            decision: Decision::Refuse,
+            at: 7,
+            user: 1
+        }
+    );
+    // Items not named keep theirs; a decision changes one.
+    let again = Asked {
+        seen: Some(&sha),
+        user: 2,
+        at: 9,
+        ..asked(&refuse, &none)
+    };
+    let written = decide(plugins, "hyscribe-test", again).unwrap();
+    assert_eq!(
+        written.approved(),
+        set(&["hooks", "capabilities.mail", "http.hosts:api.test"])
+    );
+    assert_eq!(written.items["hooks"].at, 7);
+    assert_eq!(written.items["http.hosts:api.test"].user, 2);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(folder.join(FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    // An item the manifest no longer has goes at the next write.
+    let fewer = MANIFEST.replace("mail = true\n", "");
+    fs::write(folder.join(manifest::FILE), &fewer).unwrap();
+    let written = decide(plugins, "hyscribe-test", asked(&none, &none)).unwrap();
+    assert!(!written.items.contains_key("capabilities.mail"));
+    assert_eq!(written.package.2, signature::sha256(fewer.as_bytes()));
+    // A file that does not read is decided anew.
+    fs::write(folder.join(FILE), "x").unwrap();
+    let written = decide(plugins, "hyscribe-test", asked(&refuse, &none)).unwrap();
+    assert_eq!(written.items.len(), 1);
+}
+
+#[test]
+fn a_decision_is_refused_and_changes_nothing() {
+    let (dir, folder) = plugin(
+        MANIFEST
+            .replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1)
+            .as_str(),
+    );
+    let plugins = dir.path();
+    let none = BTreeSet::new();
+    let (other, nothing) = (set(&["http.hosts:other.test"]), set(&["nothing"]));
+    let (mail, hooks) = (set(&["capabilities.mail"]), set(&["hooks"]));
+    let cases = [
+        (
+            asked(&other, &none),
+            "http.hosts:other.test is not a permission hyscribe-test asks for",
+        ),
+        (
+            asked(&none, &nothing),
+            "nothing is not a permission hyscribe-test asks for",
+        ),
+        (
+            asked(&mail, &mail),
+            "capabilities.mail cannot be both approved and refused",
+        ),
+        (
+            asked(&none, &hooks),
+            "hooks is required by hyscribe-test: it does not run without it, so it cannot be refused",
+        ),
+        (
+            Asked {
+                seen: Some(SHA),
+                ..asked(&hooks, &none)
+            },
+            STALE,
+        ),
+    ];
+    for (asked, why) in cases {
+        assert_eq!(decide(plugins, "hyscribe-test", asked), Err(why.into()));
+        assert!(!folder.join(FILE).exists());
+    }
+    assert_eq!(
+        decide(plugins, "other", asked(&none, &none)),
+        Err("other is not an installed plugin".into())
+    );
+    // A theme is never decided item by item.
+    let theme = include_str!("../../guest/theme/hyscribe.ext.toml");
+    let themes = tempfile::tempdir().unwrap();
+    let folder = themes.path().join("hyscribe-theme");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join(manifest::FILE), theme).unwrap();
+    assert_eq!(
+        decide(themes.path(), "hyscribe-theme", asked(&none, &none)),
+        Err("hyscribe-theme is not an installed plugin".into())
+    );
+    // Nor is one whose lock cannot be taken, or whose file cannot be written.
+    let gone = dir.path().join("gone");
+    assert!(
+        decide(&gone, "hyscribe-test", asked(&none, &none))
+            .unwrap_err()
+            .starts_with("cannot lock")
+    );
+    fs::create_dir(dir.path().join("hyscribe-test").join(FILE)).unwrap();
+    assert!(
+        decide(plugins, "hyscribe-test", asked(&set(&["hooks"]), &none))
+            .unwrap_err()
+            .starts_with("cannot write")
+    );
+    fs::remove_file(dir.path().join("hyscribe-test").join(manifest::FILE)).unwrap();
+    assert_eq!(
+        manifest_sha256(&Installed {
+            manifest: Manifest::parse(MANIFEST.as_bytes()).unwrap(),
+            folder: dir.path().join("hyscribe-test"),
+            approved: false,
+            disabled: false,
+        })
+        .map_err(|why| why.contains(manifest::FILE)),
+        Err(true)
+    );
+}
+
+/// A small generator of item subsets, the same every run.
+fn subsets(all: &BTreeSet<String>, count: usize) -> Vec<BTreeSet<String>> {
+    let items: Vec<&String> = all.iter().collect();
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut picked = Vec::new();
+    for _ in 0..count {
+        let mut subset = BTreeSet::new();
+        for item in &items {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            if seed.is_multiple_of(2) {
+                subset.insert((*item).clone());
+            }
+        }
+        picked.push(subset);
+    }
+    for item in &items {
+        picked.push(BTreeSet::from([(*item).clone()]));
+        let mut less = all.clone();
+        less.remove(*item);
+        picked.push(less);
+    }
+    picked
+}
+
+/// Whatever is decided, and whatever names `grants.txt` holds beyond the
+/// manifest, a plugin runs with no more than its manifest asks for and its
+/// approved items give: every item of its effective grants is an approved
+/// item of its manifest.
+#[test]
+fn a_plugin_never_runs_with_more_than_manifest_and_approval_give() {
+    let text = format!("{MANIFEST}personal = true\n");
+    let (dir, folder) = plugin(&text);
+    let manifest = found(dir.path()).manifest;
+    let all = items::of(&manifest);
+    let strangers = set(&[
+        "http.hosts:evil.test",
+        "capabilities.options:siteurl",
+        "database.write:users",
+    ]);
+    for subset in subsets(&all, 200) {
+        let mut decisions = decisions();
+        decisions.items.clear();
+        for item in subset.iter().chain(&strangers) {
+            let approve = Decided {
+                decision: Decision::Approve,
+                at: 1,
+                user: 1,
+            };
+            decisions.items.insert(item.clone(), approve);
+        }
+        fs::write(folder.join(FILE), decisions.text()).unwrap();
+        let installed = found(dir.path());
+        let Ok(Some((grants, limits))) = effective(&installed) else {
+            panic!("{subset:?}");
+        };
+        assert_eq!(limits, manifest.limits);
+        let ran = Manifest {
+            grants,
+            ..manifest.clone()
+        };
+        let given = items::of(&ran);
+        assert!(given.is_subset(&subset), "{:?}", given.difference(&subset));
+        assert!(given.is_subset(&all));
+        // What is approved is given, but for what goes with another.
+        let lost: BTreeSet<_> = subset.difference(&given).collect();
+        assert!(
+            lost.is_empty() || lost == BTreeSet::from([&"database.read:users".to_owned()]),
+            "{lost:?}"
+        );
+    }
+}
+
+#[test]
+fn an_update_renews_changed_limits_and_newly_required_items() {
+    let old = Manifest::parse(MANIFEST.as_bytes()).unwrap();
+    assert_eq!(renewed(Some(&old), &old), BTreeSet::new());
+    let text = MANIFEST.replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = ['hooks', 'request.client']",
+        1,
+    );
+    let requiring = Manifest::parse(text.as_bytes()).unwrap();
+    assert_eq!(
+        renewed(Some(&old), &requiring),
+        set(&["hooks", "request.client"])
+    );
+    // Fewer required items renew nothing.
+    assert_eq!(renewed(Some(&requiring), &old), BTreeSet::new());
+    let limited =
+        Manifest::parse(format!("{MANIFEST}\n[limits]\ncall_ms = 100\n").as_bytes()).unwrap();
+    assert_eq!(renewed(Some(&old), &limited), set(&["limits"]));
+    assert_eq!(
+        renewed(None, &requiring),
+        set(&["hooks", "limits", "request.client"])
+    );
+}
+
+#[test]
+fn a_swap_carries_what_an_update_keeps() {
+    let (dir, staging) = plugin(MANIFEST);
+    let old = Manifest::parse(MANIFEST.as_bytes()).unwrap();
+    // Nothing to carry, or a file that does not read, is left as it is.
+    assert!(carry(&staging, None, &old).is_ok());
+    fs::write(staging.join(FILE), "x").unwrap();
+    assert!(carry(&staging, None, &old).is_ok());
+    assert_eq!(fs::read(staging.join(FILE)).unwrap(), b"x");
+    let mut decisions = decisions();
+    let approve = Decided {
+        decision: Decision::Approve,
+        at: 1,
+        user: 1,
+    };
+    decisions.items.insert("limits".into(), approve);
+    fs::write(staging.join(FILE), decisions.text()).unwrap();
+    // The same limits and requirements keep every decision.
+    assert!(carry(&staging, Some(&old), &old).is_ok());
+    assert_eq!(read(&staging).unwrap(), Some(decisions.clone()));
+    let text = format!("{MANIFEST}\n[limits]\ncall_ms = 100\n");
+    let text = text.replacen("sdk = \"0.9\"", "sdk = \"0.9\"\nrequires = ['hooks']", 1);
+    let new = Manifest::parse(text.as_bytes()).unwrap();
+    assert!(carry(&staging, Some(&old), &new).is_ok());
+    let carried = read(&staging).unwrap().unwrap();
+    assert_eq!(
+        carried.items.keys().collect::<Vec<_>>(),
+        ["capabilities.mail", "http.hosts:api.test"]
+    );
+    // What it would keep is what the installed one approved, less those.
+    fs::write(staging.join(FILE), decisions.text()).unwrap();
+    let installed = found(dir.path());
+    assert_eq!(kept_through(&installed, &new), set(&["capabilities.mail"]));
+    assert_eq!(
+        kept_through(&installed, &installed.manifest.clone()),
+        set(&["capabilities.mail", "hooks"])
+    );
+    // A file it cannot write over fails the swap.
+    let readonly = staging.join(format!("{FILE}.new"));
+    fs::create_dir(&readonly).unwrap();
+    fs::create_dir(readonly.join("in")).unwrap();
+    assert!(carry(&staging, Some(&old), &new).is_err());
+}
+
+#[test]
+fn now_is_after_the_files_were_first_written() {
+    assert!(now() > 1_765_000_000);
+}

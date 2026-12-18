@@ -332,6 +332,7 @@ pub fn grants() -> Grants {
         capabilities: names(
             "ext_cap ext_edit ext_manage ext_probe ext_bad read view_site_health_checks",
         ),
+        copy_from: names("author administrator"),
         hosts: names("api.test redirect.test"),
         client: true,
         cookies: names("ext_pref ext_c_*"),

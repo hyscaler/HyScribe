@@ -4,13 +4,15 @@
 //! `plugins.php?action=activate` and `deactivate`, writing `active_plugins`
 //! and `recently_activated` as PHP writes them, so a site switched back to
 //! PHP WordPress finds the plugins the extensions stand in for active.
-//! Activating approves what the extension asks for and runs its `activate`
-//! export; deactivating runs its `deactivate` export and takes the approval
-//! back, each where PHP fires the plugin's hooks.
+//! Activating runs the extension's `activate` export with the permissions
+//! decided for it, after the permissions screen while any is undecided
+//! (ADR 0032); deactivating runs its `deactivate` export and keeps the
+//! decisions, each where PHP fires the plugin's hooks.
 
 use hyscribe_admin::actions::Asked;
 use hyscribe_admin::posts::Answer;
 use hyscribe_db::Write;
+use hyscribe_ext::decisions::State;
 use hyscribe_ext::installed::{self, Installed};
 use hyscribe_ext::{Fault, Report, Runtime};
 use hyscribe_kses::sanitize_key;
@@ -23,7 +25,7 @@ use super::{Acting, Saving, Stop, text};
 use crate::extensions::{Acted, Posting, Run, files, log};
 
 /// Why an activation stops when the extension's folder does not take it.
-const UNAPPROVED: &str = "the approval could not be written";
+const UNWRITTEN: &str = "the extension's folder could not be written";
 
 /// Why an activation stopped when the extension's database account could
 /// not be made (ADR 0025).
@@ -155,9 +157,11 @@ fn error_url(site: &dyn Acting, file: &str) -> String {
 }
 
 /// `activate_plugin()` of `$_REQUEST['plugin']`, then the plugin taken off
-/// `recently_activated` and its grants approved. Activating again enables
-/// an extension its faults disabled. The redirects PHP sends to the
-/// importers and Press This are not ported.
+/// `recently_activated`. An extension with a permission undecided, or one
+/// that does not run with those decided, is sent to its permissions screen
+/// instead (ADR 0032). Activating again enables an extension its faults
+/// disabled. The redirects PHP sends to the importers and Press This are
+/// not ported.
 pub(super) fn activate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -174,20 +178,21 @@ pub(super) fn activate<'a>(
         let given = asked.plugin();
         let file = text(php_trim(given.as_bytes()));
         let (runtime, extension) = validated(&file, site)?;
-        let own: Vec<String> = extension
-            .manifest
-            .grants
-            .database
-            .own
-            .iter()
-            .cloned()
-            .collect();
+        let (states, _) = hyscribe_ext::decisions::states(&extension);
+        let pending = states.values().any(|state| *state == State::Pending);
+        let granted = hyscribe_ext::decisions::effective(&extension);
+        let Some((grants, _)) = granted.ok().flatten().filter(|_| !pending) else {
+            let plugin = text(&urlencode(file.as_bytes()));
+            let to = format!("plugin-permissions.php?plugin={plugin}&activate=1");
+            return Ok(Answer::Redirect(site.admin_url(&to)));
+        };
+        let own: Vec<String> = grants.database.own.iter().cloned().collect();
         // A failed read fails the action's next statement.
         if matches!(write.other_installation(&own).await, Ok(Some(_))) {
             return Err(Stop::Died(Answer::Died(ANOTHER_SITE)));
         }
         let cleared = hyscribe_ext::faults::clear(&extension.folder);
-        cleared.map_err(|_| Error::Refused(UNAPPROVED))?;
+        cleared.map_err(|_| Error::Refused(UNWRITTEN))?;
         let mut current = active(write).await?;
         let mut marked = Ok(());
         if !current.iter().any(|(_, entry)| *entry == named(&file)) {
@@ -225,7 +230,7 @@ pub(super) fn activate<'a>(
         let autoload = Some(Autoload::Off);
         update_option(write, "recently_activated", &Value::Array(recent), autoload).await?;
         if let Some(accounts) = site.accounts() {
-            let (id, tables) = (&extension.manifest.id, &extension.manifest.grants.database);
+            let (id, tables) = (&extension.manifest.id, &grants.database);
             if crate::extensions::account(accounts, id, tables)
                 .await
                 .is_err()
@@ -234,8 +239,22 @@ pub(super) fn activate<'a>(
             }
             site.account_made(id);
         }
-        let approved = marked.and_then(|()| installed::approve(&extension));
-        approved.map_err(|_| Error::Refused(UNAPPROVED))?;
+        // The decisions written again, unchanged, are a new version of
+        // it: a running site loads it anew, so one its faults disabled runs.
+        let none = Default::default();
+        let again = hyscribe_ext::decisions::Asked {
+            approve: &none,
+            refuse: &none,
+            seen: None,
+            user: 0,
+            at: hyscribe_ext::decisions::now(),
+        };
+        let id = &extension.manifest.id;
+        let written = hyscribe_ext::decisions::decide(runtime.plugins(), id, again);
+        marked
+            .map_err(drop)
+            .and(written.map_err(drop))
+            .map_err(|()| Error::Refused(UNWRITTEN))?;
         Ok(redirect(site, asked, "activate"))
     })
 }
@@ -283,7 +302,8 @@ async fn deactivation(
 
 /// `deactivate_plugins()` of `$_REQUEST['plugin']`, then the plugin put
 /// first in `recently_activated` at the time of the request, and an
-/// installed extension's approval taken back.
+/// installed extension's database account dropped; its decided permissions
+/// stay for its next activation.
 pub(super) fn deactivate<'a>(
     write: &'a mut Write<'_>,
     asked: &'a Asked<'a>,
@@ -315,8 +335,6 @@ pub(super) fn deactivate<'a>(
         )
         .await?;
         if let Some((_, found)) = found(site, &file) {
-            installed::revoke(&found)
-                .map_err(|_| Error::Refused("the approval could not be removed"))?;
             // One left behind is dropped at the next start.
             if let Some(accounts) = site.accounts() {
                 let _ = accounts.remove(&found.manifest.id).await;

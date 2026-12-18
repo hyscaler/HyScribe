@@ -79,6 +79,7 @@ site = ["ext_site*"]
 [roles]
 names = ["ext_manager", "ext_fail"]
 capabilities = ["ext_cap", "ext_edit", "ext_manage", "ext_probe", "ext_bad", "read", "view_site_health_checks"]
+copy_from = ["author", "administrator"]
 
 [http]
 hosts = ["api.test", "redirect.test"]

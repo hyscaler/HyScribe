@@ -12,6 +12,22 @@ pub(crate) struct Output {
     pub(crate) err: String,
 }
 
+/// Every permission `found` asks for approved, as `hyscribe plugin grants
+/// --approve-all` approves them.
+pub(crate) fn approve_every(found: &hyscribe_ext::installed::Installed) {
+    use hyscribe_ext::decisions;
+    let every = hyscribe_ext::items::of(&found.manifest);
+    let asked = decisions::Asked {
+        approve: &every,
+        refuse: &Default::default(),
+        seen: None,
+        user: 0,
+        at: decisions::now(),
+    };
+    let plugins = found.folder.parent().unwrap();
+    decisions::decide(plugins, &found.manifest.id, asked).unwrap();
+}
+
 pub(crate) fn run_with(args: &[&str], env: &[(&str, &str)], home: &std::path::Path) -> Output {
     let env = env
         .iter()
@@ -1606,6 +1622,177 @@ fn uploads_go_to_their_folder() {
 #[path = "../../hyscribe-ext/tests/guest/mod.rs"]
 pub(crate) mod guest;
 
+/// `plugin grants` lists where each permission stands and decides them as
+/// asked: names, every name of a list, every pending one, or the optional
+/// ones refused; what it cannot decide changes nothing.
+#[test]
+fn plugin_grants() {
+    let home = tempfile::tempdir().unwrap();
+    let manifest = include_bytes!("../../hyscribe-ext/guest/hyscribe.ext.toml");
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", manifest, true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.path().join("hyscribe-test-0.1.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let installed = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+    assert_eq!(installed.code, 0, "{}", installed.err);
+    let grants = |args: &[&str]| {
+        let args = [&["plugin", "grants"], args].concat();
+        run_with(&args, &[], home.path())
+    };
+    let listed = grants(&["hyscribe-test"]);
+    assert_eq!(listed.code, 0, "{}", listed.err);
+    assert!(
+        listed
+            .out
+            .contains("\npending  hooks: Hooks, its actions, filters and shortcodes\n"),
+        "{}",
+        listed.out
+    );
+    assert!(
+        listed
+            .out
+            .ends_with("\nIt does not run until its permissions are decided.\n"),
+        "{}",
+        listed.out
+    );
+    let options = grants(&[
+        "hyscribe-test",
+        "--approve",
+        "capabilities.options:*",
+        "hooks",
+    ]);
+    assert_eq!(options.code, 0, "{}", options.err);
+    assert!(options.out.starts_with("Decided "), "{}", options.out);
+    assert!(
+        options
+            .out
+            .contains("\napproved capabilities.options:ext: Options, ext\n"),
+        "{}",
+        options.out
+    );
+    assert!(
+        options.out.contains("\napproved hooks: Hooks,"),
+        "{}",
+        options.out
+    );
+    assert!(
+        options
+            .out
+            .contains("\npending  capabilities.mail: Mail, wp_mail()\n"),
+        "{}",
+        options.out
+    );
+    let rest = grants(&[
+        "hyscribe-test",
+        "--refuse",
+        "capabilities.mail",
+        "--refuse-optional",
+        "--approve",
+        "http.hosts:api.test",
+    ]);
+    assert_eq!(rest.code, 0, "{}", rest.err);
+    assert!(
+        rest.out
+            .contains("\nrefused  capabilities.mail: Mail, wp_mail()\n"),
+        "{}",
+        rest.out
+    );
+    assert!(
+        rest.out
+            .contains("\napproved http.hosts:api.test: Sends requests to, api.test\n"),
+        "{}",
+        rest.out
+    );
+    assert!(!rest.out.contains("\npending "), "{}", rest.out);
+    assert!(!rest.out.contains("It does not run"), "{}", rest.out);
+    let all = grants(&[
+        "hyscribe-test",
+        "--approve-all",
+        "--approve",
+        "capabilities.mail",
+    ]);
+    assert!(
+        all.out.contains("\napproved capabilities.mail: "),
+        "{}",
+        all.out
+    );
+    let both = grants(&["hyscribe-test", "--approve-all", "--refuse-optional"]);
+    assert_eq!(both.code, 2);
+    assert!(
+        both.err.starts_with(
+            "error: the argument '--approve-all' cannot be used with '--refuse-optional'"
+        ),
+        "{}",
+        both.err
+    );
+    let unknown = grants(&["hyscribe-test", "--approve", "capabilities.options:nothing"]);
+    assert_eq!(unknown.code, 1);
+    assert_eq!(
+        unknown.err,
+        "error: capabilities.options:nothing is not a permission hyscribe-test asks for\n"
+    );
+    let missing = grants(&["other"]);
+    assert_eq!(
+        (missing.code, missing.err.as_str()),
+        (1, "error: other is not an installed plugin\n")
+    );
+    std::fs::write(home.path().join("plugins/hyscribe-test/grants.txt"), "x").unwrap();
+    let unread = grants(&["hyscribe-test"]);
+    assert!(
+        unread
+            .out
+            .contains("grants.txt does not read: every permission counts as refused.\n"),
+        "{}",
+        unread.out
+    );
+    // A decision writes the file anew.
+    let decided = grants(&["hyscribe-test", "--approve", "hooks"]);
+    assert_eq!(decided.code, 0, "{}", decided.err);
+    assert!(!decided.out.contains("does not read"), "{}", decided.out);
+    assert!(
+        decided.out.contains("\npending  capabilities.mail: "),
+        "{}",
+        decided.out
+    );
+    // A permission it requires is marked so; pending, it does not run.
+    let manifest = String::from_utf8(manifest.to_vec()).unwrap();
+    let requiring = manifest
+        .replacen(
+            "sdk = \"0.9\"",
+            "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+            1,
+        )
+        .replacen("version = \"0.1.0\"", "version = \"0.2.0\"", 1);
+    assert!(requiring.contains("0.2.0") && requiring.contains("requires"));
+    let package = hyscribe_testkit::hyx::zip(&[
+        ("hyscribe.ext.toml", requiring.as_bytes(), true),
+        ("extension.wasm", guest::component(), true),
+    ]);
+    let file = home.path().join("hyscribe-test-0.2.0.hyx");
+    std::fs::write(&file, package).unwrap();
+    let path = file.to_str().unwrap();
+    let updated = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
+    assert_eq!(updated.code, 0, "{}", updated.err);
+    let listed = grants(&["hyscribe-test"]);
+    assert!(
+        listed
+            .out
+            .contains("\npending  capabilities.mail, required: Mail, wp_mail()\n"),
+        "{}",
+        listed.out
+    );
+    assert!(
+        listed.out.ends_with(
+            "\nIt does not run: capabilities.mail is required: the extension does not run without it.\n"
+        ),
+        "{}",
+        listed.out
+    );
+}
+
 /// `plugin install` unpacks a local package into `plugins/`, and refuses
 /// root, a file it cannot read and a package it does not take.
 #[test]
@@ -1627,11 +1814,17 @@ fn plugin_install() {
     assert_eq!(unsigned.err, why);
     let output = run_with(&["plugin", "install", "--unsigned", path], &[], home.path());
     assert_eq!((output.code, output.err.as_str()), (0, ""));
-    assert_eq!(
-        output.out,
-        format!(
-            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it). Activate it from the Plugins screen.\n"
-        )
+    assert!(
+        output.out.starts_with(&format!(
+            "Installed HyScribe Test 0.1.0 into plugins/hyscribe-test/, standing in for hyscribe-test/hyscribe-test.php, unsigned (no signature {path}.minisig beside it).\nIt asks for:\n  capabilities.filesystem:uploads/ext: Mail attachments from, uploads/ext\n"
+        )),
+        "{}",
+        output.out
+    );
+    assert!(
+        output.out.ends_with("\nDecide its permissions with `hyscribe plugin grants hyscribe-test` or on its Permissions screen, and activate it from the Plugins screen.\n"),
+        "{}",
+        output.out
     );
     assert!(
         home.path()
@@ -1894,6 +2087,8 @@ fn plugin_delete() {
     let install = || {
         let output = run_with(&["plugin", "install", "--unsigned", path], &[], home);
         assert_eq!(output.code, 0);
+        let approved = ["plugin", "grants", "hyscribe-test", "--approve-all"];
+        assert_eq!(run_with(&approved, &[], home).code, 0);
     };
     let folder = home.join("plugins/hyscribe-test");
     let kept = home.join("packages/hyscribe-test-0.1.0.hyx");
@@ -2205,10 +2400,11 @@ fn plugin_delete_knows_a_renamed_port_active() {
     let why = "renamed is active: deactivate it";
     assert!(refused.err.contains(why), "{}", refused.err);
     assert!(folder.is_dir());
-    // An update to another file leaves the approved one active, which the
+    // An update to another file leaves the decided one active, which the
     // Plugins screen no longer finds: still refused, its uninstall not run.
-    let approved = folder.join("approved.ext.toml");
-    std::fs::copy(folder.join("hyscribe.ext.toml"), &approved).unwrap();
+    let found = hyscribe_ext::installed::list(&home.join("plugins")).remove(0);
+    approve_every(&found);
+    let decided = folder.join(hyscribe_ext::decisions::FILE);
     let moved = manifest.replace(
         "\"contact-form-7/wp-contact-form-7.php\"",
         "\"akismet/akismet.php\"",
@@ -2220,7 +2416,7 @@ fn plugin_delete_knows_a_renamed_port_active() {
     std::fs::write(&file, package).unwrap();
     let updated = run_with(&["plugin", "install", "--unsigned", path], &[], home);
     assert_eq!(updated.code, 0, "{}", updated.err);
-    assert!(approved.is_file());
+    assert!(decided.is_file());
     let refused = delete();
     assert!(refused.err.contains(why), "{}", refused.err);
     assert!(folder.is_dir());
@@ -2250,6 +2446,8 @@ fn plugin_delete_uninstalls_first() {
     let install = || {
         let output = run_with(&["plugin", "install", "--unsigned", &path], &[], home);
         assert_eq!(output.code, 0);
+        let approved = ["plugin", "grants", "hyscribe-test", "--approve-all"];
+        assert_eq!(run_with(&approved, &[], home).code, 0);
     };
     let delete = |args: &[&str], extra: &[(&str, &str)]| {
         let mut env = site_env(home);
@@ -2975,7 +3173,7 @@ fn plugin_delete_drops_the_account() {
     let same = "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]";
     install("0.1.1", same);
     let found = hyscribe_ext::installed::list(&home.join("plugins")).remove(0);
-    hyscribe_ext::installed::approve(&found).unwrap();
+    approve_every(&found);
     runtime.block_on(async {
         let writer = hyscribe_db::Writer::open(&root, Mode::Primary).await;
         let accounts = writer.unwrap().unwrap().accounts(&root).await.unwrap();

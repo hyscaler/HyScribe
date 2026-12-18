@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use hyscribe_db::{Connection, Writer};
-use hyscribe_ext::installed::APPROVED;
+use hyscribe_ext::decisions;
 use hyscribe_phpser::{Key, Value};
 use hyscribe_testkit::fixture_database;
 use hyscribe_testkit::writes::check_writes;
@@ -129,7 +129,7 @@ async fn case(
 }
 
 /// Each case writes PHP's rows, as one action whose every statement can
-/// fail; activation approves the extension, deactivation takes it back.
+/// fail; the decided permissions stay through both (ADR 0032).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_actions_write_php_s_rows() {
     let _turn = turn().await;
@@ -145,7 +145,7 @@ async fn the_actions_write_php_s_rows() {
         Some(path),
     )
     .await;
-    assert!(folder.join(APPROVED).is_file());
+    assert!(folder.join(decisions::FILE).is_file());
     assert!(!folder.join(hyscribe_ext::faults::FILE).exists());
     let other = ["wordfence/wordfence.php"];
     case(
@@ -172,7 +172,7 @@ async fn the_actions_write_php_s_rows() {
         Some(path),
     )
     .await;
-    assert!(!folder.join(APPROVED).exists());
+    assert!(folder.join(decisions::FILE).is_file());
     let both = [FILE, "wordfence/wordfence.php"];
     case(
         &writer,
@@ -368,9 +368,9 @@ async fn answer(
     .await
 }
 
-/// What PHP dies of, or cannot go on with, writes nothing; an approval
-/// that cannot be written or taken back stops the action, its rows rolled
-/// back.
+/// What PHP dies of, or cannot go on with, writes nothing; a version mark
+/// that cannot be written stops the action, its rows rolled back, and an
+/// activation with permissions undecided only redirects.
 #[tokio::test(flavor = "multi_thread")]
 async fn refusals_write_nothing() {
     let _turn = turn().await;
@@ -460,10 +460,11 @@ async fn refusals_write_nothing() {
         let uncleared = answer((&writer, &mut *conn), b"activate", &get, path.clone()).await;
         assert!(matches!(uncleared, Err(hyscribe_write::Error::Refused(_))));
         std::fs::remove_dir(folder.join(hyscribe_ext::faults::FILE)).unwrap();
-        // The approval the activation above wrote, made a folder.
-        std::fs::remove_file(folder.join(APPROVED)).unwrap();
-        std::fs::create_dir(folder.join(APPROVED)).unwrap();
-        let unapproved = answer(
+        // The version the activation above marked upgraded, made a folder.
+        let upgraded = folder.join(installed::UPGRADED);
+        let _ = std::fs::remove_file(&upgraded);
+        std::fs::create_dir(&upgraded).unwrap();
+        let unmarked = answer(
             (&writer, &mut *conn),
             b"activate",
             &format!("plugin={FILE}"),
@@ -471,17 +472,26 @@ async fn refusals_write_nothing() {
         )
         .await;
         assert!(
-            matches!(unapproved, Err(hyscribe_write::Error::Refused(_))),
-            "{unapproved:?}"
+            matches!(unmarked, Err(hyscribe_write::Error::Refused(UNWRITTEN))),
+            "{unmarked:?}"
         );
-        let unrevoked = answer(
+        std::fs::remove_dir(&upgraded).unwrap();
+        // Undecided permissions send the activation to the permissions screen.
+        std::fs::remove_file(folder.join(decisions::FILE)).unwrap();
+        let undecided = answer(
             (&writer, &mut *conn),
-            b"deactivate",
+            b"activate",
             &format!("plugin={FILE}"),
             path.clone(),
         )
         .await;
-        assert!(matches!(unrevoked, Err(hyscribe_write::Error::Refused(_))));
+        let to = format!(
+            "{SITE}/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php&activate=1"
+        );
+        assert!(
+            matches!(&undecided, Ok(Answer::Redirect(sent)) if *sent == to),
+            "{undecided:?}"
+        );
         Ok(())
     };
     // Nothing is written: the golden of one that writes tells no rows apart.
@@ -632,6 +642,9 @@ async fn served_with(
 ) -> (std::sync::Arc<crate::Site>, String, tempfile::TempDir) {
     let (plugins, folder) = plugins();
     std::fs::write(folder.join("hyscribe.ext.toml"), manifest).unwrap();
+    // What this manifest asks for, its limits included, approved.
+    let found = hyscribe_ext::installed::list(plugins.path()).remove(0);
+    crate::extensions::tests::approve_every(&found);
     let (site, cookies) = crate::admin::tests::logged_in(database, dir).await;
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     // The oracle's `upload_max_filesize`, for the forms posted.
@@ -761,7 +774,7 @@ async fn activation_and_deactivation_answer_as_php() {
             let response = live(&reloaded, to.trim_start_matches(SITE), &cookies).await;
             let page = page_of(response).await;
             let php = screen("x13active", "?activate=true&plugin_status=all&paged=1&s=");
-            assert!(!page.contains("hyscribe-grants"));
+            assert!(!page.contains("hyscribe-grants notice"));
             same(&compared(&php), &compared(&page), "activated");
         }
     }
@@ -814,7 +827,13 @@ async fn a_refused_activation_shows_its_reason() {
     let reloaded = site.reloaded().await.unwrap();
     let stored = reloaded.options.get("active_plugins").cloned();
     assert_eq!(format!("{} on", text(&stored.unwrap_or_default())), active);
-    assert!(!plugins.path().join("hyscribe-test").join(APPROVED).exists());
+    assert!(
+        plugins
+            .path()
+            .join("hyscribe-test")
+            .join(decisions::FILE)
+            .is_file()
+    );
 }
 
 /// An activation whose export fails writes nothing of its own (PHP's
@@ -867,7 +886,7 @@ async fn a_failed_activation_writes_nothing() {
     assert!(differences.contains("recently_activated"), "{differences}");
     assert!(!differences.contains("ext_active"), "{differences}");
     assert!(!differences.contains("active_plugins"), "{differences}");
-    assert!(!folder.join(APPROVED).exists());
+    assert!(folder.join(decisions::FILE).is_file());
 }
 
 /// A request through the router that reloads the site, as `serve` serves it.
@@ -1290,7 +1309,6 @@ async fn the_extension_runs_as_its_hooks_say() {
     assert_eq!(unnonced(&to), unnonced(&php_location));
     let active = option("active_plugins").await.unwrap_or_default();
     assert_eq!(text(&active), "a:0:{}");
-    assert!(!folder.join(APPROVED).exists());
     let page = page_of(live(&site, to.trim_start_matches(SITE), &cookies).await).await;
     let query = php_location.split_once("plugins").unwrap().1;
     same(
@@ -2967,6 +2985,7 @@ async fn the_own_table_is_php_s_and_upgrades_once() {
     let manifest = std::fs::read_to_string(folder.join("hyscribe.ext.toml")).unwrap();
     let shop = manifest.replace("own = [\"ext_log\"]", "own = [\"shop_links\"]");
     std::fs::write(folder.join("hyscribe.ext.toml"), shop).unwrap();
+    crate::extensions::tests::approve_every(&installed::find(plugins.path(), FILE).unwrap());
     raw_sql(
         &config,
         "CREATE TABLE wp_shop_options (a int); CREATE TABLE wp_shop_posts (a int)",
@@ -3130,6 +3149,7 @@ async fn the_extension_s_statements_run_end_to_end() {
         "read = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\npersonal = true",
     );
     std::fs::write(folder.join("hyscribe.ext.toml"), granted).unwrap();
+    crate::extensions::tests::approve_every(&installed::find(plugins.path(), FILE).unwrap());
     assert_eq!(act("activate").await, done("activate"));
     assert_eq!(
         sql(&site, personal, vec![]).await,
@@ -3260,6 +3280,8 @@ async fn the_extension_s_account_holds_its_grants() {
     let roomy = std::fs::read_to_string(&manifest).unwrap()
         + "\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n";
     std::fs::write(&manifest, roomy).unwrap();
+    let found = installed::find(plugins.path(), FILE).unwrap();
+    crate::extensions::tests::approve_every(&found);
     let site = std::sync::Arc::try_unwrap(site).ok().unwrap();
     let (site, unmade) = site.with_accounts(Some(accounts)).await;
     assert_eq!(unmade, "");
@@ -3309,6 +3331,39 @@ async fn the_extension_s_account_holds_its_grants() {
     assert_eq!(location(&act(&site, "activate").await), done("activate"));
     assert!(exists().await);
     assert_eq!(grants().await, whole);
+    // A decision on the permissions screen makes the account again for
+    // what is approved (ADR 0032).
+    let decide = async |site: &std::sync::Arc<crate::Site>, refused: &str, password: &str| {
+        let found = installed::find(plugins.path(), FILE).unwrap();
+        let sha = decisions::manifest_sha256(&found).unwrap();
+        let all = hyscribe_ext::items::of(&found.manifest);
+        let approve: String = all
+            .iter()
+            .filter(|item| *item != refused)
+            .map(|item| format!("&approve%5B%5D={}", text(&urlencode(item.as_bytes()))))
+            .collect();
+        let nonce = session_nonce(site, &cookies, &format!("plugin-permissions_{FILE}")).await;
+        let body = format!("_wpnonce={nonce}&package={sha}&pwd={password}{approve}");
+        let uri = "/hs-admin/plugin-permissions?plugin=hyscribe-test%2Fhyscribe-test.php";
+        // Through the router that reloads the site, as `serve` serves it.
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(axum::http::header::HOST, "127.0.0.1:8081")
+            .header(axum::http::header::COOKIE, &cookies)
+            .header(
+                axum::http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(crate::live(site.clone()), request);
+        assert_eq!(response.await.unwrap().status(), 302);
+    };
+    decide(&site, "database.read:comments", "").await;
+    assert_eq!(grants().await, whole[1..]);
+    decide(&site, "", "reference-only-password").await;
+    assert_eq!(grants().await, whole);
     let post = "SELECT ID FROM wp_posts WHERE ID = 1";
     assert!(sql(&site, post).await.contains("rows=[[Some(\"1\")]]"));
     let deleted = sql(&site, "DELETE FROM wp_ext_log WHERE id = 3").await;
@@ -3355,6 +3410,10 @@ async fn the_extension_s_account_holds_its_grants() {
         done("deactivate")
     );
     assert!(!exists().await);
+    // An inactive one's decision makes none.
+    decide(&site, "database.read:posts", "").await;
+    assert!(!exists().await);
+    decide(&site, "", "reference-only-password").await;
     // A start drops the account of an extension it finds inactive.
     raw_sql(
         &root,
@@ -3367,13 +3426,13 @@ async fn the_extension_s_account_holds_its_grants() {
     site = std::sync::Arc::new(reloaded);
     assert!(!exists().await);
     // An activation that fails after making the account drops it.
-    let approval = folder.join(APPROVED);
-    let _ = std::fs::remove_file(&approval);
-    std::fs::create_dir(&approval).unwrap();
+    let upgraded = folder.join(installed::UPGRADED);
+    let _ = std::fs::remove_file(&upgraded);
+    std::fs::create_dir(&upgraded).unwrap();
     let failed = act(&site, "activate").await;
     assert_ne!(failed.status(), 302);
     assert!(!exists().await);
-    std::fs::remove_dir(&approval).unwrap();
+    std::fs::remove_dir(&upgraded).unwrap();
     // Accounts that cannot log in: the activation stops, and a start leaves
     // the extension's statements failing.
     let unreachable = hyscribe_config::Database {
@@ -3393,7 +3452,7 @@ async fn the_extension_s_account_holds_its_grants() {
          WHERE option_name = 'active_plugins'",
     )
     .await;
-    installed::approve(&installed::list(plugins.path()).remove(0)).unwrap();
+    crate::extensions::tests::approve_every(&installed::list(plugins.path()).remove(0));
     let failing = site.reloaded().await.unwrap();
     let (failing, unmade) = failing
         .with_accounts(writer.accounts(&unreachable).await)
@@ -3403,6 +3462,8 @@ async fn the_extension_s_account_holds_its_grants() {
         "{unmade}"
     );
     let failing = std::sync::Arc::new(failing);
+    // A decision whose account cannot be made is kept, and logged.
+    decide(&failing, "database.read:comments", "").await;
     let closed = sql(&failing, post).await;
     assert!(
         closed.contains("the extension has no database account"),

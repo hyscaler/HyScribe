@@ -55,6 +55,9 @@ pub struct Grants {
     /// `[roles] capabilities`: the capabilities it gives or takes from any
     /// role, its own included.
     pub capabilities: BTreeSet<String>,
+    /// `[roles] copy_from`: the roles whose capabilities its roles copy or
+    /// are brought in line with (SDK 0.9).
+    pub copy_from: BTreeSet<String>,
     /// `[http] hosts`: the hosts it sends requests to, redirects included.
     pub hosts: BTreeSet<String>,
     /// `[request] client`: the client's address, user agent and referer,
@@ -344,6 +347,7 @@ impl Grants {
                 "Capabilities it gives roles",
                 self.capabilities.iter().cloned().collect(),
             ),
+            ("Roles it copies", self.copy_from.iter().cloned().collect()),
             ("Sends requests to", self.hosts.iter().cloned().collect()),
             ("Reads of the request", client.into_iter().collect()),
             ("Cookies it reads", self.cookies.iter().cloned().collect()),
@@ -543,6 +547,14 @@ impl Grants {
     pub(crate) fn role(&self, name: &str) -> Result<(), String> {
         allow(self.roles.contains(name), || {
             format!("role {name} is not in the manifest")
+        })
+    }
+
+    /// The role `from`, whose capabilities a role it adds copies or is
+    /// brought in line with.
+    pub(crate) fn copy_from(&self, from: &str) -> Result<(), String> {
+        allow(self.copy_from.contains(from), || {
+            format!("role {from} is not one it copies from in the manifest")
         })
     }
 

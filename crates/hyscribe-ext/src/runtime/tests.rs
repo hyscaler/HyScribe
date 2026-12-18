@@ -24,7 +24,7 @@ fn installed() -> (tempfile::TempDir, PathBuf, Runtime) {
 
 fn approve(runtime: &Runtime) {
     let found = installed::find(runtime.plugins(), FILE).unwrap();
-    installed::approve(&found).unwrap();
+    crate::decisions::tests::approve_every(&found);
 }
 
 fn files(files: &[&str]) -> Vec<String> {
@@ -220,9 +220,13 @@ fn a_disabled_extension_is_not_loaded() {
 fn activates_with_the_grants_its_activation_approves() {
     let (_dir, folder, runtime) = installed();
     let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let undecided = runtime.activating(&[], &found, site());
+    assert!(
+        matches!(undecided, Err(Fault::Refused(why)) if why == "its permissions are not decided")
+    );
+    approve(&runtime);
     let request = runtime.activating(&[], &found, site()).unwrap();
     assert_eq!(request.activate(0), Ok(()));
-    approve(&runtime);
     let active = files(&[FILE]);
     let request = runtime.activating(&active, &found, site()).unwrap();
     assert_eq!(request.index("hyscribe-test"), Some(0));
@@ -593,6 +597,7 @@ fn earlier_sdks_never_upgrade() {
 #[test]
 fn uninstalling_loads_the_extension_alone() {
     let (_dir, _, runtime) = installed();
+    approve(&runtime);
     let found = installed::find(runtime.plugins(), FILE).unwrap();
     let request = runtime.uninstalling(&found, site()).unwrap();
     assert_eq!(request.index("hyscribe-test"), Some(0));
@@ -622,7 +627,7 @@ fn runs_a_renamed_port_for_its_plugin_file() {
     std::fs::write(staging.join(COMPONENT), component()).unwrap();
     let folder = dir.path().join("hyscribe-forms");
     std::fs::rename(&staging, &folder).unwrap();
-    installed::approve(&installed::find(runtime.plugins(), CF7).unwrap()).unwrap();
+    crate::decisions::tests::approve_every(&installed::find(runtime.plugins(), CF7).unwrap());
     let request = runtime.request(&listed, None, site()).0.unwrap();
     assert_eq!(request.index("hyscribe-forms"), Some(0));
     assert_eq!(request.index("hyscribe-test"), None);
@@ -712,4 +717,93 @@ fn the_cron_hooks_are_the_active_extensions_actions() {
     assert!(!hooks.answers("ext_cron"));
     assert!(!hooks.answers("wp_version_check"));
     assert!(!runtime.cron_hooks(&[]).answers("ext_event"));
+}
+
+/// Each permission of the test extension refused alone: no call of its
+/// `init` traps or fails, and it loads, unless the transcript of answers its
+/// `init` checks itself against (`IN_INIT`) changed with the refusal; that
+/// is the guest's own check, run once every registration went through.
+#[test]
+fn each_permission_refused_alone_runs_without_a_fault() {
+    let (_dir, _, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let all = items::of(&found.manifest);
+    for item in all.difference(&items::mandatory(&found.manifest)) {
+        let refuse = std::collections::BTreeSet::from([item.clone()]);
+        let approve = &all - &refuse;
+        let asked = decisions::Asked {
+            approve: &approve,
+            refuse: &refuse,
+            seen: None,
+            user: 1,
+            at: 1,
+        };
+        decisions::decide(runtime.plugins(), "hyscribe-test", asked).unwrap();
+        let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+        let transcript = "Err(SdkError::Failed(\"runs in a request, not in init\"))\n";
+        match reports.as_slice() {
+            [] => {
+                let echoed = request.unwrap().filter("ext_echo", text("x"), &[]);
+                assert_eq!(echoed, text("x"), "{item}");
+            }
+            [
+                Report {
+                    hook,
+                    fault: Fault::Refused(said),
+                    ..
+                },
+            ] => {
+                assert!(
+                    hook == "load" && said.starts_with(transcript),
+                    "{item}: {said}"
+                );
+            }
+            _ => panic!("{item}: {reports:?}"),
+        }
+    }
+}
+
+/// A required permission withheld stops the extension with why, at the
+/// next request, and approving it runs it again at the one after.
+#[test]
+fn a_required_permission_withheld_stops_it() {
+    let (_dir, folder, runtime) = installed();
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let mail = std::collections::BTreeSet::from(["capabilities.mail".to_string()]);
+    let approve = &items::of(&found.manifest) - &mail;
+    let none = std::collections::BTreeSet::new();
+    let asked = |approve| decisions::Asked {
+        approve,
+        refuse: &none,
+        seen: None,
+        user: 1,
+        at: 1,
+    };
+    decisions::decide(runtime.plugins(), "hyscribe-test", asked(&approve)).unwrap();
+    let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
+    let requiring = manifest.replacen(
+        "sdk = \"0.9\"",
+        "sdk = \"0.9\"\nrequires = [\"capabilities.mail\"]",
+        1,
+    );
+    std::fs::write(folder.join(manifest::FILE), requiring).unwrap();
+    let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+    assert!(request.is_none());
+    let why = "capabilities.mail is required: the extension does not run without it; approve it on the plugin's Permissions screen in hs-admin";
+    assert!(
+        matches!(reports.as_slice(), [Report { fault: Fault::Refused(said), .. }] if said == why),
+        "{reports:?}"
+    );
+    // Nor does it activate.
+    let found = installed::find(runtime.plugins(), FILE).unwrap();
+    let refused = runtime.activating(&[], &found, site());
+    assert!(
+        matches!(&refused, Err(Fault::Refused(said)) if said == why),
+        "{:?}",
+        refused.err()
+    );
+    decisions::decide(runtime.plugins(), "hyscribe-test", asked(&mail)).unwrap();
+    let (request, reports) = runtime.request(&files(&[FILE]), None, site());
+    assert!(request.is_some());
+    assert_eq!(reports, Vec::new());
 }

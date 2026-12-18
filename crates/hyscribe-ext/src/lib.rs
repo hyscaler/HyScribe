@@ -20,6 +20,7 @@
 
 mod calls;
 mod clock;
+pub mod decisions;
 mod extension;
 pub mod faults;
 mod grants;

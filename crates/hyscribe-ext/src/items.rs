@@ -5,8 +5,8 @@
 //! one flag (`capabilities.mail`), the plain hooks as a whole (`hooks`) or
 //! the limits as a whole (`limits`). What runs is what the approved items name,
 //! of what the manifest asks for: a grant no item names is never given, and one whose dependency is not
-//! approved goes with it. The runtime does not use [`granted`] yet: the work
-//! item that stores the decisions wires it in.
+//! approved goes with it. The decisions themselves are kept in the
+//! plugin's folder ([`crate::decisions`]).
 
 use std::collections::BTreeSet;
 
@@ -27,7 +27,7 @@ type List = fn(&mut Grants) -> &mut BTreeSet<String>;
 type Flag = fn(&mut Grants) -> &mut bool;
 
 /// Each list of names an item can be, by the manifest's table and key.
-const LISTS: [(&str, List); 21] = [
+const LISTS: [(&str, List); 22] = [
     ("capabilities.options", |g| &mut g.options),
     ("capabilities.post_types", |g| &mut g.post_types),
     ("capabilities.filesystem", |g| &mut g.filesystem),
@@ -42,6 +42,7 @@ const LISTS: [(&str, List); 21] = [
     ("transients.site", |g| &mut g.site_transients),
     ("roles.names", |g| &mut g.roles),
     ("roles.capabilities", |g| &mut g.capabilities),
+    ("roles.copy_from", |g| &mut g.copy_from),
     ("http.hosts", |g| &mut g.hosts),
     ("request.cookies", |g| &mut g.cookies),
     ("options.read", |g| &mut g.read_options),
@@ -98,6 +99,120 @@ pub fn mandatory(manifest: &Manifest) -> BTreeSet<String> {
     items
 }
 
+/// Each item's heading, as the Plugins screen heads what a plugin asks for,
+/// by the key before its `:`, in the order the screens show them.
+pub const HEADINGS: [(&str, &str); 29] = [
+    (HOOKS, "Hooks"),
+    ("hooks.sensitive", "Sensitive hooks"),
+    ("capabilities.options", "Options"),
+    ("options.read", "Options it only reads"),
+    ("capabilities.post_types", "Post types"),
+    ("meta.keys", "Meta keys"),
+    ("meta.read", "Meta keys it reads"),
+    ("taxonomies.write", "Taxonomies it registers"),
+    ("taxonomies.read", "Taxonomies it reads"),
+    ("rest.namespaces", "REST namespaces"),
+    ("capabilities.mail", "Mail"),
+    ("capabilities.filesystem", "Mail attachments from"),
+    ("transients.names", "Transients"),
+    ("transients.site", "Site transients"),
+    ("roles.names", "Roles it adds"),
+    ("roles.capabilities", "Capabilities it gives roles"),
+    ("roles.copy_from", "Roles it copies"),
+    ("http.hosts", "Sends requests to"),
+    ("request.client", "Reads of the request"),
+    ("request.cookies", "Cookies it reads"),
+    ("users.profiles", "Reads of users"),
+    ("users.logins", "Reads of users"),
+    ("users.meta", "User meta it reads"),
+    ("capabilities.hash_schemes", "Signs with its schemes"),
+    ("database.own", "Database tables it creates"),
+    ("database.read", "Database tables it reads"),
+    ("database.write", "Database tables it writes"),
+    ("database.personal", "Personal data in the database"),
+    (LIMITS, "Limits"),
+];
+
+/// The heading of `item` and what it gives, in words, as the screens and
+/// the command line show it; none for a name that is no item.
+pub fn described(manifest: &Manifest, item: &str) -> Option<(&'static str, String)> {
+    let (key, name) = item.split_once(':').unwrap_or((item, ""));
+    let (_, heading) = HEADINGS.iter().find(|(named, _)| *named == key)?;
+    let words = match key {
+        HOOKS => "its actions, filters and shortcodes".to_string(),
+        LIMITS => {
+            let limits = manifest.limits;
+            format!(
+                "{} ms a call, {} ms a request and {} MiB",
+                limits.call().as_millis(),
+                limits.request().as_millis(),
+                limits.memory() >> 20
+            )
+        }
+        "capabilities.mail" => "wp_mail()".into(),
+        "request.client" => "the client's address, user agent and referer".into(),
+        "users.profiles" => {
+            "display names, nicenames, URLs, biographies, contact methods and published posts"
+                .into()
+        }
+        "users.logins" => "sign in names".into(),
+        "database.personal" => {
+            "commenters' email and IP addresses and browsers, posts' passwords".into()
+        }
+        "roles.copy_from" => format!("creates roles with the capabilities of {name}"),
+        "database.read" => match crate::tables::shows(name) {
+            Some(words) => format!("{name}: {words}"),
+            None => name.into(),
+        },
+        _ => name.into(),
+    };
+    Some((heading, words))
+}
+
+/// The capabilities that make a role one whose copy is a cautious item:
+/// they manage the site, its users, its plugins or its unfiltered markup.
+pub const ESCALATING: [&str; 7] = [
+    "manage_options",
+    "edit_users",
+    "promote_users",
+    "unfiltered_html",
+    "install_plugins",
+    "edit_plugins",
+    "activate_plugins",
+];
+
+/// Whether `item` is shown unchecked while pending, as one that sends data
+/// out, reads who is asking, writes WordPress's tables or changes who is
+/// logged in and what they may do (ADR 0032); every other is shown checked.
+/// `holds` answers whether the site's role holds a capability, for a copy
+/// of the administrator or of any role holding one of [`ESCALATING`].
+pub fn cautious(item: &str, holds: &dyn Fn(&str, &str) -> bool) -> bool {
+    let (key, name) = item.split_once(':').unwrap_or((item, ""));
+    match key {
+        "hooks.sensitive" | "http.hosts" => true,
+        "capabilities.mail" | "request.client" | "users.logins" | "database.personal" => true,
+        "database.write" => crate::tables::core(name),
+        "roles.copy_from" => {
+            name == "administrator" || ESCALATING.iter().any(|cap| holds(name, cap))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `item` is named as [`of`] names items, of whatever manifest:
+/// a list's key and a name of printable ASCII without spaces, a flag's key,
+/// [`HOOKS`] or [`LIMITS`].
+pub fn named(item: &str) -> bool {
+    match item.split_once(':') {
+        Some((key, name)) => {
+            LISTS.iter().any(|(listed, _)| *listed == key)
+                && (1..=255).contains(&name.len())
+                && name.bytes().all(|b| b.is_ascii_graphic())
+        }
+        None => [HOOKS, LIMITS].contains(&item) || FLAGS.iter().any(|(flag, _)| *flag == item),
+    }
+}
+
 /// The grants and limits `manifest` runs with when the items `approved` are
 /// approved and every other is not: an error naming a mandatory item that
 /// is not approved, as then it does not run at all.
@@ -110,6 +225,25 @@ pub fn granted(
             "{item} is required: the extension does not run without it"
         ));
     }
+    let grants = effective(manifest, approved);
+    // The one grant that needs another: a required read of `users` is
+    // refused with the reason when its profiles are not approved.
+    let item = "database.read:users";
+    if manifest.grants.database.read.contains("users")
+        && !grants.database.read.contains("users")
+        && mandatory(manifest).contains(item)
+    {
+        return Err(format!(
+            "{item} is required but needs users.profiles, which is not approved"
+        ));
+    }
+    Ok((grants, manifest.limits))
+}
+
+/// The grants the items `approved` give of `manifest`'s, whether or not its
+/// mandatory items are among them: what [`granted`] gives once they are,
+/// and what an `uninstall` runs with whatever was approved.
+pub fn effective(manifest: &Manifest, approved: &BTreeSet<String>) -> Grants {
     let mut source = manifest.grants.clone();
     let mut grants = Grants {
         plugin_file: source.plugin_file.clone(),
@@ -141,15 +275,9 @@ pub fn granted(
     // The one grant that needs another: what `Grants::check` refuses is
     // never left standing, so reading `users` goes with `[users] profiles`.
     if grants.reads_users_unseen() {
-        let item = "database.read:users";
-        if mandatory(manifest).contains(item) {
-            return Err(format!(
-                "{item} is required but needs users.profiles, which is not approved"
-            ));
-        }
         grants.database.read.remove("users");
     }
-    Ok((grants, manifest.limits))
+    grants
 }
 
 /// Every field of the grants and of the `[database]` tables, named without
@@ -176,6 +304,7 @@ fn every_field(grants: Grants, tables: Tables) {
         site_transients: _,
         roles: _,
         capabilities: _,
+        copy_from: _,
         hosts: _,
         client: _,
         profiles: _,

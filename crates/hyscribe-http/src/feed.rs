@@ -36,30 +36,20 @@ pub(crate) struct Feed {
     /// The query found nothing past its first page: an empty feed of the
     /// 404 page, sent as a 404.
     not_found: bool,
+    /// What `WP::send_headers()` says of it: its type, its `Last-Modified`
+    /// and its `ETag`.
+    pub(crate) sent: [(&'static str, String); 3],
+    /// The client's copy is the current one: a 304.
+    current: bool,
 }
 
 impl Feed {
-    /// What `WP::send_headers()` says of it: its type in `charset`, its
-    /// `Last-Modified` and its `ETag`.
-    pub(crate) fn headers(&self, charset: &str, now: i64) -> [(&'static str, String); 3] {
-        let changed = match &self.comments {
-            Some(comments) => self.last_post.clone().max(comments.last.clone()),
-            None => self.last_post.clone(),
-        };
-        let last_modified = last_modified(changed.as_deref(), now);
-        let etag = format!("\"{}\"", md5(last_modified.as_bytes()));
-        let content_type = format!("{}; charset={charset}", self.format.content_type());
-        [
-            ("Content-Type", content_type),
-            ("Last-Modified", last_modified),
-            ("ETag", etag),
-        ]
-    }
-
-    /// Whether the client's copy, as `asked` names it, is the current one.
-    pub(crate) fn current(&self, now: i64, asked: &HeaderMap) -> bool {
-        let [_, (_, last_modified), (_, etag)] = self.headers("", now);
-        not_modified(asked, &last_modified, &etag)
+    /// Whether the client's copy, as `asked` names it, is the current one,
+    /// kept for the answer.
+    pub(crate) fn current(&mut self, asked: &HeaderMap) -> bool {
+        let [_, (_, last_modified), (_, etag)] = &self.sent;
+        self.current = not_modified(asked, last_modified, etag);
+        self.current
     }
 
     /// A comment feed, which names commenters and is never cached (ADR 0027).
@@ -139,12 +129,26 @@ pub(crate) async fn outcome(
     page.and_then(|page| {
         last_post.and_then(|last_post| {
             comments.map(|comments| {
+                let changed = match &comments {
+                    Some(comments) => last_post.clone().max(comments.last.clone()),
+                    None => last_post.clone(),
+                };
+                let last_modified = last_modified(changed.as_deref(), page.request.now);
+                let etag = format!("\"{}\"", md5(last_modified.as_bytes()));
+                let charset = site.option("blog_charset");
+                let content_type = format!("{}; charset={charset}", format.content_type());
                 let feed = Feed {
                     last_post,
                     comments,
                     format,
                     redirect,
                     not_found,
+                    sent: [
+                        ("Content-Type", content_type),
+                        ("Last-Modified", last_modified),
+                        ("ETag", etag),
+                    ],
+                    current: false,
                 };
                 feed_outcome(page, feed)
             })
@@ -217,14 +221,12 @@ pub(crate) async fn respond(
     feed: Feed,
     (headers, viewer): (&HeaderMap, Option<Arc<crate::viewer::Viewer>>),
 ) -> Response {
-    let charset = site.option("blog_charset");
-    let [(_, content_type), (_, last_modified), (_, etag)] =
-        feed.headers(&charset, page.request.now);
+    let [(_, content_type), (_, last_modified), (_, etag)] = feed.sent;
     let cache = [
-        (header::LAST_MODIFIED, last_modified.clone()),
+        (header::LAST_MODIFIED, last_modified),
         (header::ETAG, etag.clone()),
     ];
-    if not_modified(headers, &last_modified, &etag) {
+    if feed.current {
         return (StatusCode::NOT_MODIFIED, cache).into_response();
     }
     if let Some(location) = feed.redirect {
@@ -239,6 +241,7 @@ pub(crate) async fn respond(
         // `nocache_headers()` takes back the `Last-Modified`.
         let mut headers = login::nocache();
         headers.push((header::ETAG, etag));
+        let charset = site.option("blog_charset");
         headers.push((header::CONTENT_TYPE, format!("text/xml; charset={charset}")));
         return login::response(StatusCode::NOT_FOUND, headers, INVALID.into());
     }

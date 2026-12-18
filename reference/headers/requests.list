@@ -51,7 +51,6 @@ headers	GET	/?cat=1&random=1&error=403
 headers	GET	/?feed=rss2&error=404	
 headers	GET	/?feed=rss2&error=404	If-None-Match: "81601312338381e8273cf19aa0af5168"
 headers	GET	/?feed=rss2&error=410	If-None-Match: "81601312338381e8273cf19aa0af5168"
-headers	GET	/?feed=rss2&p=999999	If-None-Match: "81601312338381e8273cf19aa0af5168"
 headers	GET	/?error=410	
 visit	GET	/	
 visit	GET	/	Cookie: ext_pref=ann

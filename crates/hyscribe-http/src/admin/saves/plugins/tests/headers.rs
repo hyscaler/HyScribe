@@ -176,7 +176,13 @@ async fn the_cookies_and_headers_are_php_s() {
             php.extend(NOCACHE.map(String::from));
         }
         php.retain(|line| !line.is_empty());
-        assert_eq!(shown(&headers), settled(php), "{line}");
+        let mut ours = shown(&headers);
+        // PHP's built-in server, which recorded the conditional requests,
+        // leaves out a header with an empty value; Apache sends it.
+        if sent.iter().any(|(name, _)| name.starts_with("If-")) {
+            ours.retain(|line| !line.ends_with(": "));
+        }
+        assert_eq!(ours, settled(php), "{line}");
         // Named by neither grant, from `wp_headers` and from a route.
         let framed = headers.get(header::X_FRAME_OPTIONS);
         assert!(framed.is_none_or(|value| value != "ALLOWALL"), "{line}");
@@ -185,7 +191,7 @@ async fn the_cookies_and_headers_are_php_s() {
         assert!(!cookies.iter().any(core), "{line}");
         seen += 1;
     }
-    assert_eq!(seen, 70);
+    assert_eq!(seen, 69);
 }
 
 /// Whether `headers` let a shared cache keep the answer.

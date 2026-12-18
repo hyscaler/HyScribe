@@ -1957,12 +1957,19 @@ fn begun(
         _ => false,
     };
     let status = error_status(asked.query);
-    let missing = missing || status == Some(StatusCode::NOT_FOUND);
-    let closed = asked.viewer.is_some() || missing || protected(&outcome);
+    let asks_404 = status == Some(StatusCode::NOT_FOUND);
+    let closed = asked.viewer.is_some() || missing || asks_404 || protected(&outcome);
     let refused = status.filter(|s| matches!(s.as_u16(), 403 | 500 | 502 | 503));
-    let current = matches!(&outcome, Outcome::Feed(page, feed)
-        if feed.current(page.request.now, headers));
-    headers_sent(site, &outcome, asked, refused.is_some() || current);
+    // An `error` query var comes before the conditional GET, as in PHP.
+    let error = asked.query.get("error");
+    let plain = error.is_none_or(|error| is_empty_string(error.as_bytes()));
+    let mut outcome = outcome;
+    let current = match &mut outcome {
+        Outcome::Feed(_, feed) => plain && feed.current(headers),
+        _ => false,
+    };
+    let ends = refused.is_some() || current;
+    headers_sent(site, &outcome, asked, (plain, asks_404), ends);
     match refused {
         Some(status) => ControlFlow::Break((Outcome::Refused(status), closed)),
         None if current => ControlFlow::Break((outcome, closed)),
@@ -2018,10 +2025,17 @@ fn over<T>(
 }
 
 /// `WP::send_headers()` for the extensions: the `wp_headers` filter over
-/// the headers of `outcome` WordPress sends there, but the `X-Pingback`
-/// HyScribe has no server for, then the `send_headers` action unless the
-/// answer `ends` before it.
-fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>, ends: bool) {
+/// the headers of `outcome` WordPress sends there, `plain` with no `error`
+/// query var and `missing` for one of 404, but the `X-Pingback` HyScribe
+/// has no server for, then the `send_headers` action unless the answer
+/// `ends` before it.
+fn headers_sent(
+    site: &Arc<Site>,
+    outcome: &Outcome,
+    asked: &Asked<'_>,
+    (plain, missing): (bool, bool),
+    ends: bool,
+) {
     let attached = |r: &&extensions::Running| {
         r.request.attached("wp_headers") || r.request.attached("send_headers")
     };
@@ -2031,7 +2045,6 @@ fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>, ends: bo
     let text = |value: String| Value::String(value.into_bytes());
     let charset = site.option("blog_charset");
     let mut core: Vec<(&str, Value)> = Vec::new();
-    let missing = error_status(asked.query) == Some(StatusCode::NOT_FOUND);
     if asked.viewer.is_some() || missing || protected(outcome) {
         for ((_, value), name) in login::nocache()
             .into_iter()
@@ -2041,13 +2054,10 @@ fn headers_sent(site: &Arc<Site>, outcome: &Outcome, asked: &Asked<'_>, ends: bo
         }
         core.push(("Last-Modified", Value::Bool(false)));
     }
-    let error = asked.query.get("error");
-    let plain = error.is_none_or(|error| is_empty_string(error.as_bytes()));
     match outcome {
         // `error` leaves a feed's headers out, and any but 404 the type.
-        Outcome::Feed(page, feed) if plain => {
-            let headers = feed.headers(&charset, page.request.now);
-            for (name, value) in headers {
+        Outcome::Feed(_, feed) if plain => {
+            for (name, value) in feed.sent.clone() {
                 core.retain(|(known, _)| *known != name);
                 core.push((name, text(value)));
             }

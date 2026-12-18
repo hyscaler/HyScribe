@@ -557,13 +557,16 @@ impl Site for TestSite {
                 fails(name)?;
                 Value::Bool(name == "is_home" && !readable("post"))
             }
-            ContextCall::Get(name, _) if name == "bytes" => Value::String(vec![0xff]),
+            ContextCall::Get(name, _) if name == "is_plugin_inactive" => Value::String(vec![0xff]),
             ContextCall::Get(name, _) if name == "get_the_excerpt" => {
                 let types = ["post", "ext_item", "secret"].map(|t| format!("{t}:{}", readable(t)));
                 text(&types.join(" "))
             }
             ContextCall::Get(name, args) => {
                 fails(name)?;
+                if args.first().is_some_and(|arg| arg.to_php_string() == b"fail") {
+                    return Err(FAIL.into());
+                }
                 let args = args
                     .iter()
                     .map(|arg| String::from_utf8_lossy(&arg.to_php_string()).into_owned());
@@ -1115,6 +1118,8 @@ fn the_context_reaches_the_site_and_escapes() -> Result<(), Fault> {
         r#"Err(SdkError::Invalid("a value that does not decode"))"#,
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Err(SdkError::Failed("the database went away"))"#,
+        // A read that is in no list of the host's is refused before the site.
+        r#"Err(SdkError::Denied("get_fail is not a context read an extension may make"))"#,
         r#"Err(SdkError::Failed("the database went away"))"#,
         r#"Ok("[ext]a[gallery] ext") Ok("post:true ext_item:true secret:false")"#,
         r#"Ok("wp_hash(d)") Ok("get_avatar_url(1,Array)")"#,
@@ -2653,6 +2658,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
         r#"Ok("get_author_posts_url(1)")"#,
         not_a_count,
         r#"Ok(Text("get_users(Array)"))"#,
+        r#"Ok("get_avatar_url(1,Array)")"#,
     ];
     let beyond = [
         r#"Ok("get_the_author_meta(user_login,1)")"#,
@@ -2735,7 +2741,7 @@ fn links_and_reads_need_their_grants() -> Result<(), Fault> {
     };
     without_profiles.database.read.remove("users");
     let expected = joined(vec![
-        vec![no_profiles.clone(); 8],
+        vec![no_profiles.clone(); 9],
         vec![unlisted("")],
         vec![no_profiles.clone(); 2],
         own_meta.to_vec(),

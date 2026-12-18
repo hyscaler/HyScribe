@@ -83,7 +83,7 @@ fn card(name: &str, extra: &str) -> Option<ExtBlock> {
     Some(ExtBlock {
         name: name.into(),
         metadata: json_decode(metadata.as_bytes())?,
-        dynamic: name == "ext/card",
+        dynamic: name != "ext/plain",
     })
 }
 

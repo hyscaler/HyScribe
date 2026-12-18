@@ -1130,7 +1130,9 @@ pub fn row(
         if lock.is_some() { " wp-locked" } else { "" },
         ancestors(&|id| site.post(id), post).len()
     );
-    let class = site.post_class(&class, post);
+    // PHP prints the list as the filters left it; an extension's callback is
+    // not trusted with the screen's markup.
+    let class = esc_attr(site.post_class(&class, post).as_bytes());
     let mut out = format!("\t\t<tr id=\"post-{}\" class=\"{class}\">\n\t\t\t", post.id);
     for column in columns {
         let key = column.key;

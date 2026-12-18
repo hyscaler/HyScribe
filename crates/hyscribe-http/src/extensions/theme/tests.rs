@@ -1843,11 +1843,23 @@ async fn styles_are_served_as_far_as_ported() {
         };
         assert_eq!(theme.register_asset("x", &script), Err(UNSERVED.into()));
         let needs = Asset {
-            deps: vec!["a".into()],
+            deps: vec!["nobody".into()],
             ..style("d")
         };
         theme.register_asset("x", &needs).unwrap();
         theme.register_asset("a-plugin", &style("a")).unwrap();
+        // A handle registered again keeps its first registration.
+        let again = Asset {
+            src: "b.css".into(),
+            ..style("a")
+        };
+        theme.register_asset("b-plugin", &again).unwrap();
+        let kept = lock(&theme.0).assets.clone();
+        assert_eq!(kept.iter().filter(|(_, a)| a.handle == "a").count(), 1);
+        assert_eq!(
+            kept.iter().find(|(_, a)| a.handle == "a").unwrap().0,
+            "a-plugin"
+        );
         assert!(theme.styles().is_empty());
         theme.begin((&site, &request), &[], (&untitled(), None));
         // Without the theme's `theme.json`, its head is not served.
@@ -1864,15 +1876,15 @@ async fn styles_are_served_as_far_as_ported() {
         );
         theme.enqueue(AssetKind::Style, "a").unwrap();
         theme.enqueue(AssetKind::Style, "unknown").unwrap();
-        // One that needs another is not served yet.
-        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Err(UNSERVED.into()));
+        // One that needs what no extension registered is left out, as in PHP.
+        assert_eq!(theme.enqueue(AssetKind::Style, "d"), Ok(()));
         let Ok(Value::String(printed)) = theme.answer(&head) else {
             panic!("no head");
         };
         let printed = String::from_utf8(printed).unwrap();
         let href = "href='http://127.0.0.1:8081/wp-content/plugins/a-plugin/a.css?ver=7.2'";
         assert!(printed.contains(href), "{printed}");
-        assert!(!printed.contains("unknown"));
+        assert!(!printed.contains("unknown") && !printed.contains("d.css"));
         // Core's styles the head enqueued are not the extensions'.
         let handles: Vec<String> = theme.styles().into_iter().map(|link| link.handle).collect();
         assert_eq!(handles, ["a"]);
@@ -2021,6 +2033,118 @@ async fn style_media_and_rtl_print_as_php_prints_them() {
         assert_eq!(data, Ok(false));
         let data = theme.add_data(AssetKind::Style, "nobody", ("alt", "1"));
         assert_eq!(data, Err(UNSERVED.into()));
+    })
+    .await
+    .unwrap();
+}
+
+/// PHP's printing of stylesheets that need others,
+/// `reference/inline-styles/deps-golden.php`.
+const DEPS: &str = include_str!("../../../tests/golden/style-deps.tsv");
+
+/// A stylesheet brings the ones it needs before it, depth first and once
+/// each, in the order `WP_Dependencies::all_deps()` gives, each for its own
+/// medium; what no extension registered is not served.
+#[tokio::test(flavor = "multi_thread")]
+async fn styles_with_dependencies_print_as_php_prints_them() {
+    let (site, request) = hello_page("/").await;
+    tokio::task::spawn_blocking(move || {
+        let global = Arc::new(hyscribe_render::theme::classic_global_styles(
+            Some(HELLO_THEME_JSON),
+            None,
+            &no_supports,
+        ));
+        let mut cases = 0;
+        for row in DEPS
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+        {
+            let &[name, registered, queue, php] = row.as_slice() else {
+                panic!("{row:?}");
+            };
+            let theme = Theme::default();
+            for item in registered.split(';') {
+                let (handle, rest) = item.split_once('=').unwrap();
+                let (deps, media) = rest.split_once('@').unwrap_or((rest, ""));
+                let style = Asset {
+                    kind: AssetKind::Style,
+                    handle: handle.into(),
+                    src: format!("{handle}.css"),
+                    deps: deps
+                        .split(',')
+                        .filter(|dep| !dep.is_empty())
+                        .map(String::from)
+                        .collect(),
+                    version: Some("1.0".into()),
+                    placement: media.into(),
+                };
+                theme.register_asset("hyscribe-test", &style).unwrap();
+            }
+            theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+            let queued: Vec<_> = queue
+                .split(',')
+                .map(|handle| theme.enqueue(AssetKind::Style, handle))
+                .collect();
+            assert!(queued.iter().all(Result::is_ok), "{name}: {queued:?}");
+            let head = ThemeCall::Print("wp_head".into(), Vec::new());
+            let Ok(Value::String(printed)) = theme.answer(&head) else {
+                panic!("no head");
+            };
+            let printed = String::from_utf8(printed).unwrap();
+            let php = String::from_utf8(hyscribe_testkit::unhex(php)).unwrap();
+            assert!(printed.contains(&php), "{name}: {printed}");
+            // Nothing else of the extension's is printed.
+            let links = |text: &str| text.matches("id='").count();
+            let theirs = printed
+                .matches("/wp-content/plugins/hyscribe-test/")
+                .count();
+            assert_eq!(theirs, links(&php), "{name}: {printed}");
+            cases += 1;
+        }
+        assert_eq!(cases, 14);
+        // A style that needs itself, through any, is refused.
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+        let needs = |handle: &str, dep: &str| Asset {
+            kind: AssetKind::Style,
+            handle: handle.into(),
+            src: "a.css".into(),
+            deps: vec![dep.into()],
+            version: None,
+            placement: String::new(),
+        };
+        theme
+            .register_asset("a-plugin", &needs("c1", "c2"))
+            .unwrap();
+        theme
+            .register_asset("a-plugin", &needs("c2", "c1"))
+            .unwrap();
+        assert_eq!(
+            theme.enqueue(AssetKind::Style, "c1"),
+            Err("c1 would need itself".into())
+        );
+        // A chain of many thousands is walked on the heap, not the stack.
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global.clone())));
+        theme
+            .register_asset("a-plugin", &needs("l0", "nobody"))
+            .unwrap();
+        for i in 1..30_000 {
+            let style = needs(&format!("l{i}"), &format!("l{}", i - 1));
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        assert_eq!(theme.enqueue(AssetKind::Style, "l29999"), Ok(()));
+        let theme = Theme::default();
+        theme.begin((&site, &request), &[], (&untitled(), Some(global)));
+        let mut first = needs("l0", "x");
+        first.deps.clear();
+        theme.register_asset("a-plugin", &first).unwrap();
+        for i in 1..30_000 {
+            let style = needs(&format!("l{i}"), &format!("l{}", i - 1));
+            theme.register_asset("a-plugin", &style).unwrap();
+        }
+        assert_eq!(theme.enqueue(AssetKind::Style, "l29999"), Ok(()));
+        assert_eq!(theme.styles().len(), 30_000);
     })
     .await
     .unwrap();

@@ -2,6 +2,10 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Erasing personal data needs deleting users
+
+- The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
 ## 2026-12-17: A failed cron job is tried again in the next run
 
 - The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so

@@ -285,7 +285,11 @@ impl Manifest {
         }
         let keys = [
             ("[database] indexes", &self.grants.database.indexes, BASICS),
-            ("[capabilities] image_sizes", &self.grants.image_sizes, BASICS),
+            (
+                "[capabilities] image_sizes",
+                &self.grants.image_sizes,
+                BASICS,
+            ),
             ("[request] cookies", &self.grants.cookies, BASICS),
             ("[options] read", &self.grants.read_options, BASICS),
             ("[request] set_cookies", &self.grants.set_cookies, HEADERS),

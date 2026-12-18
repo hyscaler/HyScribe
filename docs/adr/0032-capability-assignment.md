@@ -68,6 +68,7 @@ Each item, refused:
 | `request.cookies` | the cookie reads as absent |
 | `users.profiles`, `users.logins` | reads answer as for a user the site does not show (`false`) |
 | `capabilities.hash_schemes` | `wp_hash()` with the scheme answers `denied`; the SDK answers an empty string, which verifies nothing |
+| `capabilities.image_sizes` | `add_image_size()` of the name answers `denied` and the size is not registered, as PHP without the plugin has no such size |
 | `database.own` | `db::delta` answers `failed`; statements naming the table answer `false` with `last_error` saying the table is not granted |
 | `database.read`, `database.write` | statements naming the table (or writing it, for `write` refused and `read` approved) answer `false` with `last_error`, as `$wpdb` answers a refused statement |
 | `database.personal` | the personal columns are left out of the derived tables, as without the grant today |

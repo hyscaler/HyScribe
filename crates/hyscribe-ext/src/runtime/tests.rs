@@ -580,6 +580,10 @@ fn earlier_sdks_never_upgrade() {
     let manifest = String::from_utf8(MANIFEST.to_vec()).unwrap();
     let earlier = manifest.replace("sdk = \"0.9\"", "sdk = \"0.6\"");
     let earlier = earlier.replace("cookies = [\"ext_pref\", \"ext_c_*\"]\n", "");
+    let earlier = earlier.replace(
+        "image_sizes = [\"ext_wide\", \"ext_crop\", \"ext_corner\"]\n",
+        "",
+    );
     let earlier = earlier.replace("[options]\nread = [\"users_can_register\"]\n\n", "").replace(
         "\n[database]\nown = [\"ext_log\"]\nread = [\"posts\", \"comments\", \"options\", \"usermeta\", \"users\"]\nwrite = [\"ext_fields\", \"postmeta\"]\nindexes = [\"comments.ext_idx_type(comment_type,comment_post_ID)\"]\n",
         "\n",

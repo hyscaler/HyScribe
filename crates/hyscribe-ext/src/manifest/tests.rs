@@ -446,6 +446,10 @@ fn cookies_and_option_reads_need_sdk_0_8() {
             "[database]\nindexes = ['posts.a(ID)']\n",
             "[database] indexes",
         ),
+        (
+            "[capabilities]\nimage_sizes = ['shop_thumb']\n",
+            "[capabilities] image_sizes",
+        ),
     ] {
         let old = sdk(&plugin(extra), "sdk = \"0.7\"");
         assert_eq!(refused(&old), format!("{what} needs SDK 0.8 or later"));

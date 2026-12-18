@@ -350,6 +350,7 @@ pub fn grants() -> Grants {
         logins: true,
         user_meta: names("ext_title ext_note_*"),
         hash_schemes: names("ext_scheme"),
+        image_sizes: names("ext_wide ext_crop ext_corner"),
         database: hyscribe_ext::Tables {
             own: names("ext_log"),
             read: names("posts comments options usermeta users"),

@@ -8,10 +8,28 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - The SQL checker takes `FOR UPDATE`, `SKIP LOCKED` and `LOCK IN SHARE MODE` on the tables an extension writes, found by running WooCommerce 11.3.2's statements through it; its stock reservations, session upserts, counters and reports now have PHP's answers as tests on MariaDB and MySQL
 - Decision: an extension may add indexes to WordPress's own tables when its manifest declares them and the administrator approves, as PHP plugins add theirs. Plain indexes only, never another change to a core table. Deactivation keeps them, `uninstall` drops them ([ADR 0003](docs/adr/0003-database-compatibility-contract.md), amended)
 
+## 2026-12-18: Widget routes answer anyone alike, whatever the widgets' stored form
+
+- Security fix: an anonymous OPTIONS request to the sidebars and widgets routes, or a batch request holding a sub-request to them, was answered 501 where the site's widget options are in an old or unported form, and 200 or the sub-request's own refusal elsewhere, which told a visitor how the site stores its widgets. The 501 is now only for who may edit theme options; anyone else gets the route's description or the sub-request's 401 or 403, as PHP answers
+- Tests: a visitor's and an editor's OPTIONS over a stored form equal their answers over a ported one, a visitor's batch sub-request is refused with 401, and the administrator still gets 501
+- Docs: the security model now records that the RSS block's host allowlist is built
+
+## 2026-12-18: Erasing personal data needs deleting users
+
+- The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP
+
+## 2026-12-17: image sizes from extensions and themes
+
+- A theme's `add_image_size()` and `set_post_thumbnail_size()` and a plugin's `add_image_size()` (SDK 0.8, the `image-sizes` interface and the manifest's `[capabilities] image_sizes`) register sizes that uploads, the REST media routes, the media screen and the named size lookups use, in PHP's order; at most 32 added sizes of at most 4096 pixels a side; `intermediate_image_sizes_advanced` reaches extensions; matched against PHP in `reference/image-sizes/golden.sh`
+
 ## 2026-12-17: A failed cron job is tried again in the next run
 
 - The service's cron task kept one list of failed hooks for its whole life, so a single transient database error stopped that hook (a scheduled post's publication, for example) until the next restart. Each run now starts with an empty list: a hook that fails is still left for the rest of that run, and its events, which stay, are tried again in the next, as PHP's `wp-cron.php` does. The log line says so
 - A test schedules a job that always fails and runs the task for many periods: the hook is tried in more than one run
+
+## 2026-12-17: The secret of a sandboxed embed is drawn from the secure random source
+
+- The ten character secret that ties an untrusted provider's sandboxed embed to its page was made from a hash seeded once per call; it is now ten letters and digits each drawn from the system's secure random source with no bias, as WordPress's password generator draws it. If the source fails, the embed is dropped. Tests cover the alphabet, the length, that two secrets differ, the drop on a failing source, and the rejection of biased bytes
 
 ## 2026-12-17: Only who may switch themes switches them
 

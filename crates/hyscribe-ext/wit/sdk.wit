@@ -682,6 +682,7 @@ world plugin {
     import widgets;
     import transactions;
     import core-indexes;
+    import image-sizes;
     export guest;
 }
 
@@ -924,4 +925,18 @@ interface core-indexes {
     /// `ALTER TABLE ... DROP INDEX`, in `uninstall` only: false when it is not
     /// there, or another active plugin declares it too.
     drop: func(index: string) -> result<bool, sdk-error>;
+}
+
+/// The image sizes a plugin adds (0.8), as `add_image_size()` does: an
+/// upload makes each one, and `wp_get_attachment_image()` and the srcset
+/// find it by name. Each name must be one of the manifest's `[capabilities]
+/// image_sizes`; a site holds at most 32 added sizes, each side at most
+/// 4096 pixels, and a name core registers from the media options takes the
+/// extension's size instead, as in PHP.
+interface image-sizes {
+    use types.{value, sdk-error};
+
+    /// `add_image_size( $name, $width, $height, $crop )`: `crop` a boolean
+    /// or a list of two positions. In `init` only.
+    add: func(name: string, width: u32, height: u32, crop: value) -> result<_, sdk-error>;
 }

@@ -156,6 +156,7 @@ fn setup(_: Vec<Value>) -> Answer {
     if !template::is("is_admin", &[]).map_err(why)? {
         theme::add_support("automatic-feed-links", &[]).map_err(why)?;
     }
+    theme::add_image_size("theme_wide", 1000, 0, &Value::Bool(false)).map_err(why)?;
     Ok(Value::Null)
 }
 

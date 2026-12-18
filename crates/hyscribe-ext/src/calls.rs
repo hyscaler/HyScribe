@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hyscribe_kses::{esc_attr, esc_url, esc_url_protocols, wp_strip_all_tags};
+use hyscribe_model::image_sizes::{self, AddedSize};
 use hyscribe_phpser::{
     Key, Value, add_query_arg, json_decode, json_encode, lookup, remove_query_arg,
 };
@@ -1685,6 +1686,25 @@ fn add_query_var(state: &mut State, name: String) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// `add_image_size()` of a plugin: a size its manifest names, at most 32
+/// among those the extension adds.
+fn add_image_size(
+    state: &mut State,
+    (name, width, height, crop): (String, u32, u32, Lifted),
+) -> Result<(), SdkError> {
+    state.grants.image_size(&name).map_err(denied)?;
+    let crop = lifted(crop)?;
+    let registered = state.registering()?;
+    let size = AddedSize {
+        name,
+        width,
+        height,
+        crop,
+    };
+    image_sizes::add(&mut registered.image_sizes, size)
+        .map_err(|why| SdkError::Invalid(why.why().into()))
+}
+
 /// The request an answer goes to, when one of `hooks` is running.
 fn answering(state: &State, hooks: &[&str]) -> Result<Arc<Shared>, SdkError> {
     let (_, shared, _) = state.live()?;
@@ -2931,6 +2951,9 @@ pub(crate) fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         interface!(linker, "core-indexes", 7, {
             func_wrap "add" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, true)),
             func_wrap "drop" => |cx: Cx<'_>, (name,): (String,)| answer(core_index(cx.data(), &name, false)),
+        }),
+        interface!(linker, "image-sizes", 7, {
+            func_wrap "add" => |mut cx: Cx<'_>, args| answer(add_image_size(cx.data_mut(), args)),
         }),
         interface!(linker, "superglobals", 5, {
             func_wrap "server" => |cx: Cx<'_>, (name,): (String,)| answer(server(cx.data(), &name)),

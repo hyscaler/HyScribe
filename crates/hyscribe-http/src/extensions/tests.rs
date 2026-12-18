@@ -758,7 +758,7 @@ fn what_is_not_served_yet() {
     // The request's site was never read, so its language is not English.
     let translated = live.set_script_translations("h", "ext", None);
     assert_eq!(translated, unserved.clone().map(|()| true));
-    let call = hyscribe_ext::ThemeCall::ThumbnailSize(1, 1, Value::Null);
+    let call = hyscribe_ext::ThemeCall::BlockStyle("core/button".into(), Value::Null);
     assert_eq!(live.theme("t", &call), Err(UNSERVED.to_string()));
     let call = hyscribe_ext::ThemeCall::HavePosts;
     assert_eq!(

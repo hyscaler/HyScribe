@@ -1301,6 +1301,21 @@ pub mod admin {
     }
 }
 
+pub mod image_sizes {
+    //! `image-sizes`.
+
+    use super::types::{SdkError, Value as Wire};
+    use super::{registering, value};
+
+    pub fn add(name: &str, width: u32, height: u32, crop: &Wire) -> Result<(), SdkError> {
+        registering("image-sizes.add", |state| {
+            state
+                .image_sizes
+                .push((name.into(), width, height, value(crop)));
+        })
+    }
+}
+
 pub mod rewrite {
     //! `rewrite`.
 

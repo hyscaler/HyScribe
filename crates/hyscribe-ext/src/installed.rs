@@ -317,6 +317,26 @@ pub fn install(
         Kind::Plugin,
         THEME_PACKAGE,
         &|manifest, plugins| overlaps(manifest, plugins),
+        false,
+    )
+}
+
+/// [`install`] for a plugin that must be new: an id whose folder is there
+/// once the install holds the folder's lock is refused, so two installs of
+/// one id never replace each other.
+pub fn install_new(
+    (plugins, packages): (&Path, &Path),
+    bytes: &[u8],
+    vouch: Vouch<'_>,
+) -> Result<Manifest, String> {
+    install_at(
+        (plugins, packages),
+        bytes,
+        vouch,
+        Kind::Plugin,
+        THEME_PACKAGE,
+        &|manifest, plugins| overlaps(manifest, plugins),
+        true,
     )
 }
 
@@ -395,6 +415,7 @@ pub fn install_theme(
             }
             overlaps(manifest, themes)
         },
+        false,
     )
 }
 
@@ -422,6 +443,7 @@ fn install_at(
     want: Kind,
     wrong_kind: &'static str,
     beside: &dyn Fn(&Manifest, &Path) -> Result<(), String>,
+    must_be_new: bool,
 ) -> Result<Manifest, String> {
     let claim = match vouch {
         Vouch::Signed(_, key, file) => Some(signature::vouch(bytes, key, file)?),
@@ -452,6 +474,9 @@ fn install_at(
     recover(&folder.join(id), &staging, &old)
         .and_then(|()| remove_tree(&staging))
         .map_err(cannot)?;
+    if must_be_new && folder.join(id).exists() {
+        return Err(format!("{id} is already installed"));
+    }
     beside(manifest, folder)?;
     let package = Package {
         kind: manifest.kind,

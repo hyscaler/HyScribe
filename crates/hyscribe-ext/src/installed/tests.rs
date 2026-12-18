@@ -944,6 +944,38 @@ fn installs_one_at_a_time() {
     assert!(!plugins.join("other").exists());
 }
 
+/// An install that must be new finds, under the lock, the folder another
+/// install made, and replaces nothing; one that need not be new still does.
+#[test]
+fn an_install_that_must_be_new_refuses_a_folder_made_while_it_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (plugins, packages) = folders(dir.path());
+    fs::create_dir_all(&plugins).unwrap();
+    let held = fs::File::create(plugins.join(LOCK)).unwrap();
+    held.lock().unwrap();
+    let waiting = {
+        let (plugins, packages) = (plugins.clone(), packages.clone());
+        std::thread::spawn(move || {
+            install_new((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned)
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let first = plugins.join("hyscribe-test");
+    fs::create_dir(&first).unwrap();
+    fs::write(first.join("first"), "kept").unwrap();
+    held.unlock().unwrap();
+    let refused = waiting.join().unwrap().unwrap_err();
+    assert_eq!(refused, "hyscribe-test is already installed");
+    assert_eq!(entries(&first), ["first"]);
+    assert!(!packages.exists() || entries(&packages).is_empty());
+    // The CLI's install keeps replacing.
+    install((&plugins, &packages), &package(MANIFEST), Vouch::Unsigned).unwrap();
+    assert!(!first.join("first").exists());
+    // And a new id installs with the flag.
+    let other = package(&renamed("other", "other/other.php"));
+    install_new((&plugins, &packages), &other, Vouch::Unsigned).unwrap();
+}
+
 /// A link planted at the lock's path is not followed: no file is made at its
 /// target, and a file already there is not locked.
 #[cfg(unix)]

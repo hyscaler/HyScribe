@@ -314,41 +314,38 @@ async fn term_archive(
     } else {
         slug.to_vec()
     };
-    let clauses = term_clauses(&slug, by_var);
-    let slugs: Vec<Vec<u8>> = clauses
+    let clauses: Vec<Vec<Vec<u8>>> = term_clauses(&slug, by_var)
+        .iter()
+        .map(|clause| clause.iter().map(|raw| sanitize_title(raw)).collect())
+        .collect();
+    let lookup: Vec<(String, Vec<u8>)> = clauses
         .iter()
         .flatten()
-        .map(|raw| sanitize_title(raw))
-        .collect();
-    let lookup: Vec<(String, Vec<u8>)> = slugs
-        .iter()
         .filter(|slug| !slug.is_empty())
         .map(|slug| (taxonomy.name.clone(), slug.clone()))
         .collect();
     let found = site.db.find_terms(&lookup, &[]).await?;
-    let term_of = |slug: &[u8]| {
+    let term_of = |slug: &Vec<u8>| {
         found
             .iter()
-            .find(|(_, term)| term.slug == slug)
+            .find(|(_, term)| term.slug == *slug)
             .map(|(_, t)| t)
     };
     // `get_queried_object()`: the first term of the first clause.
-    let object = slugs.first().and_then(|slug| term_of(slug)).cloned();
+    let object = clauses.iter().flatten().next().and_then(term_of).cloned();
     let tree = if taxonomy.hierarchical {
         let children = site.options.get(&format!("{}_children", taxonomy.name));
         children.and_then(|tree| decode(tree).ok())
     } else {
         None
     };
-    let mut at = 0;
     let filters: Vec<TermFilter> = clauses
         .iter()
         .map(|clause| {
-            let ids: Vec<u64> = slugs[at..at + clause.len()]
+            let ids: Vec<u64> = clause
                 .iter()
                 .filter_map(|slug| term_of(slug).map(|term| term.id))
                 .collect();
-            at += clause.len();
             let ids = match &tree {
                 Some(tree) => with_children(tree, ids),
                 None => ids,

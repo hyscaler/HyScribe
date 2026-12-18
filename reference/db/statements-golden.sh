@@ -2,15 +2,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Records PHP's $wpdb over reference/db/statements.list into
-# crates/hyscribe-db/tests/golden/statements.tsv (ADR 0025's `db-statements`).
-# Needs php.sh up over a fresh db.sh up; it deletes php.sh's navigation
-# post, so reset the database after.
+# crates/hyscribe-db/tests/golden/statements.tsv (ADR 0025's `db-statements`),
+# then over reference/db/commerce.list, whose tables and rows commerce.sql
+# makes, into commerce.tsv. Needs php.sh up over a fresh db.sh up; it deletes
+# php.sh's navigation post and writes, so reset the database after.
 set -euo pipefail
 DOCKER="${DOCKER:-docker}"
 NAME="${HYSCRIBE_PHP_CONTAINER:-hyscribe-default-install-php}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$ROOT/crates/hyscribe-db/tests/golden/statements.tsv"
-"$DOCKER" exec -i "$NAME" sh -c 'cat > /tmp/hyscribe-statements.list' < "$ROOT/reference/db/statements.list"
-"$DOCKER" exec -i "$NAME" php /dev/stdin /tmp/hyscribe-statements.list < "$ROOT/reference/db/statements-golden.php" > "$OUT"
-"$DOCKER" exec "$NAME" rm -f /tmp/hyscribe-statements.list
-wc -l "$OUT"
+GOLDEN="$ROOT/crates/hyscribe-db/tests/golden"
+for file in statements.list commerce.list commerce.sql; do
+  "$DOCKER" exec -i "$NAME" sh -c "cat > /tmp/hyscribe-$file" < "$ROOT/reference/db/$file"
+done
+record() { "$DOCKER" exec -i "$NAME" php /dev/stdin "$@" < "$ROOT/reference/db/statements-golden.php"; }
+record /tmp/hyscribe-statements.list > "$GOLDEN/statements.tsv"
+record /tmp/hyscribe-commerce.list /tmp/hyscribe-commerce.sql > "$GOLDEN/commerce.tsv"
+"$DOCKER" exec "$NAME" sh -c 'rm -f /tmp/hyscribe-statements.list /tmp/hyscribe-commerce.*'
+wc -l "$GOLDEN/statements.tsv" "$GOLDEN/commerce.tsv"

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use hyscribe_sqlcheck::{Policy, Prepared, Scopes, Shown, check};
+use hyscribe_sqlcheck::{CoreIndex, Policy, Prepared, Scopes, Shown, check};
 use libfuzzer_sys::fuzz_target;
 
 /// Keywords, backticked names, digits, operators, parentheses, commas and
@@ -26,6 +26,13 @@ fuzz_target!(|bytes: &[u8]| {
     let Ok(text) = std::str::from_utf8(text) else {
         return;
     };
+    // A manifest's declared index gives the DDL nothing but plain names.
+    if let Some(index) = CoreIndex::read(text) {
+        let mut names = index.columns().iter().map(String::as_str);
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+        assert!(names.all(|name| name.bytes().all(plain)));
+        assert!(index.name().bytes().all(plain) && index.table().bytes().all(plain));
+    }
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();
     let (own, read, write): (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>) = (
         names(&["log"]),

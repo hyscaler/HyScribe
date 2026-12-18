@@ -189,9 +189,32 @@ fn titles_frames_and_keeps_secrets() {
         found,
         (b" src=\"https://a\"".to_vec(), b'"', b"https://a".to_vec())
     );
-    let secret = secret();
+    let secret = hyscribe_auth::generate_password(10, false).unwrap();
     assert_eq!(secret.len(), 10);
     assert!(secret.bytes().all(|b| b.is_ascii_alphanumeric()));
     let distinct: std::collections::HashSet<char> = secret.chars().collect();
     assert!(distinct.len() > 3, "{secret}");
+}
+
+/// The secret is ten letters and digits, new each time; a failing random
+/// source drops the embed.
+#[test]
+fn secrets_are_ten_letters_and_digits_and_differ() {
+    let site = Embeds::new();
+    let html = br#"<iframe src="https://a.test/e"></iframe>"#;
+    let secret_of = || {
+        let out = filter_oembed_result(&site, html.to_vec(), b"u").unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let at = text.find("data-secret=\"").unwrap() + 13;
+        text.get(at..at + 10).unwrap().to_string()
+    };
+    let secrets: Vec<String> = (0..20).map(|_| secret_of()).collect();
+    assert!(
+        secrets
+            .iter()
+            .all(|s| s.bytes().all(|b| b.is_ascii_alphanumeric()))
+    );
+    assert_ne!(secrets[0], secrets[1]);
+    let failing = |_: usize, _: bool| Err(std::io::Error::other("no source"));
+    assert_eq!(filter_with(&site, html.to_vec(), b"u", failing), None);
 }

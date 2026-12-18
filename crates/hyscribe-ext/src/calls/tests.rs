@@ -609,7 +609,7 @@ fn add_from_needs_each_capability_it_copies() {
     assert_eq!(add_role_from(store.data(), from()), Err(denied));
     assert_eq!(site.role("mine"), Ok(None));
     let named = crate::Grants {
-        roles: set(["mine"]),
+        roles: set(["mine", "other"]),
         capabilities: set(["manage_options"]),
         ..crate::Grants::default()
     };
@@ -654,8 +654,10 @@ fn sync_needs_each_capability_it_changes() {
     let (store, _request, site) = live_store(named);
     site.add_role("mine", "Mine", &mine.1).unwrap();
     assert_eq!(sync_role(store.data(), sync()), Ok(true));
-    let synced = caps("mine", &[("manage_options", true), ("read", true)]);
-    assert_eq!(site.role("mine"), Ok(Some(synced.1)));
+    let mut synced = site.role("mine").unwrap().unwrap();
+    synced.sort();
+    let want = caps("mine", &[("manage_options", true), ("read", true)]);
+    assert_eq!(synced, want.1);
 }
 
 /// An options grant naming WordPress's own user meta reads and writes none

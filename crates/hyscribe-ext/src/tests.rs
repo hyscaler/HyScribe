@@ -1196,14 +1196,18 @@ fn meta_is_checked_against_its_grant() -> Result<(), Fault> {
         r#"Err(SdkError::Denied("nickname is WordPress's own user meta"))"#,
         r#"Err(SdkError::Denied("wp_user_level is user meta no extension reads"))"#,
         "Ok([])",
-        r#"Ok(true) Ok([Text("u")]) Ok(true) Ok([])"#,
+        // A user's meta writes under `[users] meta`: `[meta]` names none of it.
+        r#"Err(SdkError::Denied("user meta _ext_title is not in the manifest's [users] meta"))"#,
+        "Ok([])",
+        r#"Err(SdkError::Denied("user meta _ext_title is not in the manifest's [users] meta"))"#,
+        "Ok([])",
         failed,
         r#"Ok(true) Ok([Text("p")])"#,
-        // A user's meta reads under `[users] meta` and a profile's under
-        // `profiles`; a post's and every write keep to `[meta]`.
+        // A user's meta reads and writes under `[users] meta` and a profile's
+        // reads under `profiles`; a post's keep to `[meta]`.
         "Ok([]) Ok([])",
         r#"Err(SdkError::Denied("meta key ext_title is not in the manifest"))"#,
-        r#"Err(SdkError::Denied("meta key ext_title is not in the manifest"))"#,
+        "Ok(true)",
     ];
     assert_eq!(round(&request, "ext_meta"), expected.join(" "));
     Ok(())
@@ -2291,14 +2295,16 @@ fn roles_and_capabilities_are_checked_against_their_grant() -> Result<(), Fault>
         failed.to_string(),
         failed.to_string(),
         failed.to_string(),
-        "Ok(true)".to_string(),
+        // The administrator's `manage_options` is no capability its manifest
+        // may name, so no role is made from it, and the role it would
+        // have synced, given or removed is not there.
+        r#"Err(SdkError::Denied("capability manage_options is not in the manifest"))"#.to_string(),
         no_role("ext_other"),
-        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
         not_own("read", "editor"),
-        r#"Ok(true) Ok(Some([("view_site_health_checks", true), ("manage_options", true)]))"#
-            .to_string(),
+        "Ok(false) Ok(None)".to_string(),
         no_role("ext_other"),
-        "Ok(true)".to_string(),
+        "Ok(false)".to_string(),
     ];
     assert_eq!(round(&request, "ext_roles"), expected.join(" "));
     Ok(())

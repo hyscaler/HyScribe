@@ -635,6 +635,13 @@ fn writes_choose_their_rows_from_the_scope_first() {
         strings(&["_ext", "5F657874", "\\_ext\\_%", "5F6578745F%"])
     );
     assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
+    // Also when it has the written table's own name.
+    let sql = "UPDATE wp_postmeta SET meta_value = 'x' WHERE post_id IN (SELECT post_id FROM wp_postmeta)";
+    let (sql, values) = accepted(sql);
+    let scoped =
+        "IN (SELECT `post_id` FROM (SELECT `meta_id`, `post_id`, `meta_key`, `meta_value` FROM";
+    assert!(sql.contains(scoped), "{sql}");
+    assert_eq!(values[5..7], strings(&["_ext", "_seen"]));
     // A table that is not scoped is written as it was.
     assert_eq!(
         accepted("DELETE FROM wp_log WHERE a = 1").0,
@@ -760,16 +767,41 @@ fn inserts_take_rows_of_granted_keys() {
         assert_eq!(run(sql, false), Err(replaced.clone()), "{sql}");
     }
     assert_eq!(
+        accepted("INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' AS k FROM wp_posts"),
+        (
+            "INSERT INTO `wp_postmeta` (`post_id`, `meta_key`) SELECT `ID`, ? AS `k` FROM `wp_posts`".into(),
+            strings(&["_ext"]),
+        )
+    );
+    for sql in [
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_seen' FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, post_title FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT '_ext', post_title FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT *, '_ext' FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT p.*, '_ext' FROM wp_posts p",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext', 1 FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID FROM wp_posts",
+        "INSERT INTO wp_postmeta (post_id, meta_value) SELECT ID, '_ext' FROM wp_posts",
+        "INSERT INTO wp_postmeta SELECT 1, ID, '_ext', 'x' FROM wp_posts",
+    ] {
+        assert_eq!(run(sql, false), Err(ungranted.clone()), "{sql}");
+    }
+    assert_eq!(
         run(
-            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
+            "INSERT INTO wp_postmeta (meta_id, meta_key) SELECT ID, '_ext' FROM wp_posts",
             false
         ),
-        Err(not_allowed("INSERT ... SELECT into a row scoped table"))
+        Err(id)
+    );
+    assert_eq!(
+        run(
+            "INSERT INTO wp_postmeta (post_id, meta_key) SELECT 1, '_ext' UNION SELECT 2, '_seen'",
+            false
+        ),
+        Err(not_allowed("INSERT ... UNION into a row scoped table"))
     );
 }
 
-/// A checked statement says whether it names a row scoped table, at any
-/// depth, so the host keeps it off an extension's own database account.
 #[test]
 fn statements_tell_whether_they_name_a_row_scoped_table() {
     let none = std::collections::BTreeSet::new();

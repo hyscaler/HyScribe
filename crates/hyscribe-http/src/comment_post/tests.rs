@@ -685,9 +685,11 @@ async fn a_loop_of_parents_ends_the_walk() {
     let writer = writer.unwrap().unwrap();
     let mut conn = connect().await;
     let mut tx = conn.begin().await.unwrap();
-    let insert = "INSERT INTO wp_comments (comment_post_ID, comment_date, comment_date_gmt, \
-        comment_approved, comment_type, comment_parent) \
-        VALUES (1, '2026-10-27 09:00:00', '2026-10-27 09:00:00', '1', 'comment', 0)";
+    let insert = "INSERT INTO wp_comments (comment_post_ID, comment_author, \
+        comment_author_email, comment_author_url, comment_author_IP, comment_content, \
+        comment_agent, comment_date, comment_date_gmt, comment_approved, comment_type, \
+        comment_parent) VALUES (1, '', '', '', '', '', '', '2026-10-27 09:00:00', \
+        '2026-10-27 09:00:00', '1', 'comment', 0)";
     let first = sqlx::query(insert).execute(&mut *tx).await.unwrap();
     let first = first.last_insert_id();
     let second = sqlx::query(insert).execute(&mut *tx).await.unwrap();

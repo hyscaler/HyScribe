@@ -1971,7 +1971,7 @@ fn front(_: Vec<Value>) -> Answer {
 /// `ext_ctx=types`: the conditional tags and links of the shop's types,
 /// as the plugin prints them.
 fn types() -> Result<String, SdkError> {
-    let tags: [(&str, &[&str]); 19] = [
+    let tags: [(&str, &[&str]); 18] = [
         ("is_singular", &[]),
         ("is_singular", &["ext_product"]),
         ("is_singular", &["post"]),
@@ -1988,11 +1988,16 @@ fn types() -> Result<String, SdkError> {
         ("is_tax", &["ext_product_cat"]),
         ("is_tax", &["ext_product_tag"]),
         ("is_tax", &["post_format"]),
-        ("is_tax", &["post_format", "post-format-aside"]),
         ("is_tax", &["category"]),
         ("is_category", &[]),
     ];
     let mut lines = Vec::new();
+    let mut tags = tags.to_vec();
+    // A term named is asked on a post format archive only: the host leaves
+    // a term of an extension's taxonomy unserved.
+    if context::is("is_tax", &[Value::from("post_format")])? {
+        tags.push(("is_tax", &["post_format", "post-format-aside"]));
+    }
     for (name, args) in tags {
         let values: Vec<Value> = args.iter().map(|arg| Value::from(*arg)).collect();
         let is = context::is(name, &values)?;

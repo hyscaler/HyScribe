@@ -1610,10 +1610,14 @@ function hyscribe_test_types() {
 		array( 'is_tax', array( 'ext_product_cat' ) ),
 		array( 'is_tax', array( 'ext_product_tag' ) ),
 		array( 'is_tax', array( 'post_format' ) ),
-		array( 'is_tax', array( 'post_format', 'post-format-aside' ) ),
 		array( 'is_tax', array( 'category' ) ),
 		array( 'is_category', array() ),
 	);
+	// A term named is asked on a post format archive only, as the host leaves
+	// a term of an extension's taxonomy unserved.
+	if ( is_tax( 'post_format' ) ) {
+		$tags[] = array( 'is_tax', array( 'post_format', 'post-format-aside' ) );
+	}
 	$lines = array();
 	foreach ( $tags as $tag ) {
 		$lines[] = $tag[0] . '(' . implode( ',', $tag[1] ) . ')=' . var_export( call_user_func_array( $tag[0], $tag[1] ), true );

@@ -598,6 +598,26 @@ async fn a_large_file_is_streamed_in_chunks() {
     assert_eq!(sizes, [CHUNK, CHUNK, 10]);
 }
 
+/// A local file is sent with its own bytes, whole and by a range that
+/// starts in its second chunk and crosses into its third.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_file_past_its_first_chunk_is_sent_with_its_bytes() {
+    let _turn = TURNS.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let size = usize::try_from(CHUNK).unwrap() * 2 + 10;
+    let data: Vec<u8> = (0..size).map(|at| (at % 251) as u8).collect();
+    std::fs::write(dir.path().join("big.mp4"), &data).unwrap();
+    let site = serving(dir.path()).await;
+    let url = "/wp-content/uploads/big.mp4";
+    let whole = ask(&site, url, &[]).await;
+    assert!(text(whole).await == data);
+    let from = size / 2;
+    let range = format!("bytes={from}-{}", size - 3);
+    let part = ask(&site, url, &[("range", &range)]).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(text(part).await == data[from..size - 2]);
+}
+
 /// A file cut short after it was opened ends the body in an error.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_cut_short_ends_its_body_in_an_error() {

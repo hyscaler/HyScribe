@@ -262,22 +262,11 @@ impl Source {
 
 /// The bytes `first` to `last` of `file`, `None` if it ends before `last`
 /// or cannot be read. A chunk is at most `CHUNK` bytes.
-fn read_file(file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>> {
+fn read_file(mut file: &std::fs::File, first: u64, last: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
     let mut bytes = vec![0; usize::try_from(last - first + 1).unwrap_or_default()];
-    let mut done = 0;
-    while done < bytes.len() {
-        let (_, rest) = bytes.split_at_mut(done);
-        let at = first + done as u64;
-        #[cfg(unix)]
-        let read = std::os::unix::fs::FileExt::read_at(file, rest, at);
-        #[cfg(windows)]
-        let read = std::os::windows::fs::FileExt::seek_read(file, rest, at);
-        let count = read.unwrap_or(0);
-        if count == 0 {
-            return None;
-        }
-        done += count;
-    }
+    file.seek(SeekFrom::Start(first)).ok()?;
+    file.read_exact(&mut bytes).ok()?;
     Some(bytes)
 }
 

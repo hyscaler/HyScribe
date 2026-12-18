@@ -657,3 +657,23 @@ fn sync_needs_each_capability_it_changes() {
     let synced = caps("mine", &[("manage_options", true), ("read", true)]);
     assert_eq!(site.role("mine"), Ok(Some(synced.1)));
 }
+
+/// An options grant naming WordPress's own user meta reads and writes none
+/// of it through the user options, before the site is reached.
+#[test]
+fn user_options_refuse_wordpress_own_user_meta() {
+    let grants = crate::Grants {
+        options: set(["show_admin_bar_front", "admin_color", "locale", "mine"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, _site) = live_store(grants);
+    let state = store.data();
+    for name in CORE_USER_META {
+        let refused = SdkError::Denied(format!("{name} is not a user option"));
+        let value = (crate::value::Kind::Null, 0, 0.0, String::new());
+        assert_eq!(get_user_option(state, name), Err(refused.clone()));
+        let update = (name.to_string(), value, false);
+        assert_eq!(update_user_option(state, update), Err(refused));
+    }
+    assert_eq!(get_user_option(state, "mine"), Ok(None));
+}

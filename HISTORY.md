@@ -2,10 +2,11 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
-## 2026-12-18: Extension grants for user meta and copied roles
+## 2026-12-18: Extension grants for user meta, user options and copied roles
 
 - Security fix: an extension granted post meta keys under `[meta]` could add, update and delete the same key on any user. A user meta write now needs `[users] meta`, as a read does; a `[meta]` grant still writes post, term and comment meta.
 - Security fix: `roles.add-from` copied every capability of the source role, so an extension allowed one role of its own could make a copy of the administrator role, and `roles.sync` could turn a held capability on. Each capability copied, and each one `sync` would change, now has to be in `[roles] capabilities`, as `roles.add` already requires.
+- Security fix: an options grant naming one of WordPress's own user meta keys (`show_admin_bar_front`, `admin_color`, `locale` and the rest) could read and rewrite the viewer's own value through the user options calls. Those names are now refused there, as `meta` refuses them.
 - Tests: a post meta grant is refused the add, update and delete of a user's meta and a `[users] meta` grant is allowed them; an administrator source is refused by both role calls without the capabilities and allowed with them.
 
 ## 2026-12-17: Only who may switch themes switches them

@@ -554,9 +554,9 @@ const USER_FIELDS: [&str; 14] = [
 ];
 
 /// The user option `name`, granted as an option: never a field of the
-/// user's row or meta no extension reads.
+/// user's row, WordPress's own user meta or meta no extension reads.
 fn user_option_grant(state: &State, name: &str) -> Result<(), SdkError> {
-    if USER_FIELDS.contains(&name) || secret_user_meta(name) {
+    if USER_FIELDS.contains(&name) || CORE_USER_META.contains(&name) || secret_user_meta(name) {
         return Err(denied(format!("{name} is not a user option")));
     }
     state.grants.option(name).map_err(denied)

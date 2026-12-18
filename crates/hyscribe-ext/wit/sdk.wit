@@ -882,7 +882,7 @@ interface widgets {
     registered-sidebars: func() -> result<string, sdk-error>;
 }
 
-/// A transaction across statements (0.8, ADR 0025), for an extension whose
+/// A transaction across statements (0.9, ADR 0025), for an extension whose
 /// `[database]` grants a table to write. Every database call of the request
 /// runs in it, core's writes and other extensions' too, as on PHP's one
 /// connection, until it ends: by `commit`, by `rollback`, or rolled back by
@@ -911,7 +911,7 @@ interface transactions {
     rollback: func() -> result<_, sdk-error>;
 }
 
-/// The indexes `[database] indexes` declares on WordPress's own tables (0.8,
+/// The indexes `[database] indexes` declares on WordPress's own tables (0.9,
 /// ADR 0003), each named `table.name` without the prefix. Never another
 /// change to a core table.
 interface core-indexes {

@@ -1322,7 +1322,7 @@ fn core_index(state: &State, name: &str, add: bool) -> Result<bool, SdkError> {
     site.core_index(&index, add).map_err(failed)
 }
 
-/// `START TRANSACTION` (SDK 0.8, ADR 0025): one at a time, and none without
+/// `START TRANSACTION` (SDK 0.9, ADR 0025): one at a time, and none without
 /// a table to write.
 fn begin(state: &mut State) -> Result<Begun, SdkError> {
     let tables = &state.grants.database;

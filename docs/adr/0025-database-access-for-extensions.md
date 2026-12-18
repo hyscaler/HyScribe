@@ -387,7 +387,7 @@ Every statement WooCommerce 11.3.2 sends was run through the checker: 1,002 shap
 
 ### Transactions
 
-- `transactions.begin`, `commit` and `rollback` (SDK 0.8), the SDK's `db::transaction( callback )`. `begin` needs a table under `[database]` `own` or `write`
+- `transactions.begin`, `commit` and `rollback` (SDK 0.9), the SDK's `db::transaction( callback )`. `begin` needs a table under `[database]` `own` or `write`
 - **Page views and REST requests.** The first `begin` takes a connection of the writer's, and every database call of the request runs on it until the transaction ends, reads and core's own writes included, at `READ COMMITTED`. Its end is never left to the extension: the host rolls it back when the call that opened it returns without a commit, answers an error, traps, or runs past its time or memory, and 2 seconds after it opened at the latest (the most a request's calls may ask for), killing the statement it waits for
 - **After that end** every database call fails until the extension ends its transaction, so nothing meant to be part of it commits on its own. A deadlock, which undoes the whole on the server, fails the commit the same way
 - **Never nested silently.** A second `begin` of the same call is refused, where MySQL would commit the first. In an action, or within another extension's transaction, `begin` opens a savepoint and says so: its rollback undoes its own writes alone, and what it commits is kept only if the whole is
@@ -398,7 +398,7 @@ Every statement WooCommerce 11.3.2 sends was run through the checker: 1,002 shap
 
 ### Declared indexes
 
-`[database] indexes` (SDK 0.8) lists indexes the extension may add to WordPress's tables, the exception of ADR 0003's amendment of the same day. `core-indexes.add` and `drop` take the name of one; the host writes the DDL.
+`[database] indexes` (SDK 0.9) lists indexes the extension may add to WordPress's tables, the exception of ADR 0003's amendment of the same day. `core-indexes.add` and `drop` take the name of one; the host writes the DDL.
 
 ### Proof
 

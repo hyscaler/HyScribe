@@ -226,7 +226,7 @@ pub enum Part {
     TemplatePart,
 }
 
-/// What an extension's transaction is (`transactions.begun`, SDK 0.8).
+/// What an extension's transaction is (`transactions.begun`, SDK 0.9).
 #[derive(ComponentType, Lower, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(enum)]
 #[repr(u8)]

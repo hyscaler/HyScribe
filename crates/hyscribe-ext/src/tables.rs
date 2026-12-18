@@ -23,7 +23,7 @@ pub struct Tables {
     /// it reads.
     pub personal: bool,
     /// `indexes`: the indexes it adds to WordPress's tables, each
-    /// `table.name(column,column)` (SDK 0.8, the exception of ADR 0003).
+    /// `table.name(column,column)` (SDK 0.9, the exception of ADR 0003).
     pub indexes: BTreeSet<String>,
 }
 

@@ -211,7 +211,7 @@ fn admitted(https: bool, use_ssl: bool, here: &[u8], serve: impl FnOnce() -> Res
 }
 
 /// A logged in user in the admin, on a blocking thread.
-struct Admin<'a> {
+pub(crate) struct Admin<'a> {
     reads: &'a LoginReads<'a>,
     site: &'a Site,
     caps: Capabilities,
@@ -252,7 +252,11 @@ struct Admin<'a> {
 }
 
 impl<'a> Admin<'a> {
-    fn new(reads: &'a LoginReads<'a>, site: &'a Site, user: hyscribe_model::User) -> Admin<'a> {
+    pub(crate) fn new(
+        reads: &'a LoginReads<'a>,
+        site: &'a Site,
+        user: hyscribe_model::User,
+    ) -> Admin<'a> {
         let admin = Admin::reading(reads, site, user);
         if let Some(running) = &site.running {
             let list_users = admin.caps.has_cap(reads, "list_users", &[]);

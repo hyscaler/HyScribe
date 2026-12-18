@@ -1208,6 +1208,26 @@ async fn the_theme_s_and_the_plugin_s_image_sizes_are_the_site_s() {
     let mut again = Vec::new();
     crate::extensions::merged_image_sizes(&running, &mut again);
     assert!(again.is_empty());
+    // The admin's and the render side's views of the site answer the same sizes.
+    let names = |sizes: Vec<hyscribe_model::image_sizes::AddedSize>| -> Vec<String> {
+        sizes.into_iter().map(|size| size.name).collect()
+    };
+    let wanted = names(site.added_image_sizes());
+    let seen = Arc::clone(&site);
+    let (from_reads, from_admin) = tokio::task::spawn_blocking(move || {
+        let reads = crate::reads::Reads::new(&seen, tokio::runtime::Handle::current());
+        let login = crate::login::LoginReads::new(&seen, tokio::runtime::Handle::current(), 0);
+        let admin = crate::admin::Admin::new(&login, &seen, hyscribe_model::User::default());
+        (
+            names(hyscribe_render::site::Site::added_image_sizes(&reads)),
+            names(hyscribe_admin::posts::PostsSite::added_image_sizes(&admin)),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(!wanted.is_empty());
+    assert_eq!(from_reads, wanted);
+    assert_eq!(from_admin, wanted);
     let none = Site {
         running: None,
         ..Arc::try_unwrap(site).ok().unwrap()

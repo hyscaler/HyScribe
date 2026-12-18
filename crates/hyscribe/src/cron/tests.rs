@@ -94,10 +94,10 @@ fn with_saves_in(home: &Path, sql: &[&str], test: impl AsyncFnOnce(&Writer, &Set
     });
 }
 
-/// The log of one run at `time` with `failed` hooks.
+/// The log of one run at `time`.
 async fn logged(writer: &Writer, settings: &Settings, time: f64) -> String {
     let mut out = Vec::new();
-    once(writer, settings, &|| time, &mut Vec::new(), &mut out).await;
+    once(writer, settings, &|| time, &mut out).await;
     String::from_utf8(out).unwrap()
 }
 
@@ -178,7 +178,7 @@ fn each_run_is_logged() {
         let log = logged(writer, settings, PHP_LOCK + 61.0).await;
         assert!(
             log.starts_with(
-                "cron: publish_future_post failed and waits for a restart; its events stay: \
+                "cron: publish_future_post failed and is tried again in the next run; its events stay: \
                  Unported(\"a post type other than post and page\")\n\
                  cron: delete_expired_transients ran\n\
                  cron: another process took the lock; stopped\n"
@@ -215,6 +215,48 @@ fn the_task_runs_until_it_is_stopped() {
             out.starts_with("cron: wp_privacy_delete_old_export_files ran\n"),
             "{out}"
         );
+    });
+}
+
+/// A hook whose job fails is run again by the next run, as PHP's
+/// `wp-cron.php` does; only the run it failed in leaves it.
+#[test]
+fn a_hook_that_failed_runs_again_in_a_later_run() {
+    let _saves = SAVES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let failing = [
+        "UPDATE wp_posts SET post_type = 'product', post_status = 'future' WHERE ID = 1",
+        "DELETE FROM wp_options WHERE option_name = '_transient_doing_cron'",
+    ];
+    with_saves(&failing, async |writer, settings| {
+        let mut write = writer.begin().await.unwrap();
+        let post = hyscribe_phpser::Value::Array(vec![(
+            hyscribe_phpser::Key::Int(0),
+            hyscribe_phpser::Value::Int(1),
+        )]);
+        let schedule = hyscribe_write::cron::wp_schedule_event;
+        schedule(
+            &mut write,
+            1_793_088_000,
+            "weekly",
+            "publish_future_post",
+            &post,
+        )
+        .await
+        .unwrap();
+        write.commit().await.unwrap();
+        let stop = tokio::sync::Notify::new();
+        let mut out = Vec::new();
+        let stopping = async {
+            tokio::time::sleep(Duration::from_millis(1_000)).await;
+            stop.notify_one();
+        };
+        let period = Duration::from_millis(10);
+        tokio::join!(task(writer, settings, (period, &stop), &mut out), stopping);
+        let out = String::from_utf8(out).unwrap();
+        let failures = out.matches("cron: publish_future_post failed").count();
+        assert!(failures >= 2, "{failures} in {out}");
     });
 }
 

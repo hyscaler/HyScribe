@@ -356,9 +356,15 @@ async fn page_of_comment(
     let Some(mut top) = write.comment(id).await? else {
         return Ok(None);
     };
-    while threaded && top.parent != 0 {
+    // A loop of parents, which a REST update can make, ends the walk at
+    // the last comment before the first repeat.
+    let mut seen = std::collections::HashSet::from([top.id]);
+    while threaded && top.parent != 0 && !seen.contains(&top.parent) {
         match write.comment(top.parent).await? {
-            Some(parent) => top = parent,
+            Some(parent) => {
+                seen.insert(parent.id);
+                top = parent;
+            }
             None => return Ok(None),
         }
     }

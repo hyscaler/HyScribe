@@ -151,10 +151,15 @@ fn content(renderer: &mut Renderer, blog: &Blog, post: &Post) -> Vec<u8> {
         &convert_chars(&wptexturize(&excerpt, &CORE_SHORTCODE_TAGS)),
         true,
     );
-    let classes = post_class(site, Some(renderer.context.request), "wp-embed", post);
+    let classes = esc_attr(&post_class(
+        site,
+        Some(renderer.context.request),
+        "wp-embed",
+        post,
+    ));
     let mut out = [
         &b"\t<div class=\""[..],
-        &classes,
+        classes.as_bytes(),
         b"\">\n\t\t\n\t\t<p class=\"wp-embed-heading\">\n\t\t\t<a href=\"",
         &permalink,
         b"\" target=\"_top\">\n\t\t\t\t",

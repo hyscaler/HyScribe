@@ -285,6 +285,8 @@ Mutation testing (`cargo mutants --workspace`, 2026-10-27): 270 mutants, 249 cau
 
 ## Recently done
 
+Done 2026-12-17: extensions' options grants take a prefix ending in `*` (refused over secrets, WordPress's or HyScribe's options, and another plugin's), an extension's style with dependencies prints after them as `wp_print_styles()` orders it, and `post_class` reaches extensions (goldens `reference/inline-styles/deps-golden.php`, `reference/post-class/golden.php`).
+
 Done 2026-12-15 (ADR 0022 and ADR 0003 amendments): an extension's roles may hold the WordPress capabilities `[roles] core_capabilities` declares, up to an editor's without `unfiltered_html` and a few more; it creates pages in `activate` and `upgrade` under `[capabilities] core_posts`; it writes terms of its own taxonomies (the `terms` interface: insert, update, delete, object terms, and `tax_input` on `posts::insert`); and it adds and drops the indexes `[database] core_indexes` declares on WordPress's tables (the `core-indexes` interface). Matched against PHP through the test extension (`admin-plugins-activate-shop`) and `reference/db/core-index-golden.sh` on MariaDB and MySQL. Left: updating, trashing or deleting a post that has terms of the extension's taxonomies, a taxonomy with a default term or a count callback of its own
 
 Done 2026-12-14 (ADR 0005 amendment): `DATABASE_URL` from the environment as the `DB_*` keys' fallback, a listener on `::` that takes IPv4 too, and `hyscribe install [--if-missing]`, which creates a new site from `INSTALL_*` keys with the wizard's install and leaves an existing one alone; tested against the wizard's rows over MariaDB and MySQL.

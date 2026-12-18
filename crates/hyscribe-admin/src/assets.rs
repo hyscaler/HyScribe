@@ -227,6 +227,9 @@ fn alias(footer: bool) -> Arc<Item> {
     })
 }
 
+/// The most dependencies one script may bring one after another.
+const MAX_DEPTH: usize = 512;
+
 /// The queue and printing state of `WP_Styles` or `WP_Scripts`.
 #[derive(Default)]
 struct Dependencies {
@@ -365,7 +368,7 @@ impl Assets {
     /// The scripts `handles` and what they need, printed already by the
     /// page's own printer.
     pub fn scripts_done(&mut self, handles: &[String]) {
-        self.scripts.all_deps(handles, false, None);
+        self.scripts.all_deps(handles, 0, None);
         let printed = std::mem::take(&mut self.scripts.to_do);
         self.scripts
             .done
@@ -750,8 +753,10 @@ impl Dependencies {
     }
 
     /// `all_deps()`: the handles and their dependencies in order; false when
-    /// one is left out, not registered or needing one that is not.
-    fn all_deps(&mut self, handles: &[String], recursion: bool, group: Option<i64>) -> bool {
+    /// one is left out, not registered, needing one that is not, or more than
+    /// [`MAX_DEPTH`] deep, which keeps a long chain from overflowing the stack.
+    fn all_deps(&mut self, handles: &[String], depth: usize, group: Option<i64>) -> bool {
+        let recursion = depth > 0;
         for handle in handles {
             let handle = handle.split('?').next().unwrap_or_default().to_string();
             let queued = self.to_do.iter().any(|(h, _)| *h == handle);
@@ -766,7 +771,7 @@ impl Dependencies {
             let item = self.item(&handle);
             let kept = item.filter(|item| {
                 let missing = item.deps.iter().any(|dep| self.item(dep).is_none());
-                !missing && self.all_deps(&item.deps, true, new_group)
+                !missing && depth < MAX_DEPTH && self.all_deps(&item.deps, depth + 1, new_group)
             });
             match kept {
                 None if recursion => return false,
@@ -779,16 +784,18 @@ impl Dependencies {
 
     /// Whether `deps` or what they need, as registered, include `handle`.
     fn needs(&self, deps: &[String], handle: &str) -> bool {
-        let mut seen: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut next = deps.to_vec();
         while let Some(dep) = next.pop() {
             if dep == handle {
                 return true;
             }
-            if let Some(item) = self.item(&dep).filter(|_| !seen.contains(&dep)) {
+            if !seen.contains(&dep)
+                && let Some(item) = self.item(&dep)
+            {
                 next.extend(item.deps.iter().cloned());
             }
-            seen.push(dep);
+            seen.insert(dep);
         }
         false
     }
@@ -796,7 +803,7 @@ impl Dependencies {
     /// `do_items( false, $group )`.
     fn do_items(&mut self, urls: &dyn Urls, group: Option<i64>, out: &mut Vec<u8>) {
         let queue = self.queue.clone();
-        self.all_deps(&queue, false, None);
+        self.all_deps(&queue, 0, None);
         // The queue and the registered items stay as they are while printing.
         let enqueued = self.enqueued();
         for (handle, item) in std::mem::take(&mut self.to_do) {

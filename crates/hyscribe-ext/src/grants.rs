@@ -359,6 +359,101 @@ const PROFILE_META: [&str; 11] = [
     "youtube",
 ];
 
+/// The option names WordPress reads or writes by a literal name
+/// (`reference/options/core-names.sh`), one per line.
+const CORE_OPTIONS: &str = include_str!("grants/core-options.txt");
+
+/// The names core builds for what it registers (`reference/options/built-names.php`).
+const BUILT_OPTIONS: &str = include_str!("grants/built-options.txt");
+
+/// Every option name of WordPress's own that is fixed, in lines.
+fn core_names() -> impl Iterator<Item = &'static str> {
+    CORE_OPTIONS.lines().chain(BUILT_OPTIONS.lines())
+}
+
+/// Families no prefix may reach: core builds their names from a key, an ID,
+/// a theme or a taxonomy at run time, and `wp_` and HyScribe's own are reserved.
+const RESERVED_OPTIONS: [&str; 12] = [
+    "_transient_",
+    "_site_transient_",
+    "theme_mods_",
+    "mods_",
+    "default_term_",
+    "new_user_",
+    "plugins_delete_result_",
+    "revision-upgrade-",
+    "connectors_",
+    "wp_",
+    "hyscribe_",
+    "_hyscribe",
+];
+
+/// The shortest prefix an options grant may end in `*`.
+const SHORTEST_PREFIX: usize = 4;
+
+/// Whether `name` is an option of WordPress's or HyScribe's own, compared
+/// without case, as the option names' collation compares them.
+fn core_option(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    RESERVED_OPTIONS
+        .iter()
+        .any(|family| name.starts_with(family))
+        || hyscribe_sqlcheck::SECRET_TAILS
+            .iter()
+            .any(|tail| name.ends_with(tail))
+        || core_names().any(|core| core == name)
+}
+
+/// Why the options entry `grant` may not stand: a `*` only ends a prefix, and
+/// a prefix is long enough and reaches no secret, core option or reserved family.
+fn option_prefix_refusal(grant: &str) -> Option<String> {
+    let Some(prefix) = grant.strip_suffix('*') else {
+        return grant
+            .contains('*')
+            .then(|| format!("option {grant}: a * ends a prefix"));
+    };
+    let lower = prefix.to_ascii_lowercase();
+    let covers = |name: &str| name.starts_with(&lower);
+    let reaches = lower.len() < SHORTEST_PREFIX
+        || prefix.contains('*')
+        || hyscribe_sqlcheck::SECRET_TAILS
+            .iter()
+            .any(|tail| lower.contains(tail))
+        || RESERVED_OPTIONS
+            .iter()
+            .any(|family| covers(family) || lower.starts_with(family))
+        || core_names().any(covers)
+        || sqlcheck_secrets().any(covers);
+    reaches.then(|| {
+        format!(
+            "option prefix {grant} is under {SHORTEST_PREFIX} bytes, has a * inside, or reaches an option of WordPress's or HyScribe's own"
+        )
+    })
+}
+
+/// An entry of `ours` that a prefix of `theirs` reaches, or that is a prefix
+/// reaching a name or prefix of `theirs`, compared without case. Two exact
+/// names alone are no clash: extensions have always shared an option.
+pub(crate) fn option_clash(ours: &BTreeSet<String>, theirs: &BTreeSet<String>) -> Option<String> {
+    let overlap = |mine: &str, other: &str| {
+        let (a, b) = (mine.trim_end_matches('*'), other.trim_end_matches('*'));
+        let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
+        let (mine_prefix, other_prefix) = (mine.ends_with('*'), other.ends_with('*'));
+        other_prefix && a.starts_with(&b) || mine_prefix && b.starts_with(&a)
+    };
+    ours.iter()
+        .find(|mine| theirs.iter().any(|other| overlap(mine, other)))
+        .cloned()
+}
+
+/// The names [`secret_option`] refuses outright and the tails it refuses
+/// after any prefix.
+fn sqlcheck_secrets() -> impl Iterator<Item = &'static str> {
+    hyscribe_sqlcheck::SECRET_OPTIONS
+        .into_iter()
+        .chain(hyscribe_sqlcheck::SECRET_TAILS)
+}
+
 /// Hooks no extension attaches to: the stand-in for `phpmailer_init`
 /// replaces the transport (ADR 0022 refuses its object).
 const REFUSED: [&str; 1] = ["phpmailer_init"];
@@ -369,7 +464,7 @@ impl Grants {
         SENSITIVE.contains(&hook)
             || PREFIXED.iter().any(|(prefix, own)| {
                 hook.strip_prefix(prefix)
-                    .is_some_and(|name| !(*own && self.options.contains(name)))
+                    .is_some_and(|name| !(*own && self.option_granted(name)))
             })
     }
 
@@ -542,6 +637,19 @@ impl Grants {
         let plain = |name: &&String| {
             name.bytes().all(|b| b.is_ascii_graphic() || b == b' ') && !name.ends_with(' ')
         };
+        if let Some(prefix) = self
+            .options
+            .iter()
+            .map(String::as_str)
+            .find_map(option_prefix_refusal)
+        {
+            return Err(prefix);
+        }
+        if let Some(option) = self.read_options.iter().find(|option| option.contains('*')) {
+            return Err(format!(
+                "option {option} under [options] read: a read names an option, a prefix is granted to write in [capabilities] options"
+            ));
+        }
         let options = self.options.iter().chain(&self.read_options);
         if let Some(option) = options.clone().find(|option| !plain(option)) {
             return Err(format!(
@@ -620,9 +728,19 @@ impl Grants {
 
     /// The option `name`, to read or write.
     pub(crate) fn option(&self, name: &str) -> Result<(), String> {
-        allow(self.options.contains(name), || {
+        allow(self.option_granted(name), || {
             format!("option {name} is not in the manifest")
         })
+    }
+
+    /// Whether `[capabilities] options` names `name`: exactly, as the
+    /// administrator approves it by name even when it is WordPress's own, or
+    /// under a prefix ending in `*`, which never reaches a secret or an option
+    /// of WordPress's or HyScribe's own, whatever the manifest says.
+    fn option_granted(&self, name: &str) -> bool {
+        // The exact name alone is what lets a manifest name a core option.
+        self.options.contains(name)
+            || named(&self.options, name) && !secret_option(name) && !core_option(name)
     }
 
     /// Writing the meta key `key`, by name or by a prefix ending in `*`.

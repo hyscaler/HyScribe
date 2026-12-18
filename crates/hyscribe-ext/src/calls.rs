@@ -637,6 +637,12 @@ fn add_role_from(
 ) -> Result<bool, SdkError> {
     state.grants.role(&role).map_err(denied)?;
     let site = state.site()?;
+    // Each capability copied is one the manifest names, as `add_role` checks.
+    if let Some(caps) = site.role(&from).map_err(failed)? {
+        for (cap, _) in &caps {
+            state.grants.capability(cap).map_err(denied)?;
+        }
+    }
     site.add_role_from(&role, &display_name, &from)
         .map_err(failed)
 }
@@ -645,7 +651,22 @@ fn add_role_from(
 /// they share takes `from`'s value.
 fn sync_role(state: &State, (role, from): (String, String)) -> Result<bool, SdkError> {
     state.grants.role(&role).map_err(denied)?;
-    state.site()?.sync_role(&role, &from).map_err(failed)
+    let site = state.site()?;
+    // Each capability whose value would change is one the manifest names.
+    if let (Some(held), Some(source)) = (
+        site.role(&role).map_err(failed)?,
+        site.role(&from).map_err(failed)?,
+    ) {
+        for (cap, grant) in &held {
+            let changes = source
+                .iter()
+                .any(|(name, value)| name == cap && value != grant);
+            if changes {
+                state.grants.capability(cap).map_err(denied)?;
+            }
+        }
+    }
+    site.sync_role(&role, &from).map_err(failed)
 }
 
 fn remove_role(state: &State, role: &str) -> Result<bool, SdkError> {
@@ -743,8 +764,10 @@ fn meta_grant(state: &State, kind: ObjectKind, key: &str, write: bool) -> Result
             return Err(denied(format!("{key} is WordPress's own user meta")));
         }
     }
-    // A user's meta reads under `[users] meta` too, as `get_user_meta()`.
+    // A user's meta reads and writes under `[users] meta`, as `get_user_meta()`
+    // reads; `[meta] keys` is for the other kinds.
     match write {
+        true if kind == ObjectKind::User => state.grants.user_meta(key),
         true => state.grants.meta(key),
         false if kind == ObjectKind::User && state.grants.user_meta(key).is_ok() => Ok(()),
         false => state.grants.meta_read(key),

@@ -113,13 +113,14 @@ impl Acting for Unfiltered {
         unreachable!()
     }
     fn accounts(&self) -> Option<&hyscribe_db::Accounts> {
-        unreachable!()
+        None
     }
     fn account_made(&self, _: &str) {
         unreachable!()
     }
+    /// The site makes no extension's database account.
     fn made_accounts(&self) -> Vec<String> {
-        unreachable!()
+        Vec::new()
     }
     fn outbox(&self) -> &crate::mail::Outbox {
         crate::mail::tests::outbox()

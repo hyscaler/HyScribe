@@ -570,13 +570,19 @@ pub fn encode_ignored(list: &Value) -> Vec<u8> {
 
 /// What a `WP_Block_Template` a hook is handed holds of a template.
 pub struct TemplateFields<'a> {
+    /// The stylesheet the template belongs to.
     pub theme: &'a [u8],
+    /// The template's slug.
     pub slug: &'a [u8],
     /// `wp_template` or `wp_template_part`.
     pub kind: &'a str,
+    /// A template part's area.
     pub area: Option<&'a [u8]>,
+    /// The template's title.
     pub title: &'a [u8],
+    /// The template's description.
     pub description: &'a [u8],
+    /// The post status, `publish` for a file.
     pub status: &'a str,
     /// `theme` for a file, `custom` for a post.
     pub source: &'a str,

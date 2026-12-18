@@ -554,9 +554,8 @@ fn registration_lists_are_capped() {
     assert!(state.registered.capped);
     assert_eq!(state.registered.hooks.len(), MAX_HOOKS);
     // A setting's sanitize filter is a hook too.
-    let setting = |n: usize, sanitize| {
-        ("g".to_string(), format!("o{n}"), "{}".to_string(), sanitize)
-    };
+    let setting =
+        |n: usize, sanitize| ("g".to_string(), format!("o{n}"), "{}".to_string(), sanitize);
     assert_eq!(
         register_setting(state, setting(0, Some(1))),
         too_many(MAX_HOOKS, "hooks")
@@ -571,11 +570,21 @@ fn registration_lists_are_capped() {
     assert_eq!(past, too_many(MAX_SHORTCODES, "shortcodes"));
     assert_eq!(state.registered.shortcodes.len(), MAX_SHORTCODES);
 
-    let meta = |n: usize| (ObjectKind::Post, "p".to_string(), format!("m{n}"), "{}".to_string());
+    let meta = |n: usize| {
+        (
+            ObjectKind::Post,
+            "p".to_string(),
+            format!("m{n}"),
+            "{}".to_string(),
+        )
+    };
     for n in 0..MAX_META {
         assert_eq!(register_meta(state, meta(n)), Ok(()));
     }
-    assert_eq!(register_meta(state, meta(0)), too_many(MAX_META, "meta keys"));
+    assert_eq!(
+        register_meta(state, meta(0)),
+        too_many(MAX_META, "meta keys")
+    );
     assert_eq!(state.registered.meta.len(), MAX_META);
 
     for n in 1..MAX_SETTINGS {
@@ -611,7 +620,14 @@ fn registration_lists_at_their_caps_take_replacements() {
     assert_eq!(state.registered.sections.len(), MAX_SECTIONS);
 
     let field = |n: usize| {
-        (format!("f{n}"), "F".to_string(), 1, "p".to_string(), "s".to_string(), "{}".to_string())
+        (
+            format!("f{n}"),
+            "F".to_string(),
+            1,
+            "p".to_string(),
+            "s".to_string(),
+            "{}".to_string(),
+        )
     };
     for n in 0..MAX_FIELDS {
         assert_eq!(add_field(state, field(n)), Ok(()));

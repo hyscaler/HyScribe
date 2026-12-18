@@ -361,14 +361,15 @@ fn add(
 ) -> Result<(), SdkError> {
     let action = kind == HookKind::Action;
     state.grants.hook(&hook, action).map_err(denied)?;
-    room(state, |r| r.hooks.len(), MAX_HOOKS, "hooks")?;
-    state.registering()?.hooks.push(Hook {
-        hook,
-        action,
-        callback,
-        priority,
-        accepted_args,
-    });
+    room(state, &always, |r| r.hooks.len(), MAX_HOOKS, "hooks")?
+        .hooks
+        .push(Hook {
+            hook,
+            action,
+            callback,
+            priority,
+            accepted_args,
+        });
     Ok(())
 }
 
@@ -803,13 +804,14 @@ fn register_meta(
 ) -> Result<(), SdkError> {
     meta_grant(state, kind, &key, true)?;
     let args = json(&args)?;
-    room(state, |r| r.meta.len(), MAX_META, "meta keys")?;
-    state.registering()?.meta.push(MetaKey {
-        kind,
-        subtype,
-        key,
-        args,
-    });
+    room(state, &always, |r| r.meta.len(), MAX_META, "meta keys")?
+        .meta
+        .push(MetaKey {
+            kind,
+            subtype,
+            key,
+            args,
+        });
     Ok(())
 }
 
@@ -1516,21 +1518,30 @@ const MAX_SECTIONS: usize = 256;
 const MAX_FIELDS: usize = 4096;
 const MAX_PAGES: usize = 256;
 
-/// Refuses a registration of a list already at its cap, answering as the
-/// other capped calls do and logging the reason once for the extension.
-fn room(
-    state: &mut State,
-    count: impl Fn(&Registrations) -> usize,
+fn always(_: &Registrations) -> bool {
+    true
+}
+
+/// The extension's registrations, once a registration of a list already at
+/// its cap is refused (`new` tells whether the call adds to the list rather
+/// than replacing an entry), answering as the other capped calls do and
+/// logging the reason once for the extension.
+fn room<'a>(
+    state: &'a mut State,
+    new: &dyn Fn(&Registrations) -> bool,
+    count: fn(&Registrations) -> usize,
     max: usize,
     what: &str,
-) -> Result<(), SdkError> {
-    if count(state.registering()?) < max {
-        return Ok(());
-    }
+) -> Result<&'a mut Registrations, SdkError> {
     let slug = state.slug.clone();
     let registered = state.registering()?;
+    if !new(registered) || count(registered) < max {
+        return Ok(registered);
+    }
     if !std::mem::replace(&mut registered.capped, true) {
-        eprintln!("extension {slug}: it registers more than {max} {what}, and the rest are refused");
+        eprintln!(
+            "extension {slug}: it registers more than {max} {what}, and the rest are refused"
+        );
     }
     Err(SdkError::Invalid(format!(
         "an extension registers at most {max} {what}"
@@ -1710,8 +1721,15 @@ fn set_404(state: &State) -> Result<(), SdkError> {
 
 fn add_shortcode(state: &mut State, (tag, callback): (String, u32)) -> Result<(), SdkError> {
     state.grants.shortcode(&tag).map_err(denied)?;
-    room(state, |r| r.shortcodes.len(), MAX_SHORTCODES, "shortcodes")?;
-    state.registering()?.shortcodes.push((tag, callback));
+    room(
+        state,
+        &always,
+        |r| r.shortcodes.len(),
+        MAX_SHORTCODES,
+        "shortcodes",
+    )?
+    .shortcodes
+    .push((tag, callback));
     Ok(())
 }
 
@@ -1807,10 +1825,14 @@ fn map_meta_cap(state: &mut State, (cap, caps): (String, Vec<String>)) -> Result
         )));
     }
     // A capability mapped again takes its place; only a new one counts.
-    if !state.registering()?.meta_caps.iter().any(|(mapped, _)| *mapped == cap) {
-        room(state, |r| r.meta_caps.len(), MAX_META_CAPS, "mapped capabilities")?;
-    }
-    let registered = state.registering()?;
+    let new = |r: &Registrations| !r.meta_caps.iter().any(|(mapped, _)| *mapped == cap);
+    let registered = room(
+        state,
+        &new,
+        |r| r.meta_caps.len(),
+        MAX_META_CAPS,
+        "mapped capabilities",
+    )?;
     registered.meta_caps.retain(|(mapped, _)| *mapped != cap);
     registered.meta_caps.push((cap, caps));
     Ok(())
@@ -2251,8 +2273,7 @@ fn add_page(state: &mut State, page: AdminPage) -> Result<(), SdkError> {
             "a page's titles, slug and icon are at most {MAX_TEXT} bytes"
         )));
     }
-    room(state, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
-    let registered = state.registering()?;
+    let registered = room(state, &always, |r| r.pages.len(), MAX_PAGES, "admin pages")?;
     let own = |parent: &str| {
         let pages = registered.pages.iter();
         pages
@@ -2297,11 +2318,15 @@ fn register_setting(
             "a setting's arguments are its type, label and description".into(),
         ));
     }
-    room(state, |r| r.settings.len(), MAX_SETTINGS, "settings")?;
-    if sanitize.is_some() {
-        room(state, |r| r.hooks.len(), MAX_HOOKS, "hooks")?;
-    }
-    let registered = state.registering()?;
+    room(
+        state,
+        &always,
+        |r| r.settings.len(),
+        MAX_SETTINGS,
+        "settings",
+    )?;
+    let hooked = |_: &Registrations| sanitize.is_some();
+    let registered = room(state, &hooked, |r| r.hooks.len(), MAX_HOOKS, "hooks")?;
     let hook = format!("sanitize_option_{option}");
     registered.hooks.extend(sanitize.map(|callback| Hook {
         hook,
@@ -2325,15 +2350,19 @@ fn add_section(
         callback,
         page,
     };
-    let known = |r: &Registrations| {
-        r.sections
+    let new = |r: &Registrations| {
+        !r.sections
             .iter()
             .any(|added| added.page == section.page && added.id == section.id)
     };
-    if !known(state.registering()?) {
-        room(state, |r| r.sections.len(), MAX_SECTIONS, "settings sections")?;
-    }
-    let sections = &mut state.registering()?.sections;
+    let sections = &mut room(
+        state,
+        &new,
+        |r| r.sections.len(),
+        MAX_SECTIONS,
+        "settings sections",
+    )?
+    .sections;
     // Added again, it takes its first place, as PHP's array key does.
     match sections
         .iter_mut()
@@ -2370,15 +2399,19 @@ fn add_field(
         section,
         args,
     };
-    let known = |r: &Registrations| {
-        r.fields.iter().any(|added| {
+    let new = |r: &Registrations| {
+        !r.fields.iter().any(|added| {
             (&added.page, &added.section, &added.id) == (&field.page, &field.section, &field.id)
         })
     };
-    if !known(state.registering()?) {
-        room(state, |r| r.fields.len(), MAX_FIELDS, "settings fields")?;
-    }
-    let fields = &mut state.registering()?.fields;
+    let fields = &mut room(
+        state,
+        &new,
+        |r| r.fields.len(),
+        MAX_FIELDS,
+        "settings fields",
+    )?
+    .fields;
     match fields.iter_mut().find(|added| {
         (&added.page, &added.section, &added.id) == (&field.page, &field.section, &field.id)
     }) {

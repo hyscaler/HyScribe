@@ -951,7 +951,10 @@ fn an_extension_at_its_hook_cap_runs_its_hooks() -> Result<(), Fault> {
     let mut list = Arc::try_unwrap(loaded.extensions)
         .map_err(|_| Fault::Disabled)?
         .list;
-    let extension = list.first_mut().and_then(Arc::get_mut).ok_or(Fault::Disabled)?;
+    let extension = list
+        .first_mut()
+        .and_then(Arc::get_mut)
+        .ok_or(Fault::Disabled)?;
     let count = extension
         .registered
         .hooks

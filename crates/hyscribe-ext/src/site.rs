@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use hyscribe_phpser::Value;
-use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, Shown, Unanswered};
-use wasmtime::component::{ComponentType, Lift};
+use hyscribe_sqlcheck::{Answer, Bounds, CheckedStatement, CoreIndex, Shown, Unanswered};
+use wasmtime::component::{ComponentType, Lift, Lower};
 
 /// The kinds of object WordPress keeps meta for (`types.object-kind`).
 #[derive(ComponentType, Lift, Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +227,20 @@ pub enum Part {
     /// `get_template_part()`.
     #[component(name = "template-part")]
     TemplatePart,
+}
+
+/// What an extension's transaction is (`transactions.begun`, SDK 0.9).
+#[derive(ComponentType, Lower, Clone, Copy, Debug, PartialEq, Eq)]
+#[component(enum)]
+#[repr(u8)]
+pub enum Begun {
+    /// A transaction of its own: committed, its writes are kept.
+    #[component(name = "transaction")]
+    Transaction,
+    /// A savepoint in the action's or another extension's transaction,
+    /// which may still undo what it keeps.
+    #[component(name = "savepoint")]
+    Savepoint,
 }
 
 /// What `$wp_customize` adds (`customize.customize-kind`, SDK 0.3).
@@ -543,6 +557,16 @@ pub trait Site: Send + Sync {
         statement: &CheckedStatement,
         bounds: Bounds,
     ) -> Result<Answer, Unanswered>;
+    /// Opens a transaction of the extension `slug`'s, which every database
+    /// call runs in until it is committed or rolled back.
+    fn begin(&self, slug: &str) -> Result<Begun, String>;
+    /// `COMMIT` of what [`Site::begin`] opened.
+    fn commit(&self, begun: Begun) -> Result<(), String>;
+    /// `ROLLBACK` of what [`Site::begin`] opened.
+    fn rollback(&self, begun: Begun);
+    /// Adds the declared index to its core table, or drops it: false when
+    /// it is there already, or is not there to drop (ADR 0003).
+    fn core_index(&self, index: &CoreIndex, add: bool) -> Result<bool, String>;
     /// The columns of the table `table` as `SHOW FULL COLUMNS` lists
     /// them: name, type and collation; the server's error for a table that
     /// is not there.

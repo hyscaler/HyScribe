@@ -308,6 +308,12 @@ pub struct State {
     pub statements: Vec<Vec<crate::sys::db::Piece>>,
     /// What the next statements answer, in order; no rows once spent.
     pub answers: VecDeque<Result<crate::sys::db::Answer, crate::SdkError>>,
+    /// Each `begin`, `commit` and `rollback` of `db::transaction()`.
+    pub transactions: Vec<&'static str>,
+    /// Whether a transaction opens as a savepoint in another.
+    pub nested: bool,
+    /// The declared indexes core tables have, as `table.name`.
+    pub indexes: BTreeSet<String>,
     /// Each table's columns as `SHOW FULL COLUMNS` lists them: name, type
     /// and collation.
     pub columns: BTreeMap<String, Vec<crate::sys::db::Column>>,

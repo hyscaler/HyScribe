@@ -1373,6 +1373,16 @@ add_action(
 	}
 );
 
+// The image sizes the extension adds (the SDK's image_sizes).
+add_action(
+	'init',
+	function () {
+		add_image_size( 'ext_wide', 600, 0, false );
+		add_image_size( 'ext_crop', 200, 200, true );
+		add_image_size( 'ext_corner', 100, 100, array( 'left', 'top' ) );
+	}
+);
+
 // The front end URLs the extension answers (the SDK's rewrite): its rules,
 // core's own coming first, and query vars on init, answered on
 // parse_request and template_redirect as the extension answers, with core's

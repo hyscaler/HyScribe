@@ -456,6 +456,11 @@ fn reply(shared: &Arc<Site>, asked: &Asked, now: i64, handle: Handle) -> Respons
                     unfiltered_upload,
                 )
             }
+            hyscribe_rest::Write::Edit(edit) => {
+                let edit = edit.as_ref().clone();
+                let asker = (user, token, now, handle);
+                uploads::edit_answer(site, &request, (*pending, &edit), asker)
+            }
             _ => writes::answer(site, &request, *pending, (user, token, now, handle)),
         },
     }

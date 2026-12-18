@@ -9,8 +9,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use hyscribe_ext::{
-    Asset, AssetKind, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message, ObjectKind,
-    Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
+    Asset, AssetKind, Begun, Caps, ContextCall, DateCall, Found, Grants, Incoming, Message,
+    ObjectKind, Outgoing, OwnType, Post, Removal, Site, Superglobals, ThemeCall, Unmade, Unread,
 };
 use hyscribe_phpser::Value;
 
@@ -257,6 +257,16 @@ impl Site for Quiet {
     fn truncate_table(&self, _: &str) -> Result<(), String> {
         Err(String::new())
     }
+    fn begin(&self, _: &str) -> Result<Begun, String> {
+        Err(String::new())
+    }
+    fn commit(&self, _: Begun) -> Result<(), String> {
+        Err(String::new())
+    }
+    fn rollback(&self, _: Begun) {}
+    fn core_index(&self, _: &hyscribe_ext::sql::CoreIndex, _: bool) -> Result<bool, String> {
+        Err(String::new())
+    }
     fn statement(
         &self,
         _: &str,
@@ -279,7 +289,7 @@ impl Site for Quiet {
     }
 }
 
-fn names(names: &str) -> std::collections::BTreeSet<String> {
+pub fn names(names: &str) -> std::collections::BTreeSet<String> {
     names
         .split(' ')
         .filter(|name| !name.is_empty())
@@ -349,10 +359,12 @@ pub fn grants() -> Grants {
         logins: true,
         user_meta: names("ext_title ext_note_*"),
         hash_schemes: names("ext_scheme"),
+        image_sizes: names("ext_wide ext_crop ext_corner"),
         database: hyscribe_ext::Tables {
             own: names("ext_log"),
             read: names("posts comments options usermeta users"),
             write: names("ext_fields postmeta"),
+            indexes: names("comments.ext_idx_type(comment_type,comment_post_ID)"),
             ..hyscribe_ext::Tables::default()
         },
         plugin_file: Some("hyscribe-test/hyscribe-test.php".into()),

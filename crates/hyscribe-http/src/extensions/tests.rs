@@ -9,6 +9,8 @@ use hyscribe_testkit::fixture_database;
 
 use super::*;
 
+mod transactions;
+
 /// The test extension, built from source as `hyscribe-ext`'s tests build it.
 #[allow(dead_code, reason = "only its component is used here")]
 #[path = "../../../hyscribe-ext/tests/guest/mod.rs"]
@@ -93,6 +95,7 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
             None,
             Arc::default(),
             None,
+            Arc::default(),
         );
         tokio::task::spawn_blocking(move || call(&live))
     };
@@ -152,6 +155,54 @@ async fn a_page_view_s_calls_commit_each_on_its_own() {
         protected.await.unwrap(),
         Err("Refused(\"protected option\")".into())
     );
+}
+
+/// An extension's option writes are sanitized as PHP's `update_option()` and
+/// `add_option()` do, the settings error dropped; its own options are kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_s_option_writes_are_sanitized() {
+    let _saves = crate::admin::tests::SAVES.lock().await;
+    let (_, live) = scratch(Theme::new(true), None).await;
+    let read = |name: &'static str| {
+        asked(&live, move |live| {
+            live.get_option(name)
+                .unwrap()
+                .unwrap_or_default()
+                .to_php_string()
+        })
+    };
+    let update = |name: &'static str, value: &'static str| {
+        asked(&live, move |live| {
+            live.update_option(name, text(value), None).unwrap()
+        })
+    };
+    // An URL PHP refuses is stored as it answers; a count is an integer.
+    assert!(update("home", "HTTP://Example.test").await);
+    assert_eq!(read("home").await, b"http://Example.test");
+    assert!(update(" posts_per_page ", "-5").await);
+    assert_eq!(read("posts_per_page").await, b"5");
+    // add_option() sanitizes too.
+    asked(&live, |live| live.delete_option("posts_per_rss").unwrap()).await;
+    let added = asked(&live, |live| {
+        live.add_option("posts_per_rss", text("-7"), None).unwrap()
+    });
+    assert!(added.await);
+    assert_eq!(read("posts_per_rss").await, b"7");
+    // A value PHP cannot sanitize is an error, nothing stored.
+    let array = asked(&live, |live| {
+        let array = Value::Array(vec![(Key::Int(0), text("http://x"))]);
+        live.update_option("home", array, None)
+    });
+    assert!(array.await.is_err());
+    let array = asked(&live, |live| {
+        let array = Value::Array(vec![(Key::Int(0), text("http://x"))]);
+        live.add_option("ext_array", array.clone(), None)
+            .and_then(|_| live.add_option("home", array, None))
+    });
+    assert!(array.await.is_err());
+    // An option of the extension's own is stored as given.
+    assert!(update("ext_own", " -5 ").await);
+    assert_eq!(read("ext_own").await, b" -5 ");
 }
 
 /// `$postarr` read as `wp_insert_post()` reads it: each field unslashed,
@@ -236,9 +287,13 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             Some(posting()),
             Arc::default(),
             None,
+            Arc::default(),
         )
     };
     let (online, offline) = (live(writer.clone()), live(None));
+    // The language is the site's own setting, which PHP's sanitizing would
+    // refuse with no language installed: written as the admin screens do.
+    let language = writer.clone().unwrap();
     let answers = tokio::task::spawn_blocking(move || {
         let json = |json: &str| hyscribe_phpser::json_decode(json.as_bytes()).unwrap();
         let draft = json(r#"{"post_type":"ext_item","post_title":"A","post_parent":"0"}"#);
@@ -295,7 +350,16 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::ToGmt("1970-01-01 02:00:00".into(), "H".into())),
         ];
-        set("WPLANG", "de_DE");
+        let lang = |value: &str| {
+            Handle::current().block_on(async {
+                let mut write = language.begin().await.unwrap();
+                update_option(&mut write, "WPLANG", &text(value), None)
+                    .await
+                    .unwrap();
+                write.commit().await.unwrap();
+            })
+        };
+        lang("de_DE");
         dates.extend([
             date(DateCall::WpDate("H".into(), Some(0))),
             date(DateCall::DateI18n("H".into(), Some(0), false)),
@@ -311,7 +375,7 @@ async fn posts_and_the_clock_go_through_wordpress_s_functions() {
             )),
             date(DateCall::FromGmt("1970-01-01 00:00:00".into(), "H".into())),
         ]);
-        set("WPLANG", "");
+        lang("");
         ((posts, pretty, times), (edits, options, dates))
     });
     let ((posts, pretty, times), (edits, options, dates)) = answers.await.unwrap();
@@ -377,6 +441,7 @@ async fn transients_meta_and_roles_go_through_wordpress_s_functions() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answers = tokio::task::spawn_blocking(move || {
         let post = ObjectKind::Post;
@@ -468,6 +533,7 @@ async fn requests_go_through_the_site_s_client() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let request = |url: &str| Outgoing {
         method: "GET".into(),
@@ -490,6 +556,7 @@ async fn requests_go_through_the_site_s_client() {
             None,
             Arc::default(),
             None,
+            Arc::default(),
         );
         let off = acting.fetch(&request("http://pages.test/agent"), &|_| true);
         (page, lost, off)
@@ -519,6 +586,7 @@ async fn auth_answers_for_the_rest_request_s_user() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     assert_eq!(
         (live.current_user(), live.user_can("read", &[])),
@@ -554,6 +622,7 @@ async fn auth_answers_for_the_logged_in_user() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     ));
     let can = async |capability: &'static str| {
         asked(&live, move |live| live.user_can(capability, &[])).await
@@ -580,6 +649,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || read_only.get_option("x"));
     assert_eq!(answer.await.unwrap(), Err(READ_ONLY.into()));
@@ -603,6 +673,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.get_option("x"));
     assert!(answer.await.unwrap().is_err());
@@ -627,6 +698,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.add_option("x", Value::Null, None));
     assert!(answer.await.unwrap().is_err());
@@ -642,6 +714,7 @@ async fn calls_fail_where_nothing_can_be_written() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let answer = tokio::task::spawn_blocking(move || live.delete_option("x"));
     assert_eq!(answer.await.unwrap(), Err(GONE.into()));
@@ -664,6 +737,7 @@ fn user_options_are_the_current_user_s() {
             posting,
             Arc::default(),
             None,
+            Arc::default(),
         )
     };
     assert_eq!(live(None).current(), 0);
@@ -690,6 +764,7 @@ fn what_is_not_served_yet() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let unserved = Err(UNSERVED.to_string());
     let missing = Err("settings group g is not on this page".to_string());
@@ -743,7 +818,7 @@ fn what_is_not_served_yet() {
     // The request's site was never read, so its language is not English.
     let translated = live.set_script_translations("h", "ext", None);
     assert_eq!(translated, unserved.clone().map(|()| true));
-    let call = hyscribe_ext::ThemeCall::ThumbnailSize(1, 1, Value::Null);
+    let call = hyscribe_ext::ThemeCall::BlockStyle("core/button".into(), Value::Null);
     assert_eq!(live.theme("t", &call), Err(UNSERVED.to_string()));
     let call = hyscribe_ext::ThemeCall::HavePosts;
     assert_eq!(
@@ -1024,6 +1099,7 @@ async fn a_query_fails_with_its_statement() {
             None,
             Arc::default(),
             None,
+            Arc::default(),
         );
         let answer = tokio::task::spawn_blocking(move || live.query(&asked));
         let mut write = writer.begin().await.unwrap();
@@ -1110,6 +1186,7 @@ async fn scratch(theme: Theme, posting: Option<Posting>) -> (Arc<Writer>, Arc<Li
         posting,
         Arc::default(),
         None,
+        Arc::default(),
     );
     (writer, Arc::new(live))
 }
@@ -1185,6 +1262,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let call = hyscribe_ext::ContextCall::Hash(b"data".to_vec(), "other".into());
     let no_writer = Err(READ_ONLY.to_string());
@@ -1200,6 +1278,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         Some(Secret::new("sk")),
+        Arc::default(),
     );
     assert_eq!(
         configured.context(&call, &|_| false),
@@ -1226,6 +1305,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let acting = Arc::new(acting);
     let reads_only = async {
@@ -1246,7 +1326,7 @@ async fn a_plugin_s_scheme_signs_under_the_stored_key() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_locale_is_the_site_s_on_the_front_end() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let (_, live) = scratch(Theme::new(false), None).await;
+    let (writer, live) = scratch(Theme::new(false), None).await;
     let get = |name: &'static str, args: Vec<Value>| {
         asked(&live, move |live| context_get(live, name, &args))
     };
@@ -1264,10 +1344,11 @@ async fn the_locale_is_the_site_s_on_the_front_end() {
     assert_eq!(restored.await, no_page);
     // Another language as the site's: its name is the locale, and
     // switching to English would load it, which is not served.
-    asked(&live, |live| {
-        live.update_option("WPLANG", text("de_DE"), None).unwrap()
-    })
-    .await;
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "WPLANG", &text("de_DE"), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     assert_eq!(get("determine_locale", vec![]).await, Ok(text("de_DE")));
     assert_eq!(switch("de_DE").await, no);
     assert_eq!(switch("fr_FR").await, no);
@@ -1280,13 +1361,14 @@ async fn the_locale_is_the_site_s_on_the_front_end() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_locale_is_the_user_s_in_an_action() {
     let _saves = crate::admin::tests::SAVES.lock().await;
-    let (_, live) = scratch(Theme::new(true), Some(posting())).await;
+    let (writer, live) = scratch(Theme::new(true), Some(posting())).await;
     let locale = || asked(&live, |live| context_get(live, "determine_locale", &[]));
     assert_eq!(locale().await, Ok(text("en_US")));
-    asked(&live, |live| {
-        live.update_option("WPLANG", text("de_DE"), None).unwrap()
-    })
-    .await;
+    let mut write = writer.begin().await.unwrap();
+    update_option(&mut write, "WPLANG", &text("de_DE"), None)
+        .await
+        .unwrap();
+    write.commit().await.unwrap();
     assert_eq!(locale().await, Ok(text("de_DE")));
     let own = |locale: &'static str| {
         asked(&live, move |live| {
@@ -1312,6 +1394,7 @@ async fn the_locale_is_the_user_s_in_an_action() {
         Some(posting()),
         Arc::default(),
         None,
+        Arc::default(),
     );
     let gone = Arc::new(gone);
     let answer = asked(&gone, |live| context_get(live, "determine_locale", &[]));
@@ -1344,6 +1427,7 @@ async fn reading(viewer: Viewer, posting: Option<Posting>, writer: Option<Arc<Wr
         posting,
         Arc::default(),
         None,
+        Arc::default(),
     )
 }
 
@@ -1452,6 +1536,7 @@ async fn wp_rand_takes_default_bounds_and_refuses_larger_ones() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     ));
     let rand = |args: Vec<Value>| asked(&live, move |live| context_get(live, "wp_rand", &args));
     let drawn = rand(Vec::new()).await.unwrap();
@@ -1613,6 +1698,7 @@ async fn a_page_view_reads_on_the_read_session() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let own = BTreeSet::new();
     let read = BTreeSet::from(["options".to_string()]);
@@ -1711,6 +1797,7 @@ async fn events_are_scheduled_as_the_cron_option_holds_them() {
         None,
         Arc::default(),
         None,
+        Arc::default(),
     );
     let next = tokio::task::spawn_blocking(move || read_only.next_scheduled("ext_event", &[]));
     assert_eq!(next.await.unwrap(), None);

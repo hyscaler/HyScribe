@@ -3015,6 +3015,80 @@ async fn rows_of(config: &hyscribe_config::Database, sql: &str) -> Vec<Vec<Optio
     rows.iter().map(row).collect()
 }
 
+/// An index the manifest declares on `wp_comments` (ADR 0003's exception) is
+/// listed before activation and added by it, kept by deactivation and by an
+/// activation that finds it, and dropped by `uninstall`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declared_index_is_added_at_activation() {
+    use crate::admin::tests::{SAVES, location, page_of, session_nonce};
+    let _saves = SAVES.lock().await;
+    let config = hyscribe_config::Database {
+        name: "wordpress_saves".into(),
+        ..fixture_database()
+    };
+    hyscribe_testkit::writes::load_default_install(&config)
+        .await
+        .unwrap();
+    raw_sql(
+        &config,
+        "INSERT INTO wp_options (option_name, option_value) VALUES ('ext_hooks', 'index')",
+    )
+    .await;
+    let mode = hyscribe_config::Mode::Primary;
+    let writer = Writer::open(&config, mode).await.unwrap();
+    let index = async || {
+        let shown = "SELECT COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS \
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wp_comments' \
+                     AND INDEX_NAME = 'ext_idx_type' ORDER BY SEQ_IN_INDEX";
+        rows_of(&config, shown).await
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = format!("{MANIFEST}\n[limits]\ncall_ms = 500\nrequest_ms = 2000\n");
+    let (site, cookies, plugins) =
+        served_with("wordpress_saves", writer, dir.path(), &manifest).await;
+    let screen = page_of(live(&site, "/hs-admin/plugins", &cookies).await).await;
+    assert!(screen.contains("Indexes it adds to WordPress"), "{screen}");
+    assert!(screen.contains("comments.ext_idx_type(comment_type,comment_post_ID)"));
+    let act = async |action: &str| {
+        let nonce = session_nonce(&site, &cookies, &format!("{action}-plugin_{FILE}")).await;
+        let uri = format!(
+            "/hs-admin/plugins?action={action}&plugin=hyscribe-test%2Fhyscribe-test.php&plugin_status=all&paged=1&s=&_wpnonce={nonce}"
+        );
+        location(&live(&site, &uri, &cookies).await).to_string()
+    };
+    let columns = ["comment_type", "comment_post_ID"];
+    let there = columns.map(|column| vec![Some(column.to_string()), Some("1".to_string())]);
+    for (action, kept) in [("activate", "1"), ("deactivate", "1"), ("activate", "")] {
+        let done = act(action).await;
+        assert!(done.contains(&format!("{action}=true")), "{done}");
+        assert_eq!(index().await, there, "{action}");
+        let added = "SELECT option_value FROM wp_options WHERE option_name = 'ext'";
+        assert_eq!(rows_of(&config, added).await, [[Some(kept.to_string())]]);
+    }
+    act("deactivate").await;
+    let runtime = site.extensions.as_ref().unwrap();
+    let find = hyscribe_ext::installed::find;
+    let installed = find(plugins.path(), FILE).unwrap();
+    let writer = site.writer.as_ref().unwrap();
+    let constants = site.constants;
+    // Another plugin declares it too: kept while that one is active.
+    let other = plugins.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let renamed = manifest
+        .replace("id = \"hyscribe-test\"", "id = \"other\"")
+        .replace("replaces = \"hyscribe-test/", "replaces = \"other/");
+    std::fs::write(other.join("hyscribe.ext.toml"), renamed).unwrap();
+    let other = find(plugins.path(), "other/hyscribe-test.php");
+    assert_eq!(other.unwrap().manifest.id, "other");
+    let other = vec!["other/hyscribe-test.php".to_string()];
+    for (active, left) in [(other, there.to_vec()), (Vec::new(), Vec::new())] {
+        let uninstalled =
+            crate::extensions::uninstall(writer, runtime, &installed, &active, constants);
+        assert_eq!(uninstalled.await, Ok(()));
+        assert_eq!(index().await, left, "{active:?}");
+    }
+}
+
 /// ADR 0025 end to end, through the test extension: activated in the `rows`
 /// state it makes its table and writes the rows the plugin it stands in
 /// for writes, with the helpers and a prepared statement, in the action; a
@@ -3329,8 +3403,21 @@ async fn the_extension_s_account_holds_its_grants() {
     // DDL, the main account's.
     let emptied = sql(&site, "TRUNCATE wp_ext_log").await;
     assert!(emptied.contains("error=\"\""), "{emptied}");
-    let left = rows_of(&config, "SELECT COUNT(*) FROM wp_ext_log").await;
-    assert_eq!(left, [[Some("0".to_string())]]);
+    let left = async || rows_of(&config, "SELECT message FROM wp_ext_log").await;
+    assert_eq!(left().await, Vec::<Vec<_>>::new());
+    // Its transactions: kept when committed, undone by an error, a trap, a
+    // timeout and a return that leaves one open.
+    for how in ["keep", "error", "trap", "loop", "left"] {
+        let now = site.reloaded().await.unwrap();
+        let running = crate::extensions::request(&now, false).unwrap();
+        let ended = tokio::task::spawn_blocking(move || {
+            let how = [Value::String(how.into())];
+            let query = Value::String("transaction".into());
+            running.request.filter("ext_sql", query, &how);
+        });
+        ended.await.unwrap();
+        assert_eq!(left().await, [[Some("keep".to_string())]], "{how}");
+    }
     raw_sql(
         &root,
         &format!("REVOKE SELECT (ID) ON wp_posts FROM '{name}'@'%'"),

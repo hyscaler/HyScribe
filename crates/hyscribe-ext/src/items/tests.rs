@@ -31,6 +31,7 @@ fn every_grant_is_an_item() {
         "capabilities.post_types:ext_item",
         "capabilities.filesystem:uploads/ext",
         "capabilities.hash_schemes:ext_scheme",
+        "capabilities.image_sizes:ext_wide",
         "capabilities.mail",
         "hooks",
         "hooks.sensitive:map_meta_cap",
@@ -58,6 +59,7 @@ fn every_grant_is_an_item() {
         "database.read:users",
         "database.write:postmeta",
         "database.personal",
+        "database.indexes:comments.ext_idx_type(comment_type,comment_post_ID)",
         "limits",
     ] {
         assert!(items.contains(item), "{item}");
@@ -188,11 +190,13 @@ fn marked() -> Grants {
         logins: true,
         user_meta: one(),
         hash_schemes: one(),
+        image_sizes: one(),
         database: Tables {
             own: one(),
             read: one(),
             write: one(),
             personal: true,
+            indexes: one(),
         },
         read_options: one(),
         cookies: one(),

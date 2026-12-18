@@ -38,7 +38,7 @@ pub(super) async fn fresh() {
 }
 
 /// A connection to `wordpress_saves`.
-async fn saves_conn() -> sqlx::MySqlConnection {
+pub(super) async fn saves_conn() -> sqlx::MySqlConnection {
     let db = saves();
     let options = sqlx::mysql::MySqlConnectOptions::new()
         .host(&db.host)
@@ -92,10 +92,15 @@ pub(super) async fn uploading(dir: &std::path::Path, uploads: &std::path::Path) 
 /// The oracle's site over `wordpress_saves`, with sessions in `dir` and a
 /// writer.
 pub(super) async fn saves_site(dir: &std::path::Path) -> Arc<Site> {
+    saves_site_in(dir, false).await
+}
+
+/// [`saves_site`] under `/%postname%/` permalinks when `pretty`.
+pub(super) async fn saves_site_in(dir: &std::path::Path, pretty: bool) -> Arc<Site> {
     let db = crate::Db::connect(&saves()).await.unwrap();
     let home = Some("http://127.0.0.1:8081".to_string());
     let site = Arc::new(Site::load(db, home.clone(), home).await.unwrap());
-    let site = Arc::into_inner(on(site, false, dir)).unwrap();
+    let site = Arc::into_inner(on(site, pretty, dir)).unwrap();
     let writer = Writer::open(&saves(), Mode::Primary).await.unwrap();
     Arc::new(site.with_writer(writer))
 }

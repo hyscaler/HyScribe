@@ -188,11 +188,13 @@ impl Manifest {
                 logins: users.flag("logins"),
                 user_meta: users.names("meta"),
                 hash_schemes: capabilities.names("hash_schemes"),
+                image_sizes: capabilities.names("image_sizes"),
                 database: Tables {
                     own: database.names("own"),
                     read: database.names("read"),
                     write: database.names("write"),
                     personal: database.flag("personal"),
+                    indexes: database.names("indexes"),
                 },
                 plugin_file: None,
             },
@@ -282,6 +284,8 @@ impl Manifest {
             return Err(format!("[database] needs SDK {DATABASE} or later"));
         }
         let keys = [
+            ("[database] indexes", &self.grants.database.indexes, BASICS),
+            ("[capabilities] image_sizes", &self.grants.image_sizes, BASICS),
             ("[request] cookies", &self.grants.cookies, BASICS),
             ("[options] read", &self.grants.read_options, BASICS),
             ("[request] set_cookies", &self.grants.set_cookies, HEADERS),

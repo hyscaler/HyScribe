@@ -452,6 +452,16 @@ fn the_basics_and_headers_need_their_sdk() {
             ("0.7", "0.8"),
         ),
         (
+            "[database]\nindexes = ['posts.a(ID)']\n",
+            "[database] indexes",
+            ("0.7", "0.8"),
+        ),
+        (
+            "[capabilities]\nimage_sizes = ['shop_thumb']\n",
+            "[capabilities] image_sizes",
+            ("0.7", "0.8"),
+        ),
+        (
             "[headers]\nread = ['Nonce']\n",
             "[headers] read",
             ("0.8", "0.9"),

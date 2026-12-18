@@ -597,7 +597,10 @@ fn refuses_an_option_prefix_over_anothers_options() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]");
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        );
     let with = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(
         (&plugins, &packages),
@@ -631,7 +634,10 @@ fn refuses_an_option_prefix_over_anothers_reads() {
     let other = MANIFEST
         .replace("id = \"hyscribe-test\"", "id = \"other\"")
         .replace("replaces = \"hyscribe-test/", "replaces = \"other/")
-        .replace("own = [\"ext_log\"]", "own = [\"other_log\"]")
+        .replace(
+            "own = [\"ext_log\", \"ext_lookup\"]",
+            "own = [\"other_log\"]",
+        )
         .replace("read = [\"users_can_register\"]", "read = [\"other_ro\"]");
     let writes = |options: &str| other.replace("options = [\"ext\", ", options);
     let refused = install(

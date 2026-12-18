@@ -165,16 +165,25 @@ fn the_query_holds_its_vars_and_its_hooks_arguments() {
     query.set(1, "b", Value::Int(1));
     assert!(!query.room_for(1, "c", 1) && query.room_for(1, "b", 1));
     assert!(query.room_for(0, "c", 3));
-    assert_eq!(query.current().len(), 3);
+    // The query's own vars are those given, typed as `WP_Query` holds them
+    // (`INTS`, `LISTS`), with those set.
+    assert_eq!(query.current().len(), 3 + 7 + 15);
     let key = |name: &str| Key::String(name.as_bytes().to_vec());
-    assert_eq!(
-        query.argument(),
-        Value::Array(vec![
-            (key("a"), Value::Int(1)),
-            (key("b"), Value::Int(1)),
-            (key("paged"), Value::Int(3))
-        ])
-    );
+    let Value::Array(argument) = query.argument() else {
+        panic!("the argument is the vars");
+    };
+    let held = |name: &str| {
+        argument
+            .iter()
+            .find(|(k, _)| *k == key(name))
+            .map(|(_, v)| v)
+    };
+    assert_eq!(held("a"), Some(&Value::Int(1)));
+    assert_eq!(held("b"), Some(&Value::Int(1)));
+    assert_eq!(held("paged"), Some(&Value::Int(3)));
+    assert_eq!(held("year"), Some(&Value::Int(0)));
+    assert_eq!(held("post__in"), Some(&Value::Array(Vec::new())));
+    assert_eq!(held("hour"), None);
     let clauses = MainQuery::clause_texts();
     let names = [
         "where", "groupby", "join", "orderby", "distinct", "fields", "limits",

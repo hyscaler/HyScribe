@@ -1712,7 +1712,7 @@ async fn page(
             .into_response(),
         Outcome::Feed(page, feed) => {
             let page = requested(*page, &original, &uri);
-            feed::respond(site.clone(), page, feed, (&headers, viewer.clone())).await
+            feed::respond(site.clone(), page, feed, viewer.clone()).await
         }
         Outcome::Xml(body) => {
             let content_type = [(header::CONTENT_TYPE, "application/xml; charset=UTF-8")];

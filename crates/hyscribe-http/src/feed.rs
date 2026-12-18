@@ -214,12 +214,12 @@ async fn listed(site: &Site, of: Option<CommentsOf>) -> Result<Option<Comments>,
 }
 
 /// The feed of `page` as `viewer`, the logged in user, reads it, or 304
-/// when the client's copy is current.
+/// when `Feed::current` found the client's copy current.
 pub(crate) async fn respond(
     site: Arc<Site>,
     page: Page,
     feed: Feed,
-    (headers, viewer): (&HeaderMap, Option<Arc<crate::viewer::Viewer>>),
+    viewer: Option<Arc<crate::viewer::Viewer>>,
 ) -> Response {
     let [(_, content_type), (_, last_modified), (_, etag)] = feed.sent;
     let cache = [

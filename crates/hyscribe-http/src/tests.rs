@@ -5656,3 +5656,35 @@ async fn a_site_names_the_salts_it_cannot_sign_with() {
     );
     assert_eq!(bare.missing_salts_once(|_| None), None);
 }
+
+/// `WP::send_headers()` tests `empty( $this->query_vars['error'] )`, so an
+/// `error` of `0` is none: the feed is answered as without it, with its
+/// type, `Last-Modified` and `ETag`, and a 304 for the `ETag` it sent.
+#[tokio::test]
+async fn an_error_of_zero_is_no_error_for_a_feed() {
+    let site = fixture_site(None).await;
+    let plain = request(&site, "GET", "/?feed=rss2").await;
+    assert_eq!(plain.status, StatusCode::OK);
+    for uri in ["/?feed=rss2&error=0", "/?feed=rss2&error="] {
+        let reply = request(&site, "GET", uri).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        for name in [header::CONTENT_TYPE, header::LAST_MODIFIED, header::ETAG] {
+            assert_eq!(reply.headers[&name], plain.headers[&name], "{uri} {name}");
+        }
+        let etag = plain.headers[header::ETAG].clone();
+        let asked = Request::get(uri).header(header::IF_NONE_MATCH, etag);
+        let again = router(site.clone())
+            .oneshot(asked.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED, "{uri}");
+    }
+    // A real `error` still comes before the conditional GET.
+    let etag = plain.headers[header::ETAG].clone();
+    let asked = Request::get("/?feed=rss2&error=1").header(header::IF_NONE_MATCH, etag);
+    let again = router(site.clone())
+        .oneshot(asked.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(again.status(), StatusCode::OK);
+}

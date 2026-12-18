@@ -13,6 +13,11 @@ Dated log of project events and decisions, newest first. Add an entry whenever a
 - An upload whose first `ftyp` box is smaller than its own header is not an image, and one whose later box is, is kept as the AVIF it names; both were refused as not ported before, where PHP answers them
 - The upload cases and the file type samples of PHP's fileinfo hold these bytes, recorded from PHP, and the image reader's tests and fuzz seeds hold them too
 
+## 2026-12-18: Extensions' option writes are sanitized
+
+- An extension's `update_option` and `add_option` run `sanitize_option()` on the value, as PHP's functions do, so a core option an extension may write (a site address, a posts-per-page count) is stored as PHP would store it; the settings error is dropped, as PHP drops it where no Settings screen collects it, and an extension's own options are stored as given
+- A value PHP cannot sanitize (an array for a text setting) is an error to the extension, and nothing is stored
+
 ## 2026-12-18: Erasing personal data needs deleting users
 
 - The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP

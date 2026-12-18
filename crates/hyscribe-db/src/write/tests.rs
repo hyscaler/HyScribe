@@ -2282,7 +2282,10 @@ async fn a_savepoint_action_rolls_back_alone() {
         .unwrap();
     write.rollback().await;
     let sql = "SELECT COUNT(*) FROM wp_options WHERE option_name = 'hyscribe_undone'";
-    let left: i64 = sqlx::query_scalar(sql).fetch_one(&mut *outer).await.unwrap();
+    let left: i64 = sqlx::query_scalar(sql)
+        .fetch_one(&mut *outer)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
 }
 

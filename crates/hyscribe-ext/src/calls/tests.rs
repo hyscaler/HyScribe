@@ -669,11 +669,11 @@ fn user_options_refuse_wordpress_own_user_meta() {
     let (store, _request, _site) = live_store(grants);
     let state = store.data();
     for name in CORE_USER_META {
-        let refused = SdkError::Denied(format!("{name} is not a user option"));
+        let refused = || SdkError::Denied(format!("{name} is not a user option"));
         let value = (crate::value::Kind::Null, 0, 0.0, String::new());
-        assert_eq!(get_user_option(state, name), Err(refused.clone()));
+        assert_eq!(get_user_option(state, name), Err(refused()));
         let update = (name.to_string(), value, false);
-        assert_eq!(update_user_option(state, update), Err(refused));
+        assert_eq!(update_user_option(state, update), Err(refused()));
     }
     assert_eq!(get_user_option(state, "mine"), Ok(None));
 }

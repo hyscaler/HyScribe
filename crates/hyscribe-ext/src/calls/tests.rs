@@ -679,3 +679,28 @@ fn user_options_refuse_wordpress_own_user_meta() {
     }
     assert_eq!(get_user_option(state, "mine"), Ok(None));
 }
+
+/// A site that fails to read a role stops the copy and the sync before
+/// anything is written.
+#[test]
+fn role_reads_that_fail_stop_the_calls() {
+    let grants = crate::Grants {
+        roles: set(["mine", "ext_fail"]),
+        ..crate::Grants::default()
+    };
+    let (store, _request, site) = live_store(grants);
+    let state = store.data();
+    let failed = SdkError::Failed("the database went away".into());
+    let copy = (
+        "mine".to_string(),
+        "Mine".to_string(),
+        "ext_fail".to_string(),
+    );
+    assert_eq!(add_role_from(state, copy), Err(failed.clone()));
+    assert_eq!(site.role("mine"), Ok(None));
+    site.add_role("mine", "Mine", &[]).unwrap();
+    let from = ("mine".to_string(), "ext_fail".to_string());
+    assert_eq!(sync_role(state, from), Err(failed.clone()));
+    let role = ("ext_fail".to_string(), "mine".to_string());
+    assert_eq!(sync_role(state, role), Err(failed));
+}

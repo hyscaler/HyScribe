@@ -6,7 +6,7 @@
 
 1. **Read anything.** Any database produced by a supported WordPress version loads without errors or migrations.
 2. **Write only what WordPress would write.** Every row HyScribe inserts or updates must be one PHP WordPress could have produced for the same action, with identical meaning.
-3. **No core schema changes.** HyScribe never alters, adds columns to, or drops WordPress tables or indexes.
+3. **No core schema changes.** HyScribe never alters, adds columns to, or drops WordPress tables or indexes. The one exception is an index an extension declares in its manifest and the administrator approves, added beside WordPress's own as PHP plugins add theirs (ADR 0003).
 4. **Reversible at any time.** Pointing PHP WordPress back at the database shows the site exactly as HyScribe left it.
 5. **Files stay where they are.** `wp-content` is served as-is. New files follow WordPress paths and naming.
 

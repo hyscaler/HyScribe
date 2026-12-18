@@ -322,7 +322,8 @@ pub fn install(
 
 /// Why `manifest`, going into `folder` (`plugins/` or `themes/`), cannot be
 /// installed beside what is installed in either: a plugin's file claimed
-/// twice, a table or an option name two packages could both write.
+/// twice, a table or an option name two packages could both write, or a
+/// core table's index name given two meanings.
 fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
     let root = folder.parent().unwrap_or(folder);
     let beside = [
@@ -343,6 +344,12 @@ fn overlaps(manifest: &Manifest, folder: &Path) -> Result<(), String> {
             if let Some(name) = mine.database.clashes(&theirs.database).next() {
                 return Err(format!(
                     "{name} is already {}'s own table",
+                    other.manifest.id
+                ));
+            }
+            if let Some(index) = mine.database.index_clash(&theirs.database) {
+                return Err(format!(
+                    "{index} is already {}'s index, on other columns",
                     other.manifest.id
                 ));
             }

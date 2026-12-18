@@ -14,11 +14,15 @@ use crate::{DbError, Writer};
 /// How long the server may take to build or drop an index.
 const BUILD: Duration = Duration::from_secs(30);
 
-/// The column of a row of `SHOW INDEX`; with its kind, so no column's name,
-/// where the index is not a plain one.
+/// The column of a row of `SHOW INDEX`; with its prefix length and its kind,
+/// so no column's name, where the index is not a plain one on whole columns.
 fn column(row: &crate::Row) -> String {
     let [name, unique, kind] = ["Column_name", "Non_unique", "Index_type"]
         .map(|field| text(row, field).unwrap_or_default());
+    let name = match text(row, "Sub_part") {
+        Some(part) => format!("{name}({part})"),
+        None => name,
+    };
     match (unique.as_str(), kind.as_str()) {
         ("1", "BTREE") => name,
         ("1", _) => format!("{name} ({kind})"),

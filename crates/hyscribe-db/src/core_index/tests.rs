@@ -93,8 +93,8 @@ async fn an_index_is_bounded_in_time() {
     assert_eq!(shown(&writer, &index).await, "");
 }
 
-/// An index of the declared name that is another's, by its columns or its
-/// kind, is neither taken for the extension's nor dropped.
+/// An index of the declared name that is another's, by its columns, a prefix
+/// of a column or its kind, is neither taken for the extension's nor dropped.
 #[tokio::test]
 async fn an_index_of_the_same_name_is_not_taken_for_ours() {
     let _one = ONE_AT_A_TIME.lock().await;
@@ -105,12 +105,14 @@ async fn an_index_of_the_same_name_is_not_taken_for_ours() {
         "ADD INDEX hsi_shared (comment_post_ID, comment_type)",
         "ADD INDEX hsi_shared (comment_type, comment_post_ID, comment_ID)",
         "ADD UNIQUE INDEX hsi_shared (comment_type, comment_post_ID)",
+        "ADD INDEX hsi_shared (comment_type(10), comment_post_ID)",
     ];
     let on = [
         "comment_type",
         "comment_post_ID, comment_type",
         "comment_type, comment_post_ID, comment_ID",
         "comment_type (UNIQUE), comment_post_ID (UNIQUE)",
+        "comment_type(10), comment_post_ID",
     ];
     for (other, on) in wrong.into_iter().zip(on) {
         let alter = format!("ALTER TABLE wp_comments {other}");

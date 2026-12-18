@@ -356,6 +356,16 @@ pub enum AttachmentDeleted {
     Deleted(Vec<(Vec<u8>, Vec<u8>)>),
 }
 
+impl AttachmentDeleted {
+    /// The files to delete once the rows are: none for a trashed attachment.
+    pub fn files(self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        match self {
+            AttachmentDeleted::Trashed => Vec::new(),
+            AttachmentDeleted::Deleted(files) => files,
+        }
+    }
+}
+
 /// `dirname()` of a relative path: `.` for a bare name.
 fn dirname(path: &[u8]) -> Vec<u8> {
     match path.iter().rposition(|&b| b == b'/') {

@@ -108,14 +108,13 @@ pub async fn wp_cron<'a, 'w>(
     begin: &'a dyn Fn() -> Begun<'a, 'w>,
     (constants, uploads, extensions, host): (
         Constants,
-        impl Into<Uploads<'a>>,
+        Uploads<'a>,
         Option<&dyn Extensions>,
         Option<&dyn SiteHealth>,
     ),
     clock: &dyn Fn() -> f64,
     failed: &mut Vec<Hook>,
 ) -> Result<Ran> {
-    let uploads = uploads.into();
     let gmt = clock();
     let now = gmt.floor() as i64;
     let events = wp_get_ready_cron_jobs(&mut begin().await?, now, (extensions, host)).await?;

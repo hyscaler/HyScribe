@@ -588,3 +588,34 @@ async fn an_expired_trashed_attachment_is_deleted_with_its_files() {
     })
     .await;
 }
+
+/// An attachment whose files cannot be listed stops the job, and nothing is
+/// given to the store.
+#[tokio::test]
+async fn an_attachment_whose_files_are_not_ported_stops_the_job() {
+    rolled_back(async |w| {
+        let ctx = cron();
+        let args = PostArgs {
+            title: b"A file".to_vec(),
+            mime_type: "image/png".into(),
+            ..PostArgs::default()
+        };
+        let id = crate::posts::wp_insert_attachment(w, &ctx, args, "2026/05/a.png")
+            .await
+            .unwrap();
+        assert!(wp_trash_post(w, &ctx, id).await.unwrap());
+        let (time, any) = (Value::Int(OLD), Value::String(Vec::new()));
+        update_metadata(w, Meta::Post, id, "_wp_trash_meta_time", &time, &any)
+            .await
+            .unwrap();
+        let absolute = Value::String(b"/srv/a.png".to_vec());
+        update_metadata(w, Meta::Post, id, "_wp_attached_file", &absolute, &any)
+            .await
+            .unwrap();
+        let files = Recorded::default();
+        let stopped = wp_scheduled_delete(w, &ctx, Some(&files)).await;
+        assert!(matches!(stopped, Err(Error::Unported(_))), "{stopped:?}");
+        assert!(files.kept.lock().unwrap().is_empty());
+    })
+    .await;
+}

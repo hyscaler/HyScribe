@@ -9,7 +9,7 @@
 //! in the option, untouched, for PHP WordPress.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 
 use hyscribe_db::Write;
@@ -162,12 +162,6 @@ impl<'a> From<&'a Path> for Uploads<'a> {
             exports,
             files: None,
         }
-    }
-}
-
-impl<'a> From<&'a PathBuf> for Uploads<'a> {
-    fn from(exports: &'a PathBuf) -> Self {
-        Uploads::from(exports.as_path())
     }
 }
 
@@ -585,13 +579,12 @@ fn runs(
 /// and the store the files of the attachments it deletes are in.
 /// `host` runs the Site Health check, which reads the machine; with none the
 /// job is an error, as [`wp_get_ready_cron_jobs`] never lists it without one.
-pub async fn run<'u>(
+pub async fn run(
     write: &mut Write<'_>,
-    (ctx, uploads): (&Context, impl Into<Uploads<'u>>),
+    (ctx, uploads): (&Context, Uploads<'_>),
     event: &Event,
     (extensions, host): (Option<&dyn Extensions>, Option<&dyn SiteHealth>),
 ) -> Result<()> {
-    let uploads = uploads.into();
     let mut crons = _get_cron_array(write).await?;
     reschedule(&mut crons, ctx.now, event);
     let hook = event.hook.name();

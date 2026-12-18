@@ -68,11 +68,8 @@ pub async fn wp_scheduled_delete(
                 let store =
                     files.ok_or(Error::Unported("deleting files without an uploads folder"))?;
                 // Its status is trash, so this deletes it.
-                if let Some(AttachmentDeleted::Deleted(deleted)) =
-                    wp_delete_attachment(write, ctx, id, false).await?
-                {
-                    store.keep(deleted);
-                }
+                let deleted = wp_delete_attachment(write, ctx, id, false).await?;
+                store.keep(deleted.map(AttachmentDeleted::files).unwrap_or_default());
             }
             Some(post) if post.status == "trash" => {
                 wp_delete_post(write, ctx, id, false).await?;

@@ -70,7 +70,7 @@ async fn next(writer: &Writer, hook: &str) -> Option<i64> {
 async fn at(writer: &Writer, time: f64, uploads: &Path) -> Ran {
     wp_cron(
         &|| begun(writer.begin()),
-        (Constants::default(), uploads, None, None),
+        (Constants::default(), uploads.into(), None, None),
         &|| time,
         &mut Vec::new(),
     )
@@ -265,7 +265,7 @@ async fn a_failing_job_keeps_its_event_and_its_hook_waits() {
     })
     .await;
     let mut failed = Vec::new();
-    let settings = (Constants::default(), uploads.as_path(), None, None);
+    let settings = (Constants::default(), uploads.as_path().into(), None, None);
     let clock = || now as f64;
     let ran = wp_cron(&|| begun(writer.begin()), settings, &clock, &mut failed)
         .await
@@ -328,7 +328,7 @@ async fn a_lock_taken_at_the_end_is_left() {
             writer.begin().await
         })
     };
-    let settings = (Constants::default(), uploads.as_path(), None, None);
+    let settings = (Constants::default(), uploads.as_path().into(), None, None);
     let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
     assert!(!done(ran.unwrap()).1);
     assert_eq!(count.get(), 7);
@@ -374,7 +374,7 @@ async fn database_errors_stop_a_run() {
                     }
                 })
             };
-            let settings = (Constants::default(), uploads.as_path(), None, None);
+            let settings = (Constants::default(), uploads.as_path().into(), None, None);
             let ran = wp_cron(&begin, settings, &|| PHP_TIME + 60.0, &mut Vec::new()).await;
             started = count.get();
             if let Err(err) = ran {

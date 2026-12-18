@@ -312,7 +312,10 @@ fn archive_term_under_a_parent_loop() {
         };
         let theme = twentytwentyfive();
         let request = Request {
-            archive: Some(Archive::Term(Taxonomy::Category, Some(chain_term(22, 20, 1)))),
+            archive: Some(Archive::Term(
+                Taxonomy::Category,
+                Some(chain_term(22, 20, 1)),
+            )),
             ..Request::default()
         };
         let markup = br#"<!-- wp:categories {"showHierarchy":true} /-->"#;
@@ -336,6 +339,10 @@ fn term_chain_deeper_than_the_cut() {
         render(&site, r#"{"showHierarchy":true,"showEmpty":true}"#)
     });
     assert_eq!(html.matches("</li>").count(), 3000);
+    assert_eq!(
+        html.matches("<ul class='children'>").count(),
+        crate::pages::MAX_TREE_DEPTH
+    );
     assert!(html.contains("cat-item-3000"));
 }
 

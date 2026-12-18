@@ -2,6 +2,12 @@
 
 Dated log of project events and decisions, newest first. Add an entry whenever a decision is made, a milestone changes state, or direction shifts. Link ADRs where they exist.
 
+## 2026-12-18: Deep or looping term and page trees render safely
+
+- The categories block's ancestor walk stops at a parent it has already seen, as PHP's `get_ancestors()` does, so two terms parented to each other no longer hold a category archive page in an endless loop
+- The page list, the pages widget, the categories list and classic menus nest to 64 levels, no real site goes deeper, and list what lies deeper flat after the rest (or leave it out where a menu has a depth limit), so a chain stored thousands of levels deep cannot overflow the stack; every tree under that depth prints as PHP prints it
+- Hiding empty terms of a deep tree takes time linear in the terms, not cubic
+
 ## 2026-12-18: Erasing personal data needs deleting users
 
 - The Erase Personal Data screen turns away a user who may erase others' personal data but not delete users, with PHP's refusal ("Sorry, you are not allowed to erase personal data on this site.", status 500 as `wp_die()` gives without a code), so a role that manages options alone no longer sees the requests and their addresses. The Export Personal Data screen and the menu entry are unchanged, as in PHP

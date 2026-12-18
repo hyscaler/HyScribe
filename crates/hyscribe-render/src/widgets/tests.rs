@@ -474,6 +474,10 @@ fn page_chain_deeper_than_the_cut() {
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("the render did not finish");
     assert_eq!(html.matches("</li>").count(), 3000);
+    assert_eq!(
+        html.matches("<ul class='children'>").count(),
+        crate::pages::MAX_TREE_DEPTH
+    );
 }
 
 /// Every case of `reference/pages-widget/golden.sh`.

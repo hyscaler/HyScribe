@@ -6,8 +6,7 @@ use super::*;
 use crate::codec::decode as decode_image;
 use crate::header::image_type;
 use crate::hooks::NoHooks;
-use crate::pixels::Pixels;
-use crate::tests::{corpus, golden};
+use crate::tests::{corpus, golden, similarity};
 
 /// The default install's sizes.
 fn sizes() -> Vec<SubSize> {
@@ -78,64 +77,6 @@ fn banded(ours: &Value, php: &Value, name: &str) -> (Value, Value) {
         }
     }
     (blank(ours), blank(php))
-}
-
-/// PSNR in dB and the mean SSIM over 8 by 8 windows, of the grey levels.
-fn similarity(a: &Pixels, b: &Pixels) -> (f64, f64) {
-    // Over mid grey, where there is alpha.
-    let over = |v: f64, a: u8| v * f64::from(a) / 255.0 + 128.0 * (1.0 - f64::from(a) / 255.0);
-    let grey = |p: &Pixels| -> Vec<f64> {
-        p.data
-            .chunks(p.channels)
-            .map(|px| match *px {
-                [l] => f64::from(l),
-                [l, a] => over(f64::from(l), a),
-                [r, g, b] => 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b),
-                [r, g, b, a, ..] => over(
-                    0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b),
-                    a,
-                ),
-                [] => 0.0,
-            })
-            .collect()
-    };
-    let (x, y) = (grey(a), grey(b));
-    let mse = x.iter().zip(&y).map(|(p, q)| (p - q).powi(2)).sum::<f64>() / x.len() as f64;
-    let psnr = if mse == 0.0 {
-        f64::INFINITY
-    } else {
-        10.0 * (255.0 * 255.0 / mse).log10()
-    };
-    let (w, h) = (a.width as usize, a.height as usize);
-    let (c1, c2) = ((0.01 * 255.0f64).powi(2), (0.03 * 255.0f64).powi(2));
-    let mut total = (0.0, 0);
-    for wy in (0..h.saturating_sub(7)).step_by(4) {
-        for wx in (0..w.saturating_sub(7)).step_by(4) {
-            let at = |v: &[f64], i: usize| v[(wy + i / 8) * w + wx + i % 8];
-            let n = 64.0;
-            let (mx, my) = (
-                (0..64).map(|i| at(&x, i)).sum::<f64>() / n,
-                (0..64).map(|i| at(&y, i)).sum::<f64>() / n,
-            );
-            let vx = (0..64).map(|i| (at(&x, i) - mx).powi(2)).sum::<f64>() / n;
-            let vy = (0..64).map(|i| (at(&y, i) - my).powi(2)).sum::<f64>() / n;
-            let cov = (0..64)
-                .map(|i| (at(&x, i) - mx) * (at(&y, i) - my))
-                .sum::<f64>()
-                / n;
-            total.0 += ((2.0 * mx * my + c1) * (2.0 * cov + c2))
-                / ((mx * mx + my * my + c1) * (vx + vy + c2));
-            total.1 += 1;
-        }
-    }
-    (
-        psnr,
-        if total.1 == 0 {
-            1.0
-        } else {
-            total.0 / f64::from(total.1)
-        },
-    )
 }
 
 /// What HyScribe makes of a corpus file, as the tests run it.

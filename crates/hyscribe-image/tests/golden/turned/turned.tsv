@@ -1,0 +1,13 @@
+small-turn-1.jpg	small.jpg	turn:1
+small-turn-7.5.jpg	small.jpg	turn:7.5
+small-turn-45.jpg	small.jpg	turn:45
+small-turn--30.jpg	small.jpg	turn:-30
+small-turn-133.jpg	small.jpg	turn:133
+small-turn-30-crop.jpg	small.jpg	turn:30;crop:10,10,80,80
+small-crop-turn--20.jpg	small.jpg	crop:5,5,90,90;turn:-20
+crop-turn-rgba.png-30.png	rgba.png	crop:0,0,25,25;turn:30
+crop-turn-rgb.png--133.png	rgb.png	crop:0,0,25,25;turn:-133
+crop-turn-indexed.png-45.png	indexed.png	crop:0,0,25,25;turn:45
+crop-turn-still.gif-30.gif	still.gif	crop:0,0,25,25;turn:30
+crop-turn-lossy.webp-45.webp	lossy.webp	crop:0,0,25,25;turn:45
+crop-turn-alpha.webp-30.webp	alpha.webp	crop:0,0,25,25;turn:30
